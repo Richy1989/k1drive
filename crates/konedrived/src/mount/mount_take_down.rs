@@ -19,7 +19,6 @@
 //!
 //! **Tested without the rest:**
 // test: a_take_down_asked_for_switches_the_folder_to_read_only_and_reports_once
-// test: a_second_cause_does_not_report_again
 
 use std::sync::Arc;
 

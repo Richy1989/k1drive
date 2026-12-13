@@ -40,3 +40,11 @@ fn globs_have_classes_escapes_and_are_case_sensitive() {
     assert!(IgnoreList::new(["a*b*c"]).matches(OsStr::new("aXbYbZc")));
     assert!(!IgnoreList::new(Vec::<String>::new()).matches(OsStr::new("x.swp")));
 }
+
+#[test]
+fn a_name_that_is_not_utf8_is_matched_as_its_lossy_form() {
+    use std::os::unix::ffi::OsStrExt;
+    let list = IgnoreList::new(["*.tmp"]);
+    assert!(list.matches(OsStr::from_bytes(b"\xff.tmp")));
+    assert!(!list.matches(OsStr::from_bytes(b"\xff.txt")));
+}

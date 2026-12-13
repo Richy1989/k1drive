@@ -20,7 +20,6 @@
 //!
 //! **Tested without the rest:**
 // test: the_first_writer_of_an_item_is_told_so_and_a_second_is_not
-// test: the_backing_file_of_an_items_writer_is_found_by_the_item
 // test: an_item_with_no_writer_has_no_writers_file
 // test: the_last_close_says_whether_anything_was_written_and_the_writer_stays_until_it_is_removed
 // test: a_writer_that_is_closing_still_gives_its_file_for_the_size

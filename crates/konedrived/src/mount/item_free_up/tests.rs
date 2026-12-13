@@ -75,48 +75,6 @@ fn a_clean_copy_is_freed() {
 }
 
 #[test]
-fn a_pinned_file_is_left() {
-    let fixture = ItemFixture::new();
-    let directory = fixture.show_onedrive_directory("docs");
-    let (own_pin, pinned_above) = (make_clean_copy(&fixture, "report.txt", b"the report"), make_clean_copy(&fixture, "docs/below.txt", b"below"));
-    pin(&fixture, &own_pin);
-    pin(&fixture, &directory);
-    let free_up = make_free_up(&fixture);
-
-    assert_eq!(free(&fixture, &free_up, &own_pin), FreedCopy::Left(FreeUpDecision::LeavePinned));
-    assert_eq!(free(&fixture, &free_up, &pinned_above), FreedCopy::Left(FreeUpDecision::LeavePinned), "the pin of a directory above keeps it");
-    assert_eq!(fixture.read_disk_file("report.txt").as_deref(), Some(&b"the report"[..]));
-    assert_eq!(presence_of(&fixture, &own_pin), ContentPresence::OnDisk);
-}
-
-#[test]
-fn a_file_changed_here_is_left_its_copy_is_the_only_one() {
-    let fixture = ItemFixture::new();
-    let changed = fixture.change_file_here(make_clean_copy(&fixture, "report.txt", b"the report").local_item_id, b"changed here");
-    let own = fixture.make_own_file("own.txt", b"own");
-    let free_up = make_free_up(&fixture);
-
-    assert_eq!(free(&fixture, &free_up, &changed), FreedCopy::Left(FreeUpDecision::LeaveModifiedHere));
-    assert_eq!(free(&fixture, &free_up, &own), FreedCopy::Left(FreeUpDecision::LeaveModifiedHere));
-    assert_eq!(fixture.read_disk_file("report.txt").as_deref(), Some(&b"changed here"[..]));
-    assert_eq!(fixture.read_disk_file("own.txt").as_deref(), Some(&b"own"[..]));
-}
-
-#[test]
-fn a_file_open_for_writing_is_left() {
-    let fixture = ItemFixture::new();
-    let clean = make_clean_copy(&fixture, "report.txt", b"the report");
-    let free_up = make_free_up(&fixture);
-    let (writer, _) = fixture.item_handles.add_writer(clean.local_item_id, Arc::new(fs::File::open(fixture.disk_path("report.txt")).unwrap()));
-
-    assert_eq!(free(&fixture, &free_up, &clean), FreedCopy::Left(FreeUpDecision::LeaveOpenForWriting));
-    assert_eq!(presence_of(&fixture, &clean), ContentPresence::OnDisk);
-
-    fixture.item_handles.remove_writer(writer);
-    assert!(matches!(free(&fixture, &free_up, &clean), FreedCopy::Freed { .. }));
-}
-
-#[test]
 fn a_file_being_downloaded_or_sent_is_left() {
     let fixture = ItemFixture::new();
     let (downloading, sent) = (make_clean_copy(&fixture, "downloading.txt", b"downloading"), make_clean_copy(&fixture, "sent.txt", b"sent"));

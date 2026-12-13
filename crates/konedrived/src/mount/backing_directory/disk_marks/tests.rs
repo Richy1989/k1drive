@@ -20,15 +20,6 @@ fn file(dir: &Path, id: Option<&str>, state: Option<State>) {
     }
 }
 
-#[test]
-fn a_file_marked_as_a_downloaded_copy_is_the_files_copy() {
-    let (dir, backing_directory) = empty_backing_directory();
-    file(dir.path(), None, None);
-    backing_directory.mark_downloaded_copy(Path::new(AT), "A").unwrap();
-    let marks = DiskMarks::read(&dir.path().join(AT));
-    assert!(marks.is_downloaded_copy_of("A") && !marks.is_downloaded_copy_of("B"));
-}
-
 /// The one test of a downloaded copy, and the other things the marks say, case by case.
 #[test]
 fn the_marks_of_a_file_say_what_it_is() {
@@ -53,21 +44,6 @@ fn the_marks_of_a_file_say_what_it_is() {
     let unmarked = marks(None, None);
     assert!(!unmarked.is_downloaded_copy_of("A") && !unmarked.is_legacy_placeholder());
     assert_eq!(DiskMarks::read(&dir.path().join("nothing-there")), unmarked);
-}
-
-/// The check of the backing directory reads what each entry is marked with, as it is.
-#[test]
-fn the_marks_of_an_entry_say_its_onedrive_id_whether_it_is_whole_and_its_ctag() {
-    let (dir, backing_directory) = empty_backing_directory();
-    file(dir.path(), Some("A"), Some(State::Hydrated));
-    xattr::set(dir.path().join(AT), konedrive_fs::placeholder::XATTR_CTAG, b"c1").unwrap();
-    let marks = DiskMarks::read(&dir.path().join(AT));
-    assert_eq!((marks.onedrive_id().as_deref(), marks.is_whole()), (Some("A"), true));
-    assert_eq!(backing_directory.read_ctag_mark(Path::new(AT)).unwrap().as_deref(), Some("c1"));
-    file(dir.path(), None, None);
-    let marks = DiskMarks::read(&dir.path().join(AT));
-    assert_eq!((marks.onedrive_id(), marks.is_whole()), (None, false));
-    assert_eq!(backing_directory.read_ctag_mark(Path::new(AT)).unwrap(), None);
 }
 
 /// A copy made by hand keeps the marks of the file it was copied from, and its mode: a
@@ -121,16 +97,4 @@ fn an_entry_is_marked_with_an_id_and_nothing_else() {
     assert_eq!((marks.onedrive_id().as_deref(), marks.is_whole()), (Some("A"), false));
     assert_eq!(fs::metadata(dir.path().join(AT)).unwrap().permissions().mode() & 0o777, 0o444);
     assert_eq!(backing_directory.read_onedrive_id(Path::new("docs")).as_deref(), Some("D"));
-}
-
-#[test]
-fn an_entry_is_marked_with_the_onedrive_id_it_was_given_until_it_is_cleared() {
-    let (dir, backing_directory) = empty_backing_directory();
-    fs::create_dir(dir.path().join("docs")).unwrap();
-    assert_eq!(backing_directory.read_onedrive_id(Path::new("docs")), None);
-    backing_directory.mark_with_onedrive_id(Path::new("docs"), "D").unwrap();
-    assert_eq!(backing_directory.read_onedrive_id(Path::new("docs")).as_deref(), Some("D"));
-    backing_directory.clear_onedrive_id(Path::new("docs"));
-    assert_eq!(backing_directory.read_onedrive_id(Path::new("docs")), None);
-    assert_eq!(backing_directory.read_onedrive_id(Path::new("none")), None);
 }

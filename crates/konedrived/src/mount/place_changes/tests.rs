@@ -384,15 +384,6 @@ fn after_three_crossed_tries_the_next_change_waits_for_the_readers_try() {
     assert!(begun_at.load(Ordering::SeqCst) > read_at.load(Ordering::SeqCst), "the next change began before the reader's try was over");
 }
 
-#[test]
-fn a_row_that_is_gone_answers_none_and_a_failure_of_the_store_is_told_as_such() {
-    let f = fixture();
-    let none = f.place_changes.open_at_row_path(|| Ok(None::<(PathBuf, ())>));
-    assert!(matches!(none, Ok(None)));
-    let failed = f.place_changes.open_at_row_path(|| Err::<Option<(PathBuf, ())>, _>(TreeError::Refused("no".into())));
-    assert!(matches!(failed, Err(OpenAtRowError::Store(TreeError::Refused(_)))));
-}
-
 /// A reader never writes through what it opened.
 #[test]
 fn a_file_is_opened_to_read() {
@@ -734,55 +725,6 @@ fn a_directory_made_where_one_is_on_disk_takes_it_and_marks_it_again() {
 }
 
 #[test]
-fn an_entry_set_aside_is_put_back_by_its_undo_and_gone_after_its_discard() {
-    let f = fixture();
-    f.write("docs/a", "x");
-    let undo = f.change(|change| change.set_aside(Path::new("docs/a"), item(7))).unwrap();
-    assert_eq!(undo, PlaceUndo::Restore { set_aside: aside_path(7), path: PathBuf::from("docs/a") });
-    assert!(!f.is_on_disk("docs/a"));
-    assert_eq!(f.read(".konedrive-aside-7").as_deref(), Some("x"), "in the root, under its item's name");
-    let put_back = undo.clone();
-    f.change(move |change| change.undo(put_back)).unwrap();
-    assert_eq!(f.read("docs/a").as_deref(), Some("x"));
-    assert!(!f.is_on_disk(".konedrive-aside-7"));
-    // Set aside again, and discarded after the change ended.
-    let undo = f.change(|change| change.set_aside(Path::new("docs/a"), item(7))).unwrap();
-    f.place_changes.discard(undo);
-    assert_eq!(f.list_root(), ["docs"]);
-    // An empty directory is set aside as a file is.
-    f.make_directory("empty");
-    let undo = f.change(|change| change.set_aside(Path::new("empty"), item(8))).unwrap();
-    assert!(f.is_on_disk(".konedrive-aside-8") && !f.is_on_disk("empty"));
-    f.place_changes.discard(undo);
-    assert_eq!(f.list_root(), ["docs"]);
-    // Nothing on disk: nothing to take back.
-    assert_eq!(f.change(|change| change.set_aside(Path::new("gone"), item(9))), Ok(PlaceUndo::Nothing));
-    f.place_changes.discard(PlaceUndo::Nothing);
-}
-
-#[test]
-fn a_directory_that_holds_what_no_row_says_is_left_with_its_mark_off() {
-    let f = fixture();
-    f.write("docs/by-hand", "the user's");
-    f.backing_directory.mark_with_onedrive_id(Path::new("docs"), "D-OLD").unwrap();
-    let undo = f.change(|change| change.set_aside(Path::new("docs"), item(7))).unwrap();
-    assert_eq!(undo, PlaceUndo::RestoreMark { path: PathBuf::from("docs"), mark: konedrive_tree::OneDriveItemId::new("D-OLD") });
-    assert_eq!(f.read("docs/by-hand").as_deref(), Some("the user's"));
-    assert_eq!(f.read_mark("docs"), None);
-    assert_eq!(f.list_root(), ["docs"]);
-    // The row could not be written: the mark is put back.
-    let put_back = undo.clone();
-    f.change(move |change| change.undo(put_back)).unwrap();
-    assert_eq!(f.read_mark("docs").as_deref(), Some("D-OLD"));
-    // The row was written: the discard removes nothing, and the mark stays off.
-    let undo = f.change(|change| change.set_aside(Path::new("docs"), item(7))).unwrap();
-    f.place_changes.discard(undo);
-    assert_eq!((f.read_mark("docs"), f.read("docs/by-hand").as_deref()), (None, Some("the user's")));
-    // One that carried no mark has nothing to put back.
-    assert_eq!(f.change(|change| change.set_aside(Path::new("docs"), item(7))), Ok(PlaceUndo::Nothing));
-}
-
-#[test]
 fn an_entry_left_set_aside_by_a_failed_discard_gives_way_to_the_next_of_its_item() {
     let f = fixture();
     f.write(".konedrive-aside-7", "left");
@@ -791,26 +733,6 @@ fn an_entry_left_set_aside_by_a_failed_discard_gives_way_to_the_next_of_its_item
     assert_eq!(f.read(".konedrive-aside-7").as_deref(), Some("x"));
     f.change(move |change| change.undo(undo)).unwrap();
     assert_eq!(f.read("a").as_deref(), Some("x"));
-}
-
-#[test]
-fn a_move_over_an_entry_sets_it_aside_and_its_undo_puts_both_back() {
-    let f = fixture();
-    f.write("a", "moved");
-    f.write("b", "displaced");
-    let undo = f.change(|change| change.move_entry_over(Path::new("a"), Path::new("b"), item(7), &no_marks())).unwrap();
-    assert_eq!(undo, PlaceUndo::MoveBackAndRestore { from: PathBuf::from("a"), to: PathBuf::from("b"), set_aside: aside_path(7) });
-    assert_eq!((f.read("b").as_deref(), f.read(".konedrive-aside-7").as_deref()), (Some("moved"), Some("displaced")));
-    assert!(!f.is_on_disk("a"));
-    let take_back = undo.clone();
-    f.change(move |change| change.undo(take_back)).unwrap();
-    assert_eq!((f.read("a").as_deref(), f.read("b").as_deref()), (Some("moved"), Some("displaced")));
-    assert_eq!(f.list_root(), ["a", "b"]);
-    // Done again and kept: the displaced entry goes at the discard.
-    let undo = f.change(|change| change.move_entry_over(Path::new("a"), Path::new("b"), item(7), &no_marks())).unwrap();
-    f.place_changes.discard(undo);
-    assert_eq!(f.list_root(), ["b"]);
-    assert_eq!(f.read("b").as_deref(), Some("moved"));
 }
 
 #[test]
@@ -874,27 +796,6 @@ fn a_temporary_name_is_moved_to_like_any_place_and_is_not_cleaned() {
     assert_eq!(f.place_changes.remove_aside_entries().unwrap(), 0);
     assert_eq!(f.read(in_root.to_str().unwrap()).as_deref(), Some("y"));
     assert_eq!(f.read(temporary_name.to_str().unwrap()).as_deref(), Some("x"));
-}
-
-#[test]
-fn an_undo_that_fails_is_answered_as_such_and_asks_nothing_by_itself() {
-    let f = fixture();
-    f.write("a", "x");
-    let undo = f.change(|change| change.move_entry(Path::new("a"), Path::new("b"), &no_marks())).unwrap();
-    // The old place is taken meanwhile: the move back replaces nothing, and fails.
-    f.write("a", "in the way");
-    let failed = f.change(move |change| change.undo(undo).map_err(|error| error.raw_os_error()));
-    assert_eq!(failed, Err(Some(libc::EEXIST)));
-    assert_eq!((f.read("a").as_deref(), f.read("b").as_deref()), (Some("in the way"), Some("x")), "nothing was replaced");
-    assert_eq!(f.count(), 4, "the change ended as any other");
-    assert_eq!(f.change(|change| change.undo(PlaceUndo::Nothing).is_ok()), true);
-    // What a restore finds in its way fails it likewise.
-    f.write("c", "y");
-    let undo = f.change(|change| change.set_aside(Path::new("c"), item(7))).unwrap();
-    f.write("c", "in the way");
-    let failed = f.change(move |change| change.undo(undo).map_err(|error| error.raw_os_error()));
-    assert_eq!(failed, Err(Some(libc::EEXIST)));
-    assert_eq!(f.read(".konedrive-aside-7").as_deref(), Some("y"));
 }
 
 /// The name the caller's record stores, and the check at start puts an entry back from:

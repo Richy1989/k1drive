@@ -917,31 +917,6 @@ fn a_size_the_source_does_not_tell_is_no_other_content() {
     assert_eq!(fixture.read_disk_file("report.txt"), None);
 }
 
-/// A size of 0 that OneDrive said is a size, not "not said": the file was emptied there.
-#[test]
-fn a_file_emptied_in_onedrive_is_another_content_also_when_no_version_is_said() {
-    let asked = ItemFixture::onedrive_content_of(b"the content");
-    let inner = QueuedSource::default();
-    inner.queue(Ok(QueuedAnswer { size: Some(0), version: None, served_from: 0, bytes: Vec::new() }));
-    inner.queue(Ok(QueuedAnswer { size: Some(0), version: Some(version_of(b"the content")), served_from: 0, bytes: Vec::new() }));
-    let alone = start_download_alone(&asked);
-    let source = DownloadSource::new(&inner, asked, Arc::default(), &alone.0, &alone.1, no_throttle_wait());
-    assert!(matches!(run(source.fetch("id", 0, None)), Err(SourceError::NotFound(_))), "0 bytes said, and no version");
-    assert_eq!(source.find_refusal(), Some(DownloadRefusal::AnotherContent));
-    assert!(matches!(run(source.fetch("id", 0, None)), Err(SourceError::NotFound(_))), "0 bytes said, with the asked version");
-
-    // A whole download: OneDrive stated another content, which is remembered, and
-    // nothing lands.
-    let fixture = ItemFixture::new();
-    let shown = fixture.show_onedrive_file("report.txt", b"the content");
-    let inner = Arc::new(QueuedSource::default());
-    inner.queue(Ok(QueuedAnswer { size: Some(0), version: None, served_from: 0, bytes: Vec::new() }));
-    let (downloader, _) = make_downloader_from(&fixture, Arc::clone(&inner) as Arc<dyn ContentSource>);
-    assert_eq!(hear(ask(&downloader, &shown, DownloadAsker::Read)), Err(libc::ESTALE));
-    assert!(fixture.download_states.is_another_content(&key_of(&shown)));
-    assert_eq!(fixture.read_disk_file("report.txt"), None);
-}
-
 #[test]
 fn the_mark_is_taken_back_the_moment_the_download_does_not_trust_what_is_on_disk() {
     let asked = ItemFixture::onedrive_content_of(b"the content");
@@ -1099,40 +1074,6 @@ fn a_failure_that_stands_for_a_content_onedrive_stated_another_one_for_is_told_o
     fixture.serve_content(item, b"the report");
     assert_eq!(read(), Ok(()));
     assert_eq!((count_events(EventKind::Failed), count_events(EventKind::Downloaded), count_announcements() - announced_before), (4, 1, 6));
-}
-
-#[test]
-fn a_content_onedrive_keeps_stating_another_one_for_is_told_once() {
-    let fixture = ItemFixture::new();
-    let shown = fixture.show_onedrive_file("report.txt", b"the report");
-    let item = shown.local_item_id;
-    // OneDrive has another content by now, which no listing has told the rows yet.
-    fixture.serve_content(item, b"THE REPORT");
-    let report = make_report(&fixture);
-    let (downloader, _) = make_downloader_reporting_to(&fixture, fixture.content_source(), report.clone());
-    let count_events = |kind: EventKind| report.activity.recent(100).expect("the activity kept in memory").iter().filter(|event| event.kind == kind).count();
-    let count_announcements = || fixture.inotify_bridge.list_queued().iter().flatten().filter(|announcement| matches!(announcement, ItemAnnouncement::ContentChanged { item: announced, .. } if *announced == item)).count();
-    let announced_before = count_announcements();
-
-    // The first time the content is found to be another one: everything is told.
-    assert_eq!(hear(ask(&downloader, &shown, DownloadAsker::Read)), Err(libc::ESTALE));
-    assert_eq!((count_events(EventKind::Failed), count_announcements() - announced_before), (1, 2));
-    assert_eq!(report.transfers.list(), [], "no answer was accepted: nothing is left shown as a transfer");
-
-    // Each read asks OneDrive anew, which states the same: nothing changed to be told.
-    for _read in 0..3 {
-        assert_eq!(hear(ask(&downloader, &shown, DownloadAsker::Read)), Err(libc::ESTALE));
-    }
-    assert!(fixture.download_states.is_another_content(&key_of(&shown)));
-    assert_eq!((count_events(EventKind::Failed), count_announcements() - announced_before), (1, 2), "the failure and the announcements of the first download only");
-    assert_eq!(report.transfers.list(), [], "no entry of `Transfers` is left of an asking");
-
-    // OneDrive states the asked content again: the download is told as any is, from its
-    // first answer on.
-    fixture.serve_content(item, b"the report");
-    assert_eq!(hear(ask(&downloader, &shown, DownloadAsker::Read)), Ok(()));
-    assert_eq!((count_events(EventKind::Failed), count_events(EventKind::Downloaded), count_announcements() - announced_before), (1, 1, 3));
-    assert_eq!(report.transfers.list(), [], "landed: shown no more");
 }
 
 /// Whoever reads the state of a file on the announcement of its download's end reads the

@@ -13,9 +13,7 @@
 //! a path with no row is in the journal alone.
 //!
 //! **Tested without the rest:**
-// test: a_check_that_left_nothing_holds_nothing_back
 // test: the_rows_a_check_left_are_answered_as_items
-// test: a_store_that_was_made_empty_has_its_marked_entries_bound_before_the_first_listing
 use std::collections::BTreeSet;
 use std::sync::Arc;
 

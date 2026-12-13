@@ -1,4 +1,5 @@
-//! A file's content: the three decisions' cases, and each operation over the fixture.
+//! A file's content: the cases of what is downloaded before a write, and each operation over
+//! the fixture, which reaches the cases of the open and of the last close.
 
 use std::os::unix::fs::MetadataExt;
 use std::time::Duration;
@@ -8,30 +9,6 @@ use konedrive_tree::FileSyncState;
 use super::*;
 use crate::mount::item_fixture::{onedrive_id_of, DiskMarksRead, ItemFixture, ONEDRIVE_MTIME};
 use crate::mount::item_write_operations::tests::{bind, make_row, take_off_disk, OperationPoint, OperationsFixture};
-use crate::mount::item_write_operations::MadeKind;
-
-#[test]
-fn each_case_of_a_writers_open_is_decided() {
-    for presence in [ContentPresence::OnDisk, ContentPresence::NotOnDisk] {
-        assert_eq!(decide_open_change(WriterRank::Later, presence), OpenChange::Nothing, "another handle writes it already");
-    }
-    assert_eq!(decide_open_change(WriterRank::First, ContentPresence::OnDisk), OpenChange::OpenedForWriting);
-    assert_eq!(decide_open_change(WriterRank::First, ContentPresence::NotOnDisk), OpenChange::OpenedForWritingAndOnDisk);
-}
-
-#[test]
-fn each_case_of_the_last_close_is_decided() {
-    let item = LocalItemId::new(7);
-    let closing = |outcome| ClosingWriter { item, outcome, backing_file: Arc::new(tempfile::tempfile().unwrap()) };
-    assert_eq!(decide_close_change(&closing(CloseOutcome::ContentChanged), true, 12, 34, 56), Some(LocalVersionChange::ClosedChanged { item, size: 12, mtime: 34, mtime_nsec: 56 }));
-    assert_eq!(decide_close_change(&closing(CloseOutcome::ContentUntouched), true, 12, 34, 56), Some(LocalVersionChange::ClosedUnchanged { item }));
-    for is_shown in [true, false] {
-        assert_eq!(decide_close_change(&closing(CloseOutcome::StillOpenElsewhere), is_shown, 12, 34, 56), None, "another handle still writes");
-    }
-    for outcome in [CloseOutcome::ContentChanged, CloseOutcome::ContentUntouched] {
-        assert_eq!(decide_close_change(&closing(outcome), false, 12, 34, 56), None, "the folder does not show the item any more");
-    }
-}
 
 #[test]
 fn each_case_of_what_is_downloaded_before_a_write_is_decided() {
@@ -238,34 +215,6 @@ fn a_file_opened_to_be_overwritten_is_not_downloaded() {
 }
 
 #[test]
-fn the_last_close_of_a_changed_file_writes_the_size_and_times_of_the_backing_file() {
-    let operations = OperationsFixture::new();
-    let copy = land(&operations, "doc.txt", b"the copy");
-    let opened = open(&operations, copy).unwrap();
-    operations.write_through(opened.fh, b"changed, and longer");
-    operations.fixture.set_disk_mtime("doc.txt", 1_650_000_000);
-    operations.close(opened.fh);
-    let row = operations.fixture.find_item(copy).unwrap();
-    assert_eq!(row.local.as_ref().unwrap().content, Some(ContentVersion::ChangedHere { size: 19, mtime: 1_650_000_000, mtime_nsec: 0, change_count: 1 }));
-    assert_eq!((row.content_before_write.clone(), row.file_sync_state()), (None, Some(FileSyncState::ModifiedHere)));
-    assert!(row.unsent_since.is_some());
-    operations.fixture.assert_rows_and_disk_agree();
-}
-
-#[test]
-fn the_last_close_of_an_untouched_file_puts_the_content_before_the_write_back() {
-    let operations = OperationsFixture::new();
-    let copy = operations.fixture.show_onedrive_file("doc.txt", b"the copy");
-    operations.fixture.land_copy(copy.local_item_id, b"the copy");
-    let clean = operations.fixture.find_item(copy.local_item_id).unwrap();
-    let opened = open(&operations, copy.local_item_id).unwrap();
-    assert_ne!(operations.fixture.find_item(copy.local_item_id).unwrap(), clean);
-    operations.close(opened.fh);
-    assert_eq!(operations.fixture.find_item(copy.local_item_id).unwrap(), clean, "the row is as before the open: nothing is unsent");
-    operations.fixture.assert_rows_and_disk_agree();
-}
-
-#[test]
 fn a_close_while_another_writer_holds_the_file_writes_nothing() {
     let operations = OperationsFixture::new();
     let copy = land(&operations, "doc.txt", b"the copy");
@@ -383,27 +332,6 @@ fn a_truncation_of_a_file_open_for_writing_marks_it_written_and_writes_no_row() 
     operations.close(opened.fh);
     assert!(matches!(content_of(&operations, copy), ContentVersion::ChangedHere { size: 3, .. }), "the close says the content changed");
     operations.fixture.assert_rows_and_disk_agree();
-}
-
-#[test]
-fn a_truncation_through_a_handle_whose_row_is_gone_cuts_the_handles_file() {
-    let operations = OperationsFixture::new();
-    let made = operations.make("open.txt", MadeKind::FileOpenedForWriting).unwrap();
-    let id = made.item.local_item_id;
-    operations.write_through(made.fh, b"written");
-    operations.remove("open.txt", ItemKind::File).unwrap();
-    assert_eq!(operations.fixture.find_item(id), None);
-    let rows = operations.fixture.list_items();
-    let fh = made.fh;
-    assert_eq!(operations.run(move |operations| operations.truncate(id, Some(fh), 3)), Ok(()));
-    assert_eq!(operations.run(move |operations| operations.set_modified_time(id, Some(fh), 1_650_000_000, 0)), Ok(()));
-    let (_, backing_file) = operations.fixture.item_handles.find_file_to_write(fh).unwrap();
-    assert_eq!((backing_file.metadata().unwrap().len(), backing_file.metadata().unwrap().mtime()), (3, 1_650_000_000));
-    assert_eq!(operations.fixture.list_items(), rows, "no row is written");
-    // Without the fh there is nothing to answer from.
-    operations.close(fh);
-    assert_eq!(operations.run(move |operations| operations.truncate(id, None, 3)), Err(Errno::ESTALE));
-    assert_eq!(operations.run(move |operations| operations.set_modified_time(id, None, 1, 0)), Err(Errno::ESTALE));
 }
 
 #[test]

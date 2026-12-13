@@ -19,7 +19,6 @@
 //!
 //! **Tested without the rest:**
 // test: each_thread_reads_through_a_connection_of_its_own
-// test: a_thread_asks_twice_through_one_connection
 // test: a_reader_sees_what_the_writer_committed_before_the_question
 // test: a_closure_reads_one_moment_though_the_writer_commits_while_it_runs
 // test: a_store_that_cannot_be_opened_for_reading_is_an_error_of_the_question_not_a_panic

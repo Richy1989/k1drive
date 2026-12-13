@@ -19,8 +19,6 @@
 //! **Tested without the rest**, over the fixture (`item_fixture`):
 // test: a_name_is_looked_up_by_one_read_of_the_local_place
 // test: a_name_that_is_not_utf8_is_looked_up_as_it_was_given
-// test: a_node_whose_row_is_gone_is_stale
-// test: a_node_whose_row_has_no_local_version_is_stale
 // test: a_node_whose_row_is_gone_is_answered_from_the_file_of_the_handle_the_request_carries
 // test: a_row_at_a_name_of_the_daemons_own_is_not_shown
 // test: a_directory_lists_what_the_rows_show_in_it_and_reads_no_disk
@@ -28,7 +26,6 @@
 // test: the_state_attribute_is_the_rows_sync_state_and_whether_it_is_downloading
 // test: the_item_id_attribute_is_the_bindings_and_absent_without_one
 // test: the_sync_mark_is_read_from_the_row_the_running_steps_and_the_plans_answer
-// test: each_case_of_a_node_row_has_its_errno
 // test: a_lookup_in_a_node_that_is_no_shown_directory_has_the_directorys_errno
 // test: a_lookup_while_a_place_change_is_under_way_does_not_wait_and_answers_no_blocks
 // test: a_lookup_racing_renames_never_answers_the_blocks_of_another_items_file
@@ -36,10 +33,8 @@
 // test: a_file_on_disk_has_the_blocks_of_its_backing_file_and_one_not_on_disk_none
 // test: a_directory_lists_neither_hidden_names_nor_what_the_folder_does_not_show_and_lists_ignored_names
 // test: the_folders_own_attributes_are_the_roots_alone
-// test: the_pin_attribute_is_the_rows_pin
 // test: the_pin_attribute_of_a_directory_says_an_exception_below_it
 // test: the_sync_mark_per_case
-// test: the_state_attribute_per_case
 // test: the_state_attribute_of_a_directory_per_case
 // test: the_sync_mark_of_a_directory_per_case
 // test: a_directory_is_answered_by_what_is_below_it

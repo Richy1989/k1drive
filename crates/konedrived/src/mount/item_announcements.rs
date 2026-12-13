@@ -14,7 +14,6 @@
 // test: a_name_that_is_vanishing_is_answered_with_the_item_that_had_it
 // test: a_name_that_is_appearing_is_not_there_yet_for_the_bridge
 // test: any_other_name_is_answered_as_for_everyone
-// test: an_item_moved_is_one_vanishing_and_one_appearing
 // test: each_announcement_is_one_system_call_at_the_path_of_its_place
 // test: an_announcement_whose_directory_or_item_the_rows_no_longer_show_is_no_system_call
 

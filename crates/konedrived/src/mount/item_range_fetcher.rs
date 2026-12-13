@@ -12,13 +12,9 @@
 //! then at the size the mount shows.
 //!
 //! **Tested without the rest**, with a content source the test holds:
-// test: a_range_is_asked_by_the_bindings_item_id_and_answered_from_the_offset_asked
 // test: a_stream_that_starts_elsewhere_than_asked_is_an_error
-// test: a_range_of_a_content_onedrive_no_longer_has_is_stale
-// test: what_the_source_remembers_of_an_item_is_dropped_when_its_content_changes
 // test: an_answer_tells_another_content_by_its_ctag_else_by_its_size_and_time_and_one_that_says_nothing_tells_none
 // test: a_source_that_fails_is_an_error_of_the_read
-// test: a_range_is_refused_at_once_while_onedrive_asks_to_wait_and_fetched_after
 // test: a_range_asked_when_the_wait_starts_is_refused_and_not_waited_for
 // test: an_answer_that_ends_before_the_end_asked_is_an_error
 

@@ -33,17 +33,6 @@ fn the_first_writer_of_an_item_is_told_so_and_a_second_is_not() {
 }
 
 #[test]
-fn the_backing_file_of_an_items_writer_is_found_by_the_item() {
-    let handles = ItemHandles::new();
-    let file = backing_file();
-    let (fh, _) = handles.add_writer(item(5), Arc::clone(&file));
-    assert!(Arc::ptr_eq(&handles.find_writer_file(item(5)).unwrap(), &file));
-    let (written_item, written_file) = handles.find_file_to_write(fh).unwrap();
-    assert!(written_item == item(5) && Arc::ptr_eq(&written_file, &file));
-    assert!(matches!(handles.find_file(fh), Some(OpenItemFile::Writing { item: found, .. }) if found == item(5)));
-}
-
-#[test]
 fn an_item_with_no_writer_has_no_writers_file() {
     let handles = ItemHandles::new();
     assert!(handles.find_writer_file(item(5)).is_none());

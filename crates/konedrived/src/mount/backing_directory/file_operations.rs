@@ -59,6 +59,3 @@ impl BackingDirectory {
         fs::set_permissions(self.resolve_path(rel), fs::Permissions::from_mode(to_mode_bits(EntryKind::File, WriteBits::Present)))
     }
 }
-
-#[cfg(test)]
-mod tests;

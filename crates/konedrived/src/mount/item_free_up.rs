@@ -7,11 +7,8 @@
 //! first, then the file goes — and the mending of a row that says on disk over a file
 //! that is not there.
 //!
-//! **Tested without the rest**, a test per case of the decision, over the fixture:
+//! **Tested without the rest**, over the fixture; the decision's cases in one test of it:
 // test: a_clean_copy_is_freed
-// test: a_pinned_file_is_left
-// test: a_file_changed_here_is_left_its_copy_is_the_only_one
-// test: a_file_open_for_writing_is_left
 // test: a_file_being_downloaded_or_sent_is_left
 // test: a_file_not_on_disk_and_a_directory_have_nothing_to_free
 // test: the_row_says_not_on_disk_before_the_copy_goes

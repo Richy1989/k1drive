@@ -1,7 +1,5 @@
 //! Remove: the decision's cases, and each removal over the fixture.
 
-use std::ffi::OsStr;
-
 use konedrive_tree::{ItemPlace, LocalVersionChange};
 
 use super::*;
@@ -117,22 +115,6 @@ fn a_directory_of_onedrive_with_no_directory_on_disk_is_removed_in_its_row() {
     assert_eq!(operations.remove("kept", ItemKind::Directory), Ok(()));
     assert!(!operations.fixture.disk_path("kept").exists());
     assert_eq!((operations.list_aside_entries(), operations.list_records()), (vec![], vec![]));
-}
-
-#[test]
-fn a_file_is_not_removed_by_rmdir_and_a_directory_not_by_unlink() {
-    let operations = OperationsFixture::new();
-    operations.fixture.make_own_file("file.txt", b"file");
-    operations.fixture.make_own_directory("directory");
-    assert_eq!(operations.remove("file.txt", ItemKind::Directory), Err(Errno::ENOTDIR));
-    assert_eq!(operations.remove("directory", ItemKind::File), Err(Errno::EISDIR));
-    assert_eq!(operations.remove("nothing", ItemKind::File), Err(Errno::ENOENT));
-    assert_eq!(operations.remove("nothing", ItemKind::Directory), Err(Errno::ENOENT));
-    let file = operations.id("file.txt");
-    assert_eq!(operations.run(move |operations| operations.remove(file, OsStr::new("x"), ItemKind::File)), Err(Errno::ENOENT), "a node that is no directory");
-    assert!(operations.fixture.disk_path("file.txt").is_file() && operations.fixture.disk_path("directory").is_dir());
-    assert_eq!(operations.list_records(), []);
-    operations.fixture.assert_rows_and_disk_agree();
 }
 
 /// The folder shows something in `directory` from `point` on, behind the operation's

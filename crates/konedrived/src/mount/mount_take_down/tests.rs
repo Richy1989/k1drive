@@ -22,19 +22,13 @@ fn a_take_down_asked_for_switches_the_folder_to_read_only_and_reports_once() {
     let (access_mode_switch, reported, mount_take_down) = mount_take_down();
     assert!(!mount_take_down.is_asked() && access_mode_switch.is_read_write());
     assert!(reported.lock().unwrap().is_empty());
-    let cause = TakeDownCause::UndoFailed { path: PathBuf::from("docs/a") };
-    mount_take_down.ask(cause.clone());
+    let first = TakeDownCause::UndoFailed { path: PathBuf::from("docs/a") };
+    mount_take_down.ask(first.clone());
     assert!(mount_take_down.is_asked());
     assert!(!access_mode_switch.is_read_write(), "no further change is taken");
-    assert_eq!(*reported.lock().unwrap(), [cause]);
-}
-
-#[test]
-fn a_second_cause_does_not_report_again() {
-    let (access_mode_switch, reported, mount_take_down) = mount_take_down();
-    let first = TakeDownCause::UndoFailed { path: "disk I/O error".into() };
-    mount_take_down.ask(first.clone());
-    mount_take_down.ask(TakeDownCause::UndoFailed { path: PathBuf::from("docs/a") });
+    assert_eq!(*reported.lock().unwrap(), [first.clone()]);
+    // A second cause, and the first again, report nothing.
+    mount_take_down.ask(TakeDownCause::UndoFailed { path: PathBuf::from("docs/b") });
     mount_take_down.ask(first.clone());
     assert_eq!(*reported.lock().unwrap(), [first], "the first cause stands");
     assert!(mount_take_down.is_asked() && !access_mode_switch.is_read_write());

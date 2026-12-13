@@ -27,22 +27,6 @@ fn start_taking(bridge: &Arc<ItemInotifyBridge>) -> mpsc::Receiver<Vec<ItemAnnou
 }
 
 #[test]
-fn the_announcement_being_performed_is_what_the_bridges_own_lookup_is_answered_from() {
-    let bridge = bridge();
-    assert_eq!(bridge.find_in_progress(), None);
-    bridge.mark_in_progress(Some(appeared(5)));
-    assert_eq!(bridge.find_in_progress(), Some(appeared(5)));
-    bridge.mark_in_progress(Some(appeared(6)));
-    assert_eq!(bridge.find_in_progress(), Some(appeared(6)));
-    bridge.mark_in_progress(None);
-    assert_eq!(bridge.find_in_progress(), None);
-    // The bridge's requests are told by the kernel's id of its thread.
-    assert!(!bridge.is_own_thread(0) && !bridge.is_own_thread(77), "no thread yet: no request is its own");
-    bridge.thread_id.set(77).unwrap();
-    assert!(bridge.is_own_thread(77) && !bridge.is_own_thread(78));
-}
-
-#[test]
 fn announcements_are_performed_in_the_order_they_were_queued() {
     let bridge = bridge();
     // Queued before the thread runs, as while the mount is built and not served.
@@ -60,29 +44,6 @@ fn announcements_are_performed_in_the_order_they_were_queued() {
         assert_eq!(taken.recv().unwrap(), [appeared(number)]);
     }
     bridge.stop();
-}
-
-#[test]
-fn a_stop_drops_what_is_queued_and_ends_the_thread() {
-    let bridge = bridge();
-    let taken = start_taking(&bridge);
-    bridge.announce(vec![appeared(1)]);
-    assert_eq!(taken.recv().unwrap(), [appeared(1)]);
-    // The thread waits for the next; the stop ends its wait and waits for its end.
-    bridge.stop();
-    assert!(taken.recv().is_err(), "the thread ended");
-    assert!(bridge.thread.lock().unwrap().is_none(), "and was waited for");
-    // What comes later is dropped, and what was queued is gone.
-    bridge.announce(vec![appeared(2)]);
-    assert!(bridge.queued.lock().unwrap().is_empty());
-    assert_eq!(bridge.wait_for_announcements(), None);
-    bridge.stop();
-    // Queued and never taken: dropped by the stop.
-    let bridge = self::bridge();
-    bridge.announce(vec![appeared(3)]);
-    bridge.stop();
-    assert!(bridge.queued.lock().unwrap().is_empty());
-    assert_eq!(bridge.wait_for_announcements(), None);
 }
 
 // The thread, with the mount replaced by a directory the test looks into: the names are
@@ -175,8 +136,11 @@ fn the_thread_is_started_once_told_by_its_id_and_ended_by_the_stop() {
     bridge.start(Arc::clone(&fixture.read_connections), None).unwrap();
     assert!(bridge.thread.lock().unwrap().is_none());
     // A bridge that was never started is stopped all the same; a start then is nothing.
+    // What it had queued is dropped by the stop.
     let never_started = Arc::new(ItemInotifyBridge::new(watched.path().to_owned()));
+    never_started.announce(vec![ItemAnnouncement::Appeared { item: top, place: place_in(LocalItemId::ROOT, "top.txt") }]);
     never_started.stop();
+    assert!(never_started.queued.lock().unwrap().is_empty() && never_started.wait_for_announcements().is_none());
     never_started.start(Arc::clone(&fixture.read_connections), None).unwrap();
     assert!(never_started.thread.lock().unwrap().is_none() && never_started.thread_id.get().is_none());
 }

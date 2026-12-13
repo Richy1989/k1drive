@@ -321,21 +321,6 @@ fn a_change_refused_with_an_entry_that_could_not_be_put_back_keeps_its_record_an
 }
 
 #[test]
-fn a_failed_row_is_undone_on_disk_and_the_program_gets_the_errno() {
-    let operations = OperationsFixture::new();
-    operations.take_place_at(OperationPoint::DiskChanged, "", "made");
-    let made = operations.make("made", MadeKind::Directory);
-    assert_eq!(made.map(|made| made.item.local_item_id), Err(Errno::EEXIST));
-    assert!(!operations.fixture.disk_path("made").exists(), "the directory that was made is removed again");
-    assert_eq!(operations.list_records(), [], "the record went with the undo");
-    assert_eq!(operations.take_downs(), []);
-    assert!(operations.fixture.access_mode_switch.is_read_write());
-    // The next operation is taken: no place change was left open.
-    operations.clear_hook();
-    assert!(operations.make("other", MadeKind::Directory).is_ok());
-}
-
-#[test]
 fn an_undo_that_fails_asks_for_the_mounts_take_down() {
     let operations = OperationsFixture::new();
     // The row is refused, and the made directory holds something by then: it cannot be

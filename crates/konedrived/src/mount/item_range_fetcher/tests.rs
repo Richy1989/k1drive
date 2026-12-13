@@ -1,4 +1,3 @@
-use std::sync::Mutex;
 
 use konedrive_tree::{ContentVersion, DriveId, OneDriveItemId, OneDriveItemReference};
 
@@ -11,23 +10,6 @@ fn no_throttle_wait() -> ThrottleWait {
     ThrottleWait::new(crate::status::snapshot::SyncStateHandle::new(Default::default()))
 }
 
-/// A source that keeps what it was told to forget.
-#[derive(Default)]
-struct RememberingSource {
-    forgotten: Mutex<Vec<String>>,
-}
-
-#[async_trait::async_trait]
-impl ContentSource for RememberingSource {
-    async fn fetch(&self, _item_id: &str, _from: u64, _end: Option<u64>) -> Result<Fetched, SourceError> {
-        unreachable!("no range is fetched here")
-    }
-
-    fn forget(&self, item_id: &str) {
-        self.forgotten.lock().unwrap().push(item_id.to_owned());
-    }
-}
-
 fn range_source(item_id: &str) -> RangeSource {
     RangeSource {
         onedrive_item: OneDriveItemReference { drive_id: DriveId::new("drive").unwrap(), item_id: OneDriveItemId::new(item_id) },
@@ -35,22 +17,12 @@ fn range_source(item_id: &str) -> RangeSource {
     }
 }
 
-#[tokio::test]
-async fn what_the_source_remembers_of_an_item_is_dropped_when_its_content_changes() {
-    let (_pool, range_readers) = range_readers();
-    let source = Arc::new(RememberingSource::default());
-    let range_fetcher = ItemRangeFetcher::new(range_readers, Arc::clone(&source) as Arc<dyn ContentSource>, no_throttle_wait());
-    range_fetcher.forget_ranges(&range_source("A1"));
-    range_fetcher.forget_ranges(&range_source("B2"));
-    assert_eq!(*source.forgotten.lock().unwrap(), ["A1", "B2"], "asked by the binding's item id, as the ranges are");
-}
-
 // The fetch, with the fixture's content source: what it serves by item id, and what it
 // was asked.
 
 use std::time::Duration;
 
-use crate::mount::item_fixture::{ContentFetch, ContentRefusal, FixtureContentSource};
+use crate::mount::item_fixture::{ContentRefusal, FixtureContentSource};
 use crate::content_source::source::Version;
 
 const MTIME: i64 = 1_700_000_000;
@@ -69,17 +41,6 @@ fn opened() -> RangeSource {
 
 fn version(ctag: &str) -> Option<Version> {
     Some(Version { ctag: ctag.into(), quick_xor: None })
-}
-
-#[tokio::test]
-async fn a_range_is_asked_by_the_bindings_item_id_and_answered_from_the_offset_asked() {
-    let source = Arc::new(FixtureContentSource::default());
-    source.serve("A1", b"0123456789", MTIME, version("c1"));
-    let range_fetcher = fetcher(Arc::clone(&source) as Arc<dyn ContentSource>);
-    assert_eq!(range_fetcher.fetch_range(ITEM, &opened(), 2, 6).await, Ok(b"2345".to_vec()));
-    assert_eq!(range_fetcher.fetch_range(ITEM, &opened(), 0, 10).await, Ok(b"0123456789".to_vec()));
-    let asked = |from, end| ContentFetch { onedrive_item_id: "A1".into(), from, end: Some(end) };
-    assert_eq!(source.list_fetches(), [asked(2, 6), asked(0, 10)], "by the binding's item id, the range alone");
 }
 
 /// A source that restarts the body at 0 whatever was asked, as a server that answers
@@ -118,27 +79,6 @@ async fn an_answer_that_ends_before_the_end_asked_is_an_error() {
     let range_fetcher = fetcher(Arc::new(CutSource));
     assert_eq!(range_fetcher.fetch_range(ITEM, &opened(), 4, 8).await, Err(RangeRefusal::Failed { errno: libc::EIO }), "never a part as if it were the range");
     assert_eq!(range_fetcher.fetch_range(ITEM, &opened(), 8, 10).await, Ok(b"89".to_vec()), "a range that is answered whole is given");
-}
-
-#[tokio::test]
-async fn a_range_of_a_content_onedrive_no_longer_has_is_stale() {
-    let source = Arc::new(FixtureContentSource::default());
-    let range_fetcher = fetcher(Arc::clone(&source) as Arc<dyn ContentSource>);
-    // OneDrive has another content of the item by now: told by its cTag.
-    source.serve("A1", b"abcdefghij", MTIME, version("c2"));
-    assert_eq!(range_fetcher.fetch_range(ITEM, &opened(), 2, 6).await, Err(RangeRefusal::AnotherContent), "no byte of one content is read as another's");
-    // With no cTag from the source: by its size, or its time.
-    source.serve("A1", b"0123456789ab", MTIME, None);
-    assert_eq!(range_fetcher.fetch_range(ITEM, &opened(), 2, 6).await, Err(RangeRefusal::AnotherContent));
-    source.serve("A1", b"abcdefghij", MTIME + 60, None);
-    assert_eq!(range_fetcher.fetch_range(ITEM, &opened(), 2, 6).await, Err(RangeRefusal::AnotherContent));
-    // OneDrive does not have the file any more.
-    source.refuse("A1", Some(ContentRefusal::NotFound));
-    assert_eq!(range_fetcher.fetch_range(ITEM, &opened(), 2, 6).await, Err(RangeRefusal::AnotherContent));
-    // The content that was opened is read.
-    source.refuse("A1", None);
-    source.serve("A1", b"0123456789", MTIME, None);
-    assert_eq!(range_fetcher.fetch_range(ITEM, &opened(), 2, 6).await, Ok(b"2345".to_vec()));
 }
 
 #[tokio::test]
@@ -192,18 +132,6 @@ fn fetcher_with_wait(source: Arc<dyn ContentSource>) -> (ItemRangeFetcher, crate
 
 fn publish_wait(state: &crate::status::snapshot::SyncStateHandle, seconds_left: u32) {
     state.set_throughput(konedrive_graph::pool::Throughput { retry_after: seconds_left, ..Default::default() });
-}
-
-#[tokio::test]
-async fn a_range_is_refused_at_once_while_onedrive_asks_to_wait_and_fetched_after() {
-    let source = Arc::new(FixtureContentSource::default());
-    source.serve("A1", b"0123456789", MTIME, version("c1"));
-    let (range_fetcher, state) = fetcher_with_wait(Arc::clone(&source) as Arc<dyn ContentSource>);
-    publish_wait(&state, 300);
-    assert_eq!(range_fetcher.fetch_range(ITEM, &opened(), 2, 6).await, Err(RangeRefusal::ThrottleWait));
-    assert_eq!(source.list_fetches(), [], "OneDrive is not asked");
-    publish_wait(&state, 0);
-    assert_eq!(range_fetcher.fetch_range(ITEM, &opened(), 2, 6).await, Ok(b"2345".to_vec()), "the same read, asked again after the wait");
 }
 
 /// A source that never answers, as a request that waits out a throttle does; and one

@@ -85,12 +85,8 @@ fn a_file_a_writer_held_open_that_is_gone_from_disk_leaves_as_any_other_file_doe
     }
 }
 
-// Row 2: a file whose content is not on disk, and a file marked as the whole copy of that item.
-
-#[test]
-fn the_whole_copy_of_a_file_that_is_not_on_disk_landed_before_its_row() {
-    assert_eq!(decide_finding(NOT_DOWNLOADED, file(OfRowAtPlace, Whole, Same)), DiskFinding::CopyLandedBeforeRow);
-}
+// Row 2, the one case of a file whose content is not on disk and a file marked as the whole copy
+// of that item, is tested over a backing directory: `tests/table_rows.rs`.
 
 // Row 3: a file whose content is not on disk, and any other file.
 
@@ -107,11 +103,6 @@ fn any_other_file_at_a_file_that_is_not_on_disk_is_content_changed_here() {
 // Row 4: an item OneDrive has, and nothing or an entry of the other kind.
 
 #[test]
-fn a_copy_of_onedrive_that_is_gone_is_not_shown_any_more() {
-    assert_eq!(decide_finding(COPY, PlaceEntry::Nothing), DiskFinding::NotShownAnyMore);
-}
-
-#[test]
 fn an_item_of_onedrive_with_an_entry_of_the_other_kind_at_its_name_is_not_shown_any_more() {
     for entry in every_directory() {
         assert_eq!(decide_finding(COPY, entry), DiskFinding::NotShownAnyMore, "{entry:?}");
@@ -120,13 +111,6 @@ fn an_item_of_onedrive_with_an_entry_of_the_other_kind_at_its_name_is_not_shown_
     for entry in every_file() {
         assert_eq!(decide_finding(ONEDRIVE_DIRECTORY, entry), DiskFinding::NotShownAnyMore, "{entry:?}");
     }
-}
-
-/// The rows of these say that nothing of the item is on disk: nothing there is what they say.
-#[test]
-fn a_file_that_is_not_downloaded_and_a_directory_of_onedrive_have_nothing_on_disk_and_stay() {
-    assert_eq!(decide_finding(NOT_DOWNLOADED, PlaceEntry::Nothing), DiskFinding::NothingChanged);
-    assert_eq!(decide_finding(ONEDRIVE_DIRECTORY, PlaceEntry::Nothing), DiskFinding::NothingChanged);
 }
 
 // Row 5: an item OneDrive never had, and nothing or an entry of the other kind.
@@ -168,11 +152,6 @@ fn any_other_entry_no_row_has_is_a_new_item() {
         }
         assert_eq!(decide_finding(PlaceRow::Nothing, PlaceEntry::Directory { mark }), DiskFinding::Made, "{mark:?}");
     }
-}
-
-#[test]
-fn nothing_where_no_row_is_is_nothing() {
-    assert_eq!(decide_finding(PlaceRow::Nothing, PlaceEntry::Nothing), DiskFinding::NothingChanged);
 }
 
 /// No row and no entry gives a finding that removes or moves an item of OneDrive: the only

@@ -10,16 +10,10 @@
 //! the file is downloaded. A reader of a file that is not on disk reads ONE content: the
 //! one it was opened as.
 //!
-//! **Tested without the rest**, a test per case:
-// test: a_file_on_disk_is_opened_from_its_backing_file
-// test: a_file_not_on_disk_is_opened_by_its_item_and_its_content_and_nothing_on_disk
-// test: a_reader_whose_content_landed_since_reads_the_backing_file
+//! **Tested without the rest**, the cases the tests of `item_kernel_requests` do not reach:
 // test: a_reader_whose_content_landed_and_which_a_writer_opened_since_reads_the_backing_file
-// test: a_reader_whose_row_is_gone_is_stale
 // test: a_reader_whose_item_shows_another_content_by_now_is_stale
 // test: a_file_with_no_binding_and_nothing_on_disk_cannot_be_read
-// test: a_range_is_asked_of_the_drive_and_the_item_the_binding_names
-// test: a_directory_and_an_item_the_folder_does_not_show_are_not_opened_to_be_read
 
 use fuser::Errno;
 use konedrive_tree::{ContentPresence, ContentVersion, Item, ItemKind, OneDriveItemReference};

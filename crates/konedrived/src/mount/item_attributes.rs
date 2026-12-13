@@ -9,18 +9,11 @@
 //! times of a file a program holds open for writing. And the kernel's node id is the local
 //! item id (`docs/design/sync.md` §2.4).
 //!
-//! **Tested without the rest**, a test per case of [`SizeAndTimes`] and per kind:
-// test: a_files_size_and_times_are_its_local_contents
-// test: a_file_open_for_writing_has_the_size_and_times_of_its_backing_file
-// test: a_files_blocks_are_its_backing_files_and_none_when_it_is_not_on_disk
-// test: a_directory_has_the_times_the_decision_gives_it
+//! **Tested without the rest**, the mode and the time; the cases of [`SizeAndTimes`] are
+//! tested through `item_lookup`:
 // test: a_read_only_folder_shows_no_write_bit
 // test: a_file_with_its_executable_bit_is_shown_executable_and_a_directory_as_ever
 // test: the_owners_executable_bit_is_all_of_a_mode_that_is_kept
-// test: an_item_the_folder_does_not_show_has_no_attributes
-// test: the_node_id_of_an_item_is_its_local_item_id_and_back
-// test: a_file_whose_handle_outlived_its_row_has_the_attributes_of_the_handles_file
-// test: a_name_that_is_vanishing_has_attributes_of_its_kind_and_nothing_else
 // test: a_time_before_1970_is_shown_as_it_is
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};

@@ -34,13 +34,3 @@ fn the_holding_directory_of_an_older_konedrive_makes_it_an_older_konedrives() {
     fs::write(dir.path().join("own.txt"), b"mine").unwrap();
     assert!(holds_legacy_placeholders(dir.path()));
 }
-
-/// No mount is put over such a folder: its backing directory is not opened, and the refusal
-/// says why.
-#[test]
-fn a_folder_of_an_older_konedrive_is_refused_as_a_backing_directory() {
-    let dir = tempfile::tempdir().unwrap();
-    fs::create_dir(dir.path().join(crate::folder::disk::HOLDING)).unwrap();
-    let refused = crate::mount::backing_directory::BackingDirectory::open(dir.path()).err().expect("the folder is refused");
-    assert!(matches!(refused, crate::mount::backing_directory::OpenRefusal::LegacyPlaceholders), "{refused:?}");
-}

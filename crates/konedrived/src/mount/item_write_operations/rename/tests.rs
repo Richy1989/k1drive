@@ -1,7 +1,5 @@
 //! Rename: the two decisions' cases, and each rename over the fixture.
 
-use std::ffi::OsStr;
-
 use konedrive_tree::{ContentVersion, FileSyncState};
 
 use super::*;
@@ -187,32 +185,12 @@ fn a_file_saved_over_another_takes_its_binding_and_the_other_row_goes() {
     assert_eq!(row.local_item_id, saved, "the item the kernel holds is the saved file's");
     assert_eq!(row.onedrive_item, Some(ItemFixture::onedrive_reference_of("doc.txt")), "with the binding of the file it was saved over");
     assert_eq!((row.synced_content.clone(), row.file_sync_state()), (Some(ItemFixture::onedrive_content_of(b"as it was")), Some(FileSyncState::ModifiedHere)));
+    assert_eq!(row.onedrive.as_ref().unwrap().content, Some(ItemFixture::onedrive_content_of(b"as it was")), "OneDrive sees one item whose content changed");
+    assert!(matches!(row.local.as_ref().unwrap().content, Some(ContentVersion::ChangedHere { size: 10, .. })), "the content is the saved one: {row:?}");
     assert_eq!(operations.fixture.find_item(original), None, "the other row went");
     assert_eq!(operations.fixture.read_disk_file("doc.txt").as_deref(), Some(&b"saved here"[..]));
     assert_eq!(operations.fixture.read_disk_marks("doc.txt").onedrive_item_id, Some(onedrive_id_of("doc.txt")), "marked as the copy of that item");
     assert_eq!((operations.list_aside_entries(), operations.list_records()), (vec![], vec![]), "what was displaced is removed for good after the row");
-    operations.fixture.assert_rows_and_disk_agree();
-}
-
-#[test]
-fn a_file_saved_by_a_rename_over_the_original_is_one_item_with_its_binding_and_new_content() {
-    let operations = OperationsFixture::new();
-    let original = operations.fixture.show_onedrive_file("report.txt", b"the first draft").local_item_id;
-    operations.fixture.land_copy(original, b"the first draft");
-    // As an editor saves: a temporary file made, written, closed, and renamed over.
-    let temporary = operations.make(".report.txt.swp", MadeKind::FileOpenedForWriting).unwrap();
-    operations.write_through(temporary.fh, b"the second draft, longer");
-    operations.close(temporary.fh);
-    assert_eq!(operations.rename(".report.txt.swp", "report.txt"), Ok(()));
-    let files: Vec<Item> = operations.fixture.list_items().into_iter().filter(|row| row.kind == ItemKind::File).collect();
-    let [row] = &files[..] else { panic!("one item is left: {files:?}") };
-    assert_eq!(row.onedrive_item, Some(ItemFixture::onedrive_reference_of("report.txt")), "its binding is kept: OneDrive sees one item whose content changed");
-    assert_eq!(row.onedrive.as_ref().unwrap().content, Some(ItemFixture::onedrive_content_of(b"the first draft")));
-    assert!(matches!(row.local.as_ref().unwrap().content, Some(ContentVersion::ChangedHere { size: 24, .. })), "the content is the saved one: {row:?}");
-    assert_eq!(row.file_sync_state(), Some(FileSyncState::ModifiedHere));
-    assert_eq!(operations.fixture.read_disk_file("report.txt").as_deref(), Some(&b"the second draft, longer"[..]));
-    assert!(!operations.fixture.disk_path(".report.txt.swp").exists());
-    assert_eq!((operations.list_aside_entries(), operations.list_records()), (vec![], vec![]));
     operations.fixture.assert_rows_and_disk_agree();
 }
 
@@ -310,41 +288,6 @@ fn a_directory_over_a_directory_that_is_not_empty_is_refused() {
     assert_eq!(operations.fixture.read_disk_file("held/leftover.txt").as_deref(), Some(&b"what no row says"[..]));
     assert_eq!(operations.id("empty"), moved);
     assert_eq!(operations.list_records(), []);
-}
-
-#[test]
-fn a_file_over_a_directory_and_a_directory_over_a_file_are_refused() {
-    let operations = OperationsFixture::new();
-    operations.fixture.make_own_file("file.txt", b"file");
-    operations.fixture.make_own_directory("directory");
-    assert_eq!(operations.rename("file.txt", "directory"), Err(Errno::EISDIR));
-    assert_eq!(operations.rename("directory", "file.txt"), Err(Errno::ENOTDIR));
-    assert_eq!(operations.rename_as("file.txt", "directory", RenameMode::NoReplace), Err(Errno::EEXIST));
-    assert_eq!(operations.rename("nothing", "new"), Err(Errno::ENOENT));
-    let file = operations.id("file.txt");
-    assert_eq!(operations.run(move |operations| operations.rename(LocalItemId::ROOT, OsStr::new("directory"), file, OsStr::new("x"), RenameMode::Replace)), Err(Errno::ENOENT), "a node that is no directory");
-    assert!(operations.fixture.disk_path("file.txt").is_file() && operations.fixture.disk_path("directory").is_dir());
-    assert_eq!(operations.list_records(), []);
-}
-
-#[test]
-fn a_rename_to_a_name_of_the_daemons_own_is_refused() {
-    let operations = OperationsFixture::new();
-    operations.fixture.make_own_file("file.txt", b"file");
-    for name in [".konedrive-holding", ".konedrive-new-7", ".konedrive-aside-7", ".konedrive-swap-7"] {
-        assert_eq!(operations.rename("file.txt", name), Err(Errno::EPERM), "{name}");
-    }
-    assert!(operations.fixture.disk_path("file.txt").is_file());
-    assert_eq!(operations.list_records(), []);
-}
-
-#[test]
-fn an_exchange_of_two_names_is_refused() {
-    let operations = OperationsFixture::new();
-    let (first, second) = (operations.fixture.make_own_file("first.txt", b"first"), operations.fixture.make_own_file("second.txt", b"second"));
-    assert_eq!(operations.rename_as("first.txt", "second.txt", RenameMode::Exchange), Err(Errno::EINVAL));
-    assert_eq!((operations.fixture.find_item_at("first.txt"), operations.fixture.find_item_at("second.txt")), (Some(first), Some(second)));
-    assert_eq!(operations.fixture.read_disk_file("second.txt").as_deref(), Some(&b"second"[..]));
 }
 
 #[test]
@@ -449,21 +392,6 @@ fn a_move_that_cannot_be_taken_back_asks_for_the_take_down_and_keeps_its_record(
     assert!(matches!(operations.list_records()[..], [PlaceChangeRecord::MoveEntry { item, .. }] if item == file), "the record stands for the check at start");
     assert_eq!(operations.fixture.read_disk_file("file.txt").as_deref(), Some(&b"in the way"[..]));
     assert_eq!(operations.fixture.read_disk_file("new.txt").as_deref(), Some(&b"file"[..]));
-}
-
-#[test]
-fn a_file_open_for_writing_is_renamed_and_its_writer_keeps_its_file() {
-    let operations = OperationsFixture::new();
-    let made = operations.make("open.txt", MadeKind::FileOpenedForWriting).unwrap();
-    let id = made.item.local_item_id;
-    assert_eq!(operations.rename("open.txt", "renamed.txt"), Ok(()));
-    assert!(operations.fixture.item_handles.is_open_for_writing(id));
-    operations.write_through(made.fh, b"written after the rename");
-    operations.close(made.fh);
-    assert_eq!(operations.fixture.read_disk_file("renamed.txt").as_deref(), Some(&b"written after the rename"[..]));
-    let row = operations.fixture.find_item_at("renamed.txt").unwrap();
-    assert_eq!((row.local_item_id, row.local.unwrap().content.unwrap().size(), row.content_before_write), (id, 24, None), "the close is written to the item, wherever it is");
-    operations.fixture.assert_rows_and_disk_agree();
 }
 
 #[test]

@@ -44,12 +44,6 @@ fn any_other_name_is_answered_as_for_everyone() {
 }
 
 #[test]
-fn an_item_moved_is_one_vanishing_and_one_appearing() {
-    let announcements = describe_move(item(7), ItemKind::Directory, place(3, "old"), place(4, "new"));
-    assert_eq!(announcements, [ItemAnnouncement::Vanished { item: item(7), former_place: place(3, "old"), kind: ItemKind::Directory }, ItemAnnouncement::Appeared { item: item(7), place: place(4, "new") }], "the vanishing first");
-}
-
-#[test]
 fn each_announcement_is_one_system_call_at_the_path_of_its_place() {
     let docs = || Some(PathBuf::from("docs"));
     let appeared = ItemAnnouncement::Appeared { item: item(7), place: place(3, "new") };

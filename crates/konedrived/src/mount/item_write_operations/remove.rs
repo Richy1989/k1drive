@@ -23,7 +23,6 @@
 // test: a_file_not_on_disk_is_removed_with_no_disk_change
 // test: a_directory_the_folder_shows_something_in_is_not_removed
 // test: a_directory_of_onedrive_with_no_directory_on_disk_is_removed_in_its_row
-// test: a_file_is_not_removed_by_rmdir_and_a_directory_not_by_unlink
 // test: a_row_refused_after_the_disk_puts_the_entry_back
 // test: an_entry_that_cannot_be_put_back_asks_for_the_take_down_and_keeps_its_record
 // test: a_directory_that_holds_what_no_row_says_stays_on_disk_unmarked_and_its_row_goes

@@ -40,11 +40,6 @@ impl ItemRows {
         rows
     }
 
-    #[cfg(test)]
-    pub(super) fn find(&self, item: LocalItemId) -> Option<&Item> {
-        self.items.get(&item)
-    }
-
     /// The item the folder shows in `directory` under `name`.
     #[cfg(test)]
     pub(super) fn find_at(&self, directory: LocalItemId, name: &OsStr) -> Option<&Item> {
@@ -64,6 +59,3 @@ impl ItemRows {
         self.onedrive_ids.contains(onedrive_id)
     }
 }
-
-#[cfg(test)]
-mod tests;

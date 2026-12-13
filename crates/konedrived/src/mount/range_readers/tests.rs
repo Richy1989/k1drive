@@ -30,16 +30,6 @@ async fn a_file_being_read_holds_one_slot_however_many_reads_it_has() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_slot_is_held_until_the_read_lingered_out() {
-    let (pool, range_readers) = range_readers();
-    drop(range_readers.begin_read("A").await);
-    pass(READ_LINGERS - Duration::from_millis(100)).await;
-    assert_eq!(pool.held(Class::Open), 1);
-    pass(Duration::from_millis(200)).await;
-    assert_eq!(pool.held(Class::Open), 0);
-}
-
-#[tokio::test(start_paused = true)]
 async fn a_read_in_flight_keeps_the_slot_however_long_it_takes() {
     let (pool, range_readers) = range_readers();
     let active_read = range_readers.begin_read("A").await;

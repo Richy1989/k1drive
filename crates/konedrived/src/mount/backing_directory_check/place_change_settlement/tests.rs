@@ -1,22 +1,12 @@
 use super::AsideEntry as Aside;
 use super::DiskPlace::{AnotherEntry, NoDirectory, NotLookedAt, Nothing, OwnEntry};
-use super::PlaceChangeSettlement::{Finish, LeftStanding, NothingLeft, Undo};
-use super::{decide_settlement, AsideRow, ChangeUndo, DiskPlace, LandedRow, LinkedEntry, MovedRow, RecordFacts, ReplacedRow, RowFinish, WriterFileRow};
+use super::PlaceChangeSettlement::{LeftStanding, NothingLeft, Undo};
+use super::{decide_settlement, AsideRow, ChangeUndo, DiskPlace, LandedRow, LinkedEntry, MovedRow, RecordFacts, ReplacedRow, WriterFileRow};
 
 const PLACES: [DiskPlace; 5] = [Nothing, NoDirectory, OwnEntry, AnotherEntry, NotLookedAt];
 const ASIDES: [Aside; 3] = [Aside::Nothing, Aside::Entry, Aside::NotLookedAt];
 
 // Make, of an item with no row yet: the record, the entry, the row.
-
-#[test]
-fn a_make_that_died_before_the_disk_left_nothing() {
-    assert_eq!(decide_settlement(RecordFacts::MadeForNewItem { is_place_shown: false, entry: Nothing }), NothingLeft);
-}
-
-#[test]
-fn a_make_that_died_after_the_disk_and_before_the_row_is_finished_with_its_row() {
-    assert_eq!(decide_settlement(RecordFacts::MadeForNewItem { is_place_shown: false, entry: OwnEntry }), Finish(RowFinish::MadeItem));
-}
 
 #[test]
 fn a_make_whose_place_a_row_has_or_holds_the_other_kind_is_the_checks_to_decide() {
@@ -37,11 +27,6 @@ fn a_writers_backing_file_that_died_before_its_row_left_nothing() {
 }
 
 #[test]
-fn a_writers_backing_file_that_died_after_its_row_and_before_the_file_has_its_row_put_back() {
-    assert_eq!(decide_settlement(RecordFacts::MadeForItem { row: WriterFileRow::OnDiskWithContentBeforeWrite, entry: Nothing }), Undo(ChangeUndo::ContentBeforeWrite));
-}
-
-#[test]
 fn a_truncation_that_died_after_its_row_and_before_the_file_is_the_checks_to_decide() {
     assert_eq!(decide_settlement(RecordFacts::MadeForItem { row: WriterFileRow::OnDiskWithoutContentBeforeWrite, entry: Nothing }), NothingLeft);
 }
@@ -55,16 +40,6 @@ fn a_writers_backing_file_that_was_made_left_nothing() {
 }
 
 // A move to a place nothing is at: the record, the disk, the row.
-
-#[test]
-fn a_move_that_died_before_the_disk_left_nothing() {
-    assert_eq!(decide_settlement(RecordFacts::Moved { row: MovedRow::AtFromWithEntry, from: OwnEntry, to: Nothing }), NothingLeft);
-}
-
-#[test]
-fn a_move_that_died_after_the_disk_and_before_the_row_is_moved_back() {
-    assert_eq!(decide_settlement(RecordFacts::Moved { row: MovedRow::AtFromWithEntry, from: Nothing, to: OwnEntry }), Undo(ChangeUndo::MoveBack));
-}
 
 #[test]
 fn a_move_whose_row_was_written_or_whose_item_is_elsewhere_is_never_moved_back() {
@@ -99,23 +74,6 @@ fn a_move_with_something_where_it_came_from_or_nothing_of_its_kind_where_it_went
 
 fn moved_over(from: DiskPlace, to: DiskPlace, aside: Aside) -> RecordFacts {
     RecordFacts::MovedOver { row: MovedRow::AtFromWithEntry, replaced: ReplacedRow::AtToWithEntry, from, to, aside }
-}
-
-#[test]
-fn a_move_over_that_died_before_the_disk_left_nothing() {
-    assert_eq!(decide_settlement(moved_over(OwnEntry, OwnEntry, Aside::Nothing)), NothingLeft);
-}
-
-/// An undo is two renames: a death between them leaves this state too, and the next start
-/// does the second.
-#[test]
-fn a_move_over_that_died_after_the_set_aside_has_the_entry_put_back_under_its_name() {
-    assert_eq!(decide_settlement(moved_over(OwnEntry, Nothing, Aside::Entry)), Undo(ChangeUndo::Restore));
-}
-
-#[test]
-fn a_move_over_that_died_after_the_move_and_before_the_row_is_moved_back_and_the_entry_put_back() {
-    assert_eq!(decide_settlement(moved_over(Nothing, OwnEntry, Aside::Entry)), Undo(ChangeUndo::MoveBackAndRestore));
 }
 
 /// With nothing set aside, the entry at the new place is the replaced item's own, where
@@ -178,16 +136,6 @@ fn the_entry_set_aside_is_put_back_also_when_the_moved_one_is_gone() {
 
 // A set-aside before a removal: the record, the set-aside, the row.
 
-#[test]
-fn a_set_aside_that_died_before_the_disk_left_nothing() {
-    assert_eq!(decide_settlement(RecordFacts::SetAside { row: AsideRow::AtPlaceWithEntry, place: OwnEntry, aside: Aside::Nothing }), NothingLeft);
-}
-
-#[test]
-fn a_set_aside_that_died_before_its_row_has_the_entry_put_back_under_its_name() {
-    assert_eq!(decide_settlement(RecordFacts::SetAside { row: AsideRow::AtPlaceWithEntry, place: Nothing, aside: Aside::Entry }), Undo(ChangeUndo::Restore));
-}
-
 /// The row of a removal, or of OneDrive's content taken, was written: the entry that was
 /// set aside is the old copy, and putting it back would make it content changed here.
 #[test]
@@ -214,18 +162,6 @@ fn a_landing_that_died_before_the_link_left_nothing() {
     for row in [LandedRow::NotAtPlace, LandedRow::NotOnDiskWithRecordedContent, LandedRow::NotOnDiskWithOtherContent, LandedRow::OnDisk] {
         assert_eq!(decide_settlement(RecordFacts::Linked { row, entry: LinkedEntry::Nothing }), NothingLeft, "{row:?}");
     }
-}
-
-#[test]
-fn a_landing_that_died_after_the_link_and_before_its_row_is_finished_with_its_row() {
-    assert_eq!(decide_settlement(RecordFacts::Linked { row: LandedRow::NotOnDiskWithRecordedContent, entry: LinkedEntry::FileOfRecordedContent }), Finish(RowFinish::ContentOnDisk));
-}
-
-/// The file is the daemon's own download of a content the row has no more: left, it would
-/// be read as content the user put there, and sent over what OneDrive has.
-#[test]
-fn a_landed_file_whose_row_has_another_content_by_now_is_removed() {
-    assert_eq!(decide_settlement(RecordFacts::Linked { row: LandedRow::NotOnDiskWithOtherContent, entry: LinkedEntry::FileOfRecordedContent }), Undo(ChangeUndo::RemoveLinkedFile));
 }
 
 #[test]

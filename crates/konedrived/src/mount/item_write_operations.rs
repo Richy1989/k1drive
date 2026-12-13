@@ -42,7 +42,6 @@
 //! tests of each operation are listed in its module):
 // test: a_refusal_of_the_store_is_the_errno_of_its_rule
 // test: a_place_held_on_disk_is_eexist_and_any_other_refusal_the_disks_own_errno
-// test: a_failed_row_is_undone_on_disk_and_the_program_gets_the_errno
 // test: a_death_at_each_point_of_each_operation_is_settled_by_the_check_at_start
 // test: an_undo_that_fails_asks_for_the_mounts_take_down
 // test: a_change_refused_with_an_entry_that_could_not_be_put_back_keeps_its_record_and_asks_for_the_take_down

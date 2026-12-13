@@ -32,14 +32,8 @@ fn each_thread_reads_through_a_connection_of_its_own() {
     assert_eq!(connections.count_connections(), 2);
     assert_eq!(read_root_names(connections), ["a.txt"]);
     assert_eq!(connections.count_connections(), 3, "this thread's too");
-}
-
-#[test]
-fn a_thread_asks_twice_through_one_connection() {
-    let fixture = ItemFixture::new();
-    assert_eq!(read_root_names(&fixture.read_connections), Vec::<String>::new());
-    assert_eq!(read_root_names(&fixture.read_connections), Vec::<String>::new());
-    assert_eq!(fixture.read_connections.count_connections(), 1);
+    assert_eq!(read_root_names(connections), ["a.txt"]);
+    assert_eq!(connections.count_connections(), 3, "a thread that asks twice asks through one connection");
 }
 
 #[test]

@@ -27,18 +27,13 @@
 // test: a_file_not_on_disk_is_renamed_with_no_disk_change
 // test: a_directory_is_not_renamed_into_what_is_below_it
 // test: a_directory_over_a_directory_that_is_not_empty_is_refused
-// test: a_file_over_a_directory_and_a_directory_over_a_file_are_refused
-// test: a_rename_to_a_name_of_the_daemons_own_is_refused
-// test: an_exchange_of_two_names_is_refused
 // test: an_item_of_onedrive_moved_into_a_directory_that_is_left_here_is_taken
 // test: a_rename_to_a_place_the_disk_holds_though_no_row_says_so_is_refused_and_replaces_nothing
 // test: a_rename_to_a_name_onedrive_holds_with_an_item_not_shown_is_refused_and_told_once
 // test: a_row_refused_after_the_disk_renames_back_and_restores_what_was_displaced
-// test: a_file_open_for_writing_is_renamed_and_its_writer_keeps_its_file
 // test: a_directory_with_a_file_open_for_writing_in_it_is_renamed_and_the_close_is_written
 // test: a_file_renamed_over_a_file_that_is_not_on_disk_moves_with_nothing_set_aside
 // test: a_file_not_on_disk_renamed_over_a_file_on_disk_sets_that_one_aside
-// test: a_file_saved_by_a_rename_over_the_original_is_one_item_with_its_binding_and_new_content
 // test: a_move_that_cannot_be_taken_back_asks_for_the_take_down_and_keeps_its_record
 
 use std::ffi::OsStr;

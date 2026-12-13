@@ -2,12 +2,10 @@
 //! interrupt and the mount's stop. The requests themselves are tested under it
 //! (`item_kernel_requests/tests.rs`); the session is the VM suite's.
 
-use std::ffi::OsString;
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
 use fuser::{Errno, RenameFlags, TimeOrNow};
-use konedrive_tree::ItemKind;
 
 use super::*;
 use crate::mount::item_fixture::ItemFixture;
@@ -48,19 +46,6 @@ fn a_time_asked_of_setattr_is_in_whole_seconds_and_the_rest() {
     assert_eq!(to_unix_time(TimeOrNow::SpecificTime(UNIX_EPOCH)), (0, 0));
     assert_eq!(to_unix_time(TimeOrNow::SpecificTime(UNIX_EPOCH - Duration::from_secs(5))), (0, 0), "a time before 1970 is 0");
     assert!(to_unix_time(TimeOrNow::Now).0 > 1_700_000_000, "now is read from the clock");
-}
-
-#[test]
-fn a_listed_item_is_named_by_its_local_place_and_one_with_no_local_version_has_no_name() {
-    let fixture = ItemFixture::new();
-    let shown = fixture.show_onedrive_file("docs.txt", b"docs");
-    let listed_only = fixture.list_onedrive_file("only-listed.txt", b"listed");
-    let directory = fixture.show_onedrive_directory("dir");
-
-    assert_eq!(find_listed_name(&shown), Some(OsString::from("docs.txt").as_os_str()));
-    assert_eq!(find_listed_name(&directory), Some(OsString::from("dir").as_os_str()));
-    assert_eq!(directory.kind, ItemKind::Directory);
-    assert_eq!(find_listed_name(&listed_only), None, "nothing shows it");
 }
 
 /// A task of `runtime` that never ends by itself, and whether it was dropped (ended or

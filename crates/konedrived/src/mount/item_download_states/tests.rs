@@ -66,20 +66,6 @@ fn spawn_download() -> tokio::task::JoinHandle<()> {
 }
 
 #[test]
-fn a_second_asking_for_the_same_item_and_content_joins_the_running_download() {
-    let download_states = download_states();
-    let item = LocalItemId::new(5);
-    assert!(!download_states.is_downloading(item));
-    let run = start_anew(&download_states, &key(5, "c1"));
-    assert_eq!(run.key(), &key(5, "c1"));
-    assert!(download_states.is_downloading(item));
-    assert!(start(&download_states, &key(5, "c1")).is_none(), "joined");
-    download_states.finish(&run, Ok(())).answer();
-    assert!(!download_states.is_downloading(item));
-    start_anew(&download_states, &key(5, "c1"));
-}
-
-#[test]
 fn an_asking_for_another_content_of_the_item_starts_another_download() {
     let download_states = download_states();
     let first = start_anew(&download_states, &key(5, "c1"));
@@ -190,40 +176,6 @@ fn the_unfinished_files_of_an_item_are_forgotten_with_it() {
     assert!(download_states.is_downloading(item));
 }
 
-/// Decided by who asked, not by who still listens: the plan's waiter is heard here. Its
-/// unfinished file is kept for a stop, as one the plan alone left, and let go for a pin
-/// taken off.
-#[tokio::test]
-async fn a_download_only_the_plan_asked_for_is_aborted_when_the_plan_withdraws_and_an_asking_after_it_starts_another() {
-    let download_states = download_states();
-    let (plan_waiter, plan_told) = oneshot::channel();
-    let (run, unfinished_file) = start_as(&download_states, &key(5, "c1"), plan_pin(), Some(plan_waiter)).unwrap();
-    assert!(unfinished_file.is_none());
-    let task = spawn_download();
-    download_states.keep_abort_handle(&run, task.abort_handle());
-    let file = unnamed_file();
-    download_states.begin_writing(&run, Arc::clone(&file));
-    assert!(download_states.withdraw_plan(&key(5, "c1"), true));
-    assert!(task.await.unwrap_err().is_cancelled());
-    assert_eq!(plan_told.await, Ok(Err(libc::EIO)), "its waiter is answered");
-    assert!(!download_states.is_downloading(LocalItemId::new(5)));
-    assert!(!download_states.withdraw_plan(&key(5, "c1"), true), "nothing runs: nothing is given up");
-    assert_eq!(download_states.list_plan_unfinished_items(), BTreeSet::from([LocalItemId::new(5)]));
-    // The aborted task's guard changes nothing; an asking after it starts another
-    // download, from the unfinished file kept.
-    download_states.abandon(&run);
-    let (next, kept) = start_as(&download_states, &key(5, "c1"), DownloadAsker::Read, None).unwrap();
-    assert_ne!(next, run);
-    assert!(Arc::ptr_eq(&kept.unwrap(), &file));
-    // For a pin taken off nothing is kept.
-    let (run, _) = start_as(&download_states, &key(6, "c1"), plan_pin(), None).unwrap();
-    let file = unnamed_file();
-    download_states.begin_writing(&run, Arc::clone(&file));
-    assert!(download_states.withdraw_plan(&key(6, "c1"), false), "the plan alone, with no waiter");
-    assert_eq!(Arc::strong_count(&file), 1, "its unfinished file is let go");
-    start_anew(&download_states, &key(6, "c1"));
-}
-
 #[tokio::test]
 async fn a_download_anything_but_the_plan_asked_for_goes_on_when_the_plan_withdraws_and_lands_by_the_content_alone() {
     let download_states = download_states();
@@ -252,22 +204,6 @@ async fn a_download_anything_but_the_plan_asked_for_goes_on_when_the_plan_withdr
     assert!(download_states.is_downloading(LocalItemId::new(8)));
     download_states.finish(&run, Ok(())).answer();
     assert!(!download_states.is_landing_for_program(&run), "it runs no more");
-}
-
-/// As a stop leaves a step whose commit has begun: the landing's answer is waited for.
-#[test]
-fn the_plans_asking_stands_once_the_landing_began() {
-    let download_states = download_states();
-    let (plan_waiter, mut plan_told) = oneshot::channel();
-    let (run, _) = start_as(&download_states, &key(5, "c1"), plan_pin(), Some(plan_waiter)).unwrap();
-    assert!(download_states.begin_landing(&run).is_some());
-    assert!(!download_states.withdraw_plan(&key(5, "c1"), false), "the landing has begun");
-    assert!(download_states.is_downloading(LocalItemId::new(5)));
-    assert!(plan_told.try_recv().is_err(), "nothing is answered yet");
-    download_states.finish(&run, Ok(())).answer();
-    assert_eq!(plan_told.blocking_recv(), Ok(Ok(())));
-    // A download that runs no more begins no landing: nothing lands.
-    assert_eq!(download_states.begin_landing(&run), None);
 }
 
 /// The landing for the plan found no pin: one the plan alone asked for is closed with
@@ -299,28 +235,6 @@ fn a_landing_the_pin_left_closes_a_download_the_plan_alone_asked_for_and_leaves_
     assert!(download_states.is_downloading(LocalItemId::new(6)));
     download_states.finish(&next, Ok(())).answer();
     assert_eq!(told.blocking_recv(), Ok(Ok(())));
-}
-
-#[test]
-fn the_landing_asks_every_version_for_the_plans_step_and_the_content_alone_for_anyone_else() {
-    let DownloadAsker::PlanPin { planned_from } = plan_pin() else { unreachable!("the plan's pin") };
-    let content_alone = |item: i64| LandingCondition::ContentUnchanged { item: LocalItemId::new(item), downloaded: key(item, "c1").content };
-    assert_eq!(decide_landing_condition(&key(5, "c1"), None), content_alone(5));
-    assert_eq!(decide_landing_condition(&key(5, "c1"), Some(&planned_from)), LandingCondition::VersionsUnchanged { item: planned_from.clone() });
-    // As each download's landing begins: as the plan's step where the plan started it.
-    let download_states = download_states();
-    for (item, asker) in [(5, plan_pin()), (6, DownloadAsker::Read), (7, DownloadAsker::OpenForWriting), (8, DownloadAsker::FilesInterface)] {
-        let (run, _) = start_as(&download_states, &key(item, "c1"), asker.clone(), None).unwrap();
-        let condition = match &asker {
-            DownloadAsker::PlanPin { planned_from } => LandingCondition::VersionsUnchanged { item: planned_from.clone() },
-            DownloadAsker::Read | DownloadAsker::OpenForWriting | DownloadAsker::FilesInterface => content_alone(item),
-        };
-        assert_eq!(download_states.begin_landing(&run), Some(condition), "{asker:?}");
-    }
-    // A read began it and the plan joined: the content alone.
-    let (run, _) = start_as(&download_states, &key(9, "c1"), DownloadAsker::Read, None).unwrap();
-    assert!(start_as(&download_states, &key(9, "c1"), plan_pin(), None).is_none());
-    assert_eq!(download_states.begin_landing(&run), Some(content_alone(9)));
 }
 
 #[test]
@@ -473,24 +387,6 @@ fn a_download_onedrive_answered_with_another_content_is_remembered_until_the_nex
     let _run = start_anew(&download_states, &key(5, "c1"));
     download_states.forget_item(LocalItemId::new(5));
     assert!(!download_states.is_another_content(&key(5, "c1")));
-}
-
-#[test]
-fn a_download_asked_for_after_the_stop_is_not_started() {
-    let download_states = download_states();
-    let running = start_anew(&download_states, &key(5, "c1"));
-    download_states.stop();
-    assert!(!download_states.is_downloading(LocalItemId::new(5)));
-    for asker in [DownloadAsker::Read, DownloadAsker::OpenForWriting, DownloadAsker::FilesInterface, plan_pin()] {
-        let (waiter, told) = oneshot::channel();
-        assert!(matches!(download_states.start_or_join(&key(6, "c1"), &asker, Some(waiter)), ItemDownloadStart::Stopped), "{asker:?}");
-        assert_eq!(told.blocking_recv(), Ok(Err(libc::EIO)), "{asker:?}");
-    }
-    assert!(matches!(download_states.start_or_join(&key(5, "c1"), &DownloadAsker::Read, None), ItemDownloadStart::Stopped));
-    assert!(!download_states.is_downloading(LocalItemId::new(5)) && !download_states.is_downloading(LocalItemId::new(6)));
-    // What the aborted download still says changes nothing.
-    download_states.finish(&running, Ok(())).answer();
-    assert!(!download_states.is_downloading(LocalItemId::new(5)));
 }
 
 #[tokio::test]

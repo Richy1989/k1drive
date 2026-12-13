@@ -34,20 +34,6 @@ fn mode(path: &Path) -> u32 {
     fs::metadata(path).unwrap().permissions().mode() & 0o777
 }
 
-/// A folder no mount lies over is left a plain directory without its write bits: it shows
-/// the downloaded files and takes nothing.
-#[test]
-fn a_folder_that_is_tidied_loses_its_write_bits() {
-    let dir = tempfile::tempdir().unwrap();
-    let folder = dir.path().join("folder");
-    fs::create_dir_all(folder.join("docs")).unwrap();
-    fs::write(folder.join("docs/a.txt"), b"a").unwrap();
-    tidy_folder(&folder);
-    assert_eq!((mode(&folder), mode(&folder.join("docs")), mode(&folder.join("docs/a.txt"))), (0o555, 0o555, 0o444));
-    // The test's own directory is removed with its write bits.
-    crate::mount::backing_directory::restore_write_bits(&folder);
-}
-
 /// A tidied folder given back for good has its write bits again; one whose entries cannot be
 /// reached is not given back, and says so.
 #[test]

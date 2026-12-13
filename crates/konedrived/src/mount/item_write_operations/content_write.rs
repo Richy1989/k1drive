@@ -44,8 +44,6 @@
 //! size and time.
 //!
 //! **Tested without the rest:**
-// test: each_case_of_a_writers_open_is_decided
-// test: each_case_of_the_last_close_is_decided
 // test: each_case_of_what_is_downloaded_before_a_write_is_decided
 // test: the_first_writers_open_raises_the_change_count_before_the_file_is_opened
 // test: a_second_writers_open_writes_no_row
@@ -53,14 +51,11 @@
 // test: an_empty_file_not_on_disk_is_opened_and_said_on_disk_in_one_transaction
 // test: a_reader_between_the_row_that_says_on_disk_and_the_file_being_made_waits_and_gets_the_file
 // test: a_file_opened_to_be_overwritten_is_not_downloaded
-// test: the_last_close_of_a_changed_file_writes_the_size_and_times_of_the_backing_file
-// test: the_last_close_of_an_untouched_file_puts_the_content_before_the_write_back
 // test: a_close_while_another_writer_holds_the_file_writes_nothing
 // test: the_writer_leaves_the_handles_only_after_the_row_of_its_last_close_is_written
 // test: a_truncation_with_no_writer_writes_the_new_size_before_the_file_is_cut
 // test: a_truncated_file_has_the_time_its_row_was_given
 // test: a_truncation_of_a_file_open_for_writing_marks_it_written_and_writes_no_row
-// test: a_truncation_through_a_handle_whose_row_is_gone_cuts_the_handles_file
 // test: a_time_set_alone_goes_to_the_backing_file_and_to_the_row
 // test: a_close_in_a_folder_switched_to_read_only_meanwhile_is_still_written
 // test: an_empty_file_opened_and_closed_untouched_is_a_clean_copy_again

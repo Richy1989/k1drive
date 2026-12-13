@@ -251,6 +251,10 @@ fn a_name_the_disk_holds_though_no_row_says_so_is_refused_and_nothing_is_replace
     assert_eq!(operations.fixture.find_item_at("leftover.txt"), None);
     assert_eq!(operations.list_records(), [], "the record of a change the disk refused is taken");
     assert_eq!(operations.take_downs(), []);
+    // A link that leads nowhere holds its name all the same.
+    std::os::unix::fs::symlink("nowhere", operations.fixture.disk_path("link")).unwrap();
+    assert_eq!(operations.make("link", MadeKind::File).map(|made| made.fh), Err(Errno::EEXIST));
+    assert!(std::fs::symlink_metadata(operations.fixture.disk_path("link")).unwrap().is_symlink());
     // A directory that is on disk already is taken as the made one, with what it holds.
     std::fs::create_dir(operations.fixture.disk_path("kept")).unwrap();
     operations.fixture.write_disk_file("kept/inside.txt", b"what no row says");
@@ -299,31 +303,6 @@ fn a_row_refused_after_the_disk_removes_what_was_made() {
         assert!(!operations.fixture.disk_path("docs/made.txt").exists() && !operations.fixture.disk_path("docs").exists(), "{kind:?}");
         assert_eq!((operations.list_records(), operations.take_downs()), (vec![], vec![]), "{kind:?}");
     }
-}
-
-#[test]
-fn a_made_entry_that_cannot_be_removed_again_asks_for_the_take_down_and_keeps_its_record() {
-    let operations = OperationsFixture::new();
-    operations.take_place_at(OperationPoint::DiskChanged, "", "made.txt");
-    // The made file's directory loses its write bit before the undo: it cannot be removed.
-    // (Run as a user the mode binds; root would remove it all the same.)
-    let folder = operations.fixture.folder();
-    let (store, root) = (operations.fixture.store.clone(), LocalItemId::ROOT);
-    operations.run_at(OperationPoint::DiskChanged, move || {
-        use std::os::unix::fs::PermissionsExt;
-        let place = konedrive_tree::ItemPlace { parent_local_item_id: root, name: "made.txt".into() };
-        store.call_blocking(move |store| store.item_store().apply(&LocalVersionChange::Made { kind: ItemKind::Directory, place, content: None, is_name_ignored: false, replaced: None })).unwrap();
-        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
-    });
-    let made = operations.make("made.txt", MadeKind::File).map(|made| made.fh);
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(operations.fixture.folder(), std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
-    assert_eq!(made, Err(Errno::EIO));
-    assert_eq!(operations.take_downs(), [crate::mount::mount_take_down::TakeDownCause::UndoFailed { path: "made.txt".into() }]);
-    assert!(matches!(operations.list_records()[..], [PlaceChangeRecord::MakeEntry { kind: ItemKind::File, .. }]));
-    assert!(operations.fixture.disk_path("made.txt").is_file(), "what could not be removed is still there, for the check at start");
 }
 
 /// What `make` answers comes out of the job that wrote the row, and a

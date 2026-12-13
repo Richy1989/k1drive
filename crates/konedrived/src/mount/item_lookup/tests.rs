@@ -123,57 +123,6 @@ fn a_name_that_is_not_utf8_is_looked_up_as_it_was_given() {
     assert_eq!(errno_of(ask(&fixture, &lookup, move |lookup| lookup.find_xattr(made, &odd_attribute))), Some(Errno::ENODATA));
 }
 
-/// Every reading request by `node` is stale.
-fn assert_node_is_stale(fixture: &ItemFixture, lookup: &Arc<ItemLookup>, node: LocalItemId, expected_row: NodeRow) {
-    assert_eq!(ask(fixture, lookup, move |lookup| lookup.find_node_row(node)), Ok(expected_row));
-    assert_eq!(errno_of(ask(fixture, lookup, move |lookup| lookup.find_shown_item(node))), Some(Errno::ESTALE));
-    assert_eq!(errno_of(find_attributes(fixture, lookup, node, None)), Some(Errno::ESTALE));
-    assert_eq!(errno_of(find_entry(fixture, lookup, node, "name")), Some(Errno::ESTALE), "a lookup in it");
-    assert_eq!(errno_of(list_names(fixture, lookup, node)), Some(Errno::ESTALE), "a reading of it");
-    assert_eq!(errno_of(find_xattr(fixture, lookup, node, XATTR_STATE)), Some(Errno::ESTALE));
-    assert_eq!(errno_of(ask(fixture, lookup, move |lookup| lookup.list_xattr_names(node))), Some(Errno::ESTALE));
-}
-
-#[test]
-fn a_node_whose_row_is_gone_is_stale() {
-    let fixture = ItemFixture::new();
-    let lookup = lookup(&fixture);
-    let own = fixture.make_own_file("own.txt", b"abc");
-    assert!(find_attributes(&fixture, &lookup, own.local_item_id, None).is_ok());
-    assert_eq!(fixture.remove_here(own.local_item_id), None, "an item OneDrive never had leaves no row");
-    assert_node_is_stale(&fixture, &lookup, own.local_item_id, NodeRow::Gone);
-    assert_node_is_stale(&fixture, &lookup, LocalItemId::new(987_654), NodeRow::Gone);
-}
-
-#[test]
-fn a_node_whose_row_has_no_local_version_is_stale() {
-    let fixture = ItemFixture::new();
-    let lookup = lookup(&fixture);
-    // Removed here, the removal not sent: the row stays for it.
-    let file = fixture.show_onedrive_file("a.txt", b"hello");
-    assert!(fixture.remove_here(file.local_item_id).is_some());
-    assert_node_is_stale(&fixture, &lookup, file.local_item_id, NodeRow::NotShown);
-    // An item of OneDrive the folder does not show.
-    let listed = fixture.list_onedrive_file("listed.txt", b"new in OneDrive");
-    assert_node_is_stale(&fixture, &lookup, listed.local_item_id, NodeRow::NotShown);
-    let listed_directory = fixture.list_onedrive_directory("listed");
-    assert_node_is_stale(&fixture, &lookup, listed_directory.local_item_id, NodeRow::NotShown);
-}
-
-#[test]
-fn each_case_of_a_node_row_has_its_errno() {
-    let (file, directory) = (shown_item(7, ItemKind::File, None), shown_item(8, ItemKind::Directory, None));
-    assert_eq!(decide_node_errno(&NodeRow::Shown(file.clone())), None);
-    assert_eq!(decide_node_errno(&NodeRow::Shown(directory.clone())), None);
-    assert_eq!(decide_node_errno(&NodeRow::NotShown), Some(Errno::ESTALE), "to the kernel the node is gone either way");
-    assert_eq!(decide_node_errno(&NodeRow::Gone), Some(Errno::ESTALE));
-    // A lookup in a node asks more of it: a directory.
-    assert_eq!(decide_directory_errno(&NodeRow::Shown(directory)), None);
-    assert_eq!(decide_directory_errno(&NodeRow::Shown(file)), Some(Errno::ENOTDIR));
-    assert_eq!(decide_directory_errno(&NodeRow::NotShown), Some(Errno::ESTALE));
-    assert_eq!(decide_directory_errno(&NodeRow::Gone), Some(Errno::ESTALE));
-}
-
 #[test]
 fn a_lookup_in_a_node_that_is_no_shown_directory_has_the_directorys_errno() {
     let fixture = ItemFixture::new();
@@ -483,29 +432,6 @@ fn the_state_attribute_is_the_rows_sync_state_and_whether_it_is_downloading() {
 }
 
 #[test]
-fn the_state_attribute_per_case() {
-    let content = |ctag: &str| Some(ContentVersion::Hashed { size: 1, mtime: 1, mtime_nsec: 0, hash: None, ctag: Some(ctag.into()) });
-    let binding = Some(ItemFixture::onedrive_reference_of("a"));
-    let local_only = shown_item(7, ItemKind::File, content("c1"));
-    let synced = Item { onedrive_item: binding.clone(), synced_content: content("c1"), ..local_only.clone() };
-    let modified_here = Item { synced_content: content("c0"), ..synced.clone() };
-    let remote_only = Item { content_presence: ContentPresence::NotOnDisk, ..synced.clone() };
-    let directory = Item { onedrive_item: binding, ..shown_item(8, ItemKind::Directory, None) };
-    let not_shown = Item { local: None, ..synced.clone() };
-    for is_downloading in [false, true] {
-        assert_eq!(decide_state_attribute(local_only.file_sync_state(), is_downloading), None, "a file that is not in OneDrive has none");
-        assert_eq!(decide_state_attribute(directory.file_sync_state(), is_downloading), None);
-        assert_eq!(decide_state_attribute(not_shown.file_sync_state(), is_downloading), None);
-    }
-    assert_eq!(decide_state_attribute(synced.file_sync_state(), false), Some(State::Hydrated));
-    assert_eq!(decide_state_attribute(modified_here.file_sync_state(), false), Some(State::Hydrated));
-    assert_eq!(decide_state_attribute(remote_only.file_sync_state(), false), Some(State::OnlineOnly));
-    for file in [&synced, &modified_here, &remote_only] {
-        assert_eq!(decide_state_attribute(file.file_sync_state(), true), Some(State::Hydrating));
-    }
-}
-
-#[test]
 fn the_state_attribute_of_a_directory_per_case() {
     let below = |files, online_only_files| CountsBelow { files, online_only_files, unsent_items: 0 };
     let (empty, on_disk, online_only) = (below(0, 0), below(3, 0), below(3, 2));
@@ -584,23 +510,6 @@ fn the_item_id_attribute_is_the_bindings_and_absent_without_one() {
 }
 
 #[test]
-fn the_pin_attribute_is_the_rows_pin() {
-    let fixture = ItemFixture::new();
-    let lookup = lookup(&fixture);
-    let docs = fixture.show_onedrive_directory("docs");
-    let inside = fixture.show_onedrive_file("docs/a.txt", b"hello");
-    let outside = fixture.show_onedrive_file("b.txt", b"hello");
-    for node in [docs.local_item_id, inside.local_item_id, outside.local_item_id] {
-        assert_eq!(errno_of(find_xattr(&fixture, &lookup, node, XATTR_PIN)), Some(Errno::ENODATA), "absent on what no pin holds for");
-    }
-    let pinned = docs.local_item_id;
-    fixture.write_rows(move |store| store.item_store().set_item_pin(pinned, true));
-    assert_eq!(find_xattr(&fixture, &lookup, docs.local_item_id, XATTR_PIN).unwrap(), "1");
-    assert_eq!(find_xattr(&fixture, &lookup, inside.local_item_id, XATTR_PIN).unwrap(), "1", "a directory's pin holds for what is in it");
-    assert_eq!(errno_of(find_xattr(&fixture, &lookup, outside.local_item_id, XATTR_PIN)), Some(Errno::ENODATA));
-}
-
-#[test]
 fn the_pin_attribute_of_a_directory_says_an_exception_below_it() {
     let fixture = ItemFixture::new();
     let lookup = lookup(&fixture);
@@ -609,6 +518,9 @@ fn the_pin_attribute_of_a_directory_says_an_exception_below_it() {
     let file = fixture.show_onedrive_file("docs/inner/a.txt", b"hello").local_item_id;
     let beside = fixture.show_onedrive_directory("docs/beside").local_item_id;
     let pin = |node| find_xattr(&fixture, &lookup, node, XATTR_PIN);
+    for node in [docs, inner, file, beside] {
+        assert_eq!(errno_of(pin(node)), Some(Errno::ENODATA), "absent on what no pin holds for");
+    }
     fixture.write_rows(move |store| store.item_store().set_item_pin(docs, true));
     fixture.write_rows(move |store| store.item_store().set_item_pin(file, false));
     assert_eq!([pin(docs), pin(inner), pin(beside)].map(Result::unwrap), ["partial", "partial", "1"], "every directory above the exception");

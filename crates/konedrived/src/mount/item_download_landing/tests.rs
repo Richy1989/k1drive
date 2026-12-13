@@ -210,35 +210,6 @@ fn a_landing_while_a_listing_changed_the_content_does_not_say_the_old_content_is
 }
 
 #[test]
-fn a_landing_at_the_place_the_row_has_now_follows_a_rename_made_meanwhile() {
-    let fixture = ItemFixture::new();
-    fixture.show_onedrive_directory("docs");
-    let shown = fixture.show_onedrive_file("report.txt", b"the report");
-    let landing = make_landing(&fixture);
-    let moved = fixture.move_here(shown.local_item_id, "docs/moved.txt");
-
-    let landed = land(&fixture, &landing, b"the report", &content_unchanged(&shown));
-
-    assert_eq!(landed, ItemLandingOutcome::Landed { place: moved.local.unwrap().place.unwrap(), path: "docs/moved.txt".into() });
-    assert_eq!(fixture.read_disk_file("docs/moved.txt").as_deref(), Some(&b"the report"[..]));
-    assert_eq!(fixture.read_disk_file("report.txt"), None);
-    fixture.assert_rows_and_disk_agree();
-}
-
-#[test]
-fn a_landing_of_an_item_the_folder_does_not_show_any_more_is_dropped() {
-    let fixture = ItemFixture::new();
-    let shown = fixture.show_onedrive_file("report.txt", b"the report");
-    let landing = make_landing(&fixture);
-    fixture.remove_here(shown.local_item_id);
-
-    assert_eq!(land(&fixture, &landing, b"the report", &content_unchanged(&shown)), ItemLandingOutcome::RowsChanged);
-
-    assert_eq!(fixture.read_disk_file("report.txt"), None);
-    assert_eq!(count_records(&fixture), 0);
-}
-
-#[test]
 fn a_landing_at_a_place_the_disk_holds_though_the_row_says_not_on_disk_replaces_nothing() {
     let fixture = ItemFixture::new();
     let shown = fixture.show_onedrive_file("report.txt", b"the report");

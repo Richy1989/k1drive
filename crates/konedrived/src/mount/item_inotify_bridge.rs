@@ -20,9 +20,7 @@
 //! **Tested without the rest**: the queue by itself, and the thread with the mount replaced
 //! by a directory the test watches:
 // test: an_appearing_is_a_name_created_and_a_vanishing_a_name_removed_by_path
-// test: the_announcement_being_performed_is_what_the_bridges_own_lookup_is_answered_from
 // test: announcements_are_performed_in_the_order_they_were_queued
-// test: a_stop_drops_what_is_queued_and_ends_the_thread
 // test: the_thread_is_started_once_told_by_its_id_and_ended_by_the_stop
 // test: an_announcement_is_performed_once
 // test: a_changed_content_is_a_touch_of_the_file_by_path

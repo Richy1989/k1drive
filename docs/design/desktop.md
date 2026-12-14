@@ -153,6 +153,7 @@ What a code means to a person is written once, in English, in the crate `konedri
 | `skipped` | `Folder.Skipped()`: why an item is not shown |
 | `files` | `Refusal`, for each file operation |
 | `menu` | `Files.Menu`'s `free-up-why` |
+| `service` | No code: the service not running, and a start of it |
 
 The window and `konedrivectl` read the catalogue directly, and decide by a reason or its group
 (`NotUploadedSummary()`) as `konedrive-reason`'s types, never by their spelling. The Dolphin plugin
@@ -404,9 +405,17 @@ The action plugin adds "Always Keep on This Device", "Free Up Space", "Open in O
 **The daemon decides.** For a selection inside a folder, the plugin makes one `Files.Menu` call
 and sets each entry from the answer. Elsewhere it makes no call.
 
-**Dolphin never waits.** Dolphin asks for entries synchronously, so the plugin shows them disabled
-at once and calls asynchronously. An error or no answer within 2 s hides the section. Building a
-menu never starts the daemon.
+**Dolphin never waits for the daemon.** Dolphin asks for entries synchronously, so the plugin
+shows them disabled at once and calls asynchronously. An entry the answer hides is taken out of the
+open menu, which gets shorter: Qt's `QMenu` lays itself out again on every change of an action. An
+error or no answer within 2 s hides the section. Building a menu never starts the daemon.
+
+**The service not running** is asked of the bus first, which answers at once whatever the daemon
+does: nobody owns `org.konedrive.Daemon`. The plugin then asks the daemon nothing, and the section
+holds a disabled line "The KOneDrive service is not running" and the entry "Start KOneDrive
+Service". The entry starts `konedrived.service` through systemd's `StartUnit(…, "replace")`, as the
+window's Start Service does (`service_unit.rs`, `dolphin/src/serviceunit.cpp`). A start that fails
+is said in Dolphin's message bar, in the window's words.
 
 A disabled entry shows the catalogue's reason as its tooltip (§2.6). A value the plugin does not
 know hides the entry.

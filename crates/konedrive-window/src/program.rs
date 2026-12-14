@@ -475,7 +475,7 @@ impl Program {
                     self.runtime.spawn(async move {
                         let answer = match bus {
                             Some(bus) => service_unit::start(&bus).await,
-                            None => Err("The service could not be started: there is no session bus.".to_owned()),
+                            None => Err(konedrive_text::fill(konedrive_text::service::NOT_STARTED, &[("detail", "there is no session bus.")])),
                         };
                         deliver(Message::ServiceStarted(answer));
                     });

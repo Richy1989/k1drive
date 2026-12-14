@@ -203,8 +203,9 @@ The daemon sends codes. What a code means to a person is written once, in
 2. **Its words:** an entry in `src/reasons.rs`, `src/waits.rs`, `src/skipped.rs`, `src/files.rs`
    or `src/menu.rs` of `konedrive-text`: one sentence, as the window or the plugin shows it. The
    crate's tests fail until the code has an entry; an entry may say that the code has no sentence.
-3. **The generated C++**, when `src/files.rs` or `src/menu.rs` changed: write it again and commit
-   it. Never edit `dolphin/src/generated/` by hand. CI fails when it differs from the catalogue.
+3. **The generated C++**, when `src/files.rs`, `src/menu.rs` or `src/service.rs` changed: write it
+   again and commit it. Never edit `dolphin/src/generated/` by hand. CI fails when it differs from
+   the catalogue.
 
 ```
 KONEDRIVE_UPDATE_GENERATED=1 cargo test -p konedrive-text

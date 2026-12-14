@@ -1,4 +1,4 @@
-// Generated from the catalogue in crates/konedrive-text (src/files.rs, src/menu.rs) by src/cpp.rs.
+// Generated from the catalogue in crates/konedrive-text (src/files.rs, src/menu.rs, src/service.rs) by src/cpp.rs.
 // Do not edit: change the catalogue, then run `KONEDRIVE_UPDATE_GENERATED=1 cargo test -p konedrive-text`.
 #pragma once
 
@@ -40,5 +40,17 @@ QString freeUpWhyToolTip(MenuAnswer::FreeUpWhy why);
 
 /// "Open in OneDrive" is disabled.
 QString notInOneDriveToolTip();
+
+/// The disabled line of the menu: nobody owns the daemon's name on the bus.
+QString serviceNotRunningText();
+
+/// The entry of the menu that starts the service.
+QString startServiceText();
+
+/// systemd refused to start the service: `detail` is what it said.
+QString serviceNotStartedSentence(const QString &detail);
+
+/// The start of the service failed: `detail` is the result of its job.
+QString serviceStoppedAsItStartedSentence(const QString &detail);
 
 } // namespace konedrive

@@ -42,6 +42,8 @@ const QString Section = QStringLiteral("konedrive_section");
 const QString OpenOnline = QStringLiteral("konedrive_open_online");
 const QString RevisionHistory = QStringLiteral("konedrive_revision_history");
 const QString SectionEnd = QStringLiteral("konedrive_section_end");
+const QString NotRunning = QStringLiteral("konedrive_service_not_running");
+const QString StartService = QStringLiteral("konedrive_start_service");
 const QString DaemonService = QStringLiteral("org.konedrive.Daemon");
 } // namespace
 
@@ -294,14 +296,13 @@ private Q_SLOTS:
     void noAnswerHidesTheEntries_data()
     {
         QTest::addColumn<QString>("daemon");
-        QTest::newRow("is not running") << QStringLiteral("none");
         QTest::newRow("never answers") << QStringLiteral("silent");
         QTest::newRow("answers with an error") << QStringLiteral("error");
     }
 
-    /// With no answer -- no daemon, a refusal, none within two seconds --
-    /// KOneDrive's entries are hidden, the section with them: nothing is
-    /// decided from the marks instead.
+    /// With the daemon on the bus and no answer from it -- a refusal, none
+    /// within two seconds -- KOneDrive's entries are hidden, the section
+    /// with them: nothing is decided from the marks instead.
     void noAnswerHidesTheEntries()
     {
         QFETCH(QString, daemon);
@@ -310,12 +311,10 @@ private Q_SLOTS:
         QVERIFY(tree.file(QStringLiteral("OneDrive/doc.bin"), "hydrated"));
         QVERIFY(testsupport::pin(tree.path(QStringLiteral("OneDrive/doc.bin"))));
         const QString doc = tree.path(QStringLiteral("OneDrive/doc.bin"));
-        if (daemon != QLatin1String("none")) {
-            QVERIFY(startFake());
-            m_fake->menuDelayMs = daemon == QLatin1String("silent") ? -1 : 0;
-            if (daemon == QLatin1String("error")) {
-                m_fake->menuErrorName = QStringLiteral("org.konedrive.Error.Failed");
-            }
+        QVERIFY(startFake());
+        m_fake->menuDelayMs = daemon == QLatin1String("silent") ? -1 : 0;
+        if (daemon == QLatin1String("error")) {
+            m_fake->menuErrorName = QStringLiteral("org.konedrive.Error.Failed");
         }
 
         KAbstractFileItemActionPlugin *plugin = createPlugin();
@@ -336,13 +335,119 @@ private Q_SLOTS:
             const int limit = konedrive::SyncClient::MenuAnswerTimeoutMs;
             QVERIFY2(took >= limit - 100 && took < limit + 1000, qPrintable(QStringLiteral("hidden after %1 ms").arg(took)));
         }
-        if (m_fake) {
-            QTRY_COMPARE(m_fake->menuCalls(), QList<QStringList>{{doc}});
-            QTest::qWait(100);
-            QCOMPARE(m_fake->calls(), QStringList());
+        QTRY_COMPARE(m_fake->menuCalls(), QList<QStringList>{{doc}});
+        QTest::qWait(100);
+        QCOMPARE(m_fake->calls(), QStringList());
+    }
+
+    /// With nobody on the bus under the daemon's name, the section says the
+    /// service is not running, with the way to start it, at once and for
+    /// good: there is nobody to ask, and nothing is awaited. Once the daemon
+    /// is back, the next menu asks it as always.
+    void aServiceNotRunningIsSaidWithTheWayToStartIt()
+    {
+        Tree tree;
+        QVERIFY(tree.root(QStringLiteral("OneDrive")));
+        QVERIFY(tree.file(QStringLiteral("OneDrive/doc.bin"), "hydrated"));
+        const QString doc = tree.path(QStringLiteral("OneDrive/doc.bin"));
+        QVERIFY(!QDBusConnection::sessionBus().interface()->isServiceRegistered(DaemonService));
+
+        KAbstractFileItemActionPlugin *plugin = createPlugin();
+        QElapsedTimer clock;
+        clock.start();
+        const QList<QAction *> actions = plugin->actions(selection({doc}), nullptr);
+        QVERIFY2(clock.elapsed() < 500, qPrintable(QStringLiteral("actions() took %1 ms").arg(clock.elapsed())));
+        const auto shownAsBuilt = [&actions]() {
+            QCOMPARE(names(actions), (QStringList{Section, NotRunning, StartService, SectionEnd}));
+            QVERIFY(!waiting(actions));
+            for (QAction *action : actions) {
+                QVERIFY2(action->isVisible(), qPrintable(action->objectName()));
+            }
+            QVERIFY(actions.first()->isSeparator() && actions.last()->isSeparator());
+            QCOMPARE(actions.first()->text(), QStringLiteral("OneDrive"));
+            QCOMPARE(find(actions, NotRunning)->text(), QStringLiteral("The KOneDrive service is not running"));
+            QVERIFY(!find(actions, NotRunning)->isEnabled());
+            QCOMPARE(find(actions, StartService)->text(), QStringLiteral("Start KOneDrive Service"));
+            QVERIFY(find(actions, StartService)->isEnabled());
+        };
+        shownAsBuilt();
+        QTest::qWait(300);
+        shownAsBuilt();
+        // Building the menu started nothing.
+        QVERIFY(!QDBusConnection::sessionBus().interface()->isServiceRegistered(DaemonService));
+
+        QVERIFY(startFake());
+        QCOMPARE(names(answered(plugin->actions(selection({doc}), nullptr))), (QStringList{Section, AlwaysKeep, FreeUp, OpenOnline, SectionEnd}));
+        QCOMPARE(m_fake->menuCalls(), QList<QStringList>{{doc}});
+    }
+
+    void startServiceStartsTheUnit_data()
+    {
+        QTest::addColumn<QString>("systemd");
+        QTest::addColumn<QString>("said"); // the message shown, empty for none
+        QTest::newRow("starts it") << QStringLiteral("done") << QString();
+        QTest::newRow("refuses") << QStringLiteral("refuses") << QStringLiteral("The service could not be started: Unit konedrived.service not found.");
+        QTest::newRow("starts it, and the start fails") << QStringLiteral("failed") << QStringLiteral("The service stopped as it started (failed).");
+        QTest::newRow("says the start failed before answering it")
+            << QStringLiteral("failed first") << QStringLiteral("The service stopped as it started (failed).");
+    }
+
+    /// "Start KOneDrive Service" starts konedrived.service in the user's
+    /// systemd as the window's Start Service does: Subscribe,
+    /// ResetFailedUnit, StartUnit(…, "replace"), then the job's end says how
+    /// the start went, and the subscription is let go. A start that fails is
+    /// said as the plugin's other failures are, in the window's words.
+    void startServiceStartsTheUnit()
+    {
+        QFETCH(QString, systemd);
+        QFETCH(QString, said);
+        Tree tree;
+        QVERIFY(tree.root(QStringLiteral("OneDrive")));
+        QVERIFY(tree.file(QStringLiteral("OneDrive/doc.bin"), "hydrated"));
+        const QString doc = tree.path(QStringLiteral("OneDrive/doc.bin"));
+        FakeSystemd manager;
+        QVERIFY(manager.start());
+        if (systemd == QLatin1String("refuses")) {
+            manager.startErrorName = QStringLiteral("org.freedesktop.systemd1.NoSuchUnit");
+            manager.startErrorMessage = QStringLiteral("Unit konedrived.service not found.");
         } else {
-            QVERIFY(!QDBusConnection::sessionBus().interface()->isServiceRegistered(DaemonService));
+            manager.jobResult = systemd.section(QLatin1Char(' '), 0, 0);
+            manager.jobEndsFirst = systemd.endsWith(QLatin1String(" first"));
         }
+
+        KAbstractFileItemActionPlugin *plugin = createPlugin();
+        QSignalSpy errors(plugin, &KAbstractFileItemActionPlugin::error);
+        QAction *start = find(plugin->actions(selection({doc}), nullptr), StartService);
+        QVERIFY(start);
+        QVERIFY(manager.calls().isEmpty());
+        start->trigger();
+        const QStringList calls{QStringLiteral("Subscribe"),
+                                QStringLiteral("ResetFailedUnit konedrived.service"),
+                                QStringLiteral("StartUnit konedrived.service replace"),
+                                QStringLiteral("Unsubscribe")};
+        QTRY_COMPARE(manager.calls(), calls);
+        if (said.isEmpty()) {
+            QTest::qWait(100);
+            QCOMPARE(errors.count(), 0);
+        } else {
+            QTRY_COMPARE(errors.count(), 1);
+            QCOMPARE(errors.at(0).at(0).toString(), said);
+        }
+    }
+
+    /// With no systemd on the bus the start is refused by the bus, and that
+    /// is said too.
+    void startServiceWithoutSystemdSaysSo()
+    {
+        Tree tree;
+        QVERIFY(tree.root(QStringLiteral("OneDrive")));
+        QVERIFY(tree.file(QStringLiteral("OneDrive/doc.bin"), "hydrated"));
+        KAbstractFileItemActionPlugin *plugin = createPlugin();
+        QSignalSpy errors(plugin, &KAbstractFileItemActionPlugin::error);
+        find(plugin->actions(selection({tree.path(QStringLiteral("OneDrive/doc.bin"))}), nullptr), StartService)->trigger();
+        QTRY_COMPARE(errors.count(), 1);
+        const QString text = errors.at(0).at(0).toString();
+        QVERIFY2(text.startsWith(QStringLiteral("The service could not be started: ")), qPrintable(text));
     }
 
     /// With no session bus the call is never sent, so no reply timeout runs
@@ -940,10 +1045,10 @@ private Q_SLOTS:
         QVERIFY(tree.file(QStringLiteral("OneDrive/doc.bin"), "online-only"));
         KAbstractFileItemActionPlugin *plugin = createPlugin();
         QSignalSpy errors(plugin, &KAbstractFileItemActionPlugin::error);
-        // Building a menu never starts the daemon: with none running there
-        // are no entries, and nothing was asked to start.
+        // Building a menu never starts the daemon: with none running the
+        // menu says so, and nothing was asked to start.
         const QString doc = tree.path(QStringLiteral("OneDrive/doc.bin"));
-        QCOMPARE(names(answered(plugin->actions(selection({doc}), nullptr))), QStringList());
+        QCOMPARE(names(answered(plugin->actions(selection({doc}), nullptr))), (QStringList{Section, NotRunning, StartService, SectionEnd}));
         QVERIFY(!QDBusConnection::sessionBus().interface()->isServiceRegistered(DaemonService));
         // Choosing an entry of a menu built while it ran does ask for it.
         QVERIFY(startFake());

@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use futures_util::StreamExt;
+use konedrive_text::{fill, service};
 use zbus::zvariant::OwnedObjectPath;
 
 pub const UNIT: &str = "konedrived.service";
@@ -19,7 +20,7 @@ const MANAGER: &str = "org.freedesktop.systemd1.Manager";
 /// What a removed job's result means: "done" is a service on the bus (Type=dbus); anything
 /// else is a start that failed.
 pub fn job_result_error(result: &str) -> Option<String> {
-    (result != "done").then(|| format!("The service stopped as it started ({result})."))
+    (result != "done").then(|| fill(service::STOPPED_AS_IT_STARTED, &[("detail", result)]))
 }
 
 /// Starts the service and waits for systemd to say how the start ended; with no word from
@@ -44,7 +45,7 @@ pub async fn start(connection: &zbus::Connection) -> Result<(), String> {
         .call_method(Some(SYSTEMD), MANAGER_PATH, Some(MANAGER), "StartUnit", &(UNIT, "replace"))
         .await
         .and_then(|reply| reply.body().deserialize())
-        .map_err(|error| format!("The service could not be started: {}", crate::daemon_connection::error_text(&error)))?;
+        .map_err(|error| fill(service::NOT_STARTED, &[("detail", &crate::daemon_connection::error_text(&error))]))?;
     let ended = async {
         while let Some(Ok(message)) = removed.next().await {
             let Ok((_, path, unit, result)) = message.body().deserialize::<(u32, OwnedObjectPath, String, String)>() else { continue };

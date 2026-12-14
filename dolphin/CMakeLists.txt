@@ -31,6 +31,7 @@ add_library(konedrive_dolphin_core STATIC
     src/generated/refusaltexts.cpp
     src/overlayengine.cpp
     src/refusaltext.cpp
+    src/serviceunit.cpp
     src/syncclient.cpp)
 set_target_properties(konedrive_dolphin_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(konedrive_dolphin_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)

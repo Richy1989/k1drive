@@ -8,9 +8,10 @@
 //! [`waits`] for what keeps an item on this computer, [`skipped`] for why an
 //! item OneDrive has is not shown in the folder, [`files`] for a file that
 //! was not kept on this device, unpinned, freed up or opened in OneDrive,
-//! [`menu`] for why an entry of Dolphin's menu is disabled. `konedrivectl`
-//! and the window read them directly ([`reasons::text`], [`waits::text`],
-//! [`skipped::text`], [`files::text`]). The Dolphin plugin gets C++ files
+//! [`menu`] for why an entry of Dolphin's menu is disabled, [`service`] for
+//! the service not running and a start of it. `konedrivectl` and the window
+//! read them directly ([`reasons::text`], [`waits::text`], [`skipped::text`],
+//! [`files::text`], [`service`]). The Dolphin plugin gets C++ files
 //! generated from them ([`cpp`]), every sentence inside `i18nc`, so its
 //! translation stays where KDE's tools expect it.
 //!
@@ -28,6 +29,7 @@ pub mod cpp;
 pub mod files;
 pub mod menu;
 pub mod reasons;
+pub mod service;
 pub mod skipped;
 pub mod waits;
 

@@ -297,7 +297,8 @@ open for writing goes up once the program closes it.
 - **"Open in OneDrive" says you have no access**, with two personal accounts. Sign in to that
   account in your browser first. [F295](limitations/F295.md)
 - **The folder shows only downloaded files, and refuses changes.** The service is not running.
-  Choose **Start Service** in the window. [F296](limitations/F296.md)
+  Choose **Start Service** in the window, or **Start KOneDrive Service** in Dolphin's menu.
+  [F296](limitations/F296.md)
 - **`sudo`, a backup tool or another user gets "Permission denied".** Only you can open the
   folder. Run backups as yourself. [F301](limitations/F301.md)
 - **Moving a file to another account's folder is slow.** It downloads, goes to the first

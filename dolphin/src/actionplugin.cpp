@@ -1,6 +1,7 @@
 // "Always keep on this device", "Free up space", "Open in OneDrive" and
 // "Version History…" in Dolphin's context menu, as a section of their own
-// under the heading "OneDrive".
+// under the heading "OneDrive". With the service not running the section
+// says so instead, and offers to start it.
 //
 // KFileItemActions creates this once per Dolphin window and calls actions()
 // each time a context menu is built (kio src/widgets/kfileitemactions.cpp);
@@ -9,6 +10,7 @@
 #include "filestate.h"
 #include "generated/refusaltexts.h"
 #include "revisiondialog.h"
+#include "serviceunit.h"
 #include "syncclient.h"
 
 #include <KAbstractFileItemActionPlugin>
@@ -34,8 +36,10 @@ public:
     KonedriveActionPlugin(QObject *parent, const QVariantList &)
         : KAbstractFileItemActionPlugin(parent)
         , m_client(new konedrive::SyncClient(QDBusConnection::sessionBus(), this))
+        , m_unit(new konedrive::ServiceUnit(QDBusConnection::sessionBus(), this))
     {
         connect(m_client, &konedrive::SyncClient::failed, this, &KAbstractFileItemActionPlugin::error);
+        connect(m_unit, &konedrive::ServiceUnit::failed, this, &KAbstractFileItemActionPlugin::error);
         connect(m_client, &konedrive::SyncClient::webUrlReady, this, [this](const QString &path, const QString &address) {
             // Only an address of the web is handed to the desktop, whatever
             // answered on the bus: never a local file or another scheme.
@@ -73,9 +77,6 @@ public:
             return {};
         }
 
-        // The menu is never held up for the daemon: the entries are handed
-        // over at once, waiting -- shown, disabled, unchecked, with nothing
-        // to ask the daemon for -- and are set when the answer comes.
         auto *menu = new Menu(this);
         m_menu = menu;
 
@@ -86,6 +87,30 @@ public:
         menu->heading->setSeparator(true);
         menu->heading->setText(i18nc("@title:menu the heading of KOneDrive's entries", "OneDrive"));
         menu->heading->setObjectName(QStringLiteral("konedrive_section"));
+        menu->end = new QAction(parentWidget);
+        menu->end->setSeparator(true);
+        menu->end->setObjectName(QStringLiteral("konedrive_section_end"));
+
+        // The bus itself says the daemon is not running, at once: there is
+        // nobody to ask, and the section says so, with the way to start it.
+        // Building the menu starts nothing; only the click does.
+        if (m_client->isDaemonOffTheBus()) {
+            menu->notRunning = new QAction(konedrive::serviceNotRunningText(), parentWidget);
+            menu->notRunning->setObjectName(QStringLiteral("konedrive_service_not_running"));
+            menu->notRunning->setEnabled(false);
+            menu->startService = new QAction(QIcon::fromTheme(QString::fromLatin1(konedrive::StartServiceIcon)), konedrive::startServiceText(), parentWidget);
+            menu->startService->setObjectName(QStringLiteral("konedrive_start_service"));
+            connect(menu->startService, &QAction::triggered, menu, [this]() {
+                m_unit->start();
+            });
+            return {menu->heading, menu->notRunning, menu->startService, menu->end};
+        }
+
+        // The menu is never held up for the daemon: the entries are handed
+        // over at once, waiting -- shown, disabled, unchecked, with nothing
+        // to ask the daemon for -- and are set when the answer comes. An
+        // entry the answer hides is taken out of the open menu, which gets
+        // shorter: QMenu lays itself out again on every change of an action.
         menu->heading->setProperty(konedrive::WaitingProperty, true);
 
         menu->alwaysKeep = new QAction(QIcon::fromTheme(QString::fromLatin1(konedrive::AlwaysKeepIcon)), i18nc("@action:inmenu", "Always Keep on This Device"), parentWidget);
@@ -124,10 +149,6 @@ public:
                 showRevisions(menu->revisionHistoryPath, window.data());
             }
         });
-
-        menu->end = new QAction(parentWidget);
-        menu->end->setSeparator(true);
-        menu->end->setObjectName(QStringLiteral("konedrive_section_end"));
 
         // The answer is the menu's too: it is dropped with it.
         m_client->askMenu(paths, menu, [menu](const std::optional<konedrive::MenuAnswer> &answer) {
@@ -173,6 +194,9 @@ private:
         QPointer<QAction> freeUp;
         QPointer<QAction> openOnline;
         QPointer<QAction> revisionHistory;
+        /// With the service not running, in place of the four above.
+        QPointer<QAction> notRunning;
+        QPointer<QAction> startService;
         QPointer<QAction> end;
         /// What Pin(), Unpin() or FreeUp() is called with: empty until the
         /// daemon has answered, so that a waiting entry asks for nothing.
@@ -237,7 +261,7 @@ private:
         /// The actions go with the menu they were made for.
         ~Menu() override
         {
-            for (const QPointer<QAction> &action : {heading, alwaysKeep, freeUp, openOnline, revisionHistory, end}) {
+            for (const QPointer<QAction> &action : {heading, alwaysKeep, freeUp, openOnline, revisionHistory, notRunning, startService, end}) {
                 delete action.data();
             }
         }
@@ -249,6 +273,7 @@ private:
     }
 
     konedrive::SyncClient *m_client;
+    konedrive::ServiceUnit *m_unit;
     QPointer<Menu> m_menu;
     QPointer<konedrive::RevisionDialog> m_revisions;
 };

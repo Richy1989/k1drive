@@ -159,6 +159,7 @@ inline constexpr char AlwaysKeepIcon[] = "window-pin";
 inline constexpr char FreeUpSpaceIcon[] = "cloudstatus";
 inline constexpr char OpenOnlineIcon[] = "internet-services";
 inline constexpr char RevisionHistoryIcon[] = "view-history";
+inline constexpr char StartServiceIcon[] = "media-playback-start";
 
 /// `/a/b` for `/a/b/c`, `/` for `/a`, empty for `/` or a relative name.
 QString parentDirectory(const QString &path);

@@ -1,12 +1,14 @@
 //! The Dolphin plugin's file: the table behind `refusalText`
-//! (`dolphin/src/refusaltext.cpp`), from [`crate::files`].
+//! (`dolphin/src/refusaltext.cpp`), from [`crate::files`]; the menu's tooltips, from
+//! [`crate::menu`]; and the words about the service, from [`crate::service`].
 
 use super::{banner, i18nc, literal};
 use crate::files::{ByOperation, Operation, ALREADY_WAITING, FAILED, NOT_RUNNING, REFUSALS, STOPPED, TOO_MANY_WAITING, WAS_NOT};
 use crate::menu::{FREE_UP_WHY, NOT_IN_ONEDRIVE};
+use crate::service;
 use crate::Client;
 
-const SOURCES: &str = "src/files.rs, src/menu.rs";
+const SOURCES: &str = "src/files.rs, src/menu.rs, src/service.rs";
 
 /// The plugin's name of an operation (`Operation`, `dolphin/src/refusaltext.h`).
 fn enumerator(operation: Operation) -> &'static str {
@@ -37,6 +39,10 @@ fn info(sentence: &str) -> String {
 
 fn tooltip(sentence: &str) -> String {
     i18nc("@info:tooltip", sentence, &place)
+}
+
+fn in_menu(text: &str) -> String {
+    i18nc("@action:inmenu", text, &place)
 }
 
 /// The plugin's name of a code of `free-up-why` (`MenuAnswer::FreeUpWhy`,
@@ -137,6 +143,18 @@ QString freeUpWhyToolTip(MenuAnswer::FreeUpWhy why);
 /// "Open in OneDrive" is disabled.
 QString notInOneDriveToolTip();
 
+/// The disabled line of the menu: nobody owns the daemon's name on the bus.
+QString serviceNotRunningText();
+
+/// The entry of the menu that starts the service.
+QString startServiceText();
+
+/// systemd refused to start the service: `detail` is what it said.
+QString serviceNotStartedSentence(const QString &detail);
+
+/// The start of the service failed: `detail` is the result of its job.
+QString serviceStoppedAsItStartedSentence(const QString &detail);
+
 } // namespace konedrive
 "#,
     );
@@ -202,6 +220,14 @@ QString failedSentence(Operation operation, const QString &file, const QString &
     out.push_str("    case MenuAnswer::FreeUpWhy::NotSaid:\n        break;\n    }\n    return QString();\n");
     out.push_str("}\n\nQString notInOneDriveToolTip()\n{\n");
     out.push_str(&format!("    return {};\n", tooltip(NOT_IN_ONEDRIVE)));
+    out.push_str("}\n\nQString serviceNotRunningText()\n{\n");
+    out.push_str(&format!("    return {};\n", in_menu(service::NOT_RUNNING)));
+    out.push_str("}\n\nQString startServiceText()\n{\n");
+    out.push_str(&format!("    return {};\n", in_menu(service::START)));
+    out.push_str("}\n\nQString serviceNotStartedSentence(const QString &detail)\n{\n");
+    out.push_str(&format!("    return {};\n", info(service::NOT_STARTED)));
+    out.push_str("}\n\nQString serviceStoppedAsItStartedSentence(const QString &detail)\n{\n");
+    out.push_str(&format!("    return {};\n", info(service::STOPPED_AS_IT_STARTED)));
     out.push_str("}\n\n} // namespace konedrive\n");
     out
 }

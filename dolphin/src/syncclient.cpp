@@ -3,10 +3,12 @@
 #include <KLocalizedString>
 
 #include <QDBusArgument>
+#include <QDBusConnectionInterface>
 #include <QDBusError>
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
+#include <QDBusReply>
 #include <QTimer>
 
 #include <memory>
@@ -157,6 +159,17 @@ void SyncClient::restoreRevision(const QString &path, const QString &etag, const
             answered(QString());
         }
     });
+}
+
+bool SyncClient::isDaemonOffTheBus() const
+{
+    const QDBusConnectionInterface *busDaemon = m_bus.isConnected() ? m_bus.interface() : nullptr;
+    if (!busDaemon) {
+        return false;
+    }
+    // NameHasOwner: answered by the bus itself, and it starts nothing.
+    const QDBusReply<bool> owned = busDaemon->isServiceRegistered(ServiceName);
+    return owned.isValid() && !owned.value();
 }
 
 void SyncClient::askMenu(const QStringList &paths, QObject *context, const std::function<void(const std::optional<MenuAnswer> &)> &answered)

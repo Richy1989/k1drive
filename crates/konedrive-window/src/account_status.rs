@@ -197,7 +197,7 @@ impl AccountStatus {
         if !record.available() {
             // The one state that is the window's to say: no daemon can say it is not running.
             status.state = State::Offline;
-            status.headline = "The KOneDrive service is not running".to_owned();
+            status.headline = konedrive_text::service::NOT_RUNNING.to_owned();
             status.text = status.headline.clone();
             status.detail = "Until it runs, the folder shows only the files already downloaded, and nothing syncs.".to_owned();
             status.action = Action::StartService;

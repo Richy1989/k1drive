@@ -12,6 +12,7 @@
 #include <QDBusMetaType>
 #include <QDBusContext>
 #include <QDBusMessage>
+#include <QDBusObjectPath>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
@@ -430,6 +431,111 @@ private:
     QStringList m_calls;
     QList<QStringList> m_menuCalls;
     std::atomic<bool> m_stopped = false;
+};
+
+/// Just enough of systemd's manager, on the private bus: StartUnit answers
+/// with a job, which then ends with `jobResult` -- or is refused with
+/// `startErrorName`.
+class FakeSystemd : public QObject, protected QDBusContext
+{
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.freedesktop.systemd1.Manager")
+
+public:
+    /// StartUnit is refused with this error when it is not empty.
+    QString startErrorName;
+    QString startErrorMessage;
+    /// What JobRemoved says of the start's job.
+    QString jobResult = QStringLiteral("done");
+    /// The job ends before StartUnit is answered, not after it as systemd's do.
+    bool jobEndsFirst = false;
+
+    FakeSystemd()
+    {
+        moveToThread(&m_thread);
+        m_thread.start();
+    }
+
+    ~FakeSystemd() override
+    {
+        QDBusConnection::disconnectFromBus(connectionName());
+        m_thread.quit();
+        m_thread.wait();
+    }
+
+    static QString connectionName()
+    {
+        return QStringLiteral("fake-systemd");
+    }
+
+    bool start()
+    {
+        QDBusConnection bus = QDBusConnection::connectToBus(QDBusConnection::SessionBus, connectionName());
+        return bus.isConnected() && bus.registerObject(QStringLiteral("/org/freedesktop/systemd1"), this, QDBusConnection::ExportAllSlots)
+            && bus.registerService(QStringLiteral("org.freedesktop.systemd1"));
+    }
+
+    /// "Subscribe", "ResetFailedUnit konedrived.service",
+    /// "StartUnit konedrived.service replace", "Unsubscribe", in the order
+    /// they arrived.
+    QStringList calls() const
+    {
+        const QMutexLocker lock(&m_mutex);
+        return m_calls;
+    }
+
+public Q_SLOTS:
+    void Subscribe()
+    {
+        record(QStringLiteral("Subscribe"));
+    }
+
+    void Unsubscribe()
+    {
+        record(QStringLiteral("Unsubscribe"));
+    }
+
+    void ResetFailedUnit(const QString &unit)
+    {
+        record(QStringLiteral("ResetFailedUnit ") + unit);
+    }
+
+    void StartUnit(const QString &unit, const QString &mode, const QDBusMessage &message)
+    {
+        record(QStringLiteral("StartUnit ") + unit + QLatin1Char(' ') + mode);
+        message.setDelayedReply(true);
+        QDBusConnection bus(connectionName());
+        if (!startErrorName.isEmpty()) {
+            bus.send(message.createErrorReply(startErrorName, startErrorMessage));
+            return;
+        }
+        const QDBusObjectPath job(QStringLiteral("/org/freedesktop/systemd1/job/7"));
+        QDBusMessage removed =
+            QDBusMessage::createSignal(QStringLiteral("/org/freedesktop/systemd1"), QStringLiteral("org.freedesktop.systemd1.Manager"), QStringLiteral("JobRemoved"));
+        removed << 7u << QVariant::fromValue(job) << unit << jobResult;
+        const QDBusMessage reply = message.createReply(QVariant::fromValue(job));
+        if (jobEndsFirst) {
+            bus.send(removed);
+            bus.send(reply);
+            return;
+        }
+        bus.send(reply);
+        // The job ends after the start is answered, as systemd's does.
+        QTimer::singleShot(50, this, [removed]() {
+            QDBusConnection(connectionName()).send(removed);
+        });
+    }
+
+private:
+    void record(const QString &call)
+    {
+        const QMutexLocker lock(&m_mutex);
+        m_calls.append(call);
+    }
+
+    QThread m_thread;
+    mutable QMutex m_mutex;
+    QStringList m_calls;
 };
 
 /// Takes the `https` scheme for as long as it lives: an address the plugin

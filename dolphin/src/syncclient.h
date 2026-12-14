@@ -29,7 +29,9 @@
 // set when the answer comes -- but, unlike them, it never starts the daemon (a
 // right click is not a request for it) and gives up after
 // MenuAnswerTimeoutMs. No answer means no entries; nothing is decided here
-// from the marks instead.
+// from the marks instead. Before it is asked, the bus itself is asked whether
+// the daemon is on it at all (isDaemonOffTheBus()): that answer does not wait
+// for the daemon, and the menu then says the service is not running.
 //
 // "Open in OneDrive" is the same kind of call, WebUrl(s) -> s for one path:
 // the daemon asks OneDrive for the address, which takes as long as the
@@ -143,6 +145,13 @@ public:
     static constexpr int MenuAnswerTimeoutMs = 2000;
 
     explicit SyncClient(const QDBusConnection &bus, QObject *parent = nullptr);
+
+    /// Whether the bus says nobody owns ServiceName: the daemon is not
+    /// running. Asked of the bus itself (NameHasOwner), which answers at
+    /// once whatever the daemon does, and which starts nothing. False when
+    /// there is no session bus or it does not answer: then the daemon is
+    /// asked as when it runs.
+    bool isDaemonOffTheBus() const;
 
     /// Menu(paths), asked without waiting: `answered` is called later, on the
     /// event loop, with what the daemon says the menu may offer for the

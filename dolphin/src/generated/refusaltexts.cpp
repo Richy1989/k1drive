@@ -1,4 +1,4 @@
-// Generated from the catalogue in crates/konedrive-text (src/files.rs, src/menu.rs) by src/cpp.rs.
+// Generated from the catalogue in crates/konedrive-text (src/files.rs, src/menu.rs, src/service.rs) by src/cpp.rs.
 // Do not edit: change the catalogue, then run `KONEDRIVE_UPDATE_GENERATED=1 cargo test -p konedrive-text`.
 #include "refusaltexts.h"
 
@@ -300,6 +300,26 @@ QString freeUpWhyToolTip(MenuAnswer::FreeUpWhy why)
 QString notInOneDriveToolTip()
 {
     return i18nc("@info:tooltip", "Not in OneDrive yet.");
+}
+
+QString serviceNotRunningText()
+{
+    return i18nc("@action:inmenu", "The KOneDrive service is not running");
+}
+
+QString startServiceText()
+{
+    return i18nc("@action:inmenu", "Start KOneDrive Service");
+}
+
+QString serviceNotStartedSentence(const QString &detail)
+{
+    return i18nc("@info", "The service could not be started: %1", detail);
+}
+
+QString serviceStoppedAsItStartedSentence(const QString &detail)
+{
+    return i18nc("@info", "The service stopped as it started (%1).", detail);
 }
 
 } // namespace konedrive

@@ -50,9 +50,9 @@ async fn a_hundred_changes_in_a_second_are_at_most_five_messages() {
     assert_eq!(held(&sent.lock().unwrap())["Downloads"], downloads(Vec::new()), "an ended download leaves the list");
 }
 
-/// `Overall` and `Trouble` go out when what they say changes, and only then: a change of
-/// the published state, of the sign-in or of the downloads that leaves the account in the
-/// same state for the same reason sends nothing.
+/// `Overall`, `SyncReason` and `Trouble` go out when what they say changes, and only then: a
+/// change of the published state, of the sign-in or of the downloads that leaves the account
+/// in the same state for the same reason sends nothing.
 #[tokio::test(start_paused = true)]
 async fn the_overall_state_is_sent_when_it_changes_and_not_again_when_it_does_not() {
     use konedrive_dbus::overall::{Overall, Reason};
@@ -94,6 +94,7 @@ async fn the_overall_state_is_sent_when_it_changes_and_not_again_when_it_does_no
     };
     let settle = || tokio::time::sleep(Duration::from_millis(10));
     let overall = |reason: Reason| ("Overall", Value::from(Overall::from(reason)));
+    let sync = |reason: Reason| ("SyncReason", Value::from(reason.as_str()));
 
     // Signed out, with no folder: a folder coming up changes nothing of the whole.
     state.update(|s| {
@@ -105,7 +106,7 @@ async fn the_overall_state_is_sent_when_it_changes_and_not_again_when_it_does_no
 
     account.update(|s| s.state = SignInState::SignedIn);
     settle().await;
-    assert_eq!(since(&sent), [vec![overall(Reason::UpToDate)]]);
+    assert_eq!(since(&sent), [vec![overall(Reason::UpToDate), sync(Reason::UpToDate)]]);
 
     // What does not change the state or the reason sends nothing: a counter, the account's
     // name, a check with OneDrive.
@@ -120,7 +121,7 @@ async fn the_overall_state_is_sent_when_it_changes_and_not_again_when_it_does_no
     // A download: sent when the first starts, and not again while it moves or a second joins.
     let first = transfers.start("/home/u/OneDrive/a".into(), 100);
     settle().await;
-    assert_eq!(since(&sent), [vec![overall(Reason::Transferring)]]);
+    assert_eq!(since(&sent), [vec![overall(Reason::Transferring), sync(Reason::Transferring)]]);
     first.progress(50, 100);
     let second = transfers.start("/home/u/OneDrive/b".into(), 100);
     settle().await;
@@ -133,8 +134,8 @@ async fn the_overall_state_is_sent_when_it_changes_and_not_again_when_it_does_no
     settle().await;
     assert!(since(&sent).is_empty(), "the same state for the same reason");
 
-    // Trouble: the reason and its sentence in one message; a reworded sentence alone
-    // sends `Trouble` only.
+    // Trouble: the reason and its sentence in one message, the sync still transferring; a
+    // reworded sentence alone sends `Trouble` only.
     let trouble = |detail: &str| Some(SyncTrouble::Cycle(CycleError::Offline(detail.into())));
     state.update(|s| s.cycle.sync_trouble = trouble("timed out"));
     settle().await;
@@ -148,7 +149,10 @@ async fn the_overall_state_is_sent_when_it_changes_and_not_again_when_it_does_no
     settle().await;
     state.update(|s| s.upload_queue.pending_count = 0);
     settle().await;
-    assert_eq!(since(&sent), [vec![overall(Reason::Transferring), ("Trouble", Value::from(""))], vec![overall(Reason::UpToDate)]]);
+    assert_eq!(
+        since(&sent),
+        [vec![overall(Reason::Transferring), ("Trouble", Value::from(""))], vec![overall(Reason::UpToDate), sync(Reason::UpToDate)]]
+    );
 }
 
 /// The reason never arrives ahead of its count: a first conflict while the coalescing task
@@ -215,8 +219,8 @@ async fn a_reason_is_not_sent_ahead_of_the_count_it_speaks_of() {
 }
 
 /// What one change says of the folder and of the account as a whole goes out in one message:
-/// a pause's `Paused` with the `Overall` it gives, an error's `LastError` with its `Trouble`.
-/// A client never reads the one without the other.
+/// a pause's `Paused` with the `Overall` and the `SyncReason` it gives, an error's
+/// `LastError` with its `Trouble`. A client never reads the one without the other.
 #[tokio::test(start_paused = true)]
 async fn what_a_change_says_of_the_folder_and_of_the_whole_goes_out_in_one_message() {
     use konedrive_dbus::overall::{Overall, Reason};
@@ -253,6 +257,7 @@ async fn what_a_change_says_of_the_folder_and_of_the_whole_goes_out_in_one_messa
     let paused = taken();
     assert_eq!(paused.len(), 1, "{paused:?}");
     assert_eq!((&paused[0]["Paused"], &paused[0]["Overall"]), (&Value::from(true), &Value::from(Overall::from(Reason::Paused))));
+    assert_eq!(paused[0]["SyncReason"], Value::from("paused"));
 
     state.update(|s| {
         s.pause.paused_until = None;
@@ -263,4 +268,19 @@ async fn what_a_change_says_of_the_folder_and_of_the_whole_goes_out_in_one_messa
     assert_eq!(failed.len(), 1, "{failed:?}");
     assert!(names(&failed[0]).is_superset(&BTreeSet::from(["Paused", "LastError", "Overall", "Trouble"])), "{failed:?}");
     assert_eq!(failed[0]["Overall"], Value::from(Overall::from(Reason::Unreachable)));
+
+    // A pause while a conflict needs the person: the account stays in its reason, and only
+    // what its sync is doing goes out with `Paused`.
+    state.update(|s| {
+        s.cycle.sync_trouble = None;
+        s.local.conflict_count = 1;
+    });
+    settle().await;
+    taken();
+    state.update(|s| s.pause.paused_until = Some(0));
+    settle().await;
+    let paused = taken();
+    assert_eq!(paused.len(), 1, "{paused:?}");
+    assert_eq!(names(&paused[0]), BTreeSet::from(["Paused", "SyncReason"]), "{paused:?}");
+    assert_eq!(paused[0]["SyncReason"], Value::from("paused"));
 }

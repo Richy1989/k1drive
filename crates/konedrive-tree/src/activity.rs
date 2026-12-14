@@ -74,11 +74,6 @@ activity_kinds! {
     /// A download that failed: one a program's read or open asked for, or `Hydrate`. Detail: why —
     /// exactly "not enough disk space" when the disk is full.
     Failed => "failed",
-    /// A file changed in OneDrive that could not be replaced here; the old version stays.
-    /// Detail: why — exactly "not enough disk space" when the disk cannot hold both
-    /// versions. No step records it: a downloaded copy that OneDrive changed is dropped,
-    /// not replaced.
-    UpdateFailed => "update-failed",
     /// Content made or changed here went up to OneDrive (a folder made
     /// here too). Detail: its size, or "folder".
     Uploaded => "uploaded",

@@ -187,7 +187,7 @@ impl TransferJobs {
     pub fn activity(&mut self, kind: &str, path: &str, why: &str, account: &str, ids: &mut JobIds, now: Instant) -> Vec<JobCommand> {
         let failure = match self.direction {
             Direction::Upload => kind == "upload-failed",
-            Direction::Download => kind == "failed" || kind == "update-failed",
+            Direction::Download => kind == "failed",
         };
         let mut out = Vec::new();
         if failure {

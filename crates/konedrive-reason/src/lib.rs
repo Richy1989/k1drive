@@ -18,8 +18,8 @@
 //! (`NotUploadedSummary()`).
 //!
 //! A crate of its own, with no dependencies: the store (`konedrive-tree`,
-//! which re-exports them) and the daemon hold these, and
-//! `konedrivectl` words them without linking the store.
+//! which re-exports them) and the daemon hold these, and `konedrivectl` and
+//! the window read them without linking the store.
 
 use std::fmt;
 

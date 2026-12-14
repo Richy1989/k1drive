@@ -68,7 +68,6 @@ pub(crate) async fn account_status(daemon: &Daemon, path: &OwnedObjectPath) -> z
         read_only_wish: read_only_wish(&account).await?,
         overall: decided(folder.overall()).await?,
         trouble: decided(folder.trouble()).await?.unwrap_or_default(),
-        not_updated: decided(folder.not_updated()).await?.unwrap_or_default(),
         retry_after: decided(transfers.retry_after()).await?.unwrap_or_default(),
         registration: both(account.client_id(), account.tenant()).await?,
     })
@@ -109,7 +108,6 @@ pub(crate) async fn folder_status(daemon: &Daemon, path: &OwnedObjectPath) -> zb
         last_error: said(folder.last_error()).await?,
         overall: served(folder.overall()).await?,
         trouble: said(folder.trouble()).await?,
-        not_updated: said(folder.not_updated()).await?,
         retry_after: said(transfers.retry_after()).await?,
         source: said(folder.source()).await?,
         items: both(folder.items_listed(), folder.items_placed()).await?,

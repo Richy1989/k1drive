@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use konedrive_dbus::overall::Reason;
 use zbus::zvariant::OwnedObjectPath;
 
 use crate::account_connection::{AccountEvent, UnsentPurpose};
@@ -582,7 +583,7 @@ impl App {
         let has_folder = !record.folder.path.is_empty();
         // Forgotten once another is picked: a folder that stopped, and the one Use Another Folder
         // leaves. Neither can be the one picked, which would forget it; Try Again is for that.
-        let forget = has_folder && (replace || record.folder.overall_reason == "stopped");
+        let forget = has_folder && (replace || record.folder.overall_reason == Some(Reason::Stopped));
         let own = forget.then_some(record.folder.path.as_str());
         let taken: Vec<String> = self
             .list

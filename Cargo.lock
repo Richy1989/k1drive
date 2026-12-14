@@ -2918,6 +2918,7 @@ dependencies = [
  "futures-util",
  "i-slint-backend-testing",
  "konedrive-dbus",
+ "konedrive-reason",
  "konedrive-text",
  "konedrive-tree",
  "ksni",

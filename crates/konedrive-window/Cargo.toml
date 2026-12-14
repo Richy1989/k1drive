@@ -15,6 +15,8 @@ path = "src/main.rs"
 ashpd = { version = "0.13", default-features = false, features = ["tokio", "file_chooser", "open_uri", "raw_handle", "wayland"] }
 futures-util.workspace = true
 konedrive-dbus = { path = "../konedrive-dbus" }
+# Why a change is kept back, and its group (`NotUploadedSummary()`), read as typed values.
+konedrive-reason = { path = "../konedrive-reason" }
 konedrive-text = { path = "../konedrive-text" }
 # The tray: StatusNotifierItem on zbus and tokio, one item per account (design §5.1).
 ksni = "0.3"

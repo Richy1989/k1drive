@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
-# No dependencies: `konedrivectl` words the reasons without the store.
+# No dependencies: `konedrivectl` and the window read the reasons without the store.
 [dependencies]
 
 [lints]

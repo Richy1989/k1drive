@@ -1,6 +1,7 @@
 //! What Issues shows of the account chosen: [`data`] and its lists. Can't Upload, by what can
 //! be done about each reason; Kept Both Versions; Can't Be Shown in the Folder.
 
+use konedrive_reason::{Group, Reason};
 use slint::{ModelRc, VecModel};
 
 use crate::account_record::AccountRecord;
@@ -32,7 +33,7 @@ pub fn data(record: Option<&AccountRecord>) -> IssuesData {
 
 /// Whether anything is listed under Can't Upload.
 pub fn cant_upload(record: Option<&AccountRecord>) -> bool {
-    record.is_some_and(|record| record.not_uploaded.summary.iter().any(|row| row.group != "waiting"))
+    record.is_some_and(|record| record.not_uploaded.summary.iter().any(|row| Group::parse(&row.group) != Some(Group::Waiting)))
 }
 
 /// The reasons one action fixes, each a line with its buttons.
@@ -42,14 +43,15 @@ pub fn one_action(record: Option<&AccountRecord>) -> Vec<ReasonRow> {
         .not_uploaded
         .summary
         .iter()
-        .filter(|row| row.group == "one-action")
+        .filter(|row| Group::parse(&row.group) == Some(Group::OneAction))
         .map(|row| {
             let why = upload_reason_text(&row.reason);
+            let reason = Reason::parse(&row.reason);
             ReasonRow {
                 text: if row.count == 1 { format!("1 change: {why}") } else { format!("{} changes: {why}", row.count) }.into(),
                 size: if row.bytes > 0 { data_size::text(row.bytes) } else { String::new() }.into(),
-                space: ["quota-exceeded", "waiting-for-space", "too-big"].contains(&row.reason.as_str()),
-                forbidden: row.reason == "forbidden",
+                space: matches!(reason, Reason::Quota | Reason::WaitingForSpace | Reason::TooBig(_)),
+                forbidden: reason == Reason::Forbidden,
             }
         })
         .collect()
@@ -62,7 +64,7 @@ pub fn per_file(record: Option<&AccountRecord>) -> Vec<PerFileRow> {
     not_uploaded
         .summary
         .iter()
-        .filter(|row| row.group == "per-file")
+        .filter(|row| Group::parse(&row.group) == Some(Group::PerFile))
         .map(|row| {
             let open = not_uploaded.shown.contains(&row.reason);
             let files = not_uploaded.files.get(&row.reason).filter(|_| open);

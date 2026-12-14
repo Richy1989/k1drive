@@ -14,8 +14,9 @@ fn record(reason: Reason) -> AccountRecord {
     record.sync_available = true;
     record.account.mode = READ_WRITE.into();
     record.folder.path = "/home/u/OneDrive".into();
-    record.folder.overall_state = reason.state().as_str().into();
-    record.folder.overall_reason = reason.as_str().into();
+    record.folder.overall_state = Some(reason.state());
+    record.folder.overall_reason = Some(reason);
+    record.folder.sync_reason = Some(reason);
     record
 }
 
@@ -198,6 +199,41 @@ fn a_running_scan_says_when_it_started_and_why() {
 #[test]
 fn an_unknown_state_is_offline() {
     let mut record = record(Reason::UpToDate);
-    record.folder.overall_state = "new-state".into();
+    record.folder.overall_state = None;
     assert_eq!(AccountStatus::of(&record, NOW).state, State::Offline);
+}
+
+#[test]
+fn under_what_needs_attention_the_line_says_what_the_sync_is_doing() {
+    let mut record = record(Reason::Conflicts);
+    record.conflict_count = 1;
+    record.folder.last_checked = NOW - 20;
+    record.folder.sync_reason = Some(Reason::UpToDate);
+    let status = AccountStatus::of(&record, NOW);
+    assert_eq!((status.headline.as_str(), status.detail.as_str()), ("Needs your attention", "Up to date · checked 20 s ago"));
+    assert_eq!(status.text, "Up to date · checked 20 s ago");
+    assert_eq!(status.action, Action::None);
+
+    // The button ends the pause the folder is in too.
+    record.folder.sync_reason = Some(Reason::Paused);
+    let status = AccountStatus::of(&record, NOW);
+    assert_eq!(status.detail, "Paused until you resume · checked 20 s ago");
+    assert_eq!(status.action, Action::Resume);
+    record.folder.sync_reason = Some(Reason::HeldBack);
+    record.folder.held_back = "metered".into();
+    let status = AccountStatus::of(&record, NOW);
+    assert_eq!(status.detail, "Paused: metered connection · checked 20 s ago");
+    assert_eq!(status.action, Action::SyncAnyway);
+
+    // OneDrive's wait and the first listing say how long and how far, with no check's time.
+    record.folder.sync_reason = Some(Reason::Throttled);
+    record.transfers.retry_after = 125;
+    let status = AccountStatus::of(&record, NOW);
+    assert_eq!((status.detail.as_str(), status.text.as_str()), ("OneDrive asked to wait", "OneDrive asked to wait: 2 min left"));
+    assert!(!status.ages);
+    record.folder.sync_reason = Some(Reason::Listing);
+    record.folder.items_listed = 500;
+    let status = AccountStatus::of(&record, NOW);
+    assert_eq!(status.detail, "Getting your OneDrive ready");
+    assert_eq!(status.text, "Getting your OneDrive ready: 500 items so far");
 }

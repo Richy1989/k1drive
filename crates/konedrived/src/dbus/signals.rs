@@ -12,7 +12,7 @@ use zbus::zvariant::ObjectPath;
 use zbus::Connection;
 
 use crate::account::state::AccountSnapshot;
-use crate::dbus::properties::{self, Changed, Seen, AT_ONCE, COALESCED, DECIDED, OVERALL};
+use crate::dbus::properties::{self, Changed, Seen, AT_ONCE, COALESCED, DECIDED, OVERALL, SYNC_REASON};
 use crate::dbus::{ActivityLog, Folder};
 use crate::status::snapshot::SyncSnapshot;
 use crate::status::transfers::Transfer;
@@ -24,7 +24,7 @@ pub(crate) const COALESCE: Duration = Duration::from_millis(250);
 
 /// What the properties of [`COALESCED`] were last sent from. Whoever sends them holds it
 /// from reading the published state until the message is out: [`coalesce`] on its schedule,
-/// and [`emit_at_once`] ahead of an `Overall` that changed. So neither sends a value
+/// and [`emit_at_once`] ahead of an `Overall` or a `SyncReason` that changed. So neither sends a value
 /// older than one the other has sent, and neither sends again what the other did.
 pub(crate) type Sent = Arc<Mutex<Seen>>;
 
@@ -43,7 +43,7 @@ pub(crate) async fn start_signals(
     // now and the task's first poll is emitted, not taken for where things stood.
     // One for the properties that change with every page of a listing and every read of a
     // download, sent on their own schedule: at most four times a second, and ahead of a
-    // changed `Overall`, which then waits for them under `Sent`.
+    // changed `Overall` or `SyncReason`, which then waits for them under `Sent`.
     let mut counters = service.state().subscribe();
     let mut downloads = service.report().transfers.subscribe();
     let shown: Sent = Arc::new(Mutex::new(Seen { snapshot: counters.borrow_and_update().clone(), downloads: downloads.borrow_and_update().clone(), ..Seen::default() }));
@@ -115,10 +115,11 @@ pub(crate) fn seen(
 /// state, the sign-in or the downloads that leaves them all as they were. Returns when one
 /// of the three goes away.
 ///
-/// An `Overall` that changed never arrives ahead of what a client says with it: the
-/// properties of [`COALESCED`] that changed since `counters` are handed to `emit` first, in
-/// a call of their own, whatever is left of their wait. A client that reads "conflicts"
-/// has the conflicts' count already, and one that reads "transferring" what is moving.
+/// An `Overall` or a `SyncReason` that changed never arrives ahead of what a client says
+/// with it: the properties of [`COALESCED`] that changed since `counters` are handed to
+/// `emit` first, in a call of their own, whatever is left of their wait. A client that reads
+/// "conflicts" has the conflicts' count already, and one that reads "transferring" what is
+/// moving.
 pub(crate) async fn emit_at_once<F, Fut>(
     mut state: watch::Receiver<SyncSnapshot>,
     mut account: watch::Receiver<AccountSnapshot>,
@@ -149,7 +150,8 @@ pub(crate) async fn emit_at_once<F, Fut>(
         let mut sent = counters.lock().await;
         let now = seen(&mut state, &mut account, &mut downloads);
         let changed = find_changed_at_once(&shown, &now);
-        if changed.get(OVERALL.interface).is_some_and(|folder| folder.contains_key(OVERALL.name)) {
+        let reasons = [OVERALL.name, SYNC_REASON.name];
+        if changed.get(OVERALL.interface).is_some_and(|folder| reasons.iter().any(|name| folder.contains_key(*name))) {
             let ahead = properties::find_changed(COALESCED, &sent, &now);
             if !ahead.is_empty() {
                 emit(ahead).await;
@@ -168,7 +170,8 @@ pub(crate) async fn emit_at_once<F, Fut>(
 /// (`shown` at first) — at most once per [`COALESCE`]: a change during the wait is sent
 /// when it is over, together with every other. Nothing is sent for a change that leaves
 /// all of them as they were (a `State` change, say), or that [`emit_at_once`] has sent
-/// ahead of an `Overall` (it shares `shown`). Returns when either side goes away.
+/// ahead of an `Overall` or a `SyncReason` (it shares `shown`). Returns when either side
+/// goes away.
 pub(crate) async fn coalesce<F, Fut>(
     mut state: watch::Receiver<SyncSnapshot>,
     mut downloads: watch::Receiver<BTreeMap<u64, Transfer>>,

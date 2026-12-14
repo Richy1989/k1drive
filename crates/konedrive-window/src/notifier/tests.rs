@@ -123,8 +123,6 @@ fn a_sign_out_is_news_after_a_moment_unless_asked_for_or_the_account_went() {
 #[test]
 fn failures_are_told_apart() {
     assert_eq!(classify("failed", "not enough disk space"), Failure::DiskFull);
-    assert_eq!(classify("update-failed", "not enough disk space"), Failure::DiskFull);
-    assert_eq!(classify("update-failed", "busy"), Failure::Update);
     assert_eq!(classify("upload-failed", ""), Failure::Upload);
     assert_eq!(classify("downloaded", ""), Failure::None);
 }
@@ -135,7 +133,6 @@ fn failures_are_told_apart() {
 fn the_notified_kinds_are_the_daemons_own_words() {
     use konedrive_tree::ActivityKind;
     assert_eq!(classify(ActivityKind::Failed.as_str(), "busy"), Failure::Download);
-    assert_eq!(classify(ActivityKind::UpdateFailed.as_str(), "busy"), Failure::Update);
     assert_eq!(classify(ActivityKind::UploadFailed.as_str(), ""), Failure::Upload);
     for kind in [ActivityKind::Conflict, ActivityKind::NotRemovedHere, ActivityKind::NameTakenInOneDrive] {
         assert!(of_event(&event(kind.as_str(), "a.txt", "b.txt")).is_some(), "no notice of {kind:?}");
@@ -172,18 +169,10 @@ fn each_failure_says_what_and_where() {
     let notice = of_event(&event("failed", "big.iso", "not enough disk space")).unwrap();
     assert_eq!((notice.event, notice.section), ("diskFull", "status"));
     assert!(notice.text.contains("big.iso"), "{}", notice.text);
-    // A full disk is a full disk, whether a download or an update ran into it.
-    assert_eq!(of_event(&event("update-failed", "big.iso", "not enough disk space")).unwrap().event, "diskFull");
 
     let notice = of_event(&event("failed", "a.txt", "the connection was reset")).unwrap();
     assert_eq!((notice.event, notice.section), ("downloadFailed", "history"));
     assert_eq!(notice.text, "a.txt could not be downloaded: the connection was reset");
-    // A download's reason that speaks of an update does not make it one.
-    assert_eq!(of_event(&event("failed", "a.txt", "could not be updated: the connection was reset")).unwrap().event, "downloadFailed");
-
-    let notice = of_event(&event("update-failed", "a.txt", "the connection was reset")).unwrap();
-    assert_eq!((notice.event, notice.section), ("updateFailed", "history"));
-    assert!(notice.text.contains("a.txt") && notice.text.contains("the connection was reset"), "{}", notice.text);
 
     let notice = of_event(&event("not-removed-here", "Notebooks", "")).unwrap();
     assert_eq!((notice.event, notice.section), ("notRemovedHere", "notInFolder"));

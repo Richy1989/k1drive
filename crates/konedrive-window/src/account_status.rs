@@ -1,8 +1,11 @@
-//! What the window and the tray say of one account, decided from its record and the time:
-//! [`AccountStatus`]. The daemon decides the state and its reason (`Folder.Overall`); the reason
-//! chooses the words here, and nothing is worked out from the other properties.
+//! What the window and the tray say of one account, from its record and the time:
+//! [`AccountStatus`]. The daemon decides the state and its reason (`Folder.Overall`), and what
+//! the folder's sync is doing when nothing needs the person (`Folder.SyncReason`); here they
+//! choose the words, and what the daemon publishes beside them fills the words in: counts,
+//! times, the trouble's sentence. The window decides one thing only: that the service is not
+//! running.
 
-use konedrive_dbus::overall::State;
+use konedrive_dbus::overall::{Reason, State};
 
 use crate::account_record::{AccountRecord, READ_ONLY};
 use crate::time_text;
@@ -104,13 +107,69 @@ fn joined(first: &str, second: &str) -> String {
     format!("{first} · {second}")
 }
 
+/// The words of what the sync is doing (`Folder.SyncReason`).
+struct SyncWords {
+    /// The head's, with no count.
+    head: String,
+    /// The tray's, which counts what moves, since nothing else there does.
+    counted: String,
+    /// Whether the time of the last check goes with them: not while OneDrive asked to wait
+    /// or the first listing runs, which say how long or how far themselves.
+    checked: bool,
+}
+
+impl SyncWords {
+    /// The words of `sync` for `record` at `now`.
+    fn of(sync: Option<Reason>, record: &AccountRecord, now: i64) -> Self {
+        let both = |text: String| Self { head: text.clone(), counted: text, checked: true };
+        let folder = &record.folder;
+        match sync {
+            Some(Reason::Paused) if folder.paused_until > 0 => both(format!("Paused until {}", time_text::text(folder.paused_until, now))),
+            Some(Reason::Paused) => both("Paused until you resume".to_owned()),
+            Some(Reason::HeldBack) => both(held_back_text(&folder.held_back).to_owned()),
+            Some(Reason::Throttled) => {
+                let retry_after = record.transfers.retry_after;
+                let counted = if retry_after > 0 {
+                    format!("OneDrive asked to wait: {} left", duration_text(retry_after))
+                } else {
+                    "OneDrive asked to wait".to_owned()
+                };
+                Self { head: "OneDrive asked to wait".to_owned(), counted, checked: false }
+            }
+            Some(Reason::Listing) => Self {
+                head: "Getting your OneDrive ready".to_owned(),
+                counted: format!("Getting your OneDrive ready: {} items so far", folder.items_listed),
+                checked: false,
+            },
+            Some(Reason::Transferring) => {
+                // What moves, or else the changes that wait to upload.
+                let moving = (record.transfers.downloads.len() + record.transfers.uploads.len()) as u64;
+                let pending = u64::from(record.queue.pending_count);
+                if moving == 0 && pending > 0 {
+                    Self {
+                        head: "Changes will upload shortly".to_owned(),
+                        counted: plural(pending, "1 change will upload shortly", "%1 changes will upload shortly"),
+                        checked: true,
+                    }
+                } else {
+                    let counted = if moving > 0 { plural(moving, "Syncing 1 file", "Syncing %1 files") } else { "Syncing".to_owned() };
+                    Self { head: "Syncing".to_owned(), counted, checked: true }
+                }
+            }
+            Some(Reason::UpToDate) => both("Up to date".to_owned()),
+            // A reason of another build: nothing to say.
+            _ => Self { head: String::new(), counted: String::new(), checked: false },
+        }
+    }
+}
+
 impl AccountStatus {
     /// What is said of `record` at `now` (unix seconds).
     pub fn of(record: &AccountRecord, now: i64) -> Self {
         let folder = &record.folder;
         let queue = &record.queue;
         let mut status = Self {
-            state: State::parse(&folder.overall_state).unwrap_or(State::Offline),
+            state: folder.overall_state.unwrap_or(State::Offline),
             text: String::new(),
             attention: String::new(),
             headline: String::new(),
@@ -121,9 +180,6 @@ impl AccountStatus {
             scan_line: String::new(),
             ages: false,
         };
-        let downloads = record.transfers.downloads.len() as u64;
-        let uploads = record.transfers.uploads.len() as u64;
-        let pending = u64::from(queue.pending_count);
         // While the notification socket is up, changes arrive as they happen: "live" says more
         // than when the last poll ran, and nothing on the line ages.
         let live = folder.live_changes == "connected";
@@ -136,7 +192,7 @@ impl AccountStatus {
             (String::new(), String::new())
         };
         let trouble = sentence(&folder.trouble);
-        let reason = folder.overall_reason.as_str();
+        let reason = folder.overall_reason;
 
         if !record.available() {
             // The one state that is the window's to say: no daemon can say it is not running.
@@ -145,121 +201,88 @@ impl AccountStatus {
             status.text = status.headline.clone();
             status.detail = "Until it runs, the folder shows only the files already downloaded, and nothing syncs.".to_owned();
             status.action = Action::StartService;
-        } else if reason == "signing-in" {
+        } else if reason == Some(Reason::SigningIn) {
             status.headline = "Signing in…".to_owned();
             status.text = status.headline.clone();
             status.detail = "Finish signing in in your browser.".to_owned();
             status.action = Action::CancelSignIn;
-        } else if reason == "signed-out" {
+        } else if reason == Some(Reason::SignedOut) {
             status.headline = "Signed out of OneDrive".to_owned();
             status.text = status.headline.clone();
             status.detail = "Sign in again to go on syncing. The files already on this device stay.".to_owned();
             status.action = Action::SignIn;
-        } else if reason == "no-folder" {
+        } else if reason == Some(Reason::NoFolder) {
             status.headline = "No OneDrive folder yet".to_owned();
             status.text = status.headline.clone();
             status.detail =
                 "Choose an empty folder: your OneDrive shows up in it, and files download when you open them.".to_owned();
             status.action = Action::ChooseFolder;
-        } else if reason == "starting" {
+        } else if reason == Some(Reason::Starting) {
             status.headline = "Starting…".to_owned();
             status.text = status.headline.clone();
-        } else if reason == "stopped" {
+        } else if reason == Some(Reason::Stopped) {
             // Folder.Trouble is then everything the folder stopped on, shown as it is.
             status.text = if folder.trouble.is_empty() { "Syncing has stopped".to_owned() } else { folder.trouble.clone() };
             status.headline = "Syncing stopped".to_owned();
             status.detail = trouble.clone();
             status.action = Action::TryAgain;
         } else {
-            let listing = reason == "listing";
-            let throttled = reason == "throttled";
-            let held_back = folder.held_back.as_str();
-            // What the folder is doing: the head's, with no count; the tray's line counts what
-            // moves, since nothing else there does.
-            let (doing, counted) = if folder.paused {
-                let paused = if folder.paused_until > 0 {
-                    format!("Paused until {}", time_text::text(folder.paused_until, now))
-                } else {
-                    "Paused until you resume".to_owned()
-                };
-                (paused.clone(), paused)
-            } else if !held_back.is_empty() {
-                (held_back_text(held_back).to_owned(), held_back_text(held_back).to_owned())
-            } else if downloads + uploads > 0 {
-                ("Syncing".to_owned(), plural(downloads + uploads, "Syncing 1 file", "Syncing %1 files"))
-            } else if pending > 0 {
-                (
-                    "Changes will upload shortly".to_owned(),
-                    plural(pending, "1 change will upload shortly", "%1 changes will upload shortly"),
-                )
-            } else {
-                ("Up to date".to_owned(), "Up to date".to_owned())
-            };
-            let doing_checked = if checked_text.is_empty() { doing.clone() } else { joined(&doing, &checked_text) };
-            let counted_checked = if checked_text.is_empty() { counted.clone() } else { joined(&counted, &checked_text) };
-            let retry_after = record.transfers.retry_after;
+            let sync = folder.sync_reason;
+            let words = SyncWords::of(sync, record, now);
+            let with_checked = |text: &str| if checked_text.is_empty() { text.to_owned() } else { joined(text, &checked_text) };
 
-            // The tray's line: the trouble that does not stop the folder first, whatever the
-            // reason is.
-            status.text = if throttled {
-                if retry_after > 0 {
-                    format!("OneDrive asked to wait: {} left", duration_text(retry_after))
-                } else {
-                    "OneDrive asked to wait".to_owned()
-                }
-            } else if listing {
-                format!("Getting your OneDrive ready: {} items so far", folder.items_listed)
+            // The tray's line: OneDrive's wait and the first listing say how long and how far;
+            // else the trouble that does not stop the folder, whatever the reason is; else what
+            // the sync is doing.
+            status.text = if !words.checked {
+                words.counted.clone()
             } else if !trouble.is_empty() {
-                if checked_text.is_empty() {
-                    trouble.clone()
-                } else {
-                    joined(&trouble, &checked_text)
-                }
+                with_checked(&trouble)
             } else {
-                counted_checked
+                with_checked(&words.counted)
             };
-            if !listing && !throttled && !checked_text.is_empty() {
+            if words.checked && !checked_text.is_empty() {
                 status.ages = !live;
             }
 
             // The head of Status, by the reason.
-            let needs_attention = ["conflicts", "quota-full", "too-big", "blocked", "not-updated", "trouble"].contains(&reason);
-            if throttled {
-                status.headline = "OneDrive asked to wait".to_owned();
+            if reason == Some(Reason::Throttled) {
+                let retry_after = record.transfers.retry_after;
+                status.headline = words.head;
                 status.detail = if retry_after > 0 { format!("{} left", duration_text(retry_after)) } else { String::new() };
-            } else if listing {
-                status.headline = "Getting your OneDrive ready".to_owned();
+            } else if reason == Some(Reason::Listing) {
+                status.headline = words.head;
                 status.detail = plural(folder.items_listed, "1 item so far", "%1 items so far");
-            } else if reason == "unreachable" {
+            } else if reason == Some(Reason::Unreachable) {
                 status.headline = "Can't reach OneDrive".to_owned();
                 status.detail = if trouble.is_empty() { freshness.clone() } else { trouble.clone() };
-            } else if needs_attention {
+            } else if status.state == State::Warning {
                 // What needs the user is the line under the head; the button is what ends a
                 // pause, which the folder may be in too.
                 status.headline = "Needs your attention".to_owned();
-                status.detail = doing_checked;
-                if folder.paused {
-                    status.action = Action::Resume;
-                } else if !held_back.is_empty() {
-                    status.action = Action::SyncAnyway;
-                }
-            } else if folder.paused {
-                status.headline = doing;
+                status.detail = if words.checked { with_checked(&words.head) } else { words.head };
+                status.action = match sync {
+                    Some(Reason::Paused) => Action::Resume,
+                    Some(Reason::HeldBack) => Action::SyncAnyway,
+                    _ => Action::None,
+                };
+            } else if reason == Some(Reason::Paused) {
+                status.headline = words.head;
                 status.detail = "Nothing syncs in the background. Files still download when you open them, and changes made \
                                  here wait."
                     .to_owned();
                 status.action = Action::Resume;
-            } else if !held_back.is_empty() {
-                status.headline = doing;
+            } else if reason == Some(Reason::HeldBack) {
+                status.headline = words.head;
                 status.detail =
                     "Nothing syncs in the background, as set in Settings. Files still download when you open them.".to_owned();
                 status.action = Action::SyncAnyway;
             } else {
-                status.headline = doing;
+                status.headline = words.head;
                 status.detail = freshness;
             }
             // Unreachable says its trouble under the headline already.
-            if reason != "unreachable" {
+            if reason != Some(Reason::Unreachable) {
                 status.trouble_line = trouble;
             }
             // Changes made here are not uploaded: the account is read-only, or two-way with a
@@ -277,23 +300,22 @@ impl AccountStatus {
 
             // Why the account needs attention, where the line does not say it.
             status.attention = match reason {
-                "conflicts" => plural(
+                Some(Reason::Conflicts) => plural(
                     u64::from(record.conflict_count),
                     "Kept both versions of 1 file changed here and in OneDrive",
                     "Kept both versions of %1 files changed here and in OneDrive",
                 ),
-                "quota-full" => plural(
+                Some(Reason::QuotaFull) => plural(
                     u64::from(queue.space_waiting_count),
                     "OneDrive is full: 1 file waits for space",
                     "OneDrive is full: %1 files wait for space",
                 ),
-                "too-big" => plural(
+                Some(Reason::TooBig) => plural(
                     u64::from(queue.too_big_count),
                     "1 file is too big for the space left in OneDrive",
                     "%1 files are too big for the space left in OneDrive",
                 ),
-                "blocked" => plural(u64::from(queue.blocked_count), "1 change can't upload", "%1 changes can't upload"),
-                "not-updated" => folder.not_updated.clone(),
+                Some(Reason::Blocked) => plural(u64::from(queue.blocked_count), "1 change can't upload", "%1 changes can't upload"),
                 _ => String::new(),
             };
         }

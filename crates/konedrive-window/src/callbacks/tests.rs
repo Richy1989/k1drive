@@ -8,6 +8,8 @@ use i_slint_backend_testing::ElementHandle;
 use slint::ComponentHandle;
 use zbus::zvariant::{OwnedObjectPath, Value};
 
+use konedrive_dbus::overall::{Reason, State};
+
 use super::*;
 use crate::account_list::AccountList;
 use crate::account_record::{READ_ONLY, READ_WRITE};
@@ -89,8 +91,9 @@ fn one_account() -> App {
     record.account.label = "Personal".into();
     record.folder.path = "/home/u/OneDrive".into();
     record.folder.source = "onedrive".into();
-    record.folder.overall_reason = "up-to-date".into();
-    record.folder.overall_state = "ok".into();
+    record.folder.overall_reason = Some(Reason::UpToDate);
+    record.folder.sync_reason = Some(Reason::UpToDate);
+    record.folder.overall_state = Some(State::Ok);
     App::new(list, DesktopSettings::default(), "/home/u".into())
 }
 

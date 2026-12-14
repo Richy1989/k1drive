@@ -130,11 +130,8 @@
          to be wrong: it is being brought up. It reads error instead once
          the bring-up failed. LastError is empty while waiting. -->
     <property name="State" type="s" access="read"/>
-    <!-- Every current problem, joined with ". ". While a changed file cannot
-         be replaced here, one part reads "N file(s) changed in OneDrive could
-         not be updated here yet: <reason>" (NotUpdated is that part alone).
-         For the log and for older clients:
-         nothing is decided by this text, Overall says the state. -->
+    <!-- Every current problem, joined with ". ". For the log and for older
+         clients: nothing is decided by this text, Overall says the state. -->
     <property name="LastError" type="s" access="read"/>
     <!-- The state the account is in as a whole, and the reason for it. The
          daemon decides both; a client turns the reason into words and an
@@ -151,8 +148,6 @@
            warning  quota-full          OneDrive is full, files wait for space
            warning  too-big             files are too big for the space left
            warning  blocked             changes cannot be uploaded
-           warning  not-updated         files changed in OneDrive could not be
-                                        updated here yet
            paused   paused              the user paused the account
            paused   held-back           the account holds back by itself
            paused   throttled           OneDrive asked the account to wait (429
@@ -171,20 +166,24 @@
          A client that cannot reach the daemon at all shows "offline" by
          itself. -->
     <property name="Overall" type="(ss)" access="read"/>
+    <!-- The reason that holds when nothing needs the person: what the
+         folder's sync is doing, under whatever reason Overall says. One of
+         Overall's paused, held-back, throttled, listing, transferring and
+         up-to-date, the first that holds in Overall's order; empty while the
+         folder does not run (signing-in, signed-out, no-folder, starting,
+         stopped). Announced the moment it changes, as Overall is. A client
+         says it under a reason that needs the person: conflicts during a
+         pause. -->
+    <property name="SyncReason" type="s" access="read"/>
     <!-- The sentence of the trouble there is now, whatever Overall's reason
          is; empty with none. While State is "error": everything LastError
-         says. While State is "ready": the problems of
-         LastError that do not stop the folder, OneDrive out of reach among
-         them, joined with ". ", without the failed-update note. Empty in every other State: no such trouble is
-         counted while the first listing runs. A client shows it as the
-         sentence of "stopped", "trouble" and "unreachable", and may show it
-         under any other reason too (a pause). -->
+         says. While State is "ready": the problems of LastError that do not
+         stop the folder, OneDrive out of reach among them, joined with ". ".
+         Empty in every other State: no such trouble is counted while the
+         first listing runs. A client shows it as the sentence of "stopped",
+         "trouble" and "unreachable", and may show it under any other reason
+         too (a pause). -->
     <property name="Trouble" type="s" access="read"/>
-    <!-- The failed-update note alone, "N file(s) changed in OneDrive could
-         not be updated here yet: <reason>", whenever there is one, whatever
-         Overall's reason is; empty otherwise. The sentence of
-         "not-updated". -->
-    <property name="NotUpdated" type="s" access="read"/>
     <!-- "onedrive": the folder shows this account's drive (Account.Mode
          says whether changes made here go up). Empty: the account has no
          folder. -->

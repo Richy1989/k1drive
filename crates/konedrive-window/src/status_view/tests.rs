@@ -19,8 +19,9 @@ fn list(reason: Reason) -> AccountList {
     record.account_available = true;
     record.sync_available = true;
     record.folder.path = "/home/u/OneDrive".into();
-    record.folder.overall_state = reason.state().as_str().into();
-    record.folder.overall_reason = reason.as_str().into();
+    record.folder.overall_state = Some(reason.state());
+    record.folder.overall_reason = Some(reason);
+    record.folder.sync_reason = Some(reason);
     list
 }
 

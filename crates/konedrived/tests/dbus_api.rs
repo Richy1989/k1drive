@@ -1,5 +1,7 @@
 //! `org.konedrive.Account` over a private test bus, on the account object the manager
-//! exports (`/org/konedrive/Accounts/<id>`); the client id is `Accounts`'s.
+//! exports (`/org/konedrive/Accounts/<id>`); the client id is `Accounts`'s. And the checked-in
+//! XML of the interfaces on that object, `Account` and its folder's `Folder`, held against
+//! the live ones.
 
 mod common;
 
@@ -7,15 +9,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::*;
-use konedrive_dbus::accounts::{AccountProxy, AccountsProxy};
+use konedrive_dbus::accounts::{AccountProxy, AccountsProxy, FolderProxy};
 use konedrive_dbus::testing::TestBus;
-use konedrive_dbus::ACCOUNT_INTERFACE_NAME;
+use konedrive_dbus::{ACCOUNT_INTERFACE_NAME, FOLDER_INTERFACE_NAME};
 use konedrived::account::secret::Slot;
 use konedrived::account::testing::MemoryWallet;
 use konedrived::config::AccountId;
 use wiremock::MockServer;
 
 const XML: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../dbus/org.konedrive.Account.xml"));
+const FOLDER_XML: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../dbus/org.konedrive.Folder.xml"));
 
 struct Setup {
     manager: AccountsProxy<'static>,
@@ -56,6 +59,10 @@ async fn exposes_initial_properties() {
     assert_eq!(s.proxy.label().await.unwrap(), "Personal");
     assert_eq!(s.proxy.mode().await.unwrap(), "read-only");
     assert_eq!((s.proxy.client_id().await.unwrap(), s.proxy.tenant().await.unwrap()), (String::new(), String::new()));
+    // Its folder, on the same object: signed out, the sync is doing nothing.
+    let folder = FolderProxy::new(&s.client, s.proxy.inner().path().to_owned()).await.unwrap();
+    assert_eq!(folder.overall().await.unwrap(), konedrive_dbus::overall::Reason::SignedOut.into());
+    assert_eq!(folder.sync_reason().await.unwrap(), "");
 }
 
 /// The daemon's build, as `konedrivectl --version` and the window read it.
@@ -147,4 +154,5 @@ async fn introspection_matches_the_checked_in_xml() {
     let s = setup(Duration::from_secs(5)).await;
     let live = introspect(&s.client, s.proxy.inner().path().as_str()).await;
     assert_eq!(signature_lines(&live, ACCOUNT_INTERFACE_NAME), signature_lines(XML, ACCOUNT_INTERFACE_NAME));
+    assert_eq!(signature_lines(&live, FOLDER_INTERFACE_NAME), signature_lines(FOLDER_XML, FOLDER_INTERFACE_NAME));
 }

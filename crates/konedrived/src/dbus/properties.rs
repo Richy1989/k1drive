@@ -6,9 +6,8 @@
 //! the same rows ([`find_changed`]), so a property cannot be read one way and emitted
 //! another.
 //!
-//! `Overall`, `Trouble` and `NotUpdated` are rows too ([`DECIDED`]): what they say is
-//! decided by `status::overall`, from the published state, the downloads and the account's
-//! sign-in.
+//! `Overall`, `SyncReason` and `Trouble` are rows too ([`DECIDED`]): what they say is decided
+//! by `status::overall`, from the published state, the downloads and the account's sign-in.
 //!
 //! Not here: the properties a call sets and emits itself (`IgnorePatterns`, `FreeSpaceReserve`,
 //! `Thumbnails`), and those nothing changes while the daemon runs (`MachineName`, the
@@ -193,18 +192,20 @@ properties! {
     DECIDED<Seen>:
     /// The state and the reason for it.
     OVERALL: konedrive_dbus::overall::Overall = FOLDER, "Overall", |s| overall::reason(s.sign_in, &s.snapshot, s.downloads.len()).into();
+    /// What the folder's sync is doing when nothing needs the person: one of `Overall`'s
+    /// reasons, spelled; empty while the folder does not run.
+    SYNC_REASON: String = FOLDER, "SyncReason",
+        |s| overall::sync_reason(s.sign_in, &s.snapshot, s.downloads.len()).map_or_else(String::new, |reason| reason.as_str().to_owned());
     /// The sentence of the trouble there is now, whatever the reason is; or empty.
     TROUBLE: String = FOLDER, "Trouble", |s| overall::trouble(&s.snapshot);
-    /// Always empty: no update of a file waits (`status::overall`).
-    NOT_UPDATED: String = FOLDER, "NotUpdated", |s| overall::overall(s.sign_in, &s.snapshot, s.downloads.len()).not_updated;
 }
 
 properties! {
     /// Emitted at most four times a second, everything that changed of an interface in
     /// one message: a listing changes the counters with every page, and a download its
     /// entry with every read.
-    /// And once more ahead of an `Overall` that changed, so that its reason never arrives
-    /// before the count a client says with it (`signals::emit_at_once`).
+    /// And once more ahead of an `Overall` or a `SyncReason` that changed, so that a reason
+    /// never arrives before the count a client says with it (`signals::emit_at_once`).
     COALESCED<Seen>:
     ITEMS_LISTED: u64 = FOLDER, "ItemsListed", |s| s.snapshot.cycle.items_listed;
     ITEMS_PLACED: u64 = FOLDER, "ItemsPlaced", |s| s.snapshot.cycle.items_placed;

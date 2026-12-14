@@ -64,8 +64,6 @@ pub enum Reason {
     TooBig,
     /// Changes cannot be uploaded.
     Blocked,
-    /// Files changed in OneDrive could not be updated here yet; `Folder.NotUpdated` says it.
-    NotUpdated,
     /// Any other trouble that does not stop the folder; `Folder.Trouble` says it.
     Trouble,
     /// The user paused the account.
@@ -82,7 +80,7 @@ pub enum Reason {
 
 impl Reason {
     /// Every reason.
-    pub const ALL: [Reason; 18] = [
+    pub const ALL: [Reason; 17] = [
         Self::SigningIn,
         Self::SignedOut,
         Self::NoFolder,
@@ -95,7 +93,6 @@ impl Reason {
         Self::QuotaFull,
         Self::TooBig,
         Self::Blocked,
-        Self::NotUpdated,
         Self::Trouble,
         Self::Paused,
         Self::HeldBack,
@@ -118,7 +115,6 @@ impl Reason {
             Self::QuotaFull => "quota-full",
             Self::TooBig => "too-big",
             Self::Blocked => "blocked",
-            Self::NotUpdated => "not-updated",
             Self::Trouble => "trouble",
             Self::Paused => "paused",
             Self::HeldBack => "held-back",
@@ -142,7 +138,6 @@ impl Reason {
             | Self::QuotaFull
             | Self::TooBig
             | Self::Blocked
-            | Self::NotUpdated
             | Self::Trouble => State::Warning,
             Self::Paused | Self::HeldBack | Self::Throttled => State::Paused,
             Self::UpToDate => State::Ok,

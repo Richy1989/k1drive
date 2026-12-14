@@ -39,7 +39,6 @@ fn sync_status_prints_every_line_of_a_folder_that_shows_onedrive() {
         last_error: "one file could not be placed".into(),
         overall: Some(Reason::Conflicts.into()),
         trouble: "one file could not be placed".into(),
-        not_updated: String::new(),
         source: "onedrive".into(),
         items: Some((120, 118)),
         skipped: 2,
@@ -170,11 +169,10 @@ fn the_registration_shown_is_status_lines_or_konedrives_own() {
 }
 
 /// The `Overall:` line says the state the daemon decided, in words by its reason; the
-/// sentence of `Trouble` or of `NotUpdated` is printed for the reasons that are about one,
-/// and for no other.
+/// sentence of `Trouble` is printed for the reasons that are about it, and for no other.
 #[test]
 fn the_overall_line_says_the_state_in_words_by_the_reason() {
-    let text = |reason: Reason, trouble: &str| super::overall_text(&reason.into(), trouble, "", 0);
+    let text = |reason: Reason, trouble: &str| super::overall_text(&reason.into(), trouble, 0);
     assert_eq!(text(Reason::UpToDate, ""), "ok — up to date");
     assert_eq!(text(Reason::SignedOut, ""), "offline — signed out of OneDrive");
     assert_eq!(text(Reason::Listing, ""), "syncing — listing your OneDrive");
@@ -185,11 +183,9 @@ fn the_overall_line_says_the_state_in_words_by_the_reason() {
     let unreachable = "cannot reach OneDrive (timed out); trying again";
     assert_eq!(text(Reason::Unreachable, unreachable), format!("offline — {unreachable}"));
     assert_eq!(text(Reason::Trouble, "part of the folder is scanned"), "warning — part of the folder is scanned");
-    let note = "1 file(s) changed in OneDrive could not be updated here yet: no space";
-    assert_eq!(super::overall_text(&Reason::NotUpdated.into(), "part of the folder is scanned", note, 0), format!("warning — {note}"));
-    // Under a reason that ranks higher the two sentences are there too, and are not said
-    // on this line.
-    assert_eq!(super::overall_text(&Reason::Paused.into(), "part of the folder is scanned", note, 0), "paused — you paused syncing");
+    // Under a reason that ranks higher the sentence is there too, and is not said on this
+    // line.
+    assert_eq!(text(Reason::Paused, "part of the folder is scanned"), "paused — you paused syncing");
     assert_eq!(text(Reason::Stopped, "signed out"), "warning — syncing has stopped: signed out");
     assert_eq!(text(Reason::Stopped, ""), "warning — syncing has stopped");
 
@@ -201,12 +197,12 @@ fn the_overall_line_says_the_state_in_words_by_the_reason() {
         assert!(said.insert(line.clone()), "{line} is said for two reasons");
     }
     // The wait OneDrive asked for, with what is left of it.
-    assert_eq!(super::overall_text(&Reason::Throttled.into(), "", "", 300), "paused — OneDrive asked to wait: 5 min left");
-    assert_eq!(super::overall_text(&Reason::Throttled.into(), "", "", 45), "paused — OneDrive asked to wait: 45 s left");
+    assert_eq!(super::overall_text(&Reason::Throttled.into(), "", 300), "paused — OneDrive asked to wait: 5 min left");
+    assert_eq!(super::overall_text(&Reason::Throttled.into(), "", 45), "paused — OneDrive asked to wait: 45 s left");
     // A reason of a newer daemon is printed as it is spelled, under the state it came with.
     let newer = Overall { state: "warning".into(), reason: "on-fire".into() };
-    assert_eq!(super::overall_text(&newer, "", "", 0), "warning — on-fire");
-    assert_eq!(super::overall_text(&newer, "part of the folder is scanned", "", 0), "warning — on-fire");
+    assert_eq!(super::overall_text(&newer, "", 0), "warning — on-fire");
+    assert_eq!(super::overall_text(&newer, "part of the folder is scanned", 0), "warning — on-fire");
 }
 
 /// `status` prints the same line under the sign-in's state.

@@ -327,11 +327,6 @@ component HeadCard inherits FormCard {
                 color: K.neutral;
                 wrap: word-wrap;
             }
-            if Store.status.not-updated-line != "": Label {
-                text: Store.status.not-updated-line;
-                color: K.neutral;
-                wrap: word-wrap;
-            }
             // The check of the local files at the start of the sync, while it runs.
             if Store.status.scan-line != "": DimLabel {
                 text: Store.status.scan-line;

@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use konedrive_dbus::overall::Overall;
+use konedrive_dbus::overall::{Overall, Reason, State};
 use konedrive_dbus::rows::{Conflict, Event, FreedSpace, KeptBackFiles, KeptBackReason, Transfer};
 use zbus::zvariant::{OwnedObjectPath, Value};
 
@@ -152,6 +152,7 @@ fn overall_transfers_and_the_reserve_are_read() {
         konedrive_dbus::FOLDER_INTERFACE_NAME,
         [
             ("Overall", Value::from(Overall { state: "syncing".into(), reason: "transferring".into() })),
+            ("SyncReason", Value::from("transferring")),
             ("FreeSpaceReserve", Value::from(500_000u64)),
         ],
     ));
@@ -159,7 +160,8 @@ fn overall_transfers_and_the_reserve_are_read() {
         konedrive_dbus::TRANSFERS_INTERFACE_NAME,
         [("Downloads", Value::from(vec![Transfer { path: "/a".into(), done: 1, total: 2 }])), ("PoolSize", Value::from(8u32))],
     ));
-    assert_eq!(record.folder.overall_reason, "transferring");
+    assert_eq!((record.folder.overall_state, record.folder.overall_reason), (Some(State::Syncing), Some(Reason::Transferring)));
+    assert_eq!(record.folder.sync_reason, Some(Reason::Transferring));
     assert_eq!(record.folder.free_space_reserve, FREE_SPACE_RESERVE_LIMIT);
     assert_eq!(record.transfers.downloads.len(), 1);
     assert_eq!(record.transfers.pool_size, 8);

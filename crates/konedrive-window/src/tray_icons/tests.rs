@@ -1,5 +1,7 @@
 use zbus::zvariant::{OwnedObjectPath, Value};
 
+use konedrive_dbus::overall::{Reason, State};
+
 use super::*;
 use crate::daemon_connection::DaemonEvent;
 use crate::properties::testing::of;
@@ -18,8 +20,9 @@ fn list(paths: &[&str]) -> AccountList {
         record.account.label = path[path.len() - 4..].to_owned();
         record.folder.path = format!("/home/u/{}", &path[path.len() - 4..]);
         record.folder.source = "onedrive".into();
-        record.folder.overall_reason = "up-to-date".into();
-        record.folder.overall_state = "ok".into();
+        record.folder.overall_reason = Some(Reason::UpToDate);
+        record.folder.sync_reason = Some(Reason::UpToDate);
+        record.folder.overall_state = Some(State::Ok);
     }
     list
 }

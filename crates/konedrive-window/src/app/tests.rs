@@ -1,5 +1,6 @@
 use std::time::{Duration, Instant};
 
+use konedrive_dbus::overall::{Reason, State};
 use konedrive_dbus::rows::Conflict;
 use zbus::zvariant::{OwnedObjectPath, Value};
 
@@ -30,8 +31,9 @@ fn app(paths: &[&str]) -> App {
         record.account_available = true;
         record.sync_available = true;
         record.folder.path = format!("/home/u/{}", &path[path.len() - 4..]);
-        record.folder.overall_reason = "up-to-date".into();
-        record.folder.overall_state = "ok".into();
+        record.folder.overall_reason = Some(Reason::UpToDate);
+        record.folder.sync_reason = Some(Reason::UpToDate);
+        record.folder.overall_state = Some(State::Ok);
     }
     // What the page loads with, loaded: a test sees only what its own step asks for.
     app.action(Action::Search(String::new()), Instant::now());
@@ -354,7 +356,7 @@ fn a_folder_that_stopped_is_forgotten_before_the_new_one() {
     let stopped = tempfile::tempdir().unwrap();
     let stopped_path = stopped.path().to_str().unwrap().to_owned();
     let record = app.list.record_mut(FIRST).unwrap();
-    record.folder.overall_reason = "stopped".into();
+    record.folder.overall_reason = Some(Reason::Stopped);
     record.folder.path = stopped_path.clone();
     app.action(Action::ChooseFolder, Instant::now());
     let commands = app.message(Message::FolderPicked(Some(stopped_path.clone())), Instant::now());
@@ -495,7 +497,7 @@ fn status_reads_what_waits_and_a_stopped_folder_what_stays_in_it() {
     assert!(calls(&commands).is_empty());
     let commands = app.action(Action::ShowPage("status".into()), Instant::now() + Duration::from_secs(2));
     assert_eq!(calls(&commands), vec![AccountCall::NotUploadedSummary]);
-    app.list.record_mut(FIRST).unwrap().folder.overall_reason = "stopped".into();
+    app.list.record_mut(FIRST).unwrap().folder.overall_reason = Some(Reason::Stopped);
     let commands = app.action(Action::Search(String::new()), Instant::now() + Duration::from_secs(4));
     assert_eq!(calls(&commands), vec![AccountCall::UnsentCount(UnsentPurpose::StoppedFolder)]);
 }

@@ -99,13 +99,13 @@ impl Folder {
     }
 
     #[zbus(property)]
-    async fn trouble(&self) -> String {
-        TROUBLE.of(&self.service)
+    async fn sync_reason(&self) -> String {
+        SYNC_REASON.of(&self.service)
     }
 
     #[zbus(property)]
-    async fn not_updated(&self) -> String {
-        NOT_UPDATED.of(&self.service)
+    async fn trouble(&self) -> String {
+        TROUBLE.of(&self.service)
     }
 
     #[zbus(property)]

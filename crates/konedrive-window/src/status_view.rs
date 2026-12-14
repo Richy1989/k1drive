@@ -1,7 +1,9 @@
 //! What Status shows of the account chosen: [`data`] and its lists, from the account's record,
 //! the clock and what is open on the page.
 
+use konedrive_dbus::overall::Reason;
 use konedrive_dbus::rows::Event;
+use konedrive_reason::Group;
 use konedrive_text::Client;
 use slint::SharedString;
 
@@ -35,7 +37,7 @@ pub fn has_folder(list: &AccountList, record: Option<&AccountRecord>) -> bool {
 
 /// Its folder's syncing stopped on an error (moved, deleted, its disk gone).
 pub fn stopped(list: &AccountList, record: Option<&AccountRecord>) -> bool {
-    has_folder(list, record) && record.is_some_and(|record| record.folder.overall_reason == "stopped")
+    has_folder(list, record) && record.is_some_and(|record| record.folder.overall_reason == Some(Reason::Stopped))
 }
 
 /// Its folder syncs: what it holds, moves and did shows.
@@ -140,9 +142,6 @@ pub fn data(input: &StatusInput<'_>) -> StatusData {
     data.headline = status.headline.as_str().into();
     data.detail = status.detail.as_str().into();
     data.trouble_line = status.trouble_line.as_str().into();
-    if has_folder {
-        data.not_updated_line = folder.not_updated.as_str().into();
-    }
     if working {
         data.scan_line = status.scan_line.as_str().into();
         data.issues_line = status.issues_line.as_str().into();
@@ -266,7 +265,7 @@ pub fn waiting_lines(record: Option<&AccountRecord>) -> Vec<SharedString> {
         .not_uploaded
         .summary
         .iter()
-        .filter(|row| row.group == "waiting")
+        .filter(|row| Group::parse(&row.group) == Some(Group::Waiting))
         .map(|row| {
             let why = upload_reason_text(&row.reason);
             if row.count == 1 { format!("1 waits: {why}") } else { format!("{} wait: {why}", row.count) }.into()
@@ -301,7 +300,6 @@ pub fn what(kind: &str) -> &str {
         "restored" => "Restored",
         "not-uploaded" => "Not uploaded",
         "failed" => "Could not be downloaded",
-        "update-failed" => "Could not update",
         other => other,
     }
 }
@@ -324,7 +322,7 @@ pub fn detail_text(event: &Event) -> String {
 pub fn event_icon(kind: &str) -> &'static str {
     match kind {
         "conflict" => "document_copy",
-        "failed" | "update-failed" | "upload-failed" | "not-removed-here" | "name-taken-in-onedrive" | "store-rebuilt" => "warning",
+        "failed" | "upload-failed" | "not-removed-here" | "name-taken-in-onedrive" | "store-rebuilt" => "warning",
         "uploaded" | "cloud-moved" => "arrow_upload",
         "cloud-deleted" | "not-uploaded" | "removed" => "delete",
         "restored" => "arrow_undo",

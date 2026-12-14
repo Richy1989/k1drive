@@ -1,5 +1,7 @@
 use zbus::zvariant::{OwnedObjectPath, Value};
 
+use konedrive_dbus::overall::{Reason, State};
+
 use super::*;
 use crate::daemon_connection::DaemonEvent;
 use crate::properties::testing::of;
@@ -45,8 +47,8 @@ fn every_account_says_its_state_what_needs_the_user_and_its_space() {
     first.account.email = "ann@outlook.com".into();
     first.account.quota_used = 412 * GIB;
     first.account.quota_total = 1024 * GIB;
-    first.folder.overall_state = "warning".into();
-    first.folder.overall_reason = "conflicts".into();
+    first.folder.overall_state = Some(State::Warning);
+    first.folder.overall_reason = Some(Reason::Conflicts);
     first.conflict_count = 2;
     first.queue.blocked_count = 1;
 

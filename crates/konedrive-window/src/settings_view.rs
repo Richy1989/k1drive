@@ -1,6 +1,8 @@
 //! What Account Settings, Settings and the page that adds an account show:
 //! [`account_settings`], [`app_settings`] and [`sign_in`].
 
+use konedrive_dbus::overall::Reason;
+
 use crate::account_list::AccountList;
 use crate::account_record::{AccountRecord, FREE_SPACE_RESERVE_LIMIT, READ_ONLY, READ_WRITE, SIGNED_IN, SIGNING_IN};
 use crate::account_status::plural;
@@ -92,7 +94,7 @@ pub fn account_settings(list: &AccountList, record: Option<&AccountRecord>, home
         read_only_pending: account.read_only_wanted,
         read_only_buttons_enabled: record.switching_to.is_empty() && !changing_registration,
         folder_text: folder_text::text(&folder.path, home).into(),
-        another_folder: folder.overall_reason != "stopped",
+        another_folder: folder.overall_reason != Some(Reason::Stopped),
         thumbnails: folder.thumbnails,
         free_space_reserve: folder.free_space_reserve as i32,
         remove_enabled: list.removing.is_none(),

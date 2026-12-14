@@ -996,7 +996,7 @@ dependencies = [
 
 [[package]]
 name = "konedrive-dbus"
-version = "0.3.1"
+version = "0.3.99"
 dependencies = [
  "serde",
  "zbus",
@@ -1004,7 +1004,7 @@ dependencies = [
 
 [[package]]
 name = "konedrive-fs"
-version = "0.3.1"
+version = "0.3.99"
 dependencies = [
  "libc",
  "nix",
@@ -1014,7 +1014,7 @@ dependencies = [
 
 [[package]]
 name = "konedrive-graph"
-version = "0.3.1"
+version = "0.3.99"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1035,7 +1035,7 @@ dependencies = [
 
 [[package]]
 name = "konedrive-proxy"
-version = "0.3.1"
+version = "0.3.99"
 dependencies = [
  "base64 0.22.1",
  "http",
@@ -1050,11 +1050,11 @@ dependencies = [
 
 [[package]]
 name = "konedrive-reason"
-version = "0.3.1"
+version = "0.3.99"
 
 [[package]]
 name = "konedrive-tree"
-version = "0.3.1"
+version = "0.3.99"
 dependencies = [
  "icu_normalizer",
  "konedrive-fs",
@@ -1068,7 +1068,7 @@ dependencies = [
 
 [[package]]
 name = "konedrived"
-version = "0.3.1"
+version = "0.3.99"
 dependencies = [
  "anyhow",
  "async-trait",

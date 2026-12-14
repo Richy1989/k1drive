@@ -125,7 +125,7 @@ pub(crate) use own_upload_content::schema as own_upload_contents_schema;
 pub(crate) use thumbnail_marks::{schema as thumbnail_marks_schema, HAS_THUMBNAIL_TYPE};
 pub use thumbnail_marks::{ThumbnailCandidate, ThumbnailMark};
 pub use onedrive_versions::{ConfirmedOneDriveVersion, ListedChangeOutcome, ListedChangeRefusal, ListedPageOutcome, ListingId, ListingKind, ListingLink, ListingUnderWay};
-pub(crate) use item_row::{left_here, unsent, unsent_columns, BINDING_ALONE, CHANGED_IN_ONEDRIVE, SHOWN_AGAINST_PLACEMENT};
+pub(crate) use item_row::{is_differing, left_here, unsent, unsent_columns, BINDING_ALONE, CHANGED_IN_ONEDRIVE, SHOWN_AGAINST_PLACEMENT};
 
 use item_row::{delete_item, find_bound_item, find_is_left_here, find_item_at, insert_item, list_below_in_onedrive, list_changed_in_onedrive, list_children, list_children_in_onedrive, list_children_in_onedrive_with_folded_name, list_children_with_folded_name, list_unsent, set_local_place, set_local_place_aside, write_item};
 

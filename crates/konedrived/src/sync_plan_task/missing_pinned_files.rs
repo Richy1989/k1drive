@@ -35,7 +35,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use konedrive_tree::{FolderStep, PinnedDownloadTotal, SyncStep};
 
-use super::plan_input::PinnedFilesReading;
+use konedrive_tree::PinnedFilesReading;
 use crate::sync_parts::step_outcome::StepOutcome;
 use crate::sync_parts::sync_plan_wake::WakeCause;
 
@@ -96,9 +96,11 @@ pub(crate) fn can_step_leave_pinned_file_missing(step: &SyncStep, outcome: &Step
 /// Says `news` of the pinned files of `folder` in the journal: one line as their download
 /// begins and one as it ends, none per file.
 pub(crate) fn log_download_news(news: PinnedDownloadNews, folder: &Path) {
-    // TODO: wording
     match news {
-        PinnedDownloadNews::Began(total) => tracing::info!("the download of the pinned files of {} began: {} file(s), {}", folder.display(), total.count, crate::status::activity::human_size(total.bytes)),
+        PinnedDownloadNews::Began(total) => {
+            let files = if total.count == 1 { "file" } else { "files" };
+            tracing::info!("the download of the pinned files of {} began: {} {files}, {}", folder.display(), total.count, crate::status::activity::human_size(total.bytes));
+        }
         PinnedDownloadNews::Ended => tracing::info!("every pinned file of {} is on this computer", folder.display()),
         PinnedDownloadNews::Nothing => {}
     }

@@ -5,16 +5,15 @@
 use super::unsent_change::{show, store_with_docs};
 use super::*;
 use crate::item_store::tests::listed_drive::{listed_file, listed_gone, reference, write_listing_of_changes};
-use crate::sync_plan::tests::convergence::plan_input::{plan_next_steps, CallerFacts, WideningCount};
+use crate::sync_plan::tests::convergence::plan_input::{plan_next_steps, CallerFacts};
 
 /// The steps the plan made now has for `item`, each by its direction and its kind, when
-/// the plan is given the names the store answers are taken in `directory` and that a
-/// program holds `open` open for writing.
-fn planned_steps(store: &mut TreeStore, directory: LocalItemId, open: &[LocalItemId], item: LocalItemId) -> Vec<String> {
+/// a program holds `open` open for writing. The plan's reading tells it the names the
+/// store answers are taken.
+fn planned_steps(store: &mut TreeStore, open: &[LocalItemId], item: LocalItemId) -> Vec<String> {
     let mut facts = CallerFacts::of_read_write_folder();
-    facts.places_taken_in_onedrive = store.step_memory().list_taken_names(directory).unwrap().into_iter().map(|taken| (taken.item, taken.taken_name.place)).collect();
     facts.items_open_for_writing = open.iter().copied().collect();
-    let (_, plan) = plan_next_steps(store, &facts, &mut WideningCount::default());
+    let (_, plan) = plan_next_steps(store, &facts);
     plan.steps.iter().filter(|step| step.local_item_id() == item).map(|step| format!("{step:?}").split(" {").next().unwrap_or_default().to_owned()).collect()
 }
 
@@ -33,13 +32,13 @@ fn a_taken_name_is_void_once_a_listing_says_the_holder_is_gone() {
     assert_eq!(remember_taken(&mut store, file, &TakenName { place: place(docs, "report"), holder_name: "Report".into() }), StillSaid);
     write_listing_of_changes(&mut store, &[listed_file("N", "D", "Report", (5, "h-N"), "e-N")]);
     store.item_store().apply(&LocalVersionChange::OpenedForWriting { item: file }).unwrap();
-    assert_eq!((taken_names(&mut store, docs), planned_steps(&mut store, docs, &[file], file)), (vec![file], vec![]), "the holder is listed: the name is taken, and the file is not planned");
+    assert_eq!((taken_names(&mut store, docs), planned_steps(&mut store, &[file], file)), (vec![file], vec![]), "the holder is listed: the name is taken, and the file is not planned");
 
     write_listing_of_changes(&mut store, &[listed_gone("N")]);
     store.item_store().apply(&LocalVersionChange::ClosedUnchanged { item: file }).unwrap();
     assert_eq!(taken_names(&mut store, docs), [], "OneDrive answered again about the holder");
     assert_eq!(kept(&store, file).taken_name, None, "forgotten with the page, not only left unanswered");
-    assert_eq!(planned_steps(&mut store, docs, &[], file), ["OneDrive(SendNewFile"]);
+    assert_eq!(planned_steps(&mut store, &[], file), ["OneDrive(SendNewFile"]);
 }
 
 /// The holder is renamed in OneDrive, or moved out of the directory: the name is free.
@@ -51,11 +50,11 @@ fn a_taken_name_is_void_once_a_listing_says_the_holder_left_the_name() {
         show(&mut store, "N");
         let file = make_file(&mut store, docs, "report");
         assert_eq!(remember_taken(&mut store, file, &TakenName { place: place(docs, "report"), holder_name: "Report".into() }), StillSaid);
-        assert_eq!(planned_steps(&mut store, docs, &[], file), ["Folder(RenameToConflictCopy"], "taken: the file steps aside");
+        assert_eq!(planned_steps(&mut store, &[], file), ["Folder(RenameToConflictCopy"], "taken: the file steps aside");
 
         write_listing_of_changes(&mut store, &[listed_file("N", parent, name, (5, "h-N"), "e-N2")]);
         assert_eq!((taken_names(&mut store, docs), kept(&store, file).taken_name), (vec![], None), "the holder went to {parent}/{name}");
-        assert_eq!(planned_steps(&mut store, docs, &[], file), ["OneDrive(SendNewFile"], "the file is sent under its name");
+        assert_eq!(planned_steps(&mut store, &[], file), ["OneDrive(SendNewFile"], "the file is sent under its name");
     }
 }
 
@@ -95,7 +94,7 @@ fn a_taken_name_is_void_once_a_listing_ends_with_no_item_under_the_name() {
     assert_eq!(taken_names(&mut store, docs), [file], "until OneDrive answers again");
     write_listing_of_changes(&mut store, &[listed_file("O", "D", "other", (1, "h-O"), "e-O")]);
     assert_eq!((taken_names(&mut store, docs), kept(&store, file).taken_name), (vec![], None));
-    assert_eq!(planned_steps(&mut store, docs, &[], file), ["OneDrive(SendNewFile"]);
+    assert_eq!(planned_steps(&mut store, &[], file), ["OneDrive(SendNewFile"]);
 }
 
 fn left(item_id: &str) -> MismatchedItem {

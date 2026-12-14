@@ -200,10 +200,14 @@ is a plain test, and each plan sees what the last steps did. The cost is a new p
 
 ### 6.1 What it is given
 
-`SyncPlanInput`, gathered by `sync_plan_task/plan_input.rs`: a bounded set of rows, with their
-directories and the items that have or could take their names; facts only `konedrived` knows (open
-files, running steps, pins, a listing under way, OneDrive full); and the step memory. When it needs
-a row it was not given, it says so and the task widens the set.
+`SyncPlanInput`: a bounded set of rows, with their directories and the items that have or could
+take their names; facts only `konedrived` knows (open files, running steps, a listing under way,
+OneDrive full); and the step memory. The plan's own reading gathers it
+(`konedrive-tree/src/sync_plan_reading.rs`): it reads the rows in one read transaction, closes the
+set by the plan's rules (the conflict copy and temporary names the plan tries, a directory removed
+here), and widens it by every row the plan says it was not given. `konedrived` tells it what only
+the daemon knows (`sync_plan_task/plan_input.rs`). The convergence test plans through the same
+reading, so the plan and its gathering are tested as the daemon runs them.
 
 ### 6.2 What it answers
 
@@ -389,8 +393,8 @@ in `PublishedPlan` for the bus and the sync mark ([writes.md](writes.md) §7).
 
 ### 8.2 What bounds the plans
 
-A plan reads a bounded number of rows of each kind (`plan_input.rs`). A new plan replaces the
-steps the last one left; every step is conditional, so an old step is safe.
+A plan reads a bounded number of rows of each kind (`sync_plan_reading.rs`). A new plan replaces
+the steps the last one left; every step is conditional, so an old step is safe.
 
 ### 8.3 How many steps run at once
 
@@ -458,7 +462,8 @@ and restarts it from scratch after a growing pause, so the start-up check runs
 - A test per table cell, relation case, settlement line and step memory voider.
 - Enumeration of every row against every relation (`sync_plan/tests/enumeration.rs`).
 - Convergence: random changes on both sides until no step is left, with the rules checked after
-  every step (`sync_plan/tests/convergence.rs`).
+  every step (`sync_plan/tests/convergence.rs`). Each plan is gathered by the daemon's reading
+  (§6.1), which must give every row the plan asks for.
 - Races: steps towards the folder against programs, listings and crashes, in seeded orders
   (`folder_steps/tests/races.rs`).
 - The fixture (`mount/item_fixture.rs`): a database, a backing directory, the fake OneDrive and a

@@ -29,10 +29,6 @@ pub const TEMPORARY_NAME_PREFIX: &str = ".konedrive-swap-";
 /// The `attempt`th temporary name of `item`, counted from 1: [`TEMPORARY_NAME_PREFIX`], the
 /// item's id, which makes it another name than any other item's, and from the second
 /// attempt its number.
-///
-/// The caller of the plan asks it too: the rows of what has the first such name in a
-/// directory of an item, on either side, are given with the item
-/// ([`SyncPlanInput`](super::SyncPlanInput)).
 pub fn make_temporary_name(item: LocalItemId, attempt: u32) -> OsString {
     if attempt <= 1 {
         format!("{TEMPORARY_NAME_PREFIX}{item}").into()
@@ -41,15 +37,25 @@ pub fn make_temporary_name(item: LocalItemId, attempt: u32) -> OsString {
     }
 }
 
+/// The temporary names of `item`, in the order they are tried: every attempt of
+/// [`make_temporary_name`], [`TEMPORARY_NAME_TRIES`] of them.
+///
+/// The plan's reading asks it too: the rows of what has such a name in a directory of an
+/// item, on either side, are given with the item, up to the first that is free
+/// ([`SyncPlanInput`](super::SyncPlanInput), `sync_plan_reading`).
+pub(crate) fn list_temporary_names(item: LocalItemId) -> impl Iterator<Item = OsString> {
+    (1..=TEMPORARY_NAME_TRIES).map(move |attempt| make_temporary_name(item, attempt))
+}
+
 /// Whether `name` is a temporary name of `item`.
 fn is_temporary_name_of(item: LocalItemId, name: &OsStr) -> bool {
-    (1..=TEMPORARY_NAME_TRIES).any(|attempt| make_temporary_name(item, attempt) == name)
+    list_temporary_names(item).any(|temporary_name| temporary_name == name)
 }
 
 /// The first temporary name of `item` that neither side has in `directory`, as OneDrive
 /// compares names.
 fn find_free_temporary_name(items: &PlanItems<'_>, item: LocalItemId, directory: LocalItemId) -> Option<OsString> {
-    (1..=TEMPORARY_NAME_TRIES).map(|attempt| make_temporary_name(item, attempt)).find(|name| {
+    list_temporary_names(item).find(|name| {
         let folded = FoldedName::of(name);
         items.list_shown_with_name(directory, &folded).is_empty() && items.list_in_onedrive_with_name(directory, &folded).is_empty()
     })

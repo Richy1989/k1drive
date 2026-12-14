@@ -168,8 +168,8 @@ fn a_page_fetched_before_a_directory_removal_was_confirmed_puts_nothing_into_the
 /// daemon's caller describes them: the versions it was planned from, and what is removed
 /// with it. `None` when the plan sends no removal of it.
 fn plan_directory_removal(store: &mut TreeStore, directory: LocalItemId) -> Option<(ItemVersions, Vec<ItemVersions>)> {
-    use crate::sync_plan::tests::convergence::plan_input::{describe_every_item, CallerFacts};
-    let plan = crate::make_sync_plan(&describe_every_item(store, &CallerFacts::of_read_write_folder()));
+    use crate::sync_plan::tests::convergence::plan_input::{plan_every_item, CallerFacts};
+    let plan = plan_every_item(store, &CallerFacts::of_read_write_folder());
     plan.steps.into_iter().find_map(|step| match step {
         crate::SyncStep::OneDrive(crate::OneDriveStep::SendDirectoryRemoval { item, below }) if item.local_item_id == directory => Some((item, below)),
         _ => None,

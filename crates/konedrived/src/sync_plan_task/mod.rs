@@ -18,10 +18,10 @@
 //!   ([`gather_daemon_facts`](SyncPlanTask::gather_daemon_facts)); then, as ONE read
 //!   closure of the store's reading connection (`Store::read_items`: one read
 //!   transaction, not the writer's thread — no write operation waits behind a plan),
-//!   [`plan_input::plan_next_steps`] reads the bounded sets, closes the set, describes
-//!   it with what the steps remember and what the check at start holds, makes the plan,
-//!   and widens it by every item the plan answers it was not given; the answers are
-//!   published;
+//!   [`plan_input::plan_round`] has `konedrive-tree`'s reading read the bounded sets,
+//!   close the set, describe it with what the steps remember and what the check at start
+//!   holds, make the plan, and widen it by every item the plan answers it was not given;
+//!   the answers are published;
 //! - *the last plan is gone on with*: the steps of it that can start now are chosen
 //!   ([`step_choice::decide_steps_to_start`]) and started;
 //! - *sleep*: until a cause, a time, or the stop.
@@ -119,7 +119,7 @@ pub(crate) mod first_filling;
 pub(crate) mod local_step_tries;
 /// Whether a pinned file may be missing its content.
 pub(crate) mod missing_pinned_files;
-/// What a plan is made from: read from the store, closed, described.
+/// What the daemon tells a plan beside the rows, and what it counts of the plan's reading.
 pub(crate) mod plan_input;
 /// The steps of the rows alone.
 pub(crate) mod row_steps;
@@ -776,7 +776,7 @@ impl SyncPlanTask {
     /// writing is NOT gathered here: it is read from the rows of the plan's own moment.
     fn gather_daemon_facts(&self) -> DaemonFacts {
         let parts = &self.parts;
-        // The running steps; the plan's reading adds the requests on record whose answer was never committed (`plan_input::describe_folder`, `ItemReader::list_request_records`), which no step runs for any more.
+        // The running steps; the plan's reading adds the requests on record whose answer was never committed (`konedrive_tree::CallerFacts::items_with_running_step`, `ItemReader::list_request_records`), which no step runs for any more.
         DaemonFacts {
             items_with_running_step: parts.running_steps.list_items(),
             destinations_of_running_steps: parts.running_steps.list_destinations(),
@@ -789,12 +789,12 @@ impl SyncPlanTask {
         }
     }
 
-    /// Makes the plan: `Store::read_items(plan_input::plan_next_steps)` with the facts
+    /// Makes the plan: `Store::read_items(plan_input::plan_round)` with the facts
     /// gathered, on the store's reading connection. The task's tries are from then on
     /// those the round answers (`PlannedRound::local_step_tries`): the ones the rows of
     /// that reading still say.
     async fn make_plan(&self, facts: DaemonFacts) -> Result<PlannedRound, konedrive_tree::TreeError> {
-        let round = self.parts.store.read_items(move |items| plan_input::plan_next_steps(items, &facts)).await?;
+        let round = self.parts.store.read_items(move |items| plan_input::plan_round(items, &facts)).await?;
         *crate::panic::lock(&self.local_step_tries) = round.local_step_tries.clone();
         missing_pinned_files::log_download_news(self.missing_pinned_files.note_reading(round.pinned_files_reading), &self.parts.folder);
         Ok(round)

@@ -16,6 +16,7 @@ use super::item_pins::forget_pins_of_rows;
 use super::refuse;
 use crate::model::{ContentPresence, ContentVersion, DriveId, Item, ItemKind, ItemPlace, ItemVersion, LocalItemId, OneDriveItemId, OneDriveItemReference, Placement, PLACED};
 use crate::path_column::{path_from, path_value};
+use crate::sync_plan::is_same_content_but_for_time;
 use crate::FoldedName;
 use crate::TreeError;
 
@@ -111,6 +112,20 @@ pub(super) fn find_is_left_here(conn: &Connection, item: LocalItemId) -> Result<
 pub(crate) const CHANGED_IN_ONEDRIVE: &str = "(onedrive_parent_id IS NOT synced_parent_id OR onedrive_name IS NOT synced_name \
      OR onedrive_size IS NOT synced_size \
      OR onedrive_hash IS NOT synced_hash OR onedrive_ctag IS NOT synced_ctag OR onedrive_change_count IS NOT synced_change_count)";
+
+/// Whether `item` differs, as the two indexes of what differs have it, in Rust: it is
+/// unsent (`items_unsent`, which leaves out what is left here), or its OneDrive place or
+/// content is not the synced one ([`CHANGED_IN_ONEDRIVE`], `items_changed_in_onedrive`),
+/// the time of a content alone being no change here as there. What the plan's reading
+/// closes the set by (`sync_plan_reading`): a row the window read by those indexes is one
+/// this says differs, and its relatives are given with it. An unsent row that is left here
+/// differs too, though its index leaves it out: it is given only for another's sake, and
+/// then with its relatives.
+pub(crate) fn is_differing(item: &Item) -> bool {
+    let onedrive_place = item.onedrive.as_ref().and_then(|onedrive| onedrive.place.as_ref());
+    let onedrive_content = item.onedrive.as_ref().and_then(|onedrive| onedrive.content.as_ref());
+    item.unsent_since.is_some() || onedrive_place != item.synced_place.as_ref() || !is_same_content_but_for_time(onedrive_content, item.synced_content.as_ref())
+}
 
 /// SQL for "the row is a binding and nothing else": no version on either side and nothing
 /// agreed on, and not the root's. The index `items_binding_alone` holds these rows by their

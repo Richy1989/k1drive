@@ -44,7 +44,7 @@ fn local_place(row: &Item) -> Option<ItemPlace> {
 fn run_and_tell_steps(world: &mut World) -> Vec<String> {
     let mut ran = Vec::new();
     for _ in 0..ROUNDS {
-        let (_, plan) = plan_next_steps(&mut world.store, &world.facts, &mut world.widening);
+        let (_, plan) = plan_next_steps(&mut world.store, &world.facts);
         assert!(plan.faults.is_empty(), "{:?}", plan.faults);
         if plan.steps.is_empty() {
             return ran;
@@ -70,7 +70,7 @@ fn world_with_the_users_own_in_a_directory_the_folder_cannot_show() -> (World, [
     let mine = make_file(&mut world, d, "mine.txt");
     write_listing_of_changes(&mut world.store, &[not_placed(listed_directory("D3", "R", "d", "e-flipped"))]);
     assert_eq!(run_and_tell_steps(&mut world), [format!("{f}:RemoveItem")]);
-    let (_, plan) = plan_next_steps(&mut world.store, &world.facts, &mut world.widening);
+    let (_, plan) = plan_next_steps(&mut world.store, &world.facts);
     let waits: Vec<(LocalItemId, WaitReason)> = plan.waits.into_iter().map(|wait| (wait.item, wait.reason)).collect();
     assert_eq!(waits, [(d, WaitReason::AnotherItem(mine)), (mine, WaitReason::User(Reason::Parent))]);
     (world, [d, f, mine])
@@ -94,7 +94,7 @@ fn a_directory_the_folder_cannot_show_removed_here_with_the_users_own_is_not_rem
         assert_eq!((&row.local, &row.synced_place, &row.synced_content, row.unsent_since), (&None, &None, &None, None), "{row:?}");
     }
     assert!(world.store.item_store().find_item(mine).unwrap().is_none(), "what the user made and removed has no row");
-    let plan = make_sync_plan(&describe_every_item(&mut world.store, &world.facts));
+    let plan = plan_every_item(&mut world.store, &world.facts);
     assert_eq!((plan.steps.len(), plan.waits.len(), plan.faults.len()), (0, 0, 0), "{plan:?}");
 }
 
@@ -137,7 +137,7 @@ fn a_move_into_a_directory_whose_answer_was_lost_holds_the_directorys_removal_un
     let (d, g) = (find(&mut world, ROOT, "d"), find(&mut world, ROOT, "g"));
     let f = find(&mut world, d, "f");
     move_here(&mut world, g, d, "g");
-    let (_, plan) = plan_next_steps(&mut world.store, &world.facts, &mut world.widening);
+    let (_, plan) = plan_next_steps(&mut world.store, &world.facts);
     let [SyncStep::OneDrive(OneDriveStep::SendMove { parent, .. })] = plan.steps.as_slice() else { panic!("{:?}", plan.steps) };
     assert_eq!(parent, &onedrive_reference("D3"));
     // The request left and went through; its answer did not come. It is on record.
@@ -146,7 +146,7 @@ fn a_move_into_a_directory_whose_answer_was_lost_holds_the_directorys_removal_un
     move_here(&mut world, g, ROOT, "g");
     remove(&mut world, f);
     remove(&mut world, d);
-    let (_, plan) = plan_next_steps(&mut world.store, &world.facts, &mut world.widening);
+    let (_, plan) = plan_next_steps(&mut world.store, &world.facts);
     assert!(plan.steps.is_empty(), "{:?}", plan.steps);
     let waits: BTreeMap<LocalItemId, WaitReason> = plan.waits.into_iter().map(|wait| (wait.item, wait.reason)).collect();
     // By its row `g` agrees on everything: only the record says OneDrive may have it in `d`.
@@ -207,7 +207,7 @@ fn a_time_set_on_a_clean_copy_is_not_taken_back_by_the_plan() {
     world.store.item_store().set_local_modified_time(g, 5000, 7).unwrap();
 
     assert_eq!(run_and_tell_steps(&mut world), Vec::<String>::new());
-    let plan = make_sync_plan(&describe_every_item(&mut world.store, &world.facts));
+    let plan = plan_every_item(&mut world.store, &world.facts);
     assert_eq!((plan.steps, plan.waits, plan.faults), (vec![], vec![], vec![]), "nor does a plan given every row");
     let after = row(&mut world, g);
     let time = |content: Option<&ContentVersion>| content.map(ContentVersion::mtime);
@@ -254,7 +254,7 @@ fn merge_new_file_with_onedrives(world: &mut World) -> LocalItemId {
     let x = make_file(world, ROOT, "x");
     write_listing_of_changes(&mut world.store, &[listed_file("X1", "R", "x", (888, "h888-5888"), "e-X1")]);
     for _ in 0..ROUNDS {
-        let (_, plan) = plan_next_steps(&mut world.store, &world.facts, &mut world.widening);
+        let (_, plan) = plan_next_steps(&mut world.store, &world.facts);
         assert!(!plan.steps.is_empty(), "no merge was planned");
         for step in &plan.steps {
             assert_eq!(world.stand_in.run(&mut world.store, step), StepOutcome::Written, "{step:?}");
@@ -306,7 +306,7 @@ fn a_new_file_in_a_directory_that_gives_up_a_guessed_binding_is_not_sent_into_th
     write_listing_of_changes(&mut world.store, &[listed_directory("Q1", "D1", "docs", "e-Q1")]);
     assert_eq!((local_place(&row(&mut world, copy)), onedrive_place(&row(&mut world, copy))), (Some(place(ROOT, "copy")), Some(place(a, "docs"))));
 
-    let (_, plan) = plan_next_steps(&mut world.store, &world.facts, &mut world.widening);
+    let (_, plan) = plan_next_steps(&mut world.store, &world.facts);
     let steps: Vec<String> = plan.steps.iter().map(|step| format!("{}:{:?}", step.local_item_id(), std::mem::discriminant(step))).collect();
     assert_eq!(plan.steps.len(), 1, "{steps:?}");
     assert!(matches!(&plan.steps[0], SyncStep::Row(RowStep::GiveUpBinding { item }) if item.local_item_id == copy), "{:?}", plan.steps);
@@ -328,14 +328,14 @@ fn a_new_file_in_a_directory_that_gives_up_a_guessed_binding_is_not_sent_into_th
 /// The plan made of every row has nothing left: no step, no wait, no fault, and no item a
 /// rule leaves out.
 fn assert_nothing_is_left_to_plan(world: &mut World) {
-    let plan = make_sync_plan(&describe_every_item(&mut world.store, &world.facts));
+    let plan = plan_every_item(&mut world.store, &world.facts);
     assert_eq!((plan.steps.len(), plan.waits.len(), plan.faults.len(), plan.exclusions.len()), (0, 0, 0, 0), "{plan:?}");
 }
 
 /// The one step of the next plan that sends an item under a temporary name: the item, and
 /// the name.
 fn plan_sending_under_temporary_name(world: &mut World) -> (LocalItemId, std::ffi::OsString) {
-    let (_, plan) = plan_next_steps(&mut world.store, &world.facts, &mut world.widening);
+    let (_, plan) = plan_next_steps(&mut world.store, &world.facts);
     let under_temporary_name: Vec<(LocalItemId, std::ffi::OsString)> = plan
         .steps
         .iter()
@@ -432,7 +432,7 @@ fn a_file_whose_upload_left_other_content_is_sent_again_and_what_was_left_is_nev
     write_listing_of_changes(&mut world.store, &[listed_file("LEFT", "R", "new.txt", (888, "h-left"), "e-left")]);
     let left_row = world.store.item_store().find_bound_item(&left).unwrap().unwrap().local_item_id;
 
-    let (_, plan) = plan_next_steps(&mut world.store, &world.facts, &mut world.widening);
+    let (_, plan) = plan_next_steps(&mut world.store, &world.facts);
     assert_eq!(plan.exclusions, [ItemExclusion { item: left_row, reason: ExclusionReason::LeftByUpload }]);
     let [SyncStep::OneDrive(OneDriveStep::SendNewFile { item, name, .. })] = plan.steps.as_slice() else { panic!("{:?}", plan.steps) };
     assert_eq!((item.local_item_id, name.to_str()), (file, Some("new.txt")));
@@ -464,7 +464,7 @@ fn a_content_the_own_upload_left_in_onedrive_is_sent_again_and_confirmed() {
     let written = row(&mut world, file);
     let content = |version: &Option<ItemVersion>| version.as_ref().and_then(|version| version.content.clone()).unwrap();
     let own_upload = crate::OwnUploadContent { onedrive_content: content(&written.onedrive), local_content: content(&written.local) };
-    let (_, plan) = plan_next_steps(&mut world.store, &world.facts, &mut world.widening);
+    let (_, plan) = plan_next_steps(&mut world.store, &world.facts);
     assert!(matches!(plan.steps.as_slice(), [SyncStep::Row(RowStep::HashLocalContent { .. })]), "not told, as if OneDrive had changed the file: {:?}", plan.steps);
 
     world.store.item_store().remember_own_upload_content(file, &own_upload).unwrap();

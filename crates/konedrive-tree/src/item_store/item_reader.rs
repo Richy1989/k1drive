@@ -208,7 +208,7 @@ impl super::ItemStore<'_> {
 impl Store {
     /// Runs `read` over the rows on the store's read-only connection, in one read
     /// transaction, never waiting for the writer: the plan's reads
-    /// (`sync_plan_task::plan_input::plan_next_steps`) and the bus's questions about
+    /// (`sync_plan_task::plan_input::plan_round`, over `crate::plan_next_steps`) and the bus's questions about
     /// the queue, the counts and what is not shown. As [`Store::read`], which hands out a
     /// [`ReadStore`](crate::ReadStore); a store in memory is read through its own thread.
     pub async fn read_items<T: Send + 'static>(&self, read: impl FnOnce(&ItemReader<'_>) -> Result<T, TreeError> + Send + 'static) -> Result<T, TreeError> {

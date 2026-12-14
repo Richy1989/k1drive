@@ -2,6 +2,8 @@
 //! name, over rows built by the store's own operations, and against what those rows were
 //! built to answer.
 
+use std::collections::BTreeSet;
+
 use super::*;
 use crate::item_store::tests::listed_drive::{listed_file, not_placed, store_with_listed_root, write_listing_of_changes};
 use crate::item_store::tests::shown_items::{bound, show_listed_directory, show_listed_file};
@@ -151,4 +153,22 @@ fn the_pinned_files_to_download_are_counted_with_the_bytes_of_their_contents() {
     assert_eq!(count(&mut store), PinnedDownloadTotal { count: 1, bytes: 3 });
     store.set_pin("P", false).unwrap();
     assert_eq!(count(&mut store), PinnedDownloadTotal::default());
+}
+
+/// What the plan's reading closes the set by, in Rust (`item_row::is_differing`), says of
+/// every row what the store's two indexes of what differs say: unsent, or changed by
+/// OneDrive. The rows hold both kinds, one of each side, and rows that differ in neither.
+#[test]
+fn a_row_differs_in_rust_where_an_index_of_what_differs_holds_it() {
+    let Rows { mut store, a, f, moved, new, .. } = rows();
+    let items = store.item_store();
+    let reader = items.reader();
+    let every = items.list_items().unwrap();
+    let differing: BTreeSet<LocalItemId> = every.iter().filter(|row| item_row::is_differing(row)).map(|row| row.local_item_id).collect();
+    let unsent_rows = every.iter().filter(|row| row.unsent_since.is_some()).map(|row| row.local_item_id);
+    let changed = ids(&reader.list_changed_in_onedrive(None, 100).unwrap());
+    assert_eq!(differing, unsent_rows.chain(changed).collect::<BTreeSet<_>>());
+    assert!(differing.contains(&moved) && differing.contains(&new), "OneDrive's side: {differing:?}");
+    assert!(!differing.contains(&a) && !differing.contains(&f), "{differing:?}");
+    assert!(ids(&reader.list_unsent(None, 100).unwrap()).iter().all(|item| differing.contains(item)), "the unsent of the index, which leaves out what is left here");
 }

@@ -3,12 +3,11 @@
 //! plausibly answer. OneDrive has what the rows say it has: a request is answered from them,
 //! and its confirmation is written into them.
 
-use std::collections::BTreeMap;
 use std::ffi::OsStr;
 
 use crate::item_store::tests::listed_drive::reference;
 use crate::model::{ContentVersion, Item, ItemPlace, ItemVersion, LocalItemId, OneDriveItemReference};
-use crate::{ConfirmedItem, FoldedName, FolderStep, ItemVersions, OneDriveStep, RowStep, StepCommitOutcome, SyncStep, TreeStore};
+use crate::{ConfirmedItem, FactStanding, FoldedName, FolderStep, ItemVersions, OneDriveStep, RowStep, StepCommitOutcome, SyncStep, TakenName, TreeError, TreeStore};
 
 /// The tests' upload rule: a name that begins with `~` is ignored.
 pub(crate) fn is_name_ignored(name: &OsStr) -> bool {
@@ -39,8 +38,9 @@ pub(crate) enum StepOutcome {
 
 pub(crate) struct StepStandIn {
     answer_count: u64,
-    /// What the steps remember of a name OneDrive answered is taken.
-    pub(crate) places_taken_in_onedrive: BTreeMap<LocalItemId, ItemPlace>,
+    /// How many requests OneDrive answered that the name is taken: each is kept in the
+    /// step memory, as the daemon's settlement keeps it ([`Self::remember_name_taken`]).
+    pub(crate) names_answered_taken: usize,
 }
 
 fn local_place(item: &ItemVersions) -> ItemPlace {
@@ -49,7 +49,7 @@ fn local_place(item: &ItemVersions) -> ItemPlace {
 
 impl StepStandIn {
     pub(crate) fn new() -> Self {
-        Self { answer_count: 0, places_taken_in_onedrive: BTreeMap::new() }
+        Self { answer_count: 0, names_answered_taken: 0 }
     }
 
     fn next_answer(&mut self) -> u64 {
@@ -117,10 +117,26 @@ impl StepStandIn {
         }
     }
 
-    /// OneDrive answered the request of `step` that the name is taken: the step remembers
-    /// the place.
-    pub(crate) fn remember_name_taken(&mut self, step: &OneDriveStep) {
-        self.places_taken_in_onedrive.insert(step.item().local_item_id, local_place(step.item()));
+    /// OneDrive answered the request of `step`, which sends `name`, that the name is
+    /// taken: the step memory keeps the place the folder showed the item at, as the daemon's
+    /// settlement keeps it (`StepMemory::remember_taken_name`), with `name` as the holder's,
+    /// one name to OneDrive. Not kept when the item changed since the step was planned, nor
+    /// when its row went: the store refuses that, and the daemon's settlement goes on.
+    fn remember_taken(&mut self, store: &mut TreeStore, item: &ItemVersions, name: &OsStr) {
+        self.names_answered_taken += 1;
+        let taken_name = TakenName { place: local_place(item), holder_name: name.to_owned() };
+        match store.step_memory().remember_taken_name(item.local_item_id, item.unsent_since, &taken_name) {
+            Ok(FactStanding::StillSaid | FactStanding::VersionGone) | Err(TreeError::Refused(_)) => {}
+            Err(error) => panic!("the store cannot keep the name taken of item {}: {error}", item.local_item_id),
+        }
+    }
+
+    /// OneDrive answered the request of `step` that the name is taken.
+    pub(crate) fn remember_name_taken(&mut self, store: &mut TreeStore, step: &OneDriveStep) {
+        match step {
+            OneDriveStep::MakeDirectory { item, name, .. } | OneDriveStep::SendNewFile { item, name, .. } | OneDriveStep::SendMove { item, name, .. } => self.remember_taken(store, item, name),
+            OneDriveStep::SendContent { .. } | OneDriveStep::SendFileRemoval { .. } | OneDriveStep::SendDirectoryRemoval { .. } => panic!("OneDrive answered that a name is taken to a step that sends none: {step:?}"),
+        }
     }
 
     /// The commit of `step`, whose request OneDrive confirmed with `confirmed`: the item as
@@ -146,7 +162,7 @@ impl StepStandIn {
         let id = step.item().local_item_id;
         if let OneDriveStep::MakeDirectory { item, parent, name } | OneDriveStep::SendNewFile { item, parent, name } | OneDriveStep::SendMove { item, parent, name } = step {
             if Self::is_name_taken(store, id, parent, name) {
-                self.places_taken_in_onedrive.insert(id, local_place(item));
+                self.remember_taken(store, item, name);
                 return StepOutcome::NameTaken;
             }
         }

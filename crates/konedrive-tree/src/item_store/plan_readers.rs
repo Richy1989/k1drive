@@ -12,8 +12,8 @@
 //! ([`ItemReader`]): the unsent items (`list_unsent`), an item by its id, what the folder
 //! shows in a directory and under a folded name, whether an item is left here, whether
 //! the folder can show it, whether a pin holds for it, and the listing under way. The
-//! test caller of the plan, `sync_plan/tests/convergence/plan_input.rs`, is the reference
-//! for how a set of rows is closed with them.
+//! plan's reading, `sync_plan_reading`, closes a set of rows with them, for the daemon and
+//! for the convergence test alike.
 //!
 //! **The files a program holds open for writing** have no reader of their own: a row
 //! keeps the content from before its first writer (`content_before_write`) until the
@@ -33,6 +33,7 @@
 // test: each_plan_reader_answers_what_the_item_stores_reader_of_the_same_name_answers
 // test: the_items_whose_writer_has_not_closed_are_those_with_a_content_before_the_write
 // test: the_pinned_files_to_download_are_counted_with_the_bytes_of_their_contents
+// test: a_row_differs_in_rust_where_an_index_of_what_differs_holds_it
 
 
 use super::onedrive_versions::read_confirmation_count;

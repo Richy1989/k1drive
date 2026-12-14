@@ -57,7 +57,7 @@ mod step_stand_in;
 /// Sequences of changes run through the store step by step, with the state each ends in.
 mod review_sequences;
 
-use plan_input::{describe_every_item, plan_next_steps, CallerFacts, WideningCount};
+use plan_input::{plan_every_item, plan_next_steps, CallerFacts};
 use drive::OneDriveChanges;
 use random_changes::{RandomChanges, RandomSource};
 use requests_in_flight::RequestsInFlight;
@@ -74,7 +74,6 @@ struct World {
     changes: RandomChanges,
     /// The order the steps of one plan run in.
     step_order: RandomSource,
-    widening: WideningCount,
     listing_count: u64,
     round_count: usize,
     /// For how many rounds more the caller's facts are drawn at random, and steps are left
@@ -132,7 +131,6 @@ impl World {
             facts: CallerFacts::of_read_write_folder(),
             changes: RandomChanges::new(seed),
             step_order: RandomSource::new(seed ^ 0x5EED),
-            widening: WideningCount::default(),
             listing_count: 0,
             round_count: 0,
             fact_rounds_left: 0,
@@ -212,8 +210,7 @@ impl World {
             self.let_running_steps_end()?;
             let leaves_steps_running = self.fact_rounds_left > 0;
             self.draw_callers_facts();
-            self.facts.places_taken_in_onedrive = self.stand_in.places_taken_in_onedrive.clone();
-            let (input, plan) = plan_next_steps(&mut self.store, &self.facts, &mut self.widening);
+            let (input, plan) = plan_next_steps(&mut self.store, &self.facts);
             let given: Vec<i64> = input.items.iter().map(|item| item.local_item_id.as_i64()).collect();
             if !plan.faults.is_empty() {
                 return Err(format!("the plan says it is at fault: {:?}\n  waits {:?}", plan.faults, plan.waits));
@@ -246,7 +243,7 @@ impl World {
                     StepOutcome::NotDone if self.drive.is_some() => is_refused = true,
                     StepOutcome::NotDone => return Err(format!("OneDrive refused a step of one plan: {step:?}")),
                     StepOutcome::RowsChanged => return Err(format!("the rows changed under a step of one plan: {step:?}\n  the plan's steps: {:?}\n  given: {given:?}\n  waits: {:?}", plan.steps, plan.waits)),
-                    StepOutcome::NameTaken if !self.stand_in.places_taken_in_onedrive.is_empty() && self.expected_since_steps_ran.is_some() => {}
+                    StepOutcome::NameTaken if self.stand_in.names_answered_taken > 0 && self.expected_since_steps_ran.is_some() => {}
                     StepOutcome::NameTaken => return Err(format!("OneDrive answers that the name is taken, which the plan did not foresee: {step:?}")),
                 }
                 let is_listing_under_way = self.store.item_store().find_listing_under_way().unwrap().is_some();
@@ -278,7 +275,7 @@ impl World {
 
     fn run_to_the_end(&mut self) -> Result<SyncPlan, Failure> {
         self.run(ROUNDS)?.ok_or_else(|| {
-            let (_, plan) = plan_next_steps(&mut self.store, &self.facts, &mut self.widening);
+            let (_, plan) = plan_next_steps(&mut self.store, &self.facts);
             format!("it does not end in {ROUNDS} rounds; the steps of the plan made then: {:?}", plan.steps)
         })
     }
@@ -313,7 +310,7 @@ impl World {
                 left_as_they_are.insert(row.local_item_id);
             }
         }
-        let plan = make_sync_plan(&describe_every_item(&mut self.store, &self.facts));
+        let plan = plan_every_item(&mut self.store, &self.facts);
         if !plan.steps.is_empty() || !plan.faults.is_empty() {
             return Err(format!("the plan over every row of what has converged: steps {:?}, faults {:?}", plan.steps, plan.faults));
         }
@@ -570,8 +567,7 @@ enum RunKind {
     Plain,
     /// The listing in two pages, the plan running between them.
     ListingOfTwoPages,
-    /// Two unsent items and two OneDrive changed are read at first, and the directories
-    /// above an item are given only when the plan asks for them.
+    /// Two unsent items and two of each other kind that differs are read at first.
     FewItemsGiven,
     /// For four rounds what only the caller knows is drawn at random — files held open for
     /// writing, files in their quiet time, OneDrive full, removals not confirmed — and
@@ -593,7 +589,6 @@ fn run(seed: u64, kind: RunKind, times: usize, changes: usize) -> Result<World, 
     world.changes.makes_items_the_folder_cannot_show = seed % 2 == 0;
     if kind == RunKind::FewItemsGiven {
         world.facts.items_read_at_once = 2;
-        world.facts.gives_directories_above = false;
     }
     if kind == RunKind::RequestsInFlight {
         world.drive = Some(OneDriveChanges::of(&rows(&mut world.store), 1_000_000_000));
@@ -647,17 +642,13 @@ fn one_run_by_hand() {
 #[ignore = "the larger run of the convergence test: minutes"]
 fn many_seeds_of_changes_made_at_random_converge_and_nothing_is_lost() {
     let mut failures: Vec<(usize, Failure)> = Vec::new();
-    let (mut runs, mut rounds, mut widening) = (0, 0, WideningCount::default());
+    let (mut runs, mut rounds) = (0, 0);
     for kind in RUN_KINDS {
         for seed in 1..=400 {
-            let ran = std::panic::catch_unwind(|| run(seed, kind, 5, 7).map(|world| (world.round_count, world.widening)));
+            let ran = std::panic::catch_unwind(|| run(seed, kind, 5, 7).map(|world| world.round_count));
             runs += 1;
             match ran {
-                Ok(Ok((round_count, widened))) => {
-                    rounds += round_count;
-                    widening.items_asked_for += widened.items_asked_for;
-                    widening.readings += widened.readings;
-                }
+                Ok(Ok(round_count)) => rounds += round_count,
                 Ok(Err(_)) | Err(_) => {
                     let smallest = (1..=7).find_map(|changes| match std::panic::catch_unwind(|| run(seed, kind, 5, changes).map(|_| ())) {
                         Ok(Ok(())) => None,
@@ -681,7 +672,7 @@ fn many_seeds_of_changes_made_at_random_converge_and_nothing_is_lost() {
         }
     }
     println!("{kinds:#?}");
-    println!("{runs} runs, {rounds} rounds in those that converged, {} items the plan asked for, {} wider readings, {} failures", widening.items_asked_for, widening.readings, failures.len());
+    println!("{runs} runs, {rounds} rounds in those that converged, {} failures", failures.len());
     assert!(failures.is_empty(), "{} of {runs} runs failed", failures.len());
 }
 
@@ -782,7 +773,7 @@ fn a_file_moved_out_of_a_removed_directory_survives_the_removal_while_a_step_run
         let b = find(&mut world, a, "b");
         let kept = find(&mut world, b, "c.txt");
         world.store.item_store().apply(&LocalVersionChange::Moved { item: a, place: place(ROOT, "a2"), is_name_ignored: false }).unwrap();
-        let (_, plan) = plan_next_steps(&mut world.store, &world.facts, &mut world.widening);
+        let (_, plan) = plan_next_steps(&mut world.store, &world.facts);
         let [move_of_a] = plan.steps.as_slice() else { panic!("{:?}", plan.steps) };
         world.running_steps.push((move_of_a.clone(), 1));
         world.facts.items_with_running_step.insert(a);

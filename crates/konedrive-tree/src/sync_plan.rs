@@ -69,10 +69,11 @@ mod sync_step;
 /// Which steps of an item a next try holds, and the steps that wait for theirs.
 mod tried_step;
 
-pub use conflict_copy_name::make_conflict_copy_name;
+pub(crate) use conflict_copy_name::list_conflict_copy_names;
 pub use name_exchange::{make_temporary_name, TEMPORARY_NAME_PREFIX};
-pub(crate) use removed_directory::{decide_directory_removal, DirectoryRemovalOutcome, ItemBelowRemovedDirectory};
-pub use side_change::is_same_content_but_for_time;
+pub(crate) use name_exchange::list_temporary_names;
+pub(crate) use removed_directory::{decide_directory_removal, is_directory_removed_here, DirectoryRemovalOutcome, ItemBelowRemovedDirectory};
+pub(crate) use side_change::is_same_content_but_for_time;
 pub(crate) use side_change::{compare_local_content, ContentChange};
 pub use sync_step::{FolderStep, FolderStepKind, ItemVersions, OneDriveStep, RowStep, RowStepKind, SyncStep};
 pub use tried_step::TriedStep;
@@ -91,7 +92,9 @@ pub const READ_ONLY_FOLDER: &str = "the folder is read-only";
 ///
 /// **This is the whole of what a caller owes the plan.** What the plan can tell it was not
 /// given, it answers instead of planning from a part; what it cannot tell is marked *not
-/// enforced* below, and goes wrong silently.
+/// enforced* below, and goes wrong silently. The plan's own reading gives all of it from
+/// the store ([`plan_next_steps`](crate::plan_next_steps)), with what only the caller knows
+/// told to it: a caller that reads the store need not close a set of rows itself.
 ///
 /// **The rows.** `items` are a bounded number of the items that are unsent
 /// ([`ItemStore::list_unsent`](crate::ItemStore::list_unsent)), whose OneDrive version is
@@ -132,9 +135,10 @@ pub const READ_ONLY_FOLDER: &str = "the folder is read-only";
 ///    those are, in `shown_item_count_in`. *Enforced*, as for 2.
 /// 4. the items that have its name in the same directory on either side, as OneDrive
 ///    compares names ([`FoldedName`](crate::FoldedName)), and those that have a conflict
-///    copy's name it could take ([`make_conflict_copy_name`], from the first attempt on
-///    until one is free on both sides) or its temporary name ([`make_temporary_name`], the
-///    first). *Not enforced*: an item that has a name the plan asks about and was not given
+///    copy's name it could take or a temporary name it could take, each in the order the
+///    plan tries them ([`conflict_copy_name::make_conflict_copy_name`],
+///    [`make_temporary_name`], from the first attempt on until one is free on both sides).
+///    *Not enforced*: an item that has a name the plan asks about and was not given
 ///    is not known to the plan, and the name reads as free; the step that takes it is
 ///    refused by OneDrive or by its commit.
 ///
@@ -197,7 +201,7 @@ pub struct SyncPlanInput {
     pub is_listing_under_way: bool,
     pub is_onedrive_full: bool,
     /// This computer's name, as a conflict copy's name holds it
-    /// ([`make_conflict_copy_name`]).
+    /// ([`conflict_copy_name::make_conflict_copy_name`]).
     pub computer_name: String,
     /// What the steps remember of a name OneDrive answered is taken: for each item whose
     /// sending OneDrive refused so, the place the folder showed it at when it was sent —

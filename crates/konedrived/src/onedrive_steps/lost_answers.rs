@@ -8,8 +8,8 @@
 //! refused the request for certain, or when what became of it was read here. While a
 //! record stands, its item is busy to the plan and the directory it was sent into is a
 //! destination no removal is sent for: the plan's input takes both from the running steps
-//! AND from the records (`sync_plan_task::plan_input::describe_folder`,
-//! `ItemReader::list_request_records`), and so does the question a directory's removal
+//! AND from the records (`konedrive_tree::CallerFacts::items_with_running_step`, read by
+//! the plan's reading with `ItemReader::list_request_records`), and so does the question a directory's removal
 //! asks before it leaves.
 //!
 //! **Who settles a record.** The step itself, in the run that wrote it: after an answer

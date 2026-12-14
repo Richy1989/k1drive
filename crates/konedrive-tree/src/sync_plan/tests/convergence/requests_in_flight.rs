@@ -92,7 +92,7 @@ impl World {
     fn end_step(&mut self, step: &OneDriveStep, answer: RequestOutcome) -> Result<StepOutcome, Failure> {
         let outcome = match answer {
             RequestOutcome::NameTaken => {
-                self.stand_in.remember_name_taken(step);
+                self.stand_in.remember_name_taken(&mut self.store, step);
                 StepOutcome::NameTaken
             }
             RequestOutcome::Refused => {
@@ -322,8 +322,7 @@ impl World {
         }
         self.let_requests_arrive(false)?;
         self.write_held_page()?;
-        self.facts.places_taken_in_onedrive = self.stand_in.places_taken_in_onedrive.clone();
-        let (_, plan) = plan_next_steps(&mut self.store, &self.facts, &mut self.widening);
+        let (_, plan) = plan_next_steps(&mut self.store, &self.facts);
         if !plan.faults.is_empty() {
             return Err(format!("the plan says it is at fault while requests are in flight: {:?}\n  waits {:?}", plan.faults, plan.waits));
         }

@@ -27,6 +27,7 @@ mod shared;
 /// What a step remembers of an item beyond the versions.
 mod step_memory;
 mod sync_plan;
+mod sync_plan_reading;
 
 pub use activity::{ActivityKind, ActivityRow, ACTIVITY_KEPT};
 pub use conflicts::ConflictRow;
@@ -55,9 +56,10 @@ pub use schema::SCHEMA_VERSION;
 pub use schema::{decide_old_store, find_stored_version, list_old_store_upload_sessions, OldStoreDecision, RebuildLoss, StoreOrigin, StoredVersion};
 pub use shared::{Store, QUEUE};
 pub use sync_plan::{
-    is_same_content_but_for_time, make_conflict_copy_name, make_sync_plan, make_temporary_name, ExclusionReason, FolderStep, FolderStepKind, ItemExclusion, ItemVersions, ItemWait, NextTry, OneDriveStep, PlanFault, RowStep, RowStepKind, SyncPlan, SyncPlanInput, SyncStep, TriedStep, TEMPORARY_NAME_PREFIX,
+    make_sync_plan, make_temporary_name, ExclusionReason, FolderStep, FolderStepKind, ItemExclusion, ItemVersions, ItemWait, NextTry, OneDriveStep, PlanFault, RowStep, RowStepKind, SyncPlan, SyncPlanInput, SyncStep, TriedStep, TEMPORARY_NAME_PREFIX,
     WaitReason, READ_ONLY_FOLDER,
 };
+pub use sync_plan_reading::{find_wait_end, plan_next_steps, CallerFacts, ItemFacts, PinnedFilesReading, SyncPlanReading};
 
 /// A chain of parents longer than this is a cycle or corruption, not a drive.
 const MAX_CHAIN: usize = konedrive_fs::MAX_DEPTH + 2;

@@ -232,6 +232,9 @@ public:
         uint files = 0;
         qulonglong bytes = 0;
         uint skippedPinned = 0;
+        /// A refusal's `path` value: when set, the refusal carries it after its message,
+        /// as the daemon's does (`docs/design/desktop.md` §2.4).
+        QString refusedPath;
     };
 
     /// How the next call to Pin or FreeUp is answered; succeeds at once
@@ -409,7 +412,11 @@ private:
         if (a.delayMs < 0) {
             return;
         }
-        send(a.errorName.isEmpty() ? message.createReply(results) : message.createErrorReply(a.errorName, a.message), a.delayMs);
+        QDBusMessage reply = a.errorName.isEmpty() ? message.createReply(results) : message.createErrorReply(a.errorName, a.message);
+        if (!a.errorName.isEmpty() && !a.refusedPath.isEmpty()) {
+            reply << QVariant(QVariantMap{{QStringLiteral("path"), a.refusedPath}});
+        }
+        send(reply, a.delayMs);
     }
 
     void send(const QDBusMessage &reply, int delayMs)

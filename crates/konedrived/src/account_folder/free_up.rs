@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 
 use crate::mount::FreeUpDecision;
 use crate::status::activity::{self, Kind};
-use crate::account_folder::pins::refusal;
 use crate::account_folder::{SyncError, SyncService};
 
 /// What `FreeUp` refuses the path `path` for, by what a free-up decides for it once no pin
@@ -35,7 +34,7 @@ impl SyncService {
         let files = mount.files_interface();
         match files.decide_free_up(path, false).await? {
             FreeUpDecision::Free => {}
-            FreeUpDecision::LeavePinned => return Err(SyncError::NotAllowed(refusal(path))),
+            FreeUpDecision::LeavePinned => return Err(SyncError::NotAllowed(path.to_path_buf())),
             FreeUpDecision::LeaveModifiedHere | FreeUpDecision::LeaveOpenForWriting => return Err(SyncError::NotUploaded(path.display().to_string())),
             FreeUpDecision::NothingToFree => return Ok(()),
             FreeUpDecision::LeaveDownloading => return Err(SyncError::NotHydrated),

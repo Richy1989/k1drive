@@ -57,8 +57,10 @@ pub use wiring::{OneDrive, Persist, SyncPaths, Transfers, Wiring};
 pub enum SyncError {
     #[error("the folder must be empty")]
     NotEmpty,
-    #[error("{0}")]
-    Unsupported(String),
+    /// What the folder or its filesystem cannot do: `why`, of the folder at `path` when the
+    /// sentence names it in front.
+    #[error("{}", match path { Some(path) => format!("{path}: {why}"), None => why.clone() })]
+    Unsupported { path: Option<String>, why: String },
     #[error("the file is in use")]
     InUse,
     #[error("no sync root is registered")]
@@ -68,10 +70,11 @@ pub enum SyncError {
     /// The file is being downloaded, so there is no copy to free yet.
     #[error("the file is being downloaded")]
     NotHydrated,
+    /// A path the folder does not hold, as the call named it.
     #[error("not a file or folder inside this sync root")]
-    OutsideRoot,
-    /// A folder that remembers another account's drive (`docs/design/accounts.md` §6.3);
-    /// `Folder` answers it `NotEmpty`.
+    OutsideRoot(String),
+    /// A folder that remembers another account's drive and is not empty
+    /// (`docs/design/accounts.md` §6.3).
     #[error("this folder holds another OneDrive account's files; choose an empty folder")]
     ForeignFolder,
     /// A folder that is, is inside, or contains another account's folder
@@ -84,10 +87,9 @@ pub enum SyncError {
     NotSignedIn,
     #[error("no conflict is recorded for {0}")]
     NoConflict(String),
-    /// A free-up of something a pin keeps on this device: the message is
-    /// [`pins::refusal`]'s, naming the path refused and what pins it.
-    #[error("{0}")]
-    NotAllowed(String),
+    /// A free-up of a file a pin keeps on this device: its path.
+    #[error("{} is pinned: unpin it first", .0.display())]
+    NotAllowed(std::path::PathBuf),
     /// A free-up of a file with a change waiting to be uploaded (`docs/design/pinning.md`
     /// §4.1): the message names it.
     #[error("{0} is not uploaded yet, so freeing it up would lose the changes made here")]
@@ -120,8 +122,11 @@ pub enum SyncError {
     #[error("{0}")]
     Store(String),
     /// A folder is recorded and not up — a bring-up failed, `config.toml` does not say
-    /// what it shows — or its sync has not started: the call needs a folder whose sync runs. The whole sentence, with why
-    /// ([`SyncError::not_up`]).
+    /// what it shows: why. The call needs a folder whose sync runs.
+    #[error("the folder is not up: {0}")]
+    FolderDown(String),
+    /// The folder is up, and its sync is not running, or has not started: the whole
+    /// sentence, with why. The call needs a folder whose sync runs.
     #[error("{0}")]
     NotUp(String),
     /// The account is held back (`config.toml` gives it what an earlier account has): why.
@@ -144,21 +149,14 @@ pub enum SyncError {
     Io(String),
 }
 
-impl SyncError {
-    /// The refusal of a call that needs a folder that is up, with its sync running: `why`
-    /// it is not.
-    pub(crate) fn not_up(why: &str) -> Self {
-        SyncError::NotUp(format!("the folder is not up: {why}"))
-    }
-}
-
 impl From<RegisterError> for SyncError {
     fn from(e: RegisterError) -> Self {
         match e {
-            RegisterError::NotADirectory => SyncError::Unsupported("not a directory".into()),
+            RegisterError::NotADirectory => SyncError::Unsupported { path: None, why: e.to_string() },
             RegisterError::NotEmpty => SyncError::NotEmpty,
             // One name on the bus for both, as before the two were told apart.
-            RegisterError::Unsupported(why) | RegisterError::Io(why) => SyncError::Unsupported(why),
+            RegisterError::Unsupported { path, why } => SyncError::Unsupported { path: Some(path.display().to_string()), why },
+            RegisterError::Io { path, why } => SyncError::Unsupported { path: path.map(|path| path.display().to_string()), why },
         }
     }
 }
@@ -404,7 +402,7 @@ impl SyncService {
     fn sync_not_running(&self) -> SyncError {
         let view = self.view();
         if let Some(why) = view.down {
-            return SyncError::not_up(&why);
+            return SyncError::FolderDown(why);
         }
         match view.sync {
             folder::SyncView::Stopped(Some(why)) => SyncError::NotUp(format!("the folder's sync is not running: {why}")),

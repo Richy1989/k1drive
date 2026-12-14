@@ -1,4 +1,4 @@
-use konedrive_dbus::Refusal;
+use konedrive_dbus::{Refusal, RefusalValues};
 use zbus::message::{Header, Message};
 use zbus::names::ErrorName;
 
@@ -8,9 +8,10 @@ use crate::account_folder::file_revisions::RestoreRefusal;
 use crate::account_folder::SyncError;
 
 /// How a call is refused: under a D-Bus error *name* ([`Refusal`]) a client can branch
-/// on, with the sentence beside it as the message. "The file was modified locally" and "the
-/// file is not downloaded" are what a named error is for: the user can do something about
-/// each, and not the same thing.
+/// on, with the sentence beside it as the message, and the values a client words its own
+/// sentence from ([`RefusalValues`]: the path the refusal is about, why) after it when there
+/// are any. "The file was modified locally" and "the file is not downloaded" are what a
+/// named error is for: the user can do something about each, and not the same thing.
 ///
 /// Every interface refuses through this one type, each error of the daemon through its own
 /// `From`: the folder's and `Files` under the daemon's own names, `SetMode` and
@@ -22,13 +23,14 @@ pub(crate) enum Fault {
     /// Anything zbus itself reports, passed through unchanged; it goes out under
     /// [`Refusal::Internal`].
     ZBus(zbus::Error),
-    /// A refusal, and its message.
-    Refused(Refusal, String),
+    /// A refusal, its message, and its values.
+    Refused(Refusal, String, RefusalValues),
 }
 
 impl Fault {
+    /// A refusal with its message alone.
     pub(crate) fn refused(refusal: Refusal, message: impl Into<String>) -> Self {
-        Fault::Refused(refusal, message.into())
+        Fault::Refused(refusal, message.into(), RefusalValues::default())
     }
 }
 
@@ -43,14 +45,17 @@ impl zbus::DBusError for Fault {
                 };
                 Message::error(call, name)?.build(&said.unwrap_or_else(|| error.to_string()))
             }
-            Fault::Refused(_, message) => Message::error(call, name)?.build(message),
+            // The message alone when there is no value: `gdbus` reads it only from a body of
+            // one string (`docs/design/desktop.md` §2.4).
+            Fault::Refused(_, message, values) if values.is_empty() => Message::error(call, name)?.build(message),
+            Fault::Refused(_, message, values) => Message::error(call, name)?.build(&(message, values)),
         }
     }
 
     fn name(&self) -> ErrorName<'_> {
         let refusal = match self {
             Fault::ZBus(_) => &Refusal::Internal,
-            Fault::Refused(refusal, _) => refusal,
+            Fault::Refused(refusal, _, _) => refusal,
         };
         match refusal.known_name() {
             Some(name) => ErrorName::from_static_str_unchecked(name),
@@ -64,7 +69,7 @@ impl zbus::DBusError for Fault {
     fn description(&self) -> Option<&str> {
         match self {
             Fault::ZBus(error) => error.description(),
-            Fault::Refused(_, message) => Some(message),
+            Fault::Refused(_, message, _) => Some(message),
         }
     }
 }
@@ -91,15 +96,17 @@ pub(crate) type Result<T> = std::result::Result<T, Fault>;
 impl From<SyncError> for Fault {
     fn from(error: SyncError) -> Self {
         let message = error.to_string();
+        let values = values_of(&error);
         let refusal = match error {
             SyncError::Overlaps(_) => Refusal::Overlaps,
-            SyncError::NotEmpty | SyncError::ForeignFolder => Refusal::NotEmpty,
-            SyncError::Unsupported(_) => Refusal::Unsupported,
+            SyncError::NotEmpty => Refusal::NotEmpty,
+            SyncError::ForeignFolder => Refusal::ForeignFolder,
+            SyncError::Unsupported { .. } => Refusal::Unsupported,
             SyncError::InUse => Refusal::InUse,
             SyncError::NoRoot => Refusal::NoRoot,
             SyncError::NotManaged => Refusal::NotManaged,
             SyncError::NotHydrated => Refusal::NotHydrated,
-            SyncError::OutsideRoot => Refusal::OutsideRoot,
+            SyncError::OutsideRoot(_) => Refusal::OutsideRoot,
             SyncError::AlreadyRegistered => Refusal::AlreadyRegistered,
             SyncError::NotSignedIn => Refusal::NotSignedIn,
             SyncError::NoConflict(_) => Refusal::NoConflict,
@@ -108,7 +115,7 @@ impl From<SyncError> for Fault {
             SyncError::Unreachable(_) => Refusal::Unreachable,
             // The bus's own name for it, as the label, the app registration and the mode go out.
             SyncError::InvalidArgs(_) => Refusal::InvalidArgs,
-            SyncError::NotUp(_) => Refusal::NotUp,
+            SyncError::FolderDown(_) | SyncError::NotUp(_) => Refusal::NotUp,
             SyncError::ItemChanged(_) => Refusal::ItemChanged,
             SyncError::Throttled(_) => Refusal::Throttled,
             SyncError::RestoreRefused(refused) => match refused {
@@ -127,7 +134,42 @@ impl From<SyncError> for Fault {
             | SyncError::Stopping
             | SyncError::Io(_) => Refusal::Failed,
         };
-        Fault::Refused(refusal, message)
+        Fault::Refused(refusal, message, values)
+    }
+}
+
+/// What a refusal of the folder carries besides its name and message, for a client to word
+/// its sentence from: the path it is about, or why, in the daemon's words without the path
+/// in front. The rest carry nothing: their message is all a client shows of them.
+fn values_of(error: &SyncError) -> RefusalValues {
+    match error {
+        SyncError::NotAllowed(path) => RefusalValues { path: Some(path.display().to_string()), why: None },
+        SyncError::NotUploaded(path) | SyncError::NotInOneDrive(path) | SyncError::OutsideRoot(path) => {
+            RefusalValues { path: Some(path.clone()), why: None }
+        }
+        SyncError::Unsupported { why, .. } | SyncError::FolderDown(why) => RefusalValues { path: None, why: Some(why.clone()) },
+        SyncError::NotEmpty
+        | SyncError::ForeignFolder
+        | SyncError::InUse
+        | SyncError::NoRoot
+        | SyncError::NotManaged
+        | SyncError::NotHydrated
+        | SyncError::Overlaps(_)
+        | SyncError::AlreadyRegistered
+        | SyncError::NotSignedIn
+        | SyncError::NoConflict(_)
+        | SyncError::ItemChanged(_)
+        | SyncError::RestoreRefused(_)
+        | SyncError::Unreachable(_)
+        | SyncError::InvalidArgs(_)
+        | SyncError::Config(_)
+        | SyncError::Store(_)
+        | SyncError::NotUp(_)
+        | SyncError::HeldBack(_)
+        | SyncError::Throttled(_)
+        | SyncError::Removing
+        | SyncError::Stopping
+        | SyncError::Io(_) => RefusalValues::default(),
     }
 }
 
@@ -138,12 +180,12 @@ impl From<ModeError> for Fault {
     fn from(error: ModeError) -> Self {
         match error {
             // `TokenExport.ReadWrite` only: the account's drive is not in `write_test_drive_ids`.
-            ModeError::WritesNotAllowed(why) => Fault::Refused(Refusal::WritesNotAllowed, why),
+            ModeError::WritesNotAllowed(why) => Fault::refused(Refusal::WritesNotAllowed, why),
             // The account's token does not carry `Files.ReadWrite`.
-            ModeError::ModeNotGranted(why) => Fault::Refused(Refusal::ModeNotGranted, why),
-            ModeError::NotSignedIn(why) => Fault::Refused(Refusal::NotSignedIn, why),
-            ModeError::InvalidMode(why) => Fault::Refused(Refusal::InvalidArgs, why),
-            ModeError::Failed(why) => Fault::Refused(Refusal::Failed, why),
+            ModeError::ModeNotGranted(why) => Fault::refused(Refusal::ModeNotGranted, why),
+            ModeError::NotSignedIn(why) => Fault::refused(Refusal::NotSignedIn, why),
+            ModeError::InvalidMode(why) => Fault::refused(Refusal::InvalidArgs, why),
+            ModeError::Failed(why) => Fault::refused(Refusal::Failed, why),
         }
     }
 }
@@ -153,7 +195,7 @@ impl From<ModeError> for Fault {
 #[cfg(feature = "dev-tools")]
 pub fn export_fault(error: ModeError) -> Fault {
     match error {
-        ModeError::InvalidMode(why) => Fault::Refused(Refusal::Failed, why),
+        ModeError::InvalidMode(why) => Fault::refused(Refusal::Failed, why),
         other => other.into(),
     }
 }
@@ -164,9 +206,9 @@ pub fn export_fault(error: ModeError) -> Fault {
 impl From<ManagerError> for Fault {
     fn from(error: ManagerError) -> Self {
         match error {
-            ManagerError::InvalidArgs(why) => Fault::Refused(Refusal::InvalidArgs, why),
-            ManagerError::Failed(why) => Fault::Refused(Refusal::BusFailed, why),
-            ManagerError::NoAccount(path) => Fault::Refused(Refusal::NoAccount, format!("there is no account {path}")),
+            ManagerError::InvalidArgs(why) => Fault::refused(Refusal::InvalidArgs, why),
+            ManagerError::Failed(why) => Fault::refused(Refusal::BusFailed, why),
+            ManagerError::NoAccount(path) => Fault::refused(Refusal::NoAccount, format!("there is no account {path}")),
             ManagerError::Sync(error) => error.into(),
             ManagerError::SignIn(error) => error.into(),
         }
@@ -179,8 +221,8 @@ impl From<AccountError> for Fault {
     fn from(error: AccountError) -> Self {
         let message = error.to_string();
         match error {
-            AccountError::InvalidAppRegistration(_) | AccountError::InvalidLabel(_) => Fault::Refused(Refusal::InvalidArgs, message),
-            _ => Fault::Refused(Refusal::BusFailed, message),
+            AccountError::InvalidAppRegistration(_) | AccountError::InvalidLabel(_) => Fault::refused(Refusal::InvalidArgs, message),
+            _ => Fault::refused(Refusal::BusFailed, message),
         }
     }
 }

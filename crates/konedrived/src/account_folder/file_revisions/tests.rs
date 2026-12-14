@@ -122,7 +122,7 @@ fn a_folder_and_a_file_onedrive_does_not_have_have_no_revisions() {
         let graph = MockServer::start().await;
         let (service, _) = stage(&fixture, client(&graph), true);
         let folder = service.list_revisions(&fixture.disk_path("Photos")).await.unwrap_err();
-        assert!(matches!(folder, SyncError::Unsupported(_)), "{folder:?}");
+        assert!(matches!(folder, SyncError::Unsupported { .. }), "{folder:?}");
         let unknown = service.list_revisions(&fixture.disk_path("never-there.txt")).await.unwrap_err();
         assert!(matches!(unknown, SyncError::NotInOneDrive(_)), "{unknown:?}");
         assert!(graph.received_requests().await.unwrap().is_empty());

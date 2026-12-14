@@ -7,7 +7,9 @@
        whose folder is a component prefix of it. Routing never opens the
        file. A path in no account's folder is
        refused OutsideRoot (ItemState answers "not-managed"). Once routed,
-       each call acts in that account's folder. -->
+       each call acts in that account's folder. A refusal about one path
+       names it among its values, as `path` (docs/design/desktop.md §2.4):
+       OutsideRoot, NotAllowed and NotUploaded, of any method here. -->
   <interface name="org.konedrive.Files">
     <!-- Downloads one file now. A file already downloaded is left as it is. -->
     <method name="Hydrate">

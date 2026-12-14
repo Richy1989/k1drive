@@ -1128,6 +1128,41 @@ private Q_SLOTS:
                  QStringLiteral("Keeping “a.bin” on this device failed: disk full. One more file was not kept on this device for the same reason."));
     }
 
+    void aRefusalIsSaidOfTheFileItNames_data()
+    {
+        QTest::addColumn<QString>("errorName");
+        QTest::addColumn<QString>("message");
+        QTest::addColumn<QString>("expected");
+        QTest::newRow("NotUploaded") << QStringLiteral("org.konedrive.Error.NotUploaded") << QStringLiteral("DAEMON-OWN-WORDS")
+                                     << QStringLiteral("“b.bin” is not uploaded yet, so freeing it up would lose the changes made here");
+        // The daemon's message is still the error's message, with the values after it.
+        QTest::newRow("Failed") << QStringLiteral("org.konedrive.Error.Failed") << QStringLiteral("disk full") << QStringLiteral("Freeing up “b.bin” failed: disk full.");
+    }
+
+    /// A call on several files is refused for the one its refusal names, and the message
+    /// says so of that file -- not of the first one chosen.
+    void aRefusalIsSaidOfTheFileItNames()
+    {
+        QFETCH(QString, errorName);
+        QFETCH(QString, message);
+        QFETCH(QString, expected);
+        Tree tree;
+        QVERIFY(tree.root(QStringLiteral("OneDrive")));
+        QVERIFY(tree.file(QStringLiteral("OneDrive/a.bin"), "hydrated"));
+        QVERIFY(tree.file(QStringLiteral("OneDrive/b.bin"), "hydrated"));
+        const QStringList paths{tree.path(QStringLiteral("OneDrive/a.bin")), tree.path(QStringLiteral("OneDrive/b.bin"))};
+        QVERIFY(startFake());
+        m_fake->defaultAnswer = {errorName, message, 0, 0, 0, 0, 0, 0, paths.at(1)};
+
+        KAbstractFileItemActionPlugin *plugin = createPlugin();
+        QSignalSpy errors(plugin, &KAbstractFileItemActionPlugin::error);
+        find(answered(plugin->actions(selection(paths), nullptr)), FreeUp)->trigger();
+        QTRY_COMPARE(errors.count(), 1);
+        const QString text = errors.at(0).at(0).toString();
+        QVERIFY2(text.startsWith(expected), qPrintable(text));
+        QVERIFY2(!text.contains(QStringLiteral("“a.bin”")), qPrintable(text));
+    }
+
     /// A path whose call the daemon has not answered yet is not asked for
     /// again -- repeated clicks on a daemon that hangs would otherwise pile
     /// up calls in Dolphin -- and the user is told why nothing happened.

@@ -128,7 +128,7 @@ impl ItemFilesInterface {
     /// holds for it: by `ItemReader::find_item_by_path`, the one reader that turns a path
     /// into an item, on the store's reading connection.
     async fn find_onedrive_item(&self, path: &Path) -> Result<(Item, bool), FilesRefusal> {
-        let relative = path.strip_prefix(&self.folder).map(Path::to_owned).map_err(|_| FilesRefusal::OutsideFolder)?;
+        let relative = path.strip_prefix(&self.folder).map(Path::to_owned).map_err(|_| FilesRefusal::OutsideFolder(path.to_owned()))?;
         let read = self.store.read_items(move |reader| {
             let Some(item) = reader.find_item_by_path(&relative)?.filter(|item| item.onedrive_item.is_some()) else { return Ok(None) };
             Ok(Some((reader.is_pinned(item.local_item_id)?, item)))
@@ -348,8 +348,10 @@ pub(crate) struct FreedSpace {
 /// Why the mount refuses what the `Files` interface asked.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum FilesRefusal {
+    /// A path that is not below the folder, as the call named it: one routed to the account
+    /// through a link to its folder is not below it either.
     #[error("not inside this folder")]
-    OutsideFolder,
+    OutsideFolder(PathBuf),
     /// A file or directory that is not in OneDrive yet, or a name the folder does not have.
     #[error("not in OneDrive")]
     NotInOneDrive,

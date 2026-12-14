@@ -1,5 +1,4 @@
 use konedrive_dbus::rows::{Conflict, FileRevision, Freed, FreedSpace};
-use konedrive_dbus::Refusal;
 
 use super::formats::{human_bytes, local_time};
 
@@ -144,29 +143,6 @@ pub fn pin_text(queued: u32, prefix: &str) -> String {
         0 => "Kept on this device. Everything in it is here already.".to_owned(),
         1 => format!("Kept on this device. 1 file is downloading (`{prefix} sync transfers`)."),
         n => format!("Kept on this device. {n} files are downloading (`{prefix} sync transfers`)."),
-    }
-}
-
-/// The path a `NotAllowed` refusal is about: the daemon says exactly
-/// `<path> is pinned: unpin it first`.
-pub(crate) fn pinned_path(detail: &str) -> Option<&str> {
-    detail.strip_suffix(" is pinned: unpin it first")
-}
-
-/// The one path a `NotAllowed` or `NotUploaded` refusal of a call on several
-/// is about. `None` for any other error.
-pub fn refused_path(error: &zbus::Error) -> Option<&str> {
-    let zbus::Error::MethodError(name, Some(detail), _) = error else { return None };
-    refused_path_of(name.as_str(), detail)
-}
-
-/// [`refused_path`], on the error's name and message.
-fn refused_path_of<'a>(name: &str, detail: &'a str) -> Option<&'a str> {
-    match Refusal::parse(name) {
-        Refusal::NotAllowed => pinned_path(detail),
-        // "<path> is not uploaded yet, so freeing it up would lose …"
-        Refusal::NotUploaded => detail.split_once(" is not uploaded yet").map(|(path, _)| path),
-        _ => None,
     }
 }
 

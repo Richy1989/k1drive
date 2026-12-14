@@ -1,16 +1,10 @@
 //! "Always keep on this device": pins put on and taken off. A pin is a row of the folder's
 //! tree store, kept by its mount, which downloads what a pin keeps.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::mount::ItemMount;
 use crate::account_folder::{SyncError, SyncService};
-
-/// Why `Dehydrate` of `path`, which a pin holds for, is refused. `konedrivectl` reads the
-/// path back out of exactly this shape.
-pub fn refusal(path: &Path) -> String {
-    format!("{} is pinned: unpin it first", path.display())
-}
 
 impl SyncService {
     /// `Pin(paths)`, "Always keep on this device": a pin holds for each path — a file, a

@@ -255,8 +255,8 @@ closed: a failed `GET /me/drive` refuses the sign-in. A failed `GET /me` does no
   once the drive is known, where it carries none. A folder with our root id may be registered again
   without being empty (§7.1). So that no account takes over another's forgotten folder, one that
   carries another drive than the account's (any drive, for an account with none recorded) is
-  refused `NotEmpty`. An empty one has its stale drive taken off, so Remove, then Add, on an emptied
-  folder works.
+  refused `ForeignFolder`. An empty one has its stale drive taken off, so Remove, then Add, on an
+  emptied folder works.
 - **A hand-edited configuration** whose folders collide is held back at load (§4.2).
 
 ## 7. An account's folder
@@ -270,7 +270,7 @@ refused, before anything is touched, in this order:
 2. the account is not signed in: `NotSignedIn`;
 3. the account has a folder already, up or not: `AlreadyRegistered`;
 4. the folder overlaps another account's: `Overlaps` (§6.3);
-5. the folder carries another account's drive: `NotEmpty` (§6.3);
+5. the folder carries another account's drive and is not empty: `ForeignFolder` (§6.3);
 6. the folder is no directory, a symbolic link, or on a filesystem that fails the probe:
    `Unsupported`; it is not empty and has no root id of ours: `NotEmpty`.
 

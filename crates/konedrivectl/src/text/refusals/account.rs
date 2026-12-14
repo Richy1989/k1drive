@@ -42,6 +42,7 @@ fn dev_text(refusal: Option<&Refusal>, detail: &str, prefix: &str) -> String {
              `{prefix} account mode read-write`"
         ),
         Refusal::NotEmpty
+        | Refusal::ForeignFolder
         | Refusal::Unsupported
         | Refusal::InUse
         | Refusal::NoRoot
@@ -142,6 +143,7 @@ fn mode_text(label: &str, mode: &str, prefix: &str, refusal: Option<&Refusal>, d
         // `SetMode` never answers `WritesNotAllowed`: it is the token export's alone.
         Refusal::WritesNotAllowed
         | Refusal::NotEmpty
+        | Refusal::ForeignFolder
         | Refusal::Unsupported
         | Refusal::InUse
         | Refusal::NoRoot

@@ -6,13 +6,16 @@ use zbus::interface;
 use zbus::zvariant::Value;
 
 use konedrive_dbus::rows::FileRevision;
-use konedrive_dbus::Refusal;
+use konedrive_dbus::{Refusal, RefusalValues};
 
 use crate::dbus::fault::Fault;
 use crate::daemon::manager::{AccountManager, Outside};
 
+/// `OutsideRoot` of a path in no account's folder, with the path among its values: of a
+/// call on several paths, the one refused.
 pub(crate) fn outside(path: &str) -> Fault {
-    Fault::refused(Refusal::OutsideRoot, format!("{path} is in no account's folder"))
+    let values = RefusalValues { path: Some(path.to_owned()), why: None };
+    Fault::Refused(Refusal::OutsideRoot, format!("{path} is in no account's folder"), values)
 }
 
 impl From<Outside> for Fault {

@@ -13,19 +13,23 @@
 //! command line does such an operation get [`shared`]'s. A sentence about one file is said
 //! of one path; of several paths none of which the refusal names, the catalogue's list form.
 
-use konedrive_dbus::{Refusal, ERROR_PREFIX};
+use konedrive_dbus::{Refusal, RefusalValues};
 use konedrive_text::files::{self, Operation};
 use konedrive_text::Client;
 
 use super::SyncAction;
-use crate::text::files::pinned_path;
 
 /// What was refused, and what the sentences are made of.
 #[derive(Clone, Copy)]
 pub(super) struct Told<'a> {
     pub action: SyncAction<'a>,
-    /// The daemon's message.
+    /// What is said of the failure where nothing else is: the daemon's message, or of an
+    /// error with none, its name.
     pub detail: &'a str,
+    /// The daemon's own message: empty when it gave none.
+    pub message: &'a str,
+    /// What the refusal names besides: the path it is about, why.
+    pub values: &'a RefusalValues,
     /// The registered folder, possibly empty.
     pub root: &'a str,
     /// How every command suggested for this account begins.
@@ -37,6 +41,11 @@ pub(super) struct Told<'a> {
 impl Told<'_> {
     fn path(&self) -> &str {
         self.action.path()
+    }
+
+    /// The path the refusal is about: the one it names, else the action's.
+    fn refused_path(&self) -> &str {
+        self.values.path.as_deref().unwrap_or(self.path())
     }
 
     /// " (/the/folder)", or nothing when no folder is known.
@@ -64,9 +73,7 @@ impl Told<'_> {
     /// The catalogue's sentence for `refusal` of `operation` as the command line says
     /// it, about `file`; `None` where it has none.
     fn catalogue_about(&self, file: &str, operation: Operation, refusal: &Refusal) -> Option<String> {
-        // An error with no message carries its name in its place.
-        let detail = if self.detail.starts_with(ERROR_PREFIX) { "" } else { self.detail };
-        let told = files::Told { file, detail, prefix: self.prefix, folder: &self.folder() };
+        let told = files::Told { file, detail: self.message, prefix: self.prefix, folder: &self.folder() };
         files::text(operation, refusal, Client::CommandLine, &told)
     }
 
@@ -206,8 +213,14 @@ fn shared(told: &Told<'_>, refusal: &Refusal) -> String {
             "{path} is not empty. A new sync folder has to start empty, so that nothing already \
              in it is mistaken for a OneDrive file: choose an empty folder, or create a new one"
         ),
+        // `docs/design/accounts.md` §6.3: the folder carries another drive than the account's.
+        Refusal::ForeignFolder => format!(
+            "{path} holds the files of another OneDrive account's folder, so it cannot be this \
+             account's. Choose an empty folder, or create a new one. If it was this account's own \
+             folder before, sign the account in first (`{prefix} login`), then register it again"
+        ),
         Refusal::Unsupported => {
-            let why = detail.strip_prefix(&format!("{path}: ")).unwrap_or(detail);
+            let why = told.values.why.as_deref().unwrap_or(detail);
             format!("{path} cannot be used as the sync folder: {why}")
         }
         Refusal::NoRoot => format!(
@@ -218,32 +231,34 @@ fn shared(told: &Told<'_>, refusal: &Refusal) -> String {
             "{path} is not a regular file inside the sync folder{folder}. Only files inside it \
              can be downloaded or freed up — not folders, symbolic links, or anything outside it"
         ),
-        // `sync dehydrate` of a file "Always keep on this device" keeps here.
-        Refusal::NotAllowed if pinned_path(detail).is_some() => format!(
-            "{path} is kept on this device, so its space is not freed up. `konedrivectl sync \
-             free {path}` stops keeping it and frees it up"
-        ),
-        Refusal::NotAllowed => format!("{} was refused: {detail}", told.action.doing()),
+        // `sync dehydrate` of a file "Always keep on this device" keeps here: the refusal names it.
+        Refusal::NotAllowed => match told.values.path.as_deref() {
+            Some(file) => format!(
+                "{file} is kept on this device, so its space is not freed up. `konedrivectl sync \
+                 free {file}` stops keeping it and frees it up"
+            ),
+            None => format!("{} was refused: {detail}", told.action.doing()),
+        },
         Refusal::NotManaged => format!(
             "{path} is not a OneDrive file: it is a file of your own in the sync folder, so \
              there is nothing to download"
         ),
         Refusal::NotHydrated | Refusal::ModifiedLocally | Refusal::InUse => catalogue(Operation::FreeUp),
-        // With no path of the command's own, the daemon's message names the file.
-        Refusal::NotUploaded => {
-            let file = if path.is_empty() { detail.split(" is not uploaded").next().unwrap_or(detail) } else { path };
-            told.catalogue_about(file, Operation::FreeUp, refusal).unwrap_or_else(|| failed(told))
+        // The file the refusal names, else the command's own.
+        Refusal::NotUploaded if !told.refused_path().is_empty() => {
+            told.catalogue_about(told.refused_path(), Operation::FreeUp, refusal).unwrap_or_else(|| failed(told))
         }
-        // A folder that is recorded and not up, or whose sync is not running: the daemon's
-        // message is the whole of it, with why.
-        Refusal::NotUp if detail.is_empty() || detail.starts_with(ERROR_PREFIX) => {
+        Refusal::NotUploaded => failed(told),
+        // A folder that is recorded and not up, or whose sync is not running, with nothing said.
+        Refusal::NotUp if told.values.why.is_none() && told.message.is_empty() => {
             format!("the sync folder{folder} is not up, so nothing was done. `{prefix} sync status` shows what it waits for")
         }
-        // The daemon's message says why, and whether it tried to bring the folder up.
+        // Why the folder is not up, and whether it was tried just now; or the daemon's
+        // message, whole, of a sync that is not running.
         Refusal::NotUp => format!(
             "the sync folder{folder} is not up, so the command could not go ahead: {}. `{prefix} sync status` \
              shows its state; `{prefix} sync forget` takes the folder away, and leaves its files as they are",
-            detail.strip_prefix("the folder is not up: ").unwrap_or(detail)
+            told.values.why.as_deref().unwrap_or(told.message)
         ),
         Refusal::Failed
         | Refusal::WritesNotAllowed
@@ -266,6 +281,7 @@ fn forget(told: &Told<'_>, refusal: &Refusal) -> String {
     match refusal {
         Refusal::NoRoot => "no sync folder is registered, so there is nothing to forget".to_owned(),
         Refusal::NotEmpty
+        | Refusal::ForeignFolder
         | Refusal::Unsupported
         | Refusal::InUse
         | Refusal::NotManaged
@@ -307,6 +323,7 @@ fn remove(told: &Told<'_>, refusal: &Refusal) -> String {
              list` shows the accounts there are"
         ),
         Refusal::NotEmpty
+        | Refusal::ForeignFolder
         | Refusal::Unsupported
         | Refusal::InUse
         | Refusal::NoRoot
@@ -346,6 +363,7 @@ fn refresh(told: &Told<'_>, refusal: &Refusal) -> String {
             "this folder is not connected to OneDrive, so there is nothing to ask for"
         ),
         Refusal::NotEmpty
+        | Refusal::ForeignFolder
         | Refusal::InUse
         | Refusal::NoRoot
         | Refusal::NotManaged
@@ -387,6 +405,7 @@ fn hydrate(told: &Told<'_>, refusal: &Refusal) -> String {
              overwrite your edits. It was left exactly as it is"
         ),
         Refusal::NotEmpty
+        | Refusal::ForeignFolder
         | Refusal::Unsupported
         | Refusal::InUse
         | Refusal::NoRoot
@@ -424,6 +443,7 @@ fn dehydrate(told: &Told<'_>, refusal: &Refusal) -> String {
     match refusal {
         Refusal::NotManaged => told.catalogue(Operation::FreeUp, refusal).unwrap_or_else(|| shared(told, refusal)),
         Refusal::NotEmpty
+        | Refusal::ForeignFolder
         | Refusal::Unsupported
         | Refusal::InUse
         | Refusal::NoRoot
@@ -460,6 +480,7 @@ fn dehydrate(told: &Told<'_>, refusal: &Refusal) -> String {
 fn free_up_space(told: &Told<'_>, refusal: &Refusal) -> String {
     match refusal {
         Refusal::NotEmpty
+        | Refusal::ForeignFolder
         | Refusal::Unsupported
         | Refusal::InUse
         | Refusal::NoRoot
@@ -508,6 +529,7 @@ fn uploads(told: &Told<'_>, refusal: &Refusal) -> String {
         Refusal::InvalidArgs if matches!(told.action, SyncAction::Ignore) => format!("the ignore list was not changed: {}", told.detail),
         Refusal::NoRoot
         | Refusal::NotEmpty
+        | Refusal::ForeignFolder
         | Refusal::InUse
         | Refusal::NotManaged
         | Refusal::NotHydrated
@@ -544,6 +566,7 @@ fn settings(told: &Told<'_>, refusal: &Refusal) -> String {
     match refusal {
         Refusal::Unsupported => "this folder is not connected to OneDrive, so it has no sync settings".to_owned(),
         Refusal::NotEmpty
+        | Refusal::ForeignFolder
         | Refusal::InUse
         | Refusal::NoRoot
         | Refusal::NotManaged

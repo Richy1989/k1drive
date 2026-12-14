@@ -45,13 +45,22 @@ pub(crate) enum RegisterError {
     NotADirectory,
     #[error("the folder must be empty")]
     NotEmpty,
-    /// The folder cannot be a sync root: its filesystem lacks something a sync root
-    /// needs, or it is a symbolic link. The sentence names the folder and what is missing.
-    #[error("{0}")]
-    Unsupported(String),
-    /// The folder could not be looked at or labelled: an errno, with what was being done.
-    #[error("{0}")]
-    Io(String),
+    /// The folder at `path` cannot be a sync root: its filesystem lacks something a sync
+    /// root needs, or it is a symbolic link. `why` is what is missing.
+    #[error("{}: {why}", path.display())]
+    Unsupported { path: PathBuf, why: String },
+    /// The folder could not be looked at or labelled: `why` is an errno, with what was
+    /// being done; `path` is the folder, when the sentence names it in front.
+    #[error("{}", named(path.as_deref(), why))]
+    Io { path: Option<PathBuf>, why: String },
+}
+
+/// `why`, with the folder in front when there is one: what a [`RegisterError`] says.
+fn named(path: Option<&Path>, why: &str) -> String {
+    match path {
+        Some(path) => format!("{}: {why}", path.display()),
+        None => why.to_owned(),
+    }
 }
 
 /// Opens a candidate sync root, and nothing else: `O_DIRECTORY` so a file
@@ -62,7 +71,7 @@ fn open_root_dir(path: &Path) -> Result<File, RegisterError> {
     match nix::fcntl::open(path, flags, Mode::empty()) {
         Ok(fd) => Ok(File::from(fd)),
         Err(Errno::ENOTDIR | Errno::ENOENT | Errno::ELOOP) => Err(not_a_directory(path)),
-        Err(e) => Err(RegisterError::Io(format!("{}: {e}", path.display()))),
+        Err(e) => Err(RegisterError::Io { path: Some(path.to_path_buf()), why: e.to_string() }),
     }
 }
 
@@ -75,10 +84,10 @@ fn open_root_dir(path: &Path) -> Result<File, RegisterError> {
 /// One `lstat` separates them.
 fn not_a_directory(path: &Path) -> RegisterError {
     match std::fs::symlink_metadata(path) {
-        Ok(meta) if meta.file_type().is_symlink() => RegisterError::Unsupported(format!(
-            "{}: a sync root must be a real directory, not a symbolic link",
-            path.display()
-        )),
+        Ok(meta) if meta.file_type().is_symlink() => RegisterError::Unsupported {
+            path: path.to_path_buf(),
+            why: "a sync root must be a real directory, not a symbolic link".to_owned(),
+        },
         _ => RegisterError::NotADirectory,
     }
 }
@@ -139,17 +148,14 @@ fn check_root_dir(dir: &File, path: &Path) -> Result<(), RegisterError> {
     }
     let through_fd = proc_path(dir);
     probe_dir(&through_fd).map_err(|e| match e {
-        ProbeError::Missing { feature, .. } => RegisterError::Unsupported(format!(
-            "{}: the filesystem does not support {feature}",
-            path.display()
-        )),
-        ProbeError::Unusable { why, .. } => {
-            RegisterError::Unsupported(format!("{}: {why}", path.display()))
+        ProbeError::Missing { feature, .. } => {
+            RegisterError::Unsupported { path: path.to_path_buf(), why: format!("the filesystem does not support {feature}") }
         }
+        ProbeError::Unusable { why, .. } => RegisterError::Unsupported { path: path.to_path_buf(), why },
     })?;
     if read_root_id(dir)?.is_none() {
         let mut entries = std::fs::read_dir(&through_fd)
-            .map_err(|e| RegisterError::Io(format!("{}: {e}", path.display())))?;
+            .map_err(|e| RegisterError::Io { path: Some(path.to_path_buf()), why: e.to_string() })?;
         if entries.next().is_some() {
             return Err(RegisterError::NotEmpty);
         }
@@ -169,7 +175,7 @@ pub async fn register_root(path: &Path) -> Result<SyncRoot, RegisterError> {
     let requested = path.to_path_buf();
     tokio::task::spawn_blocking(move || prepare_root(&requested))
         .await
-        .map_err(|e| RegisterError::Io(format!("the registration task failed: {e}")))?
+        .map_err(|e| RegisterError::Io { path: None, why: format!("the registration task failed: {e}") })?
         .map(|(_dir, root)| root)
 }
 
@@ -302,15 +308,12 @@ fn prepare_root(path: &Path) -> Result<(File, SyncRoot), RegisterError> {
 /// same inode. The resolved path is what every later `dehydrate` measures
 /// "inside this root" against, so it must be free of symlinks and `..`.
 fn resolved_path(dir: &File, path: &Path) -> Result<PathBuf, RegisterError> {
-    let failed = |e: io::Error| RegisterError::Io(format!("{}: {e}", path.display()));
+    let failed = |e: io::Error| RegisterError::Io { path: Some(path.to_path_buf()), why: e.to_string() };
     let resolved = std::fs::read_link(proc_path(dir)).map_err(failed)?;
     let here = dir.metadata().map_err(failed)?;
     let there = std::fs::metadata(&resolved).map_err(failed)?;
     if (here.dev(), here.ino()) != (there.dev(), there.ino()) {
-        return Err(RegisterError::Io(format!(
-            "{} moved while it was being registered",
-            path.display()
-        )));
+        return Err(RegisterError::Io { path: None, why: format!("{} moved while it was being registered", path.display()) });
     }
     Ok(resolved)
 }
@@ -323,7 +326,7 @@ fn root_id_of(dir: &File) -> Result<String, RegisterError> {
     }
     let root_id = uuid_v4();
     dir.set_xattr(XATTR_ROOT, root_id.as_bytes())
-        .map_err(|e| RegisterError::Io(format!("cannot write {XATTR_ROOT}: {e}")))?;
+        .map_err(|e| RegisterError::Io { path: None, why: format!("cannot write {XATTR_ROOT}: {e}") })?;
     Ok(root_id)
 }
 
@@ -349,7 +352,7 @@ fn root_id_of(dir: &File) -> Result<String, RegisterError> {
 /// the top. Overwriting is safe precisely because the value is not one we
 /// could ever have minted ("never overwrite" protects ids we *did* mint).
 fn read_root_id(dir: &File) -> Result<Option<String>, RegisterError> {
-    let read = dir.get_xattr(XATTR_ROOT).map_err(|e| RegisterError::Io(format!("cannot read {XATTR_ROOT}: {e}")))?;
+    let read = dir.get_xattr(XATTR_ROOT).map_err(|e| RegisterError::Io { path: None, why: format!("cannot read {XATTR_ROOT}: {e}") })?;
     let Some(raw) = read else {
         return Ok(None);
     };

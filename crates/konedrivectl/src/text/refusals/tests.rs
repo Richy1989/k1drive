@@ -1,4 +1,6 @@
-use super::{account_refusal_text, dev_refusal_text, refusal_text, refusal_text_in, AccountAction, Context, SyncAction};
+use konedrive_dbus::RefusalValues;
+
+use super::{account_refusal_text, dev_refusal_text, refusal_text, refusal_text_in, refusal_text_with, AccountAction, Context, SyncAction};
 
 /// `account mode` and `export-access-token --read-write` explain each refusal by its
 /// name (`docs/design/desktop.md` §2.4): a read-only account, and, for the token
@@ -32,17 +34,20 @@ fn a_path_in_no_folder_is_told_which_folders_there_are() {
 }
 
 /// An upload-queue command refused for want of a folder is told to register one; refused because
-/// the folder is not up, or its sync is not running, it is told why, in the daemon's words,
-/// and where to look.
+/// the folder is not up, it is told why the refusal says, and where to look; refused because
+/// its sync is not running, the daemon's message, whole.
 #[test]
 fn an_upload_queue_command_is_told_to_register_only_when_there_is_no_folder() {
-    let told = |action, name: &str, detail| {
-        refusal_text_in(action, Some(name), detail, Context { root: "/home/u/OneDrive", prefix: "konedrivectl --account Test", ..Context::default() })
+    let context = Context { root: "/home/u/OneDrive", prefix: "konedrivectl --account Test", ..Context::default() };
+    let told = |action, name: &str, message, why: Option<&str>| {
+        let values = RefusalValues { path: None, why: why.map(str::to_owned) };
+        refusal_text_with(action, Some(name), message, &values, context)
     };
     for action in [SyncAction::UploadQueue, SyncAction::Pause, SyncAction::Refresh] {
-        let none = told(action, "org.konedrive.Error.NoRoot", "no sync root is registered");
+        let none = told(action, "org.konedrive.Error.NoRoot", "no sync root is registered", None);
         assert!(none.contains("no sync folder is registered") && none.contains("sync register"), "{none}");
-        let waiting = told(action, "org.konedrive.Error.NotUp", "the folder is not up: its mount could not be served");
+        let waiting =
+            told(action, "org.konedrive.Error.NotUp", "the folder is not up: its mount could not be served", Some("its mount could not be served"));
         assert_eq!(
             waiting,
             "the sync folder (/home/u/OneDrive) is not up, so the command could not go ahead: its mount could not be \
@@ -51,8 +56,16 @@ fn an_upload_queue_command_is_told_to_register_only_when_there_is_no_folder() {
         );
     }
     // A `Refresh` that tried to bring the folder up says so.
-    let tried = told(SyncAction::Refresh, "org.konedrive.Error.NotUp", "the folder is not up: bringing it up was tried just now and failed: errno 5");
-    assert!(tried.contains("could not go ahead: bringing it up was tried just now and failed: errno 5."), "{tried}");
+    let why = "bringing it up was tried just now and failed: errno 5";
+    let said = format!("the folder is not up: {why}");
+    let tried = told(SyncAction::Refresh, "org.konedrive.Error.NotUp", &said, Some(why));
+    assert!(tried.contains(&format!("could not go ahead: {why}.")), "{tried}");
+    // A sync that is not running: the message is the whole of it, and nothing is cut from it.
+    let stopped = told(SyncAction::Pause, "org.konedrive.Error.NotUp", "the folder's sync is not running: the cause", None);
+    assert!(stopped.contains("could not go ahead: the folder's sync is not running: the cause."), "{stopped}");
+    // With nothing said at all.
+    let bare = told(SyncAction::Pause, "org.konedrive.Error.NotUp", "", None);
+    assert!(bare.starts_with("the sync folder (/home/u/OneDrive) is not up, so nothing was done."), "{bare}");
 }
 
 /// Being signed out gets its own sentence, distinct from a locked wallet
@@ -143,6 +156,19 @@ fn registering_the_folder_that_is_already_registered_says_so() {
     assert!(text.contains("To use /home/u/Other instead"), "{text}");
 }
 
+/// A folder that is not empty and one that holds another account's files are told apart by
+/// the name alone: the folder itself is never read.
+#[test]
+fn a_registration_refused_for_another_accounts_files_says_whose_they_are() {
+    let told = |name: &str| refusal_text(SyncAction::Register("/home/u/Old"), Some(name), "whatever the daemon says", "");
+    let not_empty = told("org.konedrive.Error.NotEmpty");
+    assert!(not_empty.starts_with("/home/u/Old is not empty."), "{not_empty}");
+    assert!(!not_empty.contains("another OneDrive account"), "{not_empty}");
+    let foreign = told("org.konedrive.Error.ForeignFolder");
+    assert!(foreign.starts_with("/home/u/Old holds the files of another OneDrive account's folder"), "{foreign}");
+    assert!(foreign.contains("sign the account in first (`konedrivectl login`)"), "{foreign}");
+}
+
 /// `sync open` refused `Unreachable`: the sentence, then the daemon's own
 /// message when there is one — the cause is not always the network.
 #[test]
@@ -150,8 +176,7 @@ fn unreachable_is_followed_by_the_daemons_cause() {
     let name = format!("{}.Unreachable", konedrive_dbus::ERROR_PREFIX);
     let told = |detail: &str| refusal_text(SyncAction::Open("/f/a.txt"), Some(&name), detail, "/f");
     assert_eq!(told("the secret storage is locked"), "OneDrive could not be reached: the secret storage is locked");
-    assert_eq!(told(""), "OneDrive could not be reached.");
-    assert_eq!(told(&name), "OneDrive could not be reached.", "an error with no message");
+    assert_eq!(told(""), "OneDrive could not be reached.", "an error with no message");
 }
 
 fn named(refusal: &str) -> String {
@@ -253,13 +278,37 @@ fn a_restore_is_told_what_holds_it() {
 
 /// Where the catalogue has no sentence for the command line, a file operation is told as
 /// this table tells its other commands: no folder. And a file a pin keeps is not freed up
-/// by `sync dehydrate`, which names the command that lets it go.
+/// by `sync dehydrate`, which names the command that lets it go: the file the refusal names,
+/// whatever its message says.
 #[test]
 fn a_file_operation_the_catalogue_leaves_to_the_command_line_keeps_its_own_words() {
     let told = |action, refusal: &str, detail: &str| refusal_text(action, Some(&named(refusal)), detail, "/r");
-    let pinned = "/r/Docs/a.bin is pinned: unpin it first";
-    assert!(told(SyncAction::Dehydrate("/r/Docs/a.bin"), "NotAllowed", pinned).ends_with("`konedrivectl sync free /r/Docs/a.bin` stops keeping it and frees it up"));
+    let pinned = RefusalValues { path: Some("/r/Docs/a b.bin".to_owned()), why: None };
+    let refused = refusal_text_with(SyncAction::Dehydrate("/r/Docs/a b.bin"), Some(&named("NotAllowed")), "reworded", &pinned, Context { root: "/r", ..Context::default() });
+    assert_eq!(
+        refused,
+        "/r/Docs/a b.bin is kept on this device, so its space is not freed up. `konedrivectl sync free /r/Docs/a b.bin` stops keeping it and frees it up"
+    );
+    // A refusal that names no file is not said of the command's own.
+    let unnamed = told(SyncAction::Dehydrate("/r/Docs/a.bin"), "NotAllowed", "x");
+    assert!(unnamed.ends_with(" was refused: x") && !unnamed.contains("kept on this device"), "{unnamed}");
     assert!(told(SyncAction::Pin("/r/a.bin"), "NoRoot", "x").starts_with("no sync folder is registered. Register one first"));
+}
+
+/// A refusal of a command with no path of its own that names a file is said of that file,
+/// from its values: the daemon's message is not read for it.
+#[test]
+fn the_path_a_refusal_names_is_the_one_it_is_said_of() {
+    let context = Context { root: "/r", prefix: "konedrivectl --account Test", ..Context::default() };
+    let changed = RefusalValues { path: Some("/r/b.txt".to_owned()), why: None };
+    let told = refusal_text_with(SyncAction::FreeUpSpace, Some(&named("NotUploaded")), "reworded", &changed, context);
+    assert!(told.starts_with("/r/b.txt is not uploaded yet, so freeing up its space would lose the changes made here."), "{told}");
+    // `Unsupported` of a registration: why, from its values; the message is whole where there is none.
+    let unusable = RefusalValues { path: None, why: Some("the filesystem does not support sparse files".to_owned()) };
+    let told = refusal_text_with(SyncAction::Register("/mnt/x"), Some(&named("Unsupported")), "/mnt/x: reworded", &unusable, Context::default());
+    assert_eq!(told, "/mnt/x cannot be used as the sync folder: the filesystem does not support sparse files");
+    let told = refusal_text_in(SyncAction::Register("/mnt/x"), Some(&named("Unsupported")), "not a directory", Context::default());
+    assert_eq!(told, "/mnt/x cannot be used as the sync folder: not a directory");
 }
 
 /// `sync pin`, `unpin` and `free` take several paths. A sentence about one file is said of

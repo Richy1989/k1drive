@@ -267,9 +267,9 @@ impl SyncService {
             Is::Down(record, down) => {
                 let why = down.waits_for().map(str::to_owned).or_else(|| down.trouble(&record.root).map(|t| t.to_string())).unwrap_or_default();
                 return Err(if retry {
-                    SyncError::not_up(&format!("bringing it up was tried just now and failed: {why}"))
+                    SyncError::FolderDown(format!("bringing it up was tried just now and failed: {why}"))
                 } else {
-                    SyncError::not_up(&why)
+                    SyncError::FolderDown(why)
                 });
             }
             Is::Up(_) => {}

@@ -71,7 +71,7 @@ async fn binary_register_of_a_non_empty_folder_says_to_choose_an_empty_one() {
 }
 
 /// A folder with files in it that carries another drive (`user.konedrive.drive`) is
-/// refused `NotEmpty` too, and said to be another account's, with the way back for this
+/// refused `ForeignFolder`, and said to be another account's, with the way back for this
 /// account's own earlier folder: signing in first.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn binary_register_of_another_accounts_folder_says_whose_it_is() {

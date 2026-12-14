@@ -31,7 +31,7 @@ pub mod version;
 
 use zbus::zvariant::OwnedObjectPath;
 
-pub use refusal::Refusal;
+pub use refusal::{Refusal, RefusalValues};
 
 pub const SERVICE_NAME: &str = "org.konedrive.Daemon";
 

@@ -193,8 +193,10 @@ const NO_REVISIONS_FOLDER: Sentence = Each {
 };
 
 /// Every name of [`Refusal`], in its order.
-pub static REFUSALS: [RefusalText; 30] = [
+pub static REFUSALS: [RefusalText; 31] = [
     as_failed(Refusal::NotEmpty),
+    // Of a registration alone, which the command line words with the other refusals of one.
+    as_failed(Refusal::ForeignFolder),
     // A folder has no revisions; registering one that cannot be used is the command line's.
     of_revisions(Refusal::Unsupported, Some(NO_REVISIONS_FOLDER), Some(NO_REVISIONS_FOLDER)),
     kept_and_listed(

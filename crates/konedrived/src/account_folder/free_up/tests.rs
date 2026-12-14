@@ -68,7 +68,7 @@ fn a_clean_copy_is_freed_and_a_change_that_is_not_uploaded_refuses_the_free_up()
 
         service.pin(&[path("pinned.txt")]).await.unwrap();
         let refused = service.dehydrate(&path("pinned.txt")).await.unwrap_err();
-        assert!(matches!(&refused, SyncError::NotAllowed(why) if *why == refusal(&path("pinned.txt"))), "{refused:?}");
+        assert!(matches!(&refused, SyncError::NotAllowed(pinned) if *pinned == path("pinned.txt")), "{refused:?}");
 
         // `FreeUp` takes the pin off first, and then frees; what it freed has `LocalBytes` measured again.
         assert!(!service.report.space.running(), "nothing was freed yet");

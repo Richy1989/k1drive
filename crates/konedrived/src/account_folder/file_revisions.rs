@@ -211,7 +211,7 @@ impl SyncService {
         };
         match status.sync_state {
             Some(sync_state) => Ok((status, sync_state)),
-            None => Err(SyncError::Unsupported(format!("{} is a folder: OneDrive keeps versions of files alone", path.display()))),
+            None => Err(SyncError::Unsupported { path: None, why: format!("{} is a folder: OneDrive keeps versions of files alone", path.display()) }),
         }
     }
 

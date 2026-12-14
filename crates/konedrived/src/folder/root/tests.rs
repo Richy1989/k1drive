@@ -91,7 +91,7 @@ async fn refuses_anything_that_is_not_a_real_directory() {
     std::os::unix::fs::symlink(&target, &link).unwrap();
     let error = check_root_candidate(&link).unwrap_err();
     assert!(
-        matches!(&error, RegisterError::Unsupported(why) if why.contains("symbolic link")),
+        matches!(&error, RegisterError::Unsupported { path, why } if *path == link && why.contains("symbolic link")),
         "{error:?}"
     );
 }
@@ -114,7 +114,7 @@ async fn refuses_a_directory_the_probe_cannot_use() {
 
     std::fs::set_permissions(&readonly, std::fs::Permissions::from_mode(0o700)).unwrap();
     assert!(
-        matches!(&error, RegisterError::Unsupported(why) if why.contains(&readonly.display().to_string())),
+        matches!(&error, RegisterError::Unsupported { path, .. } if *path == readonly) && error.to_string().starts_with(&format!("{}: ", readonly.display())),
         "{error:?}"
     );
 }
@@ -203,7 +203,7 @@ async fn an_unusable_directory_is_reported_as_unusable_even_when_it_is_not_empty
 
     std::fs::set_permissions(&readonly, std::fs::Permissions::from_mode(0o700)).unwrap();
     assert!(
-        matches!(&error, RegisterError::Unsupported(why) if why.contains(&readonly.display().to_string())),
+        matches!(&error, RegisterError::Unsupported { path, .. } if *path == readonly) && error.to_string().starts_with(&format!("{}: ", readonly.display())),
         "{error:?}"
     );
 }

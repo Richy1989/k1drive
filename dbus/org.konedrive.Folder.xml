@@ -15,10 +15,11 @@
          shows the account's OneDrive through a mount of the daemon's own
          from then on. Refused Overlaps when the folder is, is inside, or
          contains another account's folder (the message names that
-         account), NotEmpty when it is not empty or carries
+         account), ForeignFolder when it is not empty and carries
          user.konedrive.drive naming another drive than this account's,
-         and Unsupported for what is no directory or is on a filesystem
-         that cannot hold a folder (the message says which). Refused
+         NotEmpty when it is not empty otherwise, and Unsupported for what
+         is no directory or is on a filesystem that cannot hold a folder
+         (`why` among its values says which). Refused
          AlreadyRegistered while the account has a folder, up or not: one
          config.toml records counts from the daemon's start. A registration
          that fails is undone in config.toml. -->
@@ -43,9 +44,10 @@
          folder moved away) is brought up first, and one whose sync could
          not start, or was taken down by a fault, has it started. Only the
          folder that was registered is brought up: a directory at its path
-         that does not carry its root id is left alone. Refused NotUp, with
-         why, when the bring-up fails, for a folder that only waits (State
-         waiting), and for one whose sync cannot start.
+         that does not carry its root id is left alone. Refused NotUp when
+         the bring-up fails and for a folder that only waits (State waiting),
+         with `why` among its values, and for one whose sync cannot start,
+         the message saying why.
          While paused, OneDrive is not asked. -->
     <method name="Refresh"/>
     <!-- Everything OneDrive has that the folder cannot hold, as (full path

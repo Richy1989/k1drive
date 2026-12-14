@@ -13,27 +13,6 @@ fn a_conflict_is_listed_with_the_copy_kept_beside_the_file() {
     assert!(removed_text("Home", "/home/u/OneDrive").contains("Kept: the folder /home/u/OneDrive"));
 }
 
-/// The path refused travels inside the daemon's sentences (issue #232):
-/// what the daemon writes is read back here, so a sentence reworded on
-/// one side fails this test.
-#[test]
-fn the_daemons_sentences_are_read_back() {
-    use std::path::Path;
-
-    use konedrived::account_folder::SyncError;
-
-    let pinned = konedrived::account_folder::pins::refusal(Path::new("/f/Docs/a b.txt"));
-    assert_eq!(pinned, "/f/Docs/a b.txt is pinned: unpin it first");
-    assert_eq!(super::pinned_path(&pinned), Some("/f/Docs/a b.txt"));
-    assert_eq!(super::refused_path_of("org.konedrive.Error.NotAllowed", &pinned), Some("/f/Docs/a b.txt"));
-
-    let waiting = SyncError::NotUploaded("/f/B/y".into()).to_string();
-    assert_eq!(super::refused_path_of("org.konedrive.Error.NotUploaded", &waiting), Some("/f/B/y"));
-    let no_page = SyncError::NotInOneDrive("/f/B/y".into()).to_string();
-    assert_eq!(super::refused_path_of("org.konedrive.Error.NotUploaded", &no_page), Some("/f/B/y"));
-    assert_eq!(super::refused_path_of("org.konedrive.Error.Failed", &waiting), None, "only the two refusals name a path");
-}
-
 /// `sync skipped` says of an item that is still on this computer that it
 /// is, and what keeps it; of one that is not here it says only why the
 /// folder cannot hold it.

@@ -6,25 +6,26 @@ use zbus::DBusError;
 fn every_refusal_of_the_folder_goes_out_under_its_name() {
     let all = [
         SyncError::NotEmpty,
-        SyncError::Unsupported("no user attributes".into()),
+        SyncError::Unsupported { path: Some("/f".into()), why: "no user attributes".into() },
         SyncError::InUse,
         SyncError::NoRoot,
         SyncError::NotManaged,
         SyncError::NotHydrated,
-        SyncError::OutsideRoot,
+        SyncError::OutsideRoot("/elsewhere/a".into()),
         SyncError::ForeignFolder,
         SyncError::Overlaps("Work".into()),
         SyncError::AlreadyRegistered,
         SyncError::NotSignedIn,
         SyncError::NoConflict("/f/a".into()),
-        SyncError::NotAllowed("/f/a is pinned: unpin it first".into()),
+        SyncError::NotAllowed("/f/a".into()),
         SyncError::NotUploaded("/f/a".into()),
         SyncError::NotInOneDrive("/f/a".into()),
         SyncError::Unreachable("no network".into()),
         SyncError::InvalidArgs("\"a/b\": a pattern names one name".into()),
         SyncError::Config("cannot record the sync folder in config.toml".into()),
         SyncError::Store("the database is locked".into()),
-        SyncError::not_up("its mount could not be served"),
+        SyncError::FolderDown("its mount could not be served".into()),
+        SyncError::NotUp("the folder's sync has not started yet".into()),
         SyncError::HeldBack("this account is held back: its label repeats".into()),
         SyncError::Throttled("OneDrive asked to wait: 300 s are left".into()),
         SyncError::Removing,
@@ -42,13 +43,14 @@ fn every_refusal_of_the_folder_goes_out_under_its_name() {
     for error in all {
         let said = error.to_string();
         let (name, message) = match &error {
-            SyncError::NotEmpty | SyncError::ForeignFolder => ("org.konedrive.Error.NotEmpty", said.clone()),
-            SyncError::Unsupported(_) => ("org.konedrive.Error.Unsupported", said.clone()),
+            SyncError::NotEmpty => ("org.konedrive.Error.NotEmpty", said.clone()),
+            SyncError::ForeignFolder => ("org.konedrive.Error.ForeignFolder", said.clone()),
+            SyncError::Unsupported { .. } => ("org.konedrive.Error.Unsupported", said.clone()),
             SyncError::InUse => ("org.konedrive.Error.InUse", said.clone()),
             SyncError::NoRoot => ("org.konedrive.Error.NoRoot", said.clone()),
             SyncError::NotManaged => ("org.konedrive.Error.NotManaged", said.clone()),
             SyncError::NotHydrated => ("org.konedrive.Error.NotHydrated", said.clone()),
-            SyncError::OutsideRoot => ("org.konedrive.Error.OutsideRoot", said.clone()),
+            SyncError::OutsideRoot(_) => ("org.konedrive.Error.OutsideRoot", said.clone()),
             SyncError::Overlaps(_) => ("org.konedrive.Error.Overlaps", said.clone()),
             SyncError::AlreadyRegistered => ("org.konedrive.Error.AlreadyRegistered", said.clone()),
             SyncError::NotSignedIn => ("org.konedrive.Error.NotSignedIn", said.clone()),
@@ -56,7 +58,9 @@ fn every_refusal_of_the_folder_goes_out_under_its_name() {
             SyncError::NotAllowed(_) => ("org.konedrive.Error.NotAllowed", said.clone()),
             SyncError::NotUploaded(_) | SyncError::NotInOneDrive(_) => ("org.konedrive.Error.NotUploaded", said.clone()),
             SyncError::Unreachable(_) => ("org.konedrive.Error.Unreachable", said.clone()),
-            SyncError::NotUp(_) | SyncError::RestoreRefused(RestoreRefusal::Stopping) => ("org.konedrive.Error.NotUp", said.clone()),
+            SyncError::FolderDown(_) | SyncError::NotUp(_) | SyncError::RestoreRefused(RestoreRefusal::Stopping) => {
+                ("org.konedrive.Error.NotUp", said.clone())
+            }
             SyncError::ItemChanged(_) => ("org.konedrive.Error.ItemChanged", said.clone()),
             SyncError::Throttled(_) | SyncError::RestoreRefused(RestoreRefusal::Throttled { .. }) => ("org.konedrive.Error.Throttled", said.clone()),
             SyncError::RestoreRefused(RestoreRefusal::SignedOut) => ("org.konedrive.Error.NotSignedIn", said.clone()),
@@ -77,10 +81,86 @@ fn every_refusal_of_the_folder_goes_out_under_its_name() {
         // What the reply carries: the message, or of zbus's own error what it says of itself.
         let carried = match &fault {
             Fault::ZBus(inner) => inner.to_string(),
-            Fault::Refused(_, message) => message.clone(),
+            Fault::Refused(_, message, _) => message.clone(),
         };
         assert_eq!(carried, message, "{name}");
     }
+}
+
+/// Only the refusals a client words a sentence of its own from carry values: the path they
+/// are about, or why without the path in front. Their messages are as they were.
+#[test]
+fn a_refusal_carries_the_values_a_client_words_its_sentence_from() {
+    let sent = |error: SyncError| match Fault::from(error) {
+        Fault::Refused(_, message, values) => (message, values),
+        Fault::ZBus(error) => panic!("{error}"),
+    };
+    let path = |path: &str| RefusalValues { path: Some(path.to_owned()), why: None };
+    let why = |why: &str| RefusalValues { path: None, why: Some(why.to_owned()) };
+    assert_eq!(sent(SyncError::NotAllowed("/f/a b.txt".into())), ("/f/a b.txt is pinned: unpin it first".to_owned(), path("/f/a b.txt")));
+    assert_eq!(
+        sent(SyncError::NotUploaded("/f/a".into())),
+        ("/f/a is not uploaded yet, so freeing it up would lose the changes made here".to_owned(), path("/f/a"))
+    );
+    assert_eq!(sent(SyncError::NotInOneDrive("/f/a".into())), ("/f/a is not uploaded yet, so OneDrive does not have it".to_owned(), path("/f/a")));
+    // Routed to an account, and not below its folder: through a link to the folder, say.
+    assert_eq!(sent(SyncError::OutsideRoot("/alias/a".into())), ("not a file or folder inside this sync root".to_owned(), path("/alias/a")));
+    assert_eq!(
+        sent(SyncError::Unsupported { path: Some("/f".into()), why: "the filesystem does not support sparse files".into() }),
+        ("/f: the filesystem does not support sparse files".to_owned(), why("the filesystem does not support sparse files"))
+    );
+    assert_eq!(sent(SyncError::Unsupported { path: None, why: "not a directory".into() }), ("not a directory".to_owned(), why("not a directory")));
+    assert_eq!(
+        sent(SyncError::FolderDown("its mount could not be served".into())),
+        ("the folder is not up: its mount could not be served".to_owned(), why("its mount could not be served"))
+    );
+    for bare in [
+        SyncError::NotUp("the folder's sync has not started yet".into()),
+        SyncError::ForeignFolder,
+        SyncError::NotEmpty,
+        SyncError::Overlaps("Work".into()),
+        SyncError::NoConflict("/f/a".into()),
+        SyncError::Unreachable("no network".into()),
+        SyncError::Io("the disk is full".into()),
+    ] {
+        let said = bare.to_string();
+        assert_eq!(sent(bare), (said, RefusalValues::default()));
+    }
+    let outside = crate::dbus::files::outside("/elsewhere/a");
+    assert!(matches!(&outside, Fault::Refused(Refusal::OutsideRoot, message, values) if message == "/elsewhere/a is in no account's folder" && *values == path("/elsewhere/a")));
+}
+
+/// What a refusal looks like to a client across a bus: the message is what zbus gives as
+/// the error's description, with values after it or without, and the values come back as
+/// they went.
+#[tokio::test]
+async fn a_refusal_reaches_a_client_with_its_message_and_its_values() {
+    struct Refusing;
+    #[zbus::interface(name = "org.konedrive.Test")]
+    impl Refusing {
+        async fn pinned(&self) -> Result<()> {
+            Err(SyncError::NotAllowed("/f/a b.txt".into()).into())
+        }
+        async fn empty(&self) -> Result<()> {
+            Err(SyncError::NotEmpty.into())
+        }
+    }
+    let bus = konedrive_dbus::testing::TestBus::start();
+    let _server = bus.builder().name("org.konedrive.Test").unwrap().serve_at("/t", Refusing).unwrap().build().await.unwrap();
+    let client = bus.connect().await;
+    let call = |method: &'static str| {
+        let client = client.clone();
+        async move { client.call_method(Some("org.konedrive.Test"), "/t", Some("org.konedrive.Test"), method, &()).await.unwrap_err() }
+    };
+    let pinned = call("Pinned").await;
+    assert!(
+        matches!(&pinned, zbus::Error::MethodError(name, Some(said), _) if name.as_str() == "org.konedrive.Error.NotAllowed" && said == "/f/a b.txt is pinned: unpin it first"),
+        "{pinned:?}"
+    );
+    assert_eq!(RefusalValues::from_error(&pinned).path.as_deref(), Some("/f/a b.txt"));
+    let empty = call("Empty").await;
+    assert!(matches!(&empty, zbus::Error::MethodError(_, Some(said), reply) if said == "the folder must be empty" && reply.body().signature().to_string() == "s"), "{empty:?}");
+    assert!(RefusalValues::from_error(&empty).is_empty());
 }
 
 use super::*;

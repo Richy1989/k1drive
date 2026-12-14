@@ -44,10 +44,10 @@ fn a_path_outside_the_folder_and_a_path_the_folder_does_not_show_are_refused() {
     let run = fixture.runtime();
 
     let outside = fixture.directory.path().join("elsewhere.txt");
-    assert!(matches!(run.block_on(files.find_path_status(&outside)), Err(FilesRefusal::OutsideFolder)));
-    assert!(matches!(run.block_on(files.download(&outside)), Err(FilesRefusal::OutsideFolder)));
-    assert!(matches!(run.block_on(files.free_up(&outside)), Err(FilesRefusal::OutsideFolder)));
-    assert!(matches!(run.block_on(files.set_pin(&outside, true)), Err(FilesRefusal::OutsideFolder)));
+    assert!(matches!(run.block_on(files.find_path_status(&outside)), Err(FilesRefusal::OutsideFolder(path)) if path == outside));
+    assert!(matches!(run.block_on(files.download(&outside)), Err(FilesRefusal::OutsideFolder(_))));
+    assert!(matches!(run.block_on(files.free_up(&outside)), Err(FilesRefusal::OutsideFolder(_))));
+    assert!(matches!(run.block_on(files.set_pin(&outside, true)), Err(FilesRefusal::OutsideFolder(_))));
 
     let not_shown = fixture.disk_path("no such name.txt");
     assert!(matches!(run.block_on(files.find_path_status(&not_shown)), Err(FilesRefusal::NotInOneDrive)));
@@ -325,7 +325,7 @@ fn what_a_free_up_would_decide_is_what_the_free_up_then_does() {
     fixture.make_own_file("own.txt", b"own");
     assert!(matches!(run.block_on(files.decide_free_up(&fixture.disk_path("own.txt"), false)), Err(FilesRefusal::NotInOneDrive)));
     assert!(matches!(run.block_on(files.decide_free_up(&fixture.disk_path("no such name"), false)), Err(FilesRefusal::NotInOneDrive)));
-    assert!(matches!(run.block_on(files.decide_free_up(&fixture.directory.path().join("elsewhere"), false)), Err(FilesRefusal::OutsideFolder)));
+    assert!(matches!(run.block_on(files.decide_free_up(&fixture.directory.path().join("elsewhere"), false)), Err(FilesRefusal::OutsideFolder(_))));
 }
 
 #[test]

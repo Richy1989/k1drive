@@ -16,6 +16,26 @@
 namespace konedrive
 {
 
+namespace
+{
+
+/// The path a refusal is about, when it names one among its values: the error's second
+/// argument, an `a{sv}`, under `path` (`docs/design/desktop.md` §2.4). Empty otherwise.
+QString refusedPath(const QDBusMessage &error)
+{
+    const QList<QVariant> arguments = error.arguments();
+    if (arguments.size() < 2 || arguments.at(1).userType() != qMetaTypeId<QDBusArgument>()) {
+        return {};
+    }
+    const QDBusArgument values = arguments.at(1).value<QDBusArgument>();
+    if (values.currentSignature() != QLatin1String("a{sv}")) {
+        return {};
+    }
+    return qdbus_cast<QVariantMap>(values).value(QStringLiteral("path")).toString();
+}
+
+} // namespace
+
 const QString SyncClient::ServiceName = QStringLiteral("org.konedrive.Daemon");
 const QString SyncClient::ObjectPath = QStringLiteral("/org/konedrive/Accounts");
 const QString SyncClient::InterfaceName = QStringLiteral("org.konedrive.Files");
@@ -295,7 +315,14 @@ void SyncClient::start(Operation operation, const QStringList &paths)
         const QDBusPendingReply<> reply = *finished;
         request->unanswered -= toSend.size();
         if (reply.isError()) {
-            for (const QString &path : toSend) {
+            // The file the refusal names goes first: the summary words a reason for the
+            // first file it happened to.
+            QStringList refused = toSend;
+            const QString named = refusedPath(finished->reply());
+            if (refused.removeOne(named)) {
+                refused.prepend(named);
+            }
+            for (const QString &path : std::as_const(refused)) {
                 request->unreported.append({path, reply.error().name(), reply.error().message()});
             }
             // Reported soon -- but not before the not-sent refusals above,

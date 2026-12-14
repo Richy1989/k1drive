@@ -8,6 +8,7 @@ use crate::ERROR_PREFIX;
 fn every_refusal_goes_out_under_its_name_and_is_read_back_from_it() {
     let spelled = |refusal: &Refusal| match refusal {
         Refusal::NotEmpty => "org.konedrive.Error.NotEmpty",
+        Refusal::ForeignFolder => "org.konedrive.Error.ForeignFolder",
         Refusal::Unsupported => "org.konedrive.Error.Unsupported",
         Refusal::InUse => "org.konedrive.Error.InUse",
         Refusal::NoRoot => "org.konedrive.Error.NoRoot",
@@ -39,7 +40,7 @@ fn every_refusal_goes_out_under_its_name_and_is_read_back_from_it() {
         Refusal::Internal => "org.freedesktop.zbus.Error",
         Refusal::Other(name) => panic!("{name} is in the list of the known"),
     };
-    assert_eq!(Refusal::ALL.len(), 30);
+    assert_eq!(Refusal::ALL.len(), 31);
     for (at, refusal) in Refusal::ALL.iter().enumerate() {
         let name = spelled(refusal);
         assert_eq!(refusal.name(), name);
@@ -49,10 +50,10 @@ fn every_refusal_goes_out_under_its_name_and_is_read_back_from_it() {
         assert!(zbus::names::ErrorName::try_from(name).is_ok(), "{name} is a D-Bus error name");
         assert_eq!(Refusal::ALL.iter().position(|other| other == refusal), Some(at), "{name} is listed once");
     }
-    // The daemon's own names are the first twenty-four, and only they are under its prefix.
+    // The daemon's own names are the first twenty-five, and only they are under its prefix.
     for (at, refusal) in Refusal::ALL.iter().enumerate() {
         let ours = refusal.name().strip_prefix(ERROR_PREFIX).is_some_and(|rest| rest.starts_with('.'));
-        assert_eq!(ours, at < 24, "{refusal}");
+        assert_eq!(ours, at < 25, "{refusal}");
     }
 }
 
@@ -104,4 +105,30 @@ fn a_failed_call_is_read_by_its_name() {
     assert_eq!(Refusal::from_error(&property(zbus::fdo::Error::ZBus(zbus::Error::InvalidReply))), None);
     let gone: Vec<&Refusal> = Refusal::ALL.iter().filter(|refusal| refusal.is_gone()).collect();
     assert_eq!(gone, [&Refusal::UnknownObject, &Refusal::UnknownMethod, &Refusal::UnknownInterface]);
+}
+
+/// A refusal's values come back as they were sent, beside a message that reads as before: a
+/// body of the message and the values, a body of the message alone (no values), and an
+/// error that is no reply.
+#[test]
+fn a_refusals_values_are_read_beside_its_message() {
+    let call = zbus::message::Message::method_call("/org/konedrive/Accounts", "Dehydrate").unwrap().build(&("/f/a",)).unwrap();
+    let refused = |reply: zbus::message::Message| zbus::Error::from(reply);
+    let name = "org.konedrive.Error.NotAllowed";
+    let sent = RefusalValues { path: Some("/f/a b.txt".to_owned()), why: None };
+    let with_values = refused(zbus::message::Message::error(&call.header(), name).unwrap().build(&("the message", &sent)).unwrap());
+    assert!(matches!(&with_values, zbus::Error::MethodError(_, Some(said), _) if said == "the message"), "{with_values:?}");
+    assert_eq!(Refusal::from_error(&with_values), Some(Refusal::NotAllowed));
+    assert_eq!(RefusalValues::from_error(&with_values), sent);
+
+    let alone = refused(zbus::message::Message::error(&call.header(), name).unwrap().build(&("the message",)).unwrap());
+    assert!(matches!(&alone, zbus::Error::MethodError(_, Some(said), _) if said == "the message"), "{alone:?}");
+    assert_eq!(RefusalValues::from_error(&alone), RefusalValues::default());
+    assert!(RefusalValues::from_error(&alone).is_empty());
+
+    assert_eq!(RefusalValues::from_error(&zbus::Error::InvalidReply), RefusalValues::default());
+    assert!(!sent.is_empty());
+    let why = RefusalValues { path: None, why: Some("the filesystem does not support sparse files".to_owned()) };
+    let with_why = refused(zbus::message::Message::error(&call.header(), "org.konedrive.Error.Unsupported").unwrap().build(&("/f: the filesystem does not support sparse files", &why)).unwrap());
+    assert_eq!(RefusalValues::from_error(&with_why), why);
 }

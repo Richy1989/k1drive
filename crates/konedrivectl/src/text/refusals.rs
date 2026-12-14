@@ -1,4 +1,4 @@
-use konedrive_dbus::Refusal;
+use konedrive_dbus::{Refusal, RefusalValues};
 
 mod account;
 mod folder;
@@ -21,11 +21,12 @@ pub enum SyncAction<'a> {
     Conflicts,
     Dismiss(&'a str),
     FreeUpSpace,
-    /// The paths given, joined with ", " ([`Context::several`] says when they are several).
+    /// The path the refusal names ([`RefusalValues::path`]), or the paths given, joined with
+    /// ", " ([`Context::several`] says when they are several).
     Pin(&'a str),
-    /// The path refused ([`refused_path`](crate::text::files::refused_path)), or the paths given, joined with ", ".
+    /// As [`SyncAction::Pin`].
     Unpin(&'a str),
-    /// The path refused ([`refused_path`](crate::text::files::refused_path)), or the paths given, joined with ", ".
+    /// As [`SyncAction::Pin`].
     Free(&'a str),
     /// `sync open`: `Files.WebUrl`, with the path.
     Open(&'a str),
@@ -133,6 +134,15 @@ fn read_error(error: &zbus::Error) -> (Option<Refusal>, String) {
     (Refusal::from_error(error), detail)
 }
 
+/// The daemon's own message of a failed call: empty when it gave none, and of an error that
+/// is no reply of the daemon's.
+fn message_of(error: &zbus::Error) -> &str {
+    match error {
+        zbus::Error::MethodError(_, Some(message), _) => message,
+        _ => "",
+    }
+}
+
 /// What the CLI knows of the daemon besides a refusal, read after it: the
 /// folder of the account the refusal is about (`Folder.Path`: the chosen
 /// account's, or for a path, the folder that holds it), what it shows
@@ -145,10 +155,6 @@ pub struct Context<'a> {
     /// Every account's registered folder, for a path command: a path in none
     /// of them is refused `OutsideRoot` before any account sees it.
     pub folders: &'a [String],
-    /// The folder a registration named carries another account's drive
-    /// (`user.konedrive.drive`, `docs/design/accounts.md` §6.3), which the daemon refuses under
-    /// `NotEmpty` too.
-    pub foreign: bool,
     /// How a suggested command names the account ([`command_prefix`](crate::choice::command_prefix)); empty
     /// for plain `konedrivectl`.
     pub prefix: &'a str,
@@ -172,79 +178,104 @@ impl Context<'_> {
 /// Decides by the D-Bus error **name** ([`Refusal`]), never the
 /// message: every refusal the folder makes arrives under
 /// `konedrive_dbus::ERROR_PREFIX`, and each gets a sentence saying what
-/// happened to the user's file and what they can do about it.
+/// happened to the user's file and what they can do about it. What the
+/// sentence names besides comes from the refusal's values
+/// ([`RefusalValues`]): the path it is about, and why.
 ///
-/// The daemon's own message is kept only where it is the specific part:
-/// `Unsupported` (which filesystem feature is missing) and anything with no
+/// The daemon's own message is shown only whole, never cut: where the
+/// sentence has a place for the daemon's words, and for anything with no
 /// name of its own (`Failed`, or an error from the bus itself), where it is
 /// all there is.
 ///
 /// [`Context`] adds what the CLI knows besides: a folder that is not
 /// connected yet is told so, a path in no account's folder is told which
-/// folders there are, and a folder that was another account's is told so.
+/// folders there are.
 pub fn explain_sync_error(action: SyncAction<'_>, error: &zbus::Error, context: Context<'_>) -> String {
     let (refusal, detail) = read_error(error);
-    text_in(action, refusal.as_ref(), &detail, context)
+    let values = RefusalValues::from_error(error);
+    let told = folder::Told {
+        action,
+        detail: &detail,
+        message: message_of(error),
+        values: &values,
+        root: context.root,
+        prefix: context.prefix(),
+        several: context.several,
+    };
+    text_in(told, refusal.as_ref(), context)
 }
 
-/// [`explain_sync_error`]'s decision, on the name and message alone.
+/// [`explain_sync_error`] of a refusal `name` with `message` (none when it is empty) and
+/// no values, made here — so a test can make one whose name and message disagree.
 #[cfg(test)]
-pub fn refusal_text_in(action: SyncAction<'_>, name: Option<&str>, detail: &str, context: Context<'_>) -> String {
-    text_in(action, name.map(Refusal::parse).as_ref(), detail, context)
+pub fn refusal_text_in(action: SyncAction<'_>, name: Option<&str>, message: &str, context: Context<'_>) -> String {
+    refusal_text_with(action, name, message, &RefusalValues::default(), context)
+}
+
+/// [`refusal_text_in`], with `values`.
+#[cfg(test)]
+pub fn refusal_text_with(action: SyncAction<'_>, name: Option<&str>, message: &str, values: &RefusalValues, context: Context<'_>) -> String {
+    explain_sync_error(action, &refused(name, message, values), context)
+}
+
+/// A failed call as zbus gives it: the error `name` with `message` (none when it is empty)
+/// and `values` (left out when there are none), or with no name, an error of zbus's own that
+/// says `message`.
+#[cfg(test)]
+fn refused(name: Option<&str>, message: &str, values: &RefusalValues) -> zbus::Error {
+    use zbus::message::Message;
+    let Some(name) = name else { return zbus::Error::Failure(message.to_owned()) };
+    let call = Message::method_call("/org/konedrive/Accounts", "Refused").unwrap().build(&()).unwrap();
+    let reply = Message::error(&call.header(), name).unwrap();
+    let reply = match (message.is_empty(), values.is_empty()) {
+        (true, true) => reply.build(&()).unwrap(),
+        (false, true) => reply.build(&(message,)).unwrap(),
+        (_, false) => reply.build(&(message, values)).unwrap(),
+    };
+    zbus::Error::from(reply)
 }
 
 /// [`explain_sync_error`]'s decision, on the refusal read.
-fn text_in(action: SyncAction<'_>, refusal: Option<&Refusal>, detail: &str, context: Context<'_>) -> String {
+fn text_in(told: folder::Told<'_>, refusal: Option<&Refusal>, context: Context<'_>) -> String {
     use SyncAction::*;
+    let action = told.action;
     let path = action.path();
-    let prefix = context.prefix();
-    let told = folder::Told { action, detail, root: context.root, prefix, several: context.several };
     let path_command = matches!(action, Hydrate(_) | Dehydrate(_) | Pin(_) | Unpin(_) | Free(_) | Open(_) | Revisions(_) | RestoreRevision(_));
     // An account removed while this command ran: its object is gone.
     if refusal.is_some_and(Refusal::is_gone) && !path_command {
         return folder::text(&told, Some(&Refusal::NoAccount));
     }
-    match (refusal, action) {
-        // `Files` refuses a path in no account's folder before any account
-        // sees it; with no folder at all, that is `NoRoot`'s situation.
-        (Some(Refusal::OutsideRoot), _) if path_command && context.root.is_empty() => {
-            return match context.folders {
-                [] => folder::text(&folder::Told { root: "", ..told }, Some(&Refusal::NoRoot)),
-                [one] if matches!(action, Open(_)) => format!(
-                    "{path} is not inside the sync folder ({one}). Only what is inside it, and the folder \
-                     itself, has a page in OneDrive"
-                ),
-                several if matches!(action, Open(_)) => format!(
-                    "{path} is not inside any account's sync folder ({}). Only what is inside one, and the \
-                     folder itself, has a page in OneDrive",
-                    several.join(", ")
-                ),
-                [one] if matches!(action, Revisions(_) | RestoreRevision(_)) => {
-                    format!("{path} is not inside the sync folder ({one}). Only files inside it have versions in OneDrive")
-                }
-                several if matches!(action, Revisions(_) | RestoreRevision(_)) => format!(
-                    "{path} is not inside any account's sync folder ({}). Only files inside one have versions in OneDrive",
-                    several.join(", ")
-                ),
-                [one] => format!(
-                    "{path} is not inside the sync folder ({one}). Only what is inside it can be downloaded, \
-                     freed up or kept on this device"
-                ),
-                several => format!(
-                    "{path} is not inside any account's sync folder ({}). Only what is inside one can be \
-                     downloaded, freed up or kept on this device",
-                    several.join(", ")
-                ),
-            };
-        }
-        (Some(Refusal::NotEmpty), Register(_)) if context.foreign => {
-            return format!(
-                "{path} holds the files of another OneDrive account's folder, so it cannot be this \
-                 account's. Choose an empty folder, or create a new one. If it was this account's own \
-                 folder before, sign the account in first (`{prefix} login`), then register it again"
-            );
-        }
-        _ => {}
+    // `Files` refuses a path in no account's folder before any account sees it; with no
+    // folder at all, that is `NoRoot`'s situation.
+    if refusal == Some(&Refusal::OutsideRoot) && path_command && context.root.is_empty() {
+        return match context.folders {
+            [] => folder::text(&folder::Told { root: "", ..told }, Some(&Refusal::NoRoot)),
+            [one] if matches!(action, Open(_)) => format!(
+                "{path} is not inside the sync folder ({one}). Only what is inside it, and the folder \
+                 itself, has a page in OneDrive"
+            ),
+            several if matches!(action, Open(_)) => format!(
+                "{path} is not inside any account's sync folder ({}). Only what is inside one, and the \
+                 folder itself, has a page in OneDrive",
+                several.join(", ")
+            ),
+            [one] if matches!(action, Revisions(_) | RestoreRevision(_)) => {
+                format!("{path} is not inside the sync folder ({one}). Only files inside it have versions in OneDrive")
+            }
+            several if matches!(action, Revisions(_) | RestoreRevision(_)) => format!(
+                "{path} is not inside any account's sync folder ({}). Only files inside one have versions in OneDrive",
+                several.join(", ")
+            ),
+            [one] => format!(
+                "{path} is not inside the sync folder ({one}). Only what is inside it can be downloaded, \
+                 freed up or kept on this device"
+            ),
+            several => format!(
+                "{path} is not inside any account's sync folder ({}). Only what is inside one can be \
+                 downloaded, freed up or kept on this device",
+                several.join(", ")
+            ),
+        };
     }
     let text = folder::text(&told, refusal);
     match refusal {
@@ -255,12 +286,15 @@ fn text_in(action: SyncAction<'_>, refusal: Option<&Refusal>, detail: &str, cont
     }
 }
 
-/// The sentence for `name` refused with `detail`, with nothing [`Context`] adds — so it
-/// can be tested with a name and a message that disagree.
+/// The sentence for `name` refused with `message` and no values, with nothing [`Context`]
+/// adds — so it can be tested with a name and a message that disagree.
 #[cfg(test)]
-pub fn refusal_text(action: SyncAction<'_>, name: Option<&str>, detail: &str, root: &str) -> String {
-    let told = folder::Told { action, detail, root, prefix: "konedrivectl", several: false };
-    folder::text(&told, name.map(Refusal::parse).as_ref())
+pub fn refusal_text(action: SyncAction<'_>, name: Option<&str>, message: &str, root: &str) -> String {
+    let error = refused(name, message, &RefusalValues::default());
+    let (refusal, detail) = read_error(&error);
+    let values = RefusalValues::default();
+    let told = folder::Told { action, detail: &detail, message: message_of(&error), values: &values, root, prefix: "konedrivectl", several: false };
+    folder::text(&told, refusal.as_ref())
 }
 
 #[cfg(test)]

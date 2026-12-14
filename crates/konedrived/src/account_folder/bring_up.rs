@@ -62,7 +62,7 @@ impl SyncService {
         self.require_sign_in()?;
         check_absent(stopped.folder())?;
         if self.wiring.onedrive.is_none() {
-            return Err(SyncError::Unsupported("no drive is configured for this account, so there is nothing to show in a folder".into()));
+            return Err(SyncError::Unsupported { path: None, why: "no drive is configured for this account, so there is nothing to show in a folder".into() });
         }
         let _registering = self.wiring.registry.registering.lock().await;
         self.check_overlap(path).await?;

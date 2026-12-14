@@ -58,10 +58,12 @@ fn a_pin_is_put_on_once_counted_and_a_path_pinned_from_above_is_excepted_by_unpi
         assert!(is_pinned(&a).await, "pinned again, the directory is kept whole");
         assert_eq!(service.unpin(&[docs.clone()]).await.unwrap(), 1);
 
-        // A path the folder does not show refuses the whole call before any pin is put on.
+        // A path the folder does not show refuses the whole call before any pin is put on,
+        // and the refusal names it.
         let outside = fixture.directory.path().join("elsewhere.txt");
-        assert!(matches!(service.pin(&[b.clone(), outside.clone()]).await, Err(SyncError::OutsideRoot)));
-        assert!(matches!(service.unpin(&[b.clone(), outside]).await, Err(SyncError::OutsideRoot)));
+        let named = outside.display().to_string();
+        assert!(matches!(service.pin(&[b.clone(), outside.clone()]).await, Err(SyncError::OutsideRoot(path)) if path == named));
+        assert!(matches!(service.unpin(&[b.clone(), outside]).await, Err(SyncError::OutsideRoot(path)) if path == named));
         assert!(matches!(service.pin(&[b.clone(), fixture.disk_path("no such name")]).await, Err(SyncError::NotManaged)));
         assert_eq!(service.state().get().local.pinned_count, 0);
         end_scene(&service, mount).await;

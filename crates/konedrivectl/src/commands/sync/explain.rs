@@ -3,8 +3,7 @@
 
 use anyhow::{anyhow, bail, Context as _};
 use konedrive_dbus::accounts::FolderProxies;
-use konedrive_dbus::Refusal;
-use konedrivectl::text::files::refused_path;
+use konedrive_dbus::RefusalValues;
 use konedrivectl::text::folder::needs_attention_text;
 use konedrivectl::text::formats::{no_such_path_text, NOT_UTF8_PATH};
 use konedrivectl::text::refusals::{explain_sync_error, is_unanswered, Context, SyncAction};
@@ -32,19 +31,15 @@ pub(super) async fn explained<T>(
     } else {
         (proxy.folder.path().await.unwrap_or_default(), proxy.folder.source().await.unwrap_or_default())
     };
-    let foreign = match action {
-        SyncAction::Register(path) => carries_a_drive(path),
-        _ => false,
-    };
     let prefix = chosen.prefix();
-    let context = Context { root: &root, source: &source, folders: &[], foreign, prefix: &prefix, several: false };
+    let context = Context { root: &root, source: &source, folders: &[], prefix: &prefix, several: false };
     Err(anyhow!("{}", explain_sync_error(action, &error, context)))
 }
 
 /// Passes a `Files` call's result on `paths` through, as [`explained`] does. `Files` finds
 /// the account by the path, so the refusal is explained against the folder that holds the
-/// path it is about — the one a `NotAllowed` names, else the first in no folder, else the
-/// first given — and, for a path in none, against every account's folder.
+/// path it is about — the one the refusal names, else the first given — and, for a path in
+/// none, against every account's folder.
 pub(super) async fn explained_paths<T>(
     daemon: &Daemon,
     action: PathAction,
@@ -57,10 +52,7 @@ pub(super) async fn explained_paths<T>(
     };
     // A daemon that did not answer the call is not asked for its folders.
     let folders = if is_unanswered(&error) { Folders::default() } else { daemon.folders().await.unwrap_or_default() };
-    let refused = refused_path(&error).map(str::to_owned).or_else(|| {
-        let outside = Refusal::from_error(&error) == Some(Refusal::OutsideRoot);
-        paths.iter().find(|path| outside && folders.holder(path).is_none()).cloned()
-    });
+    let refused = RefusalValues::from_error(&error).path;
     let named = refused.clone().unwrap_or_else(|| paths.join(", "));
     // A sentence about one file is said of the one path given, or of the one refused.
     let several = refused.is_none() && paths.len() > 1;
@@ -73,7 +65,7 @@ pub(super) async fn explained_paths<T>(
     };
     let roots = folders.roots();
     let prefix = folders.prefix(held_by);
-    let context = Context { root: &root, source: &source, folders: &roots, foreign: false, prefix: &prefix, several };
+    let context = Context { root: &root, source: &source, folders: &roots, prefix: &prefix, several };
     Err(anyhow!("{}", explain_sync_error(action.about(&named), &error, context)))
 }
 
@@ -104,19 +96,6 @@ impl PathAction {
             PathAction::RestoreRevision => SyncAction::RestoreRevision(named),
         }
     }
-}
-
-/// Whether the folder at `path` carries a drive (`user.konedrive.drive`, `docs/design/accounts.md` §6.3): a
-/// registration of it refused `NotEmpty` was refused because it is another account's
-/// folder. An empty value is no drive, as the daemon reads it. The link itself, if it is
-/// one: the daemon refuses links anyway.
-fn carries_a_drive(path: &str) -> bool {
-    let (Ok(path), Ok(name)) = (std::ffi::CString::new(path), std::ffi::CString::new("user.konedrive.drive")) else {
-        return false;
-    };
-    // SAFETY: both are NUL-terminated strings that live across the call; a null buffer of
-    // size 0 asks only for the value's size.
-    unsafe { libc::lgetxattr(path.as_ptr(), name.as_ptr(), std::ptr::null_mut(), 0) > 0 }
 }
 
 /// `Some(detail)` when the folder's state is `error` after the call just made: `LastError`

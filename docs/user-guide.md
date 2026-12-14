@@ -214,6 +214,7 @@ Right-click a file or folder. Under **OneDrive**:
   Untick it to stop keeping the item. What is downloaded stays.
 - **Free Up Space** makes it online-only again, and stops keeping it.
 - **Open in OneDrive** opens its page on the web, to share it or see its versions.
+- **Version History…** lists the earlier versions OneDrive keeps of one file, and restores one.
 
 Previews of images, videos, PDFs, office documents and EPUB books come from OneDrive, and download
 nothing. This needs **Previews without downloading** on Account Settings, which is on at first.
@@ -264,6 +265,12 @@ The waiting changes then stay here, and go up when you turn two-way sync on agai
 file. It appears in the folder again, and **Sync Now** on Status brings it at once. A file that was
 never uploaded cannot be restored.
 
+**Get back an earlier version of a file?** In Dolphin, right-click the file and choose **Version
+History…**. Select a version and choose **Restore**. It becomes the file's content in OneDrive, and
+the content it replaces stays among the versions. The file here follows at the next sync. This
+needs two-way sync, and the file closed and uploaded. From a terminal:
+`konedrivectl sync versions <file>`, then `konedrivectl sync restore-version <file> <version>`.
+
 **Keep a folder on this computer?** In Dolphin, choose **Always Keep on This Device**, or run
 `konedrivectl sync pin <folder>`. Status shows how much is left to download. Kept files are not
 downloaded past the free space to keep, set on Account Settings: 10 GiB at first.
@@ -308,6 +315,9 @@ open for writing goes up once the program closes it.
   this computer alone. [F303](limitations/F303.md)
 - **A file you moved or deleted while the service was stopped comes back.** Move and delete files
   while the service runs. [F298](limitations/F298.md)
+- **An edit made on another device, or saved here, just as you restore a version is not the file's
+  content.** When OneDrive keeps a version of each save, the edit is among the file's versions:
+  restore it from there. [F305](limitations/F305.md)
 
 ## Troubleshooting
 

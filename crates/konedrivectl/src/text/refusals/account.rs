@@ -65,6 +65,9 @@ fn dev_text(refusal: Option<&Refusal>, detail: &str, prefix: &str) -> String {
         | Refusal::UnknownInterface
         | Refusal::NotUp
         | Refusal::Internal
+        | Refusal::ItemChanged
+        | Refusal::Paused
+        | Refusal::Throttled
         | Refusal::Other(_) => other(),
     }
 }
@@ -163,6 +166,9 @@ fn mode_text(label: &str, mode: &str, prefix: &str, refusal: Option<&Refusal>, d
         | Refusal::UnknownInterface
         | Refusal::NotUp
         | Refusal::Internal
+        | Refusal::ItemChanged
+        | Refusal::Paused
+        | Refusal::Throttled
         | Refusal::Other(_) => other(),
     }
 }

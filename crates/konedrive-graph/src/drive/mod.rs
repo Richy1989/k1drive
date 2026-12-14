@@ -2,11 +2,12 @@
 //! metadata, a file's bytes from an offset, and the `/content` redirect.
 //! Writes live in [`mod@write`] (folders, rename, move, delete) and [`upload`]
 //! (upload sessions); the daemon's steps towards OneDrive call them, and the scope stays `Files.Read` until an account is switched
-//! to read-write.
+//! to read-write. A file's revisions, and the restore of one, are in [`revisions`].
 
 mod account;
 mod error;
 pub mod item;
+mod revisions;
 mod send;
 pub mod socket;
 mod upload;
@@ -25,6 +26,7 @@ use url::Url;
 pub use account::{Drive, Profile};
 pub use error::{Detail, DriveError, Status};
 pub use item::DriveItem;
+pub use revisions::FileRevision;
 pub use send::RetryPolicy;
 pub use upload::{ChunkOutcome, SessionProgress, UploadSession, UploadTarget, CHUNK_SIZE, FRAGMENT_UNIT};
 pub use write::{ItemChange, WriteError, MAX_RETRY_AFTER};

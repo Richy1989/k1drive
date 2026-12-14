@@ -5,6 +5,7 @@ use std::sync::Arc;
 use zbus::interface;
 use zbus::zvariant::Value;
 
+use konedrive_dbus::rows::FileRevision;
 use konedrive_dbus::Refusal;
 
 use crate::dbus::fault::Fault;
@@ -108,6 +109,7 @@ impl Files {
             ("free-up-why", Value::from(menu.free_up_why.map_or("", |why| why.as_str()))),
             ("open-online", Value::from(menu.open_online.as_str())),
             ("open-online-path", Value::from(menu.open_online_path)),
+            ("revision-history", Value::from(menu.revision_history.as_str())),
         ])
     }
 
@@ -121,5 +123,31 @@ impl Files {
         }
         let account = self.manager.route(Path::new(path)).await.ok_or_else(|| outside(path))?;
         Ok(account.sync.web_url(Path::new(path)).await?)
+    }
+
+    /// The revisions OneDrive keeps of the file at `path`, newest first, and the file's eTag
+    /// now, which `RestoreRevision` names. Asks OneDrive, and changes nothing.
+    #[zbus(out_args("etag", "revisions"))]
+    async fn revisions(&self, path: &str) -> Result<(String, Vec<FileRevision>), Fault> {
+        let account = self.manager.route(Path::new(path)).await.ok_or_else(|| outside(path))?;
+        let (etag, revisions) = account.sync.list_revisions(Path::new(path)).await?;
+        Ok((etag, revisions.into_iter().map(revision_row).collect()))
+    }
+
+    /// Makes revision `revision_id` the current content of the file at `path` in OneDrive,
+    /// while the file there is still what `etag` says.
+    async fn restore_revision(&self, path: &str, etag: &str, revision_id: &str) -> Result<(), Fault> {
+        let account = self.manager.route(Path::new(path)).await.ok_or_else(|| outside(path))?;
+        Ok(account.sync.restore_revision(Path::new(path), etag, revision_id).await?)
+    }
+}
+
+/// A revision as the bus carries it: a time OneDrive did not say is 0, a name empty, a size -1.
+fn revision_row(revision: konedrive_graph::drive::FileRevision) -> FileRevision {
+    FileRevision {
+        id: revision.id,
+        modified_at: revision.modified_at.unwrap_or(0),
+        modified_by: revision.modified_by.unwrap_or_default(),
+        size: revision.size.and_then(|size| i64::try_from(size).ok()).unwrap_or(-1),
     }
 }

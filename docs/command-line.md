@@ -78,7 +78,13 @@ konedrivectl sync free-up-space                 # ...for every downloaded file t
 konedrivectl sync state <path>                  # one file's state
 konedrivectl sync open <path> [--print]         # its page in OneDrive's web interface
 konedrivectl sync menu <paths…>                 # what the file manager's menu would offer
+konedrivectl sync versions <path>               # the earlier versions OneDrive keeps of a file
+konedrivectl sync restore-version <path> <version> [--yes]   # make one its content
 ```
+
+`sync restore-version` asks first; `--yes` skips the question. The content it replaces stays
+among the file's versions, and the file here follows at the next sync. It needs two-way sync, and
+the file closed and uploaded.
 
 ## What is going on
 

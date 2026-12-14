@@ -86,6 +86,8 @@ enum Route {
     Item { id: String, tail: Option<String> },
     /// `me/drive/items/{parent}:/{name}[:/{tail}]`
     Child { parent: String, name: String, tail: Option<String> },
+    /// `me/drive/items/{id}/versions/{revision}/restoreVersion`
+    RevisionRestore { id: String, revision: String },
     Other,
 }
 
@@ -107,6 +109,7 @@ fn route(rel: &str) -> Route {
         None => match rest {
             [] => Route::Item { id: owned(first), tail: None },
             [tail] => Route::Item { id: owned(first), tail: Some(owned(tail)) },
+            ["versions", revision, "restoreVersion"] => Route::RevisionRestore { id: owned(first), revision: owned(revision) },
             _ => Route::Other,
         },
     }
@@ -130,6 +133,9 @@ struct State {
     sessions: HashMap<String, Session>,
     /// The first refusal: after it nothing is admitted but the cleanup.
     refused: Option<String>,
+    /// The status of the last answer the proxy passed on: for an answer with no body to learn
+    /// from, such as a restore's.
+    last_status: Option<u16>,
 }
 
 impl State {
@@ -156,6 +162,7 @@ impl Guard {
             inside: HashSet::new(),
             sessions: HashMap::new(),
             refused: None,
+            last_status: None,
         };
         Guard { caps, run_id, state: Mutex::new(state) }
     }
@@ -199,6 +206,16 @@ impl Guard {
     #[cfg(test)]
     pub fn is_inside(&self, id: &str) -> bool {
         self.state().inside(id)
+    }
+
+    /// The proxy passed on an answer of `status`.
+    pub fn answered(&self, status: u16) {
+        self.state().last_status = Some(status);
+    }
+
+    /// The status of the last answer passed on.
+    pub fn last_status(&self) -> Option<u16> {
+        self.state().last_status
     }
 
     /// Requests made and content bytes sent so far.
@@ -367,6 +384,18 @@ impl Guard {
                         "parentReference" => parent_inside(state, &value, &what)?,
                         other => return Err(format!("{what}: {other} is not something a restore here sends")),
                     }
+                }
+                Ok(Forward::Graph)
+            }
+            // The restore of a revision: an earlier content of a file in the run folder made its
+            // current one, which is still inside.
+            (&Method::POST, Route::RevisionRestore { id, revision }) => {
+                if !state.inside(id) || *id == run {
+                    return Err(outside(id));
+                }
+                check_name(revision, &what)?;
+                if !request.body.is_empty() {
+                    return Err(format!("{what}: a restore of a revision sends no body"));
                 }
                 Ok(Forward::Graph)
             }

@@ -1,6 +1,6 @@
-// "Always keep on this device", "Free up space" and "Open in OneDrive" in
-// Dolphin's context menu, as a section of their own under the heading
-// "OneDrive".
+// "Always keep on this device", "Free up space", "Open in OneDrive" and
+// "Version History…" in Dolphin's context menu, as a section of their own
+// under the heading "OneDrive".
 //
 // KFileItemActions creates this once per Dolphin window and calls actions()
 // each time a context menu is built (kio src/widgets/kfileitemactions.cpp);
@@ -8,6 +8,7 @@
 
 #include "filestate.h"
 #include "generated/refusaltexts.h"
+#include "revisiondialog.h"
 #include "syncclient.h"
 
 #include <KAbstractFileItemActionPlugin>
@@ -115,6 +116,15 @@ public:
             }
         });
 
+        menu->revisionHistory = new QAction(QIcon::fromTheme(QString::fromLatin1(konedrive::RevisionHistoryIcon)), i18nc("@action:inmenu", "Version History…"), parentWidget);
+        menu->revisionHistory->setObjectName(QStringLiteral("konedrive_revision_history"));
+        menu->revisionHistory->setEnabled(false);
+        connect(menu->revisionHistory, &QAction::triggered, menu, [this, menu, window = QPointer<QWidget>(parentWidget)]() {
+            if (!menu->revisionHistoryPath.isEmpty()) {
+                showRevisions(menu->revisionHistoryPath, window.data());
+            }
+        });
+
         menu->end = new QAction(parentWidget);
         menu->end->setSeparator(true);
         menu->end->setObjectName(QStringLiteral("konedrive_section_end"));
@@ -126,10 +136,26 @@ public:
             menu->show(answer.value_or(konedrive::MenuAnswer()));
         });
 
-        return {menu->heading, menu->alwaysKeep, menu->freeUp, menu->openOnline, menu->end};
+        return {menu->heading, menu->alwaysKeep, menu->freeUp, menu->openOnline, menu->revisionHistory, menu->end};
     }
 
 private:
+    /// One dialog at a time: the one of `path` is raised if it is open,
+    /// another one is closed.
+    void showRevisions(const QString &path, QWidget *window)
+    {
+        if (m_revisions && m_revisions->path() == path) {
+            m_revisions->raise();
+            m_revisions->activateWindow();
+            return;
+        }
+        if (m_revisions) {
+            m_revisions->close();
+        }
+        m_revisions = new konedrive::RevisionDialog(path, window);
+        m_revisions->show();
+    }
+
     /// The entries handed over for one menu, and what they ask the daemon
     /// for once it has answered.
     ///
@@ -146,12 +172,15 @@ private:
         QPointer<QAction> alwaysKeep;
         QPointer<QAction> freeUp;
         QPointer<QAction> openOnline;
+        QPointer<QAction> revisionHistory;
         QPointer<QAction> end;
         /// What Pin(), Unpin() or FreeUp() is called with: empty until the
         /// daemon has answered, so that a waiting entry asks for nothing.
         QStringList paths;
         /// What WebUrl() is called with; empty until then, too.
         QString openOnlinePath;
+        /// What Revisions() is called with; empty until then, too.
+        QString revisionHistoryPath;
 
         /// Sets every entry that is still there from `answer`.
         void show(const konedrive::MenuAnswer &answer)
@@ -161,6 +190,7 @@ private:
             using Why = konedrive::MenuAnswer::FreeUpWhy;
             paths = answer.paths;
             openOnlinePath = answer.openOnlinePath;
+            revisionHistoryPath = answer.revisionHistory == Offer::Enabled ? answer.paths.first() : QString();
 
             if (alwaysKeep) {
                 alwaysKeep->setVisible(answer.alwaysKeep != Keep::Hidden);
@@ -185,8 +215,16 @@ private:
                     openOnline->setToolTip(konedrive::notInOneDriveToolTip());
                 }
             }
+            if (revisionHistory) {
+                revisionHistory->setVisible(answer.revisionHistory != Offer::Hidden);
+                revisionHistory->setEnabled(answer.revisionHistory == Offer::Enabled);
+                if (answer.revisionHistory == Offer::Disabled) {
+                    revisionHistory->setToolTip(konedrive::notInOneDriveToolTip());
+                }
+            }
             // With nothing offered the section goes too.
-            const bool any = answer.alwaysKeep != Keep::Hidden || answer.freeUp != Offer::Hidden || answer.openOnline != Offer::Hidden;
+            const bool any = answer.alwaysKeep != Keep::Hidden || answer.freeUp != Offer::Hidden || answer.openOnline != Offer::Hidden
+                || answer.revisionHistory != Offer::Hidden;
             if (end) {
                 end->setVisible(any);
             }
@@ -199,7 +237,7 @@ private:
         /// The actions go with the menu they were made for.
         ~Menu() override
         {
-            for (const QPointer<QAction> &action : {heading, alwaysKeep, freeUp, openOnline, end}) {
+            for (const QPointer<QAction> &action : {heading, alwaysKeep, freeUp, openOnline, revisionHistory, end}) {
                 delete action.data();
             }
         }
@@ -212,6 +250,7 @@ private:
 
     konedrive::SyncClient *m_client;
     QPointer<Menu> m_menu;
+    QPointer<konedrive::RevisionDialog> m_revisions;
 };
 
 K_PLUGIN_CLASS_WITH_JSON(KonedriveActionPlugin, "konedriveactions.json")

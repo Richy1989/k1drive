@@ -28,6 +28,9 @@ fn every_refusal_goes_out_under_its_name_and_is_read_back_from_it() {
         Refusal::Failed => "org.konedrive.Error.Failed",
         Refusal::WritesNotAllowed => "org.konedrive.Error.WritesNotAllowed",
         Refusal::ModeNotGranted => "org.konedrive.Error.ModeNotGranted",
+        Refusal::ItemChanged => "org.konedrive.Error.ItemChanged",
+        Refusal::Paused => "org.konedrive.Error.Paused",
+        Refusal::Throttled => "org.konedrive.Error.Throttled",
         Refusal::InvalidArgs => "org.freedesktop.DBus.Error.InvalidArgs",
         Refusal::BusFailed => "org.freedesktop.DBus.Error.Failed",
         Refusal::UnknownObject => "org.freedesktop.DBus.Error.UnknownObject",
@@ -36,7 +39,7 @@ fn every_refusal_goes_out_under_its_name_and_is_read_back_from_it() {
         Refusal::Internal => "org.freedesktop.zbus.Error",
         Refusal::Other(name) => panic!("{name} is in the list of the known"),
     };
-    assert_eq!(Refusal::ALL.len(), 27);
+    assert_eq!(Refusal::ALL.len(), 30);
     for (at, refusal) in Refusal::ALL.iter().enumerate() {
         let name = spelled(refusal);
         assert_eq!(refusal.name(), name);
@@ -46,10 +49,10 @@ fn every_refusal_goes_out_under_its_name_and_is_read_back_from_it() {
         assert!(zbus::names::ErrorName::try_from(name).is_ok(), "{name} is a D-Bus error name");
         assert_eq!(Refusal::ALL.iter().position(|other| other == refusal), Some(at), "{name} is listed once");
     }
-    // The daemon's own names are the first twenty-one, and only they are under its prefix.
+    // The daemon's own names are the first twenty-four, and only they are under its prefix.
     for (at, refusal) in Refusal::ALL.iter().enumerate() {
         let ours = refusal.name().strip_prefix(ERROR_PREFIX).is_some_and(|rest| rest.starts_with('.'));
-        assert_eq!(ours, at < 21, "{refusal}");
+        assert_eq!(ours, at < 24, "{refusal}");
     }
 }
 

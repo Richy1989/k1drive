@@ -3,9 +3,9 @@ cmake_minimum_required(VERSION 3.24)
 project(konedrive-dolphin VERSION 0.1.0 LANGUAGES CXX)
 
 # Dolphin integration: an overlay emblem for each file's state and pin, and
-# "Always keep on this device" / "Free up space" / "Open in OneDrive" in the context menu. Neither
-# plugin ever opens a file in the sync folder -- reading one that is not on
-# this computer downloads it.
+# "Always keep on this device" / "Free up space" / "Open in OneDrive" /
+# "Version History…" in the context menu. Neither plugin ever opens a file in
+# the sync folder -- reading one that is not on this computer downloads it.
 
 set(QT_MIN_VERSION "6.8.0")
 # Debian 13's, the oldest of the releases with packages (docs/design/packaging.md). Below 6.21
@@ -50,7 +50,7 @@ qt_add_resources(konedriveoverlay overlay_badges
         icons/syncing.svg
         icons/upload-blocked.svg)
 
-kcoreaddons_add_plugin(konedriveactions SOURCES src/actionplugin.cpp INSTALL_NAMESPACE "kf6/kfileitemaction")
+kcoreaddons_add_plugin(konedriveactions SOURCES src/actionplugin.cpp src/revisiondialog.cpp INSTALL_NAMESPACE "kf6/kfileitemaction")
 target_link_libraries(konedriveactions PRIVATE konedrive_dolphin_core KF6::KIOWidgets KF6::CoreAddons KF6::I18n Qt6::Widgets)
 
 if(BUILD_TESTING)

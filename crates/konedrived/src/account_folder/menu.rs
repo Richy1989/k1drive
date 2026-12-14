@@ -1,6 +1,6 @@
 //! What the context menu may offer for a selection (`Files.Menu`, `docs/design/pinning.md` §4.2).
 //!
-//! The answer restates what `Pin`, `Unpin`, `FreeUp` and `WebUrl` take and refuse, so
+//! The answer restates what `Pin`, `Unpin`, `FreeUp`, `WebUrl` and `Revisions` take and refuse, so
 //! that a file manager shows only what would go through, and decides nothing itself:
 //!
 //! - [`SyncService::menu_part`] looks at one account's share of the selection with the
@@ -40,7 +40,7 @@ impl AlwaysKeep {
     }
 }
 
-/// "Free up space" and "Open in OneDrive" in the menu.
+/// "Free up space", "Open in OneDrive" and "Version History…" in the menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Offer {
     Hidden,
@@ -87,6 +87,9 @@ pub struct Menu {
     pub(crate) open_online: Offer,
     /// The path `WebUrl` is then called with; empty when `open_online` is `Hidden`.
     pub(crate) open_online_path: String,
+    /// "Version History…", for one selected file OneDrive has: `Revisions` is then called
+    /// with that path.
+    pub(crate) revision_history: Offer,
 }
 
 /// One selected path `Pin` takes, as the menu's rules need it.
@@ -161,6 +164,7 @@ pub fn decide(paths: &[String], parts: &[(Vec<usize>, Part)], account_folder: bo
         free_up_why: None,
         open_online: Offer::Hidden,
         open_online_path: String::new(),
+        revision_history: Offer::Hidden,
     };
     // "Open in OneDrive" is for one selected path: an item `Pin` takes, which has a page
     // once OneDrive has it, or an account's folder itself.
@@ -175,6 +179,13 @@ pub fn decide(paths: &[String], parts: &[(Vec<usize>, Part)], account_folder: bo
             menu.open_online = offer;
             menu.open_online_path = only.clone();
         }
+        // OneDrive keeps revisions of files alone, once it has them.
+        menu.revision_history = match taken.as_slice() {
+            [(_, item)] if item.is_dir => Offer::Hidden,
+            [(_, item)] if item.in_onedrive => Offer::Enabled,
+            [_] => Offer::Disabled,
+            _ => Offer::Hidden,
+        };
     }
     if taken.is_empty() {
         return menu;

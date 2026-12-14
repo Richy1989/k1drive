@@ -258,7 +258,8 @@ cargo run -p konedrive-write-test -- --graph-test-drive <id> \
 rm /tmp/kd-rw.token /tmp/kd-ro.token
 ```
 
-`--only placeholders` (what holds an upload session's empty file) and `--only notifications`
-(what a write sends on the notification socket) need the read-write token only. Each check prints
+`--only placeholders` (what holds an upload session's empty file), `--only notifications`
+(what a write sends on the notification socket) and `--only revisions` (the restore of a file's
+earlier revision) need the read-write token only. Each check prints
 `PASS`, `FAIL` or `LOOK` (check it by hand). The exit status is 0 when nothing failed, 1 when a
 check failed, and 2 when a guard refused: `REFUSED` before anything was written, `STOPPED` mid-run.

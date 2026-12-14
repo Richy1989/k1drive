@@ -15,6 +15,8 @@ fn enumerator(operation: Operation) -> &'static str {
         Operation::Unpin => "Operation::Unpin",
         Operation::FreeUp => "Operation::FreeUpSpace",
         Operation::OpenOnline => "Operation::OpenOnline",
+        Operation::RevisionHistory => "Operation::RevisionHistory",
+        Operation::RestoreRevision => "Operation::RestoreRevision",
     }
 }
 
@@ -86,6 +88,8 @@ fn each(sentences: &ByOperation<&str>, call: &dyn Fn(&str) -> String) -> ByOpera
         unpin: Some(call(sentences.unpin)),
         free_up: Some(call(sentences.free_up)),
         open_online: Some(call(sentences.open_online)),
+        revision_history: Some(call(sentences.revision_history)),
+        restore_revision: Some(call(sentences.restore_revision)),
     }
 }
 

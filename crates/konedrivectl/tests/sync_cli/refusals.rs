@@ -35,6 +35,26 @@ async fn binary_a_file_command_with_no_folder_says_how_to_register_one() {
     assert!(told.contains("konedrivectl sync register"), "{told}");
 }
 
+/// `sync versions` and `sync restore-version` go through `Files` as every path command
+/// does: with no folder, the person is told how to register one. A restore with no
+/// terminal to ask on and no `--yes` is refused before anything is asked of the daemon.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn binary_revisions_with_no_folder_say_how_to_register_one_and_a_restore_asks_first() {
+    let f = harness().await;
+    let addr = f._bus.address();
+    let file = f.dir.path().join("doc.odt");
+    std::fs::write(&file, b"x").unwrap();
+    let file = file.to_str().unwrap();
+
+    for args in [&["sync", "versions", file][..], &["sync", "restore-version", file, "2.0", "--yes"]] {
+        let told = refused(addr, args);
+        assert!(told.contains("no sync folder is registered") && told.contains("konedrivectl sync register"), "{told}");
+    }
+    // `output()` gives the command no input: no terminal.
+    let told = refused(addr, &["sync", "restore-version", "/nowhere/doc.odt", "2.0"]);
+    assert!(told.contains("there is no terminal to ask on") && told.contains("--yes"), "{told}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn binary_register_of_a_non_empty_folder_says_to_choose_an_empty_one() {
     // Refused before anything is mounted.

@@ -87,8 +87,51 @@
       <arg name="path" type="s" direction="in"/>
       <arg name="url" type="s" direction="out"/>
     </method>
+    <!-- "Version History…": the revisions OneDrive keeps of the file at the
+         path (a revision is what OneDrive and every text call a version),
+         newest first (the first is its current content), and the
+         file's eTag in OneDrive now, which RestoreRevision names. Each
+         revision is its id ("3.0"), when it was saved (Unix seconds; 0 when
+         not said), who saved it (empty when not said) and its size in bytes
+         (-1 when not said). The path is opened as Pin opens it
+         (nothing is downloaded), and OneDrive is asked: two reads at least,
+         with the client's usual retries. Nothing is changed.
+         Refused OutsideRoot for a path in no account's folder, NotManaged
+         for a file of the user's own, NotUploaded for a file OneDrive does
+         not have yet, Unsupported for a folder (OneDrive keeps revisions of
+         files alone), NotSignedIn, ItemChanged when the file is gone from
+         OneDrive, Unreachable when OneDrive does not answer (the message is
+         the cause), and Failed otherwise. -->
+    <method name="Revisions">
+      <arg name="path" type="s" direction="in"/>
+      <arg name="etag" type="s" direction="out"/>
+      <arg name="revisions" type="a(sxsx)" direction="out"/>
+    </method>
+    <!-- Restore in "Version History…": makes the revision the current
+         content of the file at the path in OneDrive, and OneDrive keeps the
+         content it replaces as a revision. etag is what Revisions answered:
+         the file is asked of OneDrive again, and the restore is sent once,
+         guarded by it. The file here follows at the next sync, which is
+         asked for; nothing is changed here.
+         Refused before anything is sent: NotUp while the folder's sync is
+         stopping or not running, NotSignedIn, ModeNotGranted for a read-only
+         account or folder, Paused while the sync is paused, Throttled while
+         OneDrive asks the account to wait (and when it answers the restore
+         so: then the whole folder's sending waits), InUse for a file open
+         for writing, ModifiedLocally for a file changed here and not
+         uploaded, and InvalidArgs for an empty eTag or revision. Refused
+         ItemChanged when the file changed in OneDrive since its revisions
+         were read, or it or the revision is gone; Unreachable when OneDrive
+         does not answer (the restore may have been made all the same); the
+         refusals of Revisions for the path; and Failed otherwise. -->
+    <method name="RestoreRevision">
+      <arg name="path" type="s" direction="in"/>
+      <arg name="etag" type="s" direction="in"/>
+      <arg name="revision_id" type="s" direction="in"/>
+    </method>
     <!-- What a file manager's context menu may offer for a selection: one
-         call per menu, so that the rules of Pin, Unpin, FreeUp and WebUrl are
+         call per menu, so that the rules of Pin, Unpin, FreeUp, WebUrl and
+         Revisions are
          decided here and nowhere else. Nothing is changed and no file is
          opened (nothing is downloaded): the answer comes from what the
          daemon's store says of the paths, and does not wait for a
@@ -112,6 +155,10 @@
              "enabled"; "disabled" (the item is not in OneDrive yet).
            open-online-path (s): the path WebUrl is then called with; empty
              when open-online is "hidden".
+           revision-history (s): "hidden" (not exactly one path selected, or
+             one that is no file in paths); "enabled" (Revisions is then
+             called with that path); "disabled" (the file is not in OneDrive
+             yet).
          Never refused for a path it does not take. The answer is about the
          moment it was asked: a call made after it can still be refused. -->
     <method name="Menu">

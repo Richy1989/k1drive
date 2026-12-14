@@ -30,6 +30,14 @@ fn every_refusal_of_the_folder_goes_out_under_its_name() {
         SyncError::Removing,
         SyncError::Stopping,
         SyncError::Io("the disk is full".into()),
+        SyncError::ItemChanged("/f/a changed in OneDrive after its versions were read".into()),
+        SyncError::RestoreRefused(RestoreRefusal::Stopping),
+        SyncError::RestoreRefused(RestoreRefusal::SignedOut),
+        SyncError::RestoreRefused(RestoreRefusal::ReadOnly),
+        SyncError::RestoreRefused(RestoreRefusal::Paused),
+        SyncError::RestoreRefused(RestoreRefusal::Throttled { seconds_left: 30 }),
+        SyncError::RestoreRefused(RestoreRefusal::OpenForWriting),
+        SyncError::RestoreRefused(RestoreRefusal::ModifiedHere),
     ];
     for error in all {
         let said = error.to_string();
@@ -48,11 +56,17 @@ fn every_refusal_of_the_folder_goes_out_under_its_name() {
             SyncError::NotAllowed(_) => ("org.konedrive.Error.NotAllowed", said.clone()),
             SyncError::NotUploaded(_) | SyncError::NotInOneDrive(_) => ("org.konedrive.Error.NotUploaded", said.clone()),
             SyncError::Unreachable(_) => ("org.konedrive.Error.Unreachable", said.clone()),
-            SyncError::NotUp(_) => ("org.konedrive.Error.NotUp", said.clone()),
+            SyncError::NotUp(_) | SyncError::RestoreRefused(RestoreRefusal::Stopping) => ("org.konedrive.Error.NotUp", said.clone()),
+            SyncError::ItemChanged(_) => ("org.konedrive.Error.ItemChanged", said.clone()),
+            SyncError::Throttled(_) | SyncError::RestoreRefused(RestoreRefusal::Throttled { .. }) => ("org.konedrive.Error.Throttled", said.clone()),
+            SyncError::RestoreRefused(RestoreRefusal::SignedOut) => ("org.konedrive.Error.NotSignedIn", said.clone()),
+            SyncError::RestoreRefused(RestoreRefusal::ReadOnly) => ("org.konedrive.Error.ModeNotGranted", said.clone()),
+            SyncError::RestoreRefused(RestoreRefusal::Paused) => ("org.konedrive.Error.Paused", said.clone()),
+            SyncError::RestoreRefused(RestoreRefusal::OpenForWriting) => ("org.konedrive.Error.InUse", said.clone()),
+            SyncError::RestoreRefused(RestoreRefusal::ModifiedHere) => ("org.konedrive.Error.ModifiedLocally", said.clone()),
             SyncError::Config(_)
             | SyncError::Store(_)
             | SyncError::HeldBack(_)
-            | SyncError::Throttled(_)
             | SyncError::Removing
             | SyncError::Stopping
             | SyncError::Io(_) => ("org.konedrive.Error.Failed", said.clone()),

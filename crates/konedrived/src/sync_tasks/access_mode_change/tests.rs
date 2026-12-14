@@ -56,7 +56,7 @@ fn a_folder_switched_to_read_only_refuses_changes_at_once_and_sends_nothing_more
         assert!(mount.access_mode_switch().is_read_write());
         sync_plan_wake.wait().await;
 
-        let steps = switch_to_read_only(&mount, &sending_holds, &running_steps).await.unwrap();
+        let steps = switch_to_read_only(&mount, &sending_holds, &running_steps, &RestoreRequests::new()).await.unwrap();
 
         assert_eq!(steps, StepsTowardsOneDrive::Ended);
         assert!(!mount.access_mode_switch().is_read_write());
@@ -89,11 +89,36 @@ fn the_switch_to_read_only_returns_only_when_no_step_towards_onedrive_runs() {
             ending.end(step.item);
         });
         let began = tokio::time::Instant::now();
-        (switch_to_read_only(&mount, &sending_holds, &running_steps).await.unwrap(), began.elapsed())
+        (switch_to_read_only(&mount, &sending_holds, &running_steps, &RestoreRequests::new()).await.unwrap(), began.elapsed())
     });
 
     assert_eq!(steps, StepsTowardsOneDrive::Ended);
     assert!(waited >= std::time::Duration::from_secs(1) && waited < RUNNING_STEPS_WAITED_FOR, "it waited for the step, and not for the bound: {waited:?}");
+}
+
+/// A restore's request is no step, and is waited for as one: the switch does not answer
+/// while it is in flight, and answers once OneDrive answered it.
+#[test]
+fn the_switch_to_read_only_returns_only_when_no_restore_request_is_in_flight() {
+    let fixture = ItemFixture::new();
+    let mount = fixture.build_mount();
+    let (_, sending_holds) = make_holds();
+    let restore_requests = Arc::new(RestoreRequests::new());
+    let request = restore_requests.begin();
+
+    let (steps, waited) = block_on_paused_clock(async {
+        // OneDrive answers the restore a second after the switch began.
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            drop(request);
+        });
+        let began = tokio::time::Instant::now();
+        (switch_to_read_only(&mount, &sending_holds, &RunningSteps::new(), &restore_requests).await.unwrap(), began.elapsed())
+    });
+
+    assert_eq!(steps, StepsTowardsOneDrive::Ended);
+    assert!(waited >= std::time::Duration::from_secs(1) && waited < RUNNING_STEPS_WAITED_FOR, "it waited for the restore, and not for the bound: {waited:?}");
+    assert!(!restore_requests.has_request_in_flight());
 }
 
 #[test]
@@ -106,7 +131,7 @@ fn a_step_towards_onedrive_that_does_not_end_holds_the_switch_for_its_bound_and_
 
     let (steps, waited) = block_on_paused_clock(async {
         let began = tokio::time::Instant::now();
-        (switch_to_read_only(&mount, &sending_holds, &running_steps).await.unwrap(), began.elapsed())
+        (switch_to_read_only(&mount, &sending_holds, &running_steps, &RestoreRequests::new()).await.unwrap(), began.elapsed())
     });
 
     assert_eq!(steps, StepsTowardsOneDrive::StillRunning, "the caller is told that a request may still be in flight");
@@ -122,7 +147,7 @@ fn a_switch_to_read_only_of_a_mount_whose_thread_is_gone_is_an_error_and_the_hol
     let (_, sending_holds) = make_holds();
     mount.stop();
 
-    let switched = fixture.runtime().block_on(switch_to_read_only(&mount, &sending_holds, &RunningSteps::new()));
+    let switched = fixture.runtime().block_on(switch_to_read_only(&mount, &sending_holds, &RunningSteps::new(), &RestoreRequests::new()));
 
     assert!(switched.is_err());
     assert_eq!(sending_holds.find(0), Some(SendingHold::FolderReadOnly));
@@ -136,7 +161,7 @@ fn a_mount_whose_take_down_was_asked_is_not_switched_to_read_write() {
     let (_, sending_holds) = make_holds();
     fixture.runtime().block_on(async {
         switch_to_read_write(&mount, &sending_holds).await.unwrap();
-        switch_to_read_only(&mount, &sending_holds, &RunningSteps::new()).await.unwrap();
+        switch_to_read_only(&mount, &sending_holds, &RunningSteps::new(), &RestoreRequests::new()).await.unwrap();
         mount.folder_step_parts().mount_take_down.ask(TakeDownCause::UndoFailed { path: "a fault".into() });
 
         let switched = switch_to_read_write(&mount, &sending_holds).await;

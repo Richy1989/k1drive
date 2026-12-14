@@ -32,8 +32,9 @@ pub struct Options {
     /// From `konedrivectl dev export-access-token`, after the account was switched back to
     /// read-only; none when `--only` picks checks that do not use it.
     pub read_only_token: Option<String>,
-    /// `--graph-test-drive`.
-    pub test_drive: String,
+    /// `--graph-test-drive`, as the daemon reads a drive id: a hexadecimal one spelled in
+    /// either case is the same drive, as Graph spells it in upper case.
+    pub test_drive: DriveId,
     /// The daemon's `config.toml`, for `write_test_drive_ids`.
     pub config: Config,
     pub caps: Caps,
@@ -121,10 +122,10 @@ pub struct Preflight {
 
 pub async fn run(options: Options) -> Ended {
     // Guard 1's first half, and guard 5's part here, before any request.
-    if !DriveId::new(options.test_drive.as_str()).is_some_and(|drive| options.config.read_write_export_allowed(&drive)) {
+    if !options.config.read_write_export_allowed(&options.test_drive) {
         return Ended::Refused(format!(
             "--graph-test-drive {} is not in write_test_drive_ids in the daemon's config.toml",
-            options.test_drive
+            options.test_drive.as_str()
         ));
     }
     if options.read_only_token.as_ref() == Some(&options.token) {
@@ -179,6 +180,7 @@ pub async fn run(options: Options) -> Ended {
                 None => run.all().await,
                 Some(Only::Placeholders) => run.placeholders().await,
                 Some(Only::Notifications) => run.notifications().await,
+                Some(Only::Revisions) => run.revisions().await,
             };
         }
         let outcome = run.cleanup().await;
@@ -198,8 +200,8 @@ async fn preflight(options: &Options, api: &Api, read_only: Option<&Api>, drive:
         return Err(format!("GET /me/drive answered {status}"));
     }
     let id = me.get("id").and_then(Value::as_str).unwrap_or_default();
-    if id != options.test_drive {
-        return Err(format!("the read-write token reaches drive {id:?}, not --graph-test-drive {}", options.test_drive));
+    if options.test_drive != id {
+        return Err(format!("the read-write token reaches drive {id:?}, not --graph-test-drive {}", options.test_drive.as_str()));
     }
     let used = me
         .pointer("/quota/used")
@@ -215,10 +217,10 @@ async fn preflight(options: &Options, api: &Api, read_only: Option<&Api>, drive:
     if let Some(read_only) = read_only {
         let (status, me) = read_only.get(&["me", "drive"]).await?;
         let read_only_id = me.get("id").and_then(Value::as_str).unwrap_or_default();
-        if status != 200 || read_only_id != options.test_drive {
+        if status != 200 || options.test_drive != read_only_id {
             return Err(format!(
                 "the read-only token reaches drive {read_only_id:?} (GET /me/drive answered {status}), not --graph-test-drive {}",
-                options.test_drive
+                options.test_drive.as_str()
             ));
         }
     }

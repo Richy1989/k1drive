@@ -1,7 +1,13 @@
 //! The `sync` commands that take a path: `Files` finds the account by it.
 
+use anyhow::{bail, Context as _};
 use konedrive_dbus::accounts::FilesProxy;
-use konedrivectl::text::files::{folders_unread_text, free_text, menu_text, pin_text, unpin_text, DOWNLOADED, FREED_UP, PLAIN_PREFIX};
+use konedrive_dbus::rows::FileRevisions;
+use konedrivectl::text::files::{
+    decide_revision_choice, folders_unread_text, free_text, menu_text, pin_text, restore_question, restored_text, revision_choice_text, revisions_text,
+    unpin_text, DOWNLOADED, FREED_UP, PLAIN_PREFIX,
+};
+use konedrivectl::text::folder as said;
 use konedrivectl::text::formats::warning_text;
 
 use super::explain::{absolute_str, explained_paths, fail_if_holders_unhealthy, PathAction};
@@ -55,7 +61,53 @@ pub(super) async fn path_command(daemon: &Daemon, command: PathCmd) -> anyhow::R
             }
             Ok(())
         }
+        PathCmd::Revisions { path } => {
+            let absolute = absolute_str(&path)?;
+            let files = FilesProxy::new(&daemon.connection).await?;
+            let result = files.revisions(&absolute).await;
+            let answer = explained_paths(daemon, PathAction::Revisions, std::slice::from_ref(&absolute), result).await?;
+            print!("{}", revisions_text(&answer.revisions));
+            Ok(())
+        }
+        PathCmd::RestoreRevision { path, revision, yes } => restore_revision(daemon, &path, &revision, yes).await,
     }
+}
+
+/// `sync restore-version`: the file's revisions are read, the one named must be an earlier
+/// one (else the command line has to change, status 2), and the question is asked — of a
+/// terminal alone, before anything is read, unless `--yes`, as `sync forget` asks. The
+/// restore is guarded by the eTag read with the revisions: a file changed in OneDrive
+/// meanwhile is refused, and nothing is restored.
+async fn restore_revision(daemon: &Daemon, path: &str, revision: &str, yes: bool) -> anyhow::Result<()> {
+    use std::io::{IsTerminal as _, Write as _};
+    let question = said::decide_unsent_question(yes, std::io::stdin().is_terminal());
+    if question == said::UnsentQuestion::NoTerminal {
+        bail!("{}", said::NO_TERMINAL_TO_ASK);
+    }
+    let absolute = absolute_str(path)?;
+    let paths = std::slice::from_ref(&absolute);
+    let files = FilesProxy::new(&daemon.connection).await?;
+    let result = files.revisions(&absolute).await;
+    let FileRevisions { etag, revisions } = explained_paths(daemon, PathAction::Revisions, paths, result).await?;
+    if let Some(why) = revision_choice_text(decide_revision_choice(&revisions, revision), &absolute, revision) {
+        return Err(crate::Usage(why).into());
+    }
+    if question == said::UnsentQuestion::Asked {
+        eprint!("{}", restore_question(&absolute, revision));
+        std::io::stderr().flush().context("cannot write the question")?;
+        let mut line = String::new();
+        let is_line_read = std::io::stdin().read_line(&mut line).context("cannot read the answer")? > 0;
+        match said::decide_unsent_answer(is_line_read.then_some(line.as_str())) {
+            said::UnsentAnswer::GoOn => {}
+            said::UnsentAnswer::NotAnswered => bail!("{}", said::QUESTION_NOT_ANSWERED),
+            said::UnsentAnswer::Declined => return Err(crate::Declined(said::NOTHING_CHANGED).into()),
+        }
+    }
+    // Answered once OneDrive answered the restore, however long that takes.
+    let result = daemon.unlimited_files().await?.restore_revision(&absolute, &etag, revision).await;
+    explained_paths(daemon, PathAction::RestoreRevision, paths, result).await?;
+    println!("{}", restored_text(&absolute, revision));
+    Ok(())
 }
 
 /// The one sequence of the commands that change what is here, by path: the paths `given`

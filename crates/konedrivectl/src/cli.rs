@@ -10,9 +10,10 @@ use clap::{Parser, Subcommand};
                   else the one KONEDRIVE_ACCOUNT names, else the only account there is. With several \
                   accounts and none named, or a name that fits more than one, it stops and lists them. \
                   `status` and `sync status` show every account when none is named. The commands that take \
-                  a path (`sync hydrate`, `dehydrate`, `state`, `pin`, `unpin`, `free`, `open`) act on the \
-                  account whose folder holds the path; they, `account list`, `account add`, `account \
-                  rename`, `account remove`, `settings` and `sync anyway --all` refuse --account and ignore KONEDRIVE_ACCOUNT."
+                  a path (`sync hydrate`, `dehydrate`, `state`, `pin`, `unpin`, `free`, `open`, `versions`, \
+                  `restore-version`) act on the account whose folder holds the path; they, `account list`, \
+                  `account add`, `account rename`, `account remove`, `settings` and `sync anyway --all` refuse \
+                  --account and ignore KONEDRIVE_ACCOUNT."
 )]
 pub(crate) struct Cli {
     /// The account to act on: its id, its label or its email, as `account list` shows them
@@ -362,6 +363,25 @@ pub(crate) enum PathCmd {
         /// Only print the address; open nothing
         #[arg(long)]
         print: bool,
+    },
+    /// List the versions OneDrive keeps of a file, newest first: the first is its current
+    /// content. The path decides the account
+    // A revision is what OneDrive, and every text here, calls a version: `version` names a
+    // version of an item in the store.
+    #[command(name = "versions")]
+    Revisions { path: String },
+    /// Make an earlier version of a file its current content in OneDrive, where the
+    /// content it replaces stays among its versions; the file here follows at the next
+    /// sync. Asks first. The path decides the account
+    #[command(name = "restore-version")]
+    RestoreRevision {
+        path: String,
+        /// The version, as `sync versions` shows it
+        #[arg(value_name = "VERSION")]
+        revision: String,
+        /// Do not ask: restore it
+        #[arg(long)]
+        yes: bool,
     },
 }
 

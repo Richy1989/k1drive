@@ -1,5 +1,6 @@
-//! A file that was not kept on this device, unpinned, freed up or opened in
-//! OneDrive: the sentence of every [`Operation`] for every name a call is
+//! A file that was not kept on this device, unpinned, freed up, opened in
+//! OneDrive, or whose revisions were not read or not restored: the sentence of
+//! every [`Operation`] for every name a call is
 //! refused under (`konedrive-dbus`'s [`Refusal`]), and what the Dolphin
 //! plugin says of a call the daemon never answered.
 //!
@@ -19,8 +20,8 @@ use konedrive_dbus::Refusal;
 use crate::Sentence::{Desktop, Each, Same};
 use crate::{fill, Client, Sentence};
 
-/// What was asked for a file: an entry of Dolphin's menu, and the `sync`
-/// command that does the same.
+/// What was asked for a file: an entry of Dolphin's menu or of the list one
+/// opens, and the `sync` command that does the same.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Operation {
     /// "Always keep on this device", checked; `sync pin`.
@@ -31,10 +32,16 @@ pub enum Operation {
     FreeUp,
     /// "Open in OneDrive"; `sync open`.
     OpenOnline,
+    /// "Version History…", the list of a file's revisions; `sync versions`. A revision is what
+    /// OneDrive, and every sentence here, calls a version: `version` names a version of an
+    /// item in the store.
+    RevisionHistory,
+    /// "Restore" in that list; `sync restore-version`.
+    RestoreRevision,
 }
 
 impl Operation {
-    pub const ALL: [Operation; 4] = [Self::Keep, Self::Unpin, Self::FreeUp, Self::OpenOnline];
+    pub const ALL: [Operation; 6] = [Self::Keep, Self::Unpin, Self::FreeUp, Self::OpenOnline, Self::RevisionHistory, Self::RestoreRevision];
 }
 
 /// One of something for each [`Operation`].
@@ -44,11 +51,19 @@ pub struct ByOperation<T> {
     pub unpin: T,
     pub free_up: T,
     pub open_online: T,
+    pub revision_history: T,
+    pub restore_revision: T,
 }
 
 impl<T: Copy> ByOperation<T> {
     pub const fn every(one: T) -> Self {
-        Self { keep: one, unpin: one, free_up: one, open_online: one }
+        Self { keep: one, unpin: one, free_up: one, open_online: one, revision_history: one, restore_revision: one }
+    }
+
+    /// The same, with `revision_history` and `restore_revision` for the two operations on
+    /// a file's revisions.
+    pub const fn with_revisions(self, revision_history: T, restore_revision: T) -> Self {
+        Self { revision_history, restore_revision, ..self }
     }
 
     pub const fn of(&self, operation: Operation) -> T {
@@ -57,13 +72,22 @@ impl<T: Copy> ByOperation<T> {
             Operation::Unpin => self.unpin,
             Operation::FreeUp => self.free_up,
             Operation::OpenOnline => self.open_online,
+            Operation::RevisionHistory => self.revision_history,
+            Operation::RestoreRevision => self.restore_revision,
         }
     }
 }
 
 impl<T> ByOperation<T> {
     pub fn map<U>(&self, f: impl Fn(&T) -> U) -> ByOperation<U> {
-        ByOperation { keep: f(&self.keep), unpin: f(&self.unpin), free_up: f(&self.free_up), open_online: f(&self.open_online) }
+        ByOperation {
+            keep: f(&self.keep),
+            unpin: f(&self.unpin),
+            free_up: f(&self.free_up),
+            open_online: f(&self.open_online),
+            revision_history: f(&self.revision_history),
+            restore_revision: f(&self.restore_revision),
+        }
     }
 }
 
@@ -74,6 +98,8 @@ impl<T> ByOperation<Option<T>> {
             Operation::Unpin => self.unpin.as_ref(),
             Operation::FreeUp => self.free_up.as_ref(),
             Operation::OpenOnline => self.open_online.as_ref(),
+            Operation::RevisionHistory => self.revision_history.as_ref(),
+            Operation::RestoreRevision => self.restore_revision.as_ref(),
         }
     }
 }
@@ -98,9 +124,9 @@ pub struct RefusalText {
 const OF_ONE: ByOperation<Option<&str>> = ByOperation::every(None);
 
 /// The list form of the operations that take several paths; "Open in
-/// OneDrive" takes one.
+/// OneDrive" and the operations on a file's revisions take one.
 const fn listed(keep: &'static str, unpin: &'static str, free_up: &'static str) -> ByOperation<Option<&'static str>> {
-    ByOperation { keep: Some(keep), unpin: Some(unpin), free_up: Some(free_up), open_online: None }
+    ByOperation { keep: Some(keep), unpin: Some(unpin), free_up: Some(free_up), open_online: None, revision_history: None, restore_revision: None }
 }
 
 /// A refusal told the same for every operation.
@@ -108,9 +134,20 @@ const fn every(refusal: Refusal, sentence: Sentence) -> RefusalText {
     RefusalText { refusal, sentence: ByOperation::every(Some(sentence)), without_detail: None, several: OF_ONE }
 }
 
-/// [`every`], with one list form for the operations that take several paths.
-const fn every_listed(refusal: Refusal, sentence: Sentence, several: &'static str) -> RefusalText {
-    RefusalText { refusal, sentence: ByOperation::every(Some(sentence)), without_detail: None, several: listed(several, several, several) }
+/// One sentence for the operations on what is kept on this device and its page, with one
+/// list form for those that take several paths, and `restore` for a restore of a revision.
+const fn kept_and_listed(refusal: Refusal, sentence: Sentence, several: &'static str, restore: Option<Sentence>) -> RefusalText {
+    RefusalText {
+        refusal,
+        sentence: ByOperation::every(Some(sentence)).with_revisions(None, restore),
+        without_detail: None,
+        several: listed(several, several, several),
+    }
+}
+
+/// A refusal with a sentence for the operations on a file's revisions alone.
+const fn of_revisions(refusal: Refusal, revision_history: Option<Sentence>, restore_revision: Option<Sentence>) -> RefusalText {
+    RefusalText { refusal, sentence: ByOperation::every(None).with_revisions(revision_history, restore_revision), without_detail: None, several: OF_ONE }
 }
 
 /// A refusal with no sentence of its own for a file operation.
@@ -137,14 +174,34 @@ const OUTSIDE: Sentence = Each {
 // the failure may be any path of the call.
 const NOT_ALLOWED_KEPT: Sentence = Desktop("Could not change what is kept on this device: {detail}");
 
+const NO_REVISIONS_NOT_MANAGED: Sentence =
+    Same("“{file}” is not a OneDrive file: it is a file of your own in the sync folder, so OneDrive keeps no versions of it.");
+
+const NO_REVISIONS_OUTSIDE: Sentence = Each {
+    desktop: "“{file}” is not inside any of KOneDrive's folders, so OneDrive keeps no versions of it.",
+    command_line: "{file}: only files inside the sync folder{folder} have versions in OneDrive — not symbolic links, or anything outside it.",
+};
+
+const NO_REVISIONS_NOT_UPLOADED: Sentence = Each {
+    desktop: "“{file}” is not uploaded yet, so OneDrive keeps no versions of it.",
+    command_line: "{file} is not uploaded yet, so OneDrive keeps no versions of it. It has them once it is uploaded (`{prefix} sync upload-queue`).",
+};
+
+const NO_REVISIONS_FOLDER: Sentence = Each {
+    desktop: "“{file}” is a folder: OneDrive keeps versions of files alone.",
+    command_line: "{file} is a folder: OneDrive keeps versions of files alone.",
+};
+
 /// Every name of [`Refusal`], in its order.
-pub static REFUSALS: [RefusalText; 27] = [
+pub static REFUSALS: [RefusalText; 30] = [
     as_failed(Refusal::NotEmpty),
-    as_failed(Refusal::Unsupported),
-    every_listed(
+    // A folder has no revisions; registering one that cannot be used is the command line's.
+    of_revisions(Refusal::Unsupported, Some(NO_REVISIONS_FOLDER), Some(NO_REVISIONS_FOLDER)),
+    kept_and_listed(
         Refusal::InUse,
         Same("“{file}” is open in another program, so its space cannot be freed right now. Close it there and try again."),
         "{files}: one of these is open in another program, so its space cannot be freed right now. Close it there and try again.",
+        Some(Same("“{file}” is open for writing in another program, so nothing was restored. Close it there and try again.")),
     ),
     // The command line says how to register a folder, as for any of its commands.
     every(Refusal::NoRoot, Desktop("The folder holding “{file}” is no longer registered with KOneDrive, so nothing was done with it.")),
@@ -157,6 +214,8 @@ pub static REFUSALS: [RefusalText; 27] = [
                 "“{file}” is not a OneDrive file: it is a file of your own in the sync folder, and KOneDrive never frees the space of a file it could not download again.",
             )),
             open_online: Some(Same(NOT_MANAGED_OPEN)),
+            revision_history: Some(NO_REVISIONS_NOT_MANAGED),
+            restore_revision: Some(NO_REVISIONS_NOT_MANAGED),
         },
         without_detail: None,
         several: listed(
@@ -165,10 +224,11 @@ pub static REFUSALS: [RefusalText; 27] = [
             "{files}: one of these is not a OneDrive file but a file of your own in the sync folder, and KOneDrive never frees the space of a file it could not download again.",
         ),
     },
-    every_listed(
+    kept_and_listed(
         Refusal::NotHydrated,
         Same("“{file}” is being downloaded, so its space cannot be freed yet: try again once it is downloaded."),
         "{files}: one of these is being downloaded, so its space cannot be freed yet: try again once it is downloaded.",
+        None,
     ),
     RefusalText {
         refusal: Refusal::ModifiedLocally,
@@ -183,6 +243,11 @@ pub static REFUSALS: [RefusalText; 27] = [
             }),
             free_up: Some(Same(MODIFIED_FREE)),
             open_online: None,
+            revision_history: None,
+            restore_revision: Some(Each {
+                desktop: "“{file}” was changed here and is not uploaded yet, so nothing was restored. Try again once it is uploaded.",
+                command_line: "{file} was changed here and is not uploaded yet, so nothing was restored. Try again once it is uploaded (`{prefix} sync upload-queue` shows what waits).",
+            }),
         },
         without_detail: None,
         several: listed(MODIFIED_SEVERAL, MODIFIED_SEVERAL, MODIFIED_SEVERAL),
@@ -197,6 +262,8 @@ pub static REFUSALS: [RefusalText; 27] = [
                 desktop: "“{file}” is not inside any of KOneDrive's folders, so it has no page in OneDrive.",
                 command_line: "{file}: only files and folders inside the sync folder{folder}, and the folder itself, have a page in OneDrive — not symbolic links, or anything outside it.",
             }),
+            revision_history: Some(NO_REVISIONS_OUTSIDE),
+            restore_revision: Some(NO_REVISIONS_OUTSIDE),
         },
         without_detail: None,
         several: OF_ONE,
@@ -212,17 +279,29 @@ pub static REFUSALS: [RefusalText; 27] = [
                 desktop: "The account is not signed in, so OneDrive cannot be asked for the page of “{file}”. Sign in and try again.",
                 command_line: "The account is not signed in, so OneDrive cannot be asked for the page of {file}. Sign in with `{prefix} login` and try again.",
             }),
+            revision_history: Some(Each {
+                desktop: "The account is not signed in, so OneDrive cannot be asked for the versions of “{file}”. Sign in and try again.",
+                command_line: "The account is not signed in, so OneDrive cannot be asked for the versions of {file}. Sign in with `{prefix} login` and try again.",
+            }),
+            restore_revision: Some(Each {
+                desktop: "The account is not signed in, so nothing was restored. Sign in and try again.",
+                command_line: "The account is not signed in, so nothing was restored. Sign in with `{prefix} login` and try again.",
+            }),
         },
         without_detail: None,
         several: OF_ONE,
     },
-    every(
-        Refusal::NoSource,
-        Each {
+    // Of a download alone.
+    RefusalText {
+        refusal: Refusal::NoSource,
+        sentence: ByOperation::every(Some(Each {
             desktop: "The folder is not connected to OneDrive yet, so “{file}” cannot be downloaded. Try again in a moment.",
             command_line: "The folder is not connected to OneDrive yet, so {file} cannot be downloaded. Try again in a moment.",
-        },
-    ),
+        }))
+        .with_revisions(None, None),
+        without_detail: None,
+        several: OF_ONE,
+    },
     as_failed(Refusal::NoConflict),
     RefusalText {
         refusal: Refusal::NotAllowed,
@@ -231,6 +310,8 @@ pub static REFUSALS: [RefusalText; 27] = [
             unpin: Some(NOT_ALLOWED_KEPT),
             free_up: Some(Desktop("Could not free up space: {detail}")),
             open_online: Some(NOT_ALLOWED_KEPT),
+            revision_history: None,
+            restore_revision: None,
         },
         without_detail: None,
         several: OF_ONE,
@@ -250,6 +331,8 @@ pub static REFUSALS: [RefusalText; 27] = [
                 desktop: "“{file}” is not uploaded yet, so it has no page in OneDrive.",
                 command_line: "{file} is not uploaded yet, so it has no page in OneDrive. It can be opened there once it is uploaded (`{prefix} sync upload-queue`).",
             }),
+            revision_history: Some(NO_REVISIONS_NOT_UPLOADED),
+            restore_revision: Some(NO_REVISIONS_NOT_UPLOADED),
         },
         without_detail: None,
         several: OF_ONE,
@@ -265,7 +348,40 @@ pub static REFUSALS: [RefusalText; 27] = [
     as_failed(Refusal::NotUp),
     as_failed(Refusal::Failed),
     as_failed(Refusal::WritesNotAllowed),
-    as_failed(Refusal::ModeNotGranted),
+    of_revisions(
+        Refusal::ModeNotGranted,
+        None,
+        Some(Each {
+            desktop: "The account is read-only, so nothing was restored. Switch it to read-write and try again.",
+            command_line: "The account is read-only, so nothing was restored. Switch it to read-write with `{prefix} account mode read-write` and try again.",
+        }),
+    ),
+    of_revisions(
+        Refusal::ItemChanged,
+        Some(Same("“{file}” is not in OneDrive any more.")),
+        Some(Each {
+            desktop: "“{file}” changed in OneDrive after its versions were read, so nothing was restored. Reload the versions and choose again.",
+            // A path command takes no `--account`: the path decides it.
+            command_line: "{file} changed in OneDrive after its versions were read, so nothing was restored. List its versions again with `konedrivectl sync versions` and that path, and choose again.",
+        }),
+    ),
+    of_revisions(
+        Refusal::Paused,
+        None,
+        Some(Each {
+            desktop: "Syncing is paused, so nothing was restored. Resume syncing, or choose Sync Anyway when it paused by itself (a metered connection, the battery), and try again.",
+            command_line: "Syncing is paused, so nothing was restored. Resume it with `{prefix} sync resume`, or with `{prefix} sync anyway` when it paused by itself (a metered connection, the battery), and try again.",
+        }),
+    ),
+    // A throttled download (`Hydrate`) is told as any failure: the daemon's message says how long.
+    of_revisions(
+        Refusal::Throttled,
+        None,
+        Some(Each {
+            desktop: "OneDrive asked KOneDrive to wait, so nothing was restored. Try again in a few minutes.",
+            command_line: "{file} was not restored: {detail}. Try again after that.",
+        }),
+    ),
     as_failed(Refusal::InvalidArgs),
     as_failed(Refusal::BusFailed),
     as_failed(Refusal::UnknownObject),
@@ -282,6 +398,8 @@ pub const FAILED: ByOperation<&str> = ByOperation {
     unpin: "Unpinning “{file}” failed: {detail}",
     free_up: "Freeing up “{file}” failed: {detail}",
     open_online: "Opening “{file}” in OneDrive failed: {detail}",
+    revision_history: "Reading the versions of “{file}” failed: {detail}",
+    restore_revision: "Restoring a version of “{file}” failed: {detail}",
 };
 
 /// [`FAILED`] on the command line, of several paths none of which the
@@ -291,7 +409,14 @@ pub const FAILED_SEVERAL: ByOperation<Option<&str>> =
 
 /// "…, so “file” was not {was not}.": how the plugin says a file was not
 /// changed, in a sentence that is the same for every operation.
-pub const WAS_NOT: ByOperation<&str> = ByOperation { keep: "kept on this device", unpin: "unpinned", free_up: "freed up", open_online: "opened in OneDrive" };
+pub const WAS_NOT: ByOperation<&str> = ByOperation {
+    keep: "kept on this device",
+    unpin: "unpinned",
+    free_up: "freed up",
+    open_online: "opened in OneDrive",
+    revision_history: "looked up in OneDrive",
+    restore_revision: "restored to an earlier version",
+};
 
 /// The plugin's alone: the call never reached a running daemon.
 pub const NOT_RUNNING: &str = "KOneDrive is not running, so “{file}” was not {was not}. Start it with “systemctl --user start konedrived” and try again.";
@@ -302,6 +427,8 @@ pub const STOPPED: ByOperation<&str> = ByOperation {
     unpin: "KOneDrive stopped before it finished unpinning “{file}”. Its emblem shows whether it is still pinned; if it is, start KOneDrive again (“systemctl --user start konedrived”) and try again.",
     free_up: "KOneDrive stopped before it finished freeing up “{file}”. Its emblem shows whether it still takes space; if it does, start KOneDrive again (“systemctl --user start konedrived”) and try again.",
     open_online: "KOneDrive stopped before it found the page of “{file}” in OneDrive. Start KOneDrive again (“systemctl --user start konedrived”) and try again.",
+    revision_history: "KOneDrive stopped before OneDrive told the versions of “{file}”. Start KOneDrive again (“systemctl --user start konedrived”) and try again.",
+    restore_revision: "KOneDrive stopped before OneDrive answered the restore of “{file}”, which may have been made all the same. Start KOneDrive again (“systemctl --user start konedrived”) and look at its versions.",
 };
 
 /// The plugin's alone: the file was not sent, since an earlier call for it

@@ -127,6 +127,7 @@ async fn handle(shared: &Shared, request: hyper::Request<Incoming>) -> Response<
         Err(e) => return plain(StatusCode::BAD_GATEWAY, format!("the proxy could not reach OneDrive: {}", e.without_url())),
     };
     let status = answer.status();
+    shared.guard.answered(status.as_u16());
     let mut headers = answer.headers().clone();
     strip_hop_by_hop(&mut headers);
     headers.remove(header::CONTENT_LENGTH);

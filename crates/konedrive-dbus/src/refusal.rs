@@ -13,7 +13,7 @@ use crate::error_name;
 
 /// Every name a call to the daemon is refused under.
 ///
-/// The first twenty-one are the daemon's own, under [`ERROR_PREFIX`](crate::ERROR_PREFIX);
+/// The first twenty-four are the daemon's own, under [`ERROR_PREFIX`](crate::ERROR_PREFIX);
 /// then the bus's names the daemon and its object server answer with; and a name this build
 /// does not know, kept as it came ([`Refusal::Other`]).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -62,6 +62,13 @@ pub enum Refusal {
     WritesNotAllowed,
     /// The account is read-only, or its token cannot write.
     ModeNotGranted,
+    /// The file is not what was read of it: it changed in OneDrive, or is gone from there,
+    /// since; the message says which.
+    ItemChanged,
+    /// Nothing is sent to OneDrive while the account's sync is paused.
+    Paused,
+    /// OneDrive asked the account to wait; the message says how long.
+    Throttled,
     /// The bus's `InvalidArgs`: a label, a client ID, a tenant, a mode or a choice that is not one.
     InvalidArgs,
     /// The bus's `Failed`: what the accounts and `config.toml` refuse with no name of
@@ -81,7 +88,7 @@ pub enum Refusal {
 
 impl Refusal {
     /// Every variant but [`Refusal::Other`].
-    pub const ALL: [Refusal; 27] = [
+    pub const ALL: [Refusal; 30] = [
         Self::NotEmpty,
         Self::Unsupported,
         Self::InUse,
@@ -103,6 +110,9 @@ impl Refusal {
         Self::Failed,
         Self::WritesNotAllowed,
         Self::ModeNotGranted,
+        Self::ItemChanged,
+        Self::Paused,
+        Self::Throttled,
         Self::InvalidArgs,
         Self::BusFailed,
         Self::UnknownObject,
@@ -135,6 +145,9 @@ impl Refusal {
             Self::Failed => "org.konedrive.Error.Failed",
             Self::WritesNotAllowed => "org.konedrive.Error.WritesNotAllowed",
             Self::ModeNotGranted => "org.konedrive.Error.ModeNotGranted",
+            Self::ItemChanged => "org.konedrive.Error.ItemChanged",
+            Self::Paused => "org.konedrive.Error.Paused",
+            Self::Throttled => "org.konedrive.Error.Throttled",
             Self::InvalidArgs => "org.freedesktop.DBus.Error.InvalidArgs",
             Self::BusFailed => "org.freedesktop.DBus.Error.Failed",
             Self::UnknownObject => "org.freedesktop.DBus.Error.UnknownObject",

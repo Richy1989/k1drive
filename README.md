@@ -26,6 +26,7 @@ Dolphin shows the state of every file.
   <img src="dolphin/icons/syncing.svg" width="18" alt="syncing">
   <img src="dolphin/icons/upload-blocked.svg" width="18" alt="cannot upload">
   ([what they mean](docs/user-guide.md#dolphin)).
+- **Earlier versions of a file**: see them and restore one, in Dolphin or from the command line.
 - **Previews without downloading**: thumbnails of photos, videos and documents come from OneDrive.
 - **Pause** for a few hours, or by itself on a metered connection or on battery.
 - **The command line**: `konedrivectl` does everything the window does.

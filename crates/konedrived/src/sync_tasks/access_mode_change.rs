@@ -37,7 +37,8 @@
 //! closes of files that were open); then the steps towards OneDrive that still run are
 //! waited for (`RunningSteps::list_steps` has none of the classes `Content` and
 //! `Metadata` left; a step whose answer was lost goes on reading what became of its
-//! request, which a token that cannot write may do).
+//! request, which a token that cannot write may do), and with them the restores of a
+//! revision whose request is in flight (`RestoreRequests`), under the same bound.
 //! **To read-write:** the mount's switch, then the hold off (which wakes the plan).
 //!
 //! **Tested without the rest:**
@@ -45,6 +46,7 @@
 // test: the_switch_to_read_only_returns_only_when_no_step_towards_onedrive_runs
 // test: only_a_step_that_sends_content_or_metadata_is_a_step_towards_onedrive
 // test: a_step_towards_onedrive_that_does_not_end_holds_the_switch_for_its_bound_and_is_said
+// test: the_switch_to_read_only_returns_only_when_no_restore_request_is_in_flight
 // test: a_switch_to_read_only_of_a_mount_whose_thread_is_gone_is_an_error_and_the_hold_stands
 // test: a_mount_whose_take_down_was_asked_is_not_switched_to_read_write
 // test: the_wanted_access_mode_is_the_mounts_and_the_holds_before_any_plan
@@ -53,6 +55,7 @@
 
 use crate::config::Mode;
 use crate::mount::ItemMount;
+use crate::sync_parts::restore_requests::RestoreRequests;
 use crate::sync_parts::running_steps::{RunningStep, RunningSteps, StepClass};
 use crate::sync_parts::sending_holds::SendingHolds;
 use crate::sync_parts::sync_plan_wake::{SyncPlanWake, WakeCause};
@@ -81,7 +84,8 @@ fn has_step_towards_onedrive(steps: &[RunningStep]) -> bool {
 }
 
 /// Switches the folder to read-only: the order of the module's doc. Answers when the
-/// folder takes no change, sends nothing, and no step towards OneDrive runs. The tasks go
+/// folder takes no change, sends nothing, and no step towards OneDrive runs nor any
+/// restore's request is in flight. The tasks go
 /// on. Called by the owner of the folder's state (`AccountFolder::hold_unsent_changes`,
 /// and `follow_mode` for a folder that follows an account that turned read-only for a
 /// cause of its own), with the parts of the running sync; how many changes stay unsent is
@@ -95,13 +99,13 @@ fn has_step_towards_onedrive(steps: &[RunningStep]) -> bool {
 /// the Graph client. Whether the account gives its token up all the same is the
 /// caller's: a request sent under a token that cannot write is refused, and that
 /// refusal is kept.
-pub(crate) async fn switch_to_read_only(mount: &ItemMount, sending_holds: &SendingHolds, running_steps: &RunningSteps) -> Result<StepsTowardsOneDrive, String> {
+pub(crate) async fn switch_to_read_only(mount: &ItemMount, sending_holds: &SendingHolds, running_steps: &RunningSteps, restore_requests: &RestoreRequests) -> Result<StepsTowardsOneDrive, String> {
     // Nothing towards OneDrive is started from here on.
     sending_holds.set_folder_read_only(true);
     let switched = mount.switch_to_read_only().await;
     let waited_since = tokio::time::Instant::now();
     let mut steps = StepsTowardsOneDrive::Ended;
-    while has_step_towards_onedrive(&running_steps.list_steps()) {
+    while has_step_towards_onedrive(&running_steps.list_steps()) || restore_requests.has_request_in_flight() {
         if waited_since.elapsed() >= RUNNING_STEPS_WAITED_FOR {
             tracing::warn!("a step towards OneDrive still runs {} s after the folder was switched to read-only; the switch goes on", RUNNING_STEPS_WAITED_FOR.as_secs());
             steps = StepsTowardsOneDrive::StillRunning;

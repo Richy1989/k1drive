@@ -1,6 +1,9 @@
 #include "syncclient.h"
 
+#include <KLocalizedString>
+
 #include <QDBusArgument>
+#include <QDBusError>
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
@@ -76,7 +79,84 @@ MenuAnswer menuAnswerFrom(const QVariantMap &answer)
     if (!result.openOnlinePath.isEmpty()) {
         result.openOnline = offerFrom(answer.value(QStringLiteral("open-online")).toString());
     }
+    // Revisions() is called with the one path of `paths`.
+    if (result.paths.size() == 1) {
+        result.revisionHistory = offerFrom(answer.value(QStringLiteral("revision-history")).toString());
+    }
     return result;
+}
+
+const QDBusArgument &operator>>(const QDBusArgument &argument, FileRevision &revision)
+{
+    argument.beginStructure();
+    argument >> revision.id >> revision.modifiedAt >> revision.modifiedBy >> revision.size;
+    argument.endStructure();
+    return argument;
+}
+
+namespace
+{
+/// `call` sent on `bus` -- or, with no session bus, never sent: then the
+/// answer is an error already, which a watcher hands over as any other, on
+/// the event loop. A call that was never sent is never answered, and a
+/// watcher of it never says it finished: whoever waits for it would wait
+/// for good.
+QDBusPendingCall sent(const QDBusConnection &bus, const QDBusMessage &call, int timeout)
+{
+    if (!bus.isConnected()) {
+        return QDBusPendingCall::fromError(
+            QDBusError(QDBusError::Disconnected, i18nc("@info the reason a call to KOneDrive failed", "there is no session bus, so KOneDrive was not asked")));
+    }
+    return bus.asyncCall(call, timeout);
+}
+
+/// The answer of Revisions, if it is one: an eTag and a(sxsx).
+std::optional<FileRevisions> revisionsFrom(const QDBusMessage &reply)
+{
+    const QList<QVariant> arguments = reply.arguments();
+    if (reply.signature() != QLatin1String("sa(sxsx)") || arguments.size() != 2) {
+        return std::nullopt;
+    }
+    return FileRevisions{arguments.at(0).toString(), qdbus_cast<QList<FileRevision>>(arguments.at(1).value<QDBusArgument>())};
+}
+} // namespace
+
+void SyncClient::askRevisions(const QString &path, QObject *context, const std::function<void(const std::optional<FileRevisions> &, const QString &why)> &answered)
+{
+    QDBusMessage call = QDBusMessage::createMethodCall(ServiceName, ObjectPath, InterfaceName, QStringLiteral("Revisions"));
+    call << path;
+    auto *watcher = new QDBusPendingCallWatcher(sent(m_bus, call, CallTimeout), context);
+    connect(watcher, &QDBusPendingCallWatcher::finished, context, [path, answered](QDBusPendingCallWatcher *finished) {
+        finished->deleteLater();
+        const QDBusMessage reply = finished->reply();
+        if (reply.type() == QDBusMessage::ErrorMessage) {
+            answered(std::nullopt, refusalText(Operation::RevisionHistory, {path, reply.errorName(), reply.errorMessage()}));
+            return;
+        }
+        const std::optional<FileRevisions> revisions = revisionsFrom(reply);
+        if (!revisions) {
+            const QString signature = reply.signature();
+            answered(std::nullopt, refusalText(Operation::RevisionHistory, {path, QStringLiteral("org.freedesktop.DBus.Error.InvalidSignature"), signature}));
+            return;
+        }
+        answered(revisions, QString());
+    });
+}
+
+void SyncClient::restoreRevision(const QString &path, const QString &etag, const QString &revisionId, QObject *context, const std::function<void(const QString &why)> &answered)
+{
+    QDBusMessage call = QDBusMessage::createMethodCall(ServiceName, ObjectPath, InterfaceName, QStringLiteral("RestoreRevision"));
+    call << path << etag << revisionId;
+    auto *watcher = new QDBusPendingCallWatcher(sent(m_bus, call, CallTimeout), context);
+    connect(watcher, &QDBusPendingCallWatcher::finished, context, [path, answered](QDBusPendingCallWatcher *finished) {
+        finished->deleteLater();
+        const QDBusMessage reply = finished->reply();
+        if (reply.type() == QDBusMessage::ErrorMessage) {
+            answered(refusalText(Operation::RestoreRevision, {path, reply.errorName(), reply.errorMessage()}));
+        } else {
+            answered(QString());
+        }
+    });
 }
 
 void SyncClient::askMenu(const QStringList &paths, QObject *context, const std::function<void(const std::optional<MenuAnswer> &)> &answered)
@@ -114,7 +194,8 @@ void SyncClient::askMenu(const QStringList &paths, QObject *context, const std::
 
 void SyncClient::start(Operation operation, const QStringList &paths)
 {
-    if (paths.isEmpty()) {
+    // RevisionDialog's calls are askRevisions() and restoreRevision().
+    if (paths.isEmpty() || operation == Operation::RevisionHistory || operation == Operation::RestoreRevision) {
         return;
     }
 
@@ -178,6 +259,10 @@ void SyncClient::start(Operation operation, const QStringList &paths)
     case Operation::OpenOnline:
         method = QStringLiteral("WebUrl");
         break;
+    case Operation::RevisionHistory:
+    case Operation::RestoreRevision:
+        // Not made here: left above.
+        return;
     }
     QDBusMessage call = QDBusMessage::createMethodCall(ServiceName, ObjectPath, InterfaceName, method);
     if (operation == Operation::OpenOnline) {
@@ -188,7 +273,7 @@ void SyncClient::start(Operation operation, const QStringList &paths)
     for (const QString &path : std::as_const(toSend)) {
         m_waiting.insert(path);
     }
-    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(call, CallTimeout), this);
+    auto *watcher = new QDBusPendingCallWatcher(sent(m_bus, call, CallTimeout), this);
     connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, request, report, toSend, operation](QDBusPendingCallWatcher *finished) {
         finished->deleteLater();
         for (const QString &path : toSend) {

@@ -34,11 +34,16 @@
 // "Open in OneDrive" is the same kind of call, WebUrl(s) -> s for one path:
 // the daemon asks OneDrive for the address, which takes as long as the
 // network does, and this class only hands the address on. It opens nothing.
+//
+// "Version History…" lists a file's revisions, Revisions(s) -> (s, a(sxsx)),
+// and restores one, RestoreRevision(sss): calls of one file each, made for
+// RevisionDialog and answered to it alone, as the network allows.
 
 #pragma once
 
 #include "refusaltext.h"
 
+#include <QDBusArgument>
 #include <QDBusConnection>
 #include <QObject>
 #include <QSet>
@@ -81,12 +86,37 @@ struct MenuAnswer {
     Offer openOnline = Offer::Hidden;
     /// What WebUrl() is called with.
     QString openOnlinePath;
+    /// "Version History…": for one file, the one path of `paths`.
+    Offer revisionHistory = Offer::Hidden;
+};
+
+/// One revision OneDrive keeps of a file (Files.Revisions).
+struct FileRevision {
+    /// What RestoreRevision() names ("3.0").
+    QString id;
+    /// When it was saved, in Unix seconds; 0 when OneDrive did not say.
+    qint64 modifiedAt = 0;
+    /// Who saved it; empty when OneDrive did not say.
+    QString modifiedBy;
+    /// Its size in bytes; -1 when OneDrive did not say.
+    qint64 size = -1;
+};
+
+/// What Files.Revisions answers: the file's eTag in OneDrive now, which
+/// RestoreRevision() names, and its revisions, newest first: the first is
+/// its current content.
+struct FileRevisions {
+    QString etag;
+    QList<FileRevision> revisions;
 };
 
 /// A property of the heading of KOneDrive's entries in a menu: true while
 /// the entries wait for the daemon's answer, false once they are set from it
 /// (or hidden for the lack of one).
 inline constexpr char WaitingProperty[] = "konedriveWaiting";
+
+/// A revision out of Revisions' a(sxsx).
+const QDBusArgument &operator>>(const QDBusArgument &argument, FileRevision &revision);
 
 /// The answer out of the daemon's map. A key that is missing, or a value this
 /// plugin does not know, hides its entry; so does an entry with nothing to
@@ -130,8 +160,22 @@ public:
     /// waiting and not past the cap; those are reported along with whatever
     /// refusal the call itself comes back with. Operation::OpenOnline is
     /// WebUrl(path), for the first path alone, under the same rules; its
-    /// answer is announced with webUrlReady().
+    /// answer is announced with webUrlReady(). The operations on revisions
+    /// are not made here: askRevisions() and restoreRevision() make them.
+    /// With no session bus nothing is sent, and every path is refused at
+    /// once, as these two refuse theirs.
     void start(Operation operation, const QStringList &paths);
+
+    /// Revisions(path), with no timeout: `answered` is called later with the
+    /// revisions -- or with `std::nullopt` and the sentence why there are
+    /// none, which says when there was no session bus to ask on. The call
+    /// belongs to `context`, as askMenu()'s does.
+    void askRevisions(const QString &path, QObject *context, const std::function<void(const std::optional<FileRevisions> &, const QString &why)> &answered);
+
+    /// RestoreRevision(path, etag, revisionId), with no timeout: `answered`
+    /// is called later with an empty sentence once OneDrive restored it, or
+    /// with the sentence why it did not. The call belongs to `context`.
+    void restoreRevision(const QString &path, const QString &etag, const QString &revisionId, QObject *context, const std::function<void(const QString &why)> &answered);
 
 Q_SIGNALS:
     /// A message for the user about files the daemon did not do what was

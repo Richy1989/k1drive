@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use clap::{Parser, ValueEnum};
-use konedrived::config::Config;
+use konedrived::config::{Config, DriveId};
 use url::Url;
 
 use crate::guard::Caps;
@@ -53,6 +53,9 @@ pub enum Only {
     Placeholders,
     /// A write in the drive sends a notification on its Socket.IO endpoint (issue #54).
     Notifications,
+    /// The restore of a file's earlier revision: its guard, its answer, and what it changes
+    /// (issue #64).
+    Revisions,
 }
 
 /// The run the arguments describe, or why it is refused.
@@ -65,7 +68,7 @@ pub fn options(args: &Args) -> Result<Options, String> {
         upstream: Url::parse(GRAPH).expect("Graph's base"),
         token,
         read_only_token,
-        test_drive: args.graph_test_drive.clone(),
+        test_drive: DriveId::new(args.graph_test_drive.as_str()).ok_or("--graph-test-drive is empty")?,
         config,
         caps: Caps::default(),
         run_id: format!("run-{now}-{}", std::process::id()),

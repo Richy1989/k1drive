@@ -86,6 +86,8 @@ pub(super) enum PathAction {
     Unpin,
     Free,
     Open,
+    Revisions,
+    RestoreRevision,
 }
 
 impl PathAction {
@@ -98,6 +100,8 @@ impl PathAction {
             PathAction::Unpin => SyncAction::Unpin(named),
             PathAction::Free => SyncAction::Free(named),
             PathAction::Open => SyncAction::Open(named),
+            PathAction::Revisions => SyncAction::Revisions(named),
+            PathAction::RestoreRevision => SyncAction::RestoreRevision(named),
         }
     }
 }

@@ -37,7 +37,7 @@ use super::write_operation_thread::WriteOperationThread;
 /// The access mode of a folder: a read-only one refuses every change and shows no write bit;
 /// a read-write one takes changes, and its upload queue sends them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum AccessMode {
+pub(crate) enum AccessMode {
     ReadOnly,
     ReadWrite,
 }
@@ -64,7 +64,7 @@ impl AccessModeSwitch {
     }
 
     /// The folder's access mode now.
-    pub(super) fn access_mode(&self) -> AccessMode {
+    pub(crate) fn access_mode(&self) -> AccessMode {
         match self.state.load(Ordering::SeqCst) {
             READ_WRITE => AccessMode::ReadWrite,
             _ => AccessMode::ReadOnly,

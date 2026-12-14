@@ -40,7 +40,7 @@ fn main() -> ExitCode {
         }
     };
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a runtime");
-    println!("konedrive write test {} against drive {}", options.run_id, options.test_drive);
+    println!("konedrive write test {} against drive {}", options.run_id, options.test_drive.as_str());
     let (caps, run_id) = (options.caps, options.run_id.clone());
     match runtime.block_on(harness::run(options)) {
         Ended::Refused(why) => {

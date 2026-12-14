@@ -123,10 +123,16 @@ pub trait Files {
     /// `NotUploaded` for an item OneDrive does not have yet, `NotSignedIn`,
     /// and `Unreachable` when OneDrive does not answer.
     fn web_url(&self, path: &str) -> zbus::Result<String>;
+    /// The revisions OneDrive keeps of the file at `path`, newest first, and its eTag now.
+    /// Asks OneDrive and changes nothing.
+    fn revisions(&self, path: &str) -> zbus::Result<crate::rows::FileRevisions>;
+    /// Makes revision `revision_id` the current content of the file at `path` in OneDrive,
+    /// while the file there is still what `etag` (from `revisions`) says.
+    fn restore_revision(&self, path: &str, etag: &str, revision_id: &str) -> zbus::Result<()>;
     /// What a context menu may offer for the selection `paths`, under the keys of
     /// `dbus/org.konedrive.Files.xml`: `paths`, `always-keep`, `free-up`, `free-up-why`,
-    /// `open-online` and `open-online-path`. Changes nothing, opens no file, and is
-    /// never refused for a path it does not take.
+    /// `open-online`, `open-online-path` and `revision-history`. Changes nothing, opens no
+    /// file, and is never refused for a path it does not take.
     fn menu(&self, paths: &[&str]) -> zbus::Result<std::collections::HashMap<String, zbus::zvariant::OwnedValue>>;
 }
 

@@ -29,6 +29,10 @@ pub enum SyncAction<'a> {
     Free(&'a str),
     /// `sync open`: `Files.WebUrl`, with the path.
     Open(&'a str),
+    /// `sync versions`: `Files.Revisions`, with the path.
+    Revisions(&'a str),
+    /// `sync restore-version`: `Files.RestoreRevision`, with the path.
+    RestoreRevision(&'a str),
     /// `account remove`, with the account's label: `Accounts.Remove` forgets the
     /// folder as `Forget` does, and is refused under the same names.
     Remove(&'a str),
@@ -62,6 +66,8 @@ impl SyncAction<'_> {
             Self::Unpin(paths) => format!("no longer keeping {paths} on this device"),
             Self::Free(paths) => format!("freeing up {paths}"),
             Self::Open(path) => format!("opening {path} in OneDrive"),
+            Self::Revisions(path) => format!("reading the versions of {path}"),
+            Self::RestoreRevision(path) => format!("restoring a version of {path}"),
             Self::Remove(label) => format!("removing the account {label}"),
             Self::UploadQueue => "listing the changes waiting to upload".to_owned(),
             Self::Pause => "pausing the sync".to_owned(),
@@ -82,7 +88,9 @@ impl SyncAction<'_> {
             | Self::Pin(path)
             | Self::Unpin(path)
             | Self::Free(path)
-            | Self::Open(path) => path,
+            | Self::Open(path)
+            | Self::Revisions(path)
+            | Self::RestoreRevision(path) => path,
             Self::Forget
             | Self::Refresh
             | Self::Skipped
@@ -191,7 +199,7 @@ fn text_in(action: SyncAction<'_>, refusal: Option<&Refusal>, detail: &str, cont
     let path = action.path();
     let prefix = context.prefix();
     let told = folder::Told { action, detail, root: context.root, prefix, several: context.several };
-    let path_command = matches!(action, Hydrate(_) | Dehydrate(_) | Pin(_) | Unpin(_) | Free(_) | Open(_));
+    let path_command = matches!(action, Hydrate(_) | Dehydrate(_) | Pin(_) | Unpin(_) | Free(_) | Open(_) | Revisions(_) | RestoreRevision(_));
     // An account removed while this command ran: its object is gone.
     if refusal.is_some_and(Refusal::is_gone) && !path_command {
         return folder::text(&told, Some(&Refusal::NoAccount));
@@ -209,6 +217,13 @@ fn text_in(action: SyncAction<'_>, refusal: Option<&Refusal>, detail: &str, cont
                 several if matches!(action, Open(_)) => format!(
                     "{path} is not inside any account's sync folder ({}). Only what is inside one, and the \
                      folder itself, has a page in OneDrive",
+                    several.join(", ")
+                ),
+                [one] if matches!(action, Revisions(_) | RestoreRevision(_)) => {
+                    format!("{path} is not inside the sync folder ({one}). Only files inside it have versions in OneDrive")
+                }
+                several if matches!(action, Revisions(_) | RestoreRevision(_)) => format!(
+                    "{path} is not inside any account's sync folder ({}). Only files inside one have versions in OneDrive",
                     several.join(", ")
                 ),
                 [one] => format!(

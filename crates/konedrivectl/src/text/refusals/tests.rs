@@ -219,6 +219,38 @@ fn a_file_operation_is_told_in_the_catalogues_words() {
     );
 }
 
+/// `sync versions` and `sync restore-version` say the catalogue's sentences too; what
+/// holds a restore says what to do, and a suggested `sync versions` names no account: the
+/// path decides it.
+#[test]
+fn a_restore_is_told_what_holds_it() {
+    let told = |action, refusal: &str, detail: &str| {
+        let context = Context { root: "/r", prefix: "konedrivectl --account Test", ..Context::default() };
+        refusal_text_in(action, Some(&named(refusal)), detail, context)
+    };
+    let restore = SyncAction::RestoreRevision("/r/a.odt");
+    assert_eq!(
+        told(restore, "ItemChanged", "x"),
+        "/r/a.odt changed in OneDrive after its versions were read, so nothing was restored. List its versions again with `konedrivectl sync versions` and that path, and choose again."
+    );
+    assert_eq!(told(restore, "Paused", "x"), "Syncing is paused, so nothing was restored. Resume it with `konedrivectl --account Test sync resume`, or with \
+         `konedrivectl --account Test sync anyway` when it paused by itself (a metered connection, the battery), and try again.");
+    assert_eq!(
+        told(restore, "Throttled", "OneDrive asked the account to wait 30 s more"),
+        "/r/a.odt was not restored: OneDrive asked the account to wait 30 s more. Try again after that."
+    );
+    assert!(told(restore, "ModeNotGranted", "x").contains("`konedrivectl --account Test account mode read-write`"));
+    assert!(told(restore, "ModifiedLocally", "x").starts_with("/r/a.odt was changed here and is not uploaded yet, so nothing was restored."));
+    assert!(told(restore, "NotUp", "").starts_with("the sync folder (/r) is not up, so nothing was done."));
+    assert_eq!(
+        told(restore, "Unreachable", "no network; the version may have been restored all the same"),
+        "OneDrive could not be reached: no network; the version may have been restored all the same"
+    );
+    assert_eq!(told(SyncAction::Revisions("/r/d"), "Unsupported", "x"), "/r/d is a folder: OneDrive keeps versions of files alone.");
+    assert_eq!(told(SyncAction::Revisions("/r/a.odt"), "ItemChanged", "x"), "“/r/a.odt” is not in OneDrive any more.");
+    assert_eq!(told(SyncAction::Revisions("/r/a.odt"), "Failed", "bad answer"), "Reading the versions of “/r/a.odt” failed: bad answer");
+}
+
 /// Where the catalogue has no sentence for the command line, a file operation is told as
 /// this table tells its other commands: no folder. And a file a pin keeps is not freed up
 /// by `sync dehydrate`, which names the command that lets it go.

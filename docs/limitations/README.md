@@ -36,6 +36,7 @@ its text. An id is never given twice: a new entry takes the next number its lett
 - [F172](F172.md) — An unfinished upload holds its name in OneDrive with an empty file
 - [F304](F304.md) — A name OneDrive holds with an item the folder cannot show cannot be used here
 - [F295](F295.md) — "Open in OneDrive" opens under whichever personal account the browser is signed in to
+- [F305](F305.md) — A restore of a version is guarded by an eTag read just before it
 - [F300](F300.md) — No links, special files or extended attributes of the user's own in the folder
 
 ## What the desktop and the package decide

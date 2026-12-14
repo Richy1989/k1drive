@@ -16,11 +16,16 @@
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
 #include <QElapsedTimer>
+#include <QLabel>
+#include <QLocale>
 #include <QMenu>
+#include <QMessageBox>
+#include <QPushButton>
 #include <QScopeGuard>
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTest>
+#include <QTreeWidget>
 #include <QWidget>
 
 #include <memory>
@@ -35,6 +40,7 @@ const QString AlwaysKeep = QStringLiteral("konedrive_always_keep");
 const QString FreeUp = QStringLiteral("konedrive_free_up_space");
 const QString Section = QStringLiteral("konedrive_section");
 const QString OpenOnline = QStringLiteral("konedrive_open_online");
+const QString RevisionHistory = QStringLiteral("konedrive_revision_history");
 const QString SectionEnd = QStringLiteral("konedrive_section_end");
 const QString DaemonService = QStringLiteral("org.konedrive.Daemon");
 } // namespace
@@ -194,7 +200,7 @@ private Q_SLOTS:
     }
 
     /// actions() never waits for the daemon: it hands the entries over at
-    /// once, waiting -- the heading and the three of them, shown, disabled,
+    /// once, waiting -- the heading and the four of them, shown, disabled,
     /// unchecked -- and a click on one asks the daemon for nothing. The
     /// answer sets them when it comes.
     void theEntriesWaitForTheAnswer()
@@ -215,11 +221,11 @@ private Q_SLOTS:
         const qint64 took = clock.elapsed();
         QVERIFY2(took < m_fake->menuDelayMs / 2, qPrintable(QStringLiteral("actions() took %1 ms").arg(took)));
 
-        QCOMPARE(names(actions), (QStringList{Section, AlwaysKeep, FreeUp, OpenOnline, SectionEnd}));
+        QCOMPARE(names(actions), (QStringList{Section, AlwaysKeep, FreeUp, OpenOnline, RevisionHistory, SectionEnd}));
         QVERIFY(waiting(actions));
         QVERIFY(actions.first()->isSeparator() && actions.first()->isVisible());
         QCOMPARE(actions.first()->text(), QStringLiteral("OneDrive"));
-        for (const QString &name : {AlwaysKeep, FreeUp, OpenOnline}) {
+        for (const QString &name : {AlwaysKeep, FreeUp, OpenOnline, RevisionHistory}) {
             QAction *action = find(actions, name);
             QVERIFY2(action->isVisible() && !action->isEnabled() && !action->isChecked(), qPrintable(name));
             // A click before the answer: on the entry as it is, which is
@@ -316,7 +322,7 @@ private Q_SLOTS:
         QElapsedTimer clock;
         clock.start();
         const QList<QAction *> actions = plugin->actions(selection({doc}), nullptr);
-        QCOMPARE(actions.size(), 5);
+        QCOMPARE(actions.size(), 6);
         QCOMPARE(names(answered(actions)), QStringList());
         const qint64 took = clock.elapsed();
         for (QAction *action : actions) {
@@ -364,6 +370,45 @@ private Q_SLOTS:
         QVERIFY2(clock.elapsed() < konedrive::SyncClient::MenuAnswerTimeoutMs / 2, qPrintable(QStringLiteral("answered after %1 ms").arg(clock.elapsed())));
         QTest::qWait(100);
         QCOMPARE(answers, 1);
+    }
+
+    /// With no session bus no other call is sent either, so the bus answers
+    /// none of them: each is refused at once, on the event loop, saying why,
+    /// and nothing waits for good -- not Version History's Reload or Restore,
+    /// and not an entry of the menu.
+    void noSessionBusRefusesEveryCallAtOnce()
+    {
+        const QDBusConnection noBus(QStringLiteral("konedrive-test-no-such-bus"));
+        QVERIFY(!noBus.isConnected());
+        konedrive::SyncClient client(noBus);
+        QSignalSpy failed(&client, &konedrive::SyncClient::failed);
+        QObject context;
+        const QString file = QStringLiteral("/somewhere/doc.bin");
+        int answers = 0;
+        bool listed = true;
+        QString notListed;
+        QString notRestored;
+        client.askRevisions(file, &context, [&](const std::optional<konedrive::FileRevisions> &revisions, const QString &why) {
+            ++answers;
+            listed = revisions.has_value();
+            notListed = why;
+        });
+        client.restoreRevision(file, QStringLiteral("e1"), QStringLiteral("1.0"), &context, [&](const QString &why) {
+            ++answers;
+            notRestored = why;
+        });
+        client.start(konedrive::Operation::AlwaysKeep, {file});
+        QCOMPARE(answers, 0);
+        QTRY_COMPARE(answers, 2);
+        QVERIFY(!listed);
+        QCOMPARE(notListed, QStringLiteral("Reading the versions of “doc.bin” failed: there is no session bus, so KOneDrive was not asked"));
+        QCOMPARE(notRestored, QStringLiteral("Restoring a version of “doc.bin” failed: there is no session bus, so KOneDrive was not asked"));
+        QTRY_COMPARE(failed.size(), 1);
+        QCOMPARE(failed.first().first().toString(), QStringLiteral("Keeping “doc.bin” on this device failed: there is no session bus, so KOneDrive was not asked"));
+        // The path waits no more: asked again, it is sent again, and refused the same way.
+        client.start(konedrive::Operation::AlwaysKeep, {file});
+        QTRY_COMPARE(failed.size(), 2);
+        QCOMPARE(failed.last().first().toString(), failed.first().first().toString());
     }
 
     /// By the marks alone, before anything is asked: a selection with
@@ -462,7 +507,7 @@ private Q_SLOTS:
                 ours.append(action);
             }
         }
-        QCOMPARE(names(ours), (QStringList{Section, AlwaysKeep, FreeUp, OpenOnline, SectionEnd}));
+        QCOMPARE(names(ours), (QStringList{Section, AlwaysKeep, FreeUp, OpenOnline, RevisionHistory, SectionEnd}));
         QVERIFY(waiting(ours));
         QCOMPARE(names(answered(ours)), expected);
         QAction *heading = menu.findChild<QAction *>(Section);
@@ -473,6 +518,94 @@ private Q_SLOTS:
         QVERIFY(heading->isSeparator());
         QCOMPARE(heading->text(), QStringLiteral("OneDrive"));
         QVERIFY(find(actions, SectionEnd)->isSeparator());
+    }
+
+    /// "Version History…" is shown for one file as the daemon offers it --
+    /// disabled for one OneDrive does not have yet -- and opens the list of
+    /// its revisions, the current one first. Restore asks first, is never
+    /// offered for the current one, names the eTag the list was read with,
+    /// and reads the list again once OneDrive restored it; a refusal is said
+    /// in the dialog in the catalogue's words.
+    void revisionHistoryListsTheRevisionsAndRestoresOneAfterTheQuestion()
+    {
+        Tree tree;
+        QVERIFY(tree.root(QStringLiteral("OneDrive")));
+        QVERIFY(tree.file(QStringLiteral("OneDrive/notes.odt"), "online-only"));
+        const QString notes = tree.path(QStringLiteral("OneDrive/notes.odt"));
+        QVERIFY(startFake());
+        QVariantMap offered = FakeSync::menuOf({notes}, QStringLiteral("off"), QStringLiteral("hidden"));
+        offered.insert(QStringLiteral("revision-history"), QStringLiteral("disabled"));
+        m_fake->menuAnswer = offered;
+        m_fake->revisions = {QStringLiteral("etag-2"),
+                             {{QStringLiteral("2.0"), 1772359200, QStringLiteral("Ada"), 2048}, {QStringLiteral("1.0"), 0, QString(), -1}}};
+
+        QWidget window;
+        KAbstractFileItemActionPlugin *plugin = createPlugin();
+        QAction *history = find(answered(plugin->actions(selection({notes}), &window)), RevisionHistory);
+        QVERIFY(history && history->isVisible() && !history->isEnabled());
+        QCOMPARE(history->toolTip(), QStringLiteral("Not in OneDrive yet."));
+
+        offered.insert(QStringLiteral("revision-history"), QStringLiteral("enabled"));
+        m_fake->menuAnswer = offered;
+        const QList<QAction *> actions = answered(plugin->actions(selection({notes}), &window));
+        QCOMPARE(names(actions), (QStringList{Section, AlwaysKeep, RevisionHistory, SectionEnd}));
+        history = find(actions, RevisionHistory);
+        QCOMPARE(history->text(), QStringLiteral("Version History…"));
+        QVERIFY(history->isEnabled());
+        QCOMPARE(m_fake->calls(), QStringList());
+        history->trigger();
+
+        auto *dialog = window.findChild<QDialog *>(QStringLiteral("konedrive_revision_dialog"));
+        QVERIFY(dialog && dialog->isVisible());
+        QCOMPARE(dialog->windowTitle(), QStringLiteral("Version History — notes.odt"));
+        auto *list = dialog->findChild<QTreeWidget *>(QStringLiteral("konedrive_revisions"));
+        auto *restore = dialog->findChild<QPushButton *>(QStringLiteral("konedrive_restore_revision"));
+        auto *status = dialog->findChild<QLabel *>(QStringLiteral("konedrive_revision_status"));
+        QVERIFY(list && restore && status);
+        QTRY_COMPARE(list->topLevelItemCount(), 2);
+        QCOMPARE(m_fake->calls(), QStringList{QStringLiteral("Revisions ") + notes});
+        QCOMPARE(list->topLevelItem(0)->text(0), QStringLiteral("2.0 (current)"));
+        QCOMPARE(list->topLevelItem(0)->text(2), QStringLiteral("Ada"));
+        QCOMPARE(list->topLevelItem(0)->text(3), QLocale().formattedDataSize(2048));
+        QCOMPARE(list->topLevelItem(1)->text(0), QStringLiteral("1.0"));
+        QCOMPARE(list->topLevelItem(1)->text(1), QString());
+        QCOMPARE(list->topLevelItem(1)->text(3), QString());
+        list->setCurrentItem(list->topLevelItem(0));
+        QVERIFY(!restore->isEnabled());
+
+        // The same file again: the dialog that is open, not a second one.
+        find(answered(plugin->actions(selection({notes}), &window)), RevisionHistory)->trigger();
+        QCOMPARE(window.findChildren<QDialog *>(QStringLiteral("konedrive_revision_dialog")).size(), 1);
+
+        list->setCurrentItem(list->topLevelItem(1));
+        QVERIFY(restore->isEnabled());
+        restore->click();
+        auto *question = dialog->findChild<QMessageBox *>();
+        QVERIFY(question);
+        QCOMPARE(question->text(),
+                 QStringLiteral("Make version 1.0 the current content of “notes.odt” in OneDrive? The current content stays among its versions."));
+        question->button(QMessageBox::Cancel)->click();
+        QTRY_VERIFY(!dialog->findChild<QMessageBox *>());
+        QTest::qWait(100);
+        QCOMPARE(m_fake->calls().size(), 1);
+
+        m_fake->restoreErrorName = QStringLiteral("org.konedrive.Error.ItemChanged");
+        restore->click();
+        dialog->findChild<QMessageBox *>()->button(QMessageBox::Yes)->click();
+        QTRY_VERIFY(status->text().contains(QStringLiteral("changed in OneDrive after its versions were read")));
+        QCOMPARE(m_fake->calls().last(), QStringLiteral("RestoreRevision ") + notes + QStringLiteral(",etag-2,1.0"));
+        QVERIFY(restore->isEnabled());
+
+        m_fake->restoreErrorName.clear();
+        QTRY_VERIFY(!dialog->findChild<QMessageBox *>());
+        restore->click();
+        dialog->findChild<QMessageBox *>()->button(QMessageBox::Yes)->click();
+        QTRY_VERIFY(status->text().startsWith(QStringLiteral("Version 1.0 is now the current content of “notes.odt” in OneDrive.")));
+        QTRY_COMPARE(list->topLevelItemCount(), 2);
+        QCOMPARE(m_fake->calls().mid(1),
+                 (QStringList{QStringLiteral("RestoreRevision ") + notes + QStringLiteral(",etag-2,1.0"),
+                              QStringLiteral("RestoreRevision ") + notes + QStringLiteral(",etag-2,1.0"),
+                              QStringLiteral("Revisions ") + notes}));
     }
 
     /// The account's folder itself, as the daemon answers about it: the

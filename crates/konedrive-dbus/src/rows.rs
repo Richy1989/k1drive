@@ -117,6 +117,28 @@ pub struct Freed {
     pub pinned: u32,
 }
 
+/// One revision OneDrive keeps of a file (`Files.Revisions`): an earlier content of it, or
+/// its current one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct FileRevision {
+    /// OneDrive's id of the revision ("3.0"): what `Files.RestoreRevision` names.
+    pub id: String,
+    /// When it was saved, in Unix seconds; 0 when not said.
+    pub modified_at: i64,
+    /// Who saved it; empty when not said.
+    pub modified_by: String,
+    /// Its size in bytes; -1 when not said.
+    pub size: i64,
+}
+
+/// What `Files.Revisions` answers: the file's eTag in OneDrive now, which a restore names,
+/// and its revisions, newest first: the first is its current content.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct FileRevisions {
+    pub etag: String,
+    pub revisions: Vec<FileRevision>,
+}
+
 /// What `Folder.FreeUpSpace` did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct FreedSpace {

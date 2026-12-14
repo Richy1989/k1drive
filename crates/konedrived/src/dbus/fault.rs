@@ -4,6 +4,7 @@ use zbus::names::ErrorName;
 
 use crate::account::{AccountError, ModeError};
 use crate::daemon::manager::ManagerError;
+use crate::account_folder::file_revisions::RestoreRefusal;
 use crate::account_folder::SyncError;
 
 /// How a call is refused: under a D-Bus error *name* ([`Refusal`]) a client can branch
@@ -108,10 +109,20 @@ impl From<SyncError> for Fault {
             // The bus's own name for it, as the label, the app registration and the mode go out.
             SyncError::InvalidArgs(_) => Refusal::InvalidArgs,
             SyncError::NotUp(_) => Refusal::NotUp,
+            SyncError::ItemChanged(_) => Refusal::ItemChanged,
+            SyncError::Throttled(_) => Refusal::Throttled,
+            SyncError::RestoreRefused(refused) => match refused {
+                RestoreRefusal::Stopping => Refusal::NotUp,
+                RestoreRefusal::SignedOut => Refusal::NotSignedIn,
+                RestoreRefusal::ReadOnly => Refusal::ModeNotGranted,
+                RestoreRefusal::Paused => Refusal::Paused,
+                RestoreRefusal::Throttled { .. } => Refusal::Throttled,
+                RestoreRefusal::OpenForWriting => Refusal::InUse,
+                RestoreRefusal::ModifiedHere => Refusal::ModifiedLocally,
+            },
             SyncError::Config(_)
             | SyncError::Store(_)
             | SyncError::HeldBack(_)
-            | SyncError::Throttled(_)
             | SyncError::Removing
             | SyncError::Stopping
             | SyncError::Io(_) => Refusal::Failed,

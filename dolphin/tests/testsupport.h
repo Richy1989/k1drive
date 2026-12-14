@@ -7,7 +7,9 @@
 #include "syncclient.h"
 
 #include <QAction>
+#include <QDBusArgument>
 #include <QDBusConnection>
+#include <QDBusMetaType>
 #include <QDBusContext>
 #include <QDBusMessage>
 #include <QDesktopServices>
@@ -35,6 +37,18 @@
 #include <sys/inotify.h>
 #include <sys/xattr.h>
 #include <unistd.h>
+
+namespace konedrive
+{
+/// A revision into Revisions' a(sxsx), as the stand-in sends it.
+inline QDBusArgument &operator<<(QDBusArgument &argument, const FileRevision &revision)
+{
+    argument.beginStructure();
+    argument << revision.id << revision.modifiedAt << revision.modifiedBy << revision.size;
+    argument.endStructure();
+    return argument;
+}
+} // namespace konedrive
 
 namespace testsupport
 {
@@ -236,9 +250,16 @@ public:
     int menuDelayMs = 0;
     /// Answers of Menu sent so far, delayed or not.
     std::atomic<int> menuAnswersSent = 0;
+    /// Revisions' answer, when `defaultAnswer` is not a refusal.
+    konedrive::FileRevisions revisions;
+    /// RestoreRevision answers with this error instead, when it is not
+    /// empty; it is otherwise answered as `defaultAnswer` says.
+    QString restoreErrorName;
 
     FakeSync()
     {
+        qDBusRegisterMetaType<konedrive::FileRevision>();
+        qDBusRegisterMetaType<QList<konedrive::FileRevision>>();
         moveToThread(&m_thread);
         m_thread.start();
     }
@@ -325,6 +346,26 @@ public Q_SLOTS:
     void WebUrl(const QString &path, const QDBusMessage &message)
     {
         answer(QStringLiteral("WebUrl"), {path}, message, {QVariant::fromValue(webUrl)});
+    }
+
+    void Revisions(const QString &path, const QDBusMessage &message)
+    {
+        answer(QStringLiteral("Revisions"), {path}, message, {QVariant::fromValue(revisions.etag), QVariant::fromValue(revisions.revisions)});
+    }
+
+    /// Recorded as "RestoreRevision path,etag,id".
+    void RestoreRevision(const QString &path, const QString &etag, const QString &revisionId, const QDBusMessage &message)
+    {
+        if (restoreErrorName.isEmpty()) {
+            answer(QStringLiteral("RestoreRevision"), {path, etag, revisionId}, message, {});
+            return;
+        }
+        {
+            const QMutexLocker lock(&m_mutex);
+            m_calls.append(QStringLiteral("RestoreRevision ") + QStringList{path, etag, revisionId}.join(QLatin1Char(',')));
+        }
+        message.setDelayedReply(true);
+        send(message.createErrorReply(restoreErrorName, QStringLiteral("refused")), 0);
     }
 
     void Menu(const QStringList &paths, const QDBusMessage &message)

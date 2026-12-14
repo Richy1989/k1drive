@@ -70,6 +70,24 @@ fn open_online_is_for_one_path_that_onedrive_has_or_an_accounts_folder() {
     assert_eq!((nobody.open_online, nobody.free_up, nobody.always_keep), (Offer::Hidden, Offer::Hidden, AlwaysKeep::Hidden));
 }
 
+/// "Version History…" is for one selected file: enabled once OneDrive has it; never for a
+/// folder, a selection of several, an account's folder or what no folder shows.
+#[test]
+fn revision_history_is_for_one_file() {
+    let file = taken(false, false, false);
+    let one = menu_of(&["/f/a"], vec![(vec![0], part(vec![Some(file)]))], false);
+    assert_eq!(one.revision_history, Offer::Enabled);
+    let not_yet = menu_of(&["/f/a"], vec![(vec![0], part(vec![Some(Taken { in_onedrive: false, ..file })]))], false);
+    assert_eq!(not_yet.revision_history, Offer::Disabled);
+    let folder = menu_of(&["/f/d"], vec![(vec![0], part(vec![Some(Taken { is_dir: true, ..file })]))], false);
+    let two = menu_of(&["/f/a", "/f/b"], vec![(vec![0, 1], part(vec![Some(file), Some(file)]))], false);
+    let account_folder = menu_of(&["/f"], vec![], true);
+    let nobody = menu_of(&["/elsewhere"], vec![], false);
+    for menu in [folder, two, account_folder, nobody] {
+        assert_eq!(menu.revision_history, Offer::Hidden);
+    }
+}
+
 /// The paths the menu answers are those `Pin` takes, in the order they were given, whichever
 /// account's part says them.
 #[test]

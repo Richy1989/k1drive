@@ -89,6 +89,28 @@ fn a_folder_whose_sync_does_not_run_holds_what_is_unsent_by_switching_its_kept_m
     });
 }
 
+/// A restore's request sent before the folder's mount was taken down is still in flight:
+/// the take-down took the parts the sync kept, not the service's count, so the switch to
+/// read-only of the folder says so, and the account keeps its token until OneDrive answered.
+#[test]
+fn a_folder_taken_down_under_a_restore_says_its_request_is_in_flight() {
+    let fixture = ItemFixture::new();
+    fixture.runtime().block_on(async {
+        let (service, _clock) = make_service();
+        let restore = service.restore_requests.begin();
+        // As a take-down leaves it: the folder recorded, its sync stopped, no parts kept.
+        stage_folder(&service, &fixture.folder(), Sync::Stopped(Why::NotStarted), None).await;
+        service.hold_folder().await.set_wanted(Mode::ReadWrite);
+        assert!(service.view().parts.is_none());
+
+        assert!(service.hold_unsent_changes().await.is_request_in_flight, "the restore's request");
+        assert!(service.has_request_in_flight(), "asked again, as the account does");
+        drop(restore);
+        assert!(!service.has_request_in_flight(), "after OneDrive answered");
+        assert!(!service.hold_unsent_changes().await.is_request_in_flight);
+    });
+}
+
 /// The folder follows the mode the ACCOUNT says when the folder's lock is held, not the one
 /// its caller woke with: an older snapshot never turns a switch back.
 #[test]
@@ -130,7 +152,8 @@ async fn a_folder_that_is_not_up_only_takes_the_mode() {
 
 /// Whether a request that changes OneDrive is in flight is read from the running steps of
 /// the view: a step that sends content or metadata is one, a download or a step towards the
-/// folder is none. It takes no lock of the folder: asked here while the folder is held.
+/// folder is none; and from its restore requests: a restore's request is one. It takes no
+/// lock of the folder: asked here while the folder is held.
 #[test]
 fn a_request_is_in_flight_while_a_step_towards_onedrive_runs() {
     let fixture = ItemFixture::new();
@@ -141,6 +164,10 @@ fn a_request_is_in_flight_while_a_step_towards_onedrive_runs() {
         let mount = Arc::clone(&kept.mount);
         publish_running_view(&service, &fixture, kept);
         let _door = service.folder.write().await;
+        let restore = service.restore_requests.begin();
+        assert!(service.has_request_in_flight(), "a restore's request");
+        drop(restore);
+        assert!(!service.has_request_in_flight(), "after OneDrive answered the restore");
         let step = |class| RunningStep { class, item: file.local_item_id, other_items: Vec::new(), destination: None, sent: 0, total: 7 };
         for (class, is_in_flight) in [(StepClass::Content, true), (StepClass::Metadata, true), (StepClass::Download, false), (StepClass::Folder, false), (StepClass::Row, false)] {
             assert!(fixture.running_steps.begin(step(class)));

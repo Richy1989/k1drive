@@ -27,7 +27,7 @@ fn options(server: &MockServer, allowed: &[&str]) -> Options {
         upstream: Url::parse(&format!("{}/", server.uri())).unwrap(),
         token: "RW".into(),
         read_only_token: Some("RO".into()),
-        test_drive: DRIVE.into(),
+        test_drive: DriveId::new(DRIVE).unwrap(),
         config,
         caps: Caps::default(),
         run_id: "run-1".into(),
@@ -195,6 +195,24 @@ async fn a_test_account_passes_the_preflight_and_first_makes_its_folder() {
     assert_eq!(writes, ["POST /me/drive/items/ROOT/children"]);
 }
 
+/// Graph spells a hexadecimal drive id in upper case, `config.toml` and `--graph-test-drive`
+/// may spell it in lower case: the same drive, so the preflight passes.
+#[tokio::test]
+async fn a_drive_id_in_another_case_is_the_same_drive() {
+    const HEX: &str = "d940ad35d1b7e869";
+    let server = MockServer::start().await;
+    me(&server, "RW", &HEX.to_uppercase(), Some(1000)).await;
+    me(&server, "RO", &HEX.to_uppercase(), Some(1000)).await;
+    listing(&server, 600, 399).await;
+    root(&server).await;
+    let mut options = options(&server, &[HEX]);
+    options.test_drive = DriveId::new(HEX).unwrap();
+    // No answer for the folder: OneDrive's 404 ends the run there, past the preflight.
+    let Ended::Ran(report) = harness::run(options).await else { panic!("refused") };
+    assert!(report.refused.is_none(), "{report:?}");
+    assert!(server.received_requests().await.unwrap().iter().any(|request| request.method.as_str() == "POST"), "the run folder was asked for");
+}
+
 /// `--large-test-drive`: a drive over 1 GiB, with many items, passes guard 2's size limits. The
 /// drive is not walked: the delta link is the feed's latest (`token=latest`).
 #[tokio::test]
@@ -319,6 +337,12 @@ fn every_write_outside_the_run_folder_is_refused() {
         (&Method::PUT, "me/drive/items/OUT/content", None, String::new()),
         (&Method::POST, "me/drive/items/OUT/restore", None, "{}".into()),
         (&Method::POST, "me/drive/items/IN/restore", None, json!({ "parentReference": { "id": "ROOT" } }).to_string()),
+        (&Method::POST, "me/drive/items/OUT/versions/1.0/restoreVersion", None, String::new()),
+        (&Method::POST, "me/drive/items/RUN/versions/1.0/restoreVersion", None, String::new()),
+        (&Method::POST, "me/drive/items/IN/versions/1.0/restoreVersion", None, "{}".into()),
+        (&Method::POST, "me/drive/items/IN/versions/../restoreVersion", None, String::new()),
+        (&Method::POST, "me/drive/items/IN/versions/1.0/restoreVersion/x", None, String::new()),
+        (&Method::DELETE, "me/drive/items/IN/versions/1.0", None, String::new()),
         (&Method::POST, "me/drive/root:/konedrive-write-test/run-1:/children", None, folder_body("x", "fail")),
         (&Method::POST, "me/drive/items/IN/copy", None, json!({ "parentReference": { "id": "RUN" } }).to_string()),
         (&copy, "me/drive/items/IN", None, String::new()),
@@ -354,6 +378,8 @@ fn what_stays_inside_the_run_folder_is_admitted() {
         (&Method::PUT, "me/drive/items/IN/content", None, String::new()),
         (&Method::PATCH, "me/drive/items/IN", None, change),
         (&Method::POST, "me/drive/items/IN/restore", None, "{}".into()),
+        (&Method::GET, "me/drive/items/IN/versions", None, String::new()),
+        (&Method::POST, "me/drive/items/IN/versions/1.0/restoreVersion", None, String::new()),
         (&Method::DELETE, "me/drive/items/IN", None, String::new()),
     ];
     for (method, rel, query, body) in cases {
@@ -516,6 +542,33 @@ async fn an_upload_goes_through_the_guard_and_never_carries_the_token() {
     assert!(guard.is_inside("S"), "learnt from the session's answer");
     // A file over the cap: a session declares no size (a personal drive refuses fileSize), so
     // its first fragment is refused instead (a_session_without_a_declared_size_takes_its_first_fragments).
+}
+
+/// The restore of a revision goes out as the daemon sends it, through the guard, and its
+/// answer's status, which has no body for the guard to learn from, is kept for the check.
+#[tokio::test]
+async fn a_restore_of_a_revision_goes_through_the_guard_and_its_status_is_kept() {
+    let server = MockServer::start().await;
+    let item = json!({ "id": "F", "name": "revisions.bin", "file": {}, "parentReference": { "id": "RUN" } });
+    Mock::given(method("GET"))
+        .and(path("/me/drive/items/F"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(item))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/me/drive/items/F/versions/1.0/restoreVersion"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server)
+        .await;
+    let (guard, _proxy, drive) = bootstrapped(&server).await;
+    drive.item("F").await.unwrap();
+    assert!(guard.is_inside("F"));
+    drive.restore_revision("F", "1.0", "e1").await.unwrap();
+    assert_eq!(guard.last_status(), Some(204));
+    let requests = server.received_requests().await.unwrap();
+    let restore = requests.iter().find(|r| r.url.path().ends_with("/restoreVersion")).expect("the restore reached OneDrive");
+    assert_eq!(restore.headers.get("if-match").unwrap(), "e1");
+    assert!(restore.body.is_empty());
 }
 
 // The command line and the files it names.

@@ -161,7 +161,7 @@ impl DriveClient {
 }
 
 /// A successful answer with nothing to read, or the error an unsuccessful one means.
-async fn done(response: reqwest::Response) -> Result<(), WriteError> {
+pub(super) async fn done(response: reqwest::Response) -> Result<(), WriteError> {
     if response.status().is_success() {
         Ok(())
     } else {

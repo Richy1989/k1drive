@@ -18,6 +18,10 @@ pub(crate) use parts::{Share, Split};
 pub(crate) enum SourceError {
     #[error("{0}")]
     NotFound(String),
+    /// OneDrive answered with another content than the one that was asked for: nothing of
+    /// it may be written, and no try again helps.
+    #[error("{0}")]
+    AnotherContent(String),
     #[error("{0}")]
     Transient(String),
     /// The account is signed out (401): no try again helps until the sign-in.

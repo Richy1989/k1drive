@@ -97,8 +97,8 @@ impl ItemRangeFetcher {
     /// the source can ask by drive), and tells another content by what the answer says of
     /// the item's size and version against `source.content`
     /// ([`decide_is_another_content`]). A source that says OneDrive has no such file any
-    /// more (`SourceError::NotFound`) is another content too: the one the reader opened
-    /// is not there. While the range is fetched the item counts as being read
+    /// more (`SourceError::NotFound`), or another content (`SourceError::AnotherContent`),
+    /// is another content too: the one the reader opened is not there. While the range is fetched the item counts as being read
     /// (`RangeReaders`), which holds the background downloads back. `item` is named in
     /// the journal.
     ///
@@ -135,7 +135,7 @@ impl ItemRangeFetcher {
         };
         let fetched = match fetched {
             Ok(fetched) => fetched,
-            Err(SourceError::NotFound(detail)) => {
+            Err(SourceError::NotFound(detail) | SourceError::AnotherContent(detail)) => {
                 tracing::info!("a range of item {item} was not fetched: OneDrive does not have the content that was opened: {detail}");
                 return Err(RangeRefusal::AnotherContent);
             }

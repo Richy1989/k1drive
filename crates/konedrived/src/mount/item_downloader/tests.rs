@@ -81,7 +81,7 @@ fn make_report(fixture: &ItemFixture) -> Report {
 }
 
 fn make_downloader_reporting_to(fixture: &ItemFixture, source: Arc<dyn ContentSource>, report: Report) -> (Arc<ItemDownloader>, Arc<ItemDownloadLanding>) {
-    let landing = Arc::new(ItemDownloadLanding::new(Arc::clone(&fixture.place_changes), fixture.store.clone(), Arc::clone(&fixture.mount_take_down)));
+    let landing = Arc::new(ItemDownloadLanding::new(Arc::clone(&fixture.recorded_place_changes), fixture.store.clone()));
     let downloader = Arc::new(ItemDownloader::new(
         Arc::clone(&fixture.backing_directory),
         Arc::clone(&fixture.download_states),
@@ -238,6 +238,7 @@ fn a_refusal_of_the_source_is_typed_by_what_the_plans_task_does_about_it() {
     assert_eq!(decide_refusal(&SourceError::SignedOut("401".into())), DownloadRefusal::SignedOut);
     assert_eq!(decide_refusal(&SourceError::Throttled { detail: "429".into(), retry_after: Some(wait) }), DownloadRefusal::Throttled { retry_after: Some(wait) });
     assert_eq!(decide_refusal(&SourceError::NotFound("404".into())), DownloadRefusal::ItemGone, "\"no such item\" states no other content");
+    assert_eq!(decide_refusal(&SourceError::AnotherContent("another content".into())), DownloadRefusal::AnotherContent);
     assert_eq!(decide_refusal(&SourceError::Transient("no network".into())), DownloadRefusal::Transient { detail: "no network".into() });
 
     // A download that failed is answered by what the source last refused, and else by its errno.
@@ -718,7 +719,7 @@ fn an_answer_of_another_content_ends_the_download_before_the_mark_is_raised_or_a
     inner.queue_content(b"THE CONTENT", 0);
     let source = DownloadSource::new(&inner, asked.clone(), Arc::clone(&written_up_to), &alone.0, &alone.1, no_throttle_wait());
     let fetched = run(source.fetch("id", 0, None));
-    assert!(matches!(fetched, Err(SourceError::NotFound(_))), "answered as a file OneDrive does not have: the download ends at once");
+    assert!(matches!(fetched, Err(SourceError::AnotherContent(_))), "refused as another content: the download ends at once");
     assert_eq!(written_up_to.load(Ordering::SeqCst), 0, "nothing is said to be written");
     assert_eq!(source.find_refusal(), Some(DownloadRefusal::AnotherContent));
     assert_eq!(*inner.fetches.lock().unwrap(), [(0, None)]);
@@ -731,7 +732,7 @@ fn an_answer_of_another_content_ends_the_download_before_the_mark_is_raised_or_a
     let source = DownloadSource::new(&inner, asked.clone(), Arc::clone(&written_up_to), &alone.0, &alone.1, no_throttle_wait());
     let read = run(async { read_whole(source.fetch("id", 0, None).await.ok().expect("the asked content")).await });
     assert_eq!((read.as_slice(), written_up_to.load(Ordering::SeqCst)), (&b"the c"[..], 5), "counted as it is read");
-    assert!(matches!(run(source.fetch("id", 5, None)), Err(SourceError::NotFound(_))));
+    assert!(matches!(run(source.fetch("id", 5, None)), Err(SourceError::AnotherContent(_))));
     assert_eq!(written_up_to.load(Ordering::SeqCst), 5);
     assert_eq!(source.find_refusal(), Some(DownloadRefusal::AnotherContent));
 
@@ -742,7 +743,7 @@ fn an_answer_of_another_content_ends_the_download_before_the_mark_is_raised_or_a
     inner.queue(Ok(QueuedAnswer { size: Some(11), version: Some(version_of(b"THE CONTENT")), served_from: 0, bytes: b"THE ".to_vec() }));
     let source = DownloadSource::new(&inner, asked, Arc::clone(&written_up_to), &alone.0, &alone.1, no_throttle_wait());
     assert_eq!(run(async { read_whole(source.fetch("id", 4, Some(8)).await.ok().expect("a part of the asked content")).await }), b"cont");
-    assert!(matches!(run(source.fetch("id", 0, Some(4))), Err(SourceError::NotFound(_))));
+    assert!(matches!(run(source.fetch("id", 0, Some(4))), Err(SourceError::AnotherContent(_))));
     assert_eq!(written_up_to.load(Ordering::SeqCst), 0);
     assert_eq!(source.find_refusal(), Some(DownloadRefusal::AnotherContent));
 }
@@ -892,7 +893,7 @@ fn a_size_the_source_does_not_tell_is_no_other_content() {
     assert!(run(source.fetch("id", 0, None)).is_ok());
     assert!(run(source.fetch("id", 0, None)).is_ok(), "neither told: nothing disagrees");
     assert_eq!(source.find_refusal(), None);
-    assert!(matches!(run(source.fetch("id", 0, None)), Err(SourceError::NotFound(_))), "emptied in OneDrive: its version says so");
+    assert!(matches!(run(source.fetch("id", 0, None)), Err(SourceError::AnotherContent(_))), "emptied in OneDrive: its version says so");
     assert_eq!(source.find_refusal(), Some(DownloadRefusal::AnotherContent));
     // A real empty file against a row of 0 bytes, with its size said and not said.
     let inner = QueuedSource::default();
@@ -903,7 +904,7 @@ fn a_size_the_source_does_not_tell_is_no_other_content() {
     let source = DownloadSource::new(&inner, empty, Arc::default(), &alone.0, &alone.1, no_throttle_wait());
     assert!(run(source.fetch("id", 0, None)).is_ok());
     assert!(run(source.fetch("id", 0, None)).is_ok());
-    assert!(matches!(run(source.fetch("id", 0, None)), Err(SourceError::NotFound(_))));
+    assert!(matches!(run(source.fetch("id", 0, None)), Err(SourceError::AnotherContent(_))));
 
     // A whole download: the answer that tells no size fails that one asking, and nothing
     // is remembered of it.

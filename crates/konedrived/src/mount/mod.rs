@@ -15,7 +15,9 @@
 //!
 //! - The folder on disk: [`backing_directory`] (the directory the mount lies over, by its
 //!   descriptor), [`place_changes`] (every change of a place in it, and every open of a
-//!   backing file by the path of a row) and [`upload_rules`] (what is uploaded at all).
+//!   backing file by the path of a row), [`recorded_place_changes`] (a change of its names
+//!   on record from before the disk until its rows, or its undo) and [`upload_rules`] (what
+//!   is uploaded at all).
 //! - Before the mount goes over the folder: [`start_check`] calls the
 //!   [`backing_directory_check`], which makes the rows say what the backing directory has.
 //! - What the kernel asks: [`item_kernel_requests`], answered from the rows by
@@ -73,6 +75,7 @@ mod kernel_requests;
 mod mount_take_down;
 mod place_changes;
 mod read_connections;
+mod recorded_place_changes;
 mod start_check;
 // The fixture the tests of the mount over the rows, the steps and the plan's task share.
 #[cfg(test)]
@@ -103,6 +106,7 @@ pub(crate) use item_mount::FolderStepParts;
 pub(crate) use item_range_fetcher::ItemRangeFetcher;
 pub(crate) use item_read_origin::RangeSource;
 pub(crate) use place_changes::{DirectoryMarks, PlaceChange, PlaceChanges, PlaceRefusal, PlaceUndo, RowPathStat};
+pub(crate) use recorded_place_changes::{CommitRefusal, DiskChange, RecordedPlaceChanges, RowsCommit};
 pub(crate) use upload_rules::UploadRules;
 pub(crate) use write_operation_thread::WriteOperationThread;
 // And what its tests make and ask beside the fixture.
@@ -110,3 +114,5 @@ pub(crate) use write_operation_thread::WriteOperationThread;
 pub(crate) use item_download_landing::ItemDownloadLanding;
 #[cfg(test)]
 pub(crate) use item_download_states::DownloadKey;
+#[cfg(test)]
+pub(crate) use recorded_place_changes::UndoFailure;

@@ -82,6 +82,7 @@ async fn a_source_that_answers_nothing_moves_nothing_and_leaves_no_entry() {
         SourceError::SignedOut("401".into()),
         SourceError::Throttled { detail: "429".into(), retry_after: None },
         SourceError::NotFound("404".into()),
+        SourceError::AnotherContent("another content".into()),
     ];
     for refusal in refusals {
         let source = QueuedAnswers::of([Err(refusal)]);

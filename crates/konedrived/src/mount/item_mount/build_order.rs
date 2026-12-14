@@ -56,6 +56,7 @@ use super::super::item_range_fetcher::ItemRangeFetcher;
 use super::super::item_write_operations::ItemWriteOperations;
 use super::super::mount_take_down::MountTakeDown;
 use super::super::place_changes::PlaceChanges;
+use super::super::recorded_place_changes::RecordedPlaceChanges;
 use super::super::range_readers::RangeReaders;
 use super::super::read_connections::ReadConnections;
 use super::super::stale_mount::unmount_stale_mount;
@@ -98,6 +99,7 @@ fn build_over(backing_directory: Arc<BackingDirectory>, setup: ItemMountSetup, r
     let mount_take_down = Arc::new(MountTakeDown::new(Arc::clone(&access_mode_switch), take_down_report));
     let write_operation_thread = Arc::new(WriteOperationThread::start(tree_lock)?);
     let place_changes = Arc::new(PlaceChanges::new(Arc::clone(&backing_directory), write_operation_thread.thread_id()));
+    let recorded_place_changes = Arc::new(RecordedPlaceChanges::new(Arc::clone(&place_changes), store.clone(), Arc::clone(&mount_take_down)));
 
     // Before anything else reads the rows: afterwards they say what the disk has.
     let start_check_findings = check_backing_directory_at_start(Arc::clone(&backing_directory), Arc::clone(&upload_rules), drive_id, &store)?;
@@ -116,7 +118,7 @@ fn build_over(backing_directory: Arc<BackingDirectory>, setup: ItemMountSetup, r
     let directories_with_downloads = Arc::new(DirectoriesWithDownloads::new(Arc::clone(&inotify_bridge)));
     let range_readers = Arc::new(RangeReaders::new(Arc::clone(&pool), runtime.clone()));
     let range_fetcher = Arc::new(ItemRangeFetcher::new(range_readers, Arc::clone(&source), report.throttle_wait.clone()));
-    let download_landing = Arc::new(ItemDownloadLanding::new(Arc::clone(&place_changes), store.clone(), Arc::clone(&mount_take_down)));
+    let download_landing = Arc::new(ItemDownloadLanding::new(Arc::clone(&recorded_place_changes), store.clone()));
     let downloader = Arc::new(ItemDownloader::new(
         Arc::clone(&backing_directory),
         Arc::clone(&download_states),
@@ -149,6 +151,7 @@ fn build_over(backing_directory: Arc<BackingDirectory>, setup: ItemMountSetup, r
     ));
     let write_operations = Arc::new(ItemWriteOperations::new(
         Arc::clone(&place_changes),
+        Arc::clone(&recorded_place_changes),
         Arc::clone(&backing_directory),
         store.clone(),
         Arc::clone(&read_connections),
@@ -164,6 +167,7 @@ fn build_over(backing_directory: Arc<BackingDirectory>, setup: ItemMountSetup, r
     ));
     let folder_step_parts = FolderStepParts {
         place_changes: Arc::clone(&place_changes),
+        recorded_place_changes,
         store: store.clone(),
         write_operation_thread: Arc::clone(&write_operation_thread),
         upload_rules: Arc::clone(&upload_rules),

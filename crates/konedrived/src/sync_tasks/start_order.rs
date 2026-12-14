@@ -727,13 +727,13 @@ fn start_sync_tasks(input: &FolderStartInput, store: &Store, mount: &Arc<ItemMou
 }
 
 /// The runner of the plan's steps towards the folder, made of the parts the mount hands out
-/// for it (`ItemMount::folder_step_parts`): `FolderSteps::new` with the eleven of `parts`, in
+/// for it (`ItemMount::folder_step_parts`): `FolderSteps::new` with the twelve of `parts`, in
 /// the order of the struct's fields. Called by [`start_sync_tasks`] at every start, with a
 /// mount kept or built in this one alike: the runner owns no state, so a second one over the
 /// same parts is the first. Cannot fail.
 fn make_folder_steps(parts: FolderStepParts) -> Arc<FolderSteps> {
-    let FolderStepParts { place_changes, store, write_operation_thread, upload_rules, item_handles, inotify_bridge, downloader, download_states, range_fetcher, mount_take_down, folder } = parts;
-    Arc::new(FolderSteps::new(place_changes, store, write_operation_thread, upload_rules, item_handles, inotify_bridge, downloader, download_states, range_fetcher, mount_take_down, folder))
+    let FolderStepParts { place_changes, recorded_place_changes, store, write_operation_thread, upload_rules, item_handles, inotify_bridge, downloader, download_states, range_fetcher, mount_take_down, folder } = parts;
+    Arc::new(FolderSteps::new(place_changes, recorded_place_changes, store, write_operation_thread, upload_rules, item_handles, inotify_bridge, downloader, download_states, range_fetcher, mount_take_down, folder))
 }
 
 #[cfg(test)]

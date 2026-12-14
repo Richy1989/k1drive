@@ -39,7 +39,7 @@ use std::path::PathBuf;
 use fuser::Errno;
 use konedrive_tree::{ContentPresence, Item, ItemKind, ItemsNeverShown, LocalItemId, LocalVersionChange, PlaceChangeRecord, PlaceChangeRowWrite};
 
-use super::ItemWriteOperations;
+use super::{decide_place_errno, ItemWriteOperations};
 use crate::folder::disk::make_aside_entry_name;
 
 #[cfg(test)]
@@ -160,9 +160,9 @@ impl ItemWriteOperations {
     /// (`ItemStore::record_place_change(SetAside { item, place, aside_name })`; none for
     /// `RowAlone`); a place change begun; the entry set aside;
     /// `settle_place_change_record(record, LocalVersion(Removed { item }))` through
-    /// `write_row_or_undo` (undo: `PlaceUndo::Restore`, or `RestoreMark` for a directory
-    /// that holds what no row says and stays on disk, and then
-    /// `forget_place_change_record`); the change ended; `PlaceChanges::discard`. A writer that still holds
+    /// `write_row` (undo: `PlaceUndo::Restore`, or `RestoreMark` for a directory that holds
+    /// what no row says and stays on disk, and then the record taken by itself); the change
+    /// ended; `PlaceChanges::discard`. A writer that still holds
     /// the file keeps its descriptor; its last close finds no shown row and writes
     /// nothing. What the download states keep of the item is forgotten.
     ///
@@ -189,16 +189,13 @@ impl ItemWriteOperations {
             RemoveDecision::SetAsideOnDisk { item } => {
                 let path = case.path.as_ref().ok_or(Errno::ENOENT)?;
                 let place = case.item.as_ref().and_then(|row| row.local.as_ref()).and_then(|local| local.place.clone()).ok_or(Errno::ENOENT)?;
-                let record = self.write_place_change_record(PlaceChangeRecord::SetAside { item, place, aside_name: make_aside_entry_name(item) })?;
+                let recorded = self.record(PlaceChangeRecord::SetAside { item, place, aside_name: make_aside_entry_name(item) })?;
                 #[cfg(test)]
                 self.reach(super::tests::OperationPoint::RecordWritten);
-                let change = self.place_changes.begin();
-                let undo = change.set_aside(path, item).map_err(|refusal| self.refuse_place_change(record, &refusal))?;
+                let (set_aside, ()) = recorded.change_disk(|change| change.set_aside(path, item).map(|undo| ((), undo))).map_err(|refusal| decide_place_errno(&refusal))?;
                 #[cfg(test)]
                 self.reach(super::tests::OperationPoint::DiskChanged);
-                let ((), undo) = self.write_row_or_undo(&change, undo, record, move |store| store.item_store().settle_place_change_record(record, &PlaceChangeRowWrite::LocalVersion(LocalVersionChange::Removed { item })).map(drop))?;
-                change.end();
-                self.place_changes.discard(undo);
+                self.write_row(set_aside, move |store, record| store.item_store().settle_place_change_record(record, &PlaceChangeRowWrite::LocalVersion(LocalVersionChange::Removed { item })).map(drop))?;
                 item
             }
         };

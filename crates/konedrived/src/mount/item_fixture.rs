@@ -62,6 +62,7 @@ use super::item_mount::{build_order, ItemMount, ItemMountSetup};
 use super::item_range_fetcher::ItemRangeFetcher;
 use super::mount_take_down::{MountTakeDown, TakeDownCause, TakeDownReport};
 use super::place_changes::PlaceChanges;
+use super::recorded_place_changes::RecordedPlaceChanges;
 use super::range_readers::RangeReaders;
 use super::read_connections::ReadConnections;
 use super::start_check::{check_backing_directory_at_start, StartCheckFindings};
@@ -214,6 +215,7 @@ pub(crate) struct ItemFixture {
     pub(in crate::mount) access_mode_switch: Arc<AccessModeSwitch>,
     pub(crate) write_operation_thread: Arc<WriteOperationThread>,
     pub(crate) place_changes: Arc<PlaceChanges>,
+    pub(crate) recorded_place_changes: Arc<RecordedPlaceChanges>,
     pub(in crate::mount) read_connections: Arc<ReadConnections>,
     pub(crate) download_states: Arc<ItemDownloadStates>,
     /// The bridge's queue; its thread is not started.
@@ -275,6 +277,7 @@ impl ItemFixture {
         let mount_take_down = Arc::new(MountTakeDown::new(Arc::clone(&access_mode_switch), make_take_down_report(&take_downs)));
         let write_operation_thread = Arc::new(WriteOperationThread::start(Arc::clone(&tree_lock)).expect("the write-operation thread"));
         let place_changes = Arc::new(PlaceChanges::new(Arc::clone(&backing_directory), write_operation_thread.thread_id()));
+        let recorded_place_changes = Arc::new(RecordedPlaceChanges::new(Arc::clone(&place_changes), store.clone(), Arc::clone(&mount_take_down)));
         let content_source = Arc::new(FixtureContentSource::default());
         let pool = TransferPool::new(4);
         let range_readers = Arc::new(RangeReaders::new(Arc::clone(&pool), runtime.handle().clone()));
@@ -291,6 +294,7 @@ impl ItemFixture {
             access_mode_switch,
             write_operation_thread,
             place_changes,
+            recorded_place_changes,
             read_connections: Arc::new(ReadConnections::new(store_path.clone())),
             download_states: Arc::new(ItemDownloadStates::new()),
             directories_with_downloads: Arc::new(DirectoriesWithDownloads::new(Arc::clone(&inotify_bridge))),

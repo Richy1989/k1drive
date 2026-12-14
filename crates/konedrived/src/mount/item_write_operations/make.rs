@@ -43,7 +43,7 @@ use super::super::backing_directory::EntryKind;
 use super::super::errno::to_errno;
 use super::super::item_handles::Fh;
 use super::super::place_changes::DirectoryMarks;
-use super::{find_holder_not_shown, is_name_taken_by, read_size_and_time, HolderNotShown, ItemWriteOperations};
+use super::{decide_place_errno, find_holder_not_shown, is_name_taken_by, read_size_and_time, HolderNotShown, ItemWriteOperations};
 use crate::folder::disk::is_hidden_name;
 
 #[cfg(test)]
@@ -180,8 +180,8 @@ impl ItemWriteOperations {
     /// (`ItemStore::record_place_change(MakeEntry { kind, place, owner: NewItem { replaced }
     /// })`); a place change begun; the entry made (`PlaceChange::make_entry`, with the
     /// directories above); a file that replaces a removed one marked as the copy of that
-    /// item; then the row through `write_row_or_undo` (undo: `PlaceUndo::RemoveMade`, and
-    /// then `forget_place_change_record`): `ItemStore::settle_place_change_record(record,
+    /// item; then the row through `write_row` (undo: `PlaceUndo::RemoveMade`, and then the
+    /// record taken by itself): `ItemStore::settle_place_change_record(record,
     /// LocalVersion(Made { kind, place, content, is_name_ignored, replaced }))`, or for a
     /// created file `apply_made_open_for_writing` with the record, after which the writer
     /// is added to `ItemHandles`. The row answered ([`MadeItem::item`]) is read in the job
@@ -209,11 +209,10 @@ impl ItemWriteOperations {
         let path = case.directory_path.as_ref().ok_or(Errno::ENOENT)?.join(name);
         let place = ItemPlace { parent_local_item_id: directory, name: name.to_owned() };
         let item_kind = kind.to_item_kind();
-        let record = self.write_place_change_record(PlaceChangeRecord::MakeEntry { kind: item_kind, place: place.clone(), owner: MadeEntryOwner::NewItem { replaced: decision.replaced } })?;
+        let recorded = self.record(PlaceChangeRecord::MakeEntry { kind: item_kind, place: place.clone(), owner: MadeEntryOwner::NewItem { replaced: decision.replaced } })?;
         #[cfg(test)]
         self.reach(super::tests::OperationPoint::RecordWritten);
-        let change = self.place_changes.begin();
-        let (file, undo) = change.make_entry(&path, kind.to_entry_kind(), &case.directory_marks).map_err(|refusal| self.refuse_place_change(record, &refusal))?;
+        let (made_entry, file) = recorded.change_disk(|change| change.make_entry(&path, kind.to_entry_kind(), &case.directory_marks)).map_err(|refusal| decide_place_errno(&refusal))?;
         // What the row is written from, read from the made file; and the mark of the item
         // whose binding it takes over.
         let replaced_binding = case.removed_file.as_ref().filter(|removed| decision.replaced == Some(removed.local_item_id)).and_then(|removed| removed.onedrive_item.as_ref());
@@ -227,7 +226,9 @@ impl ItemWriteOperations {
         })();
         let content = match read {
             Ok(content) => content,
-            Err(error) => return Err(self.undo_place_change(&change, undo, record, to_errno(&error))),
+            // Taken back: the program gets what the read failed with, or `EIO` when the
+            // undo failed too (the take-down was asked for).
+            Err(error) => return Err(made_entry.undo().map_or(Errno::EIO, |()| to_errno(&error))),
         };
         #[cfg(test)]
         self.reach(super::tests::OperationPoint::DiskChanged);
@@ -235,7 +236,7 @@ impl ItemWriteOperations {
         // The row, and what the answer is made from, out of the one job: read with the
         // writer that wrote it, before anything else can change it. A read that fails
         // after the row is written is no failure of the write, and undoes nothing.
-        let write = move |store: &mut TreeStore| {
+        let write = move |store: &mut TreeStore, record| {
             let made = match (kind, content) {
                 (MadeKind::FileOpenedForWriting, Some(content)) => store.item_store().apply_made_open_for_writing(&place, &content, is_name_ignored, replaced, Some(record)),
                 (_, content) => store.item_store().settle_place_change_record(record, &PlaceChangeRowWrite::LocalVersion(LocalVersionChange::Made { kind: item_kind, place, content, is_name_ignored, replaced })),
@@ -243,8 +244,7 @@ impl ItemWriteOperations {
             let row = store.item_store().reader().find_item(made).inspect_err(|error| tracing::warn!("the row of item {made}, which was made, could not be read back: {error}")).ok().flatten();
             Ok((made, row))
         };
-        let ((made, row), _) = self.write_row_or_undo(&change, undo, record, write)?;
-        change.end();
+        let (made, row) = self.write_row(made_entry, write)?;
         // The row of a created file says a writer holds it: the writer is added whatever
         // was read of the row.
         let fh = match (kind, file) {

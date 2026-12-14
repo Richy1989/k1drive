@@ -47,13 +47,14 @@
 //! temporary name of an exchange is NOT one of them: it is a row's place, moved to by
 //! [`PlaceChange::move_entry`] like any other, and the check reads it as that row's.
 //!
-//! **The record of a change is the caller's.** This part writes none and reads none. A
-//! caller whose change must be undone or finished after a death keeps a record of it in
-//! the store, and the order is: the record written; [`PlaceChanges::begin`]; the disk,
-//! through the place change; the row, written with the record's going in one
-//! transaction; the change ended; [`PlaceChanges::discard`]. A death anywhere before the
-//! row leaves the record and the disk as the record says it may be, the aside entry
-//! under its item's name in the root among it.
+//! **The record of a change is not this part's.** This part writes none and reads none.
+//! A change that must be undone or finished after a death goes through
+//! `RecordedPlaceChanges` (`recorded_place_changes`), which keeps its record in the store
+//! in this order: the record written; [`PlaceChanges::begin`]; the disk, through the
+//! place change; the row, written with the record's going in one transaction; the change
+//! ended; [`PlaceChanges::discard`]. A death anywhere before the row leaves the record
+//! and the disk as the record says it may be, the aside entry under its item's name in
+//! the root among it.
 //!
 //! **The order of locks**, for everything of the mount over the rows. A later one may be
 //! taken while an earlier is held, never the other way:

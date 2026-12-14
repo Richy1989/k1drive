@@ -14,7 +14,7 @@ use crate::status::report::Report;
 mod races;
 
 pub(super) fn make_steps(fixture: &ItemFixture) -> Arc<FolderSteps> {
-    let landing = Arc::new(ItemDownloadLanding::new(Arc::clone(&fixture.place_changes), fixture.store.clone(), Arc::clone(&fixture.mount_take_down)));
+    let landing = Arc::new(ItemDownloadLanding::new(Arc::clone(&fixture.recorded_place_changes), fixture.store.clone()));
     let downloader = Arc::new(ItemDownloader::new(
         Arc::clone(&fixture.backing_directory),
         Arc::clone(&fixture.download_states),
@@ -32,6 +32,7 @@ pub(super) fn make_steps(fixture: &ItemFixture) -> Arc<FolderSteps> {
     ));
     Arc::new(FolderSteps::new(
         Arc::clone(&fixture.place_changes),
+        Arc::clone(&fixture.recorded_place_changes),
         fixture.store.clone(),
         Arc::clone(&fixture.write_operation_thread),
         Arc::clone(&fixture.upload_rules),
@@ -163,7 +164,7 @@ fn run_in_halves(fixture: &ItemFixture, steps: &Arc<FolderSteps>, step: &FolderS
             FolderStep::TakeOneDriveContent { item } => steps.prepare_set_aside(item, false),
             FolderStep::ShowItem { .. } | FolderStep::DownloadContent { .. } => panic!("a step that changes no name has no halves"),
         };
-        let (change, disk_change) = match prepared {
+        let (disk_change, rows) = match prepared {
             Ok(prepared) => prepared,
             Err(outcome) => return Some(outcome),
         };
@@ -180,7 +181,7 @@ fn run_in_halves(fixture: &ItemFixture, steps: &Arc<FolderSteps>, step: &FolderS
             FolderStep::TakeOneDriveContent { .. } => Box::new(move |store, record| store.item_store().commit_take_onedrive_content(&item, record)),
             FolderStep::ShowItem { .. } | FolderStep::DownloadContent { .. } => unreachable!(),
         };
-        Some(match steps.commit_on_record(change, disk_change, commit) {
+        Some(match steps.commit_on_record(disk_change, rows, commit) {
             Ok(_) => StepOutcome::Written { events: Vec::new() },
             Err(outcome) => outcome,
         })
@@ -386,28 +387,17 @@ fn a_removed_file_is_put_back_when_its_commit_is_refused() {
 }
 
 #[test]
-fn an_undo_that_fails_asks_for_the_mounts_take_down() {
-    let fixture = ItemFixture::new();
-    let step = make_case(&fixture, Case::MoveItem);
-    let (steps, id) = (make_steps(&fixture), step.item().local_item_id);
-    let (crossing, folder) = (make_crossing_page(&fixture, id), fixture.folder());
-
-    let outcome = run_in_halves(&fixture, &steps, &step, move || {
-        // What no row says takes the former name: the move back replaces nothing.
-        fs::write(folder.join("a.txt"), b"in the way").expect("a file by hand");
-        crossing()
-    });
-
-    assert_eq!(outcome, Some(StepOutcome::Failed(StepFailure::UndoFailed { path: "docs/b.txt".into() })));
-    assert_eq!(*fixture.take_downs.lock().unwrap(), [TakeDownCause::UndoFailed { path: "docs/b.txt".into() }]);
-    assert_eq!(count_records(&fixture), 1, "the record stands for the check at start");
-    assert_eq!(fixture.read_disk_file("docs/b.txt").as_deref(), Some(&b"the content"[..]));
-
-    // From here on no step touches the folder.
-    let other = make_clean_copy(&fixture, "other.txt", b"other");
-    fixture.list_onedrive_removal("other.txt");
-    assert_eq!(run(&fixture, &steps, FolderStep::RemoveItem { item: fixture.versions_of(other.local_item_id) }), StepOutcome::NotRun(StepObstacle::SendingStopped));
-    assert_eq!(fixture.read_disk_file("other.txt").as_deref(), Some(&b"other"[..]));
+fn what_the_disk_or_the_commit_refused_is_the_steps_outcome_case_by_case() {
+    use crate::mount::UndoFailure;
+    let path = PathBuf::from("docs/b.txt");
+    assert_eq!(decide_disk_refusal_outcome(PlaceRefusal::PlaceHeld { path: path.clone() }), StepOutcome::NotRun(StepObstacle::PlaceHeldOnDisk { path: path.clone() }));
+    assert_eq!(decide_disk_refusal_outcome(PlaceRefusal::Disk { errno: libc::ENOSPC, path: path.clone() }), StepOutcome::Failed(StepFailure::Disk { errno: libc::ENOSPC, path: path.clone() }));
+    assert_eq!(decide_disk_refusal_outcome(PlaceRefusal::NotPutBack { errno: libc::ENOSPC, path: path.clone() }), StepOutcome::Failed(StepFailure::UndoFailed { path: path.clone() }), "as an undo that failed");
+    let store_failed = CommitRefusal::Store(TreeError::Io(std::io::Error::other("the store's disk is full")));
+    let undo_failed = CommitRefusal::UndoFailed(UndoFailure { path: path.clone(), error: std::io::Error::from_raw_os_error(libc::EEXIST) });
+    assert_eq!(decide_commit_refusal_outcome(&CommitRefusal::RowsChanged), rows_changed());
+    assert_eq!(decide_commit_refusal_outcome(&store_failed), StepOutcome::Failed(StepFailure::Store { detail: "the tree store: the store's disk is full".into() }));
+    assert_eq!(decide_commit_refusal_outcome(&undo_failed), StepOutcome::Failed(StepFailure::UndoFailed { path }));
 }
 
 #[test]
@@ -421,7 +411,7 @@ fn a_step_after_a_take_down_was_asked_for_and_one_whose_thread_stopped_do_not_ru
     let (disk_before, rows_before) = (read_disk(&fixture), fixture.list_items());
 
     let take_down = Arc::clone(&fixture.mount_take_down);
-    fixture.run_on_write_operation_thread(move || take_down.ask(TakeDownCause::UndoFailed { path: "the test asks".into() }));
+    fixture.run_on_write_operation_thread(move || take_down.ask(crate::mount::TakeDownCause::UndoFailed { path: "the test asks".into() }));
     for step in all.clone() {
         assert_eq!(run(&fixture, &steps, step.clone()), StepOutcome::NotRun(StepObstacle::SendingStopped), "{step:?}");
     }
@@ -752,12 +742,12 @@ fn a_death_after_the_copy_of_a_file_that_takes_onedrives_content_was_set_aside_i
     let (store, versions) = (fixture.store.clone(), step.item().clone());
     let dying = Arc::clone(&steps);
     fixture.run_on_write_operation_thread(move || {
-        let (change, set_aside) = dying.prepare_set_aside(&versions, false).expect("the copy is set aside");
-        let record = set_aside.record;
+        let (set_aside, rows) = dying.prepare_set_aside(&versions, false).expect("the copy is set aside");
+        let record = set_aside.record();
         let committed = store.call_blocking(move |store| store.item_store().commit_take_onedrive_content(&versions, record)).expect("the commit");
         assert_eq!(committed, StepCommitOutcome::Written);
         // The death: before the change ended and before the discard.
-        drop((change, set_aside));
+        drop((set_aside, rows));
     });
     assert!(read_disk(&fixture).keys().any(|path| path.starts_with(".konedrive-aside")), "the old copy is still set aside");
     fixture.run_start_check();
@@ -778,12 +768,12 @@ fn a_commit_that_writes_takes_the_steps_record_and_one_that_finds_the_rows_chang
     let (steps, id) = (make_steps(&fixture), step.item().local_item_id);
     let (crossing, store, versions) = (make_crossing_page(&fixture, id), fixture.store.clone(), step.item().clone());
     let left = fixture.run_on_write_operation_thread(move || {
-        let (change, set_aside) = steps.prepare_set_aside(&versions, true).expect("the file is set aside");
+        let (set_aside, _rows) = steps.prepare_set_aside(&versions, true).expect("the file is set aside");
         crossing();
-        let record = set_aside.record;
+        let record = set_aside.record();
         let committed = store.call_blocking(move |store| store.item_store().commit_remove_item(&versions, record)).expect("the commit");
         let records_left = store.call_blocking(|store| store.item_store().list_place_change_records()).expect("the records").len();
-        steps.undo_on_disk(&change, set_aside.undo, record).expect("the file is put back");
+        set_aside.undo().expect("the file is put back");
         (committed, records_left)
     });
     assert_eq!(left, (StepCommitOutcome::RowsChanged, 1), "a commit that finds the rows changed leaves the record");
@@ -894,7 +884,7 @@ fn the_sync_marks_are_announced_for_each_item_the_folder_shows_at_its_place_now(
 
     // After a take-down was asked the folder is on its way down: nobody is told.
     let take_down = Arc::clone(&fixture.mount_take_down);
-    fixture.run_on_write_operation_thread(move || take_down.ask(TakeDownCause::UndoFailed { path: "the test asks".into() }));
+    fixture.run_on_write_operation_thread(move || take_down.ask(crate::mount::TakeDownCause::UndoFailed { path: "the test asks".into() }));
     steps.announce_marks_changed(vec![file, directory]);
     assert_eq!(list_announced(&fixture).len(), 4);
 }

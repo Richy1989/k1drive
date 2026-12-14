@@ -3,14 +3,14 @@ use std::io::Write;
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
-use konedrive_tree::{ContentPresence, Item, ItemVersions, LocalVersionChange};
+use konedrive_tree::{ContentPresence, Item, ItemVersions, LocalVersionChange, StepCommitOutcome};
 
 use super::*;
 use crate::fake_onedrive::qx;
 use crate::mount::item_fixture::{DiskMarksRead, ItemFixture, ONEDRIVE_MTIME};
 
 fn make_landing(fixture: &ItemFixture) -> Arc<ItemDownloadLanding> {
-    Arc::new(ItemDownloadLanding::new(Arc::clone(&fixture.place_changes), fixture.store.clone(), Arc::clone(&fixture.mount_take_down)))
+    Arc::new(ItemDownloadLanding::new(Arc::clone(&fixture.recorded_place_changes), fixture.store.clone()))
 }
 
 impl ItemDownloadLanding {
@@ -42,7 +42,7 @@ fn land_with(fixture: &ItemFixture, landing: &Arc<ItemDownloadLanding>, content:
     fixture.run_on_write_operation_thread(move || match landing.link_on_record(&file, &condition) {
         Ok((change, linked)) => {
             between();
-            landing.commit_linked(&change, linked, &condition)
+            landing.commit_linked(change, linked, &condition)
         }
         Err(outcome) => outcome,
     })
@@ -332,25 +332,11 @@ fn a_death_after_the_record_or_after_the_link_is_settled_by_the_check_at_start()
 }
 
 #[test]
-fn a_landing_whose_undo_fails_keeps_its_record_and_asks_for_the_mounts_take_down() {
-    use std::os::unix::fs::PermissionsExt;
-    let fixture = ItemFixture::new();
-    fixture.show_onedrive_directory("docs");
-    let shown = fixture.show_onedrive_file("docs/report.txt", b"the report");
-    let landing = make_landing(&fixture);
-    let (store, id, docs) = (fixture.store.clone(), shown.local_item_id, fixture.disk_path("docs"));
-
-    // Between the link and the commit the content becomes another, and the directory
-    // takes no removal any more.
-    let read_only = docs.clone();
-    let landed = land_with(&fixture, &landing, b"the report", &content_unchanged(&shown), move || {
-        store.call_blocking(move |store| store.item_store().apply(&LocalVersionChange::OpenedForWriting { item: id })).expect("a writer's open");
-        fs::set_permissions(&read_only, fs::Permissions::from_mode(0o555)).expect("the directory is made read-only");
-    });
-    fs::set_permissions(&docs, fs::Permissions::from_mode(0o755)).expect("the directory takes changes again");
-
-    assert_eq!(landed, ItemLandingOutcome::Failed { errno: libc::EACCES });
-    assert_eq!(*fixture.take_downs.lock().unwrap(), [crate::mount::mount_take_down::TakeDownCause::UndoFailed { path: "docs/report.txt".into() }], "the disk has what no row says: the mount is taken down");
-    assert_eq!(count_records(&fixture), 1, "the record stands for the check at start");
-    assert_eq!(fixture.read_disk_file("docs/report.txt").as_deref(), Some(&b"the report"[..]));
+fn a_commit_that_did_not_write_is_the_landings_outcome_case_by_case() {
+    use crate::mount::recorded_place_changes::UndoFailure;
+    let undo_failed = CommitRefusal::UndoFailed(UndoFailure { path: "docs/report.txt".into(), error: std::io::Error::from_raw_os_error(libc::EACCES) });
+    let store_failed = CommitRefusal::Store(konedrive_tree::TreeError::Io(std::io::Error::other("the store's disk is full")));
+    assert_eq!(decide_commit_refusal_outcome(&CommitRefusal::RowsChanged), ItemLandingOutcome::RowsChanged);
+    assert_eq!(decide_commit_refusal_outcome(&store_failed), ItemLandingOutcome::Failed { errno: libc::EIO });
+    assert_eq!(decide_commit_refusal_outcome(&undo_failed), ItemLandingOutcome::Failed { errno: libc::EACCES }, "the undo's errno: the disk has what no row says");
 }

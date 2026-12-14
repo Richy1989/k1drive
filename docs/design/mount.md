@@ -34,6 +34,7 @@ but not served; only the VM suite mounts.
 |---|---|
 | `BackingDirectory` | the descriptor of the folder on disk |
 | `PlaceChanges` | the count of name changes in progress (§3.2) |
+| `RecordedPlaceChanges` | none: the order of a name change on record (§3.4) |
 | `AccessModeSwitch` | read-only, read-write, or read-only for good |
 | `WriteOperationThread` | the queue of change jobs |
 | `ReadConnections` | one read-only database connection per mount thread |
@@ -128,10 +129,10 @@ disk holds is `EEXIST` to a program and an obstacle to a step. A removal, or a m
 first renames that entry to `.konedrive-aside-<id>` in the root and deletes it after the row is
 written. A directory holding entries no row knows is not set aside; it stays, without its mark.
 
-Steps towards the folder keep the same order (`folder_steps/mod.rs`). Taking OneDrive's new content
-sets the old copy aside before the commit, so a crash cannot leave old bytes under a new row, where
-the check would take them for the user's edit. Why: a crash never loses the user's bytes and never
-leaves a row pointing at nothing.
+Steps towards the folder keep the same order (`folder_steps/mod.rs`, through the part of §3.4).
+Taking OneDrive's new content sets the old copy aside before the commit, so a crash cannot leave
+old bytes under a new row, where the check would take them for the user's edit. Why: a crash never
+loses the user's bytes and never leaves a row pointing at nothing.
 
 ### 3.4 A name change is recorded before the disk changes
 
@@ -140,6 +141,12 @@ Before a name change touches the disk, it is written to `place_change_records`
 (`PlaceChangeRecord`) is an entry made, moved, moved over another, set aside, or a landed file
 linked. It names items by local item id and places by directory and name. It goes in the
 transaction that writes the row, or alone when the change was undone.
+
+One part keeps this order for every caller (`recorded_place_changes.rs`): a program's make, rename
+and remove, a step towards the folder, and a landing give it their record, their change of the disk
+and their row, and turn its answer into an errno or an outcome. A change the disk refuses takes its
+record; one whose row is not written is undone, then its record taken. An undo that fails, or an
+entry set aside that cannot be put back, leaves the record and asks for the take-down (§8.1).
 
 If `konedrived` dies between record and row, the start-up check finishes or undoes exactly that
 change (§7.1). The entry can only be at a place the record names, so nothing is guessed. Cost: one
@@ -287,12 +294,12 @@ Each part is hashed at its offset into the whole file's hash.
 
 ### 5.4 Landing
 
-The landing (`item_download_landing.rs`) is one job of the write-operation thread. It writes the
-record, links the file under the name the row has by then, makes and marks missing directories
-above, syncs the directories, and commits. A program's download commits if the local content is
-still the one downloaded (`commit_landed_content`). The plan's download commits only if every
-version is still the one planned from (`commit_download_content`), and first checks that a pin
-still holds ([pinning.md](pinning.md) §3).
+The landing (`item_download_landing.rs`) is one job of the write-operation thread. Through the
+part of §3.4 it writes the record, links the file under the name the row has by then, makes and
+marks missing directories above, syncs the directories, and commits. A program's download commits
+if the local content is still the one downloaded (`commit_landed_content`). The plan's download
+commits only if every version is still the one planned from (`commit_download_content`), and first
+checks that a pin still holds ([pinning.md](pinning.md) §3).
 
 | The landing finds | Result | The waiter hears |
 |---|---|---|

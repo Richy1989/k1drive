@@ -148,6 +148,7 @@ impl OperationsFixture {
         let report = make_report(&fixture);
         let operations = Arc::new(ItemWriteOperations::new(
             Arc::clone(&fixture.place_changes),
+            Arc::clone(&fixture.recorded_place_changes),
             Arc::clone(&fixture.backing_directory),
             fixture.store.clone(),
             Arc::clone(&fixture.read_connections),
@@ -296,47 +297,14 @@ fn a_place_held_on_disk_is_eexist_and_any_other_refusal_the_disks_own_errno() {
     assert_eq!(decide_place_errno(&PlaceRefusal::NotPutBack { errno: libc::ENOSPC, path: "a/b".into() }), Errno::EIO);
 }
 
-/// An entry that was set aside for a move and could not be put back
-/// when the move failed is at its aside name, with a row that says it is at its place.
-/// Its record must stand — the check at start puts the entry back from it, and what is
-/// still set aside with no record is removed at the next start — and the mount go down.
 #[test]
-fn a_change_refused_with_an_entry_that_could_not_be_put_back_keeps_its_record_and_asks_for_the_take_down() {
-    let operations = OperationsFixture::new();
-    let displaced = operations.fixture.make_own_file("doc.txt", b"the user's file").local_item_id;
-    let moved = operations.fixture.make_own_file("doc.new", b"saved").local_item_id;
-    let record = move |operations: &ItemWriteOperations| {
-        let place = |name: &str| ItemPlace { parent_local_item_id: LocalItemId::ROOT, name: name.into() };
-        operations.write_place_change_record(PlaceChangeRecord::MoveEntryOver { item: moved, from: place("doc.new"), to: place("doc.txt"), replaced: displaced, aside_name: crate::folder::disk::make_aside_entry_name(displaced) }).unwrap()
-    };
-    // A refusal that left the disk as it was: the record goes, and nothing else happens.
-    let errno = operations.run(move |operations| operations.refuse_place_change(record(operations), &PlaceRefusal::Disk { errno: libc::ENOSPC, path: "doc.txt".into() }));
-    assert_eq!((errno, operations.list_records().len(), operations.take_downs()), (Errno::ENOSPC, 0, vec![]));
-    // One that left the displaced entry aside.
-    let errno = operations.run(move |operations| operations.refuse_place_change(record(operations), &PlaceRefusal::NotPutBack { errno: libc::ENOSPC, path: "doc.txt".into() }));
-    assert_eq!(errno, Errno::EIO);
-    assert!(matches!(operations.list_records()[..], [PlaceChangeRecord::MoveEntryOver { replaced, .. }] if replaced == displaced), "the record stands for the check at start: {:?}", operations.list_records());
-    assert_eq!(operations.take_downs(), [TakeDownCause::UndoFailed { path: "doc.txt".into() }]);
-    assert!(!operations.fixture.access_mode_switch.is_read_write(), "the folder takes no further change");
-}
-
-#[test]
-fn an_undo_that_fails_asks_for_the_mounts_take_down() {
-    let operations = OperationsFixture::new();
-    // The row is refused, and the made directory holds something by then: it cannot be
-    // removed again.
-    let (store, root, in_the_way) = (operations.fixture.store.clone(), LocalItemId::ROOT, operations.fixture.disk_path("made/in-the-way"));
-    operations.run_at(OperationPoint::DiskChanged, move || {
-        let place = ItemPlace { parent_local_item_id: root, name: "made".into() };
-        store.call_blocking(move |store| store.item_store().apply(&LocalVersionChange::Made { kind: ItemKind::Directory, place, content: None, is_name_ignored: false, replaced: None })).unwrap();
-        std::fs::write(&in_the_way, b"x").unwrap();
-    });
-    assert_eq!(operations.make("made", MadeKind::Directory).map(|made| made.item.local_item_id), Err(Errno::EIO));
-    assert_eq!(operations.take_downs(), [TakeDownCause::UndoFailed { path: "made".into() }]);
-    assert!(!operations.fixture.access_mode_switch.is_read_write(), "the folder takes no further change");
-    assert!(matches!(operations.list_records()[..], [PlaceChangeRecord::MakeEntry { .. }]), "the record stands for the check at start: {:?}", operations.list_records());
-    operations.clear_hook();
-    assert_eq!(operations.make("other", MadeKind::Directory).map(|made| made.item.local_item_id), Err(Errno::EROFS));
+fn a_row_that_was_not_written_is_the_errno_of_its_refusal() {
+    use crate::mount::recorded_place_changes::UndoFailure;
+    let refused = CommitRefusal::Store(TreeError::Refused(RowRefusal { reason: RowRefusalReason::PlaceTaken, text: "the place is taken".into() }));
+    let undo_failed = CommitRefusal::UndoFailed(UndoFailure { path: "made".into(), error: std::io::Error::from_raw_os_error(libc::ENOTEMPTY) });
+    assert_eq!(decide_commit_errno(&refused), Errno::EEXIST, "the store's refusal, by its rule");
+    assert_eq!(decide_commit_errno(&undo_failed), Errno::EIO, "the disk could not be taken back: the mount is taken down");
+    assert_eq!(decide_commit_errno(&CommitRefusal::RowsChanged), Errno::ESTALE);
 }
 
 #[test]

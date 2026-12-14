@@ -30,10 +30,11 @@
 //!
 //! **On record before the row**, for each of the three: `PlaceChangeRecord::MakeEntry {
 //! kind: File, place, owner: MadeEntryOwner::Item(item) }`, written
-//! (`ItemStore::record_place_change`) before the place change is begun. Here the row is
+//! (`RecordedPlaceChanges::record`) before the place change is begun. Here the row is
 //! written BEFORE the file, so the record does not go with the row: it is taken by itself
-//! (`ItemStore::forget_place_change_record`) after the file was made, and also when the
-//! row was refused. A death between the row and the file: the check at start puts the row
+//! (`RecordedPlaceChange::forget`) after the file was made, and also when the row was
+//! refused; a file that cannot be made after its row leaves it standing for a take-down
+//! (`RecordedPlaceChange::ask_take_down`). A death between the row and the file: the check at start puts the row
 //! of a writer's open back as it was before the open, not on disk
 //! (`PlaceChangeRowWrite::ContentBeforeWrite`); a truncation keeps nothing to put back, and
 //! its row, which says on disk over no file, is the check's to decide like any other.
@@ -220,12 +221,12 @@ impl ItemWriteOperations {
     /// nothing was made, the record is taken, the errno answered. A file that cannot be
     /// made after its row: the mount's take-down, with the record standing.
     fn make_backing_file(&self, file: &ShownFile, change: LocalVersionChange, made_as: MadeFileContent) -> Result<File, Errno> {
-        let record = self.write_place_change_record(PlaceChangeRecord::MakeEntry { kind: ItemKind::File, place: file.place.clone(), owner: MadeEntryOwner::Item(file.row.local_item_id) })?;
+        let recorded = self.record(PlaceChangeRecord::MakeEntry { kind: ItemKind::File, place: file.place.clone(), owner: MadeEntryOwner::Item(file.row.local_item_id) })?;
         #[cfg(test)]
         self.reach(super::tests::OperationPoint::RecordWritten);
         let place_change = self.place_changes.begin();
         if let Err(errno) = self.run_store_job("the row of a file that is to be written could not be written", move |store| store.item_store().apply_with_content_on_disk(&change)) {
-            self.forget_place_change_record(record);
+            recorded.forget();
             return Err(errno);
         }
         self.wake_plan();
@@ -235,7 +236,7 @@ impl ItemWriteOperations {
             Ok((Some(made), _)) => made,
             refused => {
                 tracing::error!("the backing file {} could not be made after its row was written ({:?}); the mount is taken down", file.path.display(), refused.err());
-                self.mount_take_down.ask(TakeDownCause::BackingFileBehindRow { path: file.path.clone() });
+                recorded.ask_take_down(TakeDownCause::BackingFileBehindRow { path: file.path.clone() });
                 return Err(Errno::EIO);
             }
         };
@@ -244,7 +245,7 @@ impl ItemWriteOperations {
         }
         #[cfg(test)]
         self.reach(super::tests::OperationPoint::DiskChanged);
-        self.forget_place_change_record(record);
+        recorded.forget();
         place_change.end();
         Ok(made)
     }

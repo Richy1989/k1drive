@@ -23,14 +23,15 @@
 //! backing directory's to take off when no mount lies over it.
 //!
 //! **An undo that fails** (the named file cannot be removed again) leaves the record and
-//! asks for the mount's take-down (`TakeDownCause::UndoFailed`), as a step's and a write
-//! operation's failed undo does: the disk has under the item's name a file its row does
-//! not say, and the check at start settles it from the record.
+//! asks for the mount's take-down, as every change on record does (`RecordedPlaceChanges`):
+//! the disk has under the item's name a file its row does not say, and the check at start
+//! settles it from the record.
 //!
-//! **On record before the link:** `PlaceChangeRecord::LinkFile { item, place, content }`,
-//! `content` the content version that was downloaded, written
-//! (`ItemStore::record_place_change`) after the row and its path were read and before the
-//! place change is begun. The commit takes the record in its transaction
+//! **On record before the link**, through `RecordedPlaceChanges`:
+//! `PlaceChangeRecord::LinkFile { item, place, content }`, `content` the content version
+//! that was downloaded, written in the job that read the row and its path
+//! (`RecordedPlaceChanges::record_after`), before the place change is begun. The commit
+//! takes the record in its transaction
 //! (`commit_landed_content(item, downloaded, record)`, `commit_download_content(item,
 //! record)`); on `RowsChanged`
 //! the named file is removed again and the record taken by itself. A death between the
@@ -48,7 +49,7 @@
 // test: the_decision_of_a_landing_has_a_case_for_each_row_it_can_meet
 // test: a_landing_of_content_the_row_says_is_on_disk_already_links_nothing
 // test: a_death_after_the_record_or_after_the_link_is_settled_by_the_check_at_start
-// test: a_landing_whose_undo_fails_keeps_its_record_and_asks_for_the_mounts_take_down
+// test: a_commit_that_did_not_write_is_the_landings_outcome_case_by_case
 // test: a_landing_after_the_file_was_opened_for_writing_links_nothing
 // test: a_landing_while_a_listing_changed_the_content_does_not_say_the_old_content_is_the_new
 
@@ -56,12 +57,12 @@ use std::fs::File;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use konedrive_tree::{ContentPresence, ContentVersion, Item, ItemKind, ItemPlace, ItemVersions, LocalItemId, OneDriveItemId, PlaceChangeRecord, PlaceChangeRecordId, StepCommitOutcome, Store, TreeError};
+use konedrive_tree::{ContentPresence, ContentVersion, Item, ItemKind, ItemPlace, ItemVersions, LocalItemId, OneDriveItemId, PlaceChangeRecord, PlaceChangeRecordId, Store, TreeError};
 
 use super::directories_with_downloads::DirectoryAbove;
 use super::item_content_files::{to_content_time, write_whole_copy_marks};
-use super::mount_take_down::{MountTakeDown, TakeDownCause};
-use super::place_changes::{DirectoryMarks, PlaceChange, PlaceChanges, PlaceRefusal, PlaceUndo};
+use super::place_changes::PlaceRefusal;
+use super::recorded_place_changes::{CommitRefusal, DiskChange, RecordedPlaceChanges, RowsCommit};
 
 /// Who asked for the download that lands, which says what its commit asks of the row.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -141,21 +142,31 @@ pub(super) fn decide_landing(condition: &LandingCondition, row: Option<&Item>) -
     }
 }
 
-/// A downloaded file that has its name, on record, and whose row is not written yet.
+/// A downloaded file that has its name, on record, and whose row is not written yet: the
+/// place and the path it was linked at.
 #[derive(Debug)]
 struct LinkedFile {
     place: ItemPlace,
     path: PathBuf,
-    record: PlaceChangeRecordId,
-    undo: PlaceUndo,
+}
+
+/// What a landing answers when the commit of its row did not write, by
+/// `RecordedPlaceChanges`' refusal: the disk was taken back, or its undo failed (the
+/// undo's errno; the take-down was asked for). Pure.
+pub(super) fn decide_commit_refusal_outcome(refusal: &CommitRefusal) -> ItemLandingOutcome {
+    match refusal {
+        CommitRefusal::RowsChanged => ItemLandingOutcome::RowsChanged,
+        CommitRefusal::Store(_) => ItemLandingOutcome::Failed { errno: libc::EIO },
+        CommitRefusal::UndoFailed(failure) => ItemLandingOutcome::Failed { errno: to_errno(&failure.error) },
+    }
 }
 
 /// The landing of one mount's downloads.
 pub(crate) struct ItemDownloadLanding {
-    place_changes: Arc<PlaceChanges>,
+    /// The record of a link, the link and its commit go through it: a link whose undo
+    /// fails asks for the mount's take-down there.
+    recorded_place_changes: Arc<RecordedPlaceChanges>,
     store: Store,
-    /// Asked when a file that was named cannot be removed again.
-    mount_take_down: Arc<MountTakeDown>,
     /// What a test runs between the link and the commit of the next landing, as a
     /// listing's page comes there.
     #[cfg(test)]
@@ -167,12 +178,11 @@ fn to_errno(error: &std::io::Error) -> i32 {
 }
 
 impl ItemDownloadLanding {
-    /// Made by the mount's build, with the mount's take-down.
-    pub fn new(place_changes: Arc<PlaceChanges>, store: Store, mount_take_down: Arc<MountTakeDown>) -> Self {
+    /// Made by the mount's build, with the mount's changes on record.
+    pub fn new(recorded_place_changes: Arc<RecordedPlaceChanges>, store: Store) -> Self {
         Self {
-            place_changes,
+            recorded_place_changes,
             store,
-            mount_take_down,
             #[cfg(test)]
             before_commit: std::sync::Mutex::new(None),
         }
@@ -181,119 +191,99 @@ impl ItemDownloadLanding {
     /// Lands the unnamed file `file`, whole, checked and synced, as the copy of the item
     /// of `condition`: one job of the store reads the row and its path now (the item may
     /// have been renamed during the download, `ItemReader::find_path_with_marks`) and
-    /// writes the record (`LinkFile { item, place, content }`), when the row is still the
-    /// one the download was for ([`decide_landing`]) — for the plan's download
-    /// (`VersionsUnchanged`), also when a pin still holds for the file
-    /// (`ItemReader::is_pinned`; none does: `StepStopped`, nothing recorded or linked: an
-    /// unpin, or a free-up, whose own job comes after this one on the write-operation
-    /// thread, finds the file not on disk); a place change is begun; the file's time is
-    /// set to the content's and it is marked; it is linked under its name
-    /// (`PlaceChange::link_file`: the directories above made and marked, nothing replaced,
-    /// the directory synced); then the commit `condition` names, which takes the record;
-    /// on `RowsChanged` the undo (the named file removed again) and the record taken by
-    /// itself; the change ended.
+    /// writes the record (`LinkFile { item, place, content }`,
+    /// `RecordedPlaceChanges::record_after`), when the row is still the one the download
+    /// was for ([`decide_landing`]) — for the plan's download (`VersionsUnchanged`), also
+    /// when a pin still holds for the file (`ItemReader::is_pinned`; none does:
+    /// `StepStopped`, nothing recorded or linked: an unpin, or a free-up, whose own job
+    /// comes after this one on the write-operation thread, finds the file not on disk); a
+    /// place change is begun; the file's time is set to the content's and it is marked;
+    /// it is linked under its name (`PlaceChange::link_file`: the directories above made
+    /// and marked, nothing replaced, the directory synced); then the commit `condition`
+    /// names, which takes the record; on `RowsChanged` the undo (the named file removed
+    /// again) and the record taken by itself; the change ended.
     ///
     /// Called as a job of the write-operation thread, under the tree lock, by
     /// `ItemDownloader` alone, which decided `condition` when the landing began
     /// (`ItemDownloadStates::begin_landing`).
     pub(super) fn land(&self, file: &File, condition: &LandingCondition) -> ItemLandingOutcome {
         match self.link_on_record(file, condition) {
-            Ok((change, linked)) => {
+            Ok((linked_change, linked)) => {
                 #[cfg(test)]
                 if let Some(hook) = crate::panic::lock(&self.before_commit).take() {
                     hook();
                 }
-                self.commit_linked(&change, linked, condition)
+                self.commit_linked(linked_change, linked, condition)
             }
             Err(outcome) => outcome,
         }
     }
 
-    /// The first half of a landing: the row read and judged, the record written, the
-    /// place change begun, the file marked and linked. What was linked, with the change
-    /// it is linked under; or what the landing answers when nothing is linked — then no
-    /// record stands and the disk is as it was.
-    fn link_on_record(&self, file: &File, condition: &LandingCondition) -> Result<(PlaceChange<'_>, LinkedFile), ItemLandingOutcome> {
+    /// The first half of a landing: the row read and judged and the record written, in one
+    /// job of the store; the place change begun, the file marked and linked. What was
+    /// linked, under its change; or what the landing answers when nothing is linked —
+    /// then no record stands and the disk is as it was.
+    fn link_on_record(&self, file: &File, condition: &LandingCondition) -> Result<(DiskChange<'_, PlaceChangeRecordId>, LinkedFile), ItemLandingOutcome> {
         let fail = |error: TreeError| {
             tracing::warn!("the landing of item {} could not read or record: {error}", condition.item());
             ItemLandingOutcome::Failed { errno: libc::EIO }
         };
         let (item, judged) = (condition.item(), condition.clone());
         // One job: the row, its path, and the record of what is about to be linked.
-        let read = self.store.call_blocking(move |store| {
+        let read = self.recorded_place_changes.record_after(move |store| {
             let row = store.item_store().reader().find_item(item)?;
             let decision = decide_landing(&judged, row.as_ref());
             // The plan downloads a file for a pin: once none holds for it, its download lands nothing.
             if matches!((&judged, &decision), (LandingCondition::VersionsUnchanged { .. }, LandingDecision::Link { .. })) && !store.item_store().reader().is_pinned(item)? {
-                return Ok(None);
+                return Ok(Err(ItemLandingOutcome::StepStopped));
             }
-            let Some((path, marks)) = store.item_store().reader().find_path_with_marks(item)? else { return Ok(Some((LandingDecision::RowsChanged, PathBuf::new(), DirectoryMarks::new(), None))) };
-            let record = match &decision {
-                LandingDecision::Link { place, downloaded, .. } => Some(store.item_store().record_place_change(&PlaceChangeRecord::LinkFile { item, place: place.clone(), content: downloaded.clone() })?),
-                LandingDecision::AlreadyOnDisk { .. } | LandingDecision::RowsChanged => None,
-            };
-            Ok(Some((decision, path, marks, record)))
+            let Some((path, marks)) = store.item_store().reader().find_path_with_marks(item)? else { return Ok(Err(ItemLandingOutcome::RowsChanged)) };
+            Ok(match decision {
+                LandingDecision::Link { place, onedrive_item_id, downloaded } => Ok((PlaceChangeRecord::LinkFile { item, place: place.clone(), content: downloaded.clone() }, (place, onedrive_item_id, downloaded, path, marks))),
+                LandingDecision::AlreadyOnDisk { place } => Err(ItemLandingOutcome::Landed { place, path }),
+                LandingDecision::RowsChanged => Err(ItemLandingOutcome::RowsChanged),
+            })
         });
-        let Some((decision, path, marks, record)) = read.map_err(fail)? else { return Err(ItemLandingOutcome::StepStopped) };
-        let (place, onedrive_item_id, downloaded, record) = match (decision, record) {
-            (LandingDecision::Link { place, onedrive_item_id, downloaded }, Some(record)) => (place, onedrive_item_id, downloaded, record),
-            (LandingDecision::AlreadyOnDisk { place }, _) => return Err(ItemLandingOutcome::Landed { place, path }),
-            (LandingDecision::RowsChanged, _) | (LandingDecision::Link { .. }, None) => return Err(ItemLandingOutcome::RowsChanged),
-        };
-        let change = self.place_changes.begin();
-        let marked = konedrive_fs::placeholder::set_mtime(file, to_content_time(&downloaded)).and_then(|()| write_whole_copy_marks(file, onedrive_item_id.as_str(), &downloaded));
-        let linked = match marked {
-            Ok(()) => change.link_file(file, &path, &marks),
-            Err(error) => Err(PlaceRefusal::Disk { errno: to_errno(&error), path: path.clone() }),
-        };
-        match linked {
-            Ok(undo) => Ok((change, LinkedFile { place, path, record, undo })),
-            Err(refusal) => {
-                // Nothing was linked: the record says a change that was not made.
-                drop(change);
-                self.forget_record(item, record);
-                Err(match refusal {
-                    PlaceRefusal::PlaceHeld { path } => ItemLandingOutcome::PlaceHeld { path },
-                    // A link sets nothing aside: nothing is left to put back.
-                    PlaceRefusal::Disk { errno, path } | PlaceRefusal::NotPutBack { errno, path } => {
-                        tracing::warn!("the downloaded copy of item {item} could not be named {}: errno {errno}", path.display());
-                        ItemLandingOutcome::Failed { errno }
-                    }
-                })
+        let (recorded, (place, onedrive_item_id, downloaded, path, marks)) = read.map_err(fail)??;
+        let linked = recorded.change_disk(|change| {
+            let marked = konedrive_fs::placeholder::set_mtime(file, to_content_time(&downloaded)).and_then(|()| write_whole_copy_marks(file, onedrive_item_id.as_str(), &downloaded));
+            match marked {
+                Ok(()) => change.link_file(file, &path, &marks).map(|undo| ((), undo)),
+                Err(error) => Err(PlaceRefusal::Disk { errno: to_errno(&error), path: path.clone() }),
             }
+        });
+        match linked {
+            Ok((linked_change, ())) => Ok((linked_change, LinkedFile { place, path })),
+            // Nothing was linked, and the record was taken.
+            Err(refusal) => Err(match refusal {
+                PlaceRefusal::PlaceHeld { path } => ItemLandingOutcome::PlaceHeld { path },
+                // A link sets nothing aside: nothing is left to put back.
+                PlaceRefusal::Disk { errno, path } | PlaceRefusal::NotPutBack { errno, path } => {
+                    tracing::warn!("the downloaded copy of item {item} could not be named {}: errno {errno}", path.display());
+                    ItemLandingOutcome::Failed { errno }
+                }
+            }),
         }
     }
 
     /// The second half: the commit `condition` names, which takes the record; when it
     /// finds the rows changed, or fails, the named file is removed again and the record
     /// taken by itself; an undo that fails leaves the record standing and asks for the
-    /// mount's take-down. `change` ends with this call.
-    fn commit_linked(&self, change: &PlaceChange<'_>, linked: LinkedFile, condition: &LandingCondition) -> ItemLandingOutcome {
-        let LinkedFile { place, path, record, undo } = linked;
+    /// mount's take-down ([`decide_commit_refusal_outcome`]). The change ends with this
+    /// call.
+    fn commit_linked(&self, linked_change: DiskChange<'_, PlaceChangeRecordId>, linked: LinkedFile, condition: &LandingCondition) -> ItemLandingOutcome {
+        let LinkedFile { place, path } = linked;
         let (item, committed_as) = (condition.item(), condition.clone());
-        let committed = self.store.call_blocking(move |store| match &committed_as {
-            LandingCondition::ContentUnchanged { item, downloaded } => store.item_store().commit_landed_content(*item, downloaded, Some(record)),
-            LandingCondition::VersionsUnchanged { item } => store.item_store().commit_download_content(item, Some(record)),
+        let committed = linked_change.commit(move |store, record| {
+            let committed = match &committed_as {
+                LandingCondition::ContentUnchanged { item, downloaded } => store.item_store().commit_landed_content(*item, downloaded, Some(record)),
+                LandingCondition::VersionsUnchanged { item } => store.item_store().commit_download_content(item, Some(record)),
+            };
+            committed.map(RowsCommit::from).inspect_err(|error| tracing::warn!("the landing of item {item} could not be committed: {error}"))
         });
-        let refused = match committed {
-            Ok(StepCommitOutcome::Written) => return ItemLandingOutcome::Landed { place, path },
-            Ok(StepCommitOutcome::RowsChanged) => ItemLandingOutcome::RowsChanged,
-            Err(error) => {
-                tracing::warn!("the landing of item {item} could not be committed: {error}");
-                ItemLandingOutcome::Failed { errno: libc::EIO }
-            }
-        };
-        match change.undo(undo) {
-            Ok(()) => {
-                self.forget_record(item, record);
-                refused
-            }
-            Err(error) => {
-                // The record stands: the check at start settles the file by it.
-                tracing::error!("the downloaded copy of item {item} at {} is not its row's and could not be removed again: {error}", path.display());
-                self.mount_take_down.ask(TakeDownCause::UndoFailed { path });
-                ItemLandingOutcome::Failed { errno: to_errno(&error) }
-            }
+        match committed {
+            Ok(()) => ItemLandingOutcome::Landed { place, path },
+            Err(refusal) => decide_commit_refusal_outcome(&refusal),
         }
     }
 
@@ -325,13 +315,6 @@ impl ItemDownloadLanding {
             tracing::warn!("the directories above item {item} could not be read: {error}");
             Vec::new()
         })
-    }
-
-    /// Takes `record` by itself: its change was not made, or was undone.
-    fn forget_record(&self, item: LocalItemId, record: PlaceChangeRecordId) {
-        if let Err(error) = self.store.call_blocking(move |store| store.item_store().forget_place_change_record(record)) {
-            tracing::warn!("the record of the landing of item {item} could not be taken: {error}");
-        }
     }
 }
 

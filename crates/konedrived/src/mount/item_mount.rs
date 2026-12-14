@@ -58,6 +58,7 @@ use super::item_kernel_requests::ItemKernelRequests;
 use super::item_range_fetcher::ItemRangeFetcher;
 use super::mount_take_down::{MountTakeDown, TakeDownReport};
 use super::place_changes::PlaceChanges;
+use super::recorded_place_changes::RecordedPlaceChanges;
 use super::start_check::StartCheckFindings;
 use super::upload_rules::UploadRules;
 use super::write_operation_thread::WriteOperationThread;
@@ -110,6 +111,7 @@ pub(crate) struct ItemMountSetup {
 #[derive(Clone)]
 pub(crate) struct FolderStepParts {
     pub(crate) place_changes: Arc<PlaceChanges>,
+    pub(crate) recorded_place_changes: Arc<RecordedPlaceChanges>,
     pub(crate) store: Store,
     pub(crate) write_operation_thread: Arc<WriteOperationThread>,
     pub(crate) upload_rules: Arc<UploadRules>,

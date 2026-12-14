@@ -134,7 +134,7 @@ pub(super) async fn open(
     loop {
         match source.fetch(item_id, from, end).await {
             Ok(fetched) => return Ok(fetched),
-            Err(SourceError::NotFound(_) | SourceError::SignedOut(_)) => return Err(End::Fail(libc::EIO)),
+            Err(SourceError::NotFound(_) | SourceError::AnotherContent(_) | SourceError::SignedOut(_)) => return Err(End::Fail(libc::EIO)),
             // OneDrive asked the account to wait: asking again before the wait is over
             // is refused again. Whoever asked for the download hears the throttle, and
             // asks again after it.

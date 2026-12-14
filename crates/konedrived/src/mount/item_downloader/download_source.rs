@@ -4,9 +4,11 @@
 //! the source refused, typed.
 //!
 //! **State owned:** for one download: the refusals of the source that no later answer for
-//! the same range took back, and whether an answer was of another content. The download
-//! itself (`content_source::source::download_staged`) answers an errno, which cannot say a
-//! sign-out from a throttle; whoever ran it asks here what the source said.
+//! the same range took back, an answer of another content among them. They are kept here
+//! because a download answers with an errno only: `content_source::source::download_staged`
+//! cannot say a sign-out from a throttle, nor another content from an item gone, and a
+//! download in parts is refused per range. Whoever ran it asks here what the source said
+//! ([`DownloadSource::find_refusal`]).
 //!
 //! **Answers for:** no byte of another content reaching the download's file, and so no
 //! reader of it. The download itself takes the version of its FIRST answer as the one to
@@ -14,10 +16,9 @@
 //! every answer — the first, one after a break, each part of a download in parts — is
 //! held against the asked content ([`decide_answer_use`]) before its stream is handed on
 //! and before the mark that reads go by is touched: an answer of another content is
-//! answered to the download as a file OneDrive does not have, which ends it at once with
-//! nothing written and nothing more fetched. That error is only what ends the download
-//! (`content_source::source` has no other word that does); what the answer WAS is kept here,
-//! typed: `DownloadRefusal::AnotherContent`, where the source's own "no such item" is
+//! refused with `SourceError::AnotherContent`, which ends the download at once with
+//! nothing written and nothing more fetched (`guards::open`), and is kept as
+//! `DownloadRefusal::AnotherContent`, where the source's own "no such item" is
 //! `DownloadRefusal::ItemGone` ([`decide_refusal`]).
 //!
 //! **An answer that is let through voids what was remembered of the key.** That OneDrive
@@ -76,6 +77,7 @@ pub(super) fn decide_refusal(error: &SourceError) -> DownloadRefusal {
         SourceError::SignedOut(_) => DownloadRefusal::SignedOut,
         SourceError::Throttled { retry_after, .. } => DownloadRefusal::Throttled { retry_after: *retry_after },
         SourceError::NotFound(_) => DownloadRefusal::ItemGone,
+        SourceError::AnotherContent(_) => DownloadRefusal::AnotherContent,
         SourceError::Transient(detail) => DownloadRefusal::Transient { detail: detail.clone() },
     }
 }
@@ -194,10 +196,10 @@ impl ContentSource for DownloadSource<'_> {
         // Before the stream is handed on and before the mark is touched.
         match decide_answer_use(&self.asked, fetched.size, fetched.version.as_ref(), fetched.served_from, from, end) {
             AnswerUse::AnotherContent => {
-                crate::panic::lock(&self.refusals).insert(end, DownloadRefusal::AnotherContent);
-                // Answered as a file OneDrive does not have: the download ends at once.
-                // What it was is kept above, typed; nothing reads this error's text.
-                return Err(SourceError::NotFound(format!("{item_id} is of another content in OneDrive than the one that was asked for")));
+                // The download ends at once.
+                let error = SourceError::AnotherContent(format!("{item_id} is of another content in OneDrive than the one that was asked for"));
+                crate::panic::lock(&self.refusals).insert(end, decide_refusal(&error));
+                return Err(error);
             }
             AnswerUse::WrittenInOrder { from } => {
                 self.written_up_to.store(from, Ordering::SeqCst);

@@ -17,21 +17,21 @@
 //!    alone, which does not take the tree lock;
 //! 2. the item's former place is taken from that row, for the announcement;
 //! 3. the record of what is about to be done to the disk's names
-//!    (`ItemStore::record_place_change`, a transaction of its own; none for a step that
-//!    changes no name on disk: `ShowItem`, an item with nothing on disk); then
-//!    `PlaceChanges::begin`, then the backing directory changed through the place
-//!    change, which keeps the undo and replaces nothing the rows do not say;
-//! 4. its commit of `step_commit`, with whether the item's new name is ignored
-//!    (`UploadRules::is_name_ignored`) where the commit asks, and with the record's id
-//!    as its last argument (`record: Option<PlaceChangeRecordId>`, `None` for a step that
-//!    wrote none): a commit that writes takes the record in its own transaction; one that
-//!    answers `RowsChanged` leaves it;
-//! 5. on `RowsChanged` the undo, then the record taken by itself
-//!    (`ItemStore::forget_place_change_record`), and `StepOutcome::RowsChanged(Nothing)`;
-//!    an undo that fails asks for the mount's take-down, and the record stands for the
-//!    check at start; the place change ended; and only then, on `Written`, what was set
-//!    aside removed for good (`PlaceChanges::discard`, outside the change: no opener
-//!    waits for an unlink);
+//!    (`RecordedPlaceChanges::record_if_any`, a transaction of its own; none for a step
+//!    that changes no name on disk: `ShowItem`, an item with nothing on disk); then
+//!    `PlaceChanges::begin`, then the backing directory changed through the place change
+//!    (`RecordedPlaceChange::change_disk`), which keeps the undo and replaces nothing the
+//!    rows do not say;
+//! 4. its commit of `step_commit` (`DiskChange::commit`), with whether the item's new name
+//!    is ignored (`UploadRules::is_name_ignored`) where the commit asks, and with the
+//!    record's id as its last argument (`record: Option<PlaceChangeRecordId>`, `None` for
+//!    a step that wrote none): a commit that writes takes the record in its own
+//!    transaction; one that answers `RowsChanged` leaves it;
+//! 5. on `RowsChanged` the undo, then the record taken by itself, and
+//!    `StepOutcome::RowsChanged(Nothing)`; an undo that fails asks for the mount's
+//!    take-down, and the record stands for the check at start; the place change ended;
+//!    and only then, on `Written`, what was set aside removed for good
+//!    (`PlaceChanges::discard`, outside the change: no opener waits for an unlink);
 //! 6. the change announced through the bridge by item and former name; what the download
 //!    states and the range fetcher keep of an item that left or changed content
 //!    forgotten; what happened answered for the activity log.
@@ -69,7 +69,7 @@
 // test: a_step_planned_from_other_versions_than_the_rows_touches_nothing
 // test: a_step_for_a_file_a_program_opened_for_writing_since_touches_nothing
 // test: a_commit_that_finds_the_rows_changed_undoes_the_disk
-// test: an_undo_that_fails_asks_for_the_mounts_take_down
+// test: what_the_disk_or_the_commit_refused_is_the_steps_outcome_case_by_case
 // test: an_item_with_nothing_on_disk_is_moved_in_its_row_alone
 // test: a_moved_directory_gets_its_directories_above_made_and_marked
 // test: a_place_held_on_disk_by_what_no_row_says_stops_the_step_and_is_said
@@ -101,7 +101,11 @@
 //!
 //! **Two halves.** Every case that changes a name is `prepare` — the rows read and
 //! judged, the record, the place change begun, the disk — and `commit_on_record` — the
-//! commit with the record, and then the undo or the discard. What a listing's page does
+//! commit with the record, and then the undo or the discard. Steps 3 to 5 and their
+//! failures are `RecordedPlaceChanges`' (`mount::recorded_place_changes`), as for every
+//! change of the backing directory's names on record; a step gives it its record, its
+//! change of the disk and its commit, and turns what it answers into its outcome
+//! ([`decide_disk_refusal_outcome`], [`decide_commit_refusal_outcome`]). What a listing's page does
 //! between a step's disk and its commit, and what a death leaves there, is between the
 //! two.
 
@@ -114,7 +118,10 @@ use konedrive_tree::{
     ActivityKind, ConflictRow, ContentPresence, FolderStep, Item, ItemKind, ItemPlace, ItemVersions, LocalItemId, PlaceChangeRecord, PlaceChangeRecordId, StepCommitOutcome, Store, TreeError, TreeStore,
 };
 
-use crate::mount::{DirectoryMarks, DownloadRefusal, EntryKind, ItemAnnouncement, ItemDownloadStates, ItemDownloader, ItemHandles, ItemInotifyBridge, ItemLandingOutcome, ItemRangeFetcher, ItemToDownload, MountTakeDown, PlaceChange, PlaceChanges, PlaceRefusal, PlaceUndo, RangeSource, RowPathStat, TakeDownCause, UploadRules, WriteOperationThread, describe_move};
+use crate::mount::{
+    describe_move, CommitRefusal, DirectoryMarks, DiskChange, DownloadRefusal, EntryKind, ItemAnnouncement, ItemDownloadStates, ItemDownloader, ItemHandles, ItemInotifyBridge, ItemLandingOutcome, ItemRangeFetcher, ItemToDownload, MountTakeDown, PlaceChange, PlaceChanges, PlaceRefusal, PlaceUndo, RangeSource,
+    RecordedPlaceChanges, RowPathStat, RowsCommit, UploadRules, WriteOperationThread,
+};
 use crate::folder::disk::make_aside_entry_name;
 use crate::sync_parts::step_outcome::{RowsChangedFollowUp, StepEvent, StepFailure, StepObstacle, StepOutcome, StepRefusal};
 
@@ -165,6 +172,29 @@ fn rows_changed() -> StepOutcome {
     StepOutcome::RowsChanged(RowsChangedFollowUp::Nothing)
 }
 
+/// What a step answers when the backing directory refused its change. Pure. An entry set
+/// aside that could not be put back is answered as an undo that failed is: the record
+/// stands and the take-down was asked for (`RecordedPlaceChanges`). No change a step makes
+/// sets an entry aside for a move (`move_entry_over` is the mount's rename alone).
+pub(super) fn decide_disk_refusal_outcome(refusal: PlaceRefusal) -> StepOutcome {
+    match refusal {
+        PlaceRefusal::PlaceHeld { path } => StepOutcome::NotRun(StepObstacle::PlaceHeldOnDisk { path }),
+        PlaceRefusal::Disk { errno, path } => StepOutcome::Failed(StepFailure::Disk { errno, path }),
+        PlaceRefusal::NotPutBack { path, .. } => StepOutcome::Failed(StepFailure::UndoFailed { path }),
+    }
+}
+
+/// What a step answers when its commit did not write, by `RecordedPlaceChanges`' refusal:
+/// the rows changed or the store failed, with the disk taken back; or the undo failed (the
+/// take-down was asked for, the record stands). Pure.
+pub(super) fn decide_commit_refusal_outcome(refusal: &CommitRefusal) -> StepOutcome {
+    match refusal {
+        CommitRefusal::RowsChanged => rows_changed(),
+        CommitRefusal::Store(error) => fail_store(error),
+        CommitRefusal::UndoFailed(failure) => StepOutcome::Failed(StepFailure::UndoFailed { path: failure.path.clone() }),
+    }
+}
+
 /// What a step read of the rows before it touched the disk: the item's row, which has
 /// the versions the step was planned from, and where the folder shows it.
 #[derive(Debug, Clone)]
@@ -179,22 +209,16 @@ struct StepRows {
     destination: Option<(PathBuf, DirectoryMarks)>,
 }
 
-/// A step's change of the backing directory, made and not committed.
-#[derive(Debug)]
-struct DiskChange {
-    rows: StepRows,
-    /// `None` for a step that changed no name: an item with nothing on disk.
-    record: Option<PlaceChangeRecordId>,
-    undo: PlaceUndo,
-}
-
 /// The commit of a step, as one job of the store: given the record of the step's change,
 /// when it wrote one.
 type StepCommit = Box<dyn FnOnce(&mut TreeStore, Option<PlaceChangeRecordId>) -> Result<StepCommitOutcome, TreeError> + Send>;
 
 /// The runner of the steps towards the folder, for one mount.
 pub(crate) struct FolderSteps {
+    /// For what an item has on disk, asked before its record (`stat_at_row_path`).
     place_changes: Arc<PlaceChanges>,
+    /// A step's record, its change of the disk, its commit and its undo go through it.
+    recorded_place_changes: Arc<RecordedPlaceChanges>,
     /// The writer: a step's reads and its commit are jobs of the store's thread.
     store: Store,
     write_operation_thread: Arc<WriteOperationThread>,
@@ -215,6 +239,7 @@ impl FolderSteps {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         place_changes: Arc<PlaceChanges>,
+        recorded_place_changes: Arc<RecordedPlaceChanges>,
         store: Store,
         write_operation_thread: Arc<WriteOperationThread>,
         upload_rules: Arc<UploadRules>,
@@ -226,7 +251,7 @@ impl FolderSteps {
         mount_take_down: Arc<MountTakeDown>,
         folder: PathBuf,
     ) -> Self {
-        Self { place_changes, store, write_operation_thread, upload_rules, item_handles, inotify_bridge, downloader, download_states, range_fetcher, mount_take_down, folder }
+        Self { place_changes, recorded_place_changes, store, write_operation_thread, upload_rules, item_handles, inotify_bridge, downloader, download_states, range_fetcher, mount_take_down, folder }
     }
 
     /// Announces that what the mount answers as the sync mark of each of `items` changed
@@ -463,50 +488,42 @@ impl FolderSteps {
     fn run_rename_to_conflict_copy(&self, item: &ItemVersions, name: &OsStr) -> StepOutcome {
         let Some(directory) = item.local.as_ref().and_then(|local| local.place.as_ref()).map(|place| place.parent_local_item_id) else { return rows_changed() };
         let place = ItemPlace { parent_local_item_id: directory, name: name.to_owned() };
-        let (change, moved) = match self.prepare_move(item, &place) {
+        let (moved, rows) = match self.prepare_move(item, &place) {
             Ok(prepared) => prepared,
             Err(outcome) => return outcome,
         };
         let full_path = |path: &PathBuf| self.folder.join(path).display().to_string();
-        let to = moved.rows.destination.as_ref().map(|(to, _)| to.clone()).unwrap_or_default();
-        let conflict = ConflictRow { at: crate::clock::unix_now(), original: full_path(&moved.rows.path), kept_copy: full_path(&to) };
+        let to = rows.destination.as_ref().map(|(to, _)| to.clone()).unwrap_or_default();
+        let conflict = ConflictRow { at: crate::clock::unix_now(), original: full_path(&rows.path), kept_copy: full_path(&to) };
         let (versions, name, is_name_ignored) = (item.clone(), name.to_owned(), self.upload_rules.is_name_ignored(name));
         let commit: StepCommit = Box::new(move |store, record| store.item_store().commit_rename_to_conflict_copy_on_record(&versions, &name, is_name_ignored, &conflict, record));
-        self.commit_move(change, moved, &place, ActivityKind::Conflict, commit)
+        self.commit_move(moved, rows, &place, ActivityKind::Conflict, commit)
     }
 
     /// The four cases that move: the item is moved on disk to `place` and its commit
     /// written; what happened is told as `kind`.
     fn run_move(&self, item: &ItemVersions, place: &ItemPlace, kind: ActivityKind, commit: StepCommit) -> StepOutcome {
         match self.prepare_move(item, place) {
-            Ok((change, moved)) => self.commit_move(change, moved, place, kind, commit),
+            Ok((moved, rows)) => self.commit_move(moved, rows, place, kind, commit),
             Err(outcome) => outcome,
         }
     }
 
     /// The first half of a case that moves: the rows read and judged, the record
     /// (`MoveEntry`, none for an item with nothing on disk), the place change begun, the
-    /// entry moved ([`move_on_disk`](Self::move_on_disk)).
-    fn prepare_move(&self, item: &ItemVersions, place: &ItemPlace) -> Result<(PlaceChange<'_>, DiskChange), StepOutcome> {
+    /// entry moved ([`move_on_disk`](Self::move_on_disk)), through `RecordedPlaceChanges`.
+    fn prepare_move(&self, item: &ItemVersions, place: &ItemPlace) -> Result<(DiskChange<'_, Option<PlaceChangeRecordId>>, StepRows), StepOutcome> {
         let rows = self.read_step_rows(item, Some(place))?;
-        let record = match self.is_on_disk(&rows) {
-            true => Some(self.record(PlaceChangeRecord::MoveEntry { item: item.local_item_id, from: rows.place.clone(), to: place.clone() })?),
-            false => None,
-        };
-        let change = self.place_changes.begin();
-        match self.move_on_disk(&change, &rows, record.is_some()) {
-            Ok(undo) => Ok((change, DiskChange { rows, record, undo })),
-            Err(outcome) => {
-                drop(change);
-                self.forget_record(record);
-                Err(outcome)
-            }
-        }
+        let is_on_disk = self.is_on_disk(&rows);
+        let record = is_on_disk.then(|| PlaceChangeRecord::MoveEntry { item: item.local_item_id, from: rows.place.clone(), to: place.clone() });
+        let recorded = self.recorded_place_changes.record_if_any(record).map_err(|error| fail_store(&error))?;
+        let (moved, ()) = recorded.change_disk(|change| self.move_on_disk(change, &rows, is_on_disk).map(|undo| ((), undo))).map_err(decide_disk_refusal_outcome)?;
+        Ok((moved, rows))
     }
 
     /// The second half of a case that moves: its commit, and the two names announced.
-    fn commit_move(&self, change: PlaceChange<'_>, moved: DiskChange, place: &ItemPlace, kind: ActivityKind, commit: StepCommit) -> StepOutcome {
-        let rows = match self.commit_on_record(change, moved, commit) {
+    fn commit_move(&self, moved: DiskChange<'_, Option<PlaceChangeRecordId>>, rows: StepRows, place: &ItemPlace, kind: ActivityKind, commit: StepCommit) -> StepOutcome {
+        let rows = match self.commit_on_record(moved, rows, commit) {
             Ok(rows) => rows,
             Err(outcome) => return outcome,
         };
@@ -524,12 +541,12 @@ impl FolderSteps {
     /// forgotten. A directory the folder shows something in is not touched: its commit
     /// would find the rows changed.
     fn run_remove_item(&self, item: &ItemVersions) -> StepOutcome {
-        let (change, set_aside) = match self.prepare_set_aside(item, true) {
+        let (set_aside, rows) = match self.prepare_set_aside(item, true) {
             Ok(prepared) => prepared,
             Err(outcome) => return outcome,
         };
         let versions = item.clone();
-        let rows = match self.commit_on_record(change, set_aside, Box::new(move |store, record| store.item_store().commit_remove_item(&versions, record))) {
+        let rows = match self.commit_on_record(set_aside, rows, Box::new(move |store, record| store.item_store().commit_remove_item(&versions, record))) {
             Ok(rows) => rows,
             Err(outcome) => return outcome,
         };
@@ -546,12 +563,12 @@ impl FolderSteps {
     /// content source remembers of the item (`ItemRangeFetcher::forget_ranges`) and its download states are
     /// forgotten.
     fn run_take_onedrive_content(&self, item: &ItemVersions) -> StepOutcome {
-        let (change, set_aside) = match self.prepare_set_aside(item, false) {
+        let (set_aside, rows) = match self.prepare_set_aside(item, false) {
             Ok(prepared) => prepared,
             Err(outcome) => return outcome,
         };
         let versions = item.clone();
-        let rows = match self.commit_on_record(change, set_aside, Box::new(move |store, record| store.item_store().commit_take_onedrive_content(&versions, record))) {
+        let rows = match self.commit_on_record(set_aside, rows, Box::new(move |store, record| store.item_store().commit_take_onedrive_content(&versions, record))) {
             Ok(rows) => rows,
             Err(outcome) => return outcome,
         };
@@ -562,31 +579,23 @@ impl FolderSteps {
 
     /// The first half of the two cases that set aside: the rows read and judged, the
     /// record (`SetAside`, none for an item with nothing on disk), the place change
-    /// begun, what the item has on disk set aside under its aside name.
-    /// `is_item_leaving` says the step removes the item: a directory the folder still
-    /// shows something in is then not touched.
-    fn prepare_set_aside(&self, item: &ItemVersions, is_item_leaving: bool) -> Result<(PlaceChange<'_>, DiskChange), StepOutcome> {
+    /// begun, what the item has on disk set aside under its aside name, through
+    /// `RecordedPlaceChanges`. `is_item_leaving` says the step removes the item: a
+    /// directory the folder still shows something in is then not touched.
+    fn prepare_set_aside(&self, item: &ItemVersions, is_item_leaving: bool) -> Result<(DiskChange<'_, Option<PlaceChangeRecordId>>, StepRows), StepOutcome> {
         let rows = self.read_step_rows(item, None)?;
         if is_item_leaving && rows.row.kind == ItemKind::Directory && self.shows_something_in(item.local_item_id)? {
             return Err(rows_changed());
         }
-        let record = match self.is_on_disk(&rows) {
-            true => Some(self.record(PlaceChangeRecord::SetAside { item: item.local_item_id, place: rows.place.clone(), aside_name: make_aside_entry_name(item.local_item_id) })?),
-            false => None,
-        };
-        let change = self.place_changes.begin();
-        let set_aside = match record {
-            Some(_) => change.set_aside(&rows.path, item.local_item_id),
-            None => Ok(PlaceUndo::Nothing),
-        };
-        match set_aside {
-            Ok(undo) => Ok((change, DiskChange { rows, record, undo })),
-            Err(refusal) => {
-                drop(change);
-                self.forget_record(record);
-                Err(self.describe_refusal(refusal))
-            }
-        }
+        let is_on_disk = self.is_on_disk(&rows);
+        let record = is_on_disk.then(|| PlaceChangeRecord::SetAside { item: item.local_item_id, place: rows.place.clone(), aside_name: make_aside_entry_name(item.local_item_id) });
+        let recorded = self.recorded_place_changes.record_if_any(record).map_err(|error| fail_store(&error))?;
+        let set_aside = recorded.change_disk(|change| match is_on_disk {
+            true => change.set_aside(&rows.path, item.local_item_id).map(|undo| ((), undo)),
+            false => Ok(((), PlaceUndo::Nothing)),
+        });
+        let (set_aside, ()) = set_aside.map_err(decide_disk_refusal_outcome)?;
+        Ok((set_aside, rows))
     }
 
     /// Step 1 of every case: ONE job of the store reads the item's row, its path, and
@@ -635,34 +644,6 @@ impl FolderSteps {
         self.store.call_blocking(move |store| Ok(!store.item_store().reader().list_children(directory)?.is_empty())).map_err(|error| fail_store(&error))
     }
 
-    /// Writes the record of what a step is about to do to the disk's names, as a job of
-    /// the store, before the place change begins.
-    fn record(&self, record: PlaceChangeRecord) -> Result<PlaceChangeRecordId, StepOutcome> {
-        self.store.call_blocking(move |store| store.item_store().record_place_change(&record)).map_err(|error| fail_store(&error))
-    }
-
-    /// Takes `record` by itself: its change was not made, or was undone.
-    fn forget_record(&self, record: Option<PlaceChangeRecordId>) {
-        let Some(record) = record else { return };
-        if let Err(error) = self.store.call_blocking(move |store| store.item_store().forget_place_change_record(record)) {
-            tracing::warn!("the record {record} of a step's change of the backing directory could not be taken: {error}");
-        }
-    }
-
-    /// What a step answers when the backing directory refused its change.
-    fn describe_refusal(&self, refusal: PlaceRefusal) -> StepOutcome {
-        match refusal {
-            PlaceRefusal::PlaceHeld { path } => StepOutcome::NotRun(StepObstacle::PlaceHeldOnDisk { path }),
-            PlaceRefusal::Disk { errno, path } => StepOutcome::Failed(StepFailure::Disk { errno, path }),
-            // No change a step makes sets an entry aside for a move (`move_entry_over` is
-            // the mount's rename alone): answered as an undo that failed is.
-            PlaceRefusal::NotPutBack { path, .. } => {
-                self.mount_take_down.ask(TakeDownCause::UndoFailed { path: path.clone() });
-                StepOutcome::Failed(StepFailure::UndoFailed { path })
-            }
-        }
-    }
-
     /// Moves what the item of `rows` has on disk from the path of its local version to
     /// the path of the place it moves to (`PlaceChange::move_entry`, with the directories
     /// above made and marked by what `ItemReader::find_path_with_marks` of the directory
@@ -670,53 +651,23 @@ impl FolderSteps {
     /// item, from: the item's local place, to: place }`; none for an item with nothing on
     /// disk, which `is_on_disk` says), and gives the record's id to its commit.
     /// Answers how to take it back; `PlaceUndo::Nothing` for an item with nothing on
-    /// disk; `StepObstacle::PlaceHeldOnDisk` as the outcome for a held place. Called by
-    /// the four cases that move.
-    fn move_on_disk(&self, change: &PlaceChange<'_>, rows: &StepRows, is_on_disk: bool) -> Result<PlaceUndo, StepOutcome> {
+    /// disk; a held place as `PlaceRefusal::PlaceHeld`. Called by the four cases that
+    /// move, inside their change of the disk.
+    fn move_on_disk(&self, change: &PlaceChange<'_>, rows: &StepRows, is_on_disk: bool) -> Result<PlaceUndo, PlaceRefusal> {
         let Some((to, marks)) = rows.destination.as_ref().filter(|_| is_on_disk) else { return Ok(PlaceUndo::Nothing) };
-        change.move_entry(&rows.path, to, marks).map_err(|refusal| self.describe_refusal(refusal))
+        change.move_entry(&rows.path, to, marks)
     }
 
-    /// Steps 4 and 5 of every case that changes a name: `commit`, given the record; when
-    /// it wrote, the change ended and what was set aside removed for good, and the rows
-    /// the step read answered for its announcement; when it found the rows changed, or
-    /// failed, the disk taken back ([`undo_on_disk`](Self::undo_on_disk)) and the step's
-    /// outcome answered.
-    fn commit_on_record(&self, change: PlaceChange<'_>, disk_change: DiskChange, commit: StepCommit) -> Result<StepRows, StepOutcome> {
-        let DiskChange { rows, record, undo } = disk_change;
-        let refused = match self.store.call_blocking(move |store| commit(store, record)) {
-            Ok(StepCommitOutcome::Written) => {
-                change.end();
-                self.place_changes.discard(undo);
-                return Ok(rows);
-            }
-            Ok(StepCommitOutcome::RowsChanged) => rows_changed(),
-            Err(error) => fail_store(&error),
-        };
-        self.undo_on_disk(&change, undo, record)?;
-        Err(refused)
-    }
-
-    /// Takes `undo` back through `change`, and then the step's record by itself
-    /// (`ItemStore::forget_place_change_record`); when the undo fails, asks for the mount's
-    /// take-down, leaves the record standing and answers `StepFailure::UndoFailed`. Called
-    /// after a commit answered `RowsChanged` or failed.
-    fn undo_on_disk(&self, change: &PlaceChange<'_>, undo: PlaceUndo, record: Option<PlaceChangeRecordId>) -> Result<(), StepOutcome> {
-        let path = match &undo {
-            PlaceUndo::Nothing => PathBuf::new(),
-            PlaceUndo::RemoveMade { path, .. } | PlaceUndo::UnmarkTaken { path } | PlaceUndo::Restore { path, .. } | PlaceUndo::RestoreMark { path, .. } => path.clone(),
-            PlaceUndo::MoveBack { to, .. } | PlaceUndo::MoveBackAndRestore { to, .. } => to.clone(),
-        };
-        match change.undo(undo) {
-            Ok(()) => {
-                self.forget_record(record);
-                Ok(())
-            }
-            Err(error) => {
-                tracing::error!("a step's change of the backing directory at {} could not be taken back: {error}", path.display());
-                self.mount_take_down.ask(TakeDownCause::UndoFailed { path: path.clone() });
-                Err(StepOutcome::Failed(StepFailure::UndoFailed { path }))
-            }
+    /// Steps 4 and 5 of every case that changes a name: `commit`, given the record
+    /// (`DiskChange::commit`); when it wrote, the change ended and what was set aside
+    /// removed for good, and the rows the step read answered for its announcement; when it
+    /// found the rows changed, or failed, the disk taken back and the record taken — or,
+    /// when the undo failed, the record left and the take-down asked for — and the step's
+    /// outcome answered ([`decide_commit_refusal_outcome`]).
+    fn commit_on_record(&self, disk_change: DiskChange<'_, Option<PlaceChangeRecordId>>, rows: StepRows, commit: StepCommit) -> Result<StepRows, StepOutcome> {
+        match disk_change.commit(move |store, record| commit(store, record).map(RowsCommit::from)) {
+            Ok(()) => Ok(rows),
+            Err(refusal) => Err(decide_commit_refusal_outcome(&refusal)),
         }
     }
 

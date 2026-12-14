@@ -13,20 +13,27 @@
 //!    through the writer, so that it sees the thread's own last write;
 //! 2. the decision, a pure function of the case, in the operation's module;
 //! 3. the record: what is about to be done to the disk's names is written to the store
-//!    (`ItemStore::record_place_change`, one job of the store, a transaction of its own),
-//!    before the disk is touched (`docs/design/mount.md` §3.4). An operation that changes no name on disk —
-//!    an item with nothing there — writes none;
-//! 4. `PlaceChanges::begin`: from here a reader that opens by path waits or tries again;
+//!    (`RecordedPlaceChanges::record`, one job of the store, a transaction of its own),
+//!    before the disk is touched (`docs/design/mount.md` §3.4). An operation that changes
+//!    no name on disk — an item with nothing there — writes none;
+//! 4. `PlaceChanges::begin` (`RecordedPlaceChange::change_disk`): from here a reader that
+//!    opens by path waits or tries again;
 //! 5. the disk, through the place change, which keeps the undo; a place the rows say is
-//!    free and the disk holds is `EEXIST`, and nothing is replaced;
-//! 6. the row ([`write_row_or_undo`](ItemWriteOperations::write_row_or_undo)), which takes
-//!    the record in the row's own transaction
+//!    free and the disk holds is `EEXIST`, and nothing is replaced; a refusal takes the
+//!    record, or leaves it and asks for the take-down when an entry set aside could not be
+//!    put back;
+//! 6. the row ([`write_row`](ItemWriteOperations::write_row), `DiskChange::commit`), which
+//!    takes the record in the row's own transaction
 //!    (`ItemStore::settle_place_change_record`); refused or failed: the undo, and then the
-//!    record taken by itself (`ItemStore::forget_place_change_record`); an undo that
-//!    fails: `MountTakeDown::ask`, and the record stands for the check at start;
+//!    record taken by itself; an undo that fails: `MountTakeDown::ask`, and the record
+//!    stands for the check at start;
 //! 7. the place change ended; then what was set aside removed for good
 //!    (`PlaceChanges::discard`, outside the change, with no record: it went with the
 //!    row); the plan woken (`WakeCause::LocalVersionWritten`).
+//!
+//! Steps 3 to 6 and their failures are `RecordedPlaceChanges`' (`recorded_place_changes`):
+//! an operation gives it its record, its change of the disk and its row, and turns what
+//! it answers into an errno ([`decide_place_errno`], [`decide_commit_errno`]).
 //!
 //! A daemon that dies between 3 and 6 leaves the record, and the check at start finishes
 //! or undoes exactly that change from it (`backing_directory_check`'s
@@ -42,9 +49,8 @@
 //! tests of each operation are listed in its module):
 // test: a_refusal_of_the_store_is_the_errno_of_its_rule
 // test: a_place_held_on_disk_is_eexist_and_any_other_refusal_the_disks_own_errno
+// test: a_row_that_was_not_written_is_the_errno_of_its_refusal
 // test: a_death_at_each_point_of_each_operation_is_settled_by_the_check_at_start
-// test: an_undo_that_fails_asks_for_the_mounts_take_down
-// test: a_change_refused_with_an_entry_that_could_not_be_put_back_keeps_its_record_and_asks_for_the_take_down
 // test: every_operation_wakes_the_plan_after_its_row_and_never_before
 // test: a_read_only_folder_refuses_every_operation_before_anything_is_read
 // test: a_reader_that_opens_by_path_during_an_operation_gets_the_file_of_its_row
@@ -64,9 +70,10 @@ use super::access_mode_switch::AccessModeSwitch;
 use super::backing_directory::BackingDirectory;
 use super::item_download_states::ItemDownloadStates;
 use super::item_handles::ItemHandles;
-use super::mount_take_down::{MountTakeDown, TakeDownCause};
-use super::place_changes::{PlaceChange, PlaceChanges, PlaceRefusal, PlaceUndo};
+use super::mount_take_down::MountTakeDown;
+use super::place_changes::{PlaceChanges, PlaceRefusal};
 use super::read_connections::ReadConnections;
+use super::recorded_place_changes::{CommitRefusal, DiskChange, RecordedPlaceChange, RecordedPlaceChanges, RowsCommit};
 use super::upload_rules::UploadRules;
 use crate::status::report::Report;
 use crate::sync_parts::running_steps::RunningSteps;
@@ -119,6 +126,19 @@ pub(super) fn decide_place_errno(refusal: &PlaceRefusal) -> Errno {
     }
 }
 
+/// The errno a program gets when the row of its change was not written, by
+/// `RecordedPlaceChanges`' refusal: that of [`decide_store_errno`] for the store's refusal
+/// or failure, after the disk was taken back; `EIO` when it could not be (the take-down was
+/// asked for); `ESTALE` for rows not those the change was made for, which no write
+/// operation's row answers — its store refuses with a reason instead. Pure.
+pub(super) fn decide_commit_errno(refusal: &CommitRefusal) -> Errno {
+    match refusal {
+        CommitRefusal::RowsChanged => Errno::ESTALE,
+        CommitRefusal::Store(error) => decide_store_errno(error),
+        CommitRefusal::UndoFailed(_) => Errno::EIO,
+    }
+}
+
 /// An item OneDrive has under the name a make or a rename asks for, which the folder
 /// cannot show by its own placement (`ItemReader::list_items_not_shown_at`): it holds the
 /// name in OneDrive though the folder shows nothing there.
@@ -161,16 +181,6 @@ fn find_holder_not_shown(reader: &ItemReader<'_>, directory: LocalItemId, name: 
     Ok(holders.min_by_key(|holder| holder.name_match == NameMatch::Folded))
 }
 
-/// The path a take-down names when `undo` could not be taken back: where the disk has
-/// what no row says.
-fn find_undone_path(undo: &PlaceUndo) -> PathBuf {
-    match undo {
-        PlaceUndo::Nothing => PathBuf::new(),
-        PlaceUndo::RemoveMade { path, .. } | PlaceUndo::UnmarkTaken { path } | PlaceUndo::Restore { path, .. } | PlaceUndo::RestoreMark { path, .. } => path.clone(),
-        PlaceUndo::MoveBack { to, .. } | PlaceUndo::MoveBackAndRestore { to, .. } => to.clone(),
-    }
-}
-
 /// The size and the modification time of `file`, as a row keeps them.
 fn read_size_and_time(file: &File) -> io::Result<(u64, i64, u32)> {
     let metadata = file.metadata()?;
@@ -187,7 +197,12 @@ fn to_system_time(mtime: i64, mtime_nsec: u32) -> SystemTime {
 
 /// The write operations of one mount.
 pub(super) struct ItemWriteOperations {
+    /// For the one change of a name that writes its row before the disk: the backing
+    /// file made for a writer (`content_write`).
     place_changes: Arc<PlaceChanges>,
+    /// For every change of a name that goes to the disk before its row: make, rename,
+    /// remove — the record, the disk, the row or the undo, the take-down.
+    recorded_place_changes: Arc<RecordedPlaceChanges>,
     /// For what the write-operation thread does to a backing file by the path of its row,
     /// under the tree lock, where no place change runs beside it: the open of a file that
     /// is on disk, its write bit, its marks, and whether a directory is on disk. No name
@@ -206,6 +221,8 @@ pub(super) struct ItemWriteOperations {
     /// Whether a step runs for an item a made file would replace.
     running_steps: Arc<RunningSteps>,
     sync_plan_wake: Arc<SyncPlanWake>,
+    /// For a content operation's file that cannot be changed after its row was written
+    /// (`TakeDownCause::BackingFileBehindRow`): no change of a name.
     mount_take_down: Arc<MountTakeDown>,
     /// Where the user is told what an errno cannot say
     /// (`remove::tell_directory_not_removable`, `tell_name_taken_in_onedrive`): the
@@ -234,6 +251,7 @@ impl ItemWriteOperations {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         place_changes: Arc<PlaceChanges>,
+        recorded_place_changes: Arc<RecordedPlaceChanges>,
         backing_directory: Arc<BackingDirectory>,
         store: Store,
         read_connections: Arc<ReadConnections>,
@@ -249,6 +267,7 @@ impl ItemWriteOperations {
     ) -> Self {
         Self {
             place_changes,
+            recorded_place_changes,
             backing_directory,
             store,
             read_connections,
@@ -277,32 +296,15 @@ impl ItemWriteOperations {
         })
     }
 
-    /// Writes `record` to the store, in a job and a transaction of its own: what an
-    /// operation is about to do to the disk's names, before it begins its place change.
-    fn write_place_change_record(&self, record: PlaceChangeRecord) -> Result<PlaceChangeRecordId, Errno> {
-        self.run_store_job("the record of a change of the backing directory could not be written", move |store| store.item_store().record_place_change(&record))
-    }
-
-    /// Takes `record` by itself: its change left the disk as it was. A failure is logged:
-    /// the record then stands, and the check at start finds nothing left of its change.
-    fn forget_place_change_record(&self, record: PlaceChangeRecordId) {
-        let _ = self.run_store_job("the record of a change of the backing directory that was not made could not be taken", move |store| store.item_store().forget_place_change_record(record));
-    }
-
-    /// The backing directory refused the change of `record`. Nothing of it is on disk:
-    /// the record is taken, and the errno is that of [`decide_place_errno`]. An entry it
-    /// had set aside could not be put back (`PlaceRefusal::NotPutBack`): the record
-    /// stands, for the check at start to put the entry back from, the mount's take-down
-    /// is asked for, and the errno is `EIO` — as after an undo that failed.
-    fn refuse_place_change(&self, record: PlaceChangeRecordId, refusal: &PlaceRefusal) -> Errno {
-        match refusal {
-            PlaceRefusal::PlaceHeld { .. } | PlaceRefusal::Disk { .. } => self.forget_place_change_record(record),
-            PlaceRefusal::NotPutBack { path, errno } => {
-                tracing::error!("{} was set aside in the backing directory for a change that failed (errno {errno}) and could not be put back; the mount is taken down", path.display());
-                self.mount_take_down.ask(TakeDownCause::UndoFailed { path: path.clone() });
-            }
-        }
-        decide_place_errno(refusal)
+    /// Writes `record` through the changes on record, in a job and a transaction of its
+    /// own: what an operation is about to do to the disk's names, before it touches the
+    /// disk. A refusal or a failure is logged and answered as the errno of
+    /// [`decide_store_errno`].
+    fn record(&self, record: PlaceChangeRecord) -> Result<RecordedPlaceChange<'_, PlaceChangeRecordId>, Errno> {
+        self.recorded_place_changes.record(record).map_err(|error| {
+            tracing::warn!("the record of a change of the backing directory could not be written: {error}");
+            decide_store_errno(&error)
+        })
     }
 
     /// The plan is made again: a local version was written.
@@ -310,49 +312,25 @@ impl ItemWriteOperations {
         self.sync_plan_wake.wake(WakeCause::LocalVersionWritten);
     }
 
-    /// Runs `write` as one job of the store's thread and wakes the plan; when the store
-    /// refuses or fails, takes `undo` back through `change` and answers the errno of
-    /// [`decide_store_errno`]; when the undo fails too, asks for the mount's take-down
-    /// (which switches the folder to read-only). `write` is the row AND the going of the
-    /// operation's record, in one transaction: `ItemStore::settle_place_change_record(record,
-    /// &PlaceChangeRowWrite::LocalVersion(change))`, never `apply` beside a record. After an
-    /// undo that went through, `record` is taken by itself
-    /// (`ItemStore::forget_place_change_record`); after one that failed it is left standing.
-    /// On success answers `undo` back with what
-    /// was written: the caller ends its change and then discards
-    /// (`PlaceChanges::discard`). Called by make, rename and remove after their change of the backing
-    /// directory, with their place change still open. Relies on the tree lock the
-    /// thread's job holds: nothing else writes a local version in between.
-    fn write_row_or_undo<T: Send + 'static>(&self, change: &PlaceChange<'_>, undo: PlaceUndo, record: PlaceChangeRecordId, write: impl FnOnce(&mut TreeStore) -> Result<T, TreeError> + Send + 'static) -> Result<(T, PlaceUndo), Errno> {
-        let errno = match self.run_store_job("the row of a change of the backing directory could not be written, and the change is taken back", write) {
-            Ok(written) => {
-                self.wake_plan();
-                #[cfg(test)]
-                self.reach(tests::OperationPoint::RowWritten);
-                return Ok((written, undo));
-            }
-            Err(errno) => errno,
-        };
-        Err(self.undo_place_change(change, undo, record, errno))
-    }
-
-    /// Takes `undo` back through `change`, whose row is not written, and then `record` by
-    /// itself: the errno the program gets is `errno`, what the change failed with. An undo
-    /// that fails asks for the mount's take-down, leaves the record for the check at
-    /// start, and is `EIO`.
-    fn undo_place_change(&self, change: &PlaceChange<'_>, undo: PlaceUndo, record: PlaceChangeRecordId, errno: Errno) -> Errno {
-        let path = find_undone_path(&undo);
-        match change.undo(undo) {
-            Ok(()) => {
-                self.forget_place_change_record(record);
-                errno
-            }
-            Err(error) => {
-                tracing::error!("{} could not be put back in the backing directory as its row says: {error}; the mount is taken down", path.display());
-                self.mount_take_down.ask(TakeDownCause::UndoFailed { path });
-                Errno::EIO
-            }
-        }
+    /// Writes the row of `changed` with `write`, given its record, and wakes the plan.
+    /// `write` is the row AND the going of the record, in one transaction:
+    /// `ItemStore::settle_place_change_record(record, &PlaceChangeRowWrite::LocalVersion(change))`,
+    /// never `apply` beside a record. `DiskChange::commit` ends the change and then removes
+    /// what was set aside; a row the store refuses or fails is logged, the disk taken back
+    /// and the record taken, and the errno is that of [`decide_commit_errno`] (`EIO` when
+    /// the undo failed, which asked for the mount's take-down and left the record). Called
+    /// by make, rename and remove after their change of the backing directory. Relies on
+    /// the tree lock the thread's job holds: nothing else writes a local version in
+    /// between.
+    fn write_row<T: Send + 'static>(&self, changed: DiskChange<'_, PlaceChangeRecordId>, write: impl FnOnce(&mut TreeStore, PlaceChangeRecordId) -> Result<T, TreeError> + Send + 'static) -> Result<T, Errno> {
+        let written = changed.commit(move |store, record| {
+            write(store, record).map(RowsCommit::Written).inspect_err(|error| tracing::warn!("the row of a change of the backing directory could not be written, and the change is taken back: {error}"))
+        });
+        let written = written.map_err(|refusal| decide_commit_errno(&refusal))?;
+        self.wake_plan();
+        #[cfg(test)]
+        self.reach(tests::OperationPoint::RowWritten);
+        Ok(written)
     }
 
     /// Tells the user that `name` cannot be given in the directory at `directory_path`

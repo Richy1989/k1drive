@@ -91,7 +91,10 @@ generation is always 0 and no table of node ids exists. A request for a gone or 
   `items_changed_in_onedrive`.
 - Whether an item stays here: no binding, and its name or an unbound directory's above it is
   ignored.
-- Whether the folder can show an item (`FolderVisibility`).
+- Whether the folder can show an item (`FolderVisibility`). A name the folder can take is the name
+  of a directory entry: not empty, not `.` or `..`, no `/` or NUL, at most 255 bytes. One rule
+  says so (`konedrive_fs::directory_entry_name`), and the listing, the plan and the rows ask it.
+  The rows do not ask the length: their names are ones the backing directory took.
 
 Why: the difference from the synced version is the upload record, so no change queue can lose an
 item.

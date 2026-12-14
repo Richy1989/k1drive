@@ -1,6 +1,7 @@
 //! Local filesystem primitives for a folder's files: konedrive's extended
-//! attributes and modes, and the feature probe.
+//! attributes and modes, the feature probe, and the rule of a directory entry's name.
 
+pub mod directory_entry_name;
 pub mod placeholder;
 pub mod probe;
 
@@ -11,13 +12,6 @@ pub mod probe;
 /// this is also what bounds its descriptor use, and what stops a deliberately
 /// pathological tree from recursing without end.
 pub const MAX_DEPTH: usize = 128;
-
-/// Linux's limit on one name, in bytes (OneDrive's is 255
-/// characters, and a Cyrillic character is two bytes).
-pub const NAME_MAX: usize = 255;
-
-/// The prefix of the daemon's own working names in a folder.
-pub const RESERVED_PREFIX: &str = ".konedrive-";
 
 /// The path of an open descriptor, for the few APIs that still take one.
 ///

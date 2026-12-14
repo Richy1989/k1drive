@@ -33,7 +33,10 @@ D-Bus API, the window and the tray in [desktop.md](desktop.md).
 The id names the account's D-Bus object, its state directory and its Places entry; nobody types
 it. The label starts as the account's email (§8.2) and can be renamed. It is 1 to 40 characters,
 with no `/` or control character, unique whatever the case, and never 12 hexadecimal digits, so it
-is never taken for an id. Nothing on disk is named after it. The drive is recorded at the first
+is never taken for an id. The rule of the label itself is `konedrive_dbus::account_label`; whether
+another account has it is the configuration's to say (`config::check_label`). The daemon, the
+window and `konedrivectl` each put what is wrong into their own words. Nothing on disk is named
+after it. The drive is recorded at the first
 sign-in or the first `GET /me/drive`, and never changes.
 
 Accounts keep the order in which they were added, in every list.
@@ -301,8 +304,10 @@ a registration of its own keeps it as `client_id` and `tenant` (absent: `common`
 and refresh uses it. A refresh token is bound to the client ID it was made for.
 
 A client ID is a GUID. A tenant is letters, digits, `.` and `-`: a tenant ID, a domain,
-`organizations` or `consumers`. Two empty strings, or `DEFAULT_CLIENT_ID` at `common`, mean
-konedrive's own.
+`organizations` or `consumers`; empty, or `common` in any case, is `common`. A tenant needs a client
+ID. Two empty strings, or `DEFAULT_CLIENT_ID` at `common`, mean konedrive's own. The rule is
+`konedrive_dbus::app_registration`: the daemon refuses what breaks it, and the window says so as it
+is typed, each in its own words.
 
 **A change** (`Account.SetAppRegistration`) answers the URL of a sign-in with the new registration;
 `SetAppRegistrationWithDeviceCode` answers a device code instead (§8.4). Nothing changes until that

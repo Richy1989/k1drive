@@ -1,8 +1,9 @@
 //! The app registration in Microsoft Entra an account signs in with ([`AppRegistration`]), and
 //! the tenant of its sign-in address ([`Tenant`]): what `config.toml` keeps for each account,
-//! and the rules of what `Accounts.SignIn` and `Account.SetAppRegistration` take.
+//! built over the rule of what `Accounts.SignIn` and `Account.SetAppRegistration` take
+//! ([`konedrive_dbus::app_registration`]), and the words `InvalidArgs` says it in.
 
-use crate::config::is_valid_client_id;
+use konedrive_dbus::app_registration::{check_app_registration, read_tenant, AppRegistrationProblem};
 
 /// konedrive's own app registration in Microsoft Entra (personal accounts and work or school
 /// accounts, the loopback redirect), at `common`. A public client's ID is not a secret: it is
@@ -26,6 +27,15 @@ pub const INVALID_TENANT: &str =
 /// What a tenant with no client ID is refused with.
 pub const TENANT_WITHOUT_CLIENT_ID: &str = "a tenant needs a client ID: KOneDrive's own app registration signs in at common";
 
+/// What `problem` is refused with.
+fn describe_app_registration_problem(problem: AppRegistrationProblem) -> &'static str {
+    match problem {
+        AppRegistrationProblem::ClientIdNotGuid => INVALID_CLIENT_ID,
+        AppRegistrationProblem::TenantCharacter => INVALID_TENANT,
+        AppRegistrationProblem::TenantWithoutClientId => TENANT_WITHOUT_CLIENT_ID,
+    }
+}
+
 /// The directory in the sign-in address (`https://login.microsoftonline.com/<tenant>/…`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Tenant {
@@ -41,24 +51,15 @@ pub enum Tenant {
 static COMMON: Tenant = Tenant::Common;
 
 impl Tenant {
-    /// A tenant as `config.toml` keeps it, with no check: Microsoft refuses one it does not
-    /// know, and the address takes it as one path segment whatever it holds.
+    /// A tenant as `config.toml` keeps it, with no check ([`read_tenant`]): Microsoft refuses
+    /// one it does not know, and the address takes it as one path segment whatever it holds.
     pub fn read(text: &str) -> Self {
-        let text = text.trim();
-        if text.is_empty() || text.eq_ignore_ascii_case("common") {
-            Self::Common
-        } else {
-            Self::Named(text.to_owned())
-        }
+        Self::of_name(read_tenant(text))
     }
 
-    /// A tenant given for a sign-in: letters, digits, `.` and `-` (`docs/design/accounts.md`
-    /// §8.1). `Err` says why not.
-    pub fn parse(text: &str) -> Result<Self, &'static str> {
-        match Self::read(text) {
-            Self::Named(name) if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-') => Err(INVALID_TENANT),
-            tenant => Ok(tenant),
-        }
+    /// The tenant of a name as [`read_tenant`] reads it: `None` is `common`.
+    fn of_name(name: Option<&str>) -> Self {
+        name.map_or(Self::Common, |name| Self::Named(name.to_owned()))
     }
 
     /// The path segment of the sign-in address.
@@ -104,20 +105,17 @@ impl AppRegistration {
         }
     }
 
-    /// The arguments of `Accounts.SignIn` and `Account.SetAppRegistration`, trimmed: two
-    /// empty strings are konedrive's own registration, and so is [`DEFAULT_CLIENT_ID`] at
-    /// `common`. `Err` is the sentence `InvalidArgs` says.
+    /// The arguments of `Accounts.SignIn` and `Account.SetAppRegistration`, by the rule of
+    /// [`check_app_registration`]: two empty strings are konedrive's own registration, and so
+    /// is [`DEFAULT_CLIENT_ID`] at `common`. `Err` is the sentence `InvalidArgs` says, of the
+    /// first problem.
     pub fn parse(client_id: &str, tenant: &str) -> Result<Self, &'static str> {
-        let client_id = client_id.trim();
-        if !client_id.is_empty() && !is_valid_client_id(client_id) {
-            return Err(INVALID_CLIENT_ID);
-        }
-        let tenant = Tenant::parse(tenant)?;
-        match (client_id.is_empty(), tenant) {
-            (true, Tenant::Common) => Ok(Self::KOneDrive),
-            (true, Tenant::Named(_)) => Err(TENANT_WITHOUT_CLIENT_ID),
-            (false, Tenant::Common) if is_konedrives(client_id) => Ok(Self::KOneDrive),
-            (false, tenant) => Ok(Self::Own { client_id: client_id.to_owned(), tenant }),
+        let arguments = check_app_registration(client_id, tenant).map_err(|problems| describe_app_registration_problem(problems[0]))?;
+        match (arguments.client_id, Tenant::of_name(arguments.tenant)) {
+            // The rule takes no tenant without a client ID.
+            ("", _) => Ok(Self::KOneDrive),
+            (client_id, Tenant::Common) if is_konedrives(client_id) => Ok(Self::KOneDrive),
+            (client_id, tenant) => Ok(Self::Own { client_id: client_id.to_owned(), tenant }),
         }
     }
 

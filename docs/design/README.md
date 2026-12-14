@@ -52,8 +52,9 @@ flowchart LR
 - **The Dolphin plugins** draw emblems from the attributes the mount answers, and add three
   entries to the context menu.
 
-The clients share `konedrive-dbus` (the bus names) and `konedrive-text` (the sentences). The
-contract is `dbus/*.xml`. Each source file opens with a `//!` comment that says what it holds.
+The clients share `konedrive-dbus` (the bus names, and the rules of an account's label and of an
+app registration) and `konedrive-text` (the sentences). The contract is `dbus/*.xml`. Each source
+file opens with a `//!` comment that says what it holds.
 
 The mount is put on with `fusermount3`, as any user's FUSE filesystem is: `nosuid`, `nodev`,
 without `allow_other`. There is no privileged helper.

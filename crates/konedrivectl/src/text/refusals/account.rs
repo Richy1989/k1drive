@@ -1,6 +1,7 @@
 //! The sentences for a refused call on the accounts themselves, and on the token export.
 
-use konedrive_dbus::{Refusal, LABEL_RULE};
+use konedrive_dbus::account_label::LABEL_RULE;
+use konedrive_dbus::Refusal;
 
 use super::read_error;
 

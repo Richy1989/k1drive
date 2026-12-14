@@ -199,7 +199,7 @@ pub(crate) enum DevCmd {
     // The rule is the daemon's sentence, so the help says what the daemon takes.
     #[command(long_about = format!(
         "Add an account under a label, signed out and with no folder yet, which never has to sign in\n\n{}.",
-        konedrive_dbus::LABEL_RULE
+        konedrive_dbus::account_label::LABEL_RULE
     ))]
     AddAccount {
         #[arg(allow_hyphen_values = true)]

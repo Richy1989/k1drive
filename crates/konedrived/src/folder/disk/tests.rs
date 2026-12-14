@@ -23,7 +23,6 @@ fn an_entry_set_aside_is_an_entry_no_row_says_and_a_hidden_name() {
 #[test]
 fn a_temporary_name_is_a_hidden_name_and_not_an_entry_no_row_says() {
     for name in [temporary_name(7), konedrive_tree::make_temporary_name(konedrive_tree::LocalItemId::new(7), 2)] {
-        assert!(name.to_str().unwrap().starts_with(TEMPORARY_NAME_PREFIX), "the prefix here is the tree's: {name:?}");
         assert!(is_hidden_name(&name), "{name:?}");
         assert!(!is_rowless_entry_name(&name), "{name:?}");
     }

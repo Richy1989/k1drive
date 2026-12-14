@@ -43,8 +43,6 @@ fn every_skip_reason_is_recognised() {
         let Change::Upsert(row) = classify(&item(value.clone())) else { panic!("{value}") };
         assert_eq!(row.placement, Placement::Skipped(reason), "{value}");
     }
-    let Change::Upsert(fits) = classify(&item(json!({"id": "8", "name": "я".repeat(127), "file": {}, "parentReference": {"id": "R"}}))) else { panic!() };
-    assert_eq!(fits.placement, Placement::Placed, "127 Cyrillic letters are 254 bytes and fit");
 }
 
 #[test]
@@ -55,14 +53,6 @@ fn a_notebook_the_fake_onedrive_lists_is_not_placed_as_a_onenote_notebook() {
     let notebook = listed["value"].as_array().unwrap().iter().find(|value| value["id"] == "N").unwrap().clone();
     let Change::Upsert(row) = classify(&item(notebook)) else { panic!("not an upsert") };
     assert_eq!((row.name.as_str(), row.parent_id.as_deref(), row.placement), ("IT", Some("R"), Placement::Skipped(SkipReason::OneNote)));
-}
-
-#[test]
-fn the_255_byte_name_is_the_exact_boundary() {
-    let Change::Upsert(exact) = classify(&item(json!({"id": "9", "name": "a".repeat(255), "file": {}, "parentReference": {"id": "R"}}))) else { panic!() };
-    assert_eq!(exact.placement, Placement::Placed, "255 bytes is Linux's limit, inclusive");
-    let Change::Upsert(over) = classify(&item(json!({"id": "10", "name": "a".repeat(256), "file": {}, "parentReference": {"id": "R"}}))) else { panic!() };
-    assert_eq!(over.placement, Placement::Skipped(SkipReason::NameTooLong), "256 bytes is one over");
 }
 
 /// An item id that could name something else (`usable_id`) keeps the item

@@ -11,8 +11,8 @@ use fuser::{FileType, INodeNo};
 use konedrive_tree::{ContentVersion, ExclusionReason, ItemPlace, LocalVersionChange, PlanFault, Reason};
 
 use super::*;
-use konedrive_tree::WaitReason;
-use crate::folder::disk::{make_aside_entry_name, TEMPORARY_NAME_PREFIX};
+use konedrive_tree::{WaitReason, TEMPORARY_NAME_PREFIX};
+use crate::folder::disk::make_aside_entry_name;
 use crate::sync_parts::running_steps::{RunningStep, StepClass};
 use crate::mount::item_attributes::tests::shown_item;
 use crate::mount::item_download_states::{DownloadAsker, DownloadKey};

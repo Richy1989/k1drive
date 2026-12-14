@@ -2,6 +2,7 @@
 //! [`AccountList`]. It holds an [`AccountRecord`] per account, the one shown, the adding of a
 //! OneDrive under way, the removal under way, and what `org.konedrive.Accounts` says.
 
+use konedrive_dbus::account_label::{self, LabelProblem, LABEL_MAX_CHARACTERS};
 use zbus::zvariant::OwnedObjectPath;
 
 use crate::account_connection::AccountEvent;
@@ -420,24 +421,17 @@ impl AccountList {
     }
 
     /// Why `label` cannot be the name of an account (the one at `except` aside); empty when it
-    /// can. The daemon's rules (`konedrive_dbus::LABEL_RULE`), in the window's words.
+    /// can. The rule of a label ([`account_label::check_label`]) and the accounts listed here,
+    /// in the window's words.
     pub fn label_problem(&self, label: &str, except: &str) -> String {
-        let name = label.trim();
-        if name.is_empty() {
-            return "Enter a name for the account.".to_owned();
-        }
-        if name.chars().count() > 40 {
-            return "A name can be at most 40 characters long.".to_owned();
-        }
-        if name.contains('/') {
-            return "A name cannot contain “/”.".to_owned();
-        }
-        if name.chars().any(char::is_control) {
-            return "A name cannot contain control characters.".to_owned();
-        }
-        if name.len() == 12 && name.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return "A name cannot be 12 hexadecimal digits: that is what an account ID looks like.".to_owned();
-        }
+        let name = match account_label::check_label(label) {
+            Ok(name) => name,
+            Err(LabelProblem::Empty) => return "Enter a name for the account.".to_owned(),
+            Err(LabelProblem::TooLong { .. }) => return format!("A name can be at most {LABEL_MAX_CHARACTERS} characters long."),
+            Err(LabelProblem::Slash) => return "A name cannot contain “/”.".to_owned(),
+            Err(LabelProblem::ControlCharacter(_)) => return "A name cannot contain control characters.".to_owned(),
+            Err(LabelProblem::LooksLikeAccountId) => return "A name cannot be 12 hexadecimal digits: that is what an account ID looks like.".to_owned(),
+        };
         let taken = self
             .records
             .iter()

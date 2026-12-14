@@ -20,7 +20,7 @@ fn a_name_too_long_for_a_directory_entry_is_cut_before_what_is_added_between_two
     let long = format!("{}.txt", "é".repeat(126));
     let copy = name_of(&long, 2);
     assert_eq!(copy, format!("{}-pc-2.txt", "é".repeat(123)));
-    assert!(copy.len() <= konedrive_fs::NAME_MAX);
+    assert!(copy.len() <= konedrive_fs::directory_entry_name::NAME_MAX);
 }
 
 #[test]

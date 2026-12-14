@@ -78,11 +78,6 @@ mod tests;
 /// entry NO row says. After it comes the local item id of the item the entry was of.
 pub(crate) const ASIDE_ENTRY_PREFIX: &str = ".konedrive-aside-";
 
-/// How the temporary name of an exchange of names begins
-/// (`konedrive_tree::make_temporary_name`): the place of a ROW, with its file or directory
-/// on disk under that name.
-pub(crate) const TEMPORARY_NAME_PREFIX: &str = ".konedrive-swap-";
-
 /// The name the entry of `item` is set aside to: made of the local item id, which is never
 /// given twice, so that it is the same name at every start and no other item's. One item
 /// has one entry set aside at most (one step per item, under the tree lock); a leftover
@@ -104,8 +99,9 @@ pub(crate) fn is_rowless_entry_name(name: &OsStr) -> bool {
 
 /// Whether the mount hides `name` and refuses it to programs (lookup `ENOENT`, make and
 /// rename `EPERM`): every entry no row says ([`is_rowless_entry_name`]), and a temporary
-/// name of an exchange. Asked by the mount's lookup, directory readings, make and rename,
-/// and by the queue's answers, which show no such row.
+/// name of an exchange ([`konedrive_tree::TEMPORARY_NAME_PREFIX`]: the place of a ROW, with
+/// its file or directory on disk under that name). Asked by the mount's lookup, directory
+/// readings, make and rename, and by the queue's answers, which show no such row.
 pub(crate) fn is_hidden_name(name: &OsStr) -> bool {
-    is_rowless_entry_name(name) || name.as_bytes().starts_with(TEMPORARY_NAME_PREFIX.as_bytes())
+    is_rowless_entry_name(name) || name.as_bytes().starts_with(konedrive_tree::TEMPORARY_NAME_PREFIX.as_bytes())
 }

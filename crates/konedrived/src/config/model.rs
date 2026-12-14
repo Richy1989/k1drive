@@ -2,9 +2,10 @@
 
 use std::path::PathBuf;
 
+use konedrive_dbus::account_label::{self, LabelProblem, LABEL_MAX_CHARACTERS};
 use serde::{Deserialize, Serialize};
 
-use crate::config::ids::{drive_or_none, drives, is_account_id};
+use crate::config::ids::{drive_or_none, drives};
 use crate::config::{AccountHold, AccountId, AppRegistration, DriveId};
 
 /// The version of `config.toml` this build reads and writes.
@@ -421,31 +422,27 @@ pub enum Origin {
     Migrated,
 }
 
-/// Checks a label against the rules of `Account.SetLabel` and of every label the daemon gives
-/// ([`konedrive_dbus::LABEL_RULE`], the sentence a person is told; whoever changes a rule
-/// here changes it there), and returns it trimmed. 12 hexadecimal digits are refused in any case,
-/// so that a label is never taken for an id in `--account`; `except` is the account being
-/// renamed. `@` is allowed: an account's label is commonly its email. `Err` says why, for
+/// Checks a label for `Account.SetLabel` and for every label the daemon gives: the rule of a
+/// label ([`account_label::check_label`]), and no other account's label, whatever the case;
+/// `except` is the account being renamed. Returns it trimmed. `Err` says why, for
 /// `InvalidArgs`.
 pub fn check_label(label: &str, config: &Config, except: Option<&AccountId>) -> Result<String, String> {
-    let label = label.trim();
-    let length = label.chars().count();
-    if length == 0 {
-        return Err("the label is empty".into());
-    }
-    if length > 40 {
-        return Err(format!("the label is {length} characters long; at most 40 are allowed"));
-    }
-    if let Some(c) = label.chars().find(|&c| c == '/' || c.is_control()) {
-        return Err(format!("a label may not contain {c:?}"));
-    }
-    if is_account_id(&label.to_ascii_lowercase()) {
-        return Err("a label may not be 12 hexadecimal digits, which is what an account id looks like".into());
-    }
+    let label = account_label::check_label(label).map_err(describe_label_problem)?;
     let lower = label.to_lowercase();
     match config.accounts.iter().find(|a| Some(&a.id) != except && a.label.to_lowercase() == lower) {
         Some(other) => Err(format!("the label {:?} is already used", other.label)),
         None => Ok(label.to_owned()),
+    }
+}
+
+/// Why a label breaks the rule, as `InvalidArgs` says it.
+fn describe_label_problem(problem: LabelProblem) -> String {
+    match problem {
+        LabelProblem::Empty => "the label is empty".into(),
+        LabelProblem::TooLong { characters } => format!("the label is {characters} characters long; at most {LABEL_MAX_CHARACTERS} are allowed"),
+        LabelProblem::Slash => format!("a label may not contain {:?}", '/'),
+        LabelProblem::ControlCharacter(c) => format!("a label may not contain {c:?}"),
+        LabelProblem::LooksLikeAccountId => "a label may not be 12 hexadecimal digits, which is what an account id looks like".into(),
     }
 }
 
@@ -604,14 +601,4 @@ fn conflict(earlier: &AccountConfig, later: &AccountConfig) -> Option<AccountHol
         return Some(AccountHold::NestedFolder { folder: b.path.clone(), other, other_folder: a.path.clone() });
     }
     None
-}
-
-/// Accepts the canonical GUID form `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx` (hex digits, any case).
-pub fn is_valid_client_id(id: &str) -> bool {
-    let groups: Vec<&str> = id.split('-').collect();
-    groups.len() == 5
-        && groups
-            .iter()
-            .zip([8, 4, 4, 4, 12])
-            .all(|(group, len)| group.len() == len && group.chars().all(|c| c.is_ascii_hexdigit()))
 }

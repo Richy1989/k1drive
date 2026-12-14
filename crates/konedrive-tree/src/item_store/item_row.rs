@@ -6,9 +6,9 @@
 //! nothing outside `item_store` can.
 
 use std::ffi::OsStr;
-use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
+use konedrive_fs::directory_entry_name::{check_directory_entry_name, DirectoryEntryNameProblem};
 use rusqlite::types::Value;
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -154,14 +154,17 @@ pub(super) fn name_value(name: &OsStr) -> Value {
 }
 
 /// The one check of every name a row is written with, local or synced: the name of a
-/// directory entry is not empty, not `.` or `..`, and holds no `/` and no NUL. An item's
-/// path is made of the stored names, and the disk is touched by it.
+/// directory entry ([`check_directory_entry_name`]). An item's path is made of the stored
+/// names, and the disk is touched by it. Its length is not asked: a stored name is one the
+/// backing directory took, whose filesystem says how long a name may be, and refusing the
+/// row after the disk changed would part the two.
 pub(super) fn check_name(name: &OsStr) -> Result<(), TreeError> {
-    let bytes = name.as_bytes();
-    if bytes.is_empty() || bytes == b"." || bytes == b".." || bytes.contains(&b'/') || bytes.contains(&0) {
-        return Err(refuse(format!("{name:?} is no name of a directory entry")));
+    match check_directory_entry_name(name) {
+        Ok(()) | Err(DirectoryEntryNameProblem::TooLong) => Ok(()),
+        Err(DirectoryEntryNameProblem::Empty | DirectoryEntryNameProblem::DotOrDotDot | DirectoryEntryNameProblem::Slash | DirectoryEntryNameProblem::Nul) => {
+            Err(refuse(format!("{name:?} is no name of a directory entry")))
+        }
     }
-    Ok(())
 }
 
 /// The one check of every binding a row is written with: an item id of OneDrive is not the

@@ -13,10 +13,15 @@
 //!
 //! No name carries a version: the daemon and every client of it ship together.
 //!
-//! Their proxies are in [`accounts`], and the rows they answer with in [`rows`]. Nothing is served at
-//! `/org/konedrive/Daemon`, the single-account object of earlier versions.
+//! Their proxies are in [`accounts`], and the rows they answer with in [`rows`]. The rule of an
+//! account's label, which `Account.SetLabel` takes, is in [`account_label`], and that of an app
+//! registration, which `Accounts.SignIn` and `Account.SetAppRegistration` take, in
+//! [`app_registration`]. Nothing is served at `/org/konedrive/Daemon`, the single-account object
+//! of earlier versions.
 
+pub mod account_label;
 pub mod accounts;
+pub mod app_registration;
 pub mod overall;
 mod refusal;
 pub mod rows;
@@ -38,13 +43,6 @@ pub const ANSWER_LIMIT: std::time::Duration = std::time::Duration::from_secs(25)
 /// The account manager: `Accounts`, `Files` and the `ObjectManager` of the
 /// account objects below it.
 pub const ACCOUNTS_PATH: &str = "/org/konedrive/Accounts";
-
-/// The rules of a label, which `Account.SetLabel` enforces (the daemon's
-/// `config::check_label`), as the one sentence that tells a person about them: `konedrivectl`
-/// shows it after a refused label.
-pub const LABEL_RULE: &str = "A label has 1 to 40 characters, no \"/\" and no control character, is not 12 \
-                              hexadecimal digits (the shape of an account's id), and is not another account's \
-                              label, whatever the case";
 
 pub const ACCOUNTS_INTERFACE_NAME: &str = "org.konedrive.Accounts";
 pub const FILES_INTERFACE_NAME: &str = "org.konedrive.Files";

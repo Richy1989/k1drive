@@ -1,7 +1,7 @@
 //! What a Graph item becomes in the tree, and whether it has a place in the
 //! folder.
 
-use konedrive_fs::NAME_MAX;
+use konedrive_fs::directory_entry_name::{check_directory_entry_name, DirectoryEntryNameProblem};
 use konedrive_graph::drive::item::DriveItem;
 use konedrive_tree::{usable_id, Change, Kind, Placement, Row, SkipReason};
 
@@ -54,11 +54,10 @@ fn skip_reason(item: &DriveItem, name: &str) -> Option<SkipReason> {
     if item.file.is_none() && item.folder.is_none() {
         return Some(SkipReason::Unsupported);
     }
-    if name.is_empty() || name == "." || name == ".." || name.contains('/') || name.contains('\0') {
-        return Some(SkipReason::Unsupported);
-    }
-    if name.len() > NAME_MAX {
-        return Some(SkipReason::NameTooLong);
+    match check_directory_entry_name(std::ffi::OsStr::new(name)) {
+        Ok(()) => {}
+        Err(DirectoryEntryNameProblem::TooLong) => return Some(SkipReason::NameTooLong),
+        Err(DirectoryEntryNameProblem::Empty | DirectoryEntryNameProblem::DotOrDotDot | DirectoryEntryNameProblem::Slash | DirectoryEntryNameProblem::Nul) => return Some(SkipReason::Unsupported),
     }
     if crate::folder::walk::reserved(std::ffi::OsStr::new(name)) {
         return Some(SkipReason::ReservedName);

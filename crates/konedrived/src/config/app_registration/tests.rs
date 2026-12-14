@@ -45,21 +45,14 @@ fn the_built_in_client_id_at_common_is_konedrives_own_registration() {
     }
 }
 
+/// The rule is `konedrive_dbus::app_registration`'s: here, the words of each problem, and that
+/// of the first when there are two.
 #[test]
-fn a_client_id_that_is_not_a_guid_is_refused_first() {
-    assert_eq!(AppRegistration::parse("abc", "a/b"), Err(INVALID_CLIENT_ID));
-}
-
-#[test]
-fn a_tenant_with_anything_but_letters_digits_dots_and_hyphens_is_refused() {
-    for tenant in ["a/b", "a?b", "con toso", "contoso_x", "ténant"] {
-        assert_eq!(AppRegistration::parse(CLIENT, tenant), Err(INVALID_TENANT), "{tenant}");
-    }
-}
-
-#[test]
-fn a_tenant_without_a_client_id_is_refused() {
+fn each_problem_is_refused_with_its_words() {
+    assert_eq!(AppRegistration::parse("abc", ""), Err(INVALID_CLIENT_ID));
+    assert_eq!(AppRegistration::parse(CLIENT, "a/b"), Err(INVALID_TENANT));
     assert_eq!(AppRegistration::parse("", "consumers"), Err(TENANT_WITHOUT_CLIENT_ID));
+    assert_eq!(AppRegistration::parse("abc", "a/b"), Err(INVALID_CLIENT_ID), "the client ID's first");
 }
 
 #[test]

@@ -25,7 +25,7 @@ pub fn make_conflict_copy_name(name: &OsStr, computer_name: &str, attempt: u32) 
         Some(dot) if dot > 0 => name.split_at(dot),
         _ => (name, &[][..]),
     };
-    let mut kept = stem.len().min(konedrive_fs::NAME_MAX.saturating_sub(added.len() + extension.len()));
+    let mut kept = stem.len().min(konedrive_fs::directory_entry_name::NAME_MAX.saturating_sub(added.len() + extension.len()));
     // Not inside a letter of UTF-8: its later bytes begin with the bits 10.
     while kept > 0 && kept < stem.len() && stem[kept] & 0b1100_0000 == 0b1000_0000 {
         kept -= 1;

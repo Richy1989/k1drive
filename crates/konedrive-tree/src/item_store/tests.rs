@@ -938,28 +938,27 @@ fn a_path_is_none_for_an_item_that_is_not_shown_and_refused_for_rows_that_are_to
     assert!(!store.item_store().is_ignored(LocalItemId::new(5000)).unwrap(), "read from the item's own row, with no walk");
 }
 
-/// A name is checked where it enters the rows: the empty name, `.`, `..`, a name with a
-/// `/` and a name with a NUL are no names of a directory entry, and a path built from them
-/// would be another item's or outside the folder. Refused when an item is made, when it is
-/// moved, and when a row is written with such a name as its synced one.
+/// A name is checked where it enters the rows (`konedrive_fs::directory_entry_name` says
+/// which names are none of a directory entry): a path built from such a name would be another
+/// item's or outside the folder. Refused when an item is made, when it is moved, and when a
+/// row is written with such a name as its synced one. Its length is the backing directory's
+/// to refuse, before the row is written: the rows take what it took.
 #[test]
 fn a_name_that_is_no_name_of_a_directory_entry_is_refused() {
     let mut store = TreeStore::in_memory().unwrap();
     let dir = make_directory(&mut store, ROOT, "dir");
     let file = make_file(&mut store, dir, "file");
     let row = synced(&mut store, file, "F");
-    for name in ["", ".", "..", "a/b", "/x", "a\0b"] {
-        let mut items = store.item_store();
-        assert!(is_refused(items.apply(&made(place(dir, name), ItemKind::File))), "made as {name:?}");
-        assert!(is_refused(items.apply(&made(place(dir, name), ItemKind::Directory))), "a directory made as {name:?}");
-        assert!(is_refused(items.apply(&LocalVersionChange::Moved { item: file, place: place(dir, name), is_name_ignored: false })), "moved to {name:?}");
-        assert!(is_refused(write_item(&store.conn, &Item { synced_place: Some(place(dir, name)), ..row.clone() })), "agreed on as {name:?}");
-    }
+    let name = "a/b";
+    let mut items = store.item_store();
+    assert!(is_refused(items.apply(&made(place(dir, name), ItemKind::File))), "made");
+    assert!(is_refused(items.apply(&made(place(dir, name), ItemKind::Directory))), "a directory made");
+    assert!(is_refused(items.apply(&LocalVersionChange::Moved { item: file, place: place(dir, name), is_name_ignored: false })), "moved");
+    assert!(is_refused(write_item(&store.conn, &Item { synced_place: Some(place(dir, name)), ..row.clone() })), "agreed on");
     assert_eq!(names(&mut store, dir), ["file"]);
     assert_eq!(path(&mut store, file), Some(PathBuf::from("dir/file")));
-    for name in ["...", ".hidden", "a\\b", " "] {
-        store.item_store().apply(&made(place(dir, name), ItemKind::File)).unwrap();
-    }
+    let long = "я".repeat(200);
+    store.item_store().apply(&made(place(dir, &long), ItemKind::File)).unwrap();
 }
 
 /// A drive id is never the empty text, in a row as in a `DriveId`: a row that says so would

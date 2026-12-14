@@ -35,7 +35,7 @@ use std::time::Duration;
 use konedrive_graph::drive::MAX_RETRY_AFTER;
 use konedrive_graph::reachability::Reachability;
 
-use crate::account::state::ModeNote;
+use crate::account::state::WritesRefusal;
 
 use crate::sync_parts::running_steps::StepClass;
 use crate::sync_parts::sync_plan_wake::{SyncPlanWake, WakeCause};
@@ -47,9 +47,9 @@ pub(crate) enum SendingHold {
     Stopping,
     /// The account is signed out.
     SignedOut,
-    /// The account's sign-in grants no writes, or the token reaches another drive than
-    /// the folder's: why.
-    WritesNotAllowed { reason: ModeNote },
+    /// The account may not write to OneDrive: why, by the account's own rule
+    /// (`account::mode::decide_writes_refusal`).
+    WritesNotAllowed { reason: WritesRefusal },
     /// The folder is read-only: what is unsent stays here, not sent and not lost, and is
     /// sent when the folder is read-write again. Set by a switch to read-only
     /// (`sync_tasks::access_mode_change`), before the account gives up the token that
@@ -87,7 +87,7 @@ fn decide_is_held(hold: Option<&SendingHold>, class: StepClass) -> bool {
 struct Holds {
     is_stopping: bool,
     is_signed_out: bool,
-    writes_refusal: Option<ModeNote>,
+    writes_refusal: Option<WritesRefusal>,
     is_folder_read_only: bool,
     paused_until: Option<Option<i64>>,
     throttled_until: Option<i64>,
@@ -213,15 +213,16 @@ impl SendingHolds {
     }
 
     /// Why the account may not write to OneDrive now, or none
-    /// (`account_folder::mode::decide_account_holds`: the sign-in grants no writes,
-    /// `config.toml` cannot be read or records no drive, the token reaches another drive
-    /// than the recorded one). Called by the owner's watcher of the account
+    /// (`account_folder::mode::decide_account_holds`, by the account's own rule
+    /// `account::mode::decide_writes_refusal`: `config.toml` cannot be read or records no
+    /// drive, the token reaches another drive than the recorded one, the sign-in grants no
+    /// writes, the drive is not seen yet). Called by the owner's watcher of the account
     /// (`account_folder::mode::watch_account`) whenever what that function answers
     /// changed; what stands at the start is given with the start
     /// (`StandingSendingHolds::writes_refusal`). That the folder is read-only is NOT
     /// given here: that is a hold of its own
     /// ([`set_folder_read_only`](Self::set_folder_read_only)), with another setter.
-    pub(crate) fn set_writes_refusal(&self, refusal: Option<ModeNote>) {
+    pub(crate) fn set_writes_refusal(&self, refusal: Option<WritesRefusal>) {
         self.change(|holds| holds.writes_refusal = refusal);
     }
 

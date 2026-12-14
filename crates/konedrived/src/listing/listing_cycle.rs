@@ -17,7 +17,8 @@
 //!
 //! **One cycle:**
 //!
-//! 1. the account is checked against the folder's drive (`check_account`);
+//! 1. the account is checked against the folder's drive (`check_account`, which
+//!    [`decide_drive_check`] decides for);
 //! 2. how to begin is decided ([`decide_listing_start`]) and said to the store
 //!    (`begin_full_listing`, `begin_delta_listing`, or the full listing found under way
 //!    with the next link it kept). One listing id names one enumeration of OneDrive:
@@ -69,7 +70,6 @@
 // test: items_that_stay_outdated_are_read_again_so_many_rounds_and_then_the_cycle_fails
 // test: an_item_read_again_is_given_back_under_the_id_that_was_asked
 // test: a_drive_another_account_has_recorded_is_not_listed_into_this_folder
-// test: a_drive_is_the_same_however_its_id_is_spelled
 // test: the_first_cycle_records_the_accounts_drive_in_config_toml
 
 use std::sync::Arc;
@@ -86,7 +86,10 @@ use crate::status::sync_trouble::{CycleError, SyncTrouble};
 
 /// How a cycle begins, and what a refused page leads to.
 mod listing_start;
+/// Whether the drive the account's token reaches is the folder's.
+mod drive_check;
 
+use drive_check::{decide_drive_check, DriveCheck};
 pub(crate) use listing_start::{decide_listing_start, decide_page_refusal, AfterPageRefusal, FullListingAllowance, ListingStart, PageLinkOrigin};
 
 /// One page as it was fetched: what it says, what followed it, and the count of
@@ -295,36 +298,35 @@ impl ListingCycle {
         }
     }
 
-    /// The drive the token reaches is the folder's (`docs/design/accounts.md` §6.1), with
-    /// the drive written to `config.toml` here, at the first cycle that sees it: the write
-    /// is of the account's record alone and needs no lock of the folder. Also sets the
-    /// store's drive, which `write_listed_changes`
-    /// refuses to work without. Nothing is kept here of a drive written: whether it is
-    /// asked of `config.toml` itself, so the write is done by one cycle. The mark of the
-    /// drive on the folder's own directory (`folder::root::mark_drive`) is not written
-    /// here: the cycle does not know the folder's path.
+    /// The drive the token reaches is the folder's (`docs/design/accounts.md` §6.1): asked of
+    /// Graph, the store and `config.toml`, decided by [`decide_drive_check`]. Then the drive
+    /// is written where it is not yet: first the store's, which `write_listed_changes`
+    /// refuses to work without, then `config.toml`'s, at the first cycle that sees it — the
+    /// write is of the account's record alone and needs no lock of the folder. Nothing is
+    /// kept here of a drive written: whether it is asked of `config.toml` itself, so the
+    /// write is done by one cycle. The mark of the drive on the folder's own directory
+    /// (`folder::root::mark_drive`) is not written here: the cycle does not know the
+    /// folder's path.
     async fn check_account(&self, cancel: &CancellationToken) -> Result<(), CycleError> {
         let id = cancellable(cancel, self.drive.drive_id()).await?.map_err(describe_drive_error)?;
         let stored = self.store.call(|store| store.drive_id()).await?;
         let kept = self.drive_record.as_ref().and_then(|record| record.recorded.clone());
-        // Compared as drive ids: one drive is the same however its id is spelled.
-        let is_same_drive = |recorded: &String| crate::config::DriveId::new(recorded.as_str()) == crate::config::DriveId::new(id.as_str());
-        if let Some(recorded) = stored.clone().or(kept.clone()).filter(|recorded| !is_same_drive(recorded)) {
-            // The account learns which drive its token reaches now.
-            if let Some(neighbours) = &self.neighbours {
-                (neighbours.drive_seen)(&id);
+        let taken_by = self.drive_record.as_ref().and_then(|record| {
+            let drive = crate::config::DriveId::new(id.as_str())?;
+            record.store.snapshot().find_account_with_drive(&drive, Some(&record.account)).map(|other| other.label.clone())
+        });
+        match decide_drive_check(&id, stored.as_deref(), kept.as_deref(), taken_by.as_deref()) {
+            DriveCheck::SameDrive => {}
+            DriveCheck::OtherAccount { folder_drive } => {
+                // The account learns which drive its token reaches now.
+                if let Some(neighbours) = &self.neighbours {
+                    (neighbours.drive_seen)(&id);
+                }
+                return Err(CycleError::OtherAccount(folder_drive));
             }
-            return Err(CycleError::OtherAccount(recorded));
+            DriveCheck::DriveTaken { label } => return Err(CycleError::DriveTaken(label)),
         }
-        // A drive is one account: one another account has recorded is not listed a second
-        // time into this folder.
         let record = self.drive_record.as_ref().filter(|_| kept.is_none());
-        if let Some(record) = record {
-            let config = record.store.snapshot();
-            if let Some(other) = config.accounts.iter().find(|account| account.id != record.account && account.drive_id.as_ref().is_some_and(|drive| *drive == id)) {
-                return Err(CycleError::DriveTaken(other.label.clone()));
-            }
-        }
         if stored.is_none() {
             let recorded = id.clone();
             self.store.call(move |store| store.set_drive_id(&recorded)).await?;

@@ -1,6 +1,6 @@
 use super::say_writes_refusal;
 use crate::account::account_trouble::{AccountTrouble, AppRegistrationFailure, ReadWriteFailure, Refused, SignInFailure};
-use crate::account::state::ModeNote;
+use crate::account::state::{ModeNote, WritesRefusal};
 use crate::config::AccountId;
 
 /// Each way a sign-in in the browser or with a device code gives no sign-in; a cancel says
@@ -158,17 +158,17 @@ fn each_trouble_of_an_account_says_what_went_wrong() {
 /// Why an account runs read-only, in `LastError` and as the upload queue says it.
 #[test]
 fn each_note_of_the_mode_says_why_the_account_runs_read_only_and_why_nothing_is_uploaded() {
-    let mismatch = || ModeNote::DriveMismatch { live: "D2".into(), recorded: "D1".into() };
+    let mismatch = || WritesRefusal::DriveMismatch { live: "D2".into(), recorded: "D1".into() };
     let said = [
-        (ModeNote::ConfigUnreadable, "config.toml cannot be read now, so this account runs read-only until it can", "config.toml cannot be read"),
+        (WritesRefusal::ConfigUnreadable, "config.toml cannot be read now, so this account runs read-only until it can", "config.toml cannot be read"),
         (
-            ModeNote::NoDriveRecorded,
+            WritesRefusal::NoDriveRecorded,
             "config.toml sets this account to read-write, but records no OneDrive drive for it; it runs read-only until a \
              sign-in records one",
             "config.toml records no drive for the account",
         ),
         (
-            ModeNote::DriveNotSeen,
+            WritesRefusal::DriveNotSeen,
             "config.toml sets this account to read-write, but which OneDrive its sign-in reaches has not been checked yet; \
              it runs read-only until it is",
             "which OneDrive drive the account's sign-in reaches has not been seen yet",
@@ -180,15 +180,15 @@ fn each_note_of_the_mode_says_why_the_account_runs_read_only_and_why_nothing_is_
             "the account's token was last seen to reach drive \"D2\", not drive \"D1\", which config.toml records",
         ),
         (
-            ModeNote::SignInToWrite,
+            WritesRefusal::SignInToWrite,
             "Changes made here are not uploaded: this account's sign-in does not allow konedrive to change files in \
              OneDrive. Switch it to read-write again to sign in with that permission.",
             "the account's sign-in does not allow changes",
         ),
     ];
-    for (note, last_error, refusal) in said {
-        assert_eq!(note.to_string(), last_error);
-        assert_eq!(say_writes_refusal(&note), refusal);
+    for (why, last_error, refusal) in said {
+        assert_eq!(ModeNote::WritesRefused(why.clone()).to_string(), last_error);
+        assert_eq!(say_writes_refusal(&why), refusal);
     }
     let wider = ModeNote::WiderGrant("Files.ReadWrite".into()).to_string();
     assert!(wider.starts_with("Microsoft answered a request for read-only access with a token that can also change files (Files.ReadWrite)"), "{wider}");

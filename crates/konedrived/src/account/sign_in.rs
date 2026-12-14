@@ -6,11 +6,10 @@ use super::*;
 /// account other than `me` has, and a drive that one of `unsettled` — the others that may
 /// be this drive without saying so ([`settle`]) — cannot be told apart from.
 fn drive_is_free(config: &Config, me: Option<&AccountId>, drive: &DriveId, unsettled: &[AccountId]) -> Result<(), Refused> {
-    let others = || config.accounts.iter().filter(|a| Some(&a.id) != me);
-    if let Some(other) = others().find(|a| a.drive_id.as_ref() == Some(drive)) {
+    if let Some(other) = config.find_account_with_drive(drive, me) {
         return Err(Refused::AlreadyConnected { id: other.id.clone(), label: other.label.clone() });
     }
-    if others().any(|a| a.drive_id.is_none() && unsettled.contains(&a.id)) {
+    if config.accounts.iter().any(|a| Some(&a.id) != me && a.drive_id.is_none() && unsettled.contains(&a.id)) {
         return Err(Refused::NotToldApart);
     }
     Ok(())

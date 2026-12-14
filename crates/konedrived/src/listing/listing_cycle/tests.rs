@@ -809,24 +809,6 @@ async fn a_drive_another_account_has_recorded_is_not_listed_into_this_folder() {
 }
 
 #[tokio::test]
-async fn a_drive_is_the_same_however_its_id_is_spelled() {
-    let folder = ListedFolder::start_listed().await;
-    let directory = tempfile::tempdir().expect("a temporary directory");
-    let (mut record, _) = open_config(directory.path()).await;
-    // The store and `config.toml` have the drive in lower case; OneDrive answers it in
-    // upper case.
-    record.store.record_drive(&record.account, &crate::config::DriveId::new(DRIVE_ID).expect("a drive id")).expect("the drive is recorded");
-    record.recorded = Some(DRIVE_ID.to_owned());
-    Mock::given(method("GET")).and(path("/me/drive")).respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": DRIVE_ID.to_uppercase() }))).with_priority(1).mount(&folder.graph.server).await;
-    assert_ne!(DRIVE_ID, DRIVE_ID.to_uppercase());
-    let cycle = make_cycle_of_account(&folder, record);
-
-    let report = cycle.run(&CancellationToken::new()).await.expect("the cycle");
-
-    assert_eq!(report.kind, ListingKind::Delta);
-}
-
-#[tokio::test]
 async fn the_first_cycle_records_the_accounts_drive_in_config_toml() {
     let folder = ListedFolder::start_listed().await;
     let directory = tempfile::tempdir().expect("a temporary directory");

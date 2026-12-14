@@ -39,9 +39,12 @@ For the folder, the mode is two facts with one owner each:
 | unsent changes are sent | `SendingHolds`, hold `FolderReadOnly` (§6.1) | nothing is sent |
 
 `sync_tasks/access_mode_change.rs` switches both together, without stopping any task.
-`account_folder/mode.rs` (`decide_account_holds`) sets the hold `WritesNotAllowed` while a
-read-write account cannot write after all: no readable drive in `config.toml`, a token for another
-drive, or a sign-in that granted no writes.
+The hold `WritesNotAllowed` stands while a read-write account cannot write after all:
+`account_folder/mode.rs` (`decide_account_holds`) applies the account's own rule
+(`decide_writes_refusal`, [accounts.md](accounts.md) §10) to `config.toml` as the folder reads it,
+at its start and at every change of the account's state, and to the grant and drive the account's
+state holds. The folder has no rule of its own, so the reason it gives is the one `LastError`
+gives.
 
 Why: a read-only client cannot damage the copy in OneDrive, and the token enforces it, not only the
 code.

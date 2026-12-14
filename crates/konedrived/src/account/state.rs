@@ -148,12 +148,21 @@ pub struct ReadOnlyWish {
 }
 
 /// Why an account runs read-only against `config.toml`, or holds more than it asked for
-/// (`AccountService::recompute_mode`).
+/// (`AccountService::recompute_mode`): what `LastError` says of its mode.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ModeNote {
     /// A read-only request was answered with a token that can change files; what it was
-    /// granted.
+    /// granted. No refusal: the account is read-only already, and says why it holds more.
     WiderGrant(String),
+    /// The account may not write to OneDrive: why.
+    WritesRefused(WritesRefusal),
+}
+
+/// Why an account `config.toml` says is read-write may not write to OneDrive now
+/// (`crate::account::mode::decide_writes_refusal`), and `config.toml` that cannot be read,
+/// which refuses for any account.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WritesRefusal {
     /// `config.toml` cannot be read now.
     ConfigUnreadable,
     /// `config.toml` says read-write, and records no drive for the account.

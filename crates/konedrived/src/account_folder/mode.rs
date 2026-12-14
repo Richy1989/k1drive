@@ -15,8 +15,8 @@ use tokio::sync::watch;
 
 use super::folder::{Standing, Sync, Why};
 use super::SyncService;
-use crate::account::state::{AccountSnapshot, ModeNote, SignInState};
-use crate::account::{HeldUnsentChanges, AccountFolder};
+use crate::account::state::{AccountSnapshot, SignInState, WritesRefusal};
+use crate::account::{decide_writes_refusal, HeldUnsentChanges, AccountFolder};
 use crate::config::{Mode, WriteStanding};
 use crate::sync_parts::sending_holds::SendingHold;
 use crate::sync_parts::sync_plan_wake::WakeCause;
@@ -99,40 +99,27 @@ async fn switch_kept_mount(mount: &crate::mount::ItemMount, mode: Mode) {
 pub(crate) struct AccountHolds {
     /// Nobody is signed in.
     pub(crate) is_signed_out: bool,
-    /// Why the account may not write to OneDrive now; `None` when it may, and when the
-    /// only cause is that the account or the folder is read-only (that is the folder's
-    /// own hold, `SendingHold::FolderReadOnly`).
-    pub(crate) writes_refusal: Option<ModeNote>,
+    /// Why the account may not write to OneDrive now; `None` when it may, and when it is
+    /// read-only by the user's choice (that is the folder's own hold,
+    /// `SendingHold::FolderReadOnly`).
+    pub(crate) writes_refusal: Option<WritesRefusal>,
 }
 
 /// What `snapshot`, the account's state, and `standing`, what `config.toml` says of its
 /// mode and drive now (`ConfigStore::write_standing`; `None` when the file cannot be
 /// read), hold of the folder's sending. Pure. `is_signed_out` for any state but signed
-/// in. The refusal, the first that holds, for an account `config.toml` says is
-/// read-write: `config.toml` cannot be read; it records no drive; which drive the token
-/// reaches has not been seen yet; the token was last seen
-/// to reach another drive than the recorded one (with both); the sign-in does not allow
-/// changes (`oauth::grants_writes`). None for an account `config.toml` says is read-only:
-/// its folder is read-only, and held as such. The folder's own trouble
-/// (`cycle.sync_trouble`) is no part of it: a cycle that fails for another account's
-/// drive tells the account (`drive_seen`), and the refusal follows from the snapshot.
-/// One function for the start (`StandingSendingHolds::is_signed_out`, `writes_refusal`)
-/// and for every later change ([`watch_account`]).
+/// in. The refusal is the account's own rule ([`decide_writes_refusal`]: the one order of
+/// it, which `LastError` says too), applied to the file as the folder reads it and to the
+/// grant and drive of `snapshot`; the folder has no rule of its own. The folder's own
+/// trouble (`cycle.sync_trouble`) is no part of it: a cycle that fails for another
+/// account's drive tells the account (`drive_seen`), and the refusal follows from the
+/// snapshot. One function for the start (`StandingSendingHolds::is_signed_out`,
+/// `writes_refusal`) and for every later change ([`watch_account`]).
 pub fn decide_account_holds(snapshot: &AccountSnapshot, standing: Option<&WriteStanding>) -> AccountHolds {
-    let is_signed_out = snapshot.state != SignInState::SignedIn;
-    let writes_refusal = match standing {
-        None => Some(ModeNote::ConfigUnreadable),
-        // A read-only account's folder is read-only, and held as such.
-        Some(WriteStanding { mode: Mode::ReadOnly, .. }) => None,
-        Some(WriteStanding { recorded_drive: None, .. }) => Some(ModeNote::NoDriveRecorded),
-        Some(WriteStanding { recorded_drive: Some(_), .. }) if snapshot.live_drive.is_empty() => Some(ModeNote::DriveNotSeen),
-        Some(WriteStanding { recorded_drive: Some(drive), .. }) if *drive != snapshot.live_drive => {
-            Some(ModeNote::DriveMismatch { live: snapshot.live_drive.clone(), recorded: drive.as_str().to_owned() })
-        }
-        Some(_) if !konedrive_graph::oauth::grants_writes(&snapshot.granted_scopes) => Some(ModeNote::SignInToWrite),
-        Some(_) => None,
-    };
-    AccountHolds { is_signed_out, writes_refusal }
+    AccountHolds {
+        is_signed_out: snapshot.state != SignInState::SignedIn,
+        writes_refusal: decide_writes_refusal(standing, &snapshot.granted_scopes, &snapshot.live_drive),
+    }
 }
 
 impl SyncService {

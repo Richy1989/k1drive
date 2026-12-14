@@ -591,6 +591,13 @@ impl Config {
         self.accounts.iter_mut().find(|a| a.id == *id)
     }
 
+    /// The account other than `except` that has `drive` recorded, if one has: a drive is one
+    /// account (`docs/design/accounts.md` §6). The one look for it, whoever is about to
+    /// take the drive: a sign-in, `ConfigStore::record_drive`, a listing cycle.
+    pub fn find_account_with_drive(&self, drive: &DriveId, except: Option<&AccountId>) -> Option<&AccountConfig> {
+        self.accounts.iter().find(|a| Some(&a.id) != except && a.drive_id.as_ref() == Some(drive))
+    }
+
     /// Whether `TokenExport.ReadWrite` may hand out a token for `drive` (`docs/design/desktop.md`
     /// §2.11): only for a drive listed in `write_test_drive_ids`, and for none while the list
     /// is empty, as it is by default. It is asked for nothing else: the list does not decide

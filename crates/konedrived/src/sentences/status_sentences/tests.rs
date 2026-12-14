@@ -116,7 +116,7 @@ fn the_throttles_time_is_rounded_up_to_the_minute() {
     assert_ne!(said(minute), said(minute + 1), "the full minute reads as itself");
     assert!(said(minute).starts_with("OneDrive asked to slow down; uploads continue at "), "{}", said(minute));
     assert_eq!(
-        UploadQueueNote::WritesNotAllowed(crate::account::state::ModeNote::SignInToWrite).to_string(),
+        UploadQueueNote::WritesNotAllowed(crate::account::state::WritesRefusal::SignInToWrite).to_string(),
         "nothing is uploaded: the account's sign-in does not allow changes"
     );
 }

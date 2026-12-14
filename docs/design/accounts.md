@@ -225,8 +225,13 @@ It compares the drive with the one the store records, or, when the store has non
 in `config.toml`. On a mismatch nothing is listed, the folder stops, and the account records the
 drive its token reaches, so a read-write account turns read-only.
 
-An account with no drive recorded records it from its first `GET /me/drive`. A drive another
-account has is never recorded twice: the cycle stops the folder instead, naming that account.
+An account with no drive recorded records it from its first `GET /me/drive`: first in the
+folder's store, then in `config.toml`. A drive another account has is never recorded twice: the
+cycle stops the folder instead, naming that account. Which of the three it is (the same drive,
+another account's drive, a drive another account has taken) is decided by
+`decide_drive_check` (`listing/listing_cycle/drive_check.rs`); the cycle around it asks, reads
+and writes. Which account has a drive is `Config::find_account_with_drive`, the one look the
+cycle, `ConfigStore::record_drive` and the sign-in's guard (§6.2) take.
 
 ### 6.2 At sign-in: an account is one drive, and a drive is one account
 
@@ -437,6 +442,16 @@ The account's side (`account/mode.rs`):
   records a drive, the account's last token reached that drive, and that token was granted
   `Files.ReadWrite`. The scopes and the drive are kept in `account.json`. Otherwise the account runs
   read-only, and `LastError` says why.
+- **Why it may not write** is decided in one place, `decide_writes_refusal`, the first that
+  holds: `config.toml` cannot be read; it records no drive; the token reaches another drive
+  (before the grant: signing in again cannot cure it); the token was not granted
+  `Files.ReadWrite` (before the drive: a sign-in that grants writes sees the drive too); the
+  drive has not been seen yet. `LastError` says it while the account is signed in, and the
+  folder holds its sending by the same rule ([writes.md](writes.md) §2.1). A file that cannot be
+  read refuses any account (fail closed); `LastError` says so only of one it last read as
+  read-write.
+  A read-only request answered with a token that can write is said in `LastError` too (F66), but
+  it is no refusal: the account is read-only already.
 - **The scope.** Read-only asks for `Files.Read User.Read offline_access`, read-write for
   `Files.ReadWrite User.Read offline_access`. A refresh asks by the mode the account runs in; the
   sign-in that adds an account, by the mode chosen. A read-only request answered with a token that

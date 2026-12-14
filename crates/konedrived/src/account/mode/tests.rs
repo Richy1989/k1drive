@@ -17,3 +17,64 @@ fn a_switch_to_read_only_is_made_now_with_nothing_unsent_or_forced_and_is_a_wish
         assert_eq!(decide_read_only_switch(unsent, is_forced), switch, "{unsent} unsent, forced {is_forced}");
     }
 }
+
+const READ_WRITE: &str = "Files.ReadWrite User.Read offline_access";
+const READ: &str = "Files.Read User.Read offline_access";
+
+fn standing(mode: Mode, recorded_drive: Option<&str>) -> Option<WriteStanding> {
+    Some(WriteStanding { mode, recorded_drive: recorded_drive.and_then(DriveId::new) })
+}
+
+/// The drive recorded is said as a drive id is kept: one spelling whatever the case of its
+/// letters.
+fn mismatch(live: &str) -> Option<WritesRefusal> {
+    Some(WritesRefusal::DriveMismatch { live: live.into(), recorded: "d1".into() })
+}
+
+#[test]
+fn a_read_write_account_with_its_grant_for_its_own_drive_may_write() {
+    assert_eq!(decide_writes_refusal(standing(Mode::ReadWrite, Some("D1")).as_ref(), READ_WRITE, "D1"), None);
+    assert_eq!(decide_writes_refusal(standing(Mode::ReadWrite, Some("D1")).as_ref(), READ_WRITE, "d1"), None, "one drive however it is spelled");
+}
+
+/// Read-only is the user's choice, not a refusal, whatever else is amiss.
+#[test]
+fn a_read_only_account_is_refused_nothing() {
+    assert_eq!(decide_writes_refusal(standing(Mode::ReadOnly, None).as_ref(), "", ""), None);
+    assert_eq!(decide_writes_refusal(standing(Mode::ReadOnly, Some("D1")).as_ref(), READ, "D9"), None);
+}
+
+/// Fail closed: a file that cannot be read refuses whatever it last said and the token holds.
+#[test]
+fn a_config_toml_that_cannot_be_read_refuses_any_account() {
+    assert_eq!(decide_writes_refusal(None, READ_WRITE, "D1"), Some(WritesRefusal::ConfigUnreadable));
+    assert_eq!(decide_writes_refusal(None, "", ""), Some(WritesRefusal::ConfigUnreadable));
+}
+
+#[test]
+fn a_read_write_account_with_no_drive_recorded_is_refused_first() {
+    assert_eq!(decide_writes_refusal(standing(Mode::ReadWrite, None).as_ref(), READ_WRITE, "D1"), Some(WritesRefusal::NoDriveRecorded));
+    assert_eq!(decide_writes_refusal(standing(Mode::ReadWrite, None).as_ref(), READ, ""), Some(WritesRefusal::NoDriveRecorded));
+}
+
+/// Another drive comes before a grant that cannot write: signing in again cannot cure it.
+#[test]
+fn a_token_for_another_drive_is_refused_before_a_grant_that_cannot_write() {
+    assert_eq!(decide_writes_refusal(standing(Mode::ReadWrite, Some("D1")).as_ref(), READ_WRITE, "D9"), mismatch("D9"));
+    assert_eq!(decide_writes_refusal(standing(Mode::ReadWrite, Some("D1")).as_ref(), READ, "D9"), mismatch("D9"));
+}
+
+/// A grant that cannot write comes before a drive not seen yet: a sign-in that grants writes
+/// also sees the drive.
+#[test]
+fn a_grant_that_cannot_write_is_refused_before_a_drive_not_seen() {
+    assert_eq!(decide_writes_refusal(standing(Mode::ReadWrite, Some("D1")).as_ref(), READ, "D1"), Some(WritesRefusal::SignInToWrite));
+    assert_eq!(decide_writes_refusal(standing(Mode::ReadWrite, Some("D1")).as_ref(), READ, ""), Some(WritesRefusal::SignInToWrite));
+    assert_eq!(decide_writes_refusal(standing(Mode::ReadWrite, Some("D1")).as_ref(), "", ""), Some(WritesRefusal::SignInToWrite), "nothing granted yet");
+}
+
+/// The drive not seen yet is said as that, not as a drive "" that differs.
+#[test]
+fn a_drive_not_seen_yet_is_refused_last() {
+    assert_eq!(decide_writes_refusal(standing(Mode::ReadWrite, Some("D1")).as_ref(), READ_WRITE, ""), Some(WritesRefusal::DriveNotSeen));
+}

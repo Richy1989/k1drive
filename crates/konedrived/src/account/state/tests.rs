@@ -40,7 +40,7 @@ fn a_wish_for_read_only_is_a_state_beside_last_error() {
     let mut s = AccountSnapshot { read_only_wish: Some(ReadOnlyWish { unsent: 3 }), ..AccountSnapshot::default() };
     assert_eq!(s.published_error(), "");
     s.set_error(AccountTrouble::ProfileNotRead { detail: "no network".into() });
-    s.set_mode_note(Some(ModeNote::DriveNotSeen));
+    s.set_mode_note(Some(ModeNote::WritesRefused(WritesRefusal::DriveNotSeen)));
     s.clear_error();
     assert_eq!((s.read_only_wish, s.published_error().as_str()), (Some(ReadOnlyWish { unsent: 3 }), ""));
     s.clear_account();
@@ -53,18 +53,18 @@ fn a_wish_for_read_only_is_a_state_beside_last_error() {
 fn an_error_and_the_mode_note_take_each_others_place() {
     let mut s = AccountSnapshot::default();
     s.set_error(AccountTrouble::ProfileNotRead { detail: "no network".into() });
-    s.set_mode_note(Some(ModeNote::SignInToWrite));
-    assert_eq!(s.published_error(), ModeNote::SignInToWrite.to_string(), "a note replaces an error");
+    s.set_mode_note(Some(ModeNote::WritesRefused(WritesRefusal::SignInToWrite)));
+    assert_eq!(s.published_error(), ModeNote::WritesRefused(WritesRefusal::SignInToWrite).to_string(), "a note replaces an error");
     s.set_mode_note(None);
     assert_eq!(s.published_error(), "", "and the error it replaced does not come back");
 
-    s.set_mode_note(Some(ModeNote::DriveNotSeen));
+    s.set_mode_note(Some(ModeNote::WritesRefused(WritesRefusal::DriveNotSeen)));
     s.set_error(AccountTrouble::ProfileNotRead { detail: "no network".into() });
     assert_eq!(s.published_error(), "Could not load account info: no network", "an error replaces a note");
     s.set_mode_note(None);
     assert_eq!(s.published_error(), "Could not load account info: no network", "a note taken back leaves the error");
 
-    s.set_mode_note(Some(ModeNote::ConfigUnreadable));
+    s.set_mode_note(Some(ModeNote::WritesRefused(WritesRefusal::ConfigUnreadable)));
     s.clear_error();
     assert_eq!((s.published_error().as_str(), &s.mode_note), ("", &None), "a clear takes both");
 }

@@ -58,7 +58,7 @@ fn not_blocking(detail: &str) -> Option<SyncTrouble> {
 
 /// The note of an account that may not write.
 fn may_not_write() -> UploadQueueNote {
-    UploadQueueNote::WritesNotAllowed(crate::account::state::ModeNote::SignInToWrite)
+    UploadQueueNote::WritesNotAllowed(crate::account::state::WritesRefusal::SignInToWrite)
 }
 
 /// A reason with nothing said of trouble.

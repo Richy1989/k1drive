@@ -1,11 +1,11 @@
 //! What is said of an account's trouble (`crate::account::account_trouble`) and of why it
-//! runs read-only against `config.toml` (`ModeNote`), in `LastError`, in the browser and
-//! in the upload queue's note.
+//! runs read-only against `config.toml` (`ModeNote`, `WritesRefusal`), in `LastError`, in the
+//! browser and in the upload queue's note.
 
 use std::fmt;
 
 use crate::account::account_trouble::{AccountTrouble, AppRegistrationFailure, ReadWriteFailure, Refused, SignInFailure};
-use crate::account::state::ModeNote;
+use crate::account::state::{ModeNote, WritesRefusal};
 use crate::account::DRIVE_NOT_KNOWN;
 
 /// What the browser's sign-in said that is not the user's own: the tail of a sentence that
@@ -128,23 +128,32 @@ impl fmt::Display for ModeNote {
                  konedrive uses it to read only. The consent stays with Microsoft until it is revoked at \
                  https://account.live.com/consent/Manage"
             ),
-            ModeNote::ConfigUnreadable => write!(f, "config.toml cannot be read now, so this account runs read-only until it can"),
-            ModeNote::NoDriveRecorded => write!(
+            ModeNote::WritesRefused(refusal) => write!(f, "{refusal}"),
+        }
+    }
+}
+
+/// Why the account may not write, as `LastError` says it ([`ModeNote::WritesRefused`]).
+impl fmt::Display for WritesRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            WritesRefusal::ConfigUnreadable => write!(f, "config.toml cannot be read now, so this account runs read-only until it can"),
+            WritesRefusal::NoDriveRecorded => write!(
                 f,
                 "config.toml sets this account to read-write, but records no OneDrive drive for it; it runs read-only until \
                  a sign-in records one"
             ),
-            ModeNote::DriveMismatch { live, recorded } => write!(
+            WritesRefusal::DriveMismatch { live, recorded } => write!(
                 f,
                 "this account's sign-in reaches the OneDrive drive {live}, but config.toml records drive {recorded} for it; \
                  it runs read-only until the two agree"
             ),
-            ModeNote::SignInToWrite => write!(
+            WritesRefusal::SignInToWrite => write!(
                 f,
                 "Changes made here are not uploaded: this account's sign-in does not allow konedrive to change files in \
                  OneDrive. Switch it to read-write again to sign in with that permission."
             ),
-            ModeNote::DriveNotSeen => write!(
+            WritesRefusal::DriveNotSeen => write!(
                 f,
                 "config.toml sets this account to read-write, but which OneDrive its sign-in reaches has not been checked \
                  yet; it runs read-only until it is"
@@ -155,17 +164,15 @@ impl fmt::Display for ModeNote {
 
 /// Why the account may not write, as the upload queue's note says it after "nothing is
 /// uploaded: ".
-pub(super) fn say_writes_refusal(note: &ModeNote) -> String {
-    match note {
-        ModeNote::ConfigUnreadable => "config.toml cannot be read".to_owned(),
-        ModeNote::NoDriveRecorded => "config.toml records no drive for the account".to_owned(),
-        ModeNote::DriveNotSeen => "which OneDrive drive the account's sign-in reaches has not been seen yet".to_owned(),
-        ModeNote::DriveMismatch { live, recorded } => {
+pub(super) fn say_writes_refusal(refusal: &WritesRefusal) -> String {
+    match refusal {
+        WritesRefusal::ConfigUnreadable => "config.toml cannot be read".to_owned(),
+        WritesRefusal::NoDriveRecorded => "config.toml records no drive for the account".to_owned(),
+        WritesRefusal::DriveNotSeen => "which OneDrive drive the account's sign-in reaches has not been seen yet".to_owned(),
+        WritesRefusal::DriveMismatch { live, recorded } => {
             format!("the account's token was last seen to reach drive {live:?}, not drive {recorded:?}, which config.toml records")
         }
-        ModeNote::SignInToWrite => "the account's sign-in does not allow changes".to_owned(),
-        // Not a refusal: a read-only account's folder is held as read-only.
-        ModeNote::WiderGrant(granted) => format!("the account's token can also change files ({granted}), and is used to read only"),
+        WritesRefusal::SignInToWrite => "the account's sign-in does not allow changes".to_owned(),
     }
 }
 

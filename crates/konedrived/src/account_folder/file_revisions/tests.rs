@@ -8,7 +8,7 @@ use wiremock::matchers::{body_bytes, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
-use crate::account::state::ModeNote;
+use crate::account::state::WritesRefusal;
 use crate::account_folder::folder::View;
 use crate::account_folder::staged_folder::{end_running_sync, make_kept_parts, make_service_with_drive, publish_running_view, stage_running_sync, START};
 use crate::mount::item_fixture::ItemFixture;
@@ -34,7 +34,7 @@ fn what_holds_all_sending_holds_a_restore_too() {
     let held = |hold| decide_restore(&RestoreCase { sending_hold: Some(hold), ..agreed() });
     assert_eq!(held(SendingHold::Stopping), Err(RestoreRefusal::Stopping));
     assert_eq!(held(SendingHold::SignedOut), Err(RestoreRefusal::SignedOut));
-    assert_eq!(held(SendingHold::WritesNotAllowed { reason: ModeNote::ConfigUnreadable }), Err(RestoreRefusal::ReadOnly));
+    assert_eq!(held(SendingHold::WritesNotAllowed { reason: WritesRefusal::ConfigUnreadable }), Err(RestoreRefusal::ReadOnly));
     assert_eq!(held(SendingHold::FolderReadOnly), Err(RestoreRefusal::ReadOnly));
     assert_eq!(held(SendingHold::Paused { until: None }), Err(RestoreRefusal::Paused));
     assert_eq!(held(SendingHold::Throttled { until: NOW + 30 }), Err(RestoreRefusal::Throttled { seconds_left: 30 }));

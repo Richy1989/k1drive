@@ -359,7 +359,7 @@ impl ConfigStore {
             if let Some(recorded) = &mine.drive_id {
                 return Ok(recorded.clone());
             }
-            if let Some(other) = config.accounts.iter().find(|a| a.id != *id && a.drive_id.as_ref() == Some(drive)) {
+            if let Some(other) = config.find_account_with_drive(drive, Some(id)) {
                 return Err(ConfigError::DriveTaken(other.label.clone()));
             }
             config.account_mut(id).expect("found above").drive_id = Some(drive.clone());

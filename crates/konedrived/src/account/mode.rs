@@ -489,6 +489,41 @@ fn read_write_refusal(config: &Config, id: &AccountId, drive: &DriveId, who: &st
     None
 }
 
+/// Why the account may not write to OneDrive now (`docs/design/accounts.md` §10), from
+/// `standing`, what `config.toml` says of its mode and drive (`ConfigStore::write_standing`;
+/// `None` when the file cannot be read), what its last token was granted, and the drive that
+/// token was last seen to reach (empty while none was). Pure: the one decision of it, which
+/// the account's mode, `LastError` and the folder's hold on sending all take. `None` when it
+/// may write, and for an account `config.toml` says is read-only: that is the user's choice,
+/// no refusal. Otherwise the first that holds:
+///
+/// - `config.toml` cannot be read: whatever it said, nothing is written (fail closed);
+/// - it records no drive for the account;
+/// - the token reaches another drive than the recorded one. Before a grant that cannot
+///   write: signing in again cannot cure it;
+/// - the token was not granted `Files.ReadWrite`. Before a drive not seen yet: a sign-in
+///   that grants writes also sees the drive, and no wait does;
+/// - which drive the token reaches has not been seen yet.
+///
+/// The account runs read-write exactly when `config.toml` says so and this is `None`.
+pub(crate) fn decide_writes_refusal(standing: Option<&WriteStanding>, granted_scopes: &str, live_drive: &str) -> Option<WritesRefusal> {
+    let Some(standing) = standing else { return Some(WritesRefusal::ConfigUnreadable) };
+    if standing.mode == Mode::ReadOnly {
+        return None;
+    }
+    let Some(recorded) = &standing.recorded_drive else { return Some(WritesRefusal::NoDriveRecorded) };
+    if !live_drive.is_empty() && *recorded != live_drive {
+        return Some(WritesRefusal::DriveMismatch { live: live_drive.to_owned(), recorded: recorded.as_str().to_owned() });
+    }
+    if !grants_writes(granted_scopes) {
+        return Some(WritesRefusal::SignInToWrite);
+    }
+    if live_drive.is_empty() {
+        return Some(WritesRefusal::DriveNotSeen);
+    }
+    None
+}
+
 /// What a switch to read-write is refused with when the account's app registration changed
 /// while it was being started: its sign-in was made for the registration before.
 const REGISTRATION_CHANGED: &str = "the account's app registration changed meanwhile; switch it to read-write again";

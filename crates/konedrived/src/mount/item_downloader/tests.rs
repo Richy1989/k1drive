@@ -12,6 +12,7 @@ use super::*;
 use crate::sync_parts::running_steps::{RunningStep, StepClass, WithdrawalCause};
 use crate::mount::item_fixture::ItemFixture;
 use crate::content_source::source::{Fetched, SourceError};
+use crate::status::transfer_ends::{Direction, TransferEnd};
 use crate::status::transfers::Transfer;
 
 /// The wait of an account OneDrive asked nothing of.
@@ -211,7 +212,7 @@ fn wait_until_it_writes(fixture: &ItemFixture, row: &Item) -> u64 {
 fn begin_download_step(fixture: &ItemFixture, row: &Item) {
     let item = row.local_item_id;
     fixture.write_rows(move |store| store.item_store().set_item_pin(item, true));
-    assert!(fixture.running_steps.begin(RunningStep { class: StepClass::Download, item, other_items: Vec::new(), destination: None, sent: 0, total: 0 }));
+    assert!(fixture.running_steps.begin(RunningStep { id: 0, class: StepClass::Download, item, other_items: Vec::new(), destination: None, sent: 0, total: 0 }));
 }
 
 fn presence_of(fixture: &ItemFixture, row: &Item) -> ContentPresence {
@@ -242,8 +243,8 @@ fn a_refusal_of_the_source_is_typed_by_what_the_plans_task_does_about_it() {
     assert_eq!(decide_refusal(&SourceError::Transient("no network".into())), DownloadRefusal::Transient { detail: "no network".into() });
 
     // A download that failed is answered by what the source last refused, and else by its errno.
-    assert_eq!(decide_download_failure(libc::EIO, Some(DownloadRefusal::SignedOut)), Err(DownloadRefusal::SignedOut));
-    assert_eq!(decide_download_failure(libc::ENOSPC, None), Ok(ItemLandingOutcome::Failed { errno: libc::ENOSPC }));
+    assert_eq!(decide_fetch_end(libc::EIO, Some(DownloadRefusal::SignedOut)), Err(DownloadRefusal::SignedOut));
+    assert_eq!(decide_fetch_end(libc::ENOSPC, None), Ok(ItemLandingOutcome::Failed { errno: libc::ENOSPC }));
 
     // What a waiter hears.
     let landed = ItemLandingOutcome::Landed { place: konedrive_tree::ItemPlace { parent_local_item_id: LocalItemId::ROOT, name: "a".into() }, path: "a".into() };
@@ -264,6 +265,37 @@ fn a_refusal_of_the_source_is_typed_by_what_the_plans_task_does_about_it() {
     assert_eq!(decide_joined_end(Err(libc::ESTALE)), Ok(ItemLandingOutcome::RowsChanged));
     assert_eq!(decide_joined_end(Err(libc::EEXIST)), Ok(ItemLandingOutcome::PlaceHeld { path: PathBuf::new() }));
     assert!(matches!(decide_joined_end(Err(libc::EIO)), Err(DownloadRefusal::Transient { .. })));
+}
+
+/// How a download ended, for `Transfers.DownloadEnded` and the `failed` event: why, by the
+/// end alone; the outcome by the end and by whether a program waits for it.
+#[test]
+fn a_download_ends_by_what_came_of_it_and_who_asked_case_by_case() {
+    use konedrive_dbus::{DownloadFailure, TransferOutcome};
+    let landed: DownloadEnd = Ok(ItemLandingOutcome::Landed { place: ItemPlace { parent_local_item_id: LocalItemId::ROOT, name: "a".into() }, path: "a".into() });
+    assert_eq!(decide_download_failure(&landed), None);
+    assert_eq!((decide_download_outcome(&landed, true), decide_download_outcome(&landed, false)), (TransferOutcome::Done, TransferOutcome::Done));
+
+    let local_error = DownloadFailure::LocalError(Some(std::io::Error::from_raw_os_error(libc::EACCES).to_string()));
+    let cases: [(DownloadEnd, DownloadFailure, TransferOutcome); 12] = [
+        (Ok(ItemLandingOutcome::Failed { errno: libc::ENOSPC }), DownloadFailure::NoDiskSpace, TransferOutcome::Failed),
+        (Ok(ItemLandingOutcome::Failed { errno: libc::EDQUOT }), DownloadFailure::NoDiskSpace, TransferOutcome::Failed),
+        (Ok(ItemLandingOutcome::Failed { errno: libc::EACCES }), local_error, TransferOutcome::Retry),
+        (Ok(ItemLandingOutcome::Failed { errno: libc::EIO }), DownloadFailure::Io, TransferOutcome::Retry),
+        (Ok(ItemLandingOutcome::PlaceHeld { path: "a".into() }), DownloadFailure::PlaceHeld, TransferOutcome::Retry),
+        (Err(DownloadRefusal::Throttled { retry_after: None }), DownloadFailure::Throttled, TransferOutcome::Retry),
+        (Err(DownloadRefusal::Transient { detail: "no network".into() }), DownloadFailure::Network, TransferOutcome::Retry),
+        (Ok(ItemLandingOutcome::RowsChanged), DownloadFailure::ChangedInOneDrive, TransferOutcome::Stopped),
+        (Err(DownloadRefusal::ItemGone), DownloadFailure::ChangedInOneDrive, TransferOutcome::Stopped),
+        (Err(DownloadRefusal::AnotherContent), DownloadFailure::ChangedInOneDrive, TransferOutcome::Stopped),
+        (Err(DownloadRefusal::SignedOut), DownloadFailure::SignedOut, TransferOutcome::Stopped),
+        (Ok(ItemLandingOutcome::StepStopped), DownloadFailure::Stopped, TransferOutcome::Stopped),
+    ];
+    for (end, failure, of_the_plan) in cases {
+        assert_eq!(decide_download_failure(&end), Some(failure), "{end:?}");
+        assert_eq!(decide_download_outcome(&end, false), of_the_plan, "{end:?}, the plan's pin alone");
+        assert_eq!(decide_download_outcome(&end, true), TransferOutcome::Failed, "{end:?}, a program waits for it");
+    }
 }
 
 #[test]
@@ -496,8 +528,9 @@ fn withdraw(fixture: &ItemFixture, row: &Item, cause: WithdrawalCause) {
 fn the_plans_download_is_aborted_when_the_plan_alone_asked_for_it_and_withdraws() {
     let fixture = ItemFixture::new();
     let shown = fixture.show_onedrive_file("pinned.txt", b"pinned");
-    let source = HeldSource::held(&fixture);
-    let downloader = make_downloader(&fixture, &source);
+    let (source, report) = (HeldSource::held(&fixture), make_report(&fixture));
+    let (downloader, _) = make_downloader_reporting_to(&fixture, Arc::clone(&source) as Arc<dyn ContentSource>, report.clone());
+    let mut ends = report.transfer_ends.subscribe();
     let step = spawn_download_step(&fixture, &downloader, &shown);
     wait_until_it_writes(&fixture, &shown);
 
@@ -505,6 +538,9 @@ fn the_plans_download_is_aborted_when_the_plan_alone_asked_for_it_and_withdraws(
 
     assert_eq!(fixture.runtime().block_on(step).expect("the step's task"), Ok(ItemLandingOutcome::StepStopped), "the step ends at once");
     assert!(!fixture.download_states.is_downloading(shown.local_item_id), "the download is aborted");
+    // The bound is the test's own guard against an end that is never told, not a wait.
+    let end = fixture.runtime().block_on(async { tokio::time::timeout(Duration::from_secs(30), ends.recv()).await }).expect("the end is told").expect("the channel is open");
+    assert_eq!((end.outcome, end.reason.as_str()), (konedrive_dbus::TransferOutcome::Stopped, "stopped"), "its task was aborted: stopped, failing nothing");
     source.let_go();
     std::thread::sleep(Duration::from_millis(50));
     assert_eq!(fixture.read_disk_file("pinned.txt"), None);
@@ -1163,11 +1199,13 @@ fn a_download_is_shown_from_its_slot_to_its_landing() {
     let path = fixture.folder().join("report.txt").display().to_string();
     let entry = |done: u64, open: bool| vec![Transfer { path: path.clone(), done, total: 10, open }];
     let held = || fixture.pool.held(Class::Open) + fixture.pool.held(Class::Download);
+    let mut ends = report.transfer_ends.subscribe();
 
     // The slot is held and OneDrive has answered nothing yet: shown, by the row's size.
     let heard = ask(&downloader, &shown, DownloadAsker::Read);
     wait_until_it_writes(&fixture, &shown);
     assert_eq!((held(), report.transfers.list()), (1, entry(0, true)), "shown before the first answer");
+    let id = *report.transfers.subscribe().borrow().keys().next().expect("listed");
 
     // The bytes are all here and the landing waits for the write-operation thread: shown.
     let (let_thread_go, thread_held) = mpsc::channel::<()>();
@@ -1181,11 +1219,13 @@ fn a_download_is_shown_from_its_slot_to_its_landing() {
     wait_until("the landing's job is queued", || fixture.write_operation_thread.count_queued_jobs() == 1);
     assert_eq!((held(), report.transfers.list()), (1, entry(10, true)), "shown while it is checked and put in place");
 
-    // Landed, and the row written: gone with the slot.
+    // Landed, and the row written: gone with the slot, and told done.
     let_thread_go.send(()).expect("the thread is let go");
     assert_eq!(hear(heard), Ok(()));
     assert_eq!(presence_of(&fixture, &shown), ContentPresence::OnDisk);
     assert_eq!((held(), report.transfers.list()), (0, Vec::new()));
+    assert_eq!(ends.try_recv().ok(), Some(TransferEnd { direction: Direction::Download, id, path, outcome: konedrive_dbus::TransferOutcome::Done, reason: String::new() }));
+    assert!(ends.try_recv().is_err(), "told once");
 }
 
 #[test]
@@ -1195,6 +1235,7 @@ fn a_download_that_fails_is_shown_while_it_is_tried_and_leaves_no_entry() {
     let (source, report) = (HeldSource::held(&fixture), make_report(&fixture));
     let (downloader, _) = make_downloader_reporting_to(&fixture, Arc::clone(&source) as Arc<dyn ContentSource>, report.clone());
     source.refuse(Some(|| SourceError::SignedOut("401".into())));
+    let mut ends = report.transfer_ends.subscribe();
 
     let heard = ask(&downloader, &shown, DownloadAsker::Read);
     wait_until_it_writes(&fixture, &shown);
@@ -1202,6 +1243,9 @@ fn a_download_that_fails_is_shown_while_it_is_tried_and_leaves_no_entry() {
     source.let_go();
     assert_eq!(hear(heard), Err(libc::EIO));
     assert_eq!(report.transfers.list(), []);
+    // A read waited for it: it failed, and says why.
+    let end = ends.try_recv().expect("its end is told as its entry goes");
+    assert_eq!((end.outcome, end.reason.as_str()), (konedrive_dbus::TransferOutcome::Failed, "signed-out"));
 }
 
 #[test]

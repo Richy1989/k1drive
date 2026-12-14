@@ -133,7 +133,7 @@ pub fn transfers_text(summary: &TransferSummary, downloads: &[Transfer], uploads
         return out;
     }
     let lines = downloads.iter().map(|t| ("down", t)).chain(uploads.iter().map(|t| ("up", t)));
-    for (direction, Transfer { path, done, total }) in lines {
+    for (direction, Transfer { path, done, total, .. }) in lines {
         let percent = if *total == 0 { 0 } else { done.saturating_mul(100) / total };
         out.push_str(&format!("{direction:<4} {path}  {percent}%  {}\n", human_bytes(*total)));
     }

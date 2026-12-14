@@ -37,6 +37,7 @@
 // test: the_directories_the_running_steps_send_into_are_listed_once_each
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use konedrive_tree::{LocalItemId, OneDriveItemReference};
 use tokio::sync::watch;
@@ -64,6 +65,10 @@ pub enum StepClass {
 /// A step that runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunningStep {
+    /// The step's number, given by [`RunningSteps::begin`] (what a caller puts here is
+    /// replaced): no other step begun while the daemon runs has it. A content step's is its
+    /// upload's id in `Transfers.Uploads`.
+    pub(crate) id: u64,
     pub(crate) class: StepClass,
     /// The item the step is of (`SyncStep::local_item_id`).
     pub(crate) item: LocalItemId,
@@ -138,6 +143,10 @@ struct Steps {
     step_items_by_row: BTreeMap<LocalItemId, LocalItemId>,
 }
 
+/// The number the next step begun is given, in any folder and any run of its sync: a window
+/// that heard an upload end never takes another upload for it.
+static NEXT_STEP_NUMBER: AtomicU64 = AtomicU64::new(0);
+
 impl Steps {
     /// Takes the step of `item` out, with every row it carries.
     fn remove(&mut self, item: LocalItemId) -> Option<Running> {
@@ -156,13 +165,15 @@ impl RunningSteps {
         RunningSteps { steps: std::sync::Mutex::default() }
     }
 
-    /// `step` runs from now on; `false`, and nothing begun, when one of its rows has a
-    /// running step already. Called by the plan's task before it spawns the step's task.
-    pub(crate) fn begin(&self, step: RunningStep) -> bool {
+    /// `step` runs from now on, under a number of its own; `false`, and nothing begun, when
+    /// one of its rows has a running step already. Called by the plan's task before it
+    /// spawns the step's task.
+    pub(crate) fn begin(&self, mut step: RunningStep) -> bool {
         let mut steps = crate::panic::lock(&self.steps);
         if step.list_rows().any(|row| steps.step_items_by_row.contains_key(&row)) {
             return false;
         }
+        step.id = NEXT_STEP_NUMBER.fetch_add(1, Ordering::Relaxed);
         for row in step.list_rows() {
             steps.step_items_by_row.insert(row, step.item);
         }
@@ -186,9 +197,10 @@ impl RunningSteps {
         }
     }
 
-    /// The step of `item` was settled: none of its rows has a running step any more.
-    pub(crate) fn end(&self, item: LocalItemId) {
-        crate::panic::lock(&self.steps).remove(item);
+    /// The step of `item` was settled: none of its rows has a running step any more. The
+    /// step that ran, `None` when none did.
+    pub(crate) fn end(&self, item: LocalItemId) -> Option<RunningStep> {
+        crate::panic::lock(&self.steps).remove(item).map(|running| running.step)
     }
 
     /// Every row a step runs for: the plan's `items_with_running_step`.

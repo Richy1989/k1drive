@@ -24,7 +24,7 @@ fn make_holds() -> (Arc<SyncPlanWake>, SendingHolds) {
 }
 
 fn running_step(item: i64, class: StepClass) -> RunningStep {
-    RunningStep { class, item: LocalItemId::new(item), other_items: Vec::new(), destination: None, sent: 0, total: 0 }
+    RunningStep { id: 0, class, item: LocalItemId::new(item), other_items: Vec::new(), destination: None, sent: 0, total: 0 }
 }
 
 #[test]

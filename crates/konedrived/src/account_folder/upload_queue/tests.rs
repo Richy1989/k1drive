@@ -36,7 +36,7 @@ fn the_sources_of_a_running_sync_are_the_plans_answers_the_running_steps_and_the
 
         let answers = BTreeMap::from([(directory.local_item_id, waiting_for_the_user()), (file.local_item_id, ItemAnswer::Planned(StepClass::Content))]);
         fixture.published_plan.publish(answers.clone());
-        assert!(fixture.running_steps.begin(RunningStep { class: StepClass::Content, item: file.local_item_id, other_items: Vec::new(), destination: None, sent: 3, total: 7 }));
+        assert!(fixture.running_steps.begin(RunningStep { id: 0, class: StepClass::Content, item: file.local_item_id, other_items: Vec::new(), destination: None, sent: 3, total: 7 }));
         fixture.sending_holds.set_paused(Some(None));
 
         let sources = service.read_queue_sources().expect("the folder's sync runs");

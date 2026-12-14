@@ -82,7 +82,7 @@ pub(crate) fn describe_running_step(step: &SyncStep) -> RunningStep {
         SyncStep::Row(RowStep::MergeItems { onedrive, .. }) => (vec![onedrive.local_item_id], None),
         SyncStep::OneDrive(_) | SyncStep::Folder(_) | SyncStep::Row(_) => (Vec::new(), None),
     };
-    RunningStep { class: decide_step_class(step), item: step.local_item_id(), other_items, destination, sent: 0, total: find_download_size(step).unwrap_or(0) }
+    RunningStep { id: 0, class: decide_step_class(step), item: step.local_item_id(), other_items, destination, sent: 0, total: find_download_size(step).unwrap_or(0) }
 }
 
 /// The size of the content `step` downloads, when it is the download of a pinned file:

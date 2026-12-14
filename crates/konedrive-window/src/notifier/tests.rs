@@ -120,9 +120,13 @@ fn a_sign_out_is_news_after_a_moment_unless_asked_for_or_the_account_went() {
     assert!(notifier.due(&empty, start + SIGN_OUT_DELAY).is_empty());
 }
 
+/// A full disk is told by the daemon's code, and by no sentence: the one an older daemon
+/// stored is a failure like any other.
 #[test]
 fn failures_are_told_apart() {
-    assert_eq!(classify("failed", "not enough disk space"), Failure::DiskFull);
+    assert_eq!(classify("failed", "no-disk-space"), Failure::DiskFull);
+    assert_eq!(classify("failed", "not enough disk space"), Failure::Download);
+    assert_eq!(classify("failed", "network"), Failure::Download);
     assert_eq!(classify("upload-failed", ""), Failure::Upload);
     assert_eq!(classify("downloaded", ""), Failure::None);
 }
@@ -166,13 +170,13 @@ fn everyday_activity_is_quiet() {
 
 #[test]
 fn each_failure_says_what_and_where() {
-    let notice = of_event(&event("failed", "big.iso", "not enough disk space")).unwrap();
+    let notice = of_event(&event("failed", "big.iso", "no-disk-space")).unwrap();
     assert_eq!((notice.event, notice.section), ("diskFull", "status"));
     assert!(notice.text.contains("big.iso"), "{}", notice.text);
 
-    let notice = of_event(&event("failed", "a.txt", "the connection was reset")).unwrap();
+    let notice = of_event(&event("failed", "a.txt", "network")).unwrap();
     assert_eq!((notice.event, notice.section), ("downloadFailed", "history"));
-    assert_eq!(notice.text, "a.txt could not be downloaded: the connection was reset");
+    assert_eq!(notice.text, "a.txt could not be downloaded. OneDrive could not be reached.");
 
     let notice = of_event(&event("not-removed-here", "Notebooks", "")).unwrap();
     assert_eq!((notice.event, notice.section), ("notRemovedHere", "notInFolder"));

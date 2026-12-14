@@ -144,7 +144,7 @@ fn a_file_made_where_a_file_was_removed_and_not_sent_takes_its_binding_over() {
 fn a_file_made_where_a_removal_is_being_sent_takes_nothing_over() {
     let operations = OperationsFixture::new();
     let removed = remove_synced_file(&operations, "doc.txt");
-    assert!(operations.fixture.running_steps.begin(RunningStep { class: StepClass::Metadata, item: removed, other_items: vec![], destination: None, sent: 0, total: 0 }));
+    assert!(operations.fixture.running_steps.begin(RunningStep { id: 0, class: StepClass::Metadata, item: removed, other_items: vec![], destination: None, sent: 0, total: 0 }));
     let made = operations.make("doc.txt", MadeKind::FileOpenedForWriting).unwrap();
     assert_eq!(made.item.onedrive_item, None, "a new item");
     assert!(operations.fixture.find_item(removed).is_some_and(|row| row.local.is_none() && row.onedrive_item.is_some()), "the removal stands");

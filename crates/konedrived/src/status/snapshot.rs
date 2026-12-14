@@ -182,8 +182,9 @@ pub struct UploadQueueStatus {
     pub pending_count: u32,
     pub(crate) pending_bytes: u64,
     pub blocked_count: u32,
-    /// `Transfers.Uploads`: (full path, bytes sent, bytes in all), as `Downloads`.
-    pub(crate) uploads: Vec<(String, u64, u64)>,
+    /// `Transfers.Uploads`: the rows as the bus sends them, each the upload of a running
+    /// step under that step's id (`RunningStep::id`).
+    pub(crate) uploads: Vec<konedrive_dbus::rows::Transfer>,
     /// `QuotaFull`: OneDrive is full and no content goes up.
     pub(crate) quota_full: bool,
     /// `QuotaWaitingCount`, `QuotaWaitingBytes`: while full, the changes

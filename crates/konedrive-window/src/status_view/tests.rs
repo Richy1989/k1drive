@@ -177,6 +177,15 @@ fn history_is_searched_by_path_and_says_what_happened() {
     assert_eq!(data(&searched).nothing_found, "Nothing matches “nothing”");
 }
 
+/// A download that failed says why in History by the daemon's code, in the catalogue's
+/// sentence; one stored before codes, as it was.
+#[test]
+fn a_failed_download_says_why_in_words() {
+    let failed = |detail: &str| Event { at: NOW, kind: "failed".into(), path: "/home/u/OneDrive/big.iso".into(), detail: detail.into() };
+    assert_eq!(detail_text(&failed("no-disk-space")), "This computer's disk is full.");
+    assert_eq!(detail_text(&failed("not enough disk space")), "not enough disk space");
+}
+
 /// Every kind of event the daemon sends (`ActivityKind`) has its words in History: a kind
 /// renamed on either side would show as its bare name, and fails here.
 #[test]

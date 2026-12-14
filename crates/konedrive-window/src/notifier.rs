@@ -7,7 +7,9 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use konedrive_dbus::rows::Event;
+use konedrive_dbus::DownloadFailure;
 use konedrive_reason::Reason;
+use konedrive_text::download_failures;
 use zbus::zvariant::OwnedObjectPath;
 
 use crate::account_list::AccountList;
@@ -94,8 +96,8 @@ pub fn classify(kind: &str, detail: &str) -> Failure {
     if kind != "failed" {
         return Failure::None;
     }
-    // The daemon's exact detail for ENOSPC.
-    if detail == konedrive_dbus::rows::NO_DISK_SPACE {
+    // The daemon's code: the disk of this computer full is a notice of its own.
+    if DownloadFailure::parse(detail) == DownloadFailure::NoDiskSpace {
         Failure::DiskFull
     } else {
         Failure::Download
@@ -164,7 +166,7 @@ pub fn of_event(event: &Event) -> Option<Notice> {
                 if detail.is_empty() {
                     format!("{name} could not be downloaded.")
                 } else {
-                    format!("{name} could not be downloaded: {detail}")
+                    format!("{name} could not be downloaded. {}", download_failures::text(detail))
                 },
                 "",
             ),

@@ -73,8 +73,14 @@ fn running(hold: Option<SendingHold>) -> QueueConditions {
     QueueConditions { hold, is_onedrive_full: false, is_sync_running: true }
 }
 
+/// The number a running step of `item` has here: not the item's, as `RunningSteps::begin`
+/// gives none that is.
+fn step_number(item: LocalItemId) -> u64 {
+    u64::try_from(item.as_i64()).unwrap() * 10
+}
+
 fn step(item: LocalItemId, class: StepClass, sent: u64, total: u64) -> RunningStep {
-    RunningStep { class, item, other_items: Vec::new(), destination: None, sent, total }
+    RunningStep { id: step_number(item), class, item, other_items: Vec::new(), destination: None, sent, total }
 }
 
 fn refusal(reason: Reason) -> Refusal {
@@ -429,7 +435,7 @@ fn a_running_upload_is_shown_under_its_items_path() {
     let steps = [step(id(3), StepClass::Content, 5, 50), step(id(4), StepClass::Metadata, 0, 0), step(id(5), StepClass::Download, 1, 2), step(id(6), StepClass::Content, 0, 9)];
     let paths = BTreeMap::from([(id(3), PathBuf::from("docs/a")), (id(4), PathBuf::from("b")), (id(5), PathBuf::from("c"))]);
     let uploads = describe_running_uploads(&steps, &paths, Path::new(FOLDER));
-    assert_eq!(uploads, [Transfer { path: "/folder/docs/a".into(), done: 5, total: 50 }], "a step that sends content and has a path");
+    assert_eq!(uploads, [Transfer { id: 30, path: "/folder/docs/a".into(), done: 5, total: 50 }], "a step that sends content and has a path, under the step's number");
 }
 
 #[test]
@@ -717,7 +723,7 @@ fn the_uploads_are_the_running_steps_that_send_content_under_their_paths() {
     let steps = running.clone();
     let paths = queue.fixture.read_rows(move |items| read_running_upload_paths(items, &steps));
     assert_eq!(paths, BTreeMap::from([(queue.uploading, PathBuf::from("docs/uploading.bin"))]));
-    assert_eq!(describe_running_uploads(&running, &paths, Path::new(FOLDER)), [Transfer { path: "/folder/docs/uploading.bin".into(), done: 4, total: 10 }]);
+    assert_eq!(describe_running_uploads(&running, &paths, Path::new(FOLDER)), [Transfer { id: step_number(queue.uploading), path: "/folder/docs/uploading.bin".into(), done: 4, total: 10 }]);
 }
 
 #[test]
@@ -734,11 +740,11 @@ fn the_properties_are_written_by_the_one_writer_and_emptied_at_a_stop() {
     let state = SyncStateHandle::new(SyncSnapshot::default());
     state.update(|snapshot| snapshot.upload_queue.note = Some(UploadQueueNote::Throttled(77)));
     let counts = QueueCounts { pending: 9, pending_bytes: 900, blocked: 2, space_waiting: 3, space_waiting_bytes: 30, too_big: 4, too_big_bytes: 40 };
-    publish_queue_status(&state, counts, vec![Transfer { path: "/folder/a".into(), done: 1, total: 2 }], true);
+    publish_queue_status(&state, counts, vec![Transfer { id: 7, path: "/folder/a".into(), done: 1, total: 2 }], true);
     let upload_queue = state.get().upload_queue;
     assert_eq!((upload_queue.pending_count, upload_queue.pending_bytes, upload_queue.blocked_count), (9, 900, 2));
     assert_eq!((upload_queue.space_waiting_count, upload_queue.space_waiting_bytes, upload_queue.too_big_count, upload_queue.too_big_bytes), (3, 30, 4, 40));
-    assert_eq!(upload_queue.uploads, [("/folder/a".to_owned(), 1, 2)]);
+    assert_eq!(upload_queue.uploads, [Transfer { id: 7, path: "/folder/a".into(), done: 1, total: 2 }]);
     assert!(upload_queue.quota_full);
     assert_eq!(upload_queue.note, Some(UploadQueueNote::Throttled(77)), "the note is the plan's task's");
 

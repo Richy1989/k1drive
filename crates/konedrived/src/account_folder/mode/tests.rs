@@ -168,7 +168,7 @@ fn a_request_is_in_flight_while_a_step_towards_onedrive_runs() {
         assert!(service.has_request_in_flight(), "a restore's request");
         drop(restore);
         assert!(!service.has_request_in_flight(), "after OneDrive answered the restore");
-        let step = |class| RunningStep { class, item: file.local_item_id, other_items: Vec::new(), destination: None, sent: 0, total: 7 };
+        let step = |class| RunningStep { id: 0, class, item: file.local_item_id, other_items: Vec::new(), destination: None, sent: 0, total: 7 };
         for (class, is_in_flight) in [(StepClass::Content, true), (StepClass::Metadata, true), (StepClass::Download, false), (StepClass::Folder, false), (StepClass::Row, false)] {
             assert!(fixture.running_steps.begin(step(class)));
             assert_eq!(service.has_request_in_flight(), is_in_flight, "{class:?}");

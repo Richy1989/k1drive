@@ -288,6 +288,15 @@ pinned file. A second ask for the same content joins the running download.
 5. **Sync** the data, time and marks, with no lock held.
 6. **Land** (§5.4), end the download in its states, announce (§9), answer the waiters.
 
+How a download ended is decided by its end alone (`decide_download_failure`,
+`decide_download_outcome`), and told as its entry of `Transfers` goes, with its slot
+([desktop.md](desktop.md) §2.1). Why is a code (`DownloadFailure`): `no-disk-space`, `network`,
+`io-error` (an `EIO`, which says no cause: the stream, OneDrive's answer or the disk here),
+`signed-out`, `throttled`, `changed-in-onedrive`, `place-held`, `stopped` or `local-error`. A
+download a program waits for that does not land failed, and its `failed` event says the code. The
+plan's own download failed only on a full disk; what passes by itself is retried; anything else
+stopped it, and the next plan decides.
+
 A pinned file of 100 MiB or more, which nothing waits to open, downloads in parallel parts
 (`content_source/source/parts.rs`). Extra streams take only large slots nothing else waits for.
 Each part is hashed at its offset into the whole file's hash.

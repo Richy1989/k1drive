@@ -13,7 +13,7 @@ use std::sync::Arc;
 use futures_util::StreamExt;
 use konedrive_dbus::accounts::AccountsProxy;
 use konedrive_dbus::rows::Event as ActivityEvent;
-use konedrive_dbus::{ACCOUNTS_INTERFACE_NAME, ACCOUNTS_PATH, ACTIVITY_LOG_INTERFACE_NAME, ANSWER_LIMIT, SERVICE_NAME};
+use konedrive_dbus::{TransferOutcome, ACCOUNTS_INTERFACE_NAME, ACCOUNTS_PATH, ACTIVITY_LOG_INTERFACE_NAME, ANSWER_LIMIT, SERVICE_NAME, TRANSFERS_INTERFACE_NAME};
 use zbus::message::Type as MessageType;
 use zbus::proxy::CacheProperties;
 use zbus::zvariant::{ObjectPath, OwnedObjectPath};
@@ -21,6 +21,7 @@ use zbus::{MatchRule, MessageStream};
 
 use crate::account_connection::{get_all, AccountCall, AccountEvent};
 use crate::app_registration::AppRegistration;
+use crate::transfer_jobs::{Direction, TransferEnd};
 use crate::properties::Properties;
 
 /// The two connections to the session bus: on `limited` every call fails after
@@ -185,7 +186,8 @@ impl Call {
 }
 
 /// The signal `message` as an event: a change of properties of `Accounts` or of an account's
-/// object, a sign-in that ended, an event of an activity log; `None` for any other.
+/// object, a sign-in that ended, an event of an activity log, the end of a transfer; `None` for
+/// any other, and for an end whose outcome this window does not know.
 fn signal_event(message: &zbus::Message) -> Option<Event> {
     let header = message.header();
     let path = header.path()?.to_owned();
@@ -209,6 +211,12 @@ fn signal_event(message: &zbus::Message) -> Option<Event> {
         (ACTIVITY_LOG_INTERFACE_NAME, "Added") => {
             let (at, kind, file, detail): (i64, String, String, String) = body.deserialize().ok()?;
             Some(Event::Account(path.into(), AccountEvent::ActivityAdded(ActivityEvent { at, kind, path: file, detail })))
+        }
+        (TRANSFERS_INTERFACE_NAME, member @ ("DownloadEnded" | "UploadEnded")) => {
+            let (id, _path, outcome, reason): (u64, String, String, String) = body.deserialize().ok()?;
+            let direction = if member == "DownloadEnded" { Direction::Download } else { Direction::Upload };
+            let end = TransferEnd { direction, id, outcome: TransferOutcome::parse(&outcome)?, reason };
+            Some(Event::Account(path.into(), AccountEvent::TransferEnded(end)))
         }
         _ => None,
     }

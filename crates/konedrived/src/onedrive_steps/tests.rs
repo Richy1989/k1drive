@@ -623,7 +623,7 @@ async fn a_directorys_removal_is_not_sent_while_a_record_names_an_item_below_it_
     // A running step that sends an item into the directory.
     let (folder, step) = stage(StagedStep::SendDirectoryRemoval).await;
     let other = folder.fixture.make_own_file("other.txt", b"x").local_item_id;
-    let into_the_directory = crate::sync_parts::running_steps::RunningStep { class: crate::sync_parts::running_steps::StepClass::Metadata, item: other, other_items: Vec::new(), destination: Some(ItemFixture::onedrive_reference_of("docs")), sent: 0, total: 0 };
+    let into_the_directory = crate::sync_parts::running_steps::RunningStep { id: 0, class: crate::sync_parts::running_steps::StepClass::Metadata, item: other, other_items: Vec::new(), destination: Some(ItemFixture::onedrive_reference_of("docs")), sent: 0, total: 0 };
     assert!(folder.fixture.running_steps.begin(into_the_directory));
     assert_eq!(folder.run(step.clone()).await, StepOutcome::RowsChanged(RowsChangedFollowUp::Nothing));
     assert_eq!((folder.count("DELETE", "items"), folder.records()), (0, vec![]));

@@ -102,7 +102,9 @@
 //! item and place; the downloader holds no store, so both are the landing's to read
 //! (`ItemDownloadLanding::find_shown_place`) and to answer (`ItemLandingOutcome::Landed`).
 //! How far the plan's download got is not told to `RunningSteps`: the downloader does not
-//! hold them; `Transfers` shows it, as it shows every download.
+//! hold them; `Transfers` shows it, as it shows every download. Its entry ends with how
+//! the download ended (`decide_download_outcome`, `decide_download_failure`:
+//! `Transfers.DownloadEnded`); the failure is also the detail of the `failed` event.
 //!
 //! **Tested without the rest**, with a content source the test holds, a temporary backing
 //! directory and a store in memory:
@@ -122,6 +124,7 @@
 // test: the_pools_class_is_open_for_every_asker_but_the_plans_pin
 // test: a_stop_aborts_every_download
 // test: a_refusal_of_the_source_is_typed_by_what_the_plans_task_does_about_it
+// test: a_download_ends_by_what_came_of_it_and_who_asked_case_by_case
 // test: content_of_another_size_or_version_than_was_asked_for_is_not_the_asked_content
 // test: a_download_of_content_onedrive_no_longer_has_lands_nothing
 // test: a_plan_that_joins_a_reads_download_is_answered_that_the_rows_changed
@@ -152,6 +155,7 @@ use std::fs::File;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use konedrive_dbus::{DownloadFailure, TransferOutcome};
 use konedrive_graph::pool::{Class, Size, Slot, TransferPool};
 use konedrive_graph::quickxor::decode_base64;
 use konedrive_tree::{ContentVersion, ItemVersions, LocalItemId, OneDriveItemReference};
@@ -212,11 +216,22 @@ pub(crate) enum DownloadRefusal {
 pub(super) type DownloadEnd = Result<ItemLandingOutcome, DownloadRefusal>;
 
 /// The slot of the pool a download fetched in, and its entry of `Transfers`: held from the
-/// slot to the landing, however the download ends. The entry goes first, as the slot is
-/// let go: a transfer is never shown without its slot.
+/// slot to the landing, however the download ends, and ended with how it ended
+/// ([`end`](Self::end)); dropped without, its task aborted, the entry ends as stopped. The
+/// entry goes first, as the slot is let go: a transfer is never shown without its slot.
 struct FetchedIn {
-    _shown: TransferEntry,
+    shown: TransferEntry,
     slot: Slot,
+}
+
+impl FetchedIn {
+    /// The download ended as `end`, for a program when `is_for_program`: its entry ends so
+    /// ([`decide_download_outcome`], [`decide_download_failure`]), then the slot is let go.
+    fn end(self, end: &DownloadEnd, is_for_program: bool) {
+        let FetchedIn { shown, slot } = self;
+        shown.end(decide_download_outcome(end, is_for_program), decide_download_failure(end));
+        drop(slot);
+    }
 }
 
 /// The pool's class a download of `asker` runs in: `Open` for a read, an open for writing
@@ -262,10 +277,52 @@ pub(super) fn decide_is_asked_content(content: &ContentVersion, size: Option<u64
 /// What a download that failed with `errno` is answered as: by what the source refused
 /// (`DownloadSource::find_refusal`), when it refused; a failure of the disk or of the
 /// check otherwise. Pure.
-pub(super) fn decide_download_failure(errno: i32, refusal: Option<DownloadRefusal>) -> DownloadEnd {
+pub(super) fn decide_fetch_end(errno: i32, refusal: Option<DownloadRefusal>) -> DownloadEnd {
     match refusal {
         Some(refusal) => Err(refusal),
         None => Ok(ItemLandingOutcome::Failed { errno }),
+    }
+}
+
+/// Why a download that ended as `end` did not land, as the activity's `failed` event and
+/// `Transfers.DownloadEnded` say it; `None` for one that landed. Pure. `EIO` that no refusal
+/// of the source explains says no cause: a stream that broke three times, an answer that
+/// could not be used, bytes that did not match the hash twice
+/// (`content_source::source::download`) — or a write or a sync of the disk here, which the
+/// content source and the landing answer with `EIO` too.
+pub(super) fn decide_download_failure(end: &DownloadEnd) -> Option<DownloadFailure> {
+    Some(match end {
+        Ok(ItemLandingOutcome::Landed { .. }) => return None,
+        Ok(ItemLandingOutcome::Failed { errno: libc::ENOSPC | libc::EDQUOT }) => DownloadFailure::NoDiskSpace,
+        Ok(ItemLandingOutcome::Failed { errno: libc::EIO }) => DownloadFailure::Io,
+        Ok(ItemLandingOutcome::Failed { errno }) => DownloadFailure::LocalError(Some(std::io::Error::from_raw_os_error(*errno).to_string())),
+        Ok(ItemLandingOutcome::RowsChanged) | Err(DownloadRefusal::ItemGone | DownloadRefusal::AnotherContent) => DownloadFailure::ChangedInOneDrive,
+        Ok(ItemLandingOutcome::PlaceHeld { .. }) => DownloadFailure::PlaceHeld,
+        Ok(ItemLandingOutcome::StepStopped) => DownloadFailure::Stopped,
+        Err(DownloadRefusal::SignedOut) => DownloadFailure::SignedOut,
+        Err(DownloadRefusal::Throttled { .. }) => DownloadFailure::Throttled,
+        Err(DownloadRefusal::Transient { .. }) => DownloadFailure::Network,
+    })
+}
+
+/// How a download that ended as `end` ended, for `Transfers.DownloadEnded`. Pure.
+///
+/// - Landed: done.
+/// - A program waits for it (`is_for_program`): anything else failed, as the program was
+///   answered.
+/// - The plan's pin alone: the disk full failed, until space is freed; a cause that passes
+///   by itself — OneDrive's wait, the network, the disk refusing otherwise, a place held on
+///   disk — is retried by the plan; a sign-out, the plan withdrawing it, and the item
+///   changed or gone in OneDrive stopped it: what follows is the next plan's.
+pub(super) fn decide_download_outcome(end: &DownloadEnd, is_for_program: bool) -> TransferOutcome {
+    match end {
+        Ok(ItemLandingOutcome::Landed { .. }) => TransferOutcome::Done,
+        _ if is_for_program => TransferOutcome::Failed,
+        Ok(ItemLandingOutcome::Failed { errno: libc::ENOSPC | libc::EDQUOT }) => TransferOutcome::Failed,
+        Ok(ItemLandingOutcome::Failed { .. } | ItemLandingOutcome::PlaceHeld { .. }) | Err(DownloadRefusal::Throttled { .. } | DownloadRefusal::Transient { .. }) => TransferOutcome::Retry,
+        Ok(ItemLandingOutcome::RowsChanged | ItemLandingOutcome::StepStopped) | Err(DownloadRefusal::SignedOut | DownloadRefusal::ItemGone | DownloadRefusal::AnotherContent) => {
+            TransferOutcome::Stopped
+        }
     }
 }
 
@@ -519,7 +576,10 @@ impl ItemDownloader {
         }
         // Held to the end of the download, and dropped with its task when it is aborted.
         let _below = self.directories_with_downloads.begin(self.download_landing.list_directories_above(file.item).await);
-        let end = self.fetch_and_land(file, asker, run, unfinished_file, &shown_path).await;
+        let (end, fetched) = self.fetch_and_land(file, asker, run, unfinished_file, &shown_path).await;
+        if let Some(fetched) = fetched {
+            fetched.end(&end, self.download_states.is_asked_beyond_plan(run));
+        }
         // Asked before the end is told to the states, which remember the key anew then.
         match decide_end_news(&end, self.download_states.find_another_content(run.key())) {
             DownloadEndNews::AnotherContentAgain | DownloadEndNews::SameFailureAgain => return (end, None),
@@ -530,10 +590,10 @@ impl ItemDownloader {
         let is_told_as_throttle_refusal = matches!(end, Err(DownloadRefusal::Throttled { .. })) && self.download_states.is_asked_beyond_plan(run) && self.report.throttle_wait.tell_refusal(&shown_path);
         // Recorded here for a program; the plan's step records what came of its own.
         if self.download_states.is_landing_for_program(run) && !is_told_as_throttle_refusal {
-            let event = match (&end, decide_waiters_answer(&end)) {
+            let event = match (&end, decide_download_failure(&end)) {
                 (Ok(ItemLandingOutcome::Landed { path, .. }), _) => activity::event(EventKind::Downloaded, self.folder.join(path).display().to_string(), activity::human_size(file.content.size())),
-                (_, Err(errno)) => activity::event(EventKind::Failed, shown_path, activity::failure_reason(errno)),
-                (_, Ok(())) => activity::event(EventKind::Downloaded, shown_path, activity::human_size(file.content.size())),
+                (_, Some(failure)) => activity::event(EventKind::Failed, shown_path, failure.to_string()),
+                (_, None) => activity::event(EventKind::Downloaded, shown_path, activity::human_size(file.content.size())),
             };
             self.report.activity.record(vec![event]).await;
         }
@@ -572,16 +632,19 @@ impl ItemDownloader {
     /// An empty content is whole as it is: nothing is asked of OneDrive for it, so its
     /// download lands offline and signed out too, and it holds no slot of the pool and
     /// shows as no transfer. It lands as any other does, against the row's content.
-    async fn fetch_and_land(self: &Arc<Self>, file: &ItemToDownload, asker: &DownloadAsker, run: &Arc<DownloadRun>, unfinished_file: Option<Arc<File>>, shown_path: &str) -> DownloadEnd {
+    ///
+    /// Answers how it ended, and the slot with the entry it fetched in, to be ended with
+    /// that (`FetchedIn::end`); none where it got no slot.
+    async fn fetch_and_land(self: &Arc<Self>, file: &ItemToDownload, asker: &DownloadAsker, run: &Arc<DownloadRun>, unfinished_file: Option<Arc<File>>, shown_path: &str) -> (DownloadEnd, Option<FetchedIn>) {
         let fail = |error: std::io::Error| ItemLandingOutcome::Failed { errno: error.raw_os_error().unwrap_or(libc::EIO) };
         let (staged, mut held) = match file.content.size() {
             0 => match unfinished_file.map_or_else(|| self.backing_directory.make_unnamed_file().map(Arc::new), Ok) {
                 Ok(staged) => (staged, None),
-                Err(error) => return Ok(fail(error)),
+                Err(error) => return (Ok(fail(error)), None),
             },
             _ => match self.fetch(file, asker, run, unfinished_file, shown_path).await {
                 Ok((staged, held)) => (staged, Some(held)),
-                Err(end) => return end,
+                Err(ended) => return ended,
             },
         };
         // Whole from here on: it may be given a name, and is never gone on from.
@@ -597,14 +660,14 @@ impl ItemDownloader {
         });
         match synced.await {
             Ok(Ok(())) => {}
-            Ok(Err(error)) => return Ok(fail(error)),
-            Err(_) => return Ok(ItemLandingOutcome::Failed { errno: libc::EIO }),
+            Ok(Err(error)) => return (Ok(fail(error)), held),
+            Err(_) => return (Ok(ItemLandingOutcome::Failed { errno: libc::EIO }), held),
         }
         let outcome = self.land(&staged, run).await;
         if let (ItemLandingOutcome::Landed { .. }, Some(FetchedIn { slot, .. })) = (&outcome, &mut held) {
             slot.succeeded();
         }
-        Ok(outcome)
+        (Ok(outcome), held)
     }
 
     /// Fetches the content of `file` into a file that has no name — the unfinished file
@@ -613,22 +676,23 @@ impl ItemDownloader {
     /// answer of another content (`download_source`) and, over it, the one that says how
     /// far the bytes are to the download's entry of `Transfers`; checks that the whole is
     /// the content asked for. Answers the file, and the slot with the entry, which the
-    /// caller holds to the landing; how the download ended where it ends here.
-    async fn fetch(self: &Arc<Self>, file: &ItemToDownload, asker: &DownloadAsker, run: &Arc<DownloadRun>, unfinished_file: Option<Arc<File>>, shown_path: &str) -> Result<(Arc<File>, FetchedIn), DownloadEnd> {
+    /// caller holds to the landing; how the download ended where it ends here, with the
+    /// slot and the entry once it has them.
+    async fn fetch(self: &Arc<Self>, file: &ItemToDownload, asker: &DownloadAsker, run: &Arc<DownloadRun>, unfinished_file: Option<Arc<File>>, shown_path: &str) -> Result<(Arc<File>, FetchedIn), (DownloadEnd, Option<FetchedIn>)> {
         let fail = |error: std::io::Error| Ok(ItemLandingOutcome::Failed { errno: error.raw_os_error().unwrap_or(libc::EIO) });
         let size = file.content.size();
         // Given up the moment OneDrive asks the account to wait while a program waits for
         // this download: the pool hands out no slot until the wait is over.
         let slot = tokio::select! {
             biased;
-            left = wait_for_throttle_refusal(&self.download_states, run, &self.report.throttle_wait) => return Err(Err(DownloadRefusal::Throttled { retry_after: Some(left) })),
+            left = wait_for_throttle_refusal(&self.download_states, run, &self.report.throttle_wait) => return Err((Err(DownloadRefusal::Throttled { retry_after: Some(left) }), None)),
             slot = self.acquire_slot(asker, run, Size::of(size)) => slot,
         };
         let class = slot.class();
-        // Shown as a transfer for as long as the slot is held: this is dropped where the
-        // slot is, whatever ends the download. The size is the row's until the source
-        // says one.
-        let shown = self.report.transfers.start_as(shown_path.to_owned(), size, class == Class::Open);
+        // Shown as a transfer for as long as the slot is held: this is ended where the
+        // slot is let go, whatever ends the download. The size is the row's until the
+        // source says one.
+        let fetched = FetchedIn { shown: self.report.transfers.start_as(shown_path.to_owned(), size, class == Class::Open), slot };
         // The file a download is built in has no name: it is in the backing directory's
         // filesystem and in no directory, so nothing lists a file that is not whole, and
         // one the daemon leaves behind goes by itself.
@@ -636,7 +700,7 @@ impl ItemDownloader {
             Some(staged) => staged,
             None => match self.backing_directory.make_unnamed_file() {
                 Ok(staged) => Arc::new(staged),
-                Err(error) => return Err(fail(error)),
+                Err(error) => return Err((fail(error), Some(fetched))),
             },
         };
         // What of the download is on disk in order, for the reads that come meanwhile:
@@ -644,7 +708,7 @@ impl ItemDownloader {
         // source also tells the states of the first such answer.
         let written_up_to = self.download_states.begin_writing(run, Arc::clone(&staged));
         let source = DownloadSource::new(self.source.as_ref(), file.content.clone(), written_up_to, &self.download_states, run, self.report.throttle_wait.clone());
-        let tracked = Tracked::new(&source, shown.handle());
+        let tracked = Tracked::new(&source, fetched.shown.handle());
         // A large file that nothing waits to open (a pinned one) goes in parallel parts,
         // the slot held here being its first stream's.
         let split = (class != Class::Open && Size::of(size) == Size::Large).then(|| Split::new(Arc::clone(&self.pool), Arc::clone(&self.split_download_share)));
@@ -652,15 +716,15 @@ impl ItemDownloader {
         let refusal = source.find_refusal();
         let downloaded = match downloaded {
             Ok(downloaded) => downloaded,
-            Err(errno) => return Err(decide_download_failure(errno, refusal)),
+            Err(errno) => return Err((decide_fetch_end(errno, refusal), Some(fetched))),
         };
         // Every answer was held against the asked content already; asked once more of
         // what the download says it checked the whole file as.
         if !decide_is_asked_content(&file.content, Some(downloaded.size), downloaded.version.as_ref()) {
             tracing::info!("{shown_path}: OneDrive has another content than the one that was asked for; nothing lands");
-            return Err(Err(DownloadRefusal::AnotherContent));
+            return Err((Err(DownloadRefusal::AnotherContent), Some(fetched)));
         }
-        Ok((staged, FetchedIn { _shown: shown, slot }))
+        Ok((staged, fetched))
     }
 
     /// The landing of `staged`, the whole file of the download `run`, as one job of the

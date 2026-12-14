@@ -71,8 +71,8 @@ activity_kinds! {
     /// uploads under way. Once, at the start that made it anew. The path is the folder;
     /// the detail says what was lost.
     StoreRebuilt => "store-rebuilt",
-    /// A download that failed: one a program's read or open asked for, or `Hydrate`. Detail: why —
-    /// exactly "not enough disk space" when the disk is full.
+    /// A download that failed: one a program's read or open asked for, or `Hydrate`. Detail: why,
+    /// as a code (`konedrive_dbus::DownloadFailure`): `no-disk-space` when the disk is full.
     Failed => "failed",
     /// Content made or changed here went up to OneDrive (a folder made
     /// here too). Detail: its size, or "folder".

@@ -46,6 +46,18 @@ impl FakeLog {
     async fn added(emitter: &SignalEmitter<'_>, at: i64, kind: &str, path: &str, detail: &str) -> zbus::Result<()>;
 }
 
+/// The ends of the transfers.
+struct FakeTransfers;
+
+#[zbus::interface(name = "org.konedrive.Transfers")]
+impl FakeTransfers {
+    #[zbus(signal)]
+    async fn download_ended(emitter: &SignalEmitter<'_>, id: u64, path: &str, outcome: &str, reason: &str) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    async fn upload_ended(emitter: &SignalEmitter<'_>, id: u64, path: &str, outcome: &str, reason: &str) -> zbus::Result<()>;
+}
+
 /// What was delivered.
 #[derive(Clone, Default)]
 struct Delivered(Arc<Mutex<Vec<Event>>>);
@@ -85,6 +97,8 @@ async fn the_daemon_is_seen_coming_and_read_and_its_signals_arrive() {
         .unwrap()
         .serve_at(ACCOUNT, FakeLog)
         .unwrap()
+        .serve_at(ACCOUNT, FakeTransfers)
+        .unwrap()
         .name(SERVICE_NAME)
         .unwrap()
         .build()
@@ -119,6 +133,17 @@ async fn the_daemon_is_seen_coming_and_read_and_its_signals_arrive() {
     let added = AccountEvent::ActivityAdded(ActivityEvent { at: 5, kind: "failed".into(), path: "/home/u/OneDrive/a.txt".into(), detail: "gone".into() });
     let first = delivered.wait(|event| matches!(event, Event::Account(_, AccountEvent::ActivityAdded(_)))).await;
     assert_eq!(first, Event::Account(account.clone(), added));
+
+    // The ends of transfers, each with its list, its id, its outcome and its code; another
+    // program's end at the same path ends nothing.
+    FakeTransfers::download_ended(&SignalEmitter::new(&impostor, ACCOUNT).unwrap(), 9, "/home/u/OneDrive/forged.iso", "done", "").await.unwrap();
+    FakeTransfers::download_ended(&emitter, 3, "/home/u/OneDrive/a.iso", "failed", "no-disk-space").await.unwrap();
+    FakeTransfers::upload_ended(&emitter, 3, "/home/u/OneDrive/b.odt", "retry", "network").await.unwrap();
+    let ended = |direction, outcome, reason: &str| Event::Account(account.clone(), AccountEvent::TransferEnded(TransferEnd { direction, id: 3, outcome, reason: reason.into() }));
+    let (download, upload) = (ended(Direction::Download, TransferOutcome::Failed, "no-disk-space"), ended(Direction::Upload, TransferOutcome::Retry, "network"));
+    delivered.wait(|event| *event == upload).await;
+    let ends: Vec<Event> = delivered.0.lock().unwrap().iter().filter(|event| matches!(event, Event::Account(_, AccountEvent::TransferEnded(_)))).cloned().collect();
+    assert_eq!(ends, [download, upload]);
 
     // The daemon's own property change, then its leaving.
     emitter_accounts_changed(&daemon).await;

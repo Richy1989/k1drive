@@ -13,7 +13,8 @@
 //!
 //! No name carries a version: the daemon and every client of it ship together.
 //!
-//! Their proxies are in [`accounts`], and the rows they answer with in [`rows`]. The rule of an
+//! Their proxies are in [`accounts`], and the rows they answer with in [`rows`]. How a transfer
+//! ended is a [`TransferOutcome`], and why a download did not land a [`DownloadFailure`]. The rule of an
 //! account's label, which `Account.SetLabel` takes, is in [`account_label`], and that of an app
 //! registration, which `Accounts.SignIn` and `Account.SetAppRegistration` take, in
 //! [`app_registration`]. Nothing is served at `/org/konedrive/Daemon`, the single-account object
@@ -22,16 +23,20 @@
 pub mod account_label;
 pub mod accounts;
 pub mod app_registration;
+mod download_failure;
 pub mod overall;
 mod refusal;
 pub mod rows;
 #[cfg(feature = "testing")]
 pub mod testing;
+mod transfer_outcome;
 pub mod version;
 
 use zbus::zvariant::OwnedObjectPath;
 
+pub use download_failure::DownloadFailure;
 pub use refusal::{Refusal, RefusalValues};
+pub use transfer_outcome::TransferOutcome;
 
 pub const SERVICE_NAME: &str = "org.konedrive.Daemon";
 

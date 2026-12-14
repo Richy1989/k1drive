@@ -281,6 +281,19 @@ good is kept with the local version sent; the item is not sent again until it ch
 activity log records `upload-failed` once. Nothing is dropped for failing. OneDrive refuses files
 over 250 GiB with `413`; nothing is checked before the request.
 
+`Transfers.UploadEnded` says how an upload ended (`decide_upload_outcome`, by the step's outcome
+and what its settlement keeps): `failed` for what only the user ends — a refusal for good, a file
+too big, OneDrive full; `retry` for what passes — the network, a lock, a change while sent, a file
+open for writing, OneDrive's wait; `stopped` for a pause, a sign-out, the item changed here, or its
+name taken in OneDrive ([desktop.md](desktop.md) §2.1). The plan's task keeps each upload the list
+had until its end is told (`sync_plan_task::listed_uploads`): one whose file was removed meanwhile,
+which the list drops, ends under the path it was listed with last, and one a stop aborts ends
+`stopped` at the abort, for no outcome of its step is settled. What the plan waits on decides:
+a refusal the store keeps ends `failed`, and one the row does not say any more (the item changed
+meanwhile) `stopped`; a try, the store's or the task's, ends `retry` — so does a refusal of a step
+from a row that is not unsent, which the task keeps as a try of its own, and a refusal the store
+could not keep, kept so as `index-error`.
+
 ### 4.7 A full OneDrive
 
 `OneDriveSpace` (`sync_parts/onedrive_space.rs`) owns "OneDrive is full": the quota's state is

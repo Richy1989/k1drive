@@ -9,6 +9,10 @@ use zbus::zvariant::{OwnedValue, Type, Value};
 /// A download or an upload under way (`Transfers.Downloads`, `Transfers.Uploads`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, Value, OwnedValue)]
 pub struct Transfer {
+    /// The transfer's own number, one way's alone, never given twice while the daemon runs:
+    /// what `Transfers.DownloadEnded` and `UploadEnded` name it by. Its path may change while
+    /// it runs (an upload of a file renamed meanwhile).
+    pub id: u64,
     /// The file's full path.
     pub path: String,
     /// Bytes moved so far, and the file's size.
@@ -101,10 +105,6 @@ pub struct Event {
     /// Empty when there is nothing more to say.
     pub detail: String,
 }
-
-/// What a `failed` event says when the disk is full: exactly this, which the window tells apart
-/// from every other failure.
-pub const NO_DISK_SPACE: &str = "not enough disk space";
 
 /// What `Files.FreeUp` did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]

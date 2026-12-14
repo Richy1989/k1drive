@@ -82,7 +82,7 @@ fn a_file_being_downloaded_or_sent_is_left() {
     // A download of another content of the file runs.
     let key = DownloadKey { item: downloading.local_item_id, content: ItemFixture::onedrive_content_of(b"another content") };
     let _started = fixture.download_states.start_or_join(&key, &DownloadAsker::Read, None);
-    assert!(fixture.running_steps.begin(RunningStep { class: StepClass::Content, item: sent.local_item_id, other_items: Vec::new(), destination: None, sent: 0, total: 4 }));
+    assert!(fixture.running_steps.begin(RunningStep { id: 0, class: StepClass::Content, item: sent.local_item_id, other_items: Vec::new(), destination: None, sent: 0, total: 4 }));
 
     assert_eq!(free(&fixture, &free_up, &downloading), FreedCopy::Left(FreeUpDecision::LeaveDownloading));
     assert_eq!(free(&fixture, &free_up, &sent), FreedCopy::Left(FreeUpDecision::LeaveDownloading), "a file a step runs for is left as one that is downloaded");

@@ -158,7 +158,7 @@ fn overall_transfers_and_the_reserve_are_read() {
     ));
     record.apply(changed(
         konedrive_dbus::TRANSFERS_INTERFACE_NAME,
-        [("Downloads", Value::from(vec![Transfer { path: "/a".into(), done: 1, total: 2 }])), ("PoolSize", Value::from(8u32))],
+        [("Downloads", Value::from(vec![Transfer { id: 0, path: "/a".into(), done: 1, total: 2 }])), ("PoolSize", Value::from(8u32))],
     ));
     assert_eq!((record.folder.overall_state, record.folder.overall_reason), (Some(State::Syncing), Some(Reason::Transferring)));
     assert_eq!(record.folder.sync_reason, Some(Reason::Transferring));
@@ -173,7 +173,7 @@ fn the_service_gone_clears_what_moves_and_keeps_the_pool_size() {
     record.apply(changed(
         konedrive_dbus::TRANSFERS_INTERFACE_NAME,
         [
-            ("Downloads", Value::from(vec![Transfer { path: "/a".into(), done: 1, total: 2 }])),
+            ("Downloads", Value::from(vec![Transfer { id: 0, path: "/a".into(), done: 1, total: 2 }])),
             ("DownloadSpeed", Value::from(100u64)),
             ("PoolSize", Value::from(8u32)),
         ],
@@ -459,10 +459,13 @@ fn the_web_page_is_opened_and_a_refusal_shown() {
 
 #[test]
 fn files_moving_keep_the_order_they_were_first_seen_in() {
-    let row = |path: &str, done: u64| Transfer { path: path.into(), done, total: 10 };
-    let mut shown = vec![row("/a", 1), row("/b", 1)];
-    in_seen_order(&mut shown, vec![row("/c", 0), row("/b", 5)]);
-    assert_eq!(shown, vec![row("/b", 5), row("/c", 0)]);
+    let row = |id: u64, path: &str, done: u64| Transfer { id, path: path.into(), done, total: 10 };
+    let mut shown = vec![row(1, "/a", 1), row(2, "/b", 1)];
+    in_seen_order(&mut shown, vec![row(3, "/c", 0), row(2, "/b", 5)]);
+    assert_eq!(shown, vec![row(2, "/b", 5), row(3, "/c", 0)]);
+    // Renamed while it moves: the same transfer, in its place.
+    in_seen_order(&mut shown, vec![row(3, "/c", 1), row(2, "/renamed", 6)]);
+    assert_eq!(shown, vec![row(2, "/renamed", 6), row(3, "/c", 1)]);
 }
 
 const OWN: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";

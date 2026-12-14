@@ -228,7 +228,7 @@ fn a_step_that_outlasts_the_switchs_wait_is_said_as_a_request_in_flight() {
         let (service, _clock) = make_service_with_drive(&fixture, graph.client());
         stage_running_sync(&service, &fixture, graph.client()).await;
         // An upload that hangs: a step towards OneDrive that does not end.
-        assert!(fixture.running_steps.begin(RunningStep { class: StepClass::Content, item: file.local_item_id, other_items: Vec::new(), destination: None, sent: 1, total: 7 }));
+        assert!(fixture.running_steps.begin(RunningStep { id: 0, class: StepClass::Content, item: file.local_item_id, other_items: Vec::new(), destination: None, sent: 1, total: 7 }));
 
         let held = service.hold_unsent_changes().await;
         assert!(held.is_request_in_flight, "the wait ran out with the step still running");

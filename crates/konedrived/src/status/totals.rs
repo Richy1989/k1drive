@@ -65,7 +65,7 @@ impl Counter {
         let down = count_downloads_left(s.transfers.pinned_download, transfers);
         // `PendingCount` takes in the changes that wait for space and those too big for it:
         // kept back, not left.
-        let sent: u64 = s.upload_queue.uploads.iter().map(|(_, sent, _)| sent).sum();
+        let sent: u64 = s.upload_queue.uploads.iter().map(|upload| upload.done).sum();
         let kept = s.upload_queue.space_waiting_count.saturating_add(s.upload_queue.too_big_count);
         let kept_bytes = s.upload_queue.space_waiting_bytes.saturating_add(s.upload_queue.too_big_bytes);
         let up = (s.upload_queue.pending_count.saturating_sub(kept), s.upload_queue.pending_bytes.saturating_sub(kept_bytes).saturating_sub(sent));

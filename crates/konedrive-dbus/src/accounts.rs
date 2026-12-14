@@ -409,6 +409,14 @@ pub trait Transfers {
     fn upload_done_bytes(&self) -> zbus::Result<u64>;
     #[zbus(property)]
     fn upload_time_left(&self) -> zbus::Result<u32>;
+
+    /// A download of `Downloads` ended, `outcome` a `TransferOutcome`'s spelling and `reason`
+    /// a `DownloadFailure`'s code, empty for `done`.
+    #[zbus(signal)]
+    fn download_ended(&self, id: u64, path: String, outcome: String, reason: String) -> zbus::Result<()>;
+    /// An upload of `Uploads` ended, `reason` a `Reason` as stored, empty when there is none.
+    #[zbus(signal)]
+    fn upload_ended(&self, id: u64, path: String, outcome: String, reason: String) -> zbus::Result<()>;
 }
 
 /// `/org/konedrive/Accounts/<id>`: the changes made in that account's folder that wait

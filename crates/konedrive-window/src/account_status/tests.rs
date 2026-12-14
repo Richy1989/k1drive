@@ -87,7 +87,7 @@ fn live_changes_say_live_and_do_not_age() {
 #[test]
 fn the_tray_counts_what_moves() {
     let mut record = record(Reason::Transferring);
-    let transfer = Transfer { path: "/a".into(), done: 0, total: 1 };
+    let transfer = Transfer { id: 0, path: "/a".into(), done: 0, total: 1 };
     record.transfers.downloads = vec![transfer.clone(), transfer.clone()];
     record.transfers.uploads = vec![transfer];
     let status = AccountStatus::of(&record, NOW);

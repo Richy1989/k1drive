@@ -42,7 +42,7 @@ async fn a_hundred_changes_in_a_second_are_at_most_five_messages() {
 
     tokio::time::sleep(COALESCE * 2).await;
     let last = held(&sent.lock().unwrap());
-    assert_eq!(last["Downloads"], downloads(vec![Transfer { path: "/r/f.bin".into(), done: 1000, total: 1000 }]));
+    assert_eq!(last["Downloads"], downloads(vec![Transfer { id: 0, path: "/r/f.bin".into(), done: 1000, total: 1000 }]));
     assert_eq!(last["ItemsListed"], Value::from(100u64));
 
     drop(entry);
@@ -283,6 +283,39 @@ async fn what_a_change_says_of_the_folder_and_of_the_whole_goes_out_in_one_messa
     assert_eq!(paused.len(), 1, "{paused:?}");
     assert_eq!(names(&paused[0]), BTreeSet::from(["Paused", "SyncReason"]), "{paused:?}");
     assert_eq!(paused[0]["SyncReason"], Value::from("paused"));
+}
+
+/// Each end of a transfer goes out at once, as `Transfers.DownloadEnded` or `UploadEnded`
+/// of the account's object, with its id, path, outcome and reason; the task returns when
+/// nothing can tell an end any more. On a private bus, which another connection listens on.
+#[tokio::test]
+async fn the_end_of_a_transfer_is_sent_at_once_as_the_signal_of_its_list() {
+    use futures_util::StreamExt;
+    use konedrive_dbus::TransferOutcome;
+
+    use crate::status::transfer_ends::TransferEnds;
+
+    let bus = konedrive_dbus::testing::TestBus::start();
+    let (sender, listener) = (bus.connect().await, bus.connect().await);
+    let rule = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).interface(konedrive_dbus::TRANSFERS_INTERFACE_NAME).unwrap().build();
+    let mut heard = zbus::MessageStream::for_match_rule(rule, &listener, None).await.unwrap();
+    let ends = TransferEnds::default();
+    let emitter = SignalEmitter::new(&sender, "/org/konedrive/Account/a").unwrap().into_owned();
+    let sending = tokio::spawn(emit_transfer_ends(emitter, ends.subscribe()));
+
+    let end = |direction, id, outcome, reason: &str| TransferEnd { direction, id, path: format!("/r/{id}.bin"), outcome, reason: reason.to_owned() };
+    ends.tell(end(Direction::Download, 3, TransferOutcome::Failed, "no-disk-space"));
+    ends.tell(end(Direction::Upload, 3, TransferOutcome::Retry, "network"));
+    for (member, outcome, reason) in [("DownloadEnded", "failed", "no-disk-space"), ("UploadEnded", "retry", "network")] {
+        // The bound is the test's own guard against a signal that never comes, not a wait.
+        let message = tokio::time::timeout(Duration::from_secs(30), heard.next()).await.expect("the end is sent").unwrap().unwrap();
+        let header = message.header();
+        assert_eq!((header.member().map(|m| m.as_str().to_owned()), header.path().map(|p| p.as_str().to_owned())), (Some(member.to_owned()), Some("/org/konedrive/Account/a".to_owned())));
+        let body: (u64, String, String, String) = message.body().deserialize().unwrap();
+        assert_eq!(body, (3, "/r/3.bin".to_owned(), outcome.to_owned(), reason.to_owned()));
+    }
+    drop(ends);
+    tokio::time::timeout(Duration::from_secs(30), sending).await.expect("the task returns").unwrap();
 }
 
 /// A message that could not go out is not taken for sent: what it held goes with the next

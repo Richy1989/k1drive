@@ -188,7 +188,7 @@ async fn a_record_whose_step_runs_is_passed_over_and_one_refused_for_certain_is_
     let written = record.clone();
     folder.fixture.write_rows(move |store| store.step_memory().remember_request_record(&written));
 
-    let running = crate::sync_parts::running_steps::RunningStep { class: crate::sync_parts::running_steps::StepClass::Metadata, item, other_items: Vec::new(), destination: None, sent: 0, total: 0 };
+    let running = crate::sync_parts::running_steps::RunningStep { id: 0, class: crate::sync_parts::running_steps::StepClass::Metadata, item, other_items: Vec::new(), destination: None, sent: 0, total: 0 };
     assert!(folder.fixture.running_steps.begin(running));
     let passed_over = folder.cancellations.settle_request_records(5).await;
     assert_eq!((passed_over.done_count, passed_over.waiting_count, folder.count("GET", "items"), folder.records().len()), (0, 1, 0, 1));

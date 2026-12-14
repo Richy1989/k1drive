@@ -5,8 +5,9 @@
   <interface name="org.konedrive.ActivityLog">
     <!-- The last events, newest first, at most `limit` (the daemon keeps
          200): (unix time, kind, full path, detail). Kinds: downloaded,
-         freed, added, updated, removed, moved, conflict, failed (a download;
-         for ENOSPC the detail is exactly "not enough disk space").
+         freed, added, updated, removed, moved, conflict, failed (a download
+         a program asked for; detail: why, a code as Transfers.DownloadEnded
+         spells it — no-disk-space for a full disk).
          The first filling of a folder is two events of the folder,
          first-sync-began and first-sync-ended, and none per item. A read-write
          account adds: uploaded (new or changed content, or a folder made

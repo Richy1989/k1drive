@@ -1,5 +1,6 @@
 use konedrive_dbus::rows;
 use zbus::interface;
+use zbus::object_server::SignalEmitter;
 
 use crate::dbus::properties::*;
 use crate::dbus::Transfers;
@@ -121,4 +122,14 @@ impl Transfers {
     async fn upload_time_left(&self) -> u32 {
         UPLOAD_TIME_LEFT.of(&self.service)
     }
+
+    /// A download that was listed in `Downloads` ended: its id and path, the outcome as
+    /// `TransferOutcome` spells it, and why, as `DownloadFailure` spells it (empty for done).
+    #[zbus(signal)]
+    pub(crate) async fn download_ended(emitter: &SignalEmitter<'_>, id: u64, path: &str, outcome: &str, reason: &str) -> zbus::Result<()>;
+
+    /// An upload that was listed in `Uploads` ended: as `DownloadEnded`, the reason a
+    /// `Reason` as stored, empty where there is none.
+    #[zbus(signal)]
+    pub(crate) async fn upload_ended(emitter: &SignalEmitter<'_>, id: u64, path: &str, outcome: &str, reason: &str) -> zbus::Result<()>;
 }

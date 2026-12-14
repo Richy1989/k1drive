@@ -12,6 +12,7 @@ use zbus::proxy::CacheProperties;
 use zbus::zvariant::OwnedObjectPath;
 
 use crate::daemon_connection::{error_text, Connections};
+use crate::transfer_jobs::TransferEnd;
 use crate::properties::Properties;
 
 /// The interfaces of an account's folder whose properties the window reads, in the order
@@ -102,6 +103,8 @@ pub enum AccountEvent {
     /// One `PropertiesChanged`.
     Changed { interface: String, properties: Properties, invalidated: bool },
     ActivityAdded(Event),
+    /// `Transfers.DownloadEnded` or `UploadEnded`.
+    TransferEnded(TransferEnd),
     /// `SetLabel`, `CancelSignIn`, `SignOut`, `RefreshInfo` answered.
     AccountCallDone(Result<(), String>),
     SignInUrl(Result<String, String>),

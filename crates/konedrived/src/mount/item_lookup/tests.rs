@@ -581,7 +581,7 @@ fn the_sync_mark_is_read_from_the_row_the_running_steps_and_the_plans_answer() {
     fixture.land_copy(node, b"hello");
     assert_eq!(errno_of(find_xattr(&fixture, &lookup, node, XATTR_SYNC)), Some(Errno::ENODATA), "an item that agrees has none");
     // A step that runs for an item that agrees (a download) marks nothing.
-    let step = |class| RunningStep { class, item: node, other_items: Vec::new(), destination: None, sent: 0, total: 0 };
+    let step = |class| RunningStep { id: 0, class, item: node, other_items: Vec::new(), destination: None, sent: 0, total: 0 };
     assert!(fixture.running_steps.begin(step(StepClass::Download)));
     assert_eq!(errno_of(find_xattr(&fixture, &lookup, node, XATTR_SYNC)), Some(Errno::ENODATA));
     fixture.running_steps.end(node);

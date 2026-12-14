@@ -48,6 +48,24 @@ property it changed: a client never reads `signed-out` with the name of the acco
 out, nor `Paused` with the `Overall` from before the pause, nor a new `Proxy` with the
 `ProxyAddress` from before. A new account is in `List` before `SignInFinished` says it was added.
 
+A transfer listed in `Transfers.Downloads` or `Uploads` has an id there, and its end is sent at
+once: `DownloadEnded` or `UploadEnded`, with the id, the path, the outcome and why, as a code. The
+daemon decides the outcome (`mount::item_downloader::decide_download_outcome`,
+`sync_plan_task::step_settlement::decide_upload_outcome`):
+
+| Outcome | When |
+|---|---|
+| `done` | landed, or written |
+| `failed` | nothing goes on until the user acts: a download a program waits for, a full disk, an upload refused for good, too big, or OneDrive full |
+| `retry` | the daemon tries again by itself: the network, a lock, a change while sent, OneDrive's wait |
+| `stopped` | neither: a pause, a stop or a sign-out, a pin taken off, the item changed or gone |
+
+The lists are coalesced and the end is not, so they come in either order: a client goes by the id.
+No id is given twice while the daemon runs, so an end holds its transfer out of every list that
+comes after it, one read before the end and answered late too. Every end is sent, however many come
+at once; an upload the list dropped before its end — its file removed — and one a stop aborted are
+told as well.
+
 ### 2.2 The account's state
 
 `Folder.Overall` is the account's state and its reason, which every client shows. One function
@@ -176,6 +194,7 @@ What a code means to a person is written once, in English, in the crate `konedri
 | `files` | `Refusal`, for each file operation |
 | `menu` | `Files.Menu`'s `free-up-why` |
 | `service` | No code: the service not running, and a start of it |
+| `download_failures` | `DownloadFailure`: why a download failed (`failed` events, `DownloadEnded`) |
 
 The window and `konedrivectl` read the catalogue directly, and decide by a reason or its group
 (`NotUploadedSummary()`) as `konedrive-reason`'s types, never by their spelling. The Dolphin plugin
@@ -322,7 +341,8 @@ the hint `desktop-entry=org.konedrive.KOneDrive`, so the desktop's settings cont
 | `throttled` | A file was refused during OneDrive's wait |
 | `newerRelease` | A newer release is out |
 
-An event is chosen by its kind, never its wording. The first is sent at once, and the rest within
+An event is chosen by its kind and its code, never its wording: `diskFull` is a `failed` event
+whose code is `no-disk-space`. The first is sent at once, and the rest within
 10 s become one summary. With several accounts, the title names the account. A click opens the
 window where the event is dealt with (`Notice.section`). With the app quit, nothing notifies, and
 nothing is told later.
@@ -332,7 +352,11 @@ nothing is told later.
 A transfer still running after 2 s becomes a Plasma job (`transfer_jobs`, `plasma_job_view`), the
 way Dolphin shows its own copies. It uses `org.kde.JobViewServerV2` on `org.kde.kuiserver`, which
 only Plasma serves. At most 5 jobs show per account and way, and the rest are one job. With several
-accounts, the title names the account. A failure event for the same path fails its job.
+accounts, the title names the account. A job ends as the transfer's end says (§2.1): `done` ends
+it, `failed` ends it with why, and `retry` or `stopped` takes it away without a word; the next try
+is a new job. The job for the rest ends as its transfers did: done when all were, failed with why
+once one failed, without a word once one stopped or will be tried again. A job follows the
+transfer's id, so a file renamed meanwhile keeps its job.
 
 ## 8. Thumbnails
 

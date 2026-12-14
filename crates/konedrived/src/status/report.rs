@@ -1,7 +1,7 @@
 //! What the sync tells the user about itself: the activity log and the
-//! conflicts ([`Activity`]), the downloads under way ([`Transfers`]), the
-//! space the folder takes ([`LocalSpace`]), and the wait OneDrive asked for
-//! ([`ThrottleWait`]).
+//! conflicts ([`Activity`]), the downloads under way ([`Transfers`]), how each
+//! download and upload ended ([`TransferEnds`]), the space the folder takes
+//! ([`LocalSpace`]), and the wait OneDrive asked for ([`ThrottleWait`]).
 //!
 //! [`Report`] bundles them, so that everything that downloads, frees up or
 //! changes the folder — `SyncService`, the mount, a OneDrive folder's
@@ -16,6 +16,7 @@ use crate::status::snapshot::SyncSnapshot;
 use crate::status::snapshot::SyncStateHandle;
 use crate::status::space::LocalSpace;
 use crate::status::throttle_wait::ThrottleWait;
+use crate::status::transfer_ends::TransferEnds;
 use crate::status::transfers::Transfers;
 
 /// Everything the sync reports into (see the module's doc comment). Cheap to
@@ -24,15 +25,19 @@ use crate::status::transfers::Transfers;
 pub struct Report {
     pub activity: Arc<Activity>,
     pub transfers: Transfers,
+    /// The ends of the downloads of `transfers`, and of the uploads the plan's task runs.
+    pub(crate) transfer_ends: TransferEnds,
     pub(crate) space: Arc<LocalSpace>,
     pub(crate) throttle_wait: ThrottleWait,
 }
 
 impl Report {
     pub fn new(state: SyncStateHandle) -> Self {
+        let transfer_ends = TransferEnds::default();
         Self {
             activity: Arc::new(Activity::new(state.clone())),
-            transfers: Transfers::default(),
+            transfers: Transfers::new(transfer_ends.clone()),
+            transfer_ends,
             throttle_wait: ThrottleWait::new(state.clone()),
             space: Arc::new(LocalSpace::new(state)),
         }
@@ -43,9 +48,11 @@ impl Report {
     #[cfg(test)]
     pub(crate) fn nowhere() -> Self {
         let state = SyncStateHandle::new(SyncSnapshot::default());
+        let transfer_ends = TransferEnds::default();
         Self {
             activity: Arc::new(Activity::new(state.clone())),
-            transfers: Transfers::default(),
+            transfers: Transfers::new(transfer_ends.clone()),
+            transfer_ends,
             throttle_wait: ThrottleWait::new(state.clone()),
             space: Arc::new(LocalSpace::inert(state)),
         }

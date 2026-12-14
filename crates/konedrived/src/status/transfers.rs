@@ -4,11 +4,15 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+use konedrive_dbus::rows;
+use konedrive_dbus::{DownloadFailure, TransferOutcome};
 use tokio::sync::watch;
 
-/// One download under way, as `Transfers.Downloads` publishes it: (full path,
-/// bytes done, bytes total); and whether it is a file being opened (or
-/// `Hydrate`), which `LargeFiles` leaves out.
+use super::transfer_ends::{Direction, TransferEnd, TransferEnds};
+
+/// One download under way, as `Transfers.Downloads` publishes it under its id (the key of
+/// [`Transfers`]' map): (full path, bytes done, bytes total); and whether it is a file being
+/// opened (or `Hydrate`), which `LargeFiles` leaves out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Transfer {
     pub(crate) path: String,
@@ -20,10 +24,10 @@ pub(crate) struct Transfer {
 /// `Transfers.LargeFiles`: the large files ([`LARGE_FROM`](konedrive_graph::pool::LARGE_FROM)
 /// and up) the sync moves now, each once however many streams it runs — the downloads of that
 /// size but the files being opened, and the uploads of that size.
-pub(crate) fn large_files(downloads: &BTreeMap<u64, Transfer>, uploads: &[(String, u64, u64)]) -> u32 {
+pub(crate) fn large_files(downloads: &BTreeMap<u64, Transfer>, uploads: &[rows::Transfer]) -> u32 {
     let large = |total: u64| total >= konedrive_graph::pool::LARGE_FROM;
     let down = downloads.values().filter(|t| !t.open && large(t.total)).count();
-    let up = uploads.iter().filter(|(_, _, total)| large(*total)).count();
+    let up = uploads.iter().filter(|upload| large(upload.total)).count();
     u32::try_from(down + up).unwrap_or(u32::MAX)
 }
 
@@ -36,21 +40,29 @@ pub(crate) fn large_files(downloads: &BTreeMap<u64, Transfer>, uploads: &[(Strin
 /// (`mount::item_downloader`). One that waits for a slot is not under way.
 ///
 /// Watched, so that `dbus::signals` can publish it coalesced. An entry is added
-/// by [`start`](Self::start) and removed when the [`TransferEntry`] it
-/// returns is dropped, however the download ends.
+/// by [`start`](Self::start) under an id no other download of this account is given, and
+/// removed when the [`TransferEntry`] it returns is ended or dropped, however the download
+/// ends; its end is told to [`TransferEnds`] as it goes.
 #[derive(Clone)]
 pub struct Transfers {
     tx: Arc<watch::Sender<BTreeMap<u64, Transfer>>>,
     next: Arc<AtomicU64>,
+    ends: TransferEnds,
 }
 
+/// Downloads whose ends nobody hears: a test's.
 impl Default for Transfers {
     fn default() -> Self {
-        Self { tx: Arc::new(watch::Sender::new(BTreeMap::new())), next: Arc::new(AtomicU64::new(0)) }
+        Self::new(TransferEnds::default())
     }
 }
 
 impl Transfers {
+    /// No download under way; their ends are told to `ends`.
+    pub fn new(ends: TransferEnds) -> Self {
+        Self { tx: Arc::new(watch::Sender::new(BTreeMap::new())), next: Arc::new(AtomicU64::new(0)), ends }
+    }
+
     /// A download of `path`, `total` bytes as far as is known yet.
     pub fn start(&self, path: String, total: u64) -> TransferEntry {
         self.start_as(path, total, false)
@@ -62,7 +74,7 @@ impl Transfers {
         self.tx.send_modify(|all| {
             all.insert(id, Transfer { path, done: 0, total, open });
         });
-        TransferEntry { handle: TransferHandle { id, transfers: self.clone() } }
+        TransferEntry { handle: TransferHandle { id, transfers: self.clone() }, is_ended: false }
     }
 
     /// Every download under way, oldest first.
@@ -86,19 +98,37 @@ impl Transfers {
         });
     }
 
-    fn remove(&self, id: u64) {
-        self.tx.send_if_modified(|all| all.remove(&id).is_some());
+    /// Takes the entry `id` out, and tells that it ended `outcome`, for `failure`.
+    fn end(&self, id: u64, outcome: TransferOutcome, failure: Option<DownloadFailure>) {
+        let mut ended = None;
+        self.tx.send_if_modified(|all| {
+            ended = all.remove(&id);
+            ended.is_some()
+        });
+        if let Some(ended) = ended {
+            let reason = failure.map(|failure| failure.to_string()).unwrap_or_default();
+            self.ends.tell(TransferEnd { direction: Direction::Download, id, path: ended.path, outcome, reason });
+        }
     }
 }
 
-/// A download's entry in [`Transfers`], removed when this is dropped.
+/// A download's entry in [`Transfers`]: ended with how the download ended
+/// ([`end`](Self::end)), and when it is dropped without, as stopped — its task was aborted.
 pub struct TransferEntry {
     handle: TransferHandle,
+    is_ended: bool,
 }
 
 impl TransferEntry {
     pub fn progress(&self, done: u64, total: u64) {
         self.handle.progress(done, total);
+    }
+
+    /// The download ended `outcome`, for `failure` (none when it is done): its entry goes, and
+    /// its end is told.
+    pub(crate) fn end(mut self, outcome: TransferOutcome, failure: Option<DownloadFailure>) {
+        self.is_ended = true;
+        self.handle.transfers.end(self.handle.id, outcome, failure);
     }
 
     /// Something that can move the entry on but does not keep it: the
@@ -110,7 +140,9 @@ impl TransferEntry {
 
 impl Drop for TransferEntry {
     fn drop(&mut self) {
-        self.handle.transfers.remove(self.handle.id);
+        if !self.is_ended {
+            self.handle.transfers.end(self.handle.id, TransferOutcome::Stopped, Some(DownloadFailure::Stopped));
+        }
     }
 }
 

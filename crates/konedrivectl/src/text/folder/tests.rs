@@ -97,4 +97,9 @@ fn the_activity_says_why_a_directory_was_not_removed_or_a_name_cannot_be_used_he
     let rebuilt = activity_text(&[event("store-rebuilt", "/r", "The database of this folder was of an older version and was rebuilt; lost with it: 3 pin(s)")]);
     assert!(rebuilt.trim_end().ends_with("store-rebuilt  /r  (The database of this folder was of an older version and was rebuilt; lost with it: 3 pin(s))"), "{rebuilt}");
     assert!(lines[2].ends_with("/r/b.txt"), "{out}");
+    // A download that failed: why, the code's sentence; one stored before codes, as it was.
+    let failed = activity_text(&[event("failed", "/r/big.iso", "no-disk-space"), event("failed", "/r/old.iso", "not enough disk space")]);
+    let lines: Vec<&str> = failed.lines().collect();
+    assert!(lines[0].ends_with("failed      /r/big.iso  (This computer's disk is full.)"), "{failed}");
+    assert!(lines[1].ends_with("failed      /r/old.iso  (not enough disk space)"), "{failed}");
 }

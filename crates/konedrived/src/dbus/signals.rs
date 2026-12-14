@@ -1,20 +1,23 @@
 //! What the daemon emits by itself: `PropertiesChanged` for the properties of
-//! `properties` (what it decides of the account as a whole among them) and `ActivityLog.Added`.
+//! `properties` (what it decides of the account as a whole among them), `ActivityLog.Added`,
+//! and `Transfers.DownloadEnded` and `UploadEnded`.
 
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::sync::{broadcast, watch, Mutex};
+use tokio::sync::{broadcast, mpsc, watch, Mutex};
 use tokio::task::JoinHandle;
+use zbus::object_server::SignalEmitter;
 use zbus::zvariant::ObjectPath;
 use zbus::Connection;
 
 use crate::account::state::AccountSnapshot;
 use crate::dbus::properties::{self, Changed, Seen, AT_ONCE, COALESCED, DECIDED, OVERALL, SYNC_REASON};
-use crate::dbus::{ActivityLog, Folder};
+use crate::dbus::{ActivityLog, Folder, Transfers};
 use crate::status::snapshot::SyncSnapshot;
+use crate::status::transfer_ends::{Direction, TransferEnd};
 use crate::status::transfers::Transfer;
 use crate::account_folder::SyncService;
 
@@ -52,6 +55,7 @@ pub(crate) struct FolderSignals {
     counters: watch::Receiver<SyncSnapshot>,
     downloads: watch::Receiver<BTreeMap<u64, Transfer>>,
     added: broadcast::Receiver<crate::status::activity::Event>,
+    ends: mpsc::UnboundedReceiver<TransferEnd>,
     whole: watch::Receiver<SyncSnapshot>,
     sign_in: watch::Receiver<AccountSnapshot>,
     moving: watch::Receiver<BTreeMap<u64, Transfer>>,
@@ -73,7 +77,7 @@ impl FolderSignals {
         // too.
         let (mut whole, mut sign_in, mut moving) = (service.state().subscribe(), service.account().changes(), service.report().transfers.subscribe());
         let sent = LastSentFolderProperties::new(seen(&mut whole, &mut sign_in, &mut moving), coalesced);
-        Self { counters, downloads, added: service.report().activity.subscribe(), whole, sign_in, moving, sent }
+        Self { counters, downloads, added: service.report().activity.subscribe(), ends: service.report().transfer_ends.subscribe(), whole, sign_in, moving, sent }
     }
 
     /// The record the folder's calls send through.
@@ -85,7 +89,7 @@ impl FolderSignals {
     /// `path`, which are on the bus already; the tasks that send them, to stop when the
     /// account goes.
     pub(crate) async fn start(self, connection: &Connection, path: &ObjectPath<'_>) -> zbus::Result<Vec<JoinHandle<()>>> {
-        let Self { counters, downloads, mut added, whole, sign_in, moving, sent } = self;
+        let Self { counters, downloads, mut added, ends, whole, sign_in, moving, sent } = self;
         let folder = connection.object_server().interface::<_, Folder>(path).await?;
         // Every interface of the folder is on the same object: one emitter sends for all.
         let emitter = folder.signal_emitter().to_owned();
@@ -95,6 +99,7 @@ impl FolderSignals {
             let emitter = at_once_emitter.clone();
             async move { properties::emit(&emitter, changed).await.inspect_err(|e| tracing::warn!("cannot emit PropertiesChanged for the folder: {e}")).is_ok() }
         }));
+        let transfer_ends = tokio::spawn(emit_transfer_ends(emitter.clone(), ends));
         let coalesced_emitter = emitter.clone();
         let coalesced = tokio::spawn(coalesce(counters, downloads, coalesced_sent, move |changed| {
         let emitter = coalesced_emitter.clone();
@@ -116,7 +121,23 @@ impl FolderSignals {
                 }
             }
         });
-        Ok(vec![at_once, coalesced, activity])
+        Ok(vec![at_once, coalesced, activity, transfer_ends])
+    }
+}
+
+/// Sends each end told to `ends` at once, as `Transfers.DownloadEnded` or `UploadEnded` of
+/// `emitter`'s object; none is skipped. Returns when whoever tells them goes away. A send
+/// that fails is a connection to the bus that broke: a client that loses the service ends
+/// every job of it.
+pub(crate) async fn emit_transfer_ends(emitter: SignalEmitter<'static>, mut ends: mpsc::UnboundedReceiver<TransferEnd>) {
+    while let Some(end) = ends.recv().await {
+        let sent = match end.direction {
+            Direction::Download => Transfers::download_ended(&emitter, end.id, &end.path, end.outcome.as_str(), &end.reason).await,
+            Direction::Upload => Transfers::upload_ended(&emitter, end.id, &end.path, end.outcome.as_str(), &end.reason).await,
+        };
+        if let Err(err) = sent {
+            tracing::warn!("cannot emit the end of the transfer of {}: {err}", end.path);
+        }
     }
 }
 

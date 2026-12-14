@@ -52,7 +52,7 @@ pub(super) fn run(fixture: &ItemFixture, steps: &Arc<FolderSteps>, step: FolderS
         let id = item.local_item_id;
         fixture.write_rows(move |store| store.item_store().set_item_pin(id, true));
         fixture.running_steps.end(id);
-        assert!(fixture.running_steps.begin(RunningStep { class: StepClass::Download, item: id, other_items: Vec::new(), destination: None, sent: 0, total: 0 }));
+        assert!(fixture.running_steps.begin(RunningStep { id: 0, class: StepClass::Download, item: id, other_items: Vec::new(), destination: None, sent: 0, total: 0 }));
     }
     fixture.runtime().block_on(steps.run(step))
 }
@@ -601,7 +601,7 @@ fn the_unfinished_file_of_a_download_the_plan_withdrew_is_let_go_once_no_pin_hol
     let steps = make_steps(&fixture);
     let item = pinned.local_item_id;
     fixture.write_rows(move |store| store.item_store().set_item_pin(item, true));
-    assert!(fixture.running_steps.begin(RunningStep { class: StepClass::Download, item, other_items: Vec::new(), destination: None, sent: 0, total: 0 }));
+    assert!(fixture.running_steps.begin(RunningStep { id: 0, class: StepClass::Download, item, other_items: Vec::new(), destination: None, sent: 0, total: 0 }));
     let step = fixture.runtime().spawn({
         let (steps, versions) = (Arc::clone(&steps), ItemVersions::of(&pinned));
         async move { steps.run_download_content(versions).await }

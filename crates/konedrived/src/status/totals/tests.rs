@@ -8,7 +8,7 @@ use konedrive_tree::PinnedDownloadTotal;
 const MIB: u64 = 1024 * 1024;
 
 fn uploading(pending: u32, bytes: u64, sent: u64) -> SyncSnapshot {
-    let upload_queue = UploadQueueStatus { pending_count: pending, pending_bytes: bytes, uploads: vec![("/r/big.bin".into(), sent, 8 * MIB)], ..UploadQueueStatus::default() };
+    let upload_queue = UploadQueueStatus { pending_count: pending, pending_bytes: bytes, uploads: vec![konedrive_dbus::rows::Transfer { id: 0, path: "/r/big.bin".into(), done: sent, total: 8 * MIB }], ..UploadQueueStatus::default() };
     SyncSnapshot { upload_queue, ..SyncSnapshot::default() }
 }
 

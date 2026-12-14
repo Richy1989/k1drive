@@ -116,7 +116,7 @@ fn the_first_listing_is_syncing() {
 #[test]
 fn anything_moving_or_waiting_to_upload_is_transferring() {
     assert_eq!(overall(SignInState::SignedIn, &healthy(), 1), plain(Reason::Transferring), "a download");
-    assert_eq!(with(|s| s.upload_queue.uploads = vec![("/home/u/OneDrive/a".into(), 1, 2)]), plain(Reason::Transferring), "an upload");
+    assert_eq!(with(|s| s.upload_queue.uploads = vec![konedrive_dbus::rows::Transfer { id: 0, path: "/home/u/OneDrive/a".into(), done: 1, total: 2 }]), plain(Reason::Transferring), "an upload");
     assert_eq!(with(|s| s.upload_queue.pending_count = 1), plain(Reason::Transferring), "a change waiting to upload");
     assert_eq!(Reason::Transferring.state(), State::Syncing);
 }

@@ -706,6 +706,7 @@ fn start_sync_tasks(input: &FolderStartInput, store: &Store, mount: &Arc<ItemMou
         clock: Arc::clone(&input.clock),
         quota_reader,
         activity: Arc::clone(&input.report.activity),
+        transfer_ends: input.report.transfer_ends.clone(),
         marks_announcer: Arc::new(move |items| folder_steps.announce_marks_changed(items)),
         after_folder_steps: thumbnail_filler.is_some().then(|| Arc::clone(&thumbnail_nudge)),
         unsent_count_report: Arc::clone(&input.unsent_count_report),

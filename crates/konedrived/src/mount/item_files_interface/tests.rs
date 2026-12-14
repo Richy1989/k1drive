@@ -214,7 +214,7 @@ fn the_status_of_a_path_is_the_rows_sync_state_its_pin_and_what_runs_for_it() {
 }
 
 fn running_step(item: LocalItemId, class: crate::sync_parts::running_steps::StepClass) -> crate::sync_parts::running_steps::RunningStep {
-    crate::sync_parts::running_steps::RunningStep { class, item, other_items: Vec::new(), destination: None, sent: 0, total: 0 }
+    crate::sync_parts::running_steps::RunningStep { id: 0, class, item, other_items: Vec::new(), destination: None, sent: 0, total: 0 }
 }
 
 #[test]

@@ -206,3 +206,67 @@ fn the_first_filling_logs_no_item_shown_and_every_other_event() {
     // The cap per listing is of what OneDrive changed alone.
     assert_eq!(decide_events_to_log(&events, crate::status::activity::PER_KIND, false), [event(ActivityKind::Downloaded), event(ActivityKind::Conflict)]);
 }
+
+/// What `Transfers.UploadEnded` says of a step that sent content, by its outcome and its
+/// settlement: of an unsent row, whose facts the store keeps, and of a row that is not
+/// unsent, whose the task keeps — the same.
+#[test]
+fn an_upload_ends_by_what_came_of_its_step_case_by_case() {
+    use konedrive_dbus::TransferOutcome::{Done, Failed, Retry, Stopped};
+    let disk = || StepFailure::Disk { errno: 5, path: "/folder/report".into() };
+    let cases = [
+        (StepOutcome::Written { events: Vec::new() }, Done, None),
+        (StepOutcome::NotRun(StepObstacle::OpenForWriting), Retry, Some(Reason::OpenForWriting)),
+        (StepOutcome::Refused(StepRefusal::Throttled { retry_after: None }), Retry, None),
+        (StepOutcome::Refused(StepRefusal::Transient { detail: "no route".to_owned() }), Retry, Some(Reason::Network)),
+        (StepOutcome::Refused(StepRefusal::Locked), Retry, Some(Reason::Locked)),
+        (StepOutcome::NotRun(StepObstacle::ContentChanged), Retry, Some(Reason::Changed)),
+        (StepOutcome::Failed(disk()), Retry, Some(Reason::LocalIo)),
+        (StepOutcome::Refused(StepRefusal::NoSpace { free_space: None }), Failed, Some(Reason::Quota)),
+        (StepOutcome::Refused(StepRefusal::Forbidden), Failed, Some(Reason::Forbidden)),
+        (StepOutcome::Refused(StepRefusal::RefusedForGood { message: "bad".to_owned() }), Failed, Some(Reason::Refused(Some("bad".to_owned())))),
+        (StepOutcome::Refused(StepRefusal::TooLarge), Failed, Some(Reason::TooLarge)),
+        (StepOutcome::Refused(StepRefusal::SignedOut), Stopped, None),
+        (StepOutcome::NotRun(StepObstacle::SendingStopped), Stopped, None),
+        (StepOutcome::RowsChanged(RowsChangedFollowUp::Nothing), Stopped, None),
+        (StepOutcome::Refused(StepRefusal::NameTaken { place: place("report"), holder_name: OsString::from("Report") }), Stopped, None),
+        (StepOutcome::Failed(StepFailure::UndoFailed { path: "/folder/report".into() }), Stopped, None),
+    ];
+    for (outcome, ended, reason) in cases {
+        let settled = decide_step_settlement(&send_content(unsent(2, 7)), &outcome, 0, NOW);
+        assert_eq!(decide_upload_outcome(&outcome, &settled, MemoryKept::Kept), (ended, reason.clone()), "{outcome:?} of an unsent row");
+        // A row that is not unsent: the task keeps even a refusal as a try of its own, tried again at its time.
+        let of_task = match (&outcome, ended) {
+            (StepOutcome::Refused(StepRefusal::NoSpace { free_space: None }), _) => ended,
+            (_, Failed) => Retry,
+            _ => ended,
+        };
+        let settled = decide_step_settlement(&send_content(not_unsent(2)), &outcome, 0, NOW);
+        assert_eq!(decide_upload_outcome(&outcome, &settled, MemoryKept::Kept), (of_task, reason.clone()), "{outcome:?} of a row that is not unsent");
+    }
+    // Too big for the space OneDrive has left: kept by the store of an unsent row, with the sizes.
+    let too_big = StepOutcome::Refused(StepRefusal::NoSpace { free_space: Some(1) });
+    let settled = decide_step_settlement(&send_content(unsent(2, 7)), &too_big, 0, NOW);
+    assert_eq!(decide_upload_outcome(&too_big, &settled, MemoryKept::Kept), (Failed, Some(Reason::TooBig(Some((3, 1))))));
+    // A refusal the store could not keep is a try of the task's: retried. A failed try kept
+    // by the task instead waits as it would have.
+    assert_eq!(decide_upload_outcome(&too_big, &settled, MemoryKept::Unwritten), (Retry, Some(Reason::Store)));
+    let refused = StepOutcome::Refused(StepRefusal::Forbidden);
+    let settled = decide_step_settlement(&send_content(unsent(2, 7)), &refused, 0, NOW);
+    assert_eq!(decide_upload_outcome(&refused, &settled, MemoryKept::Unwritten), (Retry, Some(Reason::Store)));
+    let locked = StepOutcome::Refused(StepRefusal::Locked);
+    let settled = decide_step_settlement(&send_content(unsent(2, 7)), &locked, 0, NOW);
+    assert_eq!(decide_upload_outcome(&locked, &settled, MemoryKept::Unwritten), (Retry, Some(Reason::Locked)));
+    // A refusal the row did not say any more is not kept: the item changed, and the next plan decides.
+    for gone in [refused, too_big] {
+        let settled = decide_step_settlement(&send_content(unsent(2, 7)), &gone, 0, NOW);
+        assert_eq!(decide_upload_outcome(&gone, &settled, MemoryKept::VersionGone), (Stopped, None), "{gone:?}");
+    }
+}
+
+#[test]
+fn what_the_store_made_of_an_items_writes_is_a_failed_write_first() {
+    let mut written = SettlementsWritten::none([id(1)].into());
+    written.gone_refusal_items = [id(1), id(2)].into();
+    assert_eq!([id(1), id(2), id(3)].map(|item| written.kept(item)), [MemoryKept::Unwritten, MemoryKept::VersionGone, MemoryKept::Kept]);
+}

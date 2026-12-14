@@ -48,7 +48,7 @@ fn a_row_is_read_from_the_structure_the_xml_gives() {
     assert_eq!(read::<FreedSpace>(&(1u32, 2u64)), FreedSpace { files: 1, bytes: 2 });
 
     // A property comes as a value.
-    let value = OwnedValue::try_from(Value::from(vec![("/f/a", 1u64, 2u64)])).unwrap();
+    let value = OwnedValue::try_from(Value::from(vec![(9u64, "/f/a", 1u64, 2u64)])).unwrap();
     let transfers = Vec::<Transfer>::try_from(value).unwrap();
-    assert_eq!(transfers, [Transfer { path: s("/f/a"), done: 1, total: 2 }]);
+    assert_eq!(transfers, [Transfer { id: 9, path: s("/f/a"), done: 1, total: 2 }]);
 }

@@ -5,15 +5,17 @@
 //!
 //! The daemon sends codes and does not translate. The sentences are written
 //! here once, in English: [`reasons`] for why a change is not uploaded,
+//! [`download_failures`] for why a file could not be downloaded,
 //! [`waits`] for what keeps an item on this computer, [`skipped`] for why an
 //! item OneDrive has is not shown in the folder, [`files`] for a file that
 //! was not kept on this device, unpinned, freed up or opened in OneDrive,
 //! [`menu`] for why an entry of Dolphin's menu is disabled, [`service`] for
-//! the service not running and a start of it. `konedrivectl` and the window
-//! read them directly ([`reasons::text`], [`waits::text`], [`skipped::text`],
-//! [`files::text`], [`service`]). The Dolphin plugin gets C++ files
-//! generated from them ([`cpp`]), every sentence inside `i18nc`, so its
-//! translation stays where KDE's tools expect it.
+//! the service not running and a start of it. `konedrivectl` and the window read them
+//! directly ([`reasons::text`], [`waits::text`], [`skipped::text`],
+//! [`files::text`], [`service`], [`download_failures::text`]). The Dolphin
+//! plugin gets C++ files generated from them ([`cpp`]), every sentence inside
+//! `i18nc`, so its translation stays where KDE's tools expect it; it shows no
+//! download failure, and gets none of those.
 //!
 //! A sentence is written as the window or the plugin shows it: a capital
 //! first letter, a full stop, and named places for what is filled in
@@ -22,10 +24,12 @@
 //! one for each ([`Sentence::Each`]), and only then.
 //!
 //! A new code gets its words here, or the crate's tests fail: every key of
-//! `konedrive-reason` and every name of `Refusal` has an entry, and the
-//! generated files in git are what the generator writes now.
+//! `konedrive-reason` and every name of `Refusal` has an entry (a
+//! `DownloadFailure` without words does not compile), and the generated files
+//! in git are what the generator writes now.
 
 pub mod cpp;
+pub mod download_failures;
 pub mod files;
 pub mod menu;
 pub mod reasons;

@@ -258,6 +258,9 @@ pub struct AccountRecord {
     pub scan: LocalScanProperties,
     /// Every interface of the folder answered the last round of `GetAll`.
     pub sync_available: bool,
+    /// How many times the service left: a new count is a new service, which gives the ids of
+    /// transfers anew.
+    pub service_departures: u64,
     round: u64,
     /// What the last call to the folder could not do.
     pub sync_error: String,
@@ -305,6 +308,7 @@ impl AccountRecord {
             conflict_count: 0,
             scan: LocalScanProperties::default(),
             sync_available: false,
+            service_departures: 0,
             round: 0,
             sync_error: String::new(),
             activity: Vec::new(),
@@ -382,6 +386,7 @@ impl AccountRecord {
         self.registration_call += 1;
         self.end_registration_change();
         self.sync_available = false;
+        self.service_departures += 1;
         self.transfers.downloads.clear();
         self.transfers.uploads.clear();
         let pool_size = self.transfers.pool_size;
@@ -482,6 +487,8 @@ impl AccountRecord {
                     Effects::none()
                 }
             }
+            // Plasma's jobs alone hear of it (`App::track_jobs`).
+            AccountEvent::TransferEnded(_) => Effects::none(),
             AccountEvent::ActivityAdded(event) => {
                 // The daemon stores an event before it signals it: a Recent() answer on its way
                 // may hold this one already.
@@ -1073,11 +1080,12 @@ impl AccountRecord {
 }
 
 /// The files moving one way, as `rows` lists them now, in the order they were first seen: those
-/// still moving keep their places, the new ones come after them.
+/// still moving keep their places — a file renamed meanwhile too, by its transfer's id — the
+/// new ones come after them.
 pub fn in_seen_order(shown: &mut Vec<Transfer>, rows: Vec<Transfer>) {
-    shown.retain(|old| rows.iter().any(|row| row.path == old.path));
+    shown.retain(|old| rows.iter().any(|row| row.id == old.id));
     for row in rows {
-        match shown.iter_mut().find(|old| old.path == row.path) {
+        match shown.iter_mut().find(|old| old.id == row.id) {
             Some(old) => *old = row,
             None => shown.push(row),
         }

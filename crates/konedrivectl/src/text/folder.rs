@@ -215,6 +215,7 @@ fn activity_kind_sentence(kind: &str, detail: &str) -> Option<String> {
     match kind {
         "not-removed-here" => Some("cannot be removed here: it holds items that cannot be shown on this computer. Remove it in OneDrive.".to_owned()),
         "name-taken-in-onedrive" => Some(format!("cannot be used here: OneDrive has an item of this name that cannot be shown on this computer. {} Rename it in OneDrive to use the name.", skip_reason_text(detail))),
+        "failed" => Some(konedrive_text::download_failures::text(detail)),
         _ => None,
     }
 }
@@ -222,7 +223,8 @@ fn activity_kind_sentence(kind: &str, detail: &str) -> Option<String> {
 /// `sync activity`: one line per event, newest first — time, kind, full
 /// path, and the detail in parentheses when there is one; for a directory that could
 /// not be removed here, and for a name OneDrive holds with an item that cannot be shown
-/// here, why and what to do.
+/// here, why and what to do; for a download that failed, why, in the catalogue's sentence
+/// of its code (`konedrive-text`), as the window says it.
 pub fn activity_text(events: &[Event]) -> String {
     if events.is_empty() {
         return "Nothing has happened yet.\n".to_owned();

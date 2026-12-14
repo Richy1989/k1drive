@@ -531,14 +531,14 @@ pub fn list_kept_back_files(entries: &[UnsentEntry], paths: &BTreeMap<LocalItemI
     KeptBackFiles { items, total }
 }
 
-/// `Transfers.Uploads`: one row per running step of the class `StepClass::Content`,
-/// under the full path of its item (`paths`, under `folder`), with `sent` and `total`. A
-/// step `paths` has no path for is left out. Pure.
+/// `Transfers.Uploads`: one row per running step of the class `StepClass::Content`, under
+/// the step's id and the full path of its item (`paths`, under `folder`), with `sent` and
+/// `total`. A step `paths` has no path for is left out. Pure.
 pub fn describe_running_uploads(running: &[RunningStep], paths: &BTreeMap<LocalItemId, PathBuf>, folder: &Path) -> Vec<Transfer> {
     running
         .iter()
         .filter(|step| step.class == StepClass::Content)
-        .filter_map(|step| paths.get(&step.item).map(|path| Transfer { path: describe_full_path(folder, path), done: step.sent, total: step.total }))
+        .filter_map(|step| paths.get(&step.item).map(|path| Transfer { id: step.id, path: describe_full_path(folder, path), done: step.sent, total: step.total }))
         .collect()
 }
 
@@ -793,7 +793,6 @@ pub(crate) fn read_items_not_shown(items: &ItemReader<'_>, answers: &BTreeMap<Lo
 /// (`RunningSteps::tell_progress` wakes nobody). The stop of a folder's sync publishes
 /// through [`publish_stopped_queue`].
 pub fn publish_queue_status(state: &SyncStateHandle, counts: QueueCounts, uploads: Vec<Transfer>, is_onedrive_full: bool) {
-    let uploads: Vec<(String, u64, u64)> = uploads.into_iter().map(|upload| (upload.path, upload.done, upload.total)).collect();
     state.update_if_changed(|snapshot| {
         let upload_queue = &mut snapshot.upload_queue;
         upload_queue.pending_count = counts.pending;

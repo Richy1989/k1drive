@@ -314,6 +314,7 @@ pub fn detail_text(event: &Event) -> String {
             skip_reason::text(&event.detail)
         ),
         "upload-failed" => upload_reason_text(&event.detail),
+        "failed" => konedrive_text::download_failures::text(&event.detail),
         _ => event.detail.clone(),
     }
 }

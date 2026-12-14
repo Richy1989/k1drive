@@ -281,10 +281,9 @@ properties! {
 
     /// Every download under way.
     DOWNLOADS: Vec<rows::Transfer> = MOVING, "Downloads",
-        |s| s.downloads.values().map(|t| rows::Transfer { path: t.path.clone(), done: t.done, total: t.total }).collect();
+        |s| s.downloads.iter().map(|(id, t)| rows::Transfer { id: *id, path: t.path.clone(), done: t.done, total: t.total }).collect();
     /// Uploads under way, shaped as `Downloads`.
-    UPLOADS: Vec<rows::Transfer> = MOVING, "Uploads",
-        |s| s.snapshot.upload_queue.uploads.iter().map(|(path, done, total)| rows::Transfer { path: path.clone(), done: *done, total: *total }).collect();
+    UPLOADS: Vec<rows::Transfer> = MOVING, "Uploads", |s| s.snapshot.upload_queue.uploads.clone();
     /// Bytes a second downloaded, the average of the last 3 s.
     DOWNLOAD_SPEED: u64 = MOVING, "DownloadSpeed", |s| s.snapshot.transfers.throughput.down_speed;
     /// Bytes a second uploaded, the average of the last 3 s.

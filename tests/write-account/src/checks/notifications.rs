@@ -37,7 +37,7 @@ impl Run {
             },
             false => "no expirationDateTime (the daemon renews after an hour)".into(),
         };
-        let mut socket = step!(format!("opening the socket at {}", endpoint.host()), NotificationSocket::connect(&endpoint.notification_url).await);
+        let mut socket = step!(format!("opening the socket at {}", endpoint.host()), NotificationSocket::connect(&endpoint.notification_url, self.drive.http()).await);
         let timings = format!("pingInterval {:?}, pingTimeout {:?}", socket.ping_interval(), socket.ping_timeout());
         step!("writing notification.txt", self.put("notification.txt", b"notification".to_vec(), T0).await);
         let written = Instant::now();

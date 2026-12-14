@@ -1,3 +1,4 @@
+use konedrive_proxy::http_client::HttpClient;
 use serde_json::json;
 use url::Url;
 use wiremock::matchers::{body_string_contains, method, path};
@@ -96,7 +97,7 @@ fn each_error_is_its_own_answer() {
 fn client(server: &MockServer) -> OAuthClient {
     let base = Url::parse(&format!("{}/", server.uri())).unwrap();
     let endpoints = Endpoints { login: base.clone(), graph: base };
-    OAuthClient::new(reqwest::Client::new(), endpoints.authority("common"), "cid".into())
+    OAuthClient::new(HttpClient::direct(), endpoints.authority("common"), "cid".into())
 }
 
 /// Microsoft's answer to the code request, polled with no wait, and working for `expires_in`

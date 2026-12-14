@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::*;
+use futures_util::StreamExt;
 use konedrive_dbus::accounts::{AccountProxy, AccountsProxy, FolderProxy};
 use konedrive_dbus::testing::TestBus;
 use konedrive_dbus::{ACCOUNT_INTERFACE_NAME, FOLDER_INTERFACE_NAME};
@@ -63,6 +64,31 @@ async fn exposes_initial_properties() {
     let folder = FolderProxy::new(&s.client, s.proxy.inner().path().to_owned()).await.unwrap();
     assert_eq!(folder.overall().await.unwrap(), konedrive_dbus::overall::Reason::SignedOut.into());
     assert_eq!(folder.sync_reason().await.unwrap(), "");
+}
+
+/// A setting of the folder is said once, before the call answers: by the call, through what
+/// the folder's own task sends, which then does not send it again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_folder_setting_is_said_once() {
+    let s = setup(Duration::from_secs(5)).await;
+    let path = s.proxy.inner().path().to_owned();
+    let properties = zbus::fdo::PropertiesProxy::builder(&s.client)
+        .destination(konedrive_dbus::SERVICE_NAME)
+        .unwrap()
+        .path(path.clone())
+        .unwrap()
+        .build()
+        .await
+        .unwrap();
+    let mut changed = properties.receive_properties_changed().await.unwrap();
+    let folder = FolderProxy::builder(&s.client).path(path).unwrap().cache_properties(zbus::proxy::CacheProperties::No).build().await.unwrap();
+    folder.set_ignore_patterns(&["*.tmp"]).await.unwrap();
+    let mut carrying = 0;
+    while let Ok(Some(signal)) = tokio::time::timeout(Duration::from_millis(500), changed.next()).await {
+        carrying += usize::from(signal.args().unwrap().changed_properties.contains_key("IgnorePatterns"));
+    }
+    assert_eq!(carrying, 1);
+    assert_eq!(folder.ignore_patterns().await.unwrap(), ["*.tmp"]);
 }
 
 /// The daemon's build, as `konedrivectl --version` and the window read it.

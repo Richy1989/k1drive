@@ -21,12 +21,9 @@ konedrive-text = { path = "../konedrive-text" }
 # The tray: StatusNotifierItem on zbus and tokio, one item per account (design §5.1).
 ksni = "0.3"
 libc.workspace = true
-# The check for a newer release on GitHub (ReleaseCheck).
-reqwest.workspace = true
 # KDE's places file, read with the place of each entry kept (PlacesEntries).
 roxmltree = "0.21"
 serde.workspace = true
-serde_json.workspace = true
 # The Fluent style as it comes, drawn by Skia (the only renderer that draws Fedora's COLRv1
 # emoji), on winit for Wayland and X11. `unstable-winit-030` gives the window's activation
 # token and its focus; it ties the build to this one Slint version, as the testing crate does.
@@ -56,7 +53,6 @@ i-slint-backend-testing = "=1.19.1"
 # are checked against.
 konedrive-tree = { path = "../konedrive-tree" }
 tempfile.workspace = true
-wiremock.workspace = true
 
 [lints]
 workspace = true

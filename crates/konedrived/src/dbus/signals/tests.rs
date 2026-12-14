@@ -21,7 +21,7 @@ async fn a_hundred_changes_in_a_second_are_at_most_five_messages() {
     let log = Arc::clone(&sent);
     tokio::spawn(coalesce(state.subscribe(), transfers.subscribe(), Sent::default(), move |changed| {
         log.lock().unwrap().push(changed);
-        std::future::ready(())
+        std::future::ready(true)
     }));
     // What a client that applies every message holds.
     let held = |sent: &[Changed]| -> BTreeMap<&'static str, Value<'static>> {
@@ -69,9 +69,9 @@ async fn the_overall_state_is_sent_when_it_changes_and_not_again_when_it_does_no
     let log = Arc::clone(&sent);
     let (mut states, mut accounts, mut downloads) = (state.subscribe(), account.subscribe(), transfers.subscribe());
     let shown = seen(&mut states, &mut accounts, &mut downloads);
-    tokio::spawn(emit_at_once(states, accounts, downloads, shown, Sent::default(), move |changed| {
+    tokio::spawn(emit_at_once(states, accounts, downloads, LastSentFolderProperties::new(shown, Sent::default()), move |changed| {
         log.lock().unwrap().push(changed);
-        std::future::ready(())
+        std::future::ready(true)
     }));
     // The messages sent since the last call that say something of the whole: each the
     // decided properties it carries. The counters sent ahead of an `Overall`, and what is
@@ -180,14 +180,14 @@ async fn a_reason_is_not_sent_ahead_of_the_count_it_speaks_of() {
     let from = seen(&mut states, &mut accounts, &mut downloads);
     let counters: Sent = Arc::new(tokio::sync::Mutex::new(from.clone()));
     let log = Arc::clone(&sent);
-    tokio::spawn(emit_at_once(states, accounts, downloads, from, Arc::clone(&counters), move |changed| {
+    tokio::spawn(emit_at_once(states, accounts, downloads, LastSentFolderProperties::new(from, Arc::clone(&counters)), move |changed| {
         log.lock().unwrap().push(changed);
-        std::future::ready(())
+        std::future::ready(true)
     }));
     let log = Arc::clone(&sent);
     tokio::spawn(coalesce(state.subscribe(), transfers.subscribe(), counters, move |changed| {
         log.lock().unwrap().push(changed);
-        std::future::ready(())
+        std::future::ready(true)
     }));
     let settle = || tokio::time::sleep(Duration::from_millis(10));
     // Where in the log the messages that carry `name` of `interface` are, with its value.
@@ -241,9 +241,9 @@ async fn what_a_change_says_of_the_folder_and_of_the_whole_goes_out_in_one_messa
     let log = Arc::clone(&sent);
     let (mut states, mut accounts, mut downloads) = (state.subscribe(), account.subscribe(), transfers.subscribe());
     let shown = seen(&mut states, &mut accounts, &mut downloads);
-    tokio::spawn(emit_at_once(states, accounts, downloads, shown, Sent::default(), move |changed| {
+    tokio::spawn(emit_at_once(states, accounts, downloads, LastSentFolderProperties::new(shown, Sent::default()), move |changed| {
         log.lock().unwrap().push(changed);
-        std::future::ready(())
+        std::future::ready(true)
     }));
     let settle = || tokio::time::sleep(Duration::from_millis(10));
     // The folder's part of each message sent since the last call.
@@ -283,4 +283,27 @@ async fn what_a_change_says_of_the_folder_and_of_the_whole_goes_out_in_one_messa
     assert_eq!(paused.len(), 1, "{paused:?}");
     assert_eq!(names(&paused[0]), BTreeSet::from(["Paused", "SyncReason"]), "{paused:?}");
     assert_eq!(paused[0]["SyncReason"], Value::from("paused"));
+}
+
+/// A message that could not go out is not taken for sent: what it held goes with the next
+/// change, and once it went, not again.
+#[tokio::test]
+async fn what_could_not_be_sent_goes_with_the_next_change() {
+    let sent = LastSentFolderProperties::default();
+    let with_thumbnails = || Seen {
+        snapshot: SyncSnapshot { settings: crate::status::snapshot::FolderSettings { thumbnails: true, ..Default::default() }, ..SyncSnapshot::default() },
+        ..Seen::default()
+    };
+    let tried = Mutex::new(Vec::new());
+    let emit = |goes: bool| {
+        let tried = &tried;
+        move |changed: Changed| {
+            tried.lock().unwrap().push(changed.get(konedrive_dbus::FOLDER_INTERFACE_NAME).is_some_and(|folder| folder.contains_key("Thumbnails")));
+            std::future::ready(goes)
+        }
+    };
+    send_at_once(&sent, with_thumbnails, &mut emit(false)).await;
+    send_at_once(&sent, with_thumbnails, &mut emit(true)).await;
+    send_at_once(&sent, with_thumbnails, &mut emit(true)).await;
+    assert_eq!(*tried.lock().unwrap(), [true, true]);
 }

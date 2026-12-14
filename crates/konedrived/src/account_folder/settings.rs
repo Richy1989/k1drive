@@ -8,6 +8,7 @@ use super::{Persist, SyncError, SyncService};
 use crate::conditions::running::Settings;
 use crate::config::ConfigError;
 use crate::local::{IgnoreList, SharedIgnore};
+use crate::status::snapshot::FolderSettings;
 
 /// The ignore list `config.toml` gives the account, or the defaults.
 pub(super) fn configured_ignore(persist: &Persist) -> SharedIgnore {
@@ -15,11 +16,20 @@ pub(super) fn configured_ignore(persist: &Persist) -> SharedIgnore {
     IgnoreList::configured(account.as_ref().and_then(|a| a.ignore.as_deref())).shared()
 }
 
+/// What is published of `run` and `ignore` (`Folder.Thumbnails`, `FreeSpaceReserve`,
+/// `IgnorePatterns`).
+pub(super) fn folder_settings(run: &Settings, ignore: &IgnoreList) -> FolderSettings {
+    FolderSettings { thumbnails: run.thumbnails, free_space_reserve_gb: run.free_space_reserve_gb, ignore_patterns: ignore.patterns().to_vec() }
+}
+
 impl SyncService {
-    /// The account's own settings that decide what runs (`Folder.Thumbnails`,
-    /// `Folder.FreeSpaceReserve`).
-    pub(crate) fn run_settings(&self) -> Settings {
-        self.running.settings()
+    /// Publishes the settings as they are taken now (`Folder.Thumbnails`, `FreeSpaceReserve`,
+    /// `IgnorePatterns`; `docs/design/writes.md` §3 for the ignore list): every change of them
+    /// is shown by this.
+    fn publish_settings(&self) {
+        // Read under the state's own lock: of two changes at once, the one published last
+        // read last, so what is published is what is taken.
+        self.state.update_if_changed(|s| s.settings = folder_settings(&self.running.settings(), &crate::panic::read(&self.ignore)));
     }
 
     /// `SetThumbnails`, `SetFreeSpaceReserve`, `Pause`, `Resume`: `change` is written to the account's section of
@@ -59,6 +69,7 @@ impl SyncService {
         })
         .await
         .map_err(|e| SyncError::Io(format!("the settings task failed: {e}")))??;
+        self.publish_settings();
         self.show_pause();
         Ok(())
     }
@@ -73,11 +84,6 @@ impl SyncService {
             parts.sync_plan_wake.wake(crate::sync_parts::sync_plan_wake::WakeCause::SendingHoldChanged);
         }
         Ok(())
-    }
-
-    /// `IgnorePatterns`: the account's ignore list (`docs/design/writes.md` §3).
-    pub(crate) fn ignore_patterns(&self) -> Vec<String> {
-        crate::panic::read(&self.ignore).patterns().to_vec()
     }
 
     /// `SetIgnorePatterns(patterns)`: the account's ignore list from now on,
@@ -112,6 +118,7 @@ impl SyncService {
         })
         .await
         .map_err(|e| SyncError::Io(format!("the settings task failed: {e}")))??;
+        self.publish_settings();
         // A folder whose mount is served, running or stopped, has its rows gone over once and its plan woken:
         // the list holds for what was made before it changed too.
         if let Some(parts) = self.view().parts {

@@ -1,5 +1,9 @@
 use std::sync::Arc;
 
+use konedrive_proxy::http_client::HttpClient;
+use konedrive_proxy::proxy_resolver::ProxyResolver;
+use konedrive_proxy::proxy_setting::ProxySetting;
+use konedrive_proxy::testing::TestSocksProxy;
 use serde_json::json;
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
@@ -67,13 +71,13 @@ async fn next_sent(server: &mut Server) -> String {
 fn the_notification_url_becomes_the_socket_io_websocket_url() {
     let url = Url::parse("https://f3hb0mpua.svc.ms/notifications?token=abc&applicationId=x").unwrap();
     let (target, namespace) = websocket_target(&url).unwrap();
-    assert_eq!(target, "wss://f3hb0mpua.svc.ms/socket.io/?EIO=4&transport=websocket&token=abc&applicationId=x");
+    assert_eq!(target.as_str(), "https://f3hb0mpua.svc.ms/socket.io/?EIO=4&transport=websocket&token=abc&applicationId=x");
     assert_eq!(namespace, "/notifications");
 
-    let url = Url::parse("http://127.0.0.1:8080/?t=1").unwrap();
-    assert_eq!(websocket_target(&url).unwrap(), ("ws://127.0.0.1:8080/socket.io/?EIO=4&transport=websocket&t=1".into(), "/".into()));
-    let url = Url::parse("https://host.example/a/b/").unwrap();
-    assert_eq!(websocket_target(&url).unwrap(), ("wss://host.example/socket.io/?EIO=4&transport=websocket".into(), "/a/b".into()));
+    let target = |url: &str| websocket_target(&Url::parse(url).unwrap()).map(|(target, namespace)| (target.to_string(), namespace)).unwrap();
+    assert_eq!(target("http://127.0.0.1:8080/?t=1"), ("http://127.0.0.1:8080/socket.io/?EIO=4&transport=websocket&t=1".into(), "/".into()));
+    assert_eq!(target("https://host.example/a/b/"), ("https://host.example/socket.io/?EIO=4&transport=websocket".into(), "/a/b".into()));
+    assert_eq!(target("http://[::1]:8080/n"), ("http://[::1]:8080/socket.io/?EIO=4&transport=websocket".into(), "/n".into()));
     assert!(matches!(websocket_target(&Url::parse("ftp://host/x").unwrap()), Err(SocketEnd::BadUrl(_))));
 }
 
@@ -93,7 +97,7 @@ async fn it_joins_both_namespaces_and_reports_a_notification() {
         ],
     )
     .await;
-    let mut socket = NotificationSocket::connect(&server.url).await.unwrap();
+    let mut socket = NotificationSocket::connect(&server.url, &HttpClient::direct()).await.unwrap();
     let uri = (&mut server.uri).await.unwrap();
     assert_eq!(uri, "/socket.io/?EIO=4&transport=websocket&token=secret");
     assert_eq!(socket.ping_interval(), Duration::from_millis(25_000));
@@ -118,7 +122,7 @@ async fn pings_are_answered_and_silence_ends_the_connection() {
         vec![Message::text(r#"0{"sid":"s","upgrades":[],"pingInterval":300,"pingTimeout":200}"#), Message::text("2")],
     )
     .await;
-    let mut socket = NotificationSocket::connect(&server.url).await.unwrap();
+    let mut socket = NotificationSocket::connect(&server.url, &HttpClient::direct()).await.unwrap();
     let started = Instant::now();
     let end = tokio::time::timeout(Duration::from_secs(5), async {
         let pinger = server.send.clone();
@@ -143,7 +147,7 @@ async fn pings_are_answered_and_silence_ends_the_connection() {
 #[tokio::test]
 async fn a_close_ends_the_connection_with_its_reason() {
     let server = server("/notifications", vec![Message::text(OPEN)]).await;
-    let mut socket = NotificationSocket::connect(&server.url).await.unwrap();
+    let mut socket = NotificationSocket::connect(&server.url, &HttpClient::direct()).await.unwrap();
     server
         .send
         .send(Message::Close(Some(tungstenite::protocol::CloseFrame {
@@ -155,7 +159,7 @@ async fn a_close_ends_the_connection_with_its_reason() {
     assert_eq!(end, Err(SocketEnd::Closed("going away (1001)".into())));
 
     let server2 = self::server("/notifications", vec![Message::text(OPEN), Message::text("1")]).await;
-    let mut socket = NotificationSocket::connect(&server2.url).await.unwrap();
+    let mut socket = NotificationSocket::connect(&server2.url, &HttpClient::direct()).await.unwrap();
     let end = tokio::time::timeout(Duration::from_secs(5), socket.notification()).await.unwrap();
     assert!(matches!(end, Err(SocketEnd::Closed(_))), "{end:?}");
 }
@@ -164,20 +168,20 @@ async fn a_close_ends_the_connection_with_its_reason() {
 async fn a_malformed_frame_ends_the_connection() {
     for bad in [Message::text("x"), Message::text(r#"42/notifications,[notification"#), Message::binary(vec![1, 2])] {
         let server = server("/notifications", vec![Message::text(OPEN), bad]).await;
-        let mut socket = NotificationSocket::connect(&server.url).await.unwrap();
+        let mut socket = NotificationSocket::connect(&server.url, &HttpClient::direct()).await.unwrap();
         let end = tokio::time::timeout(Duration::from_secs(5), socket.notification()).await.unwrap();
         assert!(matches!(end, Err(SocketEnd::Malformed(_))), "{end:?}");
     }
     // A server that does not open the Engine.IO session is refused at once.
     let server = server("/notifications", vec![Message::text("40")]).await;
-    let err = NotificationSocket::connect(&server.url).await.err().unwrap();
+    let err = NotificationSocket::connect(&server.url, &HttpClient::direct()).await.err().unwrap();
     assert!(matches!(err, SocketEnd::Malformed(_)), "{err:?}");
 }
 
 #[tokio::test]
 async fn a_refused_namespace_ends_the_connection() {
     let server = server("/notifications", vec![Message::text(OPEN), Message::text(r#"44/notifications,{"message":"no"}"#)]).await;
-    let mut socket = NotificationSocket::connect(&server.url).await.unwrap();
+    let mut socket = NotificationSocket::connect(&server.url, &HttpClient::direct()).await.unwrap();
     let end = tokio::time::timeout(Duration::from_secs(5), socket.notification()).await.unwrap();
     assert!(matches!(end, Err(SocketEnd::Refused(_))), "{end:?}");
 }
@@ -188,14 +192,30 @@ async fn no_server_is_a_connect_failure_without_the_query() {
     let addr = listener.local_addr().unwrap();
     drop(listener);
     let url = Url::parse(&format!("http://{addr}/notifications?token=secret")).unwrap();
-    let err = NotificationSocket::connect(&url).await.err().unwrap();
+    let err = NotificationSocket::connect(&url, &HttpClient::direct()).await.err().unwrap();
     assert!(matches!(err, SocketEnd::Connect(_)), "{err:?}");
     assert!(!err.to_string().contains("secret"), "{err}");
 }
 
+#[tokio::test]
+async fn the_websocket_goes_through_the_proxy() {
+    let mut server = server("/notifications", vec![Message::text(OPEN), Message::text(r#"42/notifications,["notification","{}"]"#)]).await;
+    let proxy = TestSocksProxy::start().await;
+    let resolver = ProxyResolver::new(ProxySetting::Manual(proxy.address().into()), None, Default::default());
+    let base = Url::parse("http://127.0.0.1:9/").unwrap();
+    let drive = DriveClient::new(base, Arc::new(StaticToken::new("T")), &HttpClient::new(&resolver, "konedrive-test"));
+
+    let mut socket = NotificationSocket::connect(&server.url, drive.http()).await.unwrap();
+    assert_eq!(next_sent(&mut server).await, "40");
+    let heard = tokio::time::timeout(Duration::from_secs(5), socket.notification()).await.unwrap();
+    assert_eq!(heard, Ok(()));
+    let port = server.url.port().unwrap();
+    assert_eq!(proxy.seen(), [format!("127.0.0.1:{port}")]);
+}
+
 fn client(server: &MockServer) -> DriveClient {
     let base = Url::parse(&format!("{}/", server.uri())).unwrap();
-    DriveClient::new(base, Arc::new(StaticToken::new("T"))).unwrap()
+    DriveClient::new(base, Arc::new(StaticToken::new("T")), &HttpClient::direct())
 }
 
 #[tokio::test]

@@ -76,8 +76,10 @@ impl DesktopNotifications {
     }
 
     async fn listen(self, clicked: fn(NoticeClick)) -> zbus::Result<()> {
+        // The server's own: the name it owns is the interface's.
         let rule = zbus::MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
+            .sender(SERVER)?
             .interface(SERVER)?
             .path(SERVER_PATH)?
             .build();

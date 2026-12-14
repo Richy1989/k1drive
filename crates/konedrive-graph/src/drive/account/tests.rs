@@ -1,3 +1,4 @@
+use konedrive_proxy::http_client::HttpClient;
 use serde_json::json;
 use wiremock::matchers::{header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -11,7 +12,7 @@ use crate::token::StaticToken;
 
 /// The client's own token is not the one these calls send.
 fn graph(server: &MockServer) -> DriveClient {
-    DriveClient::new(Url::parse(&format!("{}/", server.uri())).unwrap(), Arc::new(StaticToken::new("the client's own"))).unwrap()
+    DriveClient::new(Url::parse(&format!("{}/", server.uri())).unwrap(), Arc::new(StaticToken::new("the client's own")), &HttpClient::direct())
 }
 
 async fn mock_get(server: &MockServer, route: &str, status: u16, body: serde_json::Value) {

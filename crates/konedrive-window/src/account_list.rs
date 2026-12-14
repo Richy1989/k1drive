@@ -8,7 +8,7 @@ use zbus::zvariant::OwnedObjectPath;
 use crate::account_connection::AccountEvent;
 use crate::account_record::{AccountRecord, Effects};
 use crate::app_registration::AppRegistration;
-use crate::daemon_connection::{Call, DaemonCall, DaemonEvent};
+use crate::daemon_connection::{Call, DaemonCall, DaemonEvent, ManualProxy};
 use crate::properties::{take, Properties};
 use crate::sign_in_wait::{FailedSignIn, ServiceBuild, SignInEnd, SignInRequest, SignInStep, SignInWait};
 
@@ -48,6 +48,16 @@ impl ListEffects {
 }
 
 /// The accounts, the one shown, and what is under way for them as a whole.
+/// The manual proxy as it is edited in Settings ([`AccountList::manual_proxy_edit`]); what is
+/// typed is the page's.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ManualProxyEdit {
+    /// Its Save was sent and is not answered yet: Save and Cancel wait.
+    pub is_saving: bool,
+    /// Why the service refused its last Save, shown above it; empty for none.
+    pub refusal: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct AccountList {
     /// `Accounts` answered, and its owner has not left since.
@@ -61,6 +71,20 @@ pub struct AccountList {
 
     pub pause_on_metered: bool,
     pub on_battery: String,
+    /// `Accounts.Proxy`: `system`, `none` or `manual`.
+    pub proxy: String,
+    /// `Accounts.ProxyAddress`: the manual proxy's address kept; empty for none.
+    pub proxy_address: String,
+    /// `Accounts.ProxyUserName`: the user name the manual proxy is logged in with; empty for
+    /// none.
+    pub proxy_user_name: String,
+    /// The manual proxy is being edited in Settings: from Edit, or from Manual chosen with
+    /// none kept, until a Save goes through or Cancel. Settings shows Manual meanwhile,
+    /// whatever `proxy` says.
+    pub manual_proxy_edit: Option<ManualProxyEdit>,
+    /// `Accounts.NewerRelease`: a release newer than the service, its version and its page;
+    /// both empty for none.
+    pub newer_release: (String, String),
     /// Trouble that belongs to no account.
     pub last_error: String,
     /// What the last change of a setting could not do.
@@ -98,6 +122,11 @@ impl AccountList {
             commit: commit.to_owned(),
             pause_on_metered: true,
             on_battery: "power-saver".to_owned(),
+            proxy: "system".to_owned(),
+            proxy_address: String::new(),
+            proxy_user_name: String::new(),
+            manual_proxy_edit: None,
+            newer_release: Default::default(),
             last_error: String::new(),
             action_error: String::new(),
             records: Vec::new(),
@@ -244,6 +273,17 @@ impl AccountList {
                 }
                 ListEffects::default()
             }
+            DaemonEvent::ManualProxySet(answer) => {
+                match answer {
+                    Ok(()) => self.manual_proxy_edit = None,
+                    Err(refusal) => {
+                        if let Some(edit) = &mut self.manual_proxy_edit {
+                            *edit = ManualProxyEdit { is_saving: false, refusal };
+                        }
+                    }
+                }
+                ListEffects::default()
+            }
             DaemonEvent::Removed { path: _, answer } => {
                 let path = self.removing.take();
                 if let Err(error) = answer {
@@ -275,6 +315,10 @@ impl AccountList {
         take(properties, "LastError", &mut self.last_error);
         take(properties, "OnBattery", &mut self.on_battery);
         take(properties, "PauseOnMetered", &mut self.pause_on_metered);
+        take(properties, "Proxy", &mut self.proxy);
+        take(properties, "ProxyAddress", &mut self.proxy_address);
+        take(properties, "ProxyUserName", &mut self.proxy_user_name);
+        take(properties, "NewerRelease", &mut self.newer_release);
         let mut list: Option<Vec<OwnedObjectPath>> = None;
         if let Some(value) = properties.get("List").and_then(|value| value.try_clone().ok()) {
             list = Vec::<OwnedObjectPath>::try_from(value).ok();
@@ -418,6 +462,63 @@ impl AccountList {
     pub fn set_on_battery(&mut self, choice: &str) -> ListEffects {
         self.action_error.clear();
         ListEffects::call(DaemonCall::SetOnBattery(choice.to_owned()))
+    }
+
+    /// `system`, `none` or `manual`, chosen in Settings. Manual with no manual proxy kept asks
+    /// the service nothing: it is edited at once ([`edit_manual_proxy`](Self::edit_manual_proxy)).
+    /// Another choice ends an editing; none is taken while a Save waits for its answer, which
+    /// is that editing's.
+    pub fn choose_proxy(&mut self, choice: &str) -> ListEffects {
+        if self.is_saving_manual_proxy() {
+            return ListEffects::default();
+        }
+        self.action_error.clear();
+        if choice == "manual" && self.proxy_address.is_empty() {
+            return self.edit_manual_proxy();
+        }
+        self.manual_proxy_edit = None;
+        ListEffects::call(DaemonCall::SetProxy(choice.to_owned()))
+    }
+
+    /// Edit: the manual proxy is edited, from what is kept.
+    pub fn edit_manual_proxy(&mut self) -> ListEffects {
+        self.manual_proxy_edit.get_or_insert_with(ManualProxyEdit::default);
+        ListEffects::default()
+    }
+
+    /// Save, or Enter: the manual proxy as typed goes to the service, which keeps it and goes
+    /// through it. Nothing more is sent until it answers.
+    pub fn save_manual_proxy(&mut self, typed: ManualProxy) -> ListEffects {
+        match &mut self.manual_proxy_edit {
+            Some(edit) if !edit.is_saving => {
+                edit.is_saving = true;
+                ListEffects::call(DaemonCall::SetManualProxy(typed))
+            }
+            _ => ListEffects::default(),
+        }
+    }
+
+    /// Cancel: what is kept stays, and is shown again, with the service's choice.
+    pub fn cancel_manual_proxy(&mut self) -> ListEffects {
+        if !self.is_saving_manual_proxy() {
+            self.manual_proxy_edit = None;
+        }
+        ListEffects::default()
+    }
+
+    /// Whether a Save of the manual proxy waits for the service's answer.
+    fn is_saving_manual_proxy(&self) -> bool {
+        self.manual_proxy_edit.as_ref().is_some_and(|edit| edit.is_saving)
+    }
+
+    /// The choice Settings shows: Manual while the manual proxy is edited, the service's
+    /// otherwise.
+    pub fn shown_proxy(&self) -> &str {
+        if self.manual_proxy_edit.is_some() {
+            "manual"
+        } else {
+            &self.proxy
+        }
     }
 
     /// Why `label` cannot be the name of an account (the one at `except` aside); empty when it

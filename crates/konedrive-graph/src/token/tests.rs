@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use futures_util::FutureExt;
+use konedrive_proxy::http_client::HttpClient;
 
 use serde_json::json;
 use url::Url;
@@ -54,7 +55,7 @@ fn manager(server: &MockServer, store: Arc<MemoryStore>) -> (TokenManager, State
 /// The client of the app registration `client_id`, signing in at `tenant` on `server`.
 fn client(server: &MockServer, tenant: &str, client_id: &str) -> OAuthClient {
     let base = Url::parse(&format!("{}/", server.uri())).unwrap();
-    OAuthClient::new(reqwest::Client::new(), Endpoints { login: base.clone(), graph: base }.authority(tenant), client_id.into())
+    OAuthClient::new(HttpClient::direct(), Endpoints { login: base.clone(), graph: base }.authority(tenant), client_id.into())
 }
 
 fn response(access: &str, expires_in: u64) -> TokenResponse {
@@ -248,7 +249,7 @@ async fn a_token_endpoint_that_does_not_answer_is_unreachable_and_keeps_the_sess
     let store = Arc::new(MemoryStore::with_token("RT0"));
     let tokens = TokenManager::new(store.clone(), state.clone());
     let nobody = Url::parse("http://127.0.0.1:9/common/oauth2/v2.0/").unwrap();
-    tokens.set_oauth(Some(OAuthClient::new(reqwest::Client::new(), nobody, "cid".into())));
+    tokens.set_oauth(Some(OAuthClient::new(HttpClient::direct(), nobody, "cid".into())));
     assert!(matches!(tokens.access_token().await, Err(AuthError::Unreachable(_))));
     assert_eq!(store.current().as_deref(), Some("RT0"));
     assert_eq!(state.get().state, SignInState::SignedIn);

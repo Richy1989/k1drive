@@ -20,9 +20,9 @@ use reqwest::header;
 use serde::Deserialize;
 
 use super::item::parse_graph_time;
-use super::send::{Auth, Throttle};
+use super::send::{Auth, Bound, Throttle};
 use super::write::{done, WriteError};
-use super::{DriveClient, DriveError};
+use super::{DriveClient, DriveError, API_TIMEOUT};
 
 /// One revision of a file, as OneDrive describes it. Each field but the id may be missing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,8 +110,8 @@ impl DriveClient {
             .push(revision_id)
             .push("restoreVersion");
         let response = self
-            .send(Auth::Account, Throttle::Return, || {
-                self.api
+            .send(&url, Auth::Account, Throttle::Return, Bound::Whole(API_TIMEOUT), |client| {
+                client
                     .post(url.clone())
                     .header(header::IF_MATCH, if_match)
                     .header(header::CONTENT_TYPE, "application/json")

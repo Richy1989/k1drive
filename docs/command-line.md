@@ -134,6 +134,30 @@ konedrivectl settings on-battery [sync | power-saver | pause]
 Without a choice, `settings on-metered` and `settings on-battery` show the setting. Both hold for
 every account.
 
+## Proxy
+
+```
+konedrivectl settings proxy [system | none | manual | <address>] [--user <name>]
+```
+
+Without a choice, it shows the proxy every account connects through, and a manual proxy kept for
+later. `system` follows the system's settings, `none` goes direct, and `manual` goes through the
+manual proxy kept. An address, `http://`, `https://` or `socks5://` with a host and a port, such
+as `http://proxy.example:3128`, is gone through and kept, with no login. `--user <name>`, with an
+address or with `manual` for the one kept, gives the login the proxy asks for. The password is
+asked for in the terminal and not shown as you type it, or read from the first line of the input
+when that is not a terminal; an empty one keeps the password saved for the same address and user.
+It is never given on the command line, and it is kept in the system's wallet. `system` keeps the
+manual proxy's login; `none` forgets it, and keeps the address. A password the wallet cannot
+delete then stays there, with a warning in the journal: in KWallet Manager or Seahorse, remove the
+item "KOneDrive: the proxy's password" whose `proxy` and `user` are that proxy's address and user
+name (every proxy password has that label). A change applies at once.
+
+## New versions
+
+The service asks GitHub once a day whether a new version of KOneDrive is out. Nothing is
+downloaded or installed. When one is out, `status` says so on a `Release:` line, with its page.
+
 ## Other
 
 ```
@@ -146,14 +170,14 @@ konedrivectl --version                          # this program's version and the
 
 **The window's own settings** are in `~/.config/konedriverc`, under `[General]`. The window reads
 them when it starts. To change one by hand, quit KOneDrive, edit the file, and start KOneDrive
-again. For example, to turn off the check for new versions:
+again. For example, to hide the folder from the file manager's places:
 
 ```
 [General]
-CheckForNewVersions=false
+ShowInPlaces=false
 ```
 
-The other keys are `ShowDownloadProgress`, `ShowInPlaces` and `TrayIconPerAccount`. Start at login
+The other keys are `ShowDownloadProgress` and `TrayIconPerAccount`. Start at login
 is the file `~/.config/autostart/org.konedrive.KOneDrive.desktop`: delete it to turn it off.
 
 ## For scripts

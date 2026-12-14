@@ -4,6 +4,8 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
+use konedrive_proxy::proxy_setting::ProxySetting;
+
 use crate::config::atomic::write_atomic;
 use crate::config::migrate::V1Config;
 use crate::config::{
@@ -257,6 +259,24 @@ impl ConfigStore {
         self.update(|config| {
             config.take_old_hold_settings();
             config.on_battery = Some(choice.as_str().to_owned());
+            Ok(())
+        })
+    }
+
+    /// `Accounts.SetProxy`'s and `Accounts.SetManualProxy`'s write: `proxy`, and for a manual
+    /// proxy its address and its user name. `system` keeps both; `none` keeps the address and
+    /// drops the user name. Never the password.
+    pub fn set_proxy(&self, setting: &ProxySetting) -> Result<(), ConfigError> {
+        self.update(|config| {
+            config.proxy = Some(setting.choice().to_owned());
+            match setting {
+                ProxySetting::Manual(server) => {
+                    config.proxy_address = Some(server.address.to_string());
+                    config.proxy_user_name = server.login.as_ref().map(|login| login.user().to_owned());
+                }
+                ProxySetting::NoProxy => config.proxy_user_name = None,
+                ProxySetting::System => {}
+            }
             Ok(())
         })
     }

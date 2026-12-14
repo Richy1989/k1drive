@@ -4,14 +4,71 @@ use zbus::object_server::SignalEmitter;
 use zbus::zvariant::{ObjectPath, OwnedObjectPath};
 use zbus::{interface, Connection};
 
+use crate::conditions::running::HoldSettings;
 use crate::config::{AppRegistration, Mode};
+use crate::daemon::manager::{AccountManager, ProxyConfiguration};
+use crate::daemon::release_check::NewerRelease;
 use crate::dbus::fault::Fault;
+use crate::dbus::properties::PropertiesChangedSender;
 use konedrive_dbus::Refusal;
-use crate::daemon::manager::AccountManager;
 
 /// `org.konedrive.Accounts` (`dbus/org.konedrive.Accounts.xml`).
 pub struct Accounts {
     pub(crate) manager: Arc<AccountManager>,
+    /// Its properties of [`PROPERTIES`] as last sent: the watcher of the manager
+    /// (`dbus::export::OnBus`) and the calls send through it alike.
+    pub(crate) sent: Arc<PropertiesChangedSender<AccountsSnapshot>>,
+}
+
+impl Accounts {
+    /// Sends what of its properties changed: a call's change before its answer, a new
+    /// account before `SignInFinished` says it.
+    pub(crate) async fn send_changed(&self) {
+        self.sent.send_changed(|| AccountsSnapshot::of(&self.manager)).await;
+    }
+}
+
+/// What `Accounts`' properties are read from, as the manager holds it at one moment.
+pub(crate) struct AccountsSnapshot {
+    list: Vec<OwnedObjectPath>,
+    hold: HoldSettings,
+    proxy: ProxyConfiguration,
+    newer_release: Option<NewerRelease>,
+}
+
+impl AccountsSnapshot {
+    pub(crate) fn of(manager: &AccountManager) -> Self {
+        Self {
+            list: manager.paths(),
+            hold: manager.hold_settings(),
+            proxy: manager.proxy_configuration(),
+            newer_release: manager.newer_release(),
+        }
+    }
+}
+
+const ACCOUNTS: &str = konedrive_dbus::ACCOUNTS_INTERFACE_NAME;
+
+crate::dbus::properties::properties! {
+    /// What `Accounts` emits by itself, read as its getters read it: every property but
+    /// `LastError`, `Version` and `Commit`, which do not change while it is on the bus. All
+    /// one change changed goes out in one `PropertiesChanged`: a new manual proxy's `Proxy`
+    /// never without its `ProxyAddress`.
+    PROPERTIES<AccountsSnapshot>:
+    LIST: Vec<OwnedObjectPath> = ACCOUNTS, "List", |s| s.list.clone();
+    PAUSE_ON_METERED: bool = ACCOUNTS, "PauseOnMetered", |s| s.hold.pause_on_metered;
+    ON_BATTERY: String = ACCOUNTS, "OnBattery", |s| s.hold.on_battery.as_str().to_owned();
+    /// `system`, `none` or `manual`.
+    PROXY: String = ACCOUNTS, "Proxy", |s| s.proxy.setting.choice().to_owned();
+    /// The manual proxy's address, kept while `Proxy` is `system` or `none` too; empty when
+    /// none was given.
+    PROXY_ADDRESS: String = ACCOUNTS, "ProxyAddress", |s| s.proxy.manual.as_ref().map(ToString::to_string).unwrap_or_default();
+    /// The user name the manual proxy is logged in with; empty for none. Its password is
+    /// in no property.
+    PROXY_USER_NAME: String = ACCOUNTS, "ProxyUserName", |s| s.proxy.manual.as_ref().map_or_else(String::new, |server| server.user().to_owned());
+    /// A release newer than the running service: its version and its page; both empty when
+    /// there is none.
+    NEWER_RELEASE: (String, String) = ACCOUNTS, "NewerRelease", |s| s.newer_release.clone().map(|newer| (newer.version, newer.page)).unwrap_or_default();
 }
 
 /// What a sign-in for a new account is asked for: the app registration `client_id` at
@@ -68,45 +125,82 @@ impl Accounts {
     #[zbus(signal)]
     pub async fn sign_in_finished(emitter: &SignalEmitter<'_>, sign_in: u32, outcome: &str, message: &str, account: ObjectPath<'_>) -> zbus::Result<()>;
 
-    async fn remove(
-        &self,
-        account: ObjectPath<'_>,
-        #[zbus(connection)] connection: &Connection,
-        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
-    ) -> Result<(), Fault> {
+    async fn remove(&self, account: ObjectPath<'_>, #[zbus(connection)] connection: &Connection) -> Result<(), Fault> {
         self.manager.remove(&account, connection).await?;
-        self.list_changed(&emitter).await?;
+        self.send_changed().await;
         Ok(())
     }
 
     /// Whether every account holds back on a metered connection; written to `config.toml`.
-    async fn set_pause_on_metered(&self, on: bool, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> Result<(), Fault> {
+    async fn set_pause_on_metered(&self, on: bool) -> Result<(), Fault> {
         self.manager.set_pause_on_metered(on).await?;
-        self.pause_on_metered_changed(&emitter).await?;
+        self.send_changed().await;
         Ok(())
     }
 
     /// What every account does on battery: `sync`, `power-saver` or `pause`; refused
     /// `InvalidArgs` otherwise. Written to `config.toml`.
-    async fn set_on_battery(&self, choice: &str, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> Result<(), Fault> {
+    async fn set_on_battery(&self, choice: &str) -> Result<(), Fault> {
         self.manager.set_on_battery(choice).await?;
-        self.on_battery_changed(&emitter).await?;
+        self.send_changed().await;
         Ok(())
     }
 
+    /// Which proxy every connection goes through: `system`, `none`, or `manual` for the manual
+    /// proxy kept; refused `InvalidArgs` with the reason otherwise. Written to `config.toml`,
+    /// and taken at once.
+    async fn set_proxy(&self, proxy: &str) -> Result<(), Fault> {
+        self.manager.set_proxy(proxy).await?;
+        self.send_changed().await;
+        Ok(())
+    }
+
+    /// The manual proxy from now on, gone through at once: `address`, and the login it asks
+    /// for, `user_name` and `password`, two empty strings for none; a password left empty is
+    /// the one kept for the same address and user name. Refused `InvalidArgs` with the reason,
+    /// which never repeats the password, and `Failed` when the wallet cannot keep it. The
+    /// address and the user name are written to `config.toml`, the password to the wallet.
+    async fn set_manual_proxy(&self, address: &str, user_name: &str, password: &str) -> Result<(), Fault> {
+        self.manager.set_manual_proxy(address, user_name, password).await?;
+        self.send_changed().await;
+        Ok(())
+    }
+
+    // The properties it emits by itself: each a row of `PROPERTIES`, which says what it is.
+
     #[zbus(property)]
     async fn list(&self) -> Vec<OwnedObjectPath> {
-        self.manager.paths()
+        LIST.read_from(&AccountsSnapshot::of(&self.manager))
     }
 
     #[zbus(property)]
     async fn pause_on_metered(&self) -> bool {
-        self.manager.hold_settings().pause_on_metered
+        PAUSE_ON_METERED.read_from(&AccountsSnapshot::of(&self.manager))
     }
 
     #[zbus(property)]
     async fn on_battery(&self) -> String {
-        self.manager.hold_settings().on_battery.as_str().to_owned()
+        ON_BATTERY.read_from(&AccountsSnapshot::of(&self.manager))
+    }
+
+    #[zbus(property)]
+    async fn proxy(&self) -> String {
+        PROXY.read_from(&AccountsSnapshot::of(&self.manager))
+    }
+
+    #[zbus(property)]
+    async fn proxy_address(&self) -> String {
+        PROXY_ADDRESS.read_from(&AccountsSnapshot::of(&self.manager))
+    }
+
+    #[zbus(property)]
+    async fn proxy_user_name(&self) -> String {
+        PROXY_USER_NAME.read_from(&AccountsSnapshot::of(&self.manager))
+    }
+
+    #[zbus(property)]
+    async fn newer_release(&self) -> (String, String) {
+        NEWER_RELEASE.read_from(&AccountsSnapshot::of(&self.manager))
     }
 
     #[zbus(property)]

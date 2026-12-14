@@ -8,6 +8,7 @@ use clap::Parser;
 use konedrived::config::{Config, DriveId};
 use konedrive_graph::drive::{DriveClient, UploadTarget};
 use konedrive_graph::token::StaticToken;
+use konedrive_proxy::http_client::HttpClient;
 use reqwest::Method;
 use serde_json::{json, Value};
 use url::Url;
@@ -481,7 +482,7 @@ async fn bootstrapped(server: &MockServer) -> (Arc<Guard>, proxy::Proxy, DriveCl
     let guard = Arc::new(Guard::new(Caps::default(), "run-1".into()));
     let upstream = Url::parse(&format!("{}/", server.uri())).unwrap();
     let proxy = proxy::start(upstream, Arc::clone(&guard)).await.unwrap();
-    let drive = DriveClient::new(proxy.base.clone(), Arc::new(StaticToken::new("RW"))).unwrap();
+    let drive = DriveClient::new(proxy.base.clone(), Arc::new(StaticToken::new("RW")), &HttpClient::direct());
     assert_eq!(drive.item("root").await.unwrap().id, "ROOT");
     guard.arm();
     assert_eq!(checks::bootstrap(&drive, &guard, "ROOT", "run-1").await, Ok("RUN".to_owned()));
@@ -498,7 +499,7 @@ async fn nothing_is_written_through_the_proxy_before_the_preflight_passes() {
     Mock::given(method("POST")).respond_with(ResponseTemplate::new(201)).mount(&server).await;
     let guard = Arc::new(Guard::new(Caps::default(), "run-1".into()));
     let proxy = proxy::start(Url::parse(&format!("{}/", server.uri())).unwrap(), Arc::clone(&guard)).await.unwrap();
-    let drive = DriveClient::new(proxy.base.clone(), Arc::new(StaticToken::new("RW"))).unwrap();
+    let drive = DriveClient::new(proxy.base.clone(), Arc::new(StaticToken::new("RW")), &HttpClient::direct());
     assert!(drive.create_folder("root", TOP).await.is_err());
     assert!(guard.refused().is_some());
     assert!(server.received_requests().await.unwrap().is_empty());

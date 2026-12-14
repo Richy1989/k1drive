@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use konedrive_proxy::http_client::HttpClient;
 use serde_json::json;
 use url::Url;
 use wiremock::matchers::{header, method, path, query_param};
@@ -11,7 +12,7 @@ use crate::token::StaticToken;
 
 fn client(server: &MockServer) -> DriveClient {
     let base = Url::parse(&format!("{}/", server.uri())).unwrap();
-    DriveClient::new(base, Arc::new(StaticToken::new("T"))).unwrap()
+    DriveClient::new(base, Arc::new(StaticToken::new("T")), &HttpClient::direct())
 }
 
 const REVISIONS: &str = "/me/drive/items/F!1/versions";

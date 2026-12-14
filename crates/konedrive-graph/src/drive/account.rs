@@ -7,8 +7,8 @@ use serde::de::DeserializeOwned;
 use serde::Deserialize;
 
 use super::error::{classify, Detail, Kind, Status};
-use super::send::{Auth, Throttle};
-use super::{DriveClient, DriveError, DriveQuota};
+use super::send::{Auth, Bound, Throttle};
+use super::{DriveClient, DriveError, DriveQuota, API_TIMEOUT};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Profile {
@@ -65,7 +65,7 @@ impl DriveClient {
     async fn account_json<T: DeserializeOwned>(&self, route: &str, token: &str) -> Result<T, DriveError> {
         let url = self.base.join(route).map_err(|e| DriveError::Failed(e.to_string().into()))?;
         let route = route.split_once('?').map_or(route, |(path, _)| path);
-        let response = self.send(Auth::Bearer(token), Throttle::Pass, || self.api.get(url.clone())).await?;
+        let response = self.send(&url, Auth::Bearer(token), Throttle::Pass, Bound::Whole(API_TIMEOUT), |client| client.get(url.clone())).await?;
         let status = Status::of(&response);
         if status.is_success() {
             return response

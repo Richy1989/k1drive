@@ -67,7 +67,7 @@ impl View {
             current: current_index.map_or(-1, |index| index as i32),
             current_id: record.map(|record| record.id.as_str()).unwrap_or_default().into(),
             version_line: list.version_line().into(),
-            newer_release: app.newer_release.as_str().into(),
+            newer_release: list.newer_release.0.as_str().into(),
             release_url: RELEASES_PAGE.into(),
             service_version_line: list.daemon_build_mismatch().into(),
             dialog: match &app.dialog {

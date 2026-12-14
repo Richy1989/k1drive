@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use konedrive_graph::token::StaticToken;
+use konedrive_proxy::http_client::HttpClient;
 use serde_json::json;
 use tokio::io::AsyncReadExt;
 use wiremock::matchers::{method, path, path_regex};
@@ -17,7 +18,7 @@ async fn serve(mut item: serde_json::Value, bytes: &[u8]) -> (MockServer, GraphS
     Mock::given(method("GET")).and(path_regex("/items/A1$")).respond_with(ResponseTemplate::new(200).set_body_json(item)).mount(&server).await;
     Mock::given(method("GET")).and(path("/bytes-of-a1")).respond_with(ResponseTemplate::new(200).set_body_bytes(bytes)).mount(&server).await;
     let base = url::Url::parse(&format!("{}/", server.uri())).unwrap();
-    let drive = DriveClient::new(base, Arc::new(StaticToken::new("T"))).unwrap();
+    let drive = DriveClient::new(base, Arc::new(StaticToken::new("T")), &HttpClient::direct());
     (server, GraphSource::new(drive))
 }
 

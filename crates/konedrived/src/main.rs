@@ -49,6 +49,8 @@ async fn main() -> anyhow::Result<()> {
         thumbnails: Some(paths.thumbnails.clone()),
         drive: konedrived::daemon::manager::own_drive(),
         bus: Arc::new(konedrived::dbus::export::OnBus),
+        proxy_environment: konedrive_proxy::system_proxy::ProxyEnvironment::of_process(),
+        latest_release: url::Url::parse(konedrived::daemon::release_check::LATEST_RELEASE).ok(),
     };
     // `config.toml` migrated, every account's folder taken up, every object exported, and
     // only then the bus name claimed: a D-Bus-activated client's first call is never answered from

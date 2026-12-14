@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use konedrive_graph::oauth::Endpoints;
+use konedrive_proxy::http_client::HttpClient;
 
 #[cfg(test)]
 use crate::account::secret::V1_LABEL;
@@ -18,7 +19,8 @@ use crate::config::{ConfigStore, Paths, MIGRATED_LABEL};
 
 /// One account in a configuration of its own under `dir` (`config.toml`, and the account's
 /// files in `accounts/<id>/`): the configuration's first account, or a new one called
-/// `Personal`. It signs in with the app registration `config.toml` gives it, or konedrive's own.
+/// `Personal`. It signs in with the app registration `config.toml` gives it, or konedrive's own,
+/// and connects through no proxy.
 pub async fn single_account(
     dir: &Path,
     endpoints: Endpoints,
@@ -32,7 +34,7 @@ pub async fn single_account(
         None => config.add_account(MIGRATED_LABEL)?.id,
     };
     let account_paths = paths.account(&id).ok_or_else(|| anyhow::anyhow!("{id:?} is not an account id"))?;
-    AccountService::new(config, &id, account_paths, endpoints, secrets, sign_in_timeout)
+    Ok(AccountService::new(config, &id, account_paths, endpoints, secrets, sign_in_timeout, &HttpClient::direct()))
 }
 
 /// A wallet in memory: each slot's label and secret.

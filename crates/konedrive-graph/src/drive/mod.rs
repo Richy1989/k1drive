@@ -17,6 +17,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::TryStreamExt;
+use konedrive_proxy::http_client::HttpClient;
 use reqwest::header;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -32,7 +33,7 @@ pub use upload::{ChunkOutcome, SessionProgress, UploadSession, UploadTarget, CHU
 pub use write::{ItemChange, WriteError, MAX_RETRY_AFTER};
 
 use error::{classify, graph_error, Kind};
-use send::{Auth, Throttle};
+use send::{Auth, Bound, Throttle};
 
 use crate::pool::{Direction, TransferPool};
 use crate::reachability::Reachability;
@@ -84,22 +85,25 @@ pub enum Thumbnail {
 /// or malicious answer.
 const MAX_THUMBNAIL_BYTES: u64 = 8 * 1024 * 1024;
 
+/// The bound on a metadata call, its answer read: an answer is small.
+const API_TIMEOUT: Duration = Duration::from_secs(60);
+
 /// The bound on one upload request: a 10 MiB fragment in 10 minutes needs
-/// about 140 kbit/s.
+/// about 140 kbit/s. On the whole request rather than on a stall, since nothing comes
+/// back while the body goes out.
 const UPLOAD_REQUEST_TIMEOUT: Duration = Duration::from_secs(600);
 
+/// The longest a download or a thumbnail waits for its answer, and then for each piece of
+/// its body: a large file takes minutes, but a connection this still has stalled.
+const STALL_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Graph and OneDrive's requests of one account. They go through the service's
+/// [`HttpClient`], and so through the proxy each host goes through; each one is bounded in
+/// time as it is sent ([`send::Bound`]). No redirect is followed by the client: `/content`'s
+/// `302` is read rather than followed with a token.
 #[derive(Clone)]
 pub struct DriveClient {
-    /// Metadata calls: a total timeout, because an answer is small.
-    api: reqwest::Client,
-    /// Content: no total timeout — a large file takes minutes — but a read
-    /// timeout, so a stalled connection is noticed. Never follows redirects,
-    /// so `/content`'s `302` can be read rather than followed with a token.
-    content: reqwest::Client,
-    /// Upload fragments, up to 10 MiB each, to a session's own URL: never
-    /// the token, never a redirect. A bound on the whole request rather than
-    /// a read timeout, since nothing comes back while the body goes out.
-    upload: reqwest::Client,
+    http: HttpClient,
     base: Url,
     tokens: Arc<dyn TokenSource>,
     retry: RetryPolicy,
@@ -149,28 +153,17 @@ struct QuotaBody {
 }
 
 impl DriveClient {
-    /// `base` is Graph's root, ending in `/` (`https://graph.microsoft.com/v1.0/`).
-    pub fn new(base: Url, tokens: Arc<dyn TokenSource>) -> anyhow::Result<Self> {
-        let agent = concat!("konedrive/", env!("CARGO_PKG_VERSION"));
-        let api = reqwest::Client::builder()
-            .user_agent(agent)
-            .connect_timeout(Duration::from_secs(15))
-            .timeout(Duration::from_secs(60))
-            .build()?;
-        let content = reqwest::Client::builder()
-            .user_agent(agent)
-            .connect_timeout(Duration::from_secs(15))
-            .read_timeout(Duration::from_secs(60))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?;
-        let upload = reqwest::Client::builder()
-            .user_agent(agent)
-            .connect_timeout(Duration::from_secs(15))
-            .timeout(UPLOAD_REQUEST_TIMEOUT)
-            .redirect(reqwest::redirect::Policy::none())
-            .build()?;
+    /// `base` is Graph's root, ending in `/` (`https://graph.microsoft.com/v1.0/`); `http` is
+    /// the service's client, whose connections it shares.
+    pub fn new(base: Url, tokens: Arc<dyn TokenSource>, http: &HttpClient) -> Self {
         let pool = TransferPool::new(crate::pool::DEFAULT_CEILING);
-        Ok(Self { api, content, upload, base, tokens, retry: RetryPolicy::default(), pool, reachability: Reachability::new() })
+        Self { http: http.clone(), base, tokens, retry: RetryPolicy::default(), pool, reachability: Reachability::new() }
+    }
+
+    /// The client its requests go through, and the notification socket
+    /// ([`socket::NotificationSocket::connect`]).
+    pub fn http(&self) -> &HttpClient {
+        &self.http
     }
 
     /// This client reports into `pool`, the account's.
@@ -249,7 +242,7 @@ impl DriveClient {
     /// carried no download URL.
     pub async fn content_url(&self, id: &str) -> Result<String, DriveError> {
         let url = self.item_url(id, Some("content"))?;
-        let response = self.send(Auth::Account, Throttle::Wait, || self.content.get(url.clone())).await?;
+        let response = self.send(&url, Auth::Account, Throttle::Wait, Bound::Whole(API_TIMEOUT), |client| client.get(url.clone())).await?;
         let status = Status::of(&response);
         if status.is_redirection() {
             return response
@@ -282,8 +275,8 @@ impl DriveClient {
             None => None,
         };
         let response = self
-            .send(Auth::Link, Throttle::Wait, || {
-                let request = self.content.get(url.clone());
+            .send(&url, Auth::Link, Throttle::Wait, Bound::Stall(STALL_TIMEOUT), |client| {
+                let request = client.get(url.clone());
                 match &range {
                     Some(range) => request.header(header::RANGE, range.as_str()),
                     None => request,
@@ -344,7 +337,7 @@ impl DriveClient {
     pub async fn thumbnail(&self, id: &str, size: &str) -> Result<Thumbnail, DriveError> {
         let mut url = self.item_url(id, Some("thumbnails"))?;
         url.path_segments_mut().map_err(|()| DriveError::Failed("the Graph base URL cannot take a path".into()))?.push("0").push(size).push("content");
-        let response = self.send(Auth::Account, Throttle::Wait, || self.content.get(url.clone())).await?;
+        let response = self.send(&url, Auth::Account, Throttle::Wait, Bound::Stall(STALL_TIMEOUT), |client| client.get(url.clone())).await?;
         let response = if response.status().is_redirection() {
             let location = response
                 .headers()
@@ -354,7 +347,7 @@ impl DriveClient {
                 .to_owned();
             let redirected = Url::parse(&location)
                 .map_err(|e| DriveError::Failed(format!("a thumbnail redirect cannot be parsed: {e}").into()))?;
-            self.send(Auth::Link, Throttle::Wait, || self.content.get(redirected.clone())).await?
+            self.send(&redirected, Auth::Link, Throttle::Wait, Bound::Stall(STALL_TIMEOUT), |client| client.get(redirected.clone())).await?
         } else {
             response
         };
@@ -381,9 +374,9 @@ impl DriveClient {
         if response.content_length().is_some_and(|len| len > MAX_THUMBNAIL_BYTES) {
             return Ok(Thumbnail::None);
         }
-        let mut stream = response.bytes_stream();
+        let mut stream = Box::pin(stalling(response));
         let mut buf = Vec::new();
-        while let Some(chunk) = stream.try_next().await.map_err(|e| DriveError::Transient(e.without_url().to_string().into()))? {
+        while let Some(chunk) = stream.try_next().await.map_err(|e| DriveError::Transient(e.to_string().into()))? {
             self.pool.moved(Direction::Down, chunk.len() as u64);
             buf.extend_from_slice(&chunk);
             if buf.len() as u64 > MAX_THUMBNAIL_BYTES {
@@ -394,7 +387,7 @@ impl DriveClient {
     }
 
     async fn get_json<T: DeserializeOwned>(&self, url: Url) -> Result<T, DriveError> {
-        let response = self.send(Auth::Account, Throttle::Wait, || self.api.get(url.clone())).await?;
+        let response = self.send(&url, Auth::Account, Throttle::Wait, Bound::Whole(API_TIMEOUT), |client| client.get(url.clone())).await?;
         let status = Status::of(&response);
         if status.is_success() {
             return response
@@ -415,10 +408,7 @@ impl DriveClient {
     /// A download's body, its bytes counted into the pool's speed as they are read.
     fn body(&self, response: reqwest::Response) -> Box<dyn AsyncRead + Send + Unpin> {
         let pool = Arc::clone(&self.pool);
-        let stream = response
-            .bytes_stream()
-            .inspect_ok(move |chunk| pool.moved(Direction::Down, chunk.len() as u64))
-            .map_err(|e| std::io::Error::other(e.without_url()));
+        let stream = stalling(response).inspect_ok(move |chunk| pool.moved(Direction::Down, chunk.len() as u64));
         Box::new(tokio_util::io::StreamReader::new(Box::pin(stream)))
     }
 
@@ -483,6 +473,19 @@ fn refused(message: String, status: Status, code: &str) -> DriveError {
 }
 
 /// The first byte of `Content-Range: bytes <first>-<last>/<size>`.
+/// `response`'s body, piece by piece: a piece that does not come within [`STALL_TIMEOUT`]
+/// ends it with an error. An error is told without the URL, which may carry a token.
+fn stalling(response: reqwest::Response) -> impl futures_util::Stream<Item = std::io::Result<tokio_util::bytes::Bytes>> + Send {
+    futures_util::stream::try_unfold(response, |mut response| async move {
+        match tokio::time::timeout(STALL_TIMEOUT, response.chunk()).await {
+            Ok(Ok(Some(chunk))) => Ok(Some((chunk, response))),
+            Ok(Ok(None)) => Ok(None),
+            Ok(Err(e)) => Err(std::io::Error::other(e.without_url())),
+            Err(_) => Err(std::io::Error::new(std::io::ErrorKind::TimedOut, format!("nothing came for {} s", STALL_TIMEOUT.as_secs()))),
+        }
+    })
+}
+
 fn content_range_start(headers: &header::HeaderMap) -> Option<u64> {
     let value = headers.get(header::CONTENT_RANGE)?.to_str().ok()?;
     let range = value.strip_prefix("bytes ")?;

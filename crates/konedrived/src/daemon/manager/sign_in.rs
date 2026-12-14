@@ -117,10 +117,9 @@ impl AccountManager {
     ) -> Result<(u32, A), ManagerError> {
         // The account could not be written at the end: said before the sign-in is started.
         self.config.check_writable().map_err(|e| ManagerError::Failed(e.to_string()))?;
-        let http = attempt::http_client().map_err(|e| ManagerError::Failed(e.to_string()))?;
-        let graph = attempt::graph(&self.options.endpoints).map_err(|e| ManagerError::Failed(e.to_string()))?;
+        let graph = attempt::graph(&self.options.endpoints, &self.http);
         let access = new_account_access(mode);
-        let oauth = attempt::oauth_client(http, &self.options.endpoints, &registration, access.scope);
+        let oauth = attempt::oauth_client(self.http.clone(), &self.options.endpoints, &registration, access.scope);
         let (attempt, told) = start(oauth).await.map_err(|failure| ManagerError::Failed(failure.to_string()))?;
         let _changing = self.changing.lock().await;
         // Nothing refuses this one from here on: the one under way gives way to it.

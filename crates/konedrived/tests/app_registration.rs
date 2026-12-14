@@ -368,8 +368,8 @@ async fn each_account_refreshes_and_signs_in_with_its_own_registration() {
             endpoints(&server),
             std::sync::Arc::new(konedrive_graph::secret::MemoryStore::with_token(token)),
             Duration::from_secs(10),
+            &konedrive_proxy::http_client::HttpClient::direct(),
         )
-        .unwrap()
     };
     let first = account("First", own_registration(), "RT0");
     let second = account("Second", new_registration(), "RT-NEW");

@@ -96,11 +96,26 @@ fn the_free_space_typed_is_a_whole_number_in_its_range() {
 fn settings_show_the_daemons_choices() {
     let mut list = list();
     list.on_battery = "pause".into();
-    let data = app_settings(&list, &DesktopSettings { check_versions: true, ..DesktopSettings::default() });
+    let data = app_settings(&list, &DesktopSettings::default());
     assert_eq!(data.on_battery, 2);
-    assert!(data.check_versions && data.pause_on_metered && data.available);
+    assert!(data.pause_on_metered && data.available);
     list.on_battery = "odd".into();
     assert_eq!(app_settings(&list, &DesktopSettings::default()).on_battery, 0);
+
+    let shown = |list: &AccountList| {
+        let data = app_settings(list, &DesktopSettings::default());
+        (data.proxy, data.proxy_address.to_string())
+    };
+    assert_eq!(shown(&list), (0, String::new()));
+    (list.proxy, list.proxy_address) = ("none".into(), "socks5://proxy.example:1080".into());
+    assert_eq!(shown(&list), (1, "socks5://proxy.example:1080".into()));
+    list.proxy = "manual".into();
+    assert_eq!(shown(&list).0, 2);
+    (list.proxy, list.proxy_address) = ("system".into(), String::new());
+    list.manual_proxy_edit = Some(crate::account_list::ManualProxyEdit { is_saving: true, refusal: String::new() });
+    assert_eq!(shown(&list), (2, String::new()), "Manual, while it is edited");
+    let data = app_settings(&list, &DesktopSettings::default());
+    assert!(data.proxy_editing && data.proxy_saving && data.proxy_refusal.is_empty());
 }
 
 #[test]

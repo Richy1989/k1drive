@@ -19,10 +19,13 @@
 //! - A connection that ends is tried again after 1, 2, 4 … 60 s (`Timing`), and the poller is
 //!   told at once that the socket is down; the first connection up after such a drop asks
 //!   for one cycle, since events during the gap are lost.
+//! - The socket goes through the drive's proxy (`docs/design/accounts.md` §12). A change of
+//!   the proxy renews it at once, as above, and ends a wait before the next try.
 
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use konedrive_proxy::proxy_setting::ProxySetting;
 use tokio::sync::{watch, Notify};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -135,6 +138,7 @@ enum End {
 }
 
 async fn run(ctx: LiveContext, timing: Timing, wake: Arc<Notify>, cancel: CancellationToken) {
+    let mut proxy = ctx.drive.http().resolver().changes();
     let mut failures = 0u32;
     // A connection was up and ended: the next one asks for a cycle (events were lost).
     let mut dropped = false;
@@ -150,6 +154,8 @@ async fn run(ctx: LiveContext, timing: Timing, wake: Arc<Notify>, cancel: Cancel
             continue;
         }
         ctx.show(LiveChanges::Connecting);
+        // The socket opened now goes the way chosen now: only a change after this renews it.
+        proxy.borrow_and_update();
         let opened = tokio::select! {
             opened = open(&ctx.drive) => opened,
             () = cancel.cancelled() => return,
@@ -158,7 +164,7 @@ async fn run(ctx: LiveContext, timing: Timing, wake: Arc<Notify>, cancel: Cancel
             Ok(opened) => opened,
             Err(why) => {
                 said(failures, &why);
-                if !back_off(&timing, &mut failures, &wake, &cancel).await {
+                if !back_off(&timing, &mut failures, &wake, &mut proxy, &cancel).await {
                     return;
                 }
                 continue;
@@ -169,7 +175,7 @@ async fn run(ctx: LiveContext, timing: Timing, wake: Arc<Notify>, cancel: Cancel
             continue;
         }
         let mut link = Link { ctx: &ctx, failures: &mut failures, dropped: &mut dropped, up: false };
-        let end = serve(&mut link, &timing, endpoint, socket, &wake, &cancel).await;
+        let end = serve(&mut link, &timing, endpoint, socket, &wake, &mut proxy, &cancel).await;
         let was_up = link.up;
         ctx.set_up(false);
         match end {
@@ -184,7 +190,7 @@ async fn run(ctx: LiveContext, timing: Timing, wake: Arc<Notify>, cancel: Cancel
                     said(failures, &format!("{why} (before the connection was up)"));
                 }
                 ctx.show(LiveChanges::Connecting);
-                if !back_off(&timing, &mut failures, &wake, &cancel).await {
+                if !back_off(&timing, &mut failures, &wake, &mut proxy, &cancel).await {
                     return;
                 }
             }
@@ -227,7 +233,7 @@ async fn close(socket: NotificationSocket) {
 /// The endpoint, and a connection to it.
 async fn open(drive: &DriveClient) -> Result<(SocketEndpoint, NotificationSocket), String> {
     let endpoint = drive.socket_endpoint().await.map_err(|e| format!("cannot get the notification endpoint: {e}"))?;
-    let socket = NotificationSocket::connect(&endpoint.notification_url).await.map_err(|e| e.to_string())?;
+    let socket = NotificationSocket::connect(&endpoint.notification_url, drive.http()).await.map_err(|e| e.to_string())?;
     Ok((endpoint, socket))
 }
 
@@ -241,26 +247,35 @@ fn said(failures: u32, why: &str) {
     }
 }
 
-/// Waits 1, 2, 4 … s after the `failures`-th failure in a row, or until a wake-up. False when
-/// cancelled.
-async fn back_off(timing: &Timing, failures: &mut u32, wake: &Notify, cancel: &CancellationToken) -> bool {
+/// Waits 1, 2, 4 … s after the `failures`-th failure in a row, or until a wake-up or a change
+/// of the proxy. False when cancelled.
+async fn back_off(
+    timing: &Timing,
+    failures: &mut u32,
+    wake: &Notify,
+    proxy: &mut watch::Receiver<ProxySetting>,
+    cancel: &CancellationToken,
+) -> bool {
     let wait = timing.backoff.saturating_mul(1u32 << (*failures).min(16)).min(timing.backoff_max);
     *failures = failures.saturating_add(1);
     tokio::select! {
         () = tokio::time::sleep(wait) => true,
         () = wake.notified() => true,
+        Ok(()) = proxy.changed() => true,
         () = cancel.cancelled() => false,
     }
 }
 
 /// Keeps one connection: it counts as up at its first ping (or after `settle`), events
-/// become cycles, the endpoint is renewed before it expires, and a stop closes it.
+/// become cycles, the endpoint is renewed before it expires and at a change of the proxy, and
+/// a stop closes it.
 async fn serve(
     link: &mut Link<'_>,
     timing: &Timing,
     mut endpoint: SocketEndpoint,
     mut socket: NotificationSocket,
     wake: &Notify,
+    proxy: &mut watch::Receiver<ProxySetting>,
     cancel: &CancellationToken,
 ) -> End {
     let ctx = link.ctx;
@@ -314,6 +329,11 @@ async fn serve(
                 if ctx.stopped() {
                     break End::Stopped;
                 }
+            }
+            // The socket open now still goes the old way: it is renewed through the new one.
+            Ok(()) = proxy.changed() => {
+                tracing::info!(host = %endpoint.host(), "the proxy changed: the notification socket is opened again");
+                renew = Instant::now();
             }
             () = cancel.cancelled() => break End::Cancelled,
         }

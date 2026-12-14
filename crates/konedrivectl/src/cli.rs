@@ -37,7 +37,7 @@ pub(crate) enum Cmd {
         command: AccountCmd,
     },
     /// Show or change the settings every account shares: what they do on a metered
-    /// connection and on battery
+    /// connection and on battery, and the proxy they connect through
     Settings {
         #[command(subcommand)]
         command: SettingsCmd,
@@ -189,6 +189,19 @@ pub(crate) enum SettingsCmd {
     OnBattery {
         #[arg(value_parser = ["sync", "power-saver", "pause"])]
         choice: Option<String>,
+    },
+    /// Show or change the proxy every account connects through: the system's settings
+    /// (system), none, or a manual proxy: an address given, which is kept from then on, or
+    /// the one kept (manual)
+    Proxy {
+        /// system, none, manual, or an address: http://, https:// or socks5://, with a host
+        /// and a port, such as http://proxy.example:3128
+        proxy: Option<String>,
+        /// The user name the manual proxy asks for, with an address or manual: its password
+        /// is asked for then, and kept in the wallet. Without it, an address given asks for no
+        /// login
+        #[arg(long, value_name = "NAME")]
+        user: Option<String>,
     },
 }
 

@@ -103,6 +103,18 @@ pub struct SyncSnapshot {
     pub upload_queue: UploadQueueStatus,
     pub pause: PauseStatus,
     pub transfers: TransferStatus,
+    pub settings: FolderSettings,
+}
+
+/// The account's own settings, as they are taken (`account_folder/settings.rs`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FolderSettings {
+    /// `Thumbnails`.
+    pub thumbnails: bool,
+    /// `FreeSpaceReserve`.
+    pub free_space_reserve_gb: u64,
+    /// `IgnorePatterns`.
+    pub ignore_patterns: Vec<String>,
 }
 
 /// The folder's registration, worked out from the folder's state in one place

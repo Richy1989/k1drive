@@ -71,6 +71,7 @@ use konedrive_graph::oauth::{grants_writes, is_read_only, scopes_for, Endpoints,
 use crate::account::secret::SecretStore;
 use crate::account::state::{AccountSnapshot, ModeNote, SignInState, StateHandle};
 use konedrive_graph::token::{AuthError, TokenManager};
+use konedrive_proxy::http_client::HttpClient;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AccountError {
@@ -279,7 +280,7 @@ pub struct AccountService {
     /// the accounts manager wires the folder up, and in tests without one.
     uploads: std::sync::Mutex<Option<Weak<dyn AccountFolder>>>,
     endpoints: Endpoints,
-    http: reqwest::Client,
+    http: HttpClient,
     /// Graph, for [`Self::graph`]. Its own transfer pool, which nothing else uses.
     graph: DriveClient,
     secrets: Arc<dyn SecretStore>,
@@ -306,7 +307,8 @@ struct SignInAttempt {
 
 impl AccountService {
     /// Account `id` of `config`, with its files at `paths` and its refresh token in
-    /// `secrets`. Its label, mode and app registration are what `config.toml` says now.
+    /// `secrets`, connecting through the service's `http`. Its label, mode and app
+    /// registration are what `config.toml` says now.
     pub fn new(
         config: Arc<ConfigStore>,
         id: &AccountId,
@@ -314,8 +316,8 @@ impl AccountService {
         endpoints: Endpoints,
         secrets: Arc<dyn SecretStore>,
         sign_in_timeout: Duration,
-    ) -> anyhow::Result<Arc<Self>> {
-        let http = attempt::http_client()?;
+        http: &HttpClient,
+    ) -> Arc<Self> {
         let label = config.account(id).map(|a| a.label).unwrap_or_default();
         let registration = config.app_registration(id);
         // Read-only until startup has read what the last token was valid for.
@@ -325,7 +327,7 @@ impl AccountService {
             ..AccountSnapshot::default()
         });
         let tokens = Arc::new(TokenManager::new(secrets.clone(), state.clone()));
-        let graph = DriveClient::new(endpoints.graph.clone(), Arc::clone(&tokens) as Arc<dyn konedrive_graph::token::TokenSource>)?;
+        let graph = DriveClient::new(endpoints.graph.clone(), Arc::clone(&tokens) as Arc<dyn konedrive_graph::token::TokenSource>, http);
         let cache_lock = Arc::new(std::sync::Mutex::new(()));
         let quota = Quota::new(state.clone(), Some(keep_quota(paths.account_cache.clone(), Arc::clone(&cache_lock))));
         let service = Arc::new_cyclic(|me: &Weak<Self>| Self {
@@ -338,7 +340,7 @@ impl AccountService {
             quota,
             uploads: std::sync::Mutex::new(None),
             endpoints,
-            http,
+            http: http.clone(),
             graph,
             secrets,
             tokens,
@@ -358,7 +360,7 @@ impl AccountService {
                 service.note_granted(asked, granted);
             }
         }));
-        Ok(service)
+        service
     }
 
     pub fn id(&self) -> &AccountId {
@@ -408,9 +410,13 @@ impl AccountService {
     }
 
     /// A read-only Graph drive client for the sync side, on this account's
-    /// tokens.
-    pub(crate) fn drive(&self) -> anyhow::Result<konedrive_graph::drive::DriveClient> {
-        konedrive_graph::drive::DriveClient::new(self.endpoints.graph.clone(), Arc::clone(&self.tokens) as Arc<dyn konedrive_graph::token::TokenSource>)
+    /// tokens, through the service's client.
+    pub(crate) fn drive(&self) -> konedrive_graph::drive::DriveClient {
+        konedrive_graph::drive::DriveClient::new(
+            self.endpoints.graph.clone(),
+            Arc::clone(&self.tokens) as Arc<dyn konedrive_graph::token::TokenSource>,
+            &self.http,
+        )
     }
 
     /// The client the account's own questions go through (who is signed in, which drive it

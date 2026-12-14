@@ -1,6 +1,17 @@
 use konedrive_dbus::overall::{Overall, Reason};
 use super::{decide_read_only_asked, mode_shown_text, read_only_asked_text, status_text, AccountStatus, ReadOnlyAsked};
 
+/// `status` says a newer release with its page, and nothing when there is none.
+#[test]
+fn the_newer_release_line_says_the_version_and_its_page() {
+    let page = "https://github.com/kartas39/konedrive/releases/tag/v0.4.0";
+    assert_eq!(
+        super::newer_release_line(&("0.4.0".into(), page.into())),
+        format!("Release:    KOneDrive 0.4.0 is out: {page}\n")
+    );
+    assert_eq!(super::newer_release_line(&Default::default()), "");
+}
+
 /// `sync status` says whether changes from OneDrive arrive live, and nothing
 /// while the socket is off (the pause or the hold says why).
 #[test]

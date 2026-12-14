@@ -1,4 +1,5 @@
-//! Refresh-token storage: Secret Service (KWallet on Plasma). The tests' wallet, in memory, is
+//! Refresh-token storage: Secret Service (KWallet on Plasma), which keeps the manual proxy's
+//! password too ([`Slot::ProxyPassword`]). The tests' wallet, in memory, is
 //! `crate::account::testing::MemoryWallet`.
 //!
 //! Each account keeps its token in an item of its own ([`Slot::Account`]); version 1's one
@@ -15,7 +16,7 @@ use crate::config::{AccountId, ConfigError, ConfigStore};
 
 pub use konedrive_graph::secret::{SecretError, SecretStore};
 
-/// Where a refresh token is kept in the wallet.
+/// Where a secret is kept in the wallet: a refresh token, or the manual proxy's password.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Slot {
     /// Version 1's one item: `application=konedrive, kind=refresh-token`.
@@ -24,6 +25,10 @@ pub enum Slot {
     /// A `kind` of its own, because a search matches every item whose attributes *include*
     /// the ones asked for: a search for version 1's item would otherwise find these too.
     Account(AccountId),
+    /// The password of the manual proxy at `address` for `user`: `application=konedrive,
+    /// kind=proxy-password, proxy=<address>, user=<user>`. By both, so that a password is
+    /// only ever given to the proxy it was given for (`daemon::manager::proxy`).
+    ProxyPassword { address: String, user: String },
 }
 
 /// The wallet, item by item.
@@ -158,18 +163,20 @@ pub struct SecretServiceWallet {
     v1_kind: &'static str,
     /// Every account's `kind`.
     account_kind: &'static str,
+    /// The proxy's password's `kind`.
+    proxy_kind: &'static str,
 }
 
 impl SecretServiceWallet {
     #[allow(clippy::new_without_default)]
     pub fn new() -> Self {
-        Self { v1_kind: "refresh-token", account_kind: "account-refresh-token" }
+        Self { v1_kind: "refresh-token", account_kind: "account-refresh-token", proxy_kind: "proxy-password" }
     }
 
     /// Other `kind` attributes keep test items apart from the real tokens.
     #[cfg(test)]
     pub(crate) fn for_tests() -> Self {
-        Self { v1_kind: "test-refresh-token", account_kind: "test-account-refresh-token" }
+        Self { v1_kind: "test-refresh-token", account_kind: "test-account-refresh-token", proxy_kind: "test-proxy-password" }
     }
 
     fn attributes(&self, slot: &Slot) -> HashMap<&'static str, String> {
@@ -181,6 +188,11 @@ impl SecretServiceWallet {
             Slot::Account(id) => {
                 attributes.insert("kind", self.account_kind.to_owned());
                 attributes.insert("account", id.to_string());
+            }
+            Slot::ProxyPassword { address, user } => {
+                attributes.insert("kind", self.proxy_kind.to_owned());
+                attributes.insert("proxy", address.clone());
+                attributes.insert("user", user.clone());
             }
         }
         attributes

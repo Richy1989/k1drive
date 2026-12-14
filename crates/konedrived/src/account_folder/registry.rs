@@ -57,12 +57,19 @@ pub struct Registry {
     pub(super) registering: tokio::sync::Mutex<()>,
     /// What every account was told last; one that is added later is told what it is then.
     told: Mutex<Told>,
+    /// The hold's settings, as told, for whoever follows them (`Accounts`' properties).
+    hold_settings: tokio::sync::watch::Sender<HoldSettings>,
 }
 
 impl Registry {
     /// No account yet.
     pub fn new() -> Arc<Self> {
-        Arc::new(Self { accounts: Mutex::new(Vec::new()), registering: tokio::sync::Mutex::new(()), told: Mutex::new(Told::default()) })
+        Arc::new(Self {
+            accounts: Mutex::new(Vec::new()),
+            registering: tokio::sync::Mutex::new(()),
+            told: Mutex::new(Told::default()),
+            hold_settings: tokio::sync::watch::Sender::new(HoldSettings::default()),
+        })
     }
 
     /// Makes `account` one of the daemon's, after every other: it is told the
@@ -109,11 +116,17 @@ impl Registry {
         crate::panic::lock(&self.told).hold
     }
 
+    /// Each change of [`hold_settings`](Self::hold_settings), once every account was told it.
+    pub fn hold_settings_watch(&self) -> tokio::sync::watch::Receiver<HoldSettings> {
+        self.hold_settings.subscribe()
+    }
+
     /// The hold's settings, one pair for every account (`Accounts.SetPauseOnMetered`,
     /// `SetOnBattery`): every account works its hold out again, and a change ends its
     /// `SyncAnyway`.
     pub fn set_hold_settings(&self, hold: HoldSettings) {
         self.tell(|told| told.hold = hold);
+        self.hold_settings.send_if_modified(|said| std::mem::replace(said, hold) != hold);
     }
 
     /// What the machine's sources say now: every account works its hold out again.

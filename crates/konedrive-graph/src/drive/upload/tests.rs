@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use konedrive_proxy::http_client::HttpClient;
 use serde_json::json;
 use wiremock::matchers::{body_json, header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -14,7 +15,7 @@ const MAY_2_TEXT: &str = "2024-05-02T10:00:00Z";
 
 fn client(server: &MockServer) -> DriveClient {
     let base = Url::parse(&format!("{}/", server.uri())).unwrap();
-    DriveClient::new(base, Arc::new(StaticToken::new("T"))).unwrap()
+    DriveClient::new(base, Arc::new(StaticToken::new("T")), &HttpClient::direct())
 }
 
 #[tokio::test]

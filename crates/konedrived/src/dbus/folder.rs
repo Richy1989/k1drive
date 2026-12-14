@@ -4,8 +4,18 @@ use zbus::object_server::SignalEmitter;
 use zbus::interface;
 
 use crate::dbus::Folder;
-use crate::dbus::fault::{Fault, Result};
+use crate::dbus::fault::Result;
 use crate::dbus::properties::*;
+use crate::dbus::signals::send_at_once;
+
+impl Folder {
+    /// Sends what of its properties a call changed, before the call answers: through the
+    /// record its task sends through, so nothing goes out twice.
+    async fn send_changed(&self, emitter: &SignalEmitter<'_>) {
+        let mut emit = |changed| async move { emit(emitter, changed).await.inspect_err(|e| tracing::warn!("cannot emit PropertiesChanged for the folder: {e}")).is_ok() };
+        send_at_once(&self.sent, || Seen::of(&self.service), &mut emit).await;
+    }
+}
 
 #[interface(name = "org.konedrive.Folder")]
 impl Folder {
@@ -33,41 +43,46 @@ impl Folder {
 
     /// Nothing is uploaded, and OneDrive is not asked for changes, for
     /// `seconds` — or until `Resume()` when 0.
-    async fn pause(&self, seconds: u32) -> Result<()> {
-        Ok(self.service.pause_syncing(seconds).await?)
+    async fn pause(&self, seconds: u32, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> Result<()> {
+        self.service.pause_syncing(seconds).await?;
+        self.send_changed(&emitter).await;
+        Ok(())
     }
 
-    async fn resume(&self) -> Result<()> {
-        Ok(self.service.resume_syncing().await?)
+    async fn resume(&self, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> Result<()> {
+        self.service.resume_syncing().await?;
+        self.send_changed(&emitter).await;
+        Ok(())
     }
 
     /// The account's ignore list from now on; the rows' flags of ignored names are gone over.
-    async fn set_ignore_patterns(
-        &self,
-        patterns: Vec<String>,
-        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
-    ) -> Result<()> {
+    async fn set_ignore_patterns(&self, patterns: Vec<String>, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> Result<()> {
         self.service.set_ignore_patterns(patterns).await?;
-        self.ignore_patterns_changed(&emitter).await.map_err(Fault::ZBus)
+        self.send_changed(&emitter).await;
+        Ok(())
     }
 
     /// Whether Graph's thumbnails of images, videos and documents are fetched; written to `config.toml`.
     async fn set_thumbnails(&self, on: bool, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> Result<()> {
         self.service.change_run_settings(move |s| s.thumbnails = on).await?;
-        self.thumbnails_changed(&emitter).await.map_err(Fault::ZBus)
+        self.send_changed(&emitter).await;
+        Ok(())
     }
 
     /// How many gigabytes of the free space of this computer's disk the downloads of
     /// pinned files leave; written to `config.toml`.
     async fn set_free_space_reserve(&self, gigabytes: u64, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> Result<()> {
         self.service.set_free_space_reserve(gigabytes).await?;
-        self.free_space_reserve_changed(&emitter).await.map_err(Fault::ZBus)
+        self.send_changed(&emitter).await;
+        Ok(())
     }
 
     /// Lifts the automatic hold now, until a source or the global `Accounts.PauseOnMetered` /
     /// `OnBattery` changes.
-    async fn sync_anyway(&self) -> Result<()> {
-        Ok(self.service.sync_anyway()?)
+    async fn sync_anyway(&self, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> Result<()> {
+        self.service.sync_anyway()?;
+        self.send_changed(&emitter).await;
+        Ok(())
     }
 
     // The properties the daemon emits by itself: each a row of `properties`, which
@@ -168,20 +183,18 @@ impl Folder {
         PINNED_BYTES.of(&self.service)
     }
 
-    // The properties a call sets and emits.
-
     #[zbus(property)]
     async fn thumbnails(&self) -> bool {
-        self.service.run_settings().thumbnails
+        THUMBNAILS.of(&self.service)
     }
 
     #[zbus(property)]
     async fn free_space_reserve(&self) -> u64 {
-        self.service.run_settings().free_space_reserve_gb
+        FREE_SPACE_RESERVE.of(&self.service)
     }
 
     #[zbus(property)]
     async fn ignore_patterns(&self) -> Vec<String> {
-        self.service.ignore_patterns()
+        IGNORE_PATTERNS.of(&self.service)
     }
 }

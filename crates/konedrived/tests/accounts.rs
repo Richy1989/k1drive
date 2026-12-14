@@ -27,7 +27,7 @@ struct Daemon {
     client: zbus::Connection,
     manager: AccountsProxy<'static>,
     _files: FilesProxy<'static>,
-    _wallet: Arc<MemoryWallet>,
+    wallet: Arc<MemoryWallet>,
     /// `config.toml` and the accounts' files.
     config: tempfile::TempDir,
     /// What a test puts beside it.
@@ -42,15 +42,19 @@ impl Daemon {
 
     /// The daemon on the `config.toml` a test prepared in `config`, with folders in `dir`.
     async fn start_in(config: tempfile::TempDir, dir: tempfile::TempDir) -> Self {
+        Self::start_with(config, dir, Arc::new(MemoryWallet::default())).await
+    }
+
+    /// [`start_in`](Self::start_in), with what `wallet` keeps.
+    async fn start_with(config: tempfile::TempDir, dir: tempfile::TempDir, wallet: Arc<MemoryWallet>) -> Self {
         let bus = TestBus::start();
-        let wallet = Arc::new(MemoryWallet::default());
         let daemon =
             start_daemon(&bus, config.path(), Endpoints::microsoft(), Arc::clone(&wallet), Duration::from_secs(5)).await;
         let client = bus.connect().await;
         let manager =
             AccountsProxy::builder(&client).cache_properties(zbus::proxy::CacheProperties::No).build().await.unwrap();
         let files = FilesProxy::new(&client).await.unwrap();
-        Self { daemon, client, manager, _files: files, _wallet: wallet, config, _dir: dir, _bus: bus }
+        Self { daemon, client, manager, _files: files, wallet, config, _dir: dir, _bus: bus }
     }
 
     /// A signed-out account under `label`, as the manager adds one: nothing on the bus
@@ -198,6 +202,198 @@ async fn the_hold_settings_are_one_pair_for_every_account() {
     assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
 }
 
+/// `Proxy`, `ProxyAddress` and `ProxyUserName` are the manager's, one for every account:
+/// `SetProxy` and `SetManualProxy` write `config.toml`, say what they changed in one
+/// signal, and every connection takes it at once. The manual proxy, its login with it, is
+/// kept while `system` or `none` is chosen, and `manual` takes it again; its password is the
+/// wallet's alone, and a login given again without it keeps it. A refusal, with its reason,
+/// changes nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_proxy_is_one_setting_for_every_account() {
+    use konedrive_proxy::proxy_setting::{ProxyAddress, ProxyLogin, ProxyServer, ProxySetting};
+    use konedrived::account::secret::Slot;
+    let d = Daemon::start().await;
+    let file = d.config.path().join("config.toml");
+    let resolver = d.daemon.manager.proxy();
+    let shown = async || (d.manager.proxy().await.unwrap(), d.manager.proxy_address().await.unwrap(), d.manager.proxy_user_name().await.unwrap());
+    assert_eq!(shown().await, ("system".into(), String::new(), String::new()));
+    assert_eq!(resolver.setting(), ProxySetting::System);
+    let refused = d.manager.set_proxy("manual").await.unwrap_err();
+    assert_eq!(error_name(&refused), Some("org.freedesktop.DBus.Error.InvalidArgs"));
+    assert!(refused.to_string().contains("no proxy address is kept; give one, such as http://proxy.example:3128"), "{refused}");
+
+    let properties = zbus::fdo::PropertiesProxy::builder(&d.client)
+        .destination(konedrive_dbus::SERVICE_NAME)
+        .unwrap()
+        .path(ACCOUNTS_PATH)
+        .unwrap()
+        .build()
+        .await
+        .unwrap();
+    let mut changed = properties.receive_properties_changed().await.unwrap();
+    // The names the next signal carries.
+    let mut announced = async || -> Vec<String> {
+        let signal = tokio::time::timeout(Duration::from_secs(5), changed.next()).await.unwrap().unwrap();
+        let mut names: Vec<String> = signal.args().unwrap().changed_properties.keys().map(|k| k.to_string()).collect();
+        names.sort();
+        names
+    };
+
+    let address = ProxyAddress::parse("socks5://proxy.example:1080").unwrap();
+    d.manager.set_manual_proxy(" socks5://Proxy.Example:1080 ", "", "").await.unwrap();
+    assert_eq!(announced().await, ["Proxy", "ProxyAddress"], "in one signal");
+    assert_eq!(shown().await, ("manual".into(), address.to_string(), String::new()));
+    assert_eq!(resolver.setting(), ProxySetting::Manual(address.clone().into()));
+    d.manager.set_proxy("none").await.unwrap();
+    assert_eq!(announced().await, ["Proxy"], "the address stays");
+    assert_eq!(shown().await, ("none".into(), address.to_string(), String::new()));
+    assert_eq!(resolver.setting(), ProxySetting::NoProxy);
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("proxy = \"none\"") && text.contains("proxy_address = \"socks5://proxy.example:1080\""), "{text}");
+
+    let given = "http://proxy.example:3128";
+    for ((proxy, user, password), reason) in [
+        (("ftp://proxy.example:21", "", ""), "ftp:// proxies are not supported: http://, https:// or socks5://"),
+        (("http://ann:pa55w0rd@proxy.example:3128", "", ""), "give the user name and the password apart from the address"),
+        ((given, "", "pa55w0rd"), "a password needs a user name"),
+        ((given, "ann", ""), "give the proxy's password"),
+    ] {
+        let refused = d.manager.set_manual_proxy(proxy, user, password).await.unwrap_err();
+        assert_eq!(error_name(&refused), Some("org.freedesktop.DBus.Error.InvalidArgs"));
+        assert!(refused.to_string().contains(reason) && !refused.to_string().contains("pa55w0rd"), "{refused}");
+    }
+    let refused = d.manager.set_proxy(given).await.unwrap_err();
+    assert!(refused.to_string().contains("the proxy setting is system, none or manual"), "{refused}");
+    // A wallet that cannot keep the password: refused, and nothing changed.
+    d.wallet.set_locked(true);
+    let refused = d.manager.set_manual_proxy(given, "ann", "pa55w0rd").await.unwrap_err();
+    assert_eq!(error_name(&refused), Some("org.freedesktop.DBus.Error.Failed"));
+    assert!(refused.to_string().contains("cannot keep the proxy's password in the wallet") && !refused.to_string().contains("pa55w0rd"), "{refused}");
+    d.wallet.set_locked(false);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text, "a refusal changes nothing");
+    assert_eq!(d.wallet.count(), 0);
+
+    // A login: the user name in `config.toml`, the password in the wallet, both gone through.
+    let logged_in = ProxyServer { address: ProxyAddress::parse(given).unwrap(), login: Some(ProxyLogin::new("ann", "pa55w0rd")) };
+    let slot = Slot::ProxyPassword { address: given.into(), user: "ann".into() };
+    d.manager.set_manual_proxy(given, "ann", "pa55w0rd").await.unwrap();
+    assert_eq!(announced().await, ["Proxy", "ProxyAddress", "ProxyUserName"], "in one signal");
+    assert_eq!(shown().await, ("manual".into(), given.into(), "ann".into()));
+    assert_eq!(resolver.setting(), ProxySetting::Manual(logged_in.clone()));
+    assert_eq!((d.wallet.current(&slot).as_deref(), d.wallet.count()), (Some("pa55w0rd"), 1));
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("proxy_user_name = \"ann\"") && !text.contains("pa55w0rd"), "{text}");
+    // Given again without its password: the one kept. `system` keeps the login with the
+    // address.
+    d.manager.set_manual_proxy(given, "ann", "").await.unwrap();
+    d.manager.set_proxy("system").await.unwrap();
+    assert_eq!(announced().await, ["Proxy"], "the login stays");
+    // A new password `config.toml` cannot take: refused, and the one it replaced put back.
+    // Not as root, whom no mode keeps from writing.
+    if !is_root() {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(d.config.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+        let refused = d.manager.set_manual_proxy(given, "ann", "n3wpa55").await;
+        std::fs::set_permissions(d.config.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let refused = refused.unwrap_err();
+        assert_eq!(error_name(&refused), Some("org.freedesktop.DBus.Error.Failed"), "{refused}");
+        assert!(!refused.to_string().contains("n3wpa55"), "{refused}");
+        assert_eq!((d.wallet.current(&slot).as_deref(), d.wallet.count()), (Some("pa55w0rd"), 1));
+    }
+    d.manager.set_proxy("manual").await.unwrap();
+    assert_eq!(announced().await, ["Proxy"]);
+    assert_eq!(resolver.setting(), ProxySetting::Manual(logged_in.clone()), "the login kept with the address");
+    // Without a login: none is kept, in the wallet either.
+    let no_login = ProxySetting::Manual(ProxyAddress::parse(given).unwrap().into());
+    d.manager.set_manual_proxy(given, "", "").await.unwrap();
+    assert_eq!(announced().await, ["ProxyUserName"]);
+    assert_eq!(shown().await, ("manual".into(), given.into(), String::new()));
+    assert_eq!((d.wallet.count(), resolver.setting()), (0, no_login.clone()));
+    // `none` forgets the login, its user name and its password, and keeps the address.
+    d.manager.set_manual_proxy(given, "ann", "pa55w0rd").await.unwrap();
+    assert_eq!(announced().await, ["ProxyUserName"]);
+    d.manager.set_proxy("none").await.unwrap();
+    assert_eq!(announced().await, ["Proxy", "ProxyUserName"], "in one signal");
+    assert_eq!(shown().await, ("none".into(), given.into(), String::new()));
+    assert_eq!(d.wallet.count(), 0);
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("proxy_address = \"http://proxy.example:3128\"") && !text.contains("proxy_user_name"), "{text}");
+    d.manager.set_proxy("manual").await.unwrap();
+    assert_eq!(resolver.setting(), no_login);
+}
+
+/// A daemon that starts with a manual proxy that asks for a login takes its password from
+/// the wallet, and goes through the proxy with it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_proxy_password_is_taken_from_the_wallet_at_start() {
+    use konedrive_proxy::proxy_setting::{ProxyAddress, ProxyLogin, ProxyServer, ProxySetting};
+    use konedrived::account::secret::{Slot, Wallet};
+    let config = tempfile::tempdir().unwrap();
+    std::fs::write(
+        config.path().join("config.toml"),
+        "config_version = 2\nproxy = \"manual\"\nproxy_address = \"http://proxy.example:3128\"\nproxy_user_name = \"ann\"\n",
+    )
+    .unwrap();
+    let wallet = Arc::new(MemoryWallet::default());
+    let slot = Slot::ProxyPassword { address: "http://proxy.example:3128".into(), user: "ann".into() };
+    wallet.store(&slot, "the proxy's password", "secret").await.unwrap();
+    let d = Daemon::start_with(config, tempfile::tempdir().unwrap(), wallet).await;
+    let resolver = d.daemon.manager.proxy();
+    let expected = ProxySetting::Manual(ProxyServer { address: ProxyAddress::parse("http://proxy.example:3128").unwrap(), login: Some(ProxyLogin::new("ann", "secret")) });
+    let mut changes = resolver.changes();
+    tokio::time::timeout(Duration::from_secs(5), changes.wait_for(|setting| *setting == expected)).await.unwrap().unwrap();
+    assert_eq!(d.manager.proxy_user_name().await.unwrap(), "ann");
+}
+
+/// A release newer than the daemon that GitHub names is `NewerRelease`, asked for as the
+/// daemon starts, and announced.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_newer_release_is_said_and_announced() {
+    use wiremock::matchers::{method, path};
+    const PAGE: &str = "https://github.com/kartas39/konedrive/releases/tag/v999.0.0";
+    let github = wiremock::MockServer::start().await;
+    wiremock::Mock::given(method("GET"))
+        .and(path("/releases/latest"))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(format!(r#"{{"tag_name": "v999.0.0", "html_url": "{PAGE}"}}"#)))
+        .mount(&github)
+        .await;
+    let bus = TestBus::start();
+    let config = tempfile::tempdir().unwrap();
+    let options = konedrived::daemon::manager::Options {
+        endpoints: Endpoints::microsoft(),
+        wallet: Arc::new(MemoryWallet::default()),
+        sign_in_timeout: Duration::from_secs(5),
+        baloo: konedrived::desktop::baloo::Baloo::disabled,
+        thumbnails: None,
+        drive: konedrived::daemon::manager::no_drive(),
+        bus: Arc::new(konedrived::dbus::export::OnBus),
+        proxy_environment: Default::default(),
+        latest_release: Some(url::Url::parse(&format!("{}/releases/latest", github.uri())).unwrap()),
+    };
+    // Listened to before the daemon is up, so that its first answer cannot come unheard.
+    let client = bus.connect().await;
+    let rule = zbus::MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .interface("org.freedesktop.DBus.Properties")
+        .unwrap()
+        .member("PropertiesChanged")
+        .unwrap()
+        .path(ACCOUNTS_PATH)
+        .unwrap()
+        .build();
+    let mut changed = zbus::MessageStream::for_match_rule(rule, &client, None).await.unwrap();
+    let _daemon = start_daemon_with(&bus, config.path(), options).await;
+    loop {
+        let message = tokio::time::timeout(Duration::from_secs(5), changed.next()).await.unwrap().unwrap().unwrap();
+        let signal = zbus::fdo::PropertiesChanged::from_message(message).unwrap();
+        if signal.args().unwrap().changed_properties.contains_key("NewerRelease") {
+            break;
+        }
+    }
+    let manager = AccountsProxy::builder(&client).cache_properties(zbus::proxy::CacheProperties::No).build().await.unwrap();
+    assert_eq!(manager.newer_release().await.unwrap(), ("999.0.0".to_owned(), PAGE.to_owned()));
+}
+
 /// A hand-edited id that is not an account id: the account is not loaded, the others are,
 /// and `Accounts.LastError` says which and why, with the id as the file has it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -231,6 +427,8 @@ async fn a_second_daemon_on_the_same_configuration_is_refused() {
         thumbnails: None,
         drive: konedrived::daemon::manager::no_drive(),
         bus: Arc::new(konedrived::dbus::export::OnBus),
+        proxy_environment: Default::default(),
+        latest_release: None,
     };
     let second = konedrived::daemon::startup::start(other_bus.builder(), Paths::in_dir(d.config.path()), options).await;
     let error = second.err().expect("a second daemon was started").to_string();
@@ -291,6 +489,8 @@ async fn an_add_that_cannot_be_put_on_the_bus_leaves_nothing_behind() {
         thumbnails: None,
         drive: konedrived::daemon::manager::no_drive(),
         bus: exports.clone(),
+        proxy_environment: Default::default(),
+        latest_release: None,
     };
     let daemon = start_daemon_with(&bus, config.path(), options).await;
     let client = bus.connect().await;
@@ -375,6 +575,8 @@ async fn a_call_that_reaches_the_daemon_before_its_objects_is_answered() {
         thumbnails: None,
         drive: konedrived::daemon::manager::no_drive(),
         bus: held.clone(),
+        proxy_environment: Default::default(),
+        latest_release: None,
     };
     let client = bus.connect().await;
 

@@ -127,6 +127,37 @@
     <method name="SetOnBattery">
       <arg name="choice" type="s" direction="in"/>
     </method>
+    <!-- Which proxy every connection of every account goes through
+         (docs/design/accounts.md §12): "system" (what the system's settings
+         say for each host: the desktop portal, or the proxy variables of the
+         daemon's environment without one, each with the login it names),
+         "none", or "manual" (the manual proxy kept: SetManualProxy). Taken at
+         once: the next request of every account, and its notification socket.
+         "none" forgets the manual proxy's login (ProxyUserName, and the
+         password in the wallet) and keeps its address; "system" keeps both.
+         Refused org.freedesktop.DBus.Error.InvalidArgs, with the reason, for
+         anything else and for "manual" with no manual proxy kept. -->
+    <method name="SetProxy">
+      <arg name="proxy" type="s" direction="in"/>
+    </method>
+    <!-- The manual proxy from now on, gone through at once (Proxy becomes
+         "manual"): address, http://, https:// or socks5:// with a host and a
+         port, and the login the proxy asks for, user_name and password; two
+         empty strings for none. A password left empty is the one kept for
+         the same address and user name. The address and the user name are
+         written to config.toml, the password to the wallet (Secret Service)
+         alone; another login's password is deleted from it. Refused
+         org.freedesktop.DBus.Error.InvalidArgs, with the reason, which never
+         repeats the password, for an address that cannot be used (another
+         scheme, no port, a path, or a login in it), a password without a user
+         name, and a user name without a password when none is kept; and
+         org.freedesktop.DBus.Error.Failed when the wallet cannot keep the
+         password. -->
+    <method name="SetManualProxy">
+      <arg name="address" type="s" direction="in"/>
+      <arg name="user_name" type="s" direction="in"/>
+      <arg name="password" type="s" direction="in"/>
+    </method>
     <!-- Every account, in the order it was added: the order of the window's
          sidebar, the tray's tooltip and `konedrivectl account list`. -->
     <property name="List" type="ao" access="read"/>
@@ -134,6 +165,19 @@
          they are called. -->
     <property name="PauseOnMetered" type="b" access="read"/>
     <property name="OnBattery" type="s" access="read"/>
+    <!-- See SetProxy: "system", "none" or "manual"; "system" until it is
+         called. ProxyAddress and ProxyUserName are the manual proxy's
+         (SetManualProxy), kept while Proxy is "system" or "none" too; empty
+         until one is given, and ProxyUserName for a proxy that asks for no
+         login. The password is never on the bus. -->
+    <property name="Proxy" type="s" access="read"/>
+    <property name="ProxyAddress" type="s" access="read"/>
+    <property name="ProxyUserName" type="s" access="read"/>
+    <!-- A release newer than the running daemon: its version (X.Y.Z) and
+         its page on GitHub; both empty when there is none. The daemon asks
+         GitHub's latest release of KOneDrive once a day, and an hour later
+         when it did not answer, through the proxy set. -->
+    <property name="NewerRelease" type="(ss)" access="read"/>
     <!-- Trouble that belongs to no account: config.toml cannot be read, or
          was written by a newer version, or a migration step failed, or an
          account in it could not be loaded. Empty when there is none. -->

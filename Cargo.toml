@@ -2,10 +2,10 @@
 resolver = "2"
 # fuser with FUSE_INTERRUPT handed on (vendor/fuser/README.konedrive.md).
 exclude = ["vendor/fuser"]
-members = ["crates/konedrive-dbus", "crates/konedrived", "crates/konedrivectl", "crates/konedrive-fs", "crates/konedrive-graph", "crates/konedrive-reason", "crates/konedrive-text", "crates/konedrive-tree", "crates/konedrive-window", "tests/write-account"]
+members = ["crates/konedrive-dbus", "crates/konedrived", "crates/konedrivectl", "crates/konedrive-fs", "crates/konedrive-graph", "crates/konedrive-proxy", "crates/konedrive-reason", "crates/konedrive-text", "crates/konedrive-tree", "crates/konedrive-window", "tests/write-account"]
 # The test-account harness is built only when asked for (`-p konedrive-write-test`, or
 # `--workspace`): a plain `cargo build --release` builds what ships (safety review m11).
-default-members = ["crates/konedrive-dbus", "crates/konedrived", "crates/konedrivectl", "crates/konedrive-fs", "crates/konedrive-graph", "crates/konedrive-reason", "crates/konedrive-text", "crates/konedrive-tree", "crates/konedrive-window"]
+default-members = ["crates/konedrive-dbus", "crates/konedrived", "crates/konedrivectl", "crates/konedrive-fs", "crates/konedrive-graph", "crates/konedrive-proxy", "crates/konedrive-reason", "crates/konedrive-text", "crates/konedrive-tree", "crates/konedrive-window"]
 
 [workspace.package]
 # The next release's version, and the only place it is kept (docs/releasing.md, "The version"). Only
@@ -30,6 +30,7 @@ clap = { version = "4", features = ["derive"] }
 dirs = "6"
 futures-util = "0.3"
 getrandom = "0.2"
+http = "1"
 http-body-util = "0.1"
 hyper = "1"
 hyper-util = "0.1"
@@ -42,7 +43,9 @@ nix = { version = "0.31", default-features = false }
 oo7 = { version = "0.6", features = ["unstable"] }
 percent-encoding = "2"
 png = "0.18"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots", "stream"] }
+# `socks`: a proxy, the person's or the system's, may be SOCKS5 (`konedrive-proxy`); reqwest takes it from
+# hyper-util, with no crate more.
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots", "socks", "stream"] }
 rusqlite = { version = "0.40", features = ["bundled", "hooks"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -51,9 +54,10 @@ tempfile = "3"
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync"] }
 tokio-util = { version = "0.7", features = ["io"] }
-# The live-change socket (issue #54): the websocket under Graph's Socket.IO endpoint, over rustls
-# with the system's roots, as `reqwest`.
-tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "rustls-tls-native-roots"] }
+# The live-change socket (issue #54): the websocket under Graph's Socket.IO endpoint. Its handshake goes
+# through `reqwest`, and so through the same proxy as every other request (#209): only the protocol is
+# taken from here.
+tokio-tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
 toml = "0.8"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

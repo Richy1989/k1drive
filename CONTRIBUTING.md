@@ -71,8 +71,9 @@ comment that says what it holds. These rules hold for every change:
    `SyncService`.
 6. **The guard**, `scripts/check-structure.sh`, checks rules 1–3, 7 and 8 on every pull request.
 7. **Locks.** Take a `std::sync` lock through `crate::panic::lock`, `read` or `write` in
-   `konedrived`, or `crate::lock` in `konedrive-graph`, never with `.lock().unwrap()`. These go on
-   after a holder of the lock panicked, so what runs under a lock must not leave data half-changed.
+   `konedrived`, or `crate::lock` in `konedrive-graph` and `konedrive-proxy`, never with
+   `.lock().unwrap()`. These go on after a holder of the lock panicked, so what runs under a lock
+   must not leave data half-changed.
 8. **A module names its tests.** Below its module doc, a module lists the tests that check it
    alone, one `// test: <name>` line each, or says it has none.
 

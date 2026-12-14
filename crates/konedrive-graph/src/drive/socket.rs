@@ -6,18 +6,24 @@
 //! An event carries nothing that is used: it only says "something changed", and the
 //! caller runs a delta. The notification URL's query carries a token: it is never
 //! logged, and neither is the URL built from it; only the host is.
+//!
+//! The websocket's handshake is an HTTP request like any other, sent with the drive
+//! client's [`HttpClient`] and then upgraded: the socket goes through the same proxy as
+//! every other request to its host (#209).
 
 use std::fmt;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures_util::{SinkExt, StreamExt};
+use konedrive_proxy::http_client::HttpClient;
+use reqwest::header;
 use serde::Deserialize;
-use tokio::net::TcpStream;
 use tokio::time::Instant;
-use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
+use tokio_tungstenite::tungstenite::handshake::client::generate_key;
+use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
+use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
 use tokio_tungstenite::tungstenite::{self, Message};
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
+use tokio_tungstenite::WebSocketStream;
 use url::Url;
 
 use super::item::parse_graph_time;
@@ -30,8 +36,8 @@ pub const DEFAULT_LIFETIME: Duration = Duration::from_secs(3600);
 /// How long before its expiry an endpoint is replaced by a new one.
 pub const RENEW_EARLY: Duration = Duration::from_secs(120);
 
-/// The bound on opening a connection: TCP, TLS, the websocket upgrade and Engine.IO's
-/// open packet.
+/// The bound on opening a connection: TCP, a proxy, TLS, the websocket upgrade and
+/// Engine.IO's open packet.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The largest message taken from the server. An event is a few hundred bytes.
@@ -113,7 +119,7 @@ pub enum SocketEnd {
     /// The notification URL cannot be turned into a websocket URL.
     #[error("the notification URL cannot be used: {0}")]
     BadUrl(String),
-    /// TCP, TLS or the websocket upgrade failed, or took too long.
+    /// TCP, a proxy, TLS or the websocket upgrade failed, or took too long.
     #[error("cannot open the notification socket: {0}")]
     Connect(String),
     /// The server closed the websocket, the Engine.IO session or the namespace.
@@ -135,19 +141,15 @@ pub enum SocketEnd {
 
 /// Where to open the websocket for a notification URL, and the Socket.IO namespace to
 /// join: `https://host/<path>?<query>` is served at
-/// `wss://host/socket.io/?EIO=4&transport=websocket&<query>`, in the namespace `/<path>`.
-/// `http` becomes `ws` (the tests' local server).
-pub fn websocket_target(notification_url: &Url) -> Result<(String, String), SocketEnd> {
+/// `https://host/socket.io/?EIO=4&transport=websocket&<query>`, upgraded to a websocket
+/// (`wss://`), in the namespace `/<path>`. `http` stays `http` (the tests' local server).
+pub fn websocket_target(notification_url: &Url) -> Result<(Url, String), SocketEnd> {
     let scheme = match notification_url.scheme() {
-        "https" => "wss",
-        "http" => "ws",
+        scheme @ ("https" | "http") => scheme,
         other => return Err(SocketEnd::BadUrl(format!("the scheme {other} is not HTTP"))),
     };
+    // An IPv6 address comes in its brackets.
     let host = notification_url.host_str().ok_or_else(|| SocketEnd::BadUrl("no host".into()))?;
-    let host = match notification_url.host() {
-        Some(url::Host::Ipv6(_)) => format!("[{host}]"),
-        _ => host.to_owned(),
-    };
     let port = notification_url.port().map(|port| format!(":{port}")).unwrap_or_default();
     let mut target = format!("{scheme}://{host}{port}/socket.io/?EIO=4&transport=websocket");
     if let Some(query) = notification_url.query().filter(|query| !query.is_empty()) {
@@ -156,12 +158,13 @@ pub fn websocket_target(notification_url: &Url) -> Result<(String, String), Sock
     }
     let path = notification_url.path().trim_end_matches('/');
     let namespace = if path.is_empty() { "/".to_owned() } else { path.to_owned() };
+    let target = Url::parse(&target).map_err(|e| SocketEnd::BadUrl(e.to_string()))?;
     Ok((target, namespace))
 }
 
 /// One open connection to the notification service.
 pub struct NotificationSocket {
-    ws: WebSocketStream<MaybeTlsStream<TcpStream>>,
+    ws: WebSocketStream<reqwest::Upgraded>,
     namespace: String,
     ping_interval: Duration,
     ping_timeout: Duration,
@@ -178,26 +181,41 @@ struct OpenPacket {
 }
 
 impl NotificationSocket {
-    /// Opens the websocket, reads Engine.IO's open packet and joins the default
+    /// Opens the websocket through `via`, the drive client's
+    /// ([`DriveClient::http`]), reads Engine.IO's open packet and joins the default
     /// namespace and the notification URL's own.
-    pub async fn connect(notification_url: &Url) -> Result<Self, SocketEnd> {
+    pub async fn connect(notification_url: &Url, via: &HttpClient) -> Result<Self, SocketEnd> {
         let (target, namespace) = websocket_target(notification_url)?;
         let host = notification_url.host_str().unwrap_or("none").to_owned();
-        tokio::time::timeout(CONNECT_TIMEOUT, Self::open(target, namespace, host))
+        tokio::time::timeout(CONNECT_TIMEOUT, Self::open(target, namespace, host, via))
             .await
             .map_err(|_| SocketEnd::Connect(format!("no answer in {CONNECT_TIMEOUT:?}")))?
     }
 
-    async fn open(target: String, namespace: String, host: String) -> Result<Self, SocketEnd> {
-        let mut request = target.into_client_request().map_err(|e| SocketEnd::BadUrl(redacted(&e)))?;
-        request.headers_mut().insert(
-            "user-agent",
-            tungstenite::http::HeaderValue::from_static(concat!("konedrive/", env!("CARGO_PKG_VERSION"))),
-        );
-        let config = WebSocketConfig::default().max_message_size(Some(MAX_MESSAGE)).max_frame_size(Some(MAX_MESSAGE));
-        let (mut ws, _) = tokio_tungstenite::connect_async_with_config(request, Some(config), true)
+    async fn open(target: Url, namespace: String, host: String, via: &HttpClient) -> Result<Self, SocketEnd> {
+        // reqwest's errors are told without their URL, whose query holds a token.
+        let failed = |e: reqwest::Error| SocketEnd::Connect(e.without_url().to_string());
+        let client = via.client_for(&target).await.map_err(failed)?;
+        let key = generate_key();
+        let response = client
+            .get(target)
+            .header(header::CONNECTION, "Upgrade")
+            .header(header::UPGRADE, "websocket")
+            .header(header::SEC_WEBSOCKET_VERSION, "13")
+            .header(header::SEC_WEBSOCKET_KEY, key.as_str())
+            .send()
             .await
-            .map_err(|e| SocketEnd::Connect(redacted(&e)))?;
+            .map_err(failed)?;
+        if response.status() != reqwest::StatusCode::SWITCHING_PROTOCOLS {
+            return Err(SocketEnd::Connect(format!("the server answered {}", response.status())));
+        }
+        let accepted = response.headers().get(header::SEC_WEBSOCKET_ACCEPT).and_then(|value| value.to_str().ok());
+        if accepted != Some(derive_accept_key(key.as_bytes()).as_str()) {
+            return Err(SocketEnd::Connect("the server's Sec-WebSocket-Accept does not answer the key sent".into()));
+        }
+        let upgraded = response.upgrade().await.map_err(failed)?;
+        let config = WebSocketConfig::default().max_message_size(Some(MAX_MESSAGE)).max_frame_size(Some(MAX_MESSAGE));
+        let mut ws = WebSocketStream::from_raw_socket(upgraded, Role::Client, Some(config)).await;
         let open = loop {
             match ws.next().await {
                 Some(Ok(Message::Text(text))) => match text.as_str().strip_prefix('0') {
@@ -207,15 +225,15 @@ impl NotificationSocket {
                 Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
                 Some(Ok(Message::Close(frame))) => return Err(SocketEnd::Closed(close_reason(frame.as_ref()))),
                 Some(Ok(other)) => return Err(SocketEnd::Malformed(format!("expected the open packet, got {}", kind(&other)))),
-                Some(Err(e)) => return Err(SocketEnd::Connect(redacted(&e))),
+                Some(Err(e)) => return Err(SocketEnd::Connect(e.to_string())),
                 None => return Err(SocketEnd::Closed("the connection ended before the open packet".into())),
             }
         };
         let open: OpenPacket = serde_json::from_str(&open)
             .map_err(|e| SocketEnd::Malformed(format!("an unreadable open packet: {e}")))?;
-        ws.send(Message::text("40")).await.map_err(|e| SocketEnd::Transport(redacted(&e)))?;
+        ws.send(Message::text("40")).await.map_err(|e| SocketEnd::Transport(e.to_string()))?;
         if namespace != "/" {
-            ws.send(Message::text(format!("40{namespace}"))).await.map_err(|e| SocketEnd::Transport(redacted(&e)))?;
+            ws.send(Message::text(format!("40{namespace}"))).await.map_err(|e| SocketEnd::Transport(e.to_string()))?;
         }
         tracing::debug!(
             host = %host, namespace = %namespace,
@@ -267,7 +285,7 @@ impl NotificationSocket {
             let message = match tokio::time::timeout_at(self.last_ping + quiet, self.ws.next()).await {
                 Err(_) => return Err(SocketEnd::Dead(quiet)),
                 Ok(None) => return Err(SocketEnd::Closed("the connection ended".into())),
-                Ok(Some(Err(e))) => return Err(SocketEnd::Transport(redacted(&e))),
+                Ok(Some(Err(e))) => return Err(SocketEnd::Transport(e.to_string())),
                 Ok(Some(Ok(message))) => message,
             };
             let text = match message {
@@ -305,7 +323,7 @@ impl NotificationSocket {
                 // `pingTimeout`.
                 self.last_ping = Instant::now();
                 let pong = format!("3{}", chars.as_str());
-                self.ws.send(Message::text(pong)).await.map_err(|e| SocketEnd::Transport(redacted(&e)))?;
+                self.ws.send(Message::text(pong)).await.map_err(|e| SocketEnd::Transport(e.to_string()))?;
                 Ok(Packet::Ping)
             }
             Some('3') => Ok(Packet::Ignored("a pong")),
@@ -362,16 +380,6 @@ pub enum Heard {
     Notification,
     /// A server ping, answered: the connection is alive.
     Ping,
-}
-
-/// A websocket error without anything that could carry the URL: tungstenite's own
-/// texts name no URL, but a failed HTTP answer is cut to its status.
-fn redacted(e: &tungstenite::Error) -> String {
-    match e {
-        tungstenite::Error::Http(response) => format!("the server answered {}", response.status()),
-        tungstenite::Error::Url(_) => "the websocket URL is not usable".into(),
-        other => other.to_string(),
-    }
 }
 
 fn close_reason(frame: Option<&tungstenite::protocol::CloseFrame>) -> String {

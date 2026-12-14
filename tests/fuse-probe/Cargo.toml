@@ -14,6 +14,8 @@ libc = "0.2"
 konedrived = { path = "../../crates/konedrived", features = ["fault-injection"] }
 # The client of a fake OneDrive that runs as a process of its own.
 konedrive-graph = { path = "../../crates/konedrive-graph" }
+# Its requests go to the fake OneDrive on this machine, through no proxy.
+konedrive-proxy = { path = "../../crates/konedrive-proxy" }
 url = "2"
 # The daemon's log, when a scenario asks for it.
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

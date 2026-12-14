@@ -9,6 +9,8 @@ pub const SHOW_DOWNLOAD_PROGRESS: &str = "ShowDownloadProgress";
 pub const SHOW_IN_PLACES: &str = "ShowInPlaces";
 pub const START_AT_LOGIN: &str = "StartAtLogin";
 pub const NOTIFIED_RELEASE: &str = "NotifiedRelease";
+/// Where the window kept the check for a new version turned off, before the check became the
+/// service's and could no longer be turned off: taken out as the window starts.
 pub const CHECK_FOR_NEW_VERSIONS: &str = "CheckForNewVersions";
 
 const GROUP: &str = "[General]";
@@ -125,13 +127,20 @@ impl Konedriverc {
         }
     }
 
+    /// Where `[General]` starts in `lines`, where it ends, and the line of `key` in it.
+    fn find(lines: &[String], key: &str) -> Option<(usize, usize, Option<usize>)> {
+        let start = lines.iter().position(|line| line.trim() == GROUP)?;
+        let end = lines[start + 1..].iter().position(|line| line.trim().starts_with('[')).map_or(lines.len(), |at| start + 1 + at);
+        let existing = (start + 1..end).find(|&index| lines[index].split_once('=').is_some_and(|(name, _)| name.trim() == key));
+        Some((start, end, existing))
+    }
+
     /// Writes `key` into `[General]`, the rest of the file as it was.
     /// A file that is there but cannot be read is not written: what else it holds would be lost.
     pub fn set(&self, key: &str, value: &str) -> std::io::Result<()> {
         let mut lines = self.read_lines()?;
         let entry = format!("{key}={}", escape(value));
-        let group = lines.iter().position(|line| line.trim() == GROUP);
-        match group {
+        match Self::find(&lines, key) {
             None => {
                 if lines.last().is_some_and(|line| !line.trim().is_empty()) {
                     lines.push(String::new());
@@ -139,22 +148,32 @@ impl Konedriverc {
                 lines.push(GROUP.to_owned());
                 lines.push(entry);
             }
-            Some(start) => {
-                let end = lines[start + 1..].iter().position(|line| line.trim().starts_with('[')).map_or(lines.len(), |at| start + 1 + at);
-                let existing = (start + 1..end).find(|&index| lines[index].split_once('=').is_some_and(|(name, _)| name.trim() == key));
-                match existing {
-                    Some(index) => lines[index] = entry,
-                    None => {
-                        // After the group's last entry, before the blank lines that end it.
-                        let mut at = end;
-                        while at > start + 1 && lines[at - 1].trim().is_empty() {
-                            at -= 1;
-                        }
-                        lines.insert(at, entry);
-                    }
+            Some((_, _, Some(index))) => lines[index] = entry,
+            Some((start, end, None)) => {
+                // After the group's last entry, before the blank lines that end it.
+                let mut at = end;
+                while at > start + 1 && lines[at - 1].trim().is_empty() {
+                    at -= 1;
                 }
+                lines.insert(at, entry);
             }
         }
+        self.write(lines)
+    }
+
+    /// Takes `key` out of `[General]`, the rest of the file as it was; a file without it is not
+    /// written.
+    pub fn remove(&self, key: &str) -> std::io::Result<()> {
+        let mut lines = self.read_lines()?;
+        let Some((_, _, Some(index))) = Self::find(&lines, key) else {
+            return Ok(());
+        };
+        lines.remove(index);
+        self.write(lines)
+    }
+
+    /// The file as `lines`.
+    fn write(&self, lines: Vec<String>) -> std::io::Result<()> {
         let mut text = lines.join("\n");
         text.push('\n');
         if let Some(dir) = self.path.parent() {

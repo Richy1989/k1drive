@@ -58,12 +58,6 @@ fn tidied_folder(path: &Path) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o555)).unwrap();
 }
 
-/// Whether the tests run as root, whom no mode keeps from reading a directory.
-fn is_root() -> bool {
-    // SAFETY: no arguments, no failure.
-    unsafe { libc::geteuid() == 0 }
-}
-
 /// The modes of the folder at `path` and of its file.
 fn modes(path: &Path) -> (u32, u32) {
     let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
@@ -248,6 +242,8 @@ async fn an_adding_whose_token_stays_leaves_it_for_the_next_start() {
         thumbnails: None,
         drive: konedrived::daemon::manager::no_drive(),
         bus: Arc::new(LockingExports { wallet: wallet.clone() }),
+        proxy_environment: Default::default(),
+        latest_release: None,
     };
     let daemon = start_daemon_with(&bus, dir.path(), options).await;
     let client = bus.connect().await;

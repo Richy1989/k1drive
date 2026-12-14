@@ -23,7 +23,7 @@ impl DevTools {
     async fn add_account(&self, label: &str, #[zbus(connection)] connection: &Connection) -> Result<OwnedObjectPath, Fault> {
         let account = self.manager.add(label, connection).await?;
         let accounts = connection.object_server().interface::<_, Accounts>(ACCOUNTS_PATH).await?;
-        accounts.get().await.list_changed(accounts.signal_emitter()).await?;
+        accounts.get().await.send_changed().await;
         Ok(account.path.clone())
     }
 }

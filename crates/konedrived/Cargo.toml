@@ -33,6 +33,7 @@ image.workspace = true
 konedrive-dbus = { path = "../konedrive-dbus" }
 konedrive-fs = { path = "../konedrive-fs" }
 konedrive-graph = { path = "../konedrive-graph" }
+konedrive-proxy = { path = "../konedrive-proxy" }
 konedrive-tree = { path = "../konedrive-tree" }
 libc.workspace = true
 md-5.workspace = true

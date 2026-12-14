@@ -68,6 +68,115 @@ component FreeSpaceReserve inherits VerticalLayout {
     }
 }
 
+// The manual proxy: its address, and the user name it is logged in with, as kept. Edit opens
+// them, with the password; Save, or Enter, gives them to the service, and Cancel puts back what
+// is kept. A refused Save stays open, with the reason above it.
+component ManualProxyFields inherits VerticalLayout {
+    property <bool> editing: Store.app-settings.proxy-editing;
+    property <bool> saving: Store.app-settings.proxy-saving;
+    property <string> kept-address: Store.app-settings.proxy-address;
+    property <string> kept-user: Store.app-settings.proxy-user-name;
+    property <string> typed-address: root.kept-address;
+    property <string> typed-user: root.kept-user;
+    property <string> typed-password;
+    // Not being edited: what is kept, as it changes. Being edited: what is typed stays.
+    changed kept-address => {
+        if !root.editing {
+            root.typed-address = root.kept-address;
+        }
+    }
+    changed kept-user => {
+        if !root.editing {
+            root.typed-user = root.kept-user;
+        }
+    }
+    changed editing => {
+        if root.editing {
+            address.focus();
+        } else {
+            root.typed-address = root.kept-address;
+            root.typed-user = root.kept-user;
+            root.typed-password = "";
+        }
+    }
+    function save() {
+        if root.editing && !root.saving {
+            Store.save-manual-proxy(root.typed-address, root.typed-user, root.typed-password);
+        }
+    }
+    spacing: K.small;
+    if Store.app-settings.proxy-refusal != "": Label {
+        text: Store.app-settings.proxy-refusal;
+        color: K.negative;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        spacing: K.small;
+        address := LineEdit {
+            horizontal-stretch: 1;
+            enabled: root.editing && !root.saving;
+            placeholder-text: "http://proxy.example:3128";
+            accessible-label: "Proxy address";
+            text <=> root.typed-address;
+            accepted => {
+                root.save();
+            }
+        }
+        Button {
+            text: root.editing ? "Save" : "Edit";
+            icon: Icons.get(root.editing ? "save" : "edit", 16, K.dark);
+            colorize-icon: true;
+            enabled: Store.app-settings.available && !root.saving;
+            clicked => {
+                if root.editing {
+                    root.save();
+                } else {
+                    Store.edit-manual-proxy();
+                }
+            }
+        }
+        if root.editing: Button {
+            text: "Cancel";
+            enabled: !root.saving;
+            clicked => {
+                Store.cancel-manual-proxy();
+            }
+        }
+    }
+    if root.editing: HorizontalLayout {
+        spacing: K.small;
+        LineEdit {
+            horizontal-stretch: 1;
+            enabled: !root.saving;
+            placeholder-text: "User name, if the proxy asks for one";
+            accessible-label: "Proxy user name";
+            text <=> root.typed-user;
+            accepted => {
+                root.save();
+            }
+        }
+        LineEdit {
+            horizontal-stretch: 1;
+            enabled: !root.saving;
+            input-type: password;
+            placeholder-text: root.kept-user != "" ? "Password, if it changed" : "Password";
+            accessible-label: "Proxy password";
+            text <=> root.typed-password;
+            accepted => {
+                root.save();
+            }
+        }
+    }
+    if !root.editing && root.kept-user != "": DimLabel {
+        text: "Logged in as " + root.kept-user + ".";
+        wrap: word-wrap;
+    }
+    DimLabel {
+        text: "http://, https:// or socks5://, with a host and a port. The password is kept in the system's wallet.";
+        wrap: word-wrap;
+    }
+}
+
 // The settings of the account chosen in the sidebar — its folder and how it
 // syncs, as one: its name and Microsoft account, two-way sync, its folder (or another one), its
 // previews and the free space its downloads leave, what is never uploaded, signing out, and
@@ -358,13 +467,17 @@ export component AccountSettingsPage inherits Rectangle {
     }
 }
 
-// The whole app's settings: start at login, download progress, Places, the tray icons, the
-// check for new versions, when every account pauses by itself (metered connections,
-// battery), and Quit. Each account's own things are in its Account Settings.
+// The whole app's settings: start at login, download progress, Places, the tray icons, when
+// every account pauses by itself (metered connections, battery), the proxy, and Quit. Each
+// account's own things are in its Account Settings.
 export component SettingsPage inherits Rectangle {
     property <int> battery: Store.app-settings.on-battery;
     changed battery => {
         battery-box.current-index = root.battery;
+    }
+    property <int> proxy: Store.app-settings.proxy;
+    changed proxy => {
+        proxy-box.current-index = root.proxy;
     }
     background: K.page;
     ScrollView {
@@ -417,15 +530,6 @@ export component SettingsPage inherits Rectangle {
                         Store.set-tray-per-account(on);
                     }
                 }
-                FormSeparator { }
-                FormSwitchRow {
-                    text: "Check for new versions once a day";
-                    description: "KOneDrive asks GitHub for its latest release, and says when a newer one is out. Nothing is downloaded or installed.";
-                    checked: Store.app-settings.check-versions;
-                    toggled(on) => {
-                        Store.set-check-versions(on);
-                    }
-                }
             }
             // When every account holds back by itself: the daemon's settings, written to
             // config.toml; the controls show what it says, and a change goes through it.
@@ -465,6 +569,38 @@ export component SettingsPage inherits Rectangle {
                             self.current-index = root.battery;
                         }
                     }
+                }
+            }
+            // Which proxy every connection goes through, the check for a new version included:
+            // the daemon's setting too, as above.
+            FormHeader {
+                title: "Network";
+            }
+            FormCard {
+                VerticalLayout {
+                    padding-left: K.grid;
+                    padding-right: K.grid;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    spacing: K.small;
+                    Label {
+                        text: "Proxy";
+                        color: Store.app-settings.available ? K.text : K.disabled-text;
+                    }
+                    proxy-box := ComboBox {
+                        // Not while a Save waits: its answer is the editing's.
+                        enabled: Store.app-settings.available && !Store.app-settings.proxy-saving;
+                        accessible-label: "Proxy";
+                        model: ["System settings", "No proxy", "Manual"];
+                        init => {
+                            self.current-index = root.proxy;
+                        }
+                        selected => {
+                            Store.choose-proxy(self.current-index);
+                            self.current-index = root.proxy;
+                        }
+                    }
+                    if root.proxy == 2: ManualProxyFields { }
                 }
             }
             FormCard {

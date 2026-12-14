@@ -1,5 +1,6 @@
 use zbus::zvariant::{OwnedObjectPath, Value};
 
+
 use super::*;
 use crate::account_connection::AccountCall;
 use crate::account_record::{READ_ONLY, READ_WRITE};
@@ -203,6 +204,76 @@ fn a_label_breaking_a_rule_says_which() {
     assert!(list.label_problem("0123456789AB", SECOND).starts_with("A name cannot be 12 hexadecimal digits"));
     assert_eq!(list.label_problem("WORK", SECOND), "Another account is already called Work.");
     assert_eq!(list.label_problem("WORK", FIRST), "");
+}
+
+fn proxy_said(proxy: &str, address: &str) -> DaemonEvent {
+    DaemonEvent::Changed { properties: of([("Proxy", Value::from(proxy)), ("ProxyAddress", Value::from(address))]), invalidated: false }
+}
+
+/// System and No proxy go to the service at once; so does Manual with an address kept.
+#[test]
+fn a_proxy_chosen_goes_to_the_service() {
+    let mut list = running(&[]);
+    assert_eq!(list.shown_proxy(), "system", "until the service says");
+    assert_eq!(list.choose_proxy("none").calls, vec![Call::Daemon(DaemonCall::SetProxy("none".into()))]);
+    list.apply_daemon(proxy_said("none", "http://proxy.example:3128"));
+    assert_eq!(list.shown_proxy(), "none");
+    assert_eq!(list.choose_proxy("manual").calls, vec![Call::Daemon(DaemonCall::SetProxy("manual".into()))]);
+    assert_eq!(list.shown_proxy(), "none", "until the service says");
+    list.apply_daemon(proxy_said("manual", "http://proxy.example:3128"));
+    assert_eq!((list.shown_proxy(), list.proxy_address.as_str()), ("manual", "http://proxy.example:3128"));
+}
+
+/// The newer release the service found is kept as it says it, none until it does.
+#[test]
+fn the_newer_release_is_the_services() {
+    let mut list = running(&[]);
+    assert_eq!(list.newer_release, Default::default());
+    let page = "https://github.com/kartas39/konedrive/releases/tag/v0.4.0";
+    let newer = Value::from(zbus::zvariant::Structure::from(("0.4.0", page)));
+    list.apply_daemon(DaemonEvent::Changed { properties: of([("NewerRelease", newer)]), invalidated: false });
+    assert_eq!(list.newer_release, ("0.4.0".into(), page.into()));
+}
+
+/// Manual with no manual proxy kept asks nothing and opens its editing, shown while the
+/// service still says `system`. Save sends what is typed, once until it is answered; a refusal
+/// keeps the editing open with the reason, and a Save that goes through closes it. Cancel
+/// sends nothing and takes the refusal with it; another choice ends an editing too.
+#[test]
+fn the_manual_proxy_is_edited_then_saved_or_cancelled() {
+    let mut list = running(&[]);
+    assert!(list.choose_proxy("manual").calls.is_empty());
+    assert_eq!((list.shown_proxy(), list.manual_proxy_edit.clone()), ("manual", Some(ManualProxyEdit::default())));
+    list.apply_daemon(proxy_said("system", ""));
+    assert_eq!(list.shown_proxy(), "manual", "the service saying system does not take it back");
+    let typed = |address: &str, user: &str, password: &str| ManualProxy { address: address.into(), user_name: user.into(), password: password.into() };
+    let ftp = typed("ftp://x:1", "", "");
+    assert_eq!(list.save_manual_proxy(ftp.clone()).calls, vec![Call::Daemon(DaemonCall::SetManualProxy(ftp.clone()))]);
+    assert!(list.save_manual_proxy(ftp).calls.is_empty(), "not again until it is answered");
+    list.apply_daemon(DaemonEvent::ManualProxySet(Err("ftp:// proxies are not supported".into())));
+    assert_eq!(list.manual_proxy_edit, Some(ManualProxyEdit { is_saving: false, refusal: "ftp:// proxies are not supported".into() }));
+    assert_eq!((list.shown_proxy(), list.action_error.as_str()), ("manual", ""), "the refusal is the editing's");
+
+    let login = typed("http://proxy.example:3128", "ann", "pa55w0rd");
+    assert!(!format!("{login:?}").contains("pa55w0rd"), "never in a log");
+    assert_eq!(list.save_manual_proxy(login).calls.len(), 1);
+    assert!(list.choose_proxy("system").calls.is_empty() && list.cancel_manual_proxy().calls.is_empty());
+    assert!(list.manual_proxy_edit.as_ref().is_some_and(|edit| edit.is_saving), "neither ends an editing whose Save waits");
+    let said = [("Proxy", Value::from("manual")), ("ProxyAddress", Value::from("http://proxy.example:3128")), ("ProxyUserName", Value::from("ann"))];
+    list.apply_daemon(DaemonEvent::Changed { properties: of(said), invalidated: false });
+    list.apply_daemon(DaemonEvent::ManualProxySet(Ok(())));
+    assert_eq!(list.manual_proxy_edit, None);
+    assert_eq!((list.shown_proxy(), list.proxy_user_name.as_str()), ("manual", "ann"));
+
+    list.edit_manual_proxy();
+    list.save_manual_proxy(typed("http://proxy.example", "", ""));
+    list.apply_daemon(DaemonEvent::ManualProxySet(Err("http://proxy.example has no port, such as :3128".into())));
+    assert!(list.cancel_manual_proxy().calls.is_empty());
+    assert_eq!(list.manual_proxy_edit, None);
+
+    list.edit_manual_proxy();
+    assert_eq!(list.choose_proxy("none").calls, vec![Call::Daemon(DaemonCall::SetProxy("none".into()))]);
+    assert_eq!(list.manual_proxy_edit, None, "another choice ends an editing");
 }
 
 #[test]

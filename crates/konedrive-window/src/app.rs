@@ -12,9 +12,9 @@ use crate::account_connection::{AccountEvent, UnsentPurpose};
 use crate::account_list::{AccountList, ListEffects};
 use crate::account_record::{AccountRecord, Effects, READ_ONLY, READ_WRITE};
 use crate::app_registration::{self, AppRegistration};
-use crate::daemon_connection::{Call, Event};
+use crate::daemon_connection::{Call, Event, ManualProxy};
 use crate::folder_choice::FolderRefusal;
-use crate::settings_view::{DesktopSettings, ON_BATTERY};
+use crate::settings_view::{DesktopSettings, ON_BATTERY, PROXY};
 use crate::notifier::{Notice, Notifier};
 use crate::transfer_jobs::{Direction, JobCommand, JobIds, TransferJobs};
 use crate::tray_icons::TrayDeed;
@@ -44,8 +44,6 @@ pub enum Message {
     Journal(String),
     /// Start at login was set, or why not.
     Autostart(Result<bool, String>),
-    /// A newer release is out: its version.
-    NewerRelease(String),
 }
 
 /// What the user does in the window.
@@ -113,9 +111,12 @@ pub enum Action {
     SetShowProgress(bool),
     SetShowInPlaces(bool),
     SetTrayPerAccount(bool),
-    SetCheckVersions(bool),
     SetPauseOnMetered(bool),
     SetOnBattery(usize),
+    ChooseProxy(usize),
+    EditManualProxy,
+    SaveManualProxy(ManualProxy),
+    CancelManualProxy,
     Quit,
 
     CancelAdd,
@@ -211,7 +212,6 @@ pub struct App {
     folder_dialog: Option<FolderDialog>,
     pub desktop: DesktopSettings,
     pub service: ServiceStart,
-    pub newer_release: String,
     pub home: String,
     loads: Option<Loads>,
     shown_skipped: Option<u64>,
@@ -235,7 +235,6 @@ impl App {
             folder_dialog: None,
             desktop,
             service: ServiceStart::default(),
-            newer_release: String::new(),
             home,
             loads: None,
             shown_skipped: None,
@@ -378,9 +377,9 @@ impl App {
                 }
                 Err(error) => self.desktop.autostart_error = error,
             },
-            Message::NewerRelease(version) => self.newer_release = version,
         }
         commands.extend(self.notifier.observe(&self.list, now).into_iter().map(Command::Notify));
+        self.tell_newer_release(&mut commands);
         self.track_jobs(None, now, &mut commands);
         self.settle(now, &mut commands);
         commands
@@ -756,12 +755,6 @@ impl App {
             Action::SetShowProgress(on) => self.save(&mut commands, |desktop| desktop.show_progress = on),
             Action::SetShowInPlaces(on) => self.save(&mut commands, |desktop| desktop.show_in_places = on),
             Action::SetTrayPerAccount(on) => self.save(&mut commands, |desktop| desktop.tray_per_account = on),
-            Action::SetCheckVersions(on) => {
-                if !on {
-                    self.newer_release.clear();
-                }
-                self.save(&mut commands, |desktop| desktop.check_versions = on);
-            }
             Action::SetPauseOnMetered(on) => {
                 let effects = self.list.set_pause_on_metered(on);
                 self.list_effects(effects, &mut commands);
@@ -771,6 +764,24 @@ impl App {
                     let effects = self.list.set_on_battery(choice);
                     self.list_effects(effects, &mut commands);
                 }
+            }
+            Action::ChooseProxy(index) => {
+                if let Some(choice) = PROXY.get(index) {
+                    let effects = self.list.choose_proxy(choice);
+                    self.list_effects(effects, &mut commands);
+                }
+            }
+            Action::EditManualProxy => {
+                let effects = self.list.edit_manual_proxy();
+                self.list_effects(effects, &mut commands);
+            }
+            Action::SaveManualProxy(typed) => {
+                let effects = self.list.save_manual_proxy(typed);
+                self.list_effects(effects, &mut commands);
+            }
+            Action::CancelManualProxy => {
+                let effects = self.list.cancel_manual_proxy();
+                self.list_effects(effects, &mut commands);
             }
             Action::Quit => commands.push(Command::Quit),
 
@@ -807,6 +818,26 @@ impl App {
             self.list_effects(effects, commands);
         }
         self.show_page(SIGN_IN);
+    }
+
+    /// A newer release the service found is told once as a notification, whose click opens its
+    /// page; the sidebar says it while the service does.
+    fn tell_newer_release(&mut self, commands: &mut Vec<Command>) {
+        let (version, page) = &self.list.newer_release;
+        if version.is_empty() || *version == self.desktop.notified_release {
+            return;
+        }
+        let notice = Notice {
+            event: "newerRelease",
+            title: format!("KOneDrive {version} is out"),
+            text: "Its packages are on its release page.".to_owned(),
+            count: 1,
+            link: page.clone(),
+            ..Notice::default()
+        };
+        let version = version.clone();
+        self.save(commands, |desktop| desktop.notified_release = version);
+        commands.push(Command::Notify(notice));
     }
 
     fn save(&mut self, commands: &mut Vec<Command>, change: impl FnOnce(&mut DesktopSettings)) {

@@ -64,7 +64,7 @@ fn a_file_changed_here_refuses_a_restore() {
 }
 
 fn client(server: &MockServer) -> DriveClient {
-    DriveClient::new(url::Url::parse(&format!("{}/", server.uri())).unwrap(), Arc::new(StaticToken::new("T"))).unwrap()
+    DriveClient::new(url::Url::parse(&format!("{}/", server.uri())).unwrap(), Arc::new(StaticToken::new("T")), &konedrive_proxy::http_client::HttpClient::direct())
 }
 
 /// A service over `fixture` whose sync runs, as published, with OneDrive at `drive`: its

@@ -28,6 +28,8 @@ konedrive-dbus = { path = "../konedrive-dbus", features = ["testing"] }
 # Tests only: the daemon in the test's process, with the wallet in memory (`account::testing`).
 konedrived = { path = "../konedrived", features = ["testing"] }
 konedrive-graph = { path = "../konedrive-graph" }
+# Tests only: the drive the tests' folder shows goes direct.
+konedrive-proxy = { path = "../konedrive-proxy" }
 # Tests only: the store in memory (`TreeStore::in_memory`).
 konedrive-tree = { path = "../konedrive-tree", features = ["testing"] }
 nix = { workspace = true, features = ["socket"] }

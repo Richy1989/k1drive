@@ -1,22 +1,31 @@
 //! The properties the daemon emits `PropertiesChanged` for by itself, in tables: under which
 //! interface and name each is, and how it is read from what its object publishes. The
 //! folder's tables are here, read from [`Seen`]; the account's is `dbus::account`'s, read
-//! from its state, written with the same [`properties!`]. The getter of a property answers
-//! through its row ([`Property::of`], [`Property::read_from`]), and the emitting compares by
-//! the same rows ([`find_changed`]), so a property cannot be read one way and emitted
-//! another.
+//! from its state, and `Accounts`' is `dbus::accounts`', read from the manager, each written
+//! with the same [`properties!`]. The getter of a property answers through its row
+//! ([`Property::of`], [`Property::read_from`]), and the emitting compares by the same rows
+//! ([`find_changed`]), so a property cannot be read one way and emitted another.
+//!
+//! **One rule for every object:** a property is emitted from the state it is read from, by
+//! whoever follows that state, and never by the call that changed it alone. A call that
+//! changed one has it sent before it answers, through the same record of what was sent
+//! ([`PropertiesChangedSender`], `signals::LastSentFolderProperties`), so that a client
+//! holds the new value when the answer comes, and nothing goes out twice; what failed to go
+//! out is a warning, never the call's failure (the change was made), and goes with the next
+//! change.
 //!
 //! `Overall`, `SyncReason` and `Trouble` are rows too ([`DECIDED`]): what they say is decided
 //! by `status::overall`, from the published state, the downloads and the account's sign-in.
 //!
-//! Not here: the properties a call sets and emits itself (`IgnorePatterns`, `FreeSpaceReserve`,
-//! `Thumbnails`), and those nothing changes while the daemon runs (`MachineName`, the
-//! account's `Id`).
+//! Not here: the properties nothing changes while the daemon runs (`MachineName`, the
+//! account's `Id`, `Accounts.Version` and `Commit`), and `Accounts.LastError`, which is set
+//! before the daemon is on the bus.
 
 use std::collections::{BTreeMap, HashMap};
 
 use konedrive_dbus::rows;
 use konedrive_dbus::{CONFLICTS_INTERFACE_NAME, FOLDER_INTERFACE_NAME, LOCAL_SCAN_INTERFACE_NAME, TRANSFERS_INTERFACE_NAME, UPLOAD_QUEUE_INTERFACE_NAME};
+use tokio::sync::Mutex;
 use zbus::object_server::SignalEmitter;
 use zbus::zvariant::Value;
 
@@ -131,6 +140,39 @@ pub(crate) async fn emit(emitter: &SignalEmitter<'_>, changed: Changed) -> zbus:
     Ok(())
 }
 
+/// One object's properties of a table as last sent on the bus, and the emitter they go out
+/// with: the object's watcher and its calls send through it alike.
+pub(crate) struct PropertiesChangedSender<S: 'static> {
+    list: &'static [&'static dyn EmittedProperty<S>],
+    /// What they were last sent from; held from the read of the state on until the message
+    /// is out, so that no sender sends a value older than one another has sent.
+    sent: Mutex<S>,
+    emitter: SignalEmitter<'static>,
+}
+
+impl<S> PropertiesChangedSender<S> {
+    /// The properties of `list`, sent as `first` says them.
+    pub(crate) fn new(list: &'static [&'static dyn EmittedProperty<S>], first: S, emitter: SignalEmitter<'static>) -> Self {
+        Self { list, sent: Mutex::new(first), emitter }
+    }
+
+    /// Sends the properties whose value in what `read` gives now is not the one last sent,
+    /// in one `PropertiesChanged`; nothing when none is. A message that cannot go out is a
+    /// warning: the state stays as it is, and what it holds goes out with the next change.
+    pub(crate) async fn send_changed(&self, read: impl FnOnce() -> S) {
+        let mut sent = self.sent.lock().await;
+        let now = read();
+        let changed = find_changed(self.list, &sent, &now);
+        if !changed.is_empty() {
+            if let Err(e) = emit(&self.emitter, changed).await {
+                tracing::warn!("cannot emit PropertiesChanged at {}: {e}", self.emitter.path());
+                return;
+            }
+        }
+        *sent = now;
+    }
+}
+
 /// Writes each row as a constant, read from `$source`, and the list of them all.
 macro_rules! properties {
     ($(#[$about:meta])* $list:ident<$source:ty>: $($(#[$doc:meta])* $id:ident: $ty:ty = $interface:expr, $name:literal, $read:expr;)*) => {
@@ -183,6 +225,13 @@ properties! {
     LIVE_CHANGES: String = FOLDER, "LiveChanges", |s| s.snapshot.cycle.live_changes.as_str().to_owned();
     /// OneDrive is full: no content goes up.
     QUOTA_FULL: bool = QUEUE, "QuotaFull", |s| s.snapshot.upload_queue.quota_full;
+    /// Whether Graph's thumbnails of images, videos and documents are fetched.
+    THUMBNAILS: bool = FOLDER, "Thumbnails", |s| s.snapshot.settings.thumbnails;
+    /// How many gigabytes of the free space of this computer's disk the downloads of pinned
+    /// files leave.
+    FREE_SPACE_RESERVE: u64 = FOLDER, "FreeSpaceReserve", |s| s.snapshot.settings.free_space_reserve_gb;
+    /// The account's ignore list.
+    IGNORE_PATTERNS: Vec<String> = FOLDER, "IgnorePatterns", |s| s.snapshot.settings.ignore_patterns.clone();
 }
 
 properties! {

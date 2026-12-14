@@ -1,6 +1,8 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
+use konedrive_proxy::http_client::HttpClient;
+use futures_util::StreamExt;
 use serde_json::json;
 use tokio::io::AsyncReadExt;
 use wiremock::matchers::{header, method, path, query_param};
@@ -11,8 +13,7 @@ use crate::token::{AuthError, StaticToken};
 
 fn client(server: &MockServer) -> DriveClient {
     let base = Url::parse(&format!("{}/", server.uri())).unwrap();
-    DriveClient::new(base, Arc::new(StaticToken::new("T")))
-        .unwrap()
+    DriveClient::new(base, Arc::new(StaticToken::new("T")), &HttpClient::direct())
         .with_retry(RetryPolicy { attempts: 3, default_wait: Duration::from_millis(10), max_wait: Duration::from_millis(50) })
 }
 
@@ -118,7 +119,7 @@ async fn a_refused_token_is_dropped_and_the_call_made_once_more() {
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id": "D1"})))
         .mount(&server).await;
     let base = Url::parse(&format!("{}/", server.uri())).unwrap();
-    let drive = DriveClient::new(base, Arc::new(Rotating(AtomicBool::new(false)))).unwrap();
+    let drive = DriveClient::new(base, Arc::new(Rotating(AtomicBool::new(false))), &HttpClient::direct());
     assert_eq!(drive.drive_id().await.unwrap(), "D1");
 }
 
@@ -134,7 +135,7 @@ async fn signed_out_is_reported_as_such() {
     }
     let server = MockServer::start().await;
     let base = Url::parse(&format!("{}/", server.uri())).unwrap();
-    let drive = DriveClient::new(base, Arc::new(Out)).unwrap();
+    let drive = DriveClient::new(base, Arc::new(Out), &HttpClient::direct());
     assert!(matches!(drive.drive_id().await, Err(DriveError::SignedOut)));
 }
 
@@ -319,6 +320,35 @@ async fn a_network_error_on_a_download_carries_no_url() {
     assert_no_url(&err.to_string(), &url);
 }
 
+/// A download whose answer does not come ends after [`STALL_TIMEOUT`], not never.
+#[tokio::test(start_paused = true)]
+async fn a_download_with_no_answer_ends() {
+    // Its connections are taken, and never answered.
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/file", silent.local_addr().unwrap());
+    let drive = DriveClient::new(Url::parse("http://127.0.0.1:9/").unwrap(), Arc::new(StaticToken::new("T")), &HttpClient::direct());
+
+    let started = tokio::time::Instant::now();
+    let Err(err) = drive.download(&url, 0, None).await else { panic!("a silent server served a download") };
+    assert!(err.to_string().contains("did not answer in 60 s"), "{err}");
+    assert_eq!(started.elapsed(), STALL_TIMEOUT);
+}
+
+/// A body that stops coming ends with an error after [`STALL_TIMEOUT`].
+#[tokio::test(start_paused = true)]
+async fn a_body_that_stops_coming_ends() {
+    let pieces = futures_util::stream::iter([Ok::<_, std::io::Error>(tokio_util::bytes::Bytes::from_static(b"some"))])
+        .chain(futures_util::stream::pending());
+    let response = reqwest::Response::from(http::Response::new(reqwest::Body::wrap_stream(pieces)));
+    let mut body = Box::pin(stalling(response));
+
+    assert_eq!(&body.try_next().await.unwrap().unwrap()[..], b"some");
+    let started = tokio::time::Instant::now();
+    let error = body.try_next().await.unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+    assert_eq!(started.elapsed(), STALL_TIMEOUT);
+}
+
 #[tokio::test]
 async fn the_drive_id_comes_from_me_drive_which_is_asked_for_it_alone() {
     let server = MockServer::start().await;
@@ -383,7 +413,7 @@ async fn each_try_tells_whether_microsoft_answered() {
     assert!(drive.item("Y").await.is_err());
     assert!(!reachability.is_unreachable(), "a 502 is an answer");
     let base = Url::parse(&format!("{}/", server.uri())).unwrap();
-    let no_token = DriveClient::new(base, Arc::new(NoTokenEndpoint)).unwrap().with_reachability(Arc::clone(&reachability));
+    let no_token = DriveClient::new(base, Arc::new(NoTokenEndpoint), &HttpClient::direct()).with_reachability(Arc::clone(&reachability));
     assert!(no_token.item("Y").await.is_err());
     assert!(reachability.is_unreachable(), "no request leaves without a token");
 }

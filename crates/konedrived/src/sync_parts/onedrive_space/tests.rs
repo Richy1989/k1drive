@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use konedrive_graph::drive::RetryPolicy;
 use konedrive_graph::token::StaticToken;
+use konedrive_proxy::http_client::HttpClient;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -31,7 +32,7 @@ async fn drive(status: u16, quota: serde_json::Value, times: u64) -> (MockServer
     let server = MockServer::start().await;
     Mock::given(method("GET")).and(path("/me/drive")).respond_with(ResponseTemplate::new(status).set_body_json(serde_json::json!({ "id": "drive", "quota": quota }))).expect(times).mount(&server).await;
     let retry = RetryPolicy { attempts: 1, default_wait: Duration::from_millis(1), max_wait: Duration::from_millis(1) };
-    let drive = DriveClient::new(url::Url::parse(&format!("{}/", server.uri())).unwrap(), Arc::new(StaticToken::new("T"))).unwrap().with_retry(retry);
+    let drive = DriveClient::new(url::Url::parse(&format!("{}/", server.uri())).unwrap(), Arc::new(StaticToken::new("T")), &HttpClient::direct()).with_retry(retry);
     (server, drive)
 }
 

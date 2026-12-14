@@ -33,6 +33,7 @@ use std::time::Duration;
 use fuse_probe::fake_onedrive_commands::FakeOneDriveCommands;
 use konedrive_graph::drive::{DriveClient, RetryPolicy};
 use konedrive_graph::token::StaticToken;
+use konedrive_proxy::http_client::HttpClient;
 use konedrived::account::state::{AccountSnapshot, SignInState, StateHandle};
 use konedrived::account::AccountFolder;
 use futures_util::FutureExt;
@@ -193,8 +194,7 @@ const FAKE_DRIVE: &str = "D";
 /// The client of the fake OneDrive that listens at `address`, as the fake makes its own.
 fn to_drive_client(address: &str) -> DriveClient {
     let base = url::Url::parse(&format!("{address}/")).expect("the fake OneDrive's address");
-    DriveClient::new(base, Arc::new(StaticToken::new("T")))
-        .expect("a client of the fake OneDrive")
+    DriveClient::new(base, Arc::new(StaticToken::new("T")), &HttpClient::direct())
         .with_retry(RetryPolicy { attempts: 2, default_wait: Duration::from_millis(5), max_wait: Duration::from_millis(20) })
 }
 

@@ -17,6 +17,16 @@ pub fn problem_line(trouble: &str) -> String {
     }
 }
 
+/// `status`'s line on a newer release (`Accounts.NewerRelease`: its version and its page);
+/// nothing when there is none.
+pub fn newer_release_line((version, page): &(String, String)) -> String {
+    if version.is_empty() {
+        String::new()
+    } else {
+        format!("{:<12}KOneDrive {version} is out: {page}\n", "Release:")
+    }
+}
+
 /// `status`'s `Accounts:` line when there is no account yet.
 pub fn no_account_line() -> String {
     format!("{:<12}none yet: `konedrivectl account add` signs in to OneDrive and adds one\n", "Accounts:")

@@ -112,6 +112,70 @@ async fn binary_shows_and_changes_the_settings_every_account_shares() {
     assert!(err_text(&out).contains("one for every account"), "{}", err_text(&out));
 }
 
+/// `settings proxy` prints the proxy every account connects through, and the manual proxy
+/// kept for later; with an argument it changes it, written to `config.toml` and taken at once,
+/// and with `--user` the login it asks for, its password read apart. A refusal says why, on
+/// stderr, with exit status 1.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn binary_shows_and_changes_the_proxy() {
+    use konedrive_proxy::proxy_setting::{ProxyAddress, ProxyLogin, ProxyServer, ProxySetting};
+    let f = harness().await;
+    let addr = f._bus.address();
+    let config = || std::fs::read_to_string(f._config_dir.path().join("config.toml")).unwrap();
+    let shown = |args: &[&str]| {
+        let out = run(addr, args);
+        assert!(out.status.success(), "{out:?}");
+        out_text(&out).trim_end().to_owned()
+    };
+
+    assert_eq!(shown(&["settings", "proxy"]), "Proxy: the system's settings.");
+    let out = run(addr, &["settings", "proxy", "manual"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(
+        err_text(&out).trim(),
+        "Error: the setting was not changed: no proxy address is kept; give one, such as http://proxy.example:3128"
+    );
+    assert_eq!(shown(&["settings", "proxy", "HTTP://Proxy.Example:3128"]), "Proxy: http://proxy.example:3128");
+    assert!(config().contains("proxy = \"manual\"") && config().contains("proxy_address = \"http://proxy.example:3128\""), "{}", config());
+    assert_eq!(shown(&["settings", "proxy", "none"]), "Proxy: none.\nManual proxy, kept for later: http://proxy.example:3128");
+    assert_eq!(shown(&["settings", "proxy", "system"]), "Proxy: the system's settings.\nManual proxy, kept for later: http://proxy.example:3128");
+    assert_eq!(shown(&["settings", "proxy", "manual"]), "Proxy: http://proxy.example:3128");
+
+    let out = run(addr, &["settings", "proxy", "http://proxy.example"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(err_text(&out).trim(), "Error: the setting was not changed: http://proxy.example has no port, such as :3128");
+    assert_eq!(shown(&["settings", "proxy"]), "Proxy: http://proxy.example:3128", "a refusal changes nothing");
+
+    // A login: the password read from stdin, never from the arguments, and kept by the
+    // daemon, not in `config.toml`.
+    let with_password = |args: &[&str], password: &str| {
+        use std::io::Write;
+        use std::process::Stdio;
+        let mut command = command(addr, args, &[]);
+        let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        child.stdin.take().unwrap().write_all(format!("{password}\n").as_bytes()).unwrap();
+        child.wait_with_output().unwrap()
+    };
+    let out = with_password(&["settings", "proxy", "manual", "--user", "ann"], "pa55w0rd");
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out_text(&out).trim_end(), "Proxy: http://proxy.example:3128, as ann");
+    assert!(config().contains("proxy_user_name = \"ann\"") && !config().contains("pa55w0rd"), "{}", config());
+    let login = ProxyServer { address: ProxyAddress::parse("http://proxy.example:3128").unwrap(), login: Some(ProxyLogin::new("ann", "pa55w0rd")) };
+    assert_eq!(f._daemon.manager.proxy().setting(), ProxySetting::Manual(login));
+    assert_eq!(shown(&["settings", "proxy", "system"]), "Proxy: the system's settings.\nManual proxy, kept for later: http://proxy.example:3128, as ann");
+    let out = run(addr, &["settings", "proxy", "none", "--user", "ann"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(err_text(&out).trim(), "Error: --user goes with an address, or with manual for the one kept");
+    // An address given without one: no login.
+    assert_eq!(shown(&["settings", "proxy", "socks5://proxy.example:1080"]), "Proxy: socks5://proxy.example:1080");
+    assert!(!config().contains("proxy_user_name"), "{}", config());
+    // `none` forgets the login, and keeps the address.
+    let out = with_password(&["settings", "proxy", "manual", "--user", "ann"], "pa55w0rd");
+    assert_eq!(out_text(&out).trim_end(), "Proxy: socks5://proxy.example:1080, as ann", "{out:?}");
+    assert_eq!(shown(&["settings", "proxy", "none"]), "Proxy: none.\nManual proxy, kept for later: socks5://proxy.example:1080");
+    assert!(!config().contains("proxy_user_name"), "{}", config());
+}
+
 /// While the account holds back by itself, `sync status` says why; `sync anyway`
 /// lifts the hold, and the line goes.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

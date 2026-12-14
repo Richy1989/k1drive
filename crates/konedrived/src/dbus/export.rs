@@ -3,16 +3,18 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use konedrive_dbus::ACCOUNTS_PATH;
 use tokio::task::JoinHandle;
+use zbus::object_server::SignalEmitter;
 use zbus::zvariant::ObjectPath;
 use zbus::Connection;
 
 use crate::account::AccountService;
 use crate::daemon::manager::{AccountManager, Bus};
-use crate::dbus::accounts::Accounts;
+use crate::dbus::accounts::{Accounts, AccountsSnapshot, PROPERTIES};
+use crate::dbus::properties::PropertiesChangedSender;
 use crate::dbus::files::Files;
 use crate::account_folder::SyncService;
 use crate::dbus::{ActivityLog, Conflicts, Folder, LocalScan, Transfers, UploadQueue};
-use crate::dbus::signals::start_signals;
+use crate::dbus::signals::FolderSignals;
 
 /// Serves one account's folder — `Folder`, `Transfers`, `UploadQueue`, `Conflicts`,
 /// `LocalScan` and `ActivityLog` — at `path` and starts their signals; the tasks
@@ -30,13 +32,14 @@ pub(crate) async fn export(
     service: Arc<SyncService>,
 ) -> zbus::Result<Vec<JoinHandle<()>>> {
     let server = connection.object_server();
-    server.at(path, Folder::new(Arc::clone(&service))).await?;
+    let signals = FolderSignals::follow(&service);
+    server.at(path, Folder::new(Arc::clone(&service), signals.sent())).await?;
     server.at(path, Transfers::new(Arc::clone(&service))).await?;
     server.at(path, UploadQueue::new(Arc::clone(&service))).await?;
     server.at(path, Conflicts::new(Arc::clone(&service))).await?;
     server.at(path, LocalScan::new(Arc::clone(&service))).await?;
     server.at(path, ActivityLog::new(Arc::clone(&service))).await?;
-    start_signals(connection, path, service).await
+    signals.start(connection, path).await
 }
 
 /// Takes one account's folder off the bus (`Accounts.Remove`, and an account whose adding
@@ -85,8 +88,22 @@ impl Bus for OnBus {
         // The `ObjectManager` is there already: the connection is built with it
         // (`crate::daemon::startup::connect`).
         let server = connection.object_server();
-        server.at(ACCOUNTS_PATH, Accounts { manager: Arc::clone(manager) }).await?;
+        // Followed from before the interface is on the bus, and sent from what it said
+        // then, so that no change is missed.
+        let mut watch = manager.accounts_watch();
+        let emitter = SignalEmitter::new(connection, ACCOUNTS_PATH)?.into_owned();
+        let sent = Arc::new(PropertiesChangedSender::new(PROPERTIES, AccountsSnapshot::of(manager), emitter));
+        server.at(ACCOUNTS_PATH, Accounts { manager: Arc::clone(manager), sent: Arc::clone(&sent) }).await?;
         server.at(ACCOUNTS_PATH, Files { manager: Arc::clone(manager) }).await?;
+        // What `Accounts` says by itself, whoever changed it: weak, as a daemon that stops is
+        // not kept for it.
+        let followed = Arc::downgrade(manager);
+        tokio::spawn(async move {
+            while watch.changed().await {
+                let Some(manager) = followed.upgrade() else { return };
+                sent.send_changed(|| AccountsSnapshot::of(&manager)).await;
+            }
+        });
         #[cfg(feature = "dev-tools")]
         server.at(ACCOUNTS_PATH, crate::dbus::dev_tools::DevTools { manager: Arc::clone(manager) }).await?;
         Ok(())
@@ -114,7 +131,7 @@ impl Bus for OnBus {
         let accounts = connection.object_server().interface::<_, Accounts>(ACCOUNTS_PATH).await?;
         // The account is in `List` before anybody is told that it was added.
         if listed {
-            accounts.get().await.list_changed(accounts.signal_emitter()).await?;
+            accounts.get().await.send_changed().await;
         }
         Accounts::sign_in_finished(accounts.signal_emitter(), sign_in, outcome, message, account.clone()).await
     }

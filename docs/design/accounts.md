@@ -50,6 +50,7 @@ konedrived
  ├─ ConfigStore ────── config.toml: one owner, one lock, every change through it
  ├─ Registry ───────── the accounts' folders as they see each other; the hold's settings
  │                     and the machine's conditions, told to every account
+ ├─ ProxyResolver ──── the proxy every connection of every account goes through (§12)
  ├─ AccountManager ─── /org/konedrive/Accounts: Accounts, Files, ObjectManager
  │    └─ Account <id> ── /org/konedrive/Accounts/<id>: Account and the folder's interfaces
  │         ├─ AccountService  sign-in, tokens, its Secret Service item, its drive, its mode
@@ -58,7 +59,7 @@ konedrived
 ```
 
 `AccountManager` (`daemon/manager.rs`) alone adds and removes accounts. Its lock `changing` runs
-the making of an account, `Remove` and the hold's settings one at a time. Each account has its own
+the making of an account, `Remove`, the hold's settings and the proxy one at a time. Each account has its own
 mount, store, transfer pool, listing and plan's task, so a fault in one account takes down only
 its own folder ([sync.md](sync.md) §9).
 
@@ -121,7 +122,8 @@ baloo_excluded = true
 The other keys are absent until set (`config/model.rs`), and each is described where it is used:
 
 - at the top: the automatic hold, `pause_on_metered` and `on_battery` ([writes.md](writes.md)
-  §6.3); `[transfers]` ([mount.md](mount.md) §5); `write_test_drive_ids` (§10);
+  §6.3); the proxy, `proxy`, `proxy_address` and `proxy_user_name` (§12); `[transfers]` ([mount.md](mount.md) §5);
+  `write_test_drive_ids` (§10);
 - in an account: `ignore` and `machine_name` ([writes.md](writes.md) §3, §5), `thumbnails`,
   `free_space_reserve_gb` ([pinning.md](pinning.md) §3), `paused_until`, `read_only_wanted`
   ([writes.md](writes.md) §2.3), and `legacy_token` and `migrate_files` during a migration (§9);
@@ -160,6 +162,7 @@ refused, and `Accounts.LastError` names the file and the reason.
 | Cached profile, quota, last token's scopes and drive | `…/accounts/<id>/account.json` |
 | The folder, as `config.toml` records it | `…/accounts/<id>/folder.toml` (§4.4) |
 | Refresh token | the Secret Service (§4.4) |
+| The manual proxy's password | the Secret Service (§12) |
 | The folder's root id and drive | `user.konedrive.root`, `user.konedrive.drive` (§6.3) |
 | Thumbnails | the freedesktop cache, keyed by file URI |
 
@@ -452,7 +455,93 @@ The account's side (`account/mode.rs`):
 The window, the tray and `konedrivectl`'s choice of account are in [desktop.md](desktop.md) §3 to
 §5.
 
-## 12. Known limits
+## 12. The proxy
+
+One setting for the whole app, beside the hold's, set in the window's Settings and with
+`konedrivectl settings proxy`:
+
+- `system`, the default: what the system's settings say for each host;
+- `none`: every connection goes direct;
+- `manual`: every connection goes through one proxy of the user's: `http://`, `https://` (TLS to
+  the proxy) or `socks5://` (the proxy resolves the names), with a host and a port and nothing
+  else, and the login it asks for, if any: a user name and a password, sent as HTTP Basic, or as
+  SOCKS5's user name and password.
+
+`config.toml` keeps `proxy` (`system`, `none` or `manual`) and the manual proxy: `proxy_address`,
+and `proxy_user_name` for one with a login. Both stay while `system` is chosen, so that Manual
+takes them again; `none` keeps the address and forgets the login, its user name and its password,
+so that no password is left behind for a proxy no longer used: the user name goes from
+`config.toml`, and the password from the wallet once the connections go direct. A password the
+wallet cannot delete stays there, with a warning in the journal, and is removed by hand in KWallet
+Manager or Seahorse: the item "KOneDrive: the proxy's password" whose `proxy` and `user` attributes
+are the forgotten login's, since every proxy password has that label. The login it belonged to is
+forgotten, and no later choice deletes it. The password is the Secret Service's alone, an item with
+`application=konedrive`, `kind=proxy-password`, `proxy=<address>` and `user=<user name>`
+(`daemon/manager/manual_proxy.rs`). It comes in as an argument of `SetManualProxy`, and is never in
+`config.toml`, a property, a signal, the journal or a refusal. A value that cannot be read, or
+`manual` with no usable address, reads as `system`, with a warning.
+
+`Accounts.SetProxy` takes `system`, `none` or `manual`. `Accounts.SetManualProxy` takes the
+address, the user name and the password, two empty strings for none, and goes through them; an
+empty password is the one kept for the same address and user name. A new password goes into the
+wallet first, then `config.toml` takes the address and the user name, then the proxy is gone
+through, and only then is the item of the login before deleted, so that a wallet that asks to be
+unlocked for it holds up no connection. A step that fails leaves what is set as it was: a new
+password for the same address and user has the one it replaced put back. `Accounts.Proxy`,
+`ProxyAddress` and `ProxyUserName` say what is set, in one change. An address with a login
+in it is refused without being repeated. NTLM and Kerberos are not supported.
+
+At the start the password is read from the wallet beside the rest, so that a wallet that asks to be
+unlocked holds nothing up. Until it comes, the proxy is gone through without one; a wallet that has
+none, or cannot be read, leaves it so, with a warning. The item is no account's: the cleanup of
+tokens no account owns (§4.4) passes it by.
+
+The crate `konedrive-proxy` holds the parts. The daemon has one of each, made at the start; every
+connection of the daemon is made through them, and the window makes none to the network.
+
+- **`ProxyResolver`**: the setting, and what the system said for each host lately; it answers
+  whether a URL goes direct or through which proxy. A change is written to `config.toml` first,
+  under `changing`, then taken by the resolver.
+- **`HttpClient`**: the one client of every account's drive and notification socket, every
+  sign-in, and the check for a new version (§13). It holds one `reqwest::Client` for each answer,
+  each with its own pool, so a connection made through one proxy never carries a request meant for
+  another route. Each try of a request asks the resolver first: a change counts from the next
+  request, and one under way ends on its own connection. They are built alike, with a bound on
+  making a connection only: each request sets its own bound, on the whole request for a call and on
+  each piece of the body for a download. No redirect is followed: a request's token never goes on
+  to where one leads. Downloads and thumbnails follow theirs in their own code, through the new
+  host's answer.
+
+**The system's settings.** The desktop portal is asked, on the session bus, with
+`org.freedesktop.portal.ProxyResolver.Lookup` for `scheme://host:port/` only: a path or a query
+may hold a token. The question waits at most 5 s. The answer for a host is kept 60 s, and
+forgotten at a change of setting. The first entry KOneDrive can use is taken: `direct://`,
+`http://`, `https://`, `socks://`, `socks5://` or `socks5h://`, with the scheme's own port when it
+names none. `socks4://` and another scheme are skipped. An entry's login
+(`scheme://user:password@host:port`, as GNOME's resolver puts the one of its settings) is given to
+that proxy. Where the portal does not answer (no session bus, no portal, an error, or nothing in
+5 s), `https_proxy`, `http_proxy`, `all_proxy` and `no_proxy` of the process stand for the system's
+settings, read as curl reads them: the name in small letters first, then in capitals, one set to
+nothing counting as not set, and a login in an address given to that proxy. Nothing usable from
+either goes direct, with a warning once per host. No desktop's
+own files are read, and no libproxy is linked: what the portal reads on each desktop is in
+[the user guide](../user-guide.md#connect-through-a-proxy).
+
+**The notification socket** ([sync.md](sync.md) §5.2) is opened with the drive's client: its
+handshake is an HTTP request, upgraded to a websocket, so it takes the same proxy as every other
+request to its host (#209). A change of setting renews it at once, the new socket first.
+
+## 13. The check for a new version
+
+The daemon asks GitHub for KOneDrive's latest release as it starts, then once a day, and an hour
+later when it did not answer, through its `HttpClient` and so through the proxy set; nothing is
+downloaded. The check cannot be turned off: it is one request a day, and each release is told
+once. A release newer than the daemon's own version is `Accounts.NewerRelease` (its version and
+its page). The window tells it once as a notification and in its sidebar
+([desktop.md](desktop.md) §4); `konedrivectl status` says it on a line of its own. The daemon of a
+test asks nothing (`Options::latest_release`); the check ends with the accounts manager.
+
+## 14. Known limits
 
 Recorded in [`../limitations/`](../limitations/README.md):
 

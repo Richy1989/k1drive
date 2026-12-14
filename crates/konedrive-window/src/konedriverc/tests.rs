@@ -26,6 +26,19 @@ fn a_value_is_written_in_its_place_and_the_rest_stays() {
 }
 
 #[test]
+fn a_value_is_taken_out_and_the_rest_stays() {
+    let (_dir, config) = file("[General]\nCheckForNewVersions=false\nShowInPlaces=true\n\n[Other]\nCheckForNewVersions=1\n");
+    config.remove(CHECK_FOR_NEW_VERSIONS).unwrap();
+    let text = std::fs::read_to_string(&config.path).unwrap();
+    assert_eq!(text, "[General]\nShowInPlaces=true\n\n[Other]\nCheckForNewVersions=1\n");
+
+    let dir = tempfile::tempdir().unwrap();
+    let missing = Konedriverc::at(dir.path().join("konedriverc"));
+    missing.remove(CHECK_FOR_NEW_VERSIONS).unwrap();
+    assert!(!dir.path().join("konedriverc").exists(), "nothing to take out writes nothing");
+}
+
+#[test]
 fn a_file_that_is_not_there_is_made() {
     let dir = tempfile::tempdir().unwrap();
     let config = Konedriverc::at(dir.path().join("sub/konedriverc"));

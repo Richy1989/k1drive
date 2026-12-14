@@ -11,9 +11,10 @@ use super::*;
 
 const ACCOUNT: &str = "/org/konedrive/Accounts/aaaaaaaaaaaa";
 
-/// Just enough of `org.konedrive.Accounts`.
+/// Just enough of `org.konedrive.Accounts`: the proxies set, in the order they were set.
 struct FakeAccounts {
     list: Vec<OwnedObjectPath>,
+    proxies: Arc<Mutex<Vec<String>>>,
 }
 
 #[zbus::interface(name = "org.konedrive.Accounts")]
@@ -25,6 +26,14 @@ impl FakeAccounts {
 
     fn cancel_sign_in(&self, sign_in: u32) -> bool {
         sign_in == 7
+    }
+
+    /// The first one answers slowly.
+    async fn set_proxy(&self, proxy: String) {
+        if proxy == "system" {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        self.proxies.lock().unwrap().push(proxy);
     }
 }
 
@@ -69,9 +78,10 @@ async fn the_daemon_is_seen_coming_and_read_and_its_signals_arrive() {
     delivered.wait(|event| matches!(event, Event::Daemon(DaemonEvent::Fetched(Err(_))))).await;
 
     let account = OwnedObjectPath::try_from(ACCOUNT).unwrap();
+    let proxies = Arc::new(Mutex::new(Vec::new()));
     let daemon = bus
         .builder()
-        .serve_at(ACCOUNTS_PATH, FakeAccounts { list: vec![account.clone()] })
+        .serve_at(ACCOUNTS_PATH, FakeAccounts { list: vec![account.clone()], proxies: proxies.clone() })
         .unwrap()
         .serve_at(ACCOUNT, FakeLog)
         .unwrap()
@@ -90,10 +100,25 @@ async fn the_daemon_is_seen_coming_and_read_and_its_signals_arrive() {
     connection.call(Call::Daemon(DaemonCall::CancelSignIn { number: 7 }));
     delivered.wait(|event| *event == Event::Daemon(DaemonEvent::SignInCancelled { number: 7, answer: Ok(true) })).await;
 
+    // A setting changed twice is changed in that order, though the first change is slow.
+    connection.call(Call::Daemon(DaemonCall::SetProxy("system".into())));
+    connection.call(Call::Daemon(DaemonCall::SetProxy("none".into())));
+    for _ in 0..500 {
+        if proxies.lock().unwrap().len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(*proxies.lock().unwrap(), ["system", "none"]);
+
+    // Another program's signal at the same path is not taken for the daemon's.
+    let impostor = bus.connect().await;
+    FakeLog::added(&SignalEmitter::new(&impostor, ACCOUNT).unwrap(), 4, "failed", "/home/u/OneDrive/forged.txt", "forged").await.unwrap();
     let emitter = SignalEmitter::new(&daemon, ACCOUNT).unwrap();
     FakeLog::added(&emitter, 5, "failed", "/home/u/OneDrive/a.txt", "gone").await.unwrap();
     let added = AccountEvent::ActivityAdded(ActivityEvent { at: 5, kind: "failed".into(), path: "/home/u/OneDrive/a.txt".into(), detail: "gone".into() });
-    delivered.wait(|event| *event == Event::Account(account.clone(), added.clone())).await;
+    let first = delivered.wait(|event| matches!(event, Event::Account(_, AccountEvent::ActivityAdded(_)))).await;
+    assert_eq!(first, Event::Account(account.clone(), added));
 
     // The daemon's own property change, then its leaving.
     emitter_accounts_changed(&daemon).await;

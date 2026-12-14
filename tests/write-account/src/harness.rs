@@ -7,6 +7,7 @@ use std::time::Duration;
 use konedrived::config::{Config, DriveId};
 use konedrive_graph::drive::{DeltaFrom, DeltaNext, DriveClient};
 use konedrive_graph::token::StaticToken;
+use konedrive_proxy::http_client::HttpClient;
 use serde_json::Value;
 use url::Url;
 
@@ -136,15 +137,11 @@ pub async fn run(options: Options) -> Ended {
         Ok(proxy) => proxy,
         Err(e) => return Ended::Refused(format!("the guard's proxy did not start: {e}")),
     };
-    let client = |token: &str| DriveClient::new(proxy.base.clone(), Arc::new(StaticToken::new(token)));
-    let drive = match client(&options.token) {
-        Ok(drive) => drive,
-        Err(e) => return Ended::Refused(format!("no Graph client: {e}")),
-    };
-    let read_only = match options.read_only_token.as_deref().map(client).transpose() {
-        Ok(read_only) => read_only,
-        Err(e) => return Ended::Refused(format!("no Graph client: {e}")),
-    };
+    // The drive's requests go to the guard, here: never through a proxy.
+    let direct = HttpClient::direct();
+    let client = |token: &str| DriveClient::new(proxy.base.clone(), Arc::new(StaticToken::new(token)), &direct);
+    let drive = client(&options.token);
+    let read_only = options.read_only_token.as_deref().map(client);
     let api = Api::new(proxy.base.clone(), &options.token);
     let read_only_api = options.read_only_token.as_deref().map(|token| Api::new(proxy.base.clone(), token));
 

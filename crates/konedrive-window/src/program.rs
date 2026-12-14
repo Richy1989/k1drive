@@ -19,12 +19,10 @@ use crate::daemon_connection::{Call, Connections, DaemonConnection, Event};
 use crate::icons::IconCache;
 use crate::konedriverc::{self, Konedriverc};
 use crate::account_status::AccountStatus;
-use crate::build_version::BuildVersion;
 use crate::desktop_notifications::{self, DesktopNotifications, NoticeClick};
 use crate::notifier::Notice;
 use crate::places_entries::PlacesEntries;
 use crate::plasma_job_view::PlasmaJobView;
-use crate::release_check::{self, Finding, LatestRelease};
 use crate::self_restart::SelfRestart;
 use crate::single_instance::{self, Claim};
 use crate::settings_view::DesktopSettings;
@@ -54,8 +52,6 @@ pub struct Program {
     waiting_notices: RefCell<Vec<Notice>>,
     /// Plasma's progress, once the session bus has answered.
     job_view: RefCell<Option<PlasmaJobView>>,
-    /// The release check asks while this is true.
-    check_versions: tokio::sync::watch::Sender<bool>,
     places: RefCell<PlacesEntries>,
     self_restart: RefCell<SelfRestart>,
     /// The program restarts as the installed one when the event loop ends: in the background
@@ -126,13 +122,6 @@ fn send_tray(event: TrayEvent) {
 fn send_notice_click(click: NoticeClick) {
     let _ = slint::invoke_from_event_loop(move || {
         with_program(|program| program.notice_click(click));
-    });
-}
-
-/// GitHub's latest release, from the tokio worker.
-fn send_release(release: LatestRelease) {
-    let _ = slint::invoke_from_event_loop(move || {
-        with_program(|program| program.release_found(release));
     });
 }
 
@@ -393,36 +382,6 @@ impl Program {
         self.show_window(token);
     }
 
-    /// GitHub's latest release: a newer one is said in the sidebar, and once as a notification.
-    fn release_found(&self, release: LatestRelease) {
-        if !self.app.borrow().desktop.check_versions {
-            return;
-        }
-        let latest = BuildVersion::parse(&release.tag);
-        let notified = self.config.get(konedriverc::NOTIFIED_RELEASE).unwrap_or_default();
-        let running = BuildVersion::parse(konedrive_dbus::version::VERSION);
-        let newer = match release_check::find(running, latest, BuildVersion::parse(&notified)) {
-            Finding::NotNewer => String::new(),
-            Finding::NewerNotified => latest.map(|latest| latest.to_string()).unwrap_or_default(),
-            Finding::NewerNotNotified => {
-                let version = latest.map(|latest| latest.to_string()).unwrap_or_default();
-                if let Err(error) = self.config.set(konedriverc::NOTIFIED_RELEASE, &version) {
-                    tracing::warn!("could not keep the release notified: {error}");
-                }
-                self.notify(Notice {
-                    event: "newerRelease",
-                    title: format!("KOneDrive {version} is out"),
-                    text: "Its packages are on its release page.".to_owned(),
-                    count: 1,
-                    link: release.page.clone(),
-                    ..Notice::default()
-                });
-                version
-            }
-        };
-        self.message(Message::NewerRelease(newer));
-    }
-
     /// The connection other services on the session bus are called on.
     fn bus(&self) -> Option<zbus::Connection> {
         self.daemon.borrow().as_ref().map(|daemon| daemon.connections().unlimited.clone())
@@ -488,10 +447,7 @@ impl Program {
                     // After the program's own turn: the App is still in it.
                     deliver(Message::Autostart(answer));
                 }
-                Command::Save(desktop) => {
-                    self.save(&desktop);
-                    self.check_versions.send_if_modified(|on| std::mem::replace(on, desktop.check_versions) != desktop.check_versions);
-                }
+                Command::Save(desktop) => self.save(&desktop),
                 Command::Notify(notice) => self.notify(notice),
                 Command::Job(job) => {
                     if let Some(view) = self.job_view.borrow().as_ref() {
@@ -511,13 +467,17 @@ impl Program {
             (konedriverc::SHOW_DOWNLOAD_PROGRESS, desktop.show_progress),
             (konedriverc::SHOW_IN_PLACES, desktop.show_in_places),
             (konedriverc::TRAY_ICON_PER_ACCOUNT, desktop.tray_per_account),
-            (konedriverc::CHECK_FOR_NEW_VERSIONS, desktop.check_versions),
         ];
         for (key, value) in keys {
             if self.config.bool(key, !value) != value {
                 if let Err(error) = self.config.set_bool(key, value) {
                     tracing::warn!("could not keep {key}: {error}");
                 }
+            }
+        }
+        if self.config.get(konedriverc::NOTIFIED_RELEASE).unwrap_or_default() != desktop.notified_release {
+            if let Err(error) = self.config.set(konedriverc::NOTIFIED_RELEASE, &desktop.notified_release) {
+                tracing::warn!("could not keep the release notified: {error}");
             }
         }
     }
@@ -531,7 +491,7 @@ fn desktop_settings(config: &Konedriverc, autostart: &Autostart) -> DesktopSetti
         show_progress: config.bool(konedriverc::SHOW_DOWNLOAD_PROGRESS, true),
         show_in_places: config.bool(konedriverc::SHOW_IN_PLACES, true),
         tray_per_account: config.bool(konedriverc::TRAY_ICON_PER_ACCOUNT, true),
-        check_versions: config.bool(konedriverc::CHECK_FOR_NEW_VERSIONS, true),
+        notified_release: config.get(konedriverc::NOTIFIED_RELEASE).unwrap_or_default(),
     }
 }
 
@@ -559,6 +519,9 @@ pub fn run(background: bool) -> Result<(), Box<dyn std::error::Error>> {
         }
     };
     let config = Konedriverc::user();
+    if let Err(error) = config.remove(konedriverc::CHECK_FOR_NEW_VERSIONS) {
+        tracing::warn!("could not take {} out: {error}", konedriverc::CHECK_FOR_NEW_VERSIONS);
+    }
     let autostart = Autostart::user();
     if let Err(error) = autostart.apply_first_run_default() {
         tracing::warn!("could not turn on start at login: {error}");
@@ -612,16 +575,6 @@ pub fn run(background: bool) -> Result<(), Box<dyn std::error::Error>> {
         slint::CloseRequestResponse::HideWindow
     });
     let tray = TrayIcons::start(runtime.handle(), send_tray);
-    let (check_versions, versions_wanted) = tokio::sync::watch::channel(app.desktop.check_versions);
-    // A build whose version cannot be read never asks.
-    if BuildVersion::parse(konedrive_dbus::version::VERSION).is_some() {
-        runtime.spawn(release_check::run(
-            release_check::latest_release_url(),
-            konedrive_dbus::version::VERSION.to_owned(),
-            versions_wanted,
-            send_release,
-        ));
-    }
     let program = Rc::new(Program {
         window: window.clone_strong(),
         app: RefCell::new(app),
@@ -636,7 +589,6 @@ pub fn run(background: bool) -> Result<(), Box<dyn std::error::Error>> {
         notifications: RefCell::new(None),
         waiting_notices: RefCell::new(Vec::new()),
         job_view: RefCell::new(None),
-        check_versions,
         places: RefCell::new(PlacesEntries::user()),
         self_restart: RefCell::new(SelfRestart::new(program_path)),
         restart: Cell::new(None),

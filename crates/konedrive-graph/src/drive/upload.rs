@@ -33,9 +33,9 @@ use url::Url;
 
 use super::error::{classify, Kind, Status};
 use super::item::parse_graph_time;
-use super::send::{Auth, Throttle};
+use super::send::{Auth, Bound, Throttle};
 use super::write::{error_from, file_system_info, item_from, ItemChange, WriteError};
-use super::{DriveClient, DriveItem};
+use super::{DriveClient, DriveItem, API_TIMEOUT, UPLOAD_REQUEST_TIMEOUT};
 
 /// Microsoft's unit for fragments: every one but the last is a multiple of it.
 pub const FRAGMENT_UNIT: u64 = 320 * 1024;
@@ -152,8 +152,8 @@ impl DriveClient {
         };
         let body = json!({ "item": item });
         let response = self
-            .send(Auth::Account, Throttle::Return, || {
-                let request = self.api.post(url.clone()).json(&body);
+            .send(&url, Auth::Account, Throttle::Return, Bound::Whole(API_TIMEOUT), |client| {
+                let request = client.post(url.clone()).json(&body);
                 match if_match {
                     Some(tag) => request.header(header::IF_MATCH, tag),
                     None => request,
@@ -219,8 +219,8 @@ impl DriveClient {
     async fn send_fragment(&self, url: &Url, session_url: &str, range: Range<u64>, total: u64, chunk: &Arc<Vec<u8>>) -> Fragment {
         // The body goes out in pieces, each counted into the pool's speed as it is taken.
         let sent = self
-            .send(Auth::Session, Throttle::Return, || {
-                self.upload
+            .send(url, Auth::Session, Throttle::Return, Bound::Whole(UPLOAD_REQUEST_TIMEOUT), |client| {
+                client
                     .put(url.clone())
                     .header(header::CONTENT_RANGE, format!("bytes {}-{}/{total}", range.start, range.end - 1))
                     .header(header::CONTENT_LENGTH, chunk.len().to_string())
@@ -252,7 +252,7 @@ impl DriveClient {
     pub async fn upload_status(&self, session_url: &str) -> Result<SessionProgress, WriteError> {
         let url = session_url_of(session_url)?;
         let response =
-            self.send(Auth::Session, Throttle::Return, || self.upload.get(url.clone()).timeout(SESSION_CALL_TIMEOUT)).await?;
+            self.send(&url, Auth::Session, Throttle::Return, Bound::Whole(SESSION_CALL_TIMEOUT), |client| client.get(url.clone())).await?;
         let status = Status::of(&response);
         match (status.code(), classify(status, "")) {
             (200, _) => {
@@ -270,7 +270,7 @@ impl DriveClient {
     pub async fn cancel_upload(&self, session_url: &str) -> Result<(), WriteError> {
         let url = session_url_of(session_url)?;
         let response =
-            self.send(Auth::Session, Throttle::Return, || self.upload.delete(url.clone()).timeout(SESSION_CALL_TIMEOUT)).await?;
+            self.send(&url, Auth::Session, Throttle::Return, Bound::Whole(SESSION_CALL_TIMEOUT), |client| client.delete(url.clone())).await?;
         let status = Status::of(&response);
         if status.is_success() || session_ended(classify(status, "")) {
             Ok(())
@@ -294,9 +294,8 @@ impl DriveClient {
             UploadTarget::Existing { id, if_match } => (self.item_url(id, Some("content"))?, Some(if_match)),
         };
         let response = self
-            .send(Auth::Account, Throttle::Return, || {
-                let request = self
-                    .api
+            .send(&url, Auth::Account, Throttle::Return, Bound::Whole(API_TIMEOUT), |client| {
+                let request = client
                     .put(url.clone())
                     .header(header::CONTENT_TYPE, "application/octet-stream")
                     .header(header::CONTENT_LENGTH, "0")

@@ -23,9 +23,10 @@ mod token_export;
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::{err_text, out_text, run};
+use common::{command, err_text, out_text, run};
 use konedrive_dbus::accounts::FolderProxies;
 use konedrive_dbus::testing::TestBus;
+use konedrive_proxy::http_client::HttpClient;
 use konedrived::account::AccountService;
 use konedrived::account::state::SignInState;
 use konedrived::account_folder::SyncService;
@@ -109,8 +110,8 @@ async fn harness_showing(graph: &wiremock::MockServer) -> Harness {
     let drive = konedrive_graph::drive::DriveClient::new(
         url::Url::parse(&format!("{}/", graph.uri())).unwrap(),
         std::sync::Arc::new(konedrive_graph::token::StaticToken::new("T")),
-    )
-    .unwrap();
+        &HttpClient::direct(),
+    );
     let harness = build_harness_showing(true, Arc::new(move |_| Ok(Some(drive.clone())))).await;
     // A sync starts only for a drive that is known: the one a sign-in saw its token reach, which here is
     // the mocked Graph's.

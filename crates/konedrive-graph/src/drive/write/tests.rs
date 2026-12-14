@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use konedrive_proxy::http_client::HttpClient;
 use serde_json::json;
 use url::Url;
 use wiremock::matchers::{body_json, header, method, path};
@@ -10,7 +11,7 @@ use crate::token::StaticToken;
 
 fn client(server: &MockServer) -> DriveClient {
     let base = Url::parse(&format!("{}/", server.uri())).unwrap();
-    DriveClient::new(base, Arc::new(StaticToken::new("T"))).unwrap()
+    DriveClient::new(base, Arc::new(StaticToken::new("T")), &HttpClient::direct())
 }
 
 #[tokio::test]

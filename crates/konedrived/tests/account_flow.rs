@@ -14,6 +14,7 @@ use konedrive_graph::secret::MemoryStore;
 use konedrived::account::secret::SecretStore;
 use konedrived::account::state::SignInState;
 use konedrive_graph::token::SESSION_EXPIRED;
+use konedrive_proxy::http_client::HttpClient;
 use wiremock::matchers::{body_string_contains, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -610,8 +611,8 @@ async fn two_accounts() -> Two {
             endpoints(&server),
             wallet.clone(),
             Duration::from_secs(10),
-        )
-        .unwrap();
+            &HttpClient::direct(),
+        );
         siblings.add(&service);
         (service, wallet)
     };

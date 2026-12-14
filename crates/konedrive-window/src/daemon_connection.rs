@@ -1,6 +1,8 @@
 //! The window's side of the bus: the two connections to the daemon ([`Connections`]), the
 //! signals it listens to, and the calls it makes ([`Call`]), each run on the tokio worker
-//! with its answer sent back to the event loop as an [`Event`] ([`DaemonConnection`]).
+//! with its answer sent back to the event loop as an [`Event`] ([`DaemonConnection`]). The
+//! changes of a setting every account shares are made one after another, in the order they
+//! were asked: the last one asked is the one kept.
 //!
 //! Properties are read with `GetAll` and kept current with `PropertiesChanged`, as the Qt
 //! window read them; zbus's property cache is not used, since the `GetAll` that fills it has no
@@ -68,7 +70,24 @@ pub enum DaemonCall {
     CancelSignIn { number: u32 },
     SetPauseOnMetered(bool),
     SetOnBattery(String),
+    SetProxy(String),
+    SetManualProxy(ManualProxy),
     Remove(OwnedObjectPath),
+}
+
+/// The manual proxy as typed in Settings, for `SetManualProxy`: its address, and the login it
+/// asks for, two empty strings for none. The password is never shown, in a log either.
+#[derive(Clone, Default, PartialEq)]
+pub struct ManualProxy {
+    pub address: String,
+    pub user_name: String,
+    pub password: String,
+}
+
+impl std::fmt::Debug for ManualProxy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ManualProxy").field("address", &self.address).field("user_name", &self.user_name).finish_non_exhaustive()
+    }
 }
 
 /// What came from `org.konedrive.Accounts`, and from the bus about the daemon.
@@ -81,8 +100,10 @@ pub enum DaemonEvent {
     SignInFinished { number: u32, outcome: String, message: String, account: String },
     SignInStarted { attempt: u64, answer: Result<(u32, String), String> },
     SignInCancelled { number: u32, answer: Result<bool, String> },
-    /// `SetPauseOnMetered` or `SetOnBattery` answered.
+    /// `SetPauseOnMetered`, `SetOnBattery` or `SetProxy` answered.
     SettingSet(Result<(), String>),
+    /// `SetManualProxy` answered.
+    ManualProxySet(Result<(), String>),
     Removed { path: OwnedObjectPath, answer: Result<(), String> },
 }
 
@@ -130,6 +151,10 @@ impl DaemonCall {
             Self::SetOnBattery(choice) => {
                 DaemonEvent::SettingSet(text(async { manager(limited).await?.set_on_battery(&choice).await }.await))
             }
+            Self::SetProxy(proxy) => DaemonEvent::SettingSet(text(async { manager(limited).await?.set_proxy(&proxy).await }.await)),
+            Self::SetManualProxy(typed) => DaemonEvent::ManualProxySet(text(
+                async { manager(limited).await?.set_manual_proxy(&typed.address, &typed.user_name, &typed.password).await }.await,
+            )),
             Self::Remove(path) => {
                 let answer = text(async { manager(&connections.unlimited).await?.remove(&path.as_ref()).await }.await);
                 DaemonEvent::Removed { path, answer }
@@ -139,6 +164,14 @@ impl DaemonCall {
 }
 
 impl Call {
+    /// A change of a setting every account shares.
+    fn is_setting(&self) -> bool {
+        matches!(
+            self,
+            Self::Daemon(DaemonCall::SetPauseOnMetered(_) | DaemonCall::SetOnBattery(_) | DaemonCall::SetProxy(_) | DaemonCall::SetManualProxy(_))
+        )
+    }
+
     /// Makes the call; what it answered.
     pub async fn run(self, connections: &Connections) -> Event {
         match self {
@@ -188,6 +221,8 @@ pub struct DaemonConnection {
     connections: Connections,
     runtime: tokio::runtime::Handle,
     deliver: Arc<dyn Fn(Event) + Send + Sync>,
+    /// The changes of a setting, made one after another by one task.
+    settings: tokio::sync::mpsc::UnboundedSender<Call>,
 }
 
 impl DaemonConnection {
@@ -196,11 +231,19 @@ impl DaemonConnection {
         connections: Connections,
         deliver: Arc<dyn Fn(Event) + Send + Sync>,
     ) -> zbus::Result<Self> {
-        let this = Self { connections, runtime: tokio::runtime::Handle::current(), deliver };
-        // The signals from under the accounts' path, whoever sends them: only the daemon serves
-        // objects there.
+        let (settings, mut asked) = tokio::sync::mpsc::unbounded_channel::<Call>();
+        let this = Self { connections, runtime: tokio::runtime::Handle::current(), deliver, settings };
+        let (connections, deliver) = (this.connections.clone(), this.deliver.clone());
+        this.runtime.spawn(async move {
+            while let Some(call) = asked.recv().await {
+                deliver(call.run(&connections).await);
+            }
+        });
+        // The signals from under the accounts' path that the daemon sends: what another
+        // program says there is not taken for the daemon's.
         let rule = MatchRule::builder()
             .msg_type(MessageType::Signal)
+            .sender(SERVICE_NAME)?
             .path_namespace(ObjectPath::try_from(ACCOUNTS_PATH)?)?
             .build();
         let mut signals = MessageStream::for_match_rule(rule, &this.connections.limited, None).await?;
@@ -226,8 +269,14 @@ impl DaemonConnection {
         Ok(this)
     }
 
-    /// Makes `call` on the tokio worker; its answer is delivered as an event.
+    /// Makes `call` on the tokio worker; its answer is delivered as an event. A change of a
+    /// setting waits for the one asked before it.
     pub fn call(&self, call: Call) {
+        if call.is_setting() {
+            // Never refused: the task lasts while any clone of this connection does.
+            let _ = self.settings.send(call);
+            return;
+        }
         let connections = self.connections.clone();
         let deliver = self.deliver.clone();
         self.runtime.spawn(async move {

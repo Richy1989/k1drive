@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use konedrive_proxy::http_client::HttpClient;
 use serde_json::{json, Value};
 use url::Url;
 use wiremock::matchers::any;
@@ -871,8 +872,7 @@ impl FakeGraph {
 
     pub fn client(&self) -> DriveClient {
         let base = Url::parse(&format!("{}/", self.server.uri())).unwrap();
-        DriveClient::new(base, Arc::new(StaticToken::new("T")))
-            .unwrap()
+        DriveClient::new(base, Arc::new(StaticToken::new("T")), &HttpClient::direct())
             .with_retry(RetryPolicy { attempts: 2, default_wait: Duration::from_millis(5), max_wait: Duration::from_millis(20) })
     }
 }

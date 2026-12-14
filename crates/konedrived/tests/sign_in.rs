@@ -152,6 +152,9 @@ fn id_of(path: &str) -> konedrived::config::AccountId {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_sign_in_that_succeeds_makes_the_account_under_its_email() {
     let mut s = setup(Duration::from_secs(10)).await;
+    // Everything `Accounts` says, in the order it is said.
+    let rule = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).path(ACCOUNTS_PATH).unwrap().build();
+    let mut said = zbus::MessageStream::for_match_rule(rule, &s.client, None).await.unwrap();
     let (sign_in, url) = s.manager.sign_in("", "", "read-only").await.unwrap();
     assert!(url.contains("prompt=select_account"), "Microsoft's account picker: {url}");
     assert_eq!(scope_of(&url), "Files.Read User.Read offline_access", "the scope of the mode chosen");
@@ -166,6 +169,20 @@ async fn a_sign_in_that_succeeds_makes_the_account_under_its_email() {
     // Listed, signed in, under its final label, by the time the signal is read.
     let listed: Vec<String> = s.manager.list().await.unwrap().iter().map(|p| p.to_string()).collect();
     assert_eq!(listed, [path.clone()]);
+    // And `List` said so before `SignInFinished` did.
+    let mut is_listed_first = false;
+    loop {
+        let message = tokio::time::timeout(Duration::from_secs(5), said.next()).await.unwrap().unwrap().unwrap();
+        match message.header().member().map(|member| member.as_str().to_owned()).as_deref() {
+            Some("SignInFinished") => break,
+            Some("PropertiesChanged") => {
+                let (_, changed, _): (String, std::collections::HashMap<String, zbus::zvariant::OwnedValue>, Vec<String>) = message.body().deserialize().unwrap();
+                is_listed_first |= changed.contains_key("List");
+            }
+            _ => {}
+        }
+    }
+    assert!(is_listed_first, "List before SignInFinished");
     let account = s.account(&path).await;
     assert_eq!(account.label().await.unwrap(), "test@outlook.com");
     assert_eq!(account.state().await.unwrap(), "signed-in");

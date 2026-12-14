@@ -47,6 +47,8 @@ async fn start_daemon_with(
         thumbnails: None,
         drive,
         bus: Arc::new(konedrived::dbus::export::OnBus),
+        proxy_environment: Default::default(),
+        latest_release: None,
     };
     let registry = konedrived::account_folder::registry::Registry::new();
     let paths = konedrived::config::Paths::in_dir(dir);

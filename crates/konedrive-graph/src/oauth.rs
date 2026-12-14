@@ -1,9 +1,15 @@
 //! Microsoft identity platform: authorization URL and token endpoint.
 
+use std::time::Duration;
+
+use konedrive_proxy::http_client::HttpClient;
 use serde::Deserialize;
 use url::Url;
 
 use crate::pkce::Pkce;
+
+/// The bound on one request to the token endpoint, its answer read.
+const TOKEN_REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// What a read-only account asks for: reading its files, its profile, and a refresh token.
 pub const SCOPES: &str = "Files.Read User.Read offline_access";
@@ -126,7 +132,8 @@ struct ErrorBody {
 
 #[derive(Clone)]
 pub struct OAuthClient {
-    http: reqwest::Client,
+    /// Through the proxy Microsoft's sign-in host goes through.
+    http: HttpClient,
     /// Where the app registration signs in ([`Endpoints::authority`]).
     authority: Url,
     client_id: String,
@@ -137,7 +144,7 @@ pub struct OAuthClient {
 impl OAuthClient {
     /// A client of the app registration `client_id`, signing in at `authority`
     /// ([`Endpoints::authority`]) and asking for the read-only scope ([`SCOPES`]).
-    pub fn new(http: reqwest::Client, authority: Url, client_id: String) -> Self {
+    pub fn new(http: HttpClient, authority: Url, client_id: String) -> Self {
         Self { http, authority, client_id, scope: SCOPES }
     }
 
@@ -232,10 +239,15 @@ impl OAuthClient {
     /// answer as a `T`, or Microsoft's error.
     pub(crate) async fn post_form<T: serde::de::DeserializeOwned>(&self, endpoint: &str, form: &[(&str, &str)]) -> Result<T, OAuthError> {
         let url = self.authority.join(endpoint).unwrap();
-        let response = self
+        let client = self
             .http
+            .client_for(&url)
+            .await
+            .map_err(|e| OAuthError::Transient(format!("cannot make an HTTP client: {}", e.without_url())))?;
+        let response = client
             .post(url)
             .form(form)
+            .timeout(TOKEN_REQUEST_TIMEOUT)
             .send()
             .await
             .map_err(|e| OAuthError::Unreachable(format!("cannot reach Microsoft: {}", e.without_url())))?;

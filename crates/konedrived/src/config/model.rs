@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use konedrive_dbus::account_label::{self, LabelProblem, LABEL_MAX_CHARACTERS};
+use konedrive_proxy::proxy_setting::{ProxyAddress, ProxyLogin, ProxyServer, ProxySetting};
 use serde::{Deserialize, Serialize};
 
 use crate::config::ids::{drive_or_none, drives};
@@ -45,6 +46,20 @@ pub struct Config {
     /// not know cannot make the whole file unreadable ([`Config::on_battery`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_battery: Option<String>,
+    /// Which proxy every connection goes through (`docs/design/accounts.md` §12): `system`,
+    /// `none` or `manual`; `None` for `system`. Kept as written, as `on_battery` is
+    /// ([`Config::proxy`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy: Option<String>,
+    /// The manual proxy's address, kept while `proxy` says `system` or `none`; `None` until
+    /// one is given. Kept as written ([`Config::kept_manual_proxy`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy_address: Option<String>,
+    /// The user name the manual proxy is logged in with, kept with its address while `proxy`
+    /// says `system`, and dropped by `none`; `None` for a proxy that asks for no login. Its
+    /// password is the wallet's, never this file's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proxy_user_name: Option<String>,
     /// Every account, in the order it was added.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub accounts: Vec<AccountConfig>,
@@ -131,6 +146,29 @@ impl Config {
     pub fn on_battery(&self) -> OnBattery {
         OnBattery::read(self.on_battery.as_deref())
     }
+
+    /// `proxy` with the manual proxy kept ([`kept_manual_proxy`](Self::kept_manual_proxy)),
+    /// absent meaning the system's settings; a value that is not `system`, `none` or `manual`,
+    /// or `manual` with no address that can be used, is the system's settings too, with a
+    /// warning in the log.
+    pub fn proxy(&self) -> ProxySetting {
+        let choice = self.proxy.as_deref().unwrap_or("system");
+        ProxySetting::read(choice, self.kept_manual_proxy()).unwrap_or_else(|| {
+            match choice {
+                "manual" => tracing::warn!("proxy = \"manual\" in config.toml has no usable proxy_address; using the system's settings"),
+                other => tracing::warn!("proxy = {other:?} in config.toml is not system, none or manual; using the system's settings"),
+            }
+            ProxySetting::System
+        })
+    }
+
+    /// `proxy_address`, when it is an address that can be used, with `proxy_user_name`'s
+    /// login: its password is left empty here, for the wallet to give.
+    pub fn kept_manual_proxy(&self) -> Option<ProxyServer> {
+        let address = self.proxy_address.as_deref().and_then(|text| ProxyAddress::parse(text).ok())?;
+        let login = self.proxy_user_name.as_deref().filter(|user| !user.is_empty()).map(|user| ProxyLogin::new(user, ""));
+        Some(ProxyServer { address, login })
+    }
 }
 
 impl Default for Config {
@@ -141,6 +179,9 @@ impl Default for Config {
             write_test_drive_ids: Vec::new(),
             pause_on_metered: None,
             on_battery: None,
+            proxy: None,
+            proxy_address: None,
+            proxy_user_name: None,
             accounts: Vec::new(),
             transfers: None,
         }

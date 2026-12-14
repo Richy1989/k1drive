@@ -1,10 +1,12 @@
 use std::collections::HashMap;
 
+use konedrive_proxy::http_client::HttpClient;
+
 use super::*;
 
 fn client() -> OAuthClient {
     OAuthClient::new(
-        reqwest::Client::new(),
+        HttpClient::direct(),
         Endpoints::microsoft().authority("common"),
         "0f8fad5b-d9cb-469f-a165-70867728950e".into(),
     )
@@ -25,7 +27,7 @@ fn each_tenant_has_its_own_authority() {
     assert_eq!(authority("contoso.onmicrosoft.com"), "https://login.microsoftonline.com/contoso.onmicrosoft.com/oauth2/v2.0/");
     assert_eq!(authority("a/b?c"), "https://login.microsoftonline.com/a%2Fb%3Fc/oauth2/v2.0/");
     let pkce = Pkce::from_verifier("verifier".into());
-    let url = OAuthClient::new(reqwest::Client::new(), endpoints.authority("consumers"), "cid".into())
+    let url = OAuthClient::new(HttpClient::direct(), endpoints.authority("consumers"), "cid".into())
         .authorize_url("http://localhost:1", &pkce, "s");
     assert_eq!(url.as_str().split('?').next().unwrap(), "https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize");
 }
@@ -99,7 +101,7 @@ fn mock_endpoints(server: &MockServer) -> Endpoints {
 }
 
 fn mock_client(server: &MockServer) -> OAuthClient {
-    OAuthClient::new(reqwest::Client::new(), mock_endpoints(server).authority("common"), "cid".into())
+    OAuthClient::new(HttpClient::direct(), mock_endpoints(server).authority("common"), "cid".into())
 }
 
 async fn mock_token(server: &MockServer, status: u16, body: serde_json::Value) {
@@ -146,7 +148,7 @@ async fn token_requests_go_to_the_tenants_endpoint() {
         .expect(2)
         .mount(&server)
         .await;
-    let client = OAuthClient::new(reqwest::Client::new(), mock_endpoints(&server).authority("contoso.onmicrosoft.com"), "cid".into());
+    let client = OAuthClient::new(HttpClient::direct(), mock_endpoints(&server).authority("contoso.onmicrosoft.com"), "cid".into());
     client.exchange_code("the-code", "the-verifier", "http://localhost:1").await.unwrap();
     client.refresh("RT").await.unwrap();
 }
@@ -177,6 +179,6 @@ async fn server_errors_are_transient() {
 
 #[tokio::test]
 async fn a_token_endpoint_that_does_not_answer_is_unreachable() {
-    let client = OAuthClient::new(reqwest::Client::new(), Url::parse("http://127.0.0.1:9/common/oauth2/v2.0/").unwrap(), "cid".into());
+    let client = OAuthClient::new(HttpClient::direct(), Url::parse("http://127.0.0.1:9/common/oauth2/v2.0/").unwrap(), "cid".into());
     assert!(matches!(client.refresh("RT").await, Err(OAuthError::Unreachable(message)) if message.starts_with("cannot reach Microsoft")));
 }

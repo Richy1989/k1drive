@@ -13,8 +13,14 @@
 //! Each try tells the account's [`Reachability`](crate::reachability::Reachability) how it
 //! ended: an answer of any status, or none — the request could not be sent, nothing came
 //! back, or the token endpoint did not answer.
+//!
+//! Each try is sent with the client of the way its URL's host goes now
+//! ([`konedrive_proxy::http_client::HttpClient::client_for`]): a change of the proxy takes the
+//! next try the new way. Each try is bounded in time as its call asks ([`Bound`]).
 
 use std::time::{Duration, Instant, SystemTime};
+
+use url::Url;
 
 use super::error::{classify, Detail, Kind, Status};
 use super::write::retry_after;
@@ -76,29 +82,58 @@ pub(super) enum Throttle {
     Pass,
 }
 
+/// How long one try of a request may take.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Bound {
+    /// The whole try, its answer's body read included.
+    Whole(Duration),
+    /// The answer within this; then each piece of its body, which its reader bounds
+    /// (`stalling`, in the parent module). A download may take minutes, but never stalls
+    /// this long.
+    Stall(Duration),
+}
+
 impl DriveClient {
-    /// Sends a request, built anew by `request` for each try. The answer comes back
-    /// whatever its status, except for what `auth` and `throttle` take care of here.
+    /// Sends a request to `url`, built anew by `request` for each try on the client its host
+    /// goes through, and bounded as `bound` says. The answer comes back whatever its status,
+    /// except for what `auth` and `throttle` take care of here.
     pub(super) async fn send(
         &self,
+        url: &Url,
         auth: Auth<'_>,
         throttle: Throttle,
-        request: impl Fn() -> reqwest::RequestBuilder,
+        bound: Bound,
+        request: impl Fn(&reqwest::Client) -> reqwest::RequestBuilder,
     ) -> Result<reqwest::Response, DriveError> {
         let service = auth.service();
         let mut renewed = false;
         let mut throttled = 0;
         loop {
+            let client = self
+                .http
+                .client_for(url)
+                .await
+                .map_err(|e| DriveError::Failed(format!("cannot make an HTTP client: {}", e.without_url()).into()))?;
             let request = match auth {
                 Auth::Account => {
                     let token = self.token().await?;
-                    request().bearer_auth(token)
+                    request(&client).bearer_auth(token)
                 }
-                Auth::Bearer(token) => request().bearer_auth(token),
-                Auth::Link | Auth::Session => request(),
+                Auth::Bearer(token) => request(&client).bearer_auth(token),
+                Auth::Link | Auth::Session => request(&client),
             };
             let began = Instant::now();
-            let response = match request.send().await {
+            let sent = match bound {
+                Bound::Whole(limit) => request.timeout(limit).send().await,
+                Bound::Stall(limit) => match tokio::time::timeout(limit, request.send()).await {
+                    Ok(sent) => sent,
+                    Err(_) => {
+                        self.reachability.note(RequestEnd::Unanswered { began });
+                        return Err(DriveError::Transient(format!("{service} did not answer in {} s", limit.as_secs()).into()));
+                    }
+                },
+            };
+            let response = match sent {
                 Ok(response) => response,
                 Err(e) => {
                     // A request that could not be built never left: it says nothing of whether Microsoft answers.

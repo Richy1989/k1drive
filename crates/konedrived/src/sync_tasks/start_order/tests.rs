@@ -6,6 +6,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+use konedrive_proxy::http_client::HttpClient;
 use konedrive_tree::{RebuildLoss, TreeStore};
 
 use super::*;
@@ -227,7 +228,7 @@ fn a_start_that_microsoft_does_not_answer_holds_what_can_wait_from_the_first_pla
     let fixture = ItemFixture::new();
     fixture.runtime().block_on(async {
         let nobody = url::Url::parse("http://127.0.0.1:9/").unwrap();
-        let drive = DriveClient::new(nobody, Arc::new(konedrive_graph::token::StaticToken::new("T"))).unwrap();
+        let drive = DriveClient::new(nobody, Arc::new(konedrive_graph::token::StaticToken::new("T")), &HttpClient::direct());
         let input = make_start_input(&fixture, drive);
 
         let started = start_sync_over_parts(&input, make_kept_parts(&fixture), StoreOrigin::Kept).await.ok().expect("the start goes through");

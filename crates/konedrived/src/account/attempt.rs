@@ -17,6 +17,7 @@ use konedrive_graph::loopback::{Answer, Callback, LoopbackError, LoopbackListene
 use konedrive_graph::oauth::{Endpoints, OAuthClient, TokenResponse};
 use konedrive_graph::pkce::{random_token, Pkce};
 use konedrive_graph::token::StaticToken;
+use konedrive_proxy::http_client::HttpClient;
 use tokio::sync::oneshot;
 
 use crate::account::account_trouble::SignInFailure;
@@ -25,18 +26,9 @@ use crate::config::{AppRegistration, DriveId};
 /// What a sign-in is refused with when Graph names no drive.
 pub(crate) const NO_DRIVE: &str = "Microsoft Graph did not say which drive this is";
 
-/// The HTTP client a sign-in's token requests go through.
-pub(crate) fn http_client() -> reqwest::Result<reqwest::Client> {
-    reqwest::Client::builder()
-        .user_agent(concat!("konedrive/", env!("CARGO_PKG_VERSION")))
-        .connect_timeout(Duration::from_secs(15))
-        .timeout(Duration::from_secs(60))
-        .build()
-}
-
 /// A client of `registration` at its tenant, asking for `scope`, for the authorization, the
 /// code exchange or a refresh.
-pub fn oauth_client(http: reqwest::Client, endpoints: &Endpoints, registration: &AppRegistration, scope: &'static str) -> OAuthClient {
+pub fn oauth_client(http: HttpClient, endpoints: &Endpoints, registration: &AppRegistration, scope: &'static str) -> OAuthClient {
     let authority = endpoints.authority(registration.tenant().as_segment());
     OAuthClient::new(http, authority, registration.client_id().to_owned()).with_scope(scope)
 }
@@ -230,10 +222,10 @@ pub(crate) async fn confirm(tokens: TokenResponse, graph: &DriveClient) -> Resul
     Ok(SignedIn { tokens, refresh_token, identity })
 }
 
-/// A Graph client for an attempt that belongs to no account: every question
-/// [`confirm`] asks carries the token it is asked with.
-pub(crate) fn graph(endpoints: &Endpoints) -> anyhow::Result<DriveClient> {
-    DriveClient::new(endpoints.graph.clone(), std::sync::Arc::new(StaticToken::new(String::new())))
+/// A Graph client for an attempt that belongs to no account, through the service's `http`:
+/// every question [`confirm`] asks carries the token it is asked with.
+pub(crate) fn graph(endpoints: &Endpoints, http: &HttpClient) -> DriveClient {
+    DriveClient::new(endpoints.graph.clone(), std::sync::Arc::new(StaticToken::new(String::new())), http)
 }
 
 #[cfg(test)]

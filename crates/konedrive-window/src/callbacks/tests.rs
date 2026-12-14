@@ -11,10 +11,10 @@ use zbus::zvariant::{OwnedObjectPath, Value};
 use konedrive_dbus::overall::{Reason, State};
 
 use super::*;
-use crate::account_list::AccountList;
+use crate::account_list::{AccountList, ManualProxyEdit};
 use crate::account_record::{READ_ONLY, READ_WRITE};
 use crate::app::App;
-use crate::daemon_connection::DaemonEvent;
+use crate::daemon_connection::{DaemonEvent, ManualProxy};
 use crate::icons::IconCache;
 use crate::properties::testing::of;
 use crate::settings_view::DesktopSettings;
@@ -175,6 +175,59 @@ fn a_switch_on_settings_asks_for_the_other_setting() {
     assert_eq!(*recorder.actions.borrow(), [Action::SetShowInPlaces(true)]);
     // Until the setting changes, the switch shows it as it is.
     assert_eq!(switch(&window, "Show in Places").accessible_checked(), Some(false));
+}
+
+/// The proxy's drop-down shows the service's choice, and Manual while the manual proxy is
+/// edited; its fields are there only with Manual: the address kept, read-only until Edit.
+/// Edited, the user name and the password are there too, with a refused Save's reason above,
+/// and Save gives what is typed.
+#[test]
+fn the_manual_proxy_fields_come_with_manual() {
+    let proxy_box = |window: &MainWindow| {
+        let found = labelled(window, "Proxy").into_iter().find(|element| element.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Combobox));
+        found.expect("the proxy's drop-down").accessible_value().unwrap_or_default().to_string()
+    };
+    let field = |window: &MainWindow| -> Vec<String> {
+        labelled(window, "Proxy address").iter().map(|field| field.accessible_value().unwrap_or_default().to_string()).collect()
+    };
+    let mut app = one_account();
+    app.show_page("settings");
+    app.list.proxy_address = "http://proxy.example:3128".into();
+    app.list.proxy = "none".into();
+    let (window, recorder) = show(&app);
+    // Tall enough for the whole page: what the page scrolls away is not found.
+    window.window().set_size(slint::LogicalSize::new(900.0, 3000.0));
+    let mut shown = Shown::new(&window);
+    shown.show(&window, View::of(&app, 0));
+    // The page's `changed` handlers run at the event loop's next turn.
+    slint::platform::update_timers_and_animations();
+    assert_eq!(proxy_box(&window), "No proxy");
+    assert!(field(&window).is_empty());
+
+    app.list.proxy = "manual".into();
+    shown.show(&window, View::of(&app, 0));
+    // The page's `changed` handlers run at the event loop's next turn.
+    slint::platform::update_timers_and_animations();
+    assert_eq!(proxy_box(&window), "Manual");
+    assert_eq!(field(&window), ["http://proxy.example:3128"]);
+    assert!(labelled(&window, "Proxy user name").is_empty() && labelled(&window, "Proxy password").is_empty());
+
+    (app.list.proxy, app.list.proxy_address) = ("system".into(), String::new());
+    app.list.manual_proxy_edit = Some(ManualProxyEdit { is_saving: false, refusal: "give the proxy's password".into() });
+    shown.show(&window, View::of(&app, 0));
+    // The page's `changed` handlers run at the event loop's next turn.
+    slint::platform::update_timers_and_animations();
+    assert_eq!(proxy_box(&window), "Manual");
+    assert_eq!(field(&window), [""]);
+    assert_eq!(labelled(&window, "give the proxy's password").len(), 1, "the refusal, above");
+    labelled(&window, "Proxy address")[0].set_accessible_value("http://proxy.example:3128");
+    labelled(&window, "Proxy user name")[0].set_accessible_value("ann");
+    labelled(&window, "Proxy password")[0].set_accessible_value("pa55w0rd");
+    click(&window, "Save");
+    let typed = ManualProxy { address: "http://proxy.example:3128".into(), user_name: "ann".into(), password: "pa55w0rd".into() };
+    assert_eq!(recorder.actions.borrow().last(), Some(&Action::SaveManualProxy(typed)));
+    click(&window, "Cancel");
+    assert_eq!(recorder.actions.borrow().last(), Some(&Action::CancelManualProxy));
 }
 
 #[test]

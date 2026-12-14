@@ -257,6 +257,7 @@ fn token_name(slot: &Slot) -> String {
     match slot {
         Slot::V1 => "the refresh token of version 1".into(),
         Slot::Account(id) => format!("the refresh token of the account {id}"),
+        Slot::ProxyPassword { .. } => "the proxy's password".into(),
     }
 }
 

@@ -19,8 +19,8 @@ use serde_json::{json, Map, Value};
 
 use super::error::{classify, graph_error, Detail, Kind, Status};
 use super::item::{days_from_civil, format_graph_time};
-use super::send::{Auth, Throttle};
-use super::{DriveClient, DriveError, DriveItem};
+use super::send::{Auth, Bound, Throttle};
+use super::{DriveClient, DriveError, DriveItem, API_TIMEOUT};
 
 /// The longest wait a `Retry-After` is taken at: a sanity bound against a
 /// garbled or hostile header, not a policy (`docs/design/writes.md` §6.2).
@@ -124,7 +124,7 @@ impl DriveClient {
     pub async fn create_folder(&self, parent_id: &str, name: &str) -> Result<DriveItem, WriteError> {
         let url = self.item_url(parent_id, Some("children"))?;
         let body = json!({ "name": name, "folder": {}, "@microsoft.graph.conflictBehavior": "fail" });
-        let response = self.send(Auth::Account, Throttle::Return, || self.api.post(url.clone()).json(&body)).await?;
+        let response = self.send(&url, Auth::Account, Throttle::Return, Bound::Whole(API_TIMEOUT), |client| client.post(url.clone()).json(&body)).await?;
         item_from(response).await
     }
 
@@ -134,7 +134,7 @@ impl DriveClient {
         let url = self.item_url(id, None)?;
         let body = change.body();
         let response = self
-            .send(Auth::Account, Throttle::Return, || self.api.patch(url.clone()).header(header::IF_MATCH, if_match).json(&body))
+            .send(&url, Auth::Account, Throttle::Return, Bound::Whole(API_TIMEOUT), |client| client.patch(url.clone()).header(header::IF_MATCH, if_match).json(&body))
             .await?;
         item_from(response).await
     }
@@ -144,7 +144,7 @@ impl DriveClient {
     pub async fn delete_item(&self, id: &str, if_match: &str) -> Result<(), WriteError> {
         let url = self.item_url(id, None)?;
         let response = self
-            .send(Auth::Account, Throttle::Return, || self.api.delete(url.clone()).header(header::IF_MATCH, if_match))
+            .send(&url, Auth::Account, Throttle::Return, Bound::Whole(API_TIMEOUT), |client| client.delete(url.clone()).header(header::IF_MATCH, if_match))
             .await?;
         done(response).await
     }
@@ -155,7 +155,7 @@ impl DriveClient {
     /// is the safety net. [`WriteError::NotFound`] means it is already gone.
     pub async fn delete_folder(&self, id: &str) -> Result<(), WriteError> {
         let url = self.item_url(id, None)?;
-        let response = self.send(Auth::Account, Throttle::Return, || self.api.delete(url.clone())).await?;
+        let response = self.send(&url, Auth::Account, Throttle::Return, Bound::Whole(API_TIMEOUT), |client| client.delete(url.clone())).await?;
         done(response).await
     }
 }

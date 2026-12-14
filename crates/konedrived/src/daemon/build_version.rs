@@ -1,5 +1,9 @@
 //! A version of KOneDrive as its builds and releases name it: `X.Y.Z`, `X.Y.Z-dev` or
 //! `X.Y.Z-dev.N`, with a `v` before it on a tag ([`BuildVersion`]).
+//!
+//! **Tested without the rest:**
+// test: versions_are_read_and_written_back
+// test: the_builds_on_the_way_come_before_the_release
 
 use std::fmt;
 

@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use konedrive_proxy::http_client::HttpClient;
+
 use crate::account::state::{AccountSnapshot, ModeNote, SignInState};
 use crate::account::AccountFolder;
 use crate::account_folder::folder::{Sync, SyncView, Why};
@@ -193,8 +195,7 @@ fn a_running_sync_holds_what_is_unsent_and_says_that_nothing_is_in_flight() {
     let fixture = ItemFixture::new();
     fixture.runtime().block_on(async {
         // A drive that answers nothing: the first listing never ends, so nothing is sent and what is unsent stays.
-        let nowhere = konedrive_graph::drive::DriveClient::new(url::Url::parse("http://127.0.0.1:9/").unwrap(), Arc::new(konedrive_graph::token::StaticToken::new("T")))
-            .unwrap()
+        let nowhere = konedrive_graph::drive::DriveClient::new(url::Url::parse("http://127.0.0.1:9/").unwrap(), Arc::new(konedrive_graph::token::StaticToken::new("T")), &HttpClient::direct())
             .with_retry(konedrive_graph::drive::RetryPolicy { attempts: 1, default_wait: std::time::Duration::from_millis(5), max_wait: std::time::Duration::from_millis(5) });
         let (service, clock) = make_service_with_drive(&fixture, nowhere.clone());
         stage_running_sync(&service, &fixture, nowhere).await;

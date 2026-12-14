@@ -69,7 +69,8 @@ pub(crate) fn decide(slot: &Slot, item: ItemPresence) -> Cleanup {
     match (item, slot) {
         (ItemPresence::Present, _) => Cleanup::DeleteToken,
         (ItemPresence::Absent, Slot::Account(_)) => Cleanup::RemoveDirectory,
-        (ItemPresence::Absent, Slot::V1) => Cleanup::Nothing,
+        // A proxy's password is never one: no account owns it.
+        (ItemPresence::Absent, Slot::V1 | Slot::ProxyPassword { .. }) => Cleanup::Nothing,
         (ItemPresence::Unknown, _) => Cleanup::Wait,
     }
 }

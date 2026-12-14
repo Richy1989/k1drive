@@ -235,7 +235,10 @@ impl SyncService {
     /// from now on. It is not one of the daemon's accounts until whoever made it adds it
     /// to the registry ([`registry::Registry::add`]).
     pub fn new(mut wiring: Wiring) -> Arc<Self> {
-        let state = SyncStateHandle::new(SyncSnapshot::default());
+        let settings = wiring.persist.store.account(&wiring.persist.account).map(|a| running::Settings::of(&a)).unwrap_or_default();
+        let ignore = settings::configured_ignore(&wiring.persist);
+        let published = settings::folder_settings(&settings, &crate::panic::read(&ignore));
+        let state = SyncStateHandle::new(SyncSnapshot { settings: published, ..SyncSnapshot::default() });
         let pool = konedrive_graph::pool::TransferPool::new(konedrive_graph::pool::DEFAULT_CEILING);
         let shown = state.clone();
         pool.set_observer(Arc::new(move |throughput| shown.set_throughput(throughput)));
@@ -246,14 +249,13 @@ impl SyncService {
             let drive = onedrive.drive.with_pool(Arc::clone(&pool)).with_reachability(konedrive_graph::reachability::Reachability::new());
             wiring.onedrive = Some(OneDrive { drive, paths: onedrive.paths });
         }
-        let settings = wiring.persist.store.account(&wiring.persist.account).map(|a| running::Settings::of(&a)).unwrap_or_default();
         let report = Report::new(state.clone());
         // The pins' downloads go through this very service, which they must
         // not keep alive: a weak reference.
         Arc::new_cyclic(|me: &std::sync::Weak<Self>| Self {
             pool,
             parts: source::Share::new(),
-            ignore: settings::configured_ignore(&wiring.persist),
+            ignore,
             running: Arc::new(running::Running::new(settings, Arc::clone(&wiring.clock))),
             clock: pause::PauseClock::new(Arc::clone(&wiring.clock), {
                 // The timed pause has run out: shown again, as it is now.

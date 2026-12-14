@@ -1,11 +1,12 @@
 # KOneDrive
 
-A OneDrive client for Linux, with files on demand.
+A OneDrive client for Linux with Files On-Demand, as on Windows.
 
 Your OneDrive shows up as an ordinary folder. Every file is there with its real size, but it
 takes no space until you open it: then it downloads by itself. You can keep any file or folder on
-this computer, or free up its space again. It works on KDE Plasma, GNOME and other desktops, and
-Dolphin shows the state of every file.
+this computer, or free up its space again. It works on KDE Plasma, GNOME and other desktops. In
+Dolphin, KDE's file manager, every file shows whether it is downloaded, and its menu keeps it on
+this computer or frees its space.
 
 | Status | Issues | Account Settings |
 | --- | --- | --- |

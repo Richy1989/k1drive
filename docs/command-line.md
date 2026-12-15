@@ -40,7 +40,7 @@ konedrivectl login --device-code                # sign in with a code, on any de
   waits until you have. `KONEDRIVE_NO_BROWSER=1` keeps the sign-in page from opening in the browser
   here: the address is printed only.
 
-**Your own app registration** ([user-guide.md](user-guide.md#your-own-app-registration)):
+**Your own app registration** ([app-registration.md](app-registration.md)):
 
 ```
 konedrivectl account add --mode <mode> --client-id <id> [--tenant <tenant>]

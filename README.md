@@ -89,6 +89,8 @@ see the [user guide](docs/user-guide.md#install).
 
 - [User guide](docs/user-guide.md): install, everyday use, Dolphin, known problems.
 - [Command line](docs/command-line.md): `konedrivectl`.
+- [Your own app registration](docs/app-registration.md): when your organization allows only apps
+  it approved, or you want an app registration of your own.
 - [SECURITY.md](SECURITY.md): what runs with which rights, your credentials, reporting a
   vulnerability.
 - For contributors: [CONTRIBUTING.md](CONTRIBUTING.md), [Developing](docs/developing.md),

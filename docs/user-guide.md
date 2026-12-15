@@ -13,7 +13,7 @@ when you open it. To do the same tasks in a terminal, see [command-line.md](comm
 5. Choose an empty folder, such as a new `~/OneDrive`.
 
 Your files appear in the folder, and take no space until you open them. If your organization
-blocks KOneDrive, see [Your own app registration](#your-own-app-registration).
+blocks KOneDrive, see [Your own app registration](app-registration.md).
 
 ## Install
 
@@ -391,42 +391,6 @@ problem privately, as [SECURITY.md](../SECURITY.md) says.
 
 ## Your own app registration
 
-KOneDrive signs in with its own app registration in Microsoft Entra. Some organizations allow only
-apps their administrator approved. For such an organization, use an app registration made there.
-
-Make it, or ask your administrator to, in the Microsoft Entra admin center: **Entra ID → App
-registrations → New registration**.
-
-- **Name**: anything, such as `KOneDrive`.
-- **Supported account types**, and what to type into **Directory (tenant) ID** in KOneDrive:
-  - *Accounts in this organizational directory only*: the **Directory (tenant) ID** from the
-    registration's Overview, or the organization's domain (`contoso.onmicrosoft.com`);
-  - *Accounts in any organizational directory*: `organizations`;
-  - *Accounts in any organizational directory and personal Microsoft accounts*: nothing;
-  - *Personal Microsoft accounts only*: `consumers`.
-- **Redirect URI**: platform **Public client/native (mobile & desktop)**, address
-  `http://localhost`. The Authentication page calls this platform **Mobile and desktop
-  applications**.
-- **Authentication → Allow public client flows**: **Yes**, for a sign-in with a code on another
-  device (`konedrivectl … --device-code`).
-- **API permissions → Add a permission → Microsoft Graph → Delegated permissions**: `Files.Read`,
-  `Files.ReadWrite`, `User.Read`, `offline_access`. If people may not consent to apps themselves,
-  the administrator chooses **Grant admin consent**.
-- No client secret and no certificate.
-
-Copy the **Application (client) ID** from the Overview. In KOneDrive, choose **Add Account with
-Own Application…** in the menu of **Add Account**, or **Sign In with Own Application…** for the
-first account. To change an existing account's registration, choose **Change…** beside **App
-registration** on Account Settings, and sign in again.
-
-If Microsoft shows an error instead of its sign-in page:
-
-- *AADSTS700016*: the client ID is wrong, or the tenant is not the registration's.
-- *AADSTS50011*: `http://localhost` is missing under **Mobile and desktop applications**.
-- *AADSTS50194*: a registration for one organization needs its tenant.
-- *AADSTS9002331*: a registration for personal accounts only needs `consumers`.
-- *AADSTS90002*: the tenant is misspelt.
-
-If KOneDrive says *AADSTS7000218*, the redirect URI is under **Web**. Move it to **Mobile and
-desktop applications**. If `--device-code` says *AADSTS70002*, set **Allow public client flows** to
-**Yes**.
+Some organizations allow only apps their administrator approved. For such an organization, sign in
+with an app registration made there: [app-registration.md](app-registration.md) says how to make
+one, what to turn on in it and how to sign in with it.

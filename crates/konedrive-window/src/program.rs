@@ -522,9 +522,9 @@ pub fn run(background: bool) -> Result<(), Box<dyn std::error::Error>> {
     if let Err(error) = config.remove(konedriverc::CHECK_FOR_NEW_VERSIONS) {
         tracing::warn!("could not take {} out: {error}", konedriverc::CHECK_FOR_NEW_VERSIONS);
     }
-    let autostart = Autostart::user();
-    if let Err(error) = autostart.apply_first_run_default() {
-        tracing::warn!("could not turn on start at login: {error}");
+    let autostart = Autostart::user(&program_path);
+    if let Err(error) = autostart.apply_at_start() {
+        tracing::warn!("could not write the start at login entry: {error}");
     }
     let list = AccountList::new(
         config.get(konedriverc::CURRENT_ACCOUNT).unwrap_or_default(),

@@ -4,15 +4,17 @@
 # GitHub's runner of its architecture: the programs on Debian 12 (the oldest
 # glibc), as konedrived and konedrive, and the plugins on Debian 13 (the oldest
 # Qt and KDE Frameworks), as konedrive-kde, each as a .deb, and all three as
-# RPMs made from the same programs and plugins; the package repository of these
-# packages and of the two releases before them, signed; the packages installed
-# from it in a clean container of every release they are for, where the
-# programs must start, and the upgrade from the release before, for apt, dnf
-# and zypper, where the user's daemon must run on; then a GitHub Release for
-# the tag, with the packages, and the repository on GitHub Pages. No test of
-# the code runs here: the pull requests ran them (tests.yml). Run by hand (workflow_dispatch)
-# it is a dry run: the packages and the repository, signed with a key made for
-# the run, are kept as the run's artifacts, and nothing is released or
+# RPMs made from the same programs and plugins; an AppImage of each
+# architecture from them too, installed, started and removed in a clean
+# container; the package repository of these packages and of the two releases
+# before them, signed; the packages installed from it in a clean container of
+# every release they are for, where the programs must start, and the upgrade
+# from the release before, for apt, dnf and zypper, where the user's daemon must
+# run on; then a GitHub Release for the tag, with the packages and the
+# AppImages, and the repository on GitHub Pages. No test of the code runs here:
+# the pull requests ran them (tests.yml). Run by hand (workflow_dispatch) it is
+# a dry run: the packages, the AppImages and the repository, signed with a key
+# made for the run, are kept as the run's artifacts, and nothing is released or
 # deployed. docs/releasing.md, docs/design/packaging.md.
 name: Release
 
@@ -259,6 +261,87 @@ jobs:
           path: target/rpm/RPMS/${{ matrix.platform.arch }}/*.rpm
           if-no-files-found: error
 
+  # The AppImage of each architecture (docs/design/packaging.md §7), from the
+  # programs and plugins built above, as the RPMs are: no compiler runs here.
+  # appimagetool and the runtime are pinned in scripts/build-appimage.sh, which
+  # checks them by SHA-256.
+  build-appimage:
+    name: build-appimage (${{ matrix.platform.arch }})
+    needs: [build-konedrive, build-konedrive-kde]
+    strategy:
+      matrix:
+        platform:
+          - { arch: x86_64, runner: ubuntu-latest }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.platform.runner }}
+    container: debian:13
+    timeout-minutes: 15
+    steps:
+      - name: Install the tools
+        run: |
+          apt-get update -q
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
+            ca-certificates curl desktop-file-utils file
+
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Fetch the programs and plugins
+        uses: actions/download-artifact@v8
+        with:
+          pattern: prebuilt-*-${{ matrix.platform.arch }}
+          path: target/deb/prebuilt
+          merge-multiple: true
+
+      - name: Build the AppImage
+        run: scripts/build-appimage.sh target/deb/prebuilt
+
+      - name: Keep the AppImage
+        uses: actions/upload-artifact@v7
+        with:
+          name: appimage-${{ matrix.platform.arch }}
+          path: target/appimage/KOneDrive-${{ matrix.platform.arch }}.AppImage
+          if-no-files-found: error
+
+  # The AppImage a person would download, run where nothing was built: it
+  # installs, its programs start, and --uninstall leaves no file of them
+  # (scripts/check-appimage.sh). On the oldest glibc (Debian 12, no Dolphin),
+  # the oldest KDE Frameworks 6 (Debian 13, with Dolphin), and Arch Linux, for
+  # which it is made, x86_64 alone as Arch is.
+  check-appimage:
+    name: appimage ${{ matrix.release.name }} (${{ matrix.platform.arch }})
+    needs: build-appimage
+    strategy:
+      fail-fast: true
+      matrix:
+        platform:
+          - { arch: x86_64, runner: ubuntu-latest }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+        release:
+          - { name: debian12, image: "debian:12" }
+          - { name: debian13, image: "debian:13" }
+        include:
+          - platform: { arch: x86_64, runner: ubuntu-latest }
+            release: { name: arch, image: "archlinux:latest" }
+    runs-on: ${{ matrix.platform.runner }}
+    container: ${{ matrix.release.image }}
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Fetch the AppImage
+        uses: actions/download-artifact@v8
+        with:
+          name: appimage-${{ matrix.platform.arch }}
+          path: target/appimage
+
+      # An artifact keeps no mode: made executable, as a person does.
+      - name: Install it, start it and remove it
+        run: |
+          chmod +x target/appimage/KOneDrive-${{ matrix.platform.arch }}.AppImage
+          sh scripts/check-appimage.sh target/appimage/KOneDrive-${{ matrix.platform.arch }}.AppImage
+
   # The package repository, the site GitHub Pages serves (docs/design/packaging.md
   # §6): this run's packages, with its RPMs signed here, and those of the two
   # releases before it, from their release pages, all in one rpm-md repository
@@ -438,7 +521,7 @@ jobs:
 
   # Only a release (the version job's RELEASE).
   publish:
-    needs: [version, install, upgrade]
+    needs: [version, install, upgrade, check-appimage]
     if: needs.version.outputs.release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -456,15 +539,23 @@ jobs:
           name: github-pages
           path: site
 
+      - name: Fetch the AppImages
+        uses: actions/download-artifact@v8
+        with:
+          pattern: appimage-*
+          path: appimages
+          merge-multiple: true
+
       # This release's packages, twelve, as the repository has them: the RPMs
-      # signed. The repository's other packages are earlier releases'.
-      - name: Take this release's packages, and list their checksums
+      # signed. The repository's other packages are earlier releases'. And the
+      # two AppImages.
+      - name: Take this release's packages and AppImages, and list their checksums
         run: |
           tar -xf site/artifact.tar -C site
           mkdir dist
-          cp site/rpm/*-"$VERSION"-1.*.rpm site/deb/pool/main/*_"$VERSION"-1_*.deb dist/
+          cp site/rpm/*-"$VERSION"-1.*.rpm site/deb/pool/main/*_"$VERSION"-1_*.deb appimages/*.AppImage dist/
           cd dist
-          sha256sum -- *.deb *.rpm >SHA256SUMS
+          sha256sum -- *.deb *.rpm *.AppImage >SHA256SUMS
           cat SHA256SUMS
 
       # A rerun finds the release and replaces its files instead of making a

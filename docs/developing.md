@@ -140,8 +140,12 @@ clean container of a release, `scripts/check-packages.sh SITE VERSION` installs 
 (`--no-kde` on Debian 12). `--upgrade` upgrades to them from the release before while a user's
 daemon runs, in a container whose first process is systemd: start it with
 `podman run -d --systemd=always … scripts/check-packages.sh --boot`, then run the check with
-`podman exec`, as the release's `upgrade` job does. Why:
-[design/packaging.md](design/packaging.md) §2 and §6.
+`podman exec`, as the release's `upgrade` job does. `scripts/build-appimage.sh target/deb/prebuilt`,
+in a container of `debian:13`, makes the AppImage of those programs and plugins, and
+`scripts/check-appimage.sh APPIMAGE`, as root in a clean container of `debian:12`, `debian:13` or
+`archlinux`, checks it. Try an AppImage you built in a container too: on your own machine it
+installs into your `~/.local` and restarts your service. Why:
+[design/packaging.md](design/packaging.md) §2, §6 and §7.
 
 ## Switching from the developer install to the packages
 

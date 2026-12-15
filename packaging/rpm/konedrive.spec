@@ -196,9 +196,8 @@ cargo build --release --offline --locked \
     %{?with_dev_tools:--features dev-tools}
 
 # The window, offline too: skia-bindings takes Skia from Source2 instead of
-# downloading it. "Start at login" starts the program installed here.
+# downloading it.
 SKIA_BINARIES_URL="file://%{SOURCE2}" \
-KONEDRIVE_INSTALLED_PROGRAM="%{_bindir}/konedrive" \
 cargo build --release --offline --locked -p konedrive-window
 
 # The Dolphin plugins, with Fedora's KF6 settings: installed under /usr, tests off.

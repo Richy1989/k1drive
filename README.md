@@ -82,6 +82,12 @@ Without Dolphin, and on Debian 12, install `konedrive` alone. On a server, or an
 without a desktop, install `konedrived` alone, the service and `konedrivectl`: see
 [Without a desktop](docs/user-guide.md#without-a-desktop).
 
+On Arch Linux, Fedora Silverblue and Kinoite, Bazzite, SteamOS and other distributions with glibc
+2.36 or newer, KOneDrive installs for your user from an AppImage, with no root: download
+`KOneDrive-x86_64.AppImage` (or `-aarch64`) from the
+[release page](https://github.com/kartas39/konedrive/releases/latest), make it executable and run
+it. It needs `fuse3`, and a systemd user session.
+
 Open **KOneDrive** from the launcher, choose read-only or two-way sync, sign in, and choose an
 empty folder. The packages on the
 [release page](https://github.com/kartas39/konedrive/releases/latest), upgrading and removing:

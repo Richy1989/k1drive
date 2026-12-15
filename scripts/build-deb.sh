@@ -102,9 +102,7 @@ case $build in
         # The commit the programs show; the tree has no .git to ask.
         export KONEDRIVE_COMMIT="$commit"
         cargo build --release --locked --manifest-path "$tree/Cargo.toml" -p konedrived -p konedrivectl
-        # "Start at login" starts the program installed here.
-        KONEDRIVE_INSTALLED_PROGRAM=/usr/bin/konedrive \
-            cargo build --release --locked --manifest-path "$tree/Cargo.toml" -p konedrive-window
+        cargo build --release --locked --manifest-path "$tree/Cargo.toml" -p konedrive-window
         if grep -aq org.konedrive.TokenExport "$cargo_target/release/konedrived"; then
             echo "konedrived was built with the dev-tools feature" >&2
             exit 1

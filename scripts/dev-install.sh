@@ -18,9 +18,8 @@ install -Dm755 "$root/target/release/konedrivectl" "$prefix/bin/konedrivectl"
 install -Dm644 "$root/packaging/systemd/konedrived.service" "$config_home/systemd/user/konedrived.service"
 install -Dm644 "$root/packaging/dbus/org.konedrive.Daemon.service" "$data_home/dbus-1/services/org.konedrive.Daemon.service"
 
-# The window. "Start at login" starts the program installed here.
-KONEDRIVE_INSTALLED_PROGRAM="$prefix/bin/konedrive" \
-    cargo build --release --manifest-path "$root/Cargo.toml" -p konedrive-window
+# The window.
+cargo build --release --manifest-path "$root/Cargo.toml" -p konedrive-window
 install -Dm755 "$root/target/release/konedrive" "$prefix/bin/konedrive"
 launcher="$data_home/applications/org.konedrive.KOneDrive.desktop"
 mkdir -p "$(dirname "$launcher")"

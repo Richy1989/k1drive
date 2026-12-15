@@ -2,9 +2,11 @@
 
 A release is a pushed tag `vX.Y.Z` on `main`. The release workflow (`.github/workflows/release.yml`)
 checks the tag, builds the three packages as `.deb` and RPM on x86_64 and aarch64, and builds the
-package repository with them, signed. It installs them from that repository in a clean container
-of every supported release, and upgrades to them from the release before for apt, dnf and zypper,
-publishes them on GitHub Releases, and then deploys the repository to GitHub Pages. It runs no tests: the pull requests ran them
+package repository with them, signed. It makes an AppImage of each architecture of the same
+programs, and checks it in clean containers. It installs the packages from the repository in a clean
+container of every supported release, and upgrades to them from the release before for apt, dnf and
+zypper. It publishes them and the AppImages on GitHub Releases, and then deploys the repository to
+GitHub Pages. It runs no tests: the pull requests ran them
 ([developing.md](developing.md#tests)). How the packages are built:
 [design/packaging.md](design/packaging.md) §2; the package repository: §6 there.
 
@@ -18,8 +20,8 @@ publishes them on GitHub Releases, and then deploys the repository to GitHub Pag
    checks, and publishes nothing when one fails. A dry run finds a failure before there is a tag
    to delete. Start it with `gh workflow run release.yml --ref main`, or on GitHub under
    **Actions → Release → Run workflow**. It builds and checks the package repository too, signed
-   with a key made for the run, and deploys nothing. Its packages, and the repository as
-   `github-pages`, are the run's artifacts for 90 days.
+   with a key made for the run, and deploys nothing. Its packages, its AppImages, and the
+   repository as `github-pages`, are the run's artifacts for 90 days.
 3. **Tag the commit and push the tag:**
 
    ```

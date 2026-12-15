@@ -24,36 +24,22 @@ remove() {
 }
 
 # Disabled first, while its unit file is there to say what to disable (in case
-# it was enabled by hand; dev-install.sh does not), and stopped only once its
-# program is gone, so that nothing can start it again in between.
+# it was enabled by hand; dev-install.sh does not). No call starts it again once
+# the bus has forgotten its activation file; then it is stopped while its
+# program is there, which the unit's ExecStopPost runs, and only then are the
+# other files removed.
 systemctl --user disable konedrived.service 2>/dev/null || true
+remove "$data_home/dbus-1/services/org.konedrive.Daemon.service"
+busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig >/dev/null || true
+systemctl --user stop konedrived.service 2>/dev/null || true
 
 remove "$prefix/bin/konedrived"
 remove "$prefix/bin/konedrivectl"
 remove "$prefix/bin/konedrive"
 remove "$config_home/systemd/user/konedrived.service"
-remove "$data_home/dbus-1/services/org.konedrive.Daemon.service"
 remove "$data_home/applications/org.konedrive.KOneDrive.desktop"
 
-systemctl --user stop konedrived.service 2>/dev/null || true
 systemctl --user daemon-reload || true
-busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig >/dev/null || true
-
-# "Start at login": the entry the window wrote runs the
-# program just removed. Pointed at the one the konedrive package installs, so
-# that it keeps working once the package is in.
-autostart="$config_home/autostart/org.konedrive.KOneDrive.desktop"
-if [ -f "$autostart" ] && grep -qxF "Exec=$prefix/bin/konedrive --background" "$autostart"; then
-    tmp="$autostart.dev-uninstall"
-    awk -v old="Exec=$prefix/bin/konedrive --background" \
-        '$0 == old { print "Exec=/usr/bin/konedrive --background"; next } { print }' \
-        "$autostart" >"$tmp"
-    mv -f "$tmp" "$autostart"
-    echo "\"Start at login\" now runs /usr/bin/konedrive, where the konedrive package installs it"
-elif [ -f "$autostart" ] && grep -qF "$prefix/bin/konedrive" "$autostart"; then
-    echo "note: $autostart still runs $prefix/bin/konedrive; once the"
-    echo "package is installed, switch \"Start at login\" off and on again in the window's Settings."
-fi
 
 # Not dev-install.sh's, so only pointed out: the Dolphin plugins installed for
 # this user by hand (docs/developing.md, "The Dolphin plugins"), which would be loaded

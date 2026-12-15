@@ -22,19 +22,17 @@
 # from Source3 instead of being built here.
 %bcond prebuilt 0
 
-# What the window, the daemon and konedrivectl show: the commit built, and the
-# version in Cargo's form (X.Y.Z, or X.Y.Z-dev.N for a build that is not a
-# release). Placeholders: scripts/build-rpm.sh writes both.
+# The commit the window, the daemon and konedrivectl show beside the version,
+# which is Cargo.toml's. A placeholder: scripts/build-rpm.sh writes it.
 %global commit unknown
-%global build_version 0.0.0-dev
 
 # Qt's plugin directory on Fedora and openSUSE alike (Fedora's %%{_qt6_plugindir}).
 %global qt6_plugins %{_libdir}/qt6/plugins
 
 Name:           konedrive
-# A placeholder: scripts/build-rpm.sh writes the build's version here (from
-# Cargo.toml, the only place it is kept), and a changelog entry for it
-# (docs/releasing.md).
+# Placeholders: scripts/build-rpm.sh writes the build's version here (from
+# Cargo.toml, the only place it is kept) and its release, 1 for a release and 0
+# for any other build, and a changelog entry for it (docs/releasing.md).
 Version:        0.0.0
 Release:        1%{?dist}
 Summary:        OneDrive client with files on demand: the daemon, the command line and the window
@@ -166,8 +164,7 @@ plugin opens a file in the folder.
 # only with `--with dev_tools`, a local development package.
 export CARGO_HOME="$PWD/.cargo-home"
 export CARGO_TARGET_DIR="%{cargo_target}"
-# The version and the commit the binaries show; the tree has no .git to ask.
-export KONEDRIVE_BUILD_VERSION="%{build_version}"
+# The commit the binaries show; the tree has no .git to ask.
 export KONEDRIVE_COMMIT="%{commit}"
 # The feature is named plainly: both packages have it. `konedrived/dev-tools` would be
 # read as a feature of konedrived's dependency on itself, which only its tests have.

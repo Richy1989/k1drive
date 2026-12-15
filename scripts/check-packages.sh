@@ -9,10 +9,10 @@
 #                                                       # Frameworks 6 (Debian 12)
 #
 # SITE is the package repository scripts/build-package-repository.sh built, and VERSION the
-# build's, as its packages have it (X.Y.Z, or X.Y.Z~dev.N): the repository may hold earlier
-# releases too, and this build's packages are the ones installed. The package manager follows
-# /etc/os-release: apt on Debian and Ubuntu, zypper on openSUSE, dnf on Fedora. In order, and the
-# first failure stops it:
+# build's packages' version and release, X.Y.Z-1 for a release and X.Y.Z-0 for any other build
+# (docs/releasing.md, "The version"): the repository may hold earlier releases too, and this
+# build's packages are the ones installed. The package manager follows /etc/os-release: apt on
+# Debian and Ubuntu, zypper on openSUSE, dnf on Fedora. In order, and the first failure stops it:
 #
 #   1. the site is served over HTTP on this machine, and the repository is added as the user guide
 #      adds it ("Install"), with that address in place of the published one. The package manager
@@ -59,8 +59,8 @@ install_packages() {
 # A package of this build, in the package manager's words: its name, version and release.
 built() {
     case $family in
-        fedora) echo "$1-$version-1" ;;
-        *) echo "$1=$version-1" ;;
+        fedora) echo "$1-$version" ;;
+        *) echo "$1=$version" ;;
     esac
 }
 

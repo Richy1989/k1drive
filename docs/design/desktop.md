@@ -270,10 +270,12 @@ path is refused under its field.
 **Before loss.** Forgetting a folder and removing an account read `UploadQueue.UnsentCount`, and
 warn when changes are unsent.
 
-**Versions.** The sidebar shows the window's version, and says to restart the service when the
-daemon's `Version` or `Commit` differ. The check for a new version is the daemon's, and cannot be
-turned off ([accounts.md](accounts.md) §13): the sidebar says `Accounts.NewerRelease`, and the
-window tells it once as a notification, keeping the version told in `NotifiedRelease`.
+**Versions.** The sidebar shows the window's version and commit, and says to restart the service
+when the daemon's `Version` or `Commit` differ: it names the daemon's version, or its commit when
+only that differs, as between two builds of `main` ([releasing.md](../releasing.md#the-version)).
+The check for a new version is the daemon's, and cannot be turned off ([accounts.md](accounts.md)
+§13): the sidebar says `Accounts.NewerRelease`, and the window tells it once as a notification,
+keeping the version told in `NotifiedRelease`.
 `CheckForNewVersions`, where the window kept the check turned off before, is taken out of
 `konedriverc` as the window starts.
 

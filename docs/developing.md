@@ -101,9 +101,15 @@ scripts/build-rpm.sh
 sudo dnf install ./target/rpm/RPMS/$(uname -m)/konedrive-*.rpm
 ```
 
-The script packages the committed tree; uncommitted changes are left out. The version is a local
-build's, such as `0.3.1~dev.57`, which the release upgrades
-([releasing.md](releasing.md#the-version)). `--dev-tools` adds the token export.
+The script packages the committed tree; uncommitted changes are left out. `--dev-tools` adds the
+token export. The version is `Cargo.toml`'s as it is, `0.3.99` between releases, and the packages'
+release is `0`, as in `0.3.99-0.fc45`: the release's packages of the same version, `-1`, replace
+them ([releasing.md](releasing.md#the-version)). Two builds of `main` have the same version, and
+`dnf install` leaves the first in place. Put the second over it with:
+
+```
+sudo dnf reinstall ./target/rpm/RPMS/$(uname -m)/konedrive-*.rpm
+```
 
 ## Building the Debian packages
 
@@ -115,15 +121,24 @@ scripts/build-deb.sh konedrive-kde
 sudo apt install ./target/deb/konedrive_*.deb ./target/deb/konedrive-kde_*.deb
 ```
 
+The packages are `X.Y.Z-0`, below the release's `X.Y.Z-1`, as with the RPMs. Two builds of `main`
+have the same version: put the second over the first with:
+
+```
+sudo apt install --reinstall ./target/deb/konedrive_*.deb ./target/deb/konedrive-kde_*.deb
+```
+
 Debian 12 has no KDE Frameworks 6: build and install `konedrive` alone there
-(`scripts/build-deb.sh konedrive`, then `sudo apt install ./target/deb/konedrive_*.deb`).
+(`scripts/build-deb.sh konedrive`, then `sudo apt install ./target/deb/konedrive_*.deb`, and
+`sudo apt install --reinstall ./target/deb/konedrive_*.deb` for a second build).
 
 To build as the release does, run these in podman containers of `debian:12` and `debian:13`, then
 `scripts/build-rpm.sh --prebuilt target/deb/prebuilt` in one of `fedora:44`.
 `scripts/build-package-repository.sh URL SITE DIR`, in a container of `debian:13` with a GnuPG
 keyring of one secret key, makes the package repository of the packages in `DIR`. As root in a
 clean container of a release, `scripts/check-packages.sh SITE VERSION` installs the packages of
-`VERSION` from it and checks that they start (`--no-kde` on Debian 12). Why:
+`VERSION`, their version and release such as `0.3.99-0`, from it and checks that they start
+(`--no-kde` on Debian 12). Why:
 [design/packaging.md](design/packaging.md) §2 and §6.
 
 ## Switching from the developer install to the packages

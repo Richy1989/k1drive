@@ -1020,7 +1020,7 @@ fn a_failed_sign_in_offers_to_try_again() {
     live.show();
     // The test's service is another build than the window: why says to restart it.
     let why = live.app.borrow().list.failed_sign_in.as_ref().unwrap().why.clone();
-    assert!(why.starts_with("The KOneDrive service is another version"), "{why}");
+    assert!(why.starts_with("The KOneDrive service is another build"), "{why}");
     assert!(!labelled(&window, &why).is_empty());
     assert!(labelled(&window, "Sign In…").is_empty() && labelled(&window, "Sign In with Own Application…").is_empty());
     click(&window, "Try Again");

@@ -8,10 +8,9 @@ members = ["crates/konedrive-dbus", "crates/konedrived", "crates/konedrivectl", 
 default-members = ["crates/konedrive-dbus", "crates/konedrived", "crates/konedrivectl", "crates/konedrive-fs", "crates/konedrive-graph", "crates/konedrive-proxy", "crates/konedrive-reason", "crates/konedrive-text", "crates/konedrive-tree", "crates/konedrive-window"]
 
 [workspace.package]
-# The next release's version, and the only place it is kept (docs/releasing.md, "The version"). Only
-# the one-line pull request right after a release changes it. A build that is not a release shows
-# it with `-dev` (a plain `cargo build`) or `-dev.N` (scripts/build-rpm.sh), which writes the
-# build's version here and into Cargo.lock.
+# The version, and the only place it is kept (docs/releasing.md, "The version"): X.Y.99 on main
+# between releases, the release's (the next minor, X.(Y+1).0) set by the release's pull request.
+# Every build carries it as it is, with no suffix.
 version = "0.3.99"
 edition = "2021"
 license = "GPL-3.0-or-later"

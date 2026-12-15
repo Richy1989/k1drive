@@ -19,12 +19,12 @@ fn listed(paths: &[&str]) -> DaemonEvent {
 }
 
 fn running(paths: &[&str]) -> AccountList {
-    let mut list = AccountList::new(String::new(), "0.2.5-dev", "abc");
+    let mut list = AccountList::new(String::new(), "0.2.99", "abc1234def");
     let accounts: Vec<OwnedObjectPath> = paths.iter().map(|text| path(text)).collect();
     list.apply_daemon(DaemonEvent::Fetched(Ok(of([
         ("List", Value::from(accounts)),
-        ("Version", Value::from("0.2.5-dev")),
-        ("Commit", Value::from("abc")),
+        ("Version", Value::from("0.2.99")),
+        ("Commit", Value::from("abc1234def")),
     ]))));
     list
 }
@@ -136,19 +136,19 @@ fn a_failed_sign_in_keeps_its_request_until_cleared() {
     assert!(list.failed_sign_in.is_none());
 }
 
-/// A service of another version refuses the sign-in: the window says to restart it.
+/// A service of another build refuses the sign-in: the window says to restart it.
 #[test]
-fn a_sign_in_refused_by_a_service_of_another_version_says_to_restart_it() {
-    let mut list = AccountList::new(String::new(), "0.3.0-dev", "def");
+fn a_sign_in_refused_by_a_service_of_another_build_says_to_restart_it() {
+    let mut list = AccountList::new(String::new(), "0.3.0", "def");
     list.apply_daemon(DaemonEvent::Fetched(Ok(of([
         ("List", Value::from(Vec::<OwnedObjectPath>::new())),
-        ("Version", Value::from("0.2.5-dev.273")),
+        ("Version", Value::from("0.2.99")),
         ("Commit", Value::from("abc")),
     ]))));
     list.add_account(&AppRegistration::default(), READ_WRITE);
     list.apply_daemon(DaemonEvent::SignInStarted { attempt: 1, answer: Err("Signature mismatch: got `(sss)`, expected `(ss)`".into()) });
     let why = &list.failed_sign_in.as_ref().unwrap().why;
-    assert!(why.starts_with("The KOneDrive service is another version than this window."), "{why}");
+    assert!(why.starts_with("The KOneDrive service is another build than this window."), "{why}");
 }
 
 #[test]
@@ -178,11 +178,17 @@ fn the_daemon_of_another_build_is_named() {
     assert_eq!(list.daemon_build_mismatch(), "");
     list.apply_daemon(DaemonEvent::Fetched(Ok(of([("Version", Value::from("0.2.4"))]))));
     assert_eq!(list.daemon_build_mismatch(), "Service: 0.2.4 — restart it to use this version");
+    // Two builds of main between releases: one version, another commit.
+    list.apply_daemon(DaemonEvent::Fetched(Ok(of([
+        ("Version", Value::from("0.2.99")),
+        ("Commit", Value::from("5254595123456789")),
+    ]))));
+    assert_eq!(list.daemon_build_mismatch(), "Service: commit 5254595 — restart it to use this version");
     list.apply_daemon(DaemonEvent::Fetched(Ok(of([]))));
     assert_eq!(list.daemon_build_mismatch(), "Service: an older version — restart it to use this version");
     list.apply_daemon(DaemonEvent::OwnerChanged(false));
     assert_eq!(list.daemon_build_mismatch(), "");
-    assert_eq!(list.version_line(), "Version 0.2.5-dev");
+    assert_eq!(list.version_line(), "Version 0.2.99 · commit abc1234");
 }
 
 #[test]

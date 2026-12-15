@@ -31,7 +31,7 @@ fn the_view_of_two_accounts_holds_both_and_which_is_shown() {
     assert_eq!(view.window.page, "status");
     assert_eq!(view.window.current, 0);
     assert_eq!(view.accounts.iter().map(|account| account.label.as_str()).collect::<Vec<_>>(), ["aaaaaaaaaaaa", "bbbbbbbbbbbb"]);
-    assert_eq!(view.window.version_line, "Version 0.2.5");
+    assert_eq!(view.window.version_line, "Version 0.2.5 · commit c");
     assert!(view.window.show_status && view.window.show_account_settings);
     assert_eq!(view.window.dialog_account, -1, "no dialog");
 

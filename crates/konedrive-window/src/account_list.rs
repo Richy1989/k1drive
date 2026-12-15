@@ -3,6 +3,7 @@
 //! OneDrive under way, the removal under way, and what `org.konedrive.Accounts` says.
 
 use konedrive_dbus::account_label::{self, LabelProblem, LABEL_MAX_CHARACTERS};
+use konedrive_dbus::version::short;
 use zbus::zvariant::OwnedObjectPath;
 
 use crate::account_connection::AccountEvent;
@@ -172,18 +173,23 @@ impl AccountList {
         ListEffects::of(path, effects)
     }
 
-    /// "Version 0.2.5": this build's.
+    /// "Version 0.3.99 · commit 5254595": this build's. Two builds of `main` between releases
+    /// have one version; the commit tells them apart.
     pub fn version_line(&self) -> String {
-        format!("Version {}", self.version)
+        format!("Version {} · commit {}", self.version, short(&self.commit))
     }
 
-    /// The running service is another build: installed, not restarted. Empty otherwise.
+    /// The running service is another build: installed, not restarted. Empty otherwise. It names
+    /// the service's version, or its commit when the version is this build's.
     pub fn daemon_build_mismatch(&self) -> String {
         if !self.service_available || self.service_build() == ServiceBuild::Same {
             return String::new();
         }
         if self.daemon_version.is_empty() {
             return "Service: an older version — restart it to use this version".to_owned();
+        }
+        if self.daemon_version == self.version {
+            return format!("Service: commit {} — restart it to use this version", short(&self.daemon_commit));
         }
         format!("Service: {} — restart it to use this version", self.daemon_version)
     }

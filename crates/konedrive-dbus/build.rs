@@ -1,10 +1,6 @@
-//! The version and the commit this build shows (`konedrive_dbus::build`), for the daemon,
-//! konedrivectl and the window alike (docs/releasing.md):
-//!
-//! - the version: `KONEDRIVE_BUILD_VERSION` when `scripts/build-rpm.sh` sets it (`X.Y.Z` or
-//!   `X.Y.Z-dev.N`), else Cargo.toml's with `-dev`, so that a plain `cargo build` never looks like
-//!   a release;
-//! - the commit: `KONEDRIVE_COMMIT` when set, else `git rev-parse HEAD`, else `unknown`.
+//! The commit this build shows beside its version (`konedrive_dbus::version`), for the daemon,
+//! konedrivectl and the window alike (docs/releasing.md): `KONEDRIVE_COMMIT` when a package build
+//! sets it, else `git rev-parse HEAD`, else `unknown`. The version is Cargo.toml's as it is.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -25,11 +21,7 @@ fn env(name: &str) -> Option<String> {
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-env-changed=KONEDRIVE_BUILD_VERSION");
     println!("cargo:rerun-if-env-changed=KONEDRIVE_COMMIT");
-
-    let version = env("KONEDRIVE_BUILD_VERSION")
-        .unwrap_or_else(|| format!("{}-dev", env("CARGO_PKG_VERSION").expect("cargo sets CARGO_PKG_VERSION")));
 
     let commit = env("KONEDRIVE_COMMIT").unwrap_or_else(|| {
         let Some(head) = git(&["rev-parse", "HEAD"]).filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit())) else {
@@ -50,6 +42,5 @@ fn main() {
         head
     });
 
-    println!("cargo:rustc-env=KONEDRIVE_SHOWN_VERSION={version}");
     println!("cargo:rustc-env=KONEDRIVE_SHOWN_COMMIT={commit}");
 }

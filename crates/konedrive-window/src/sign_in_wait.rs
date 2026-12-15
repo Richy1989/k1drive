@@ -84,7 +84,7 @@ const NOT_ADDED: &str = "The account could not be added.";
 
 /// Why `SignIn` failed when the service is another build than the window.
 const OTHER_BUILD: &str =
-    "The KOneDrive service is another version than this window. Restart it with `systemctl --user restart konedrived`, then try again.";
+    "The KOneDrive service is another build than this window. Restart it with `systemctl --user restart konedrived`, then try again.";
 
 impl SignInWait {
     pub fn new(attempt: u64, request: SignInRequest) -> Self {

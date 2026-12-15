@@ -21,9 +21,11 @@ fn githubs_answer_is_read() {
 fn only_a_newer_release_is_said() {
     let said = |version: &str| Some(NewerRelease { version: version.into(), page: release(&format!("v{version}")).page });
     assert_eq!(newer(running("0.2.4"), release("v0.2.5")), said("0.2.5"));
-    assert_eq!(newer(running("0.2.5-dev.3"), release("v0.2.5")), said("0.2.5"));
     assert_eq!(newer(running("0.2.5"), release("v0.2.5")), None);
     assert_eq!(newer(running("0.2.6"), release("v0.2.5")), None);
+    // main between releases: above the release before it, below the next.
+    assert_eq!(newer(running("0.3.99"), release("v0.3.1")), None);
+    assert_eq!(newer(running("0.3.99"), release("v0.4.0")), said("0.4.0"));
     assert_eq!(newer(running("0.2.4"), release("nightly")), None);
 }
 

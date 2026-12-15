@@ -46,6 +46,7 @@ jobs:
     outputs:
       release: ${{ steps.version.outputs.release }}
       version: ${{ steps.version.outputs.version }}
+      package_version: ${{ steps.version.outputs.package_version }}
       previous_tag: ${{ steps.version.outputs.previous_tag }}
     steps:
       - name: Check out, with every tag
@@ -53,18 +54,21 @@ jobs:
         with:
           fetch-depth: 0
 
-      # A release is X.Y.Z, the version in Cargo.toml, and the pushed tag must
-      # be vX.Y.Z, on a commit of main (the full clone above has main): if
-      # not, the run stops here, before anything is built. A dry run takes a
-      # local build's version, X.Y.Z~dev.N (N: the commit count of HEAD's
-      # history, hence the full clone), which sorts below the release:
-      # installed, its packages do not stand in the way of the release's
-      # upgrade.
+      # A release is X.Y.Z, the version in Cargo.toml and never X.Y.99 (main
+      # between releases), and the pushed tag must be vX.Y.Z, on a commit of
+      # main (the full clone above has main): if not, the run stops here,
+      # before anything is built. A dry run takes the file's version as it is,
+      # such as 0.3.99. The packages are X.Y.Z-1 for a release, and X.Y.Z-0 for
+      # a dry run, which the release of that version replaces (docs/releasing.md,
+      # "The version").
       - name: Choose the version
         id: version
         run: |
           if [ "$RELEASE" = true ]; then
-            version=$(scripts/version.sh release)
+            if ! version=$(scripts/version.sh release 2>&1); then
+              echo "::error::$version"
+              exit 1
+            fi
             if [ "$GITHUB_REF_NAME" != "v$version" ]; then
               echo "::error::the tag is $GITHUB_REF_NAME, but the version in Cargo.toml is $version: a release is tagged v$version"
               exit 1
@@ -75,15 +79,18 @@ jobs:
               exit 1
             fi
             previous_tag=$(scripts/version.sh previous "$version")
+            package_version=$version-1
             echo "Release $version, $GITHUB_REF_NAME on $commit (previous tag: ${previous_tag:-none})"
           else
-            version=$(scripts/version.sh local)
+            version=$(scripts/version.sh build)
             previous_tag=
+            package_version=$version-0
             echo "Dry run: $version"
           fi
           {
             echo "release=$RELEASE"
             echo "version=$version"
+            echo "package_version=$package_version"
             echo "previous_tag=$previous_tag"
           } >>"$GITHUB_OUTPUT"
 
@@ -385,7 +392,7 @@ jobs:
         run: |
           tar -xf site/artifact.tar -C site
           rm site/artifact.tar
-          sh scripts/check-packages.sh site "${{ needs.version.outputs.version }}" ${{ matrix.release.only }}
+          sh scripts/check-packages.sh site "${{ needs.version.outputs.package_version }}" ${{ matrix.release.only }}
 
   # Only a release (the version job's RELEASE).
   publish:

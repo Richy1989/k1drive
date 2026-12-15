@@ -103,7 +103,7 @@ fn a_sign_in_a_service_of_another_build_refuses_says_to_restart_it() {
     let mut wait = SignInWait::new(1, SignInRequest::default());
     let step = wait.failed("Signature mismatch: got `(sss)`, expected `(ss)`", ServiceBuild::Other);
     assert!(
-        matches!(&step, SignInStep::End(SignInEnd::NotAdded(Some(why))) if why.starts_with("The KOneDrive service is another version") && why.contains("restart konedrived")),
+        matches!(&step, SignInStep::End(SignInEnd::NotAdded(Some(why))) if why.starts_with("The KOneDrive service is another build") && why.contains("restart konedrived")),
         "{step:?}"
     );
 }

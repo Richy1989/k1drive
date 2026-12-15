@@ -1,10 +1,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use konedrived::account::secret::SecretStores;
 use konedrived::daemon::manager::Options;
 use konedrived::config::Paths;
 use konedrive_onedrive::sign_in::Endpoints;
-use konedrived::account::secret::SecretServiceWallet;
 use konedrived::daemon::stop;
 use konedrived::desktop::baloo::Baloo;
 use futures_util::FutureExt;
@@ -41,7 +41,8 @@ async fn main() -> anyhow::Result<()> {
     let paths = Paths::from_xdg()?;
     let options = Options {
         endpoints: Endpoints::microsoft(),
-        wallet: Arc::new(SecretServiceWallet::new()),
+        // The Secret Service and the files: `config.toml` says which (`docs/design/accounts.md` §9).
+        secret_stores: SecretStores::new(&paths),
         sign_in_timeout: SIGN_IN_TIMEOUT,
         // Keep KDE's Baloo indexer out of a fresh account's folder: the one
         // place that installs the real `balooctl6`.
@@ -52,7 +53,7 @@ async fn main() -> anyhow::Result<()> {
         proxy_environment: konedrive_proxy::system_proxy::ProxyEnvironment::of_process(),
         latest_release: url::Url::parse(konedrived::daemon::release_check::LATEST_RELEASE).ok(),
     };
-    // `config.toml` migrated, every account's folder taken up, every object exported, and
+    // `config.toml` loaded, every account's folder taken up, every object exported, and
     // only then the bus name claimed: a D-Bus-activated client's first call is never answered from
     // stale state (`docs/design/accounts.md` §3.2). Held for the life of the process: dropping
     // the connection would drop the bus name and every object with it.

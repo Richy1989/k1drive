@@ -1,68 +1,153 @@
-//! Refresh-token storage: Secret Service (KWallet on Plasma), which keeps the manual proxy's
-//! password too ([`Slot::ProxyPassword`]). The tests' wallet, in memory, is
-//! `crate::account::testing::MemoryWallet`.
+//! The secrets: each account's refresh token, and the manual proxy's password
+//! (`docs/design/accounts.md` §4.4, §12). They are kept in the store `config.toml`'s
+//! `secret_store` names (§9, [`SecretStoreSetting::open`]): the Secret Service
+//! ([`SecretServiceStore`]), or files ([`SecretFileStore`]); a value this version does not
+//! know opens neither ([`NoStore`]). The tests' store, in memory, is
+//! `crate::account::testing::SecretMemoryStore`.
 //!
-//! Each account keeps its token in an item of its own ([`Slot::Account`]); version 1's one
-//! item ([`Slot::V1`]) is moved into the migrated account's the first time its token is
-//! loaded ([`AccountSecrets`], `docs/design/accounts.md` §4.4, §9). A token whose account is
-//! gone is deleted at the start (`crate::account::unowned_token`).
+//! Each account keeps its token as a secret of its own ([`SecretId::AccountToken`], through
+//! [`AccountSecrets`]). A token whose account is gone is deleted at the start
+//! (`crate::account::unowned_token`).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 
-use crate::config::{AccountId, ConfigError, ConfigStore};
+use crate::account::secret_file_store::SecretFileStore;
+use crate::config::{AccountId, ConfigStore, Paths, SecretStoreKind, SecretStoreSetting};
 
-pub use konedrive_oauth::secret::{SecretError, SecretStore};
+pub use konedrive_oauth::secret::{RefreshTokenStore, SecretError};
 
-/// Where a secret is kept in the wallet: a refresh token, or the manual proxy's password.
+/// Which secret: an account's refresh token, or the manual proxy's password.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum Slot {
-    /// Version 1's one item: `application=konedrive, kind=refresh-token`.
-    V1,
-    /// An account's own: `application=konedrive, kind=account-refresh-token, account=<id>`.
-    /// A `kind` of its own, because a search matches every item whose attributes *include*
-    /// the ones asked for: a search for version 1's item would otherwise find these too.
-    Account(AccountId),
-    /// The password of the manual proxy at `address` for `user`: `application=konedrive,
-    /// kind=proxy-password, proxy=<address>, user=<user>`. By both, so that a password is
-    /// only ever given to the proxy it was given for (`daemon::manager::proxy`).
+pub enum SecretId {
+    /// An account's own: in the Secret Service, `application=konedrive,
+    /// kind=account-refresh-token, account=<id>`.
+    AccountToken(AccountId),
+    /// The password of the manual proxy at `address` for `user`: in the Secret Service,
+    /// `application=konedrive, kind=proxy-password, proxy=<address>, user=<user>`. By both, so
+    /// that a password is only ever given to the proxy it was given for
+    /// (`daemon::manager::manual_proxy`).
     ProxyPassword { address: String, user: String },
 }
 
-/// The wallet, item by item.
+/// Where the secrets are kept, secret by secret.
 #[async_trait]
-pub trait Wallet: Send + Sync {
-    /// Whether the item exists. Must not require unlocking the wallet.
-    async fn exists(&self, slot: &Slot) -> Result<bool, SecretError>;
-    async fn load(&self, slot: &Slot) -> Result<Option<String>, SecretError>;
-    async fn store(&self, slot: &Slot, label: &str, secret: &str) -> Result<(), SecretError>;
-    async fn delete(&self, slot: &Slot) -> Result<(), SecretError>;
-    /// [`delete`](Self::delete), only while the wallet is open and asks the user nothing, and
-    /// with no prompt shown: a locked wallet is refused [`SecretError::Locked`], and an item
-    /// whose delete the wallet would ask the user for is refused [`SecretError::Other`] and
+pub trait SecretStore: Send + Sync {
+    /// Whether the secret is there. Must not require unlocking the store.
+    async fn exists(&self, slot: &SecretId) -> Result<bool, SecretError>;
+    async fn load(&self, slot: &SecretId) -> Result<Option<String>, SecretError>;
+    async fn store(&self, slot: &SecretId, label: &str, secret: &str) -> Result<(), SecretError>;
+    async fn delete(&self, slot: &SecretId) -> Result<(), SecretError>;
+    /// [`delete`](Self::delete), only while the store is open and asks the user nothing, and
+    /// with no prompt shown: a locked store is refused [`SecretError::Locked`], and a secret
+    /// whose delete the store would ask the user for is refused [`SecretError::Other`] and
     /// stays.
-    async fn delete_while_open(&self, slot: &Slot) -> Result<(), SecretError>;
+    async fn delete_while_open(&self, slot: &SecretId) -> Result<(), SecretError>;
+    /// Whether the store answers, with no unlock asked and no prompt shown: refused
+    /// [`SecretError::Unavailable`] when it is not there. A switch goes to no store that does
+    /// not answer (`docs/design/accounts.md` §9). Files and a store in memory always answer.
+    async fn answers(&self) -> Result<(), SecretError> {
+        Ok(())
+    }
+    /// Deletes every proxy password it keeps, of whatever login, with no prompt shown: only a
+    /// store that is this configuration's alone does, the files in its state directory
+    /// (`docs/design/accounts.md` §9). One that other configurations share, the Secret
+    /// Service, refuses [`SecretError::Other`]: from it, a proxy password is deleted by name,
+    /// when it is known to be this configuration's.
+    async fn delete_every_proxy_password(&self) -> Result<(), SecretError> {
+        Err(SecretError::Other("other configurations share this store: a proxy password is deleted from it by name only".into()))
+    }
 }
 
-/// The label version 1 gave its item, and an account's before its email is known.
-pub(super) const V1_LABEL: &str = "KOneDrive refresh token";
+/// The daemon's two stores; `config.toml`'s `secret_store` says which one holds the secrets.
+#[derive(Clone)]
+pub struct SecretStores {
+    pub secret_service: Arc<dyn SecretStore>,
+    pub files: Arc<dyn SecretStore>,
+}
 
-/// One account's refresh token (`docs/design/accounts.md` §4.4): its own item, and — while the account's
-/// `legacy_token` is set in `config.toml` — version 1's too.
-///
-/// - [`load`](SecretStore::load) prefers the account's own item; without one it moves
-///   version 1's into it (stored under the new attributes, then the old one deleted). Either
-///   way the old item is deleted and the flag cleared. The move happens inside the first
-///   token refresh, which reads the wallet anyway, so it adds no unlock prompt.
-/// - [`exists`](SecretStore::exists) sees either item.
-/// - [`delete`](SecretStore::delete) deletes both.
-///
-/// A crash between storing the new item and deleting the old leaves both; the next load
-/// prefers the new one and deletes the old.
+impl SecretStores {
+    /// The daemon's: the Secret Service on the session bus, and files in the state directory.
+    pub fn new(paths: &Paths) -> Self {
+        Self { secret_service: Arc::new(SecretServiceStore::new()), files: Arc::new(SecretFileStore::new(paths)) }
+    }
+}
+
+impl SecretStoreKind {
+    /// This kind's store among `stores`.
+    pub fn open(self, stores: &SecretStores) -> Arc<dyn SecretStore> {
+        match self {
+            SecretStoreKind::SecretService => Arc::clone(&stores.secret_service),
+            SecretStoreKind::Files => Arc::clone(&stores.files),
+        }
+    }
+}
+
+impl SecretStoreSetting {
+    /// The store it names among `stores`; a value this version does not know names none.
+    pub fn open(&self, stores: &SecretStores) -> Arc<dyn SecretStore> {
+        match self {
+            SecretStoreSetting::Known(kind) => kind.open(stores),
+            SecretStoreSetting::Unknown(value) => Arc::new(NoStore { value: value.clone() }),
+        }
+    }
+}
+
+/// The store a `secret_store` this version does not know opens: every call is refused
+/// [`SecretError::Other`], so that no secret is read, written or deleted in either store
+/// until `Accounts.SetSecretStore` names one (`docs/design/accounts.md` §9).
+pub struct NoStore {
+    /// `secret_store`, as `config.toml` has it.
+    value: String,
+}
+
+impl NoStore {
+    fn refused<T>(&self) -> Result<T, SecretError> {
+        Err(SecretError::Other(format!("secret_store = {:?} in config.toml is not known", self.value)))
+    }
+}
+
+#[async_trait]
+impl SecretStore for NoStore {
+    async fn exists(&self, _slot: &SecretId) -> Result<bool, SecretError> {
+        self.refused()
+    }
+
+    async fn load(&self, _slot: &SecretId) -> Result<Option<String>, SecretError> {
+        self.refused()
+    }
+
+    async fn store(&self, _slot: &SecretId, _label: &str, _secret: &str) -> Result<(), SecretError> {
+        self.refused()
+    }
+
+    async fn delete(&self, _slot: &SecretId) -> Result<(), SecretError> {
+        self.refused()
+    }
+
+    async fn delete_while_open(&self, _slot: &SecretId) -> Result<(), SecretError> {
+        self.refused()
+    }
+
+    async fn answers(&self) -> Result<(), SecretError> {
+        self.refused()
+    }
+
+    async fn delete_every_proxy_password(&self) -> Result<(), SecretError> {
+        self.refused()
+    }
+}
+
+/// The label of an account's token before its email is known.
+pub(super) const UNNAMED_LABEL: &str = "KOneDrive refresh token";
+
+/// One account's refresh token (`docs/design/accounts.md` §4.4), in the store `config.toml`
+/// names at each call: once `Accounts.SetSecretStore` changed it, the next token goes to the
+/// other store.
 pub(crate) struct AccountSecrets {
-    wallet: Arc<dyn Wallet>,
+    stores: SecretStores,
     config: Arc<ConfigStore>,
     id: AccountId,
     /// The email the token belongs to, for the item's label; empty until known.
@@ -70,86 +155,45 @@ pub(crate) struct AccountSecrets {
 }
 
 impl AccountSecrets {
-    pub fn new(wallet: Arc<dyn Wallet>, config: Arc<ConfigStore>, id: &AccountId) -> Self {
-        Self { wallet, config, id: id.clone(), email: Mutex::new(String::new()) }
+    pub fn new(stores: SecretStores, config: Arc<ConfigStore>, id: &AccountId) -> Self {
+        Self { stores, config, id: id.clone(), email: Mutex::new(String::new()) }
     }
 
-    fn slot(&self) -> Slot {
-        Slot::Account(self.id.clone())
+    /// The store the token is in now.
+    fn current_store(&self) -> Arc<dyn SecretStore> {
+        self.config.secret_store().open(&self.stores)
+    }
+
+    fn slot(&self) -> SecretId {
+        SecretId::AccountToken(self.id.clone())
     }
 
     fn label(&self) -> String {
         let email = crate::panic::lock(&self.email);
         if email.is_empty() {
-            V1_LABEL.into()
+            UNNAMED_LABEL.into()
         } else {
             format!("KOneDrive: {email}")
-        }
-    }
-
-    fn legacy(&self) -> bool {
-        self.config.account(&self.id).is_some_and(|a| a.legacy_token)
-    }
-
-    /// Deletes version 1's item, then clears the flag. A flag that stays set only makes the
-    /// next load look for the old item again.
-    async fn drop_legacy(&self) {
-        if let Err(e) = self.wallet.delete(&Slot::V1).await {
-            tracing::warn!("cannot delete the refresh token of version 1: {e}; it is tried again at the next load");
-            return;
-        }
-        let cleared = self.config.update_account(&self.id, |account| {
-            account.legacy_token = false;
-            Ok::<_, ConfigError>(())
-        });
-        if let Err(e) = cleared {
-            tracing::warn!("cannot record that the refresh token of version 1 was moved: {e}");
         }
     }
 }
 
 #[async_trait]
-impl SecretStore for AccountSecrets {
+impl RefreshTokenStore for AccountSecrets {
     async fn exists(&self) -> Result<bool, SecretError> {
-        if self.wallet.exists(&self.slot()).await? {
-            return Ok(true);
-        }
-        if self.legacy() {
-            return self.wallet.exists(&Slot::V1).await;
-        }
-        Ok(false)
+        self.current_store().exists(&self.slot()).await
     }
 
     async fn load(&self) -> Result<Option<String>, SecretError> {
-        let own = self.wallet.load(&self.slot()).await?;
-        if !self.legacy() {
-            return Ok(own);
-        }
-        let token = match own {
-            Some(token) => Some(token),
-            None => match self.wallet.load(&Slot::V1).await? {
-                Some(token) => {
-                    self.wallet.store(&self.slot(), &self.label(), &token).await?;
-                    tracing::info!("the refresh token of version 1 is now account {}'s", self.id);
-                    Some(token)
-                }
-                None => None,
-            },
-        };
-        self.drop_legacy().await;
-        Ok(token)
+        self.current_store().load(&self.slot()).await
     }
 
     async fn store(&self, refresh_token: &str) -> Result<(), SecretError> {
-        self.wallet.store(&self.slot(), &self.label(), refresh_token).await
+        self.current_store().store(&self.slot(), &self.label(), refresh_token).await
     }
 
     async fn delete(&self) -> Result<(), SecretError> {
-        self.wallet.delete(&self.slot()).await?;
-        if self.legacy() {
-            self.drop_legacy().await;
-        }
-        Ok(())
+        self.current_store().delete(&self.slot()).await
     }
 
     fn describe(&self, email: &str) {
@@ -157,39 +201,37 @@ impl SecretStore for AccountSecrets {
     }
 }
 
-/// Secret Service over D-Bus. Deliberately has no file fallback.
-pub struct SecretServiceWallet {
-    /// Version 1's `kind`.
-    v1_kind: &'static str,
+/// The Secret Service over D-Bus: KWallet, GNOME Keyring. Deliberately has no file fallback:
+/// files are chosen, never fallen back to.
+pub struct SecretServiceStore {
+    /// Every item's `application`.
+    application: &'static str,
     /// Every account's `kind`.
     account_kind: &'static str,
     /// The proxy's password's `kind`.
     proxy_kind: &'static str,
 }
 
-impl SecretServiceWallet {
+impl SecretServiceStore {
     #[allow(clippy::new_without_default)]
     pub fn new() -> Self {
-        Self { v1_kind: "refresh-token", account_kind: "account-refresh-token", proxy_kind: "proxy-password" }
+        Self { application: "konedrive", account_kind: "account-refresh-token", proxy_kind: "proxy-password" }
     }
 
-    /// Other `kind` attributes keep test items apart from the real tokens.
+    /// Another `application` keeps test items apart from the real secrets.
     #[cfg(test)]
     pub(crate) fn for_tests() -> Self {
-        Self { v1_kind: "test-refresh-token", account_kind: "test-account-refresh-token", proxy_kind: "test-proxy-password" }
+        Self { application: "konedrive-test", account_kind: "account-refresh-token", proxy_kind: "proxy-password" }
     }
 
-    fn attributes(&self, slot: &Slot) -> HashMap<&'static str, String> {
-        let mut attributes = HashMap::from([("application", "konedrive".to_owned())]);
+    fn attributes(&self, slot: &SecretId) -> HashMap<&'static str, String> {
+        let mut attributes = HashMap::from([("application", self.application.to_owned())]);
         match slot {
-            Slot::V1 => {
-                attributes.insert("kind", self.v1_kind.to_owned());
-            }
-            Slot::Account(id) => {
+            SecretId::AccountToken(id) => {
                 attributes.insert("kind", self.account_kind.to_owned());
                 attributes.insert("account", id.to_string());
             }
-            Slot::ProxyPassword { address, user } => {
+            SecretId::ProxyPassword { address, user } => {
                 attributes.insert("kind", self.proxy_kind.to_owned());
                 attributes.insert("proxy", address.clone());
                 attributes.insert("user", user.clone());
@@ -199,10 +241,46 @@ impl SecretServiceWallet {
     }
 }
 
-async fn connect() -> Result<oo7::dbus::Service, SecretError> {
-    oo7::dbus::Service::new()
-        .await
-        .map_err(|e| SecretError::Unavailable(e.to_string()))
+/// The Secret Service cannot be reached: no program on the session bus is one, or there is no
+/// session bus. Says what to do instead.
+fn unavailable(detail: impl std::fmt::Display) -> SecretError {
+    SecretError::Unavailable(format!(
+        "{detail}; without a Secret Service, `konedrivectl settings secret-store files` keeps KOneDrive's secrets in files"
+    ))
+}
+
+/// Whether `error` is the bus's answer that no program owns the Secret Service's name.
+fn no_secret_service(error: &zbus::Error) -> bool {
+    match error {
+        zbus::Error::MethodError(name, ..) => name.as_str() == "org.freedesktop.DBus.Error.ServiceUnknown",
+        zbus::Error::FDO(error) => matches!(**error, zbus::fdo::Error::ServiceUnknown(_)),
+        _ => false,
+    }
+}
+
+/// A call to the Secret Service that failed: [`unavailable`] when there is none on the bus.
+fn failed(error: impl Into<oo7::dbus::Error>) -> SecretError {
+    let error = error.into();
+    match &error {
+        oo7::dbus::Error::ZBus(wire) | oo7::dbus::Error::Service(oo7::dbus::ServiceError::ZBus(wire)) if no_secret_service(wire) => {
+            unavailable(error)
+        }
+        _ => other(error),
+    }
+}
+
+async fn session_bus() -> Result<zbus::Connection, SecretError> {
+    zbus::Connection::session().await.map_err(unavailable)
+}
+
+/// The default collection, unlocked: the user may be asked to unlock it.
+async fn unlocked_collection() -> Result<oo7::dbus::Collection, SecretError> {
+    let service = oo7::dbus::Service::new().await.map_err(failed)?;
+    let collection = service.default_collection().await.map_err(failed)?;
+    if collection.is_locked().await.map_err(failed)? {
+        collection.unlock(None).await.map_err(|_| SecretError::Locked)?;
+    }
+    Ok(collection)
 }
 
 fn other(error: impl std::fmt::Display) -> SecretError {
@@ -210,97 +288,86 @@ fn other(error: impl std::fmt::Display) -> SecretError {
 }
 
 #[async_trait]
-impl Wallet for SecretServiceWallet {
-    async fn exists(&self, slot: &Slot) -> Result<bool, SecretError> {
+impl SecretStore for SecretServiceStore {
+    async fn exists(&self, slot: &SecretId) -> Result<bool, SecretError> {
         // Service-level search (unlike `Collection::search_items`) reports locked items
-        // too, so presence can be checked without unlocking the wallet. But it also
+        // too, so presence can be checked without unlocking the store. But it also
         // searches every collection, while `load()`/`delete()` only ever look at the
         // default one: an item anywhere else would make this report signed-in for
         // something `load()` can never read and `delete()` can never remove. So filter
         // the results down to items whose object path lives under the default collection
         // (found through the "default" alias, same one `load()`/`delete()` use via
         // `Service::default_collection`), without unlocking or prompting.
-        let connection = zbus::Connection::session()
-            .await
-            .map_err(|e| SecretError::Unavailable(e.to_string()))?;
-        let service = oo7::dbus::api::Service::new(&connection).await.map_err(other)?;
-        let Some(default_collection) = service.read_alias("default").await.map_err(other)? else {
+        let connection = session_bus().await?;
+        let service = oo7::dbus::api::Service::new(&connection).await.map_err(failed)?;
+        let Some(default_collection) = service.read_alias("default").await.map_err(failed)? else {
             return Ok(false);
         };
         let default_prefix = format!("{}/", default_collection.inner().path());
-        let (unlocked, locked) = service.search_items(&self.attributes(slot)).await.map_err(other)?;
+        let (unlocked, locked) = service.search_items(&self.attributes(slot)).await.map_err(failed)?;
         Ok(unlocked
             .iter()
             .chain(locked.iter())
             .any(|item| item.inner().path().as_str().starts_with(&default_prefix)))
     }
 
-    async fn load(&self, slot: &Slot) -> Result<Option<String>, SecretError> {
-        let service = connect().await?;
-        let collection = service.default_collection().await.map_err(other)?;
-        if collection.is_locked().await.map_err(other)? {
-            collection.unlock(None).await.map_err(|_| SecretError::Locked)?;
-        }
-        let items = collection.search_items(&self.attributes(slot)).await.map_err(other)?;
+    async fn load(&self, slot: &SecretId) -> Result<Option<String>, SecretError> {
+        let collection = unlocked_collection().await?;
+        let items = collection.search_items(&self.attributes(slot)).await.map_err(failed)?;
         let Some(item) = items.first() else {
             return Ok(None);
         };
-        if item.is_locked().await.map_err(other)? {
+        if item.is_locked().await.map_err(failed)? {
             item.unlock(None).await.map_err(|_| SecretError::Locked)?;
         }
-        let secret = item.secret().await.map_err(other)?;
+        let secret = item.secret().await.map_err(failed)?;
         String::from_utf8(secret.as_bytes().to_vec()).map(Some).map_err(other)
     }
 
-    async fn store(&self, slot: &Slot, label: &str, secret: &str) -> Result<(), SecretError> {
-        let service = connect().await?;
-        let collection = service.default_collection().await.map_err(other)?;
-        if collection.is_locked().await.map_err(other)? {
-            collection.unlock(None).await.map_err(|_| SecretError::Locked)?;
-        }
-        collection
-            .create_item(label, &self.attributes(slot), secret, true, None)
-            .await
-            .map_err(other)?;
+    async fn store(&self, slot: &SecretId, label: &str, secret: &str) -> Result<(), SecretError> {
+        let collection = unlocked_collection().await?;
+        collection.create_item(label, &self.attributes(slot), secret, true, None).await.map_err(failed)?;
         Ok(())
     }
 
-    async fn delete(&self, slot: &Slot) -> Result<(), SecretError> {
-        let service = connect().await?;
-        let collection = service.default_collection().await.map_err(other)?;
-        if collection.is_locked().await.map_err(other)? {
-            collection.unlock(None).await.map_err(|_| SecretError::Locked)?;
-        }
-        for item in collection.search_items(&self.attributes(slot)).await.map_err(other)? {
-            item.delete(None).await.map_err(other)?;
+    async fn delete(&self, slot: &SecretId) -> Result<(), SecretError> {
+        let collection = unlocked_collection().await?;
+        for item in collection.search_items(&self.attributes(slot)).await.map_err(failed)? {
+            item.delete(None).await.map_err(failed)?;
         }
         Ok(())
     }
 
-    async fn delete_while_open(&self, slot: &Slot) -> Result<(), SecretError> {
+    /// Asks it for its default collection, as `exists` does: a call that unlocks nothing.
+    async fn answers(&self) -> Result<(), SecretError> {
+        let connection = session_bus().await?;
+        let service = oo7::dbus::api::Service::new(&connection).await.map_err(failed)?;
+        service.read_alias("default").await.map_err(failed)?;
+        Ok(())
+    }
+
+    async fn delete_while_open(&self, slot: &SecretId) -> Result<(), SecretError> {
         // Through the Secret Service's own calls, not `oo7::dbus::Item::delete`, which shows
-        // whatever prompt the wallet answers `Delete` with. A prompt is shown only once its
-        // `Prompt` is called: one the wallet asks for is dismissed instead, unseen, and only
-        // that item is refused — the wallet is open. The default collection is found as
+        // whatever prompt the store answers `Delete` with. A prompt is shown only once its
+        // `Prompt` is called: one the store asks for is dismissed instead, unseen, and only
+        // that item is refused — the store is open. The default collection is found as
         // `exists` finds it.
-        let connection = zbus::Connection::session()
-            .await
-            .map_err(|e| SecretError::Unavailable(e.to_string()))?;
-        let service = oo7::dbus::api::Service::new(&connection).await.map_err(other)?;
-        let Some(collection) = service.read_alias("default").await.map_err(other)? else {
+        let connection = session_bus().await?;
+        let service = oo7::dbus::api::Service::new(&connection).await.map_err(failed)?;
+        let Some(collection) = service.read_alias("default").await.map_err(failed)? else {
             return Ok(());
         };
-        if collection.is_locked().await.map_err(other)? {
+        if collection.is_locked().await.map_err(failed)? {
             return Err(SecretError::Locked);
         }
-        for item in collection.search_items(&self.attributes(slot)).await.map_err(other)? {
-            let reply = item.inner().call_method("Delete", &()).await.map_err(other)?;
+        for item in collection.search_items(&self.attributes(slot)).await.map_err(failed)? {
+            let reply = item.inner().call_method("Delete", &()).await.map_err(failed)?;
             let prompt: zbus::zvariant::OwnedObjectPath = reply.body().deserialize().map_err(other)?;
-            if let Some(prompt) = oo7::dbus::api::Prompt::new(&connection, prompt).await.map_err(other)? {
+            if let Some(prompt) = oo7::dbus::api::Prompt::new(&connection, prompt).await.map_err(failed)? {
                 if let Err(e) = prompt.dismiss().await {
-                    tracing::debug!("cannot dismiss the wallet's prompt to delete an item: {e}");
+                    tracing::debug!("cannot dismiss the Secret Service's prompt to delete an item: {e}");
                 }
-                return Err(SecretError::Other("the wallet would ask before deleting it".into()));
+                return Err(SecretError::Other("the Secret Service would ask before deleting it".into()));
             }
         }
         Ok(())

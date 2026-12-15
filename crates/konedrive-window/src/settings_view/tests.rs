@@ -116,6 +116,9 @@ fn settings_show_the_daemons_choices() {
     assert_eq!(shown(&list), (2, String::new()), "Manual, while it is edited");
     let data = app_settings(&list, &DesktopSettings::default());
     assert!(data.proxy_editing && data.proxy_saving && data.proxy_refusal.is_empty());
+    assert!(!data.secrets_in_files, "the system's wallet");
+    list.secret_store = "files".into();
+    assert!(app_settings(&list, &DesktopSettings::default()).secrets_in_files);
 }
 
 #[test]

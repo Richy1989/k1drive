@@ -4,7 +4,7 @@
 //! **State owned:**
 //! - the choice ([`ProxySetting`]), changed by [`ProxyResolver::set_setting`] alone, when
 //!   `Accounts.SetProxy` or `Accounts.SetManualProxy` has written it, and when the manual
-//!   proxy's password comes from the wallet. Whoever must act at a change follows
+//!   proxy's password comes from the secret store. Whoever must act at a change follows
 //!   [`ProxyResolver::changes`];
 //! - what the system said for each scheme, host and port, kept for [`KEPT_FOR`], and
 //!   forgotten at every change of the choice; an answer asked for under an earlier choice is

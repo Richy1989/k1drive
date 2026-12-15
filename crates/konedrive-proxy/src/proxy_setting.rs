@@ -3,7 +3,7 @@
 //! ([`ProxyLogin`]). What `Accounts.SetProxy` and `Accounts.SetManualProxy` take, what
 //! `config.toml`'s `proxy`, `proxy_address` and `proxy_user_name` keep, and what
 //! `Accounts.Proxy`, `Accounts.ProxyAddress` and `Accounts.ProxyUserName` say. A password is
-//! the wallet's alone, and no text of this module ever holds one.
+//! the secret store's alone, and no text of this module ever holds one.
 //!
 //! **State owned:** none. A setting is made by [`ProxySetting::parse`] from the choice a
 //! person made, or by [`ProxySetting::read`] from a choice and a proxy kept; a manual proxy by
@@ -168,7 +168,7 @@ impl fmt::Display for ProxyServer {
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct ProxyLogin {
     user: String,
-    /// Empty while none is known: the wallet could not be read for it.
+    /// Empty while none is known: the secret store could not be read for it.
     password: String,
 }
 
@@ -182,12 +182,12 @@ impl ProxyLogin {
     }
 
     /// What the proxy is given, and only that: never written to a log, the bus or a file
-    /// but the wallet.
+    /// but the secret store.
     pub fn password(&self) -> &str {
         &self.password
     }
 
-    /// Whether the password is known: false while the wallet could not be read for it.
+    /// Whether the password is known: false while the secret store could not be read for it.
     pub fn has_password(&self) -> bool {
         !self.password.is_empty()
     }

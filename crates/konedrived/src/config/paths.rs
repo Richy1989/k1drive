@@ -10,12 +10,6 @@ pub struct Paths {
     pub config_file: PathBuf,
     /// `$XDG_STATE_HOME/konedrive`: each account's state is in `accounts/<id>/` below it.
     pub state_dir: PathBuf,
-    /// The cached name and quota of version 1, where the migration finds them. Per account:
-    /// [`Paths::account`].
-    pub(crate) account_cache: PathBuf,
-    /// The tree store of version 1, where the migration finds it. Per account:
-    /// [`Paths::account`].
-    pub(crate) tree_db: PathBuf,
     /// The freedesktop thumbnail cache, shared by every account (keyed by file URI).
     pub thumbnails: PathBuf,
 }
@@ -50,8 +44,6 @@ impl Paths {
         let state = state.join("konedrive");
         Ok(Self {
             config_file: config.join("konedrive").join("config.toml"),
-            account_cache: state.join("account.json"),
-            tree_db: state.join(TREE_DB),
             state_dir: state,
             thumbnails: cache.join("thumbnails"),
         })
@@ -62,8 +54,6 @@ impl Paths {
         Self {
             config_file: dir.join("config.toml"),
             state_dir: dir.to_owned(),
-            account_cache: dir.join("account.json"),
-            tree_db: dir.join(TREE_DB),
             thumbnails: dir.join("thumbnails"),
         }
     }

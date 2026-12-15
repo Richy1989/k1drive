@@ -1,7 +1,7 @@
 //! `Account.SetAppRegistration`: an account signs in again with another app registration, and
 //! takes it only once that sign-in reached its own drive. Microsoft is wiremock: the account's
 //! first registration is [`CLIENT_ID`] at `common`, the new one [`NEW_CLIENT_ID`] at
-//! `consumers`; the wallet is in memory.
+//! `consumers`; the secret store is in memory.
 
 mod common;
 
@@ -281,10 +281,10 @@ async fn a_change_that_does_not_end_in_a_sign_in_keeps_the_old_registration() {
     assert_eq!(registration_now(&slow), unchanged());
 }
 
-/// A wallet that does not take the new refresh token: `config.toml` is written back, and the
+/// A secret store that does not take the new refresh token: `config.toml` is written back, and the
 /// account keeps its registration and its token.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_wallet_that_refuses_the_token_writes_config_back() {
+async fn a_secret_store_that_refuses_the_token_writes_config_back() {
     let f = signed_in(Duration::from_secs(10)).await;
     mock_new_registration(&f.server, "D1").await;
     let url = f.svc.set_app_registration(NEW_CLIENT_ID, "consumers").await.unwrap();
@@ -317,7 +317,7 @@ async fn two_empty_strings_go_back_to_konedrives_registration() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_read_write_accounts_change_asks_for_read_write_pinned_to_its_email() {
     let f = signed_in(Duration::from_secs(10)).await;
-    let config = ConfigStore::open(&Paths::in_dir(f.dir.path()), async { false }).await;
+    let config = ConfigStore::open(&Paths::in_dir(f.dir.path()));
     config
         .update_account(f.svc.id(), |account| {
             account.mode = Mode::ReadWrite;
@@ -357,7 +357,7 @@ async fn each_account_refreshes_and_signs_in_with_its_own_registration() {
     mock_new_registration(&server, "D2").await;
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::in_dir(dir.path());
-    let config = std::sync::Arc::new(ConfigStore::open(&paths, async { false }).await);
+    let config = std::sync::Arc::new(ConfigStore::open(&paths));
     let account = |label: &str, registration: AppRegistration, token: &str| {
         let id = config.add_account(label).unwrap().id;
         give_registration(&config, &id, &registration);
@@ -366,7 +366,7 @@ async fn each_account_refreshes_and_signs_in_with_its_own_registration() {
             &id,
             paths.account(&id).unwrap(),
             endpoints(&server),
-            std::sync::Arc::new(konedrive_oauth::secret::MemoryStore::with_token(token)),
+            std::sync::Arc::new(konedrive_oauth::secret::RefreshTokenMemoryStore::with_token(token)),
             Duration::from_secs(10),
             &konedrive_proxy::http_client::HttpClient::direct(),
         )
@@ -400,8 +400,8 @@ async fn a_daemon_gives_the_top_level_client_id_to_its_accounts() {
             format!("config_version = 2\nclient_id = \"{key}\"\n\n[[accounts]]\nid = \"3f9a1c0e5b7d\"\nlabel = \"Personal\"\n"),
         )
         .unwrap();
-        let wallet = std::sync::Arc::new(konedrived::account::testing::MemoryWallet::default());
-        let _daemon = start_daemon(&bus, dir.path(), endpoints(&server), wallet, Duration::from_secs(5)).await;
+        let secret_store = std::sync::Arc::new(konedrived::account::testing::SecretMemoryStore::default());
+        let _daemon = start_daemon(&bus, dir.path(), endpoints(&server), secret_store, Duration::from_secs(5)).await;
         let client = bus.connect().await;
         let proxy = konedrive_dbus::accounts::AccountProxy::new(&client, "/org/konedrive/Accounts/3f9a1c0e5b7d").await.unwrap();
         assert_eq!((proxy.client_id().await.unwrap(), proxy.tenant().await.unwrap()), (taken.to_owned(), String::new()), "{key}");

@@ -51,7 +51,7 @@ pub enum Refused {
     Removed,
     /// The account is `who`, and the browser signed in as another Microsoft account.
     OtherMicrosoftAccount { who: String },
-    /// The wallet did not take the refresh token.
+    /// The secret store did not take the refresh token.
     NotStored { detail: String },
     /// `config.toml` could not be read or written.
     NotSaved { detail: String },
@@ -85,7 +85,7 @@ pub enum ReadWriteFailure {
     OtherMicrosoftAccount { who: String },
     /// `config.toml` cannot be read now.
     ConfigUnreadable,
-    /// The wallet did not take the refresh token.
+    /// The secret store did not take the refresh token.
     NotStored { detail: String },
     /// `config.toml` could not be written.
     NotSaved { detail: String },
@@ -111,7 +111,7 @@ pub enum AppRegistrationFailure {
     OtherCloud { who: String },
     /// `config.toml` cannot be read now.
     ConfigUnreadable,
-    /// The wallet did not take the refresh token.
+    /// The secret store did not take the refresh token.
     NotStored { detail: String },
     /// `config.toml` could not be written.
     NotSaved { detail: String },
@@ -142,6 +142,6 @@ pub enum AccountTrouble {
     ProfileNotRead { detail: String },
     /// The stored sign-in is gone.
     StoredSignInLost,
-    /// What the token's refresh or the wallet said, as it said it.
+    /// What the token's refresh or the secret store said, as it said it.
     Token { detail: String },
 }

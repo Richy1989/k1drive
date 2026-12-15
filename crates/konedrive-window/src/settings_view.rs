@@ -132,6 +132,7 @@ pub fn app_settings(list: &AccountList, desktop: &DesktopSettings) -> AppSetting
         proxy: PROXY.iter().position(|choice| *choice == list.shown_proxy()).unwrap_or(0) as i32,
         proxy_address: list.proxy_address.as_str().into(),
         proxy_user_name: list.proxy_user_name.as_str().into(),
+        secrets_in_files: list.secret_store == "files",
         proxy_editing: list.manual_proxy_edit.is_some(),
         proxy_saving: list.manual_proxy_edit.as_ref().is_some_and(|edit| edit.is_saving),
         proxy_refusal: list.manual_proxy_edit.as_ref().map(|edit| edit.refusal.as_str()).unwrap_or_default().into(),

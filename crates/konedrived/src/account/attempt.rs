@@ -6,7 +6,7 @@
 //! read-write and to change its app registration; the accounts manager runs it for a new
 //! account, which is made only once the attempt has succeeded (`Accounts.SignIn`). What a
 //! result leads to is its caller's business: nothing here touches an account, `config.toml`
-//! or the wallet.
+//! or the secret store.
 
 use std::time::Duration;
 
@@ -210,7 +210,7 @@ pub(crate) struct SignedIn {
 
 /// A token response as a sign-in: its refresh token, and whose it is, asked of `service`
 /// at `endpoints` through `http`, on a drive made with the new access token. Only the drive
-/// is needed: it is the check (§6.2). The email names the account and its wallet item.
+/// is needed: it is the check (§6.2). The email names the account and its secret.
 pub(crate) async fn confirm(tokens: TokenResponse, service: CloudService, endpoints: &Endpoints, http: &HttpClient) -> Result<SignedIn, SignInFailure> {
     let Some(refresh_token) = tokens.refresh_token.clone() else { return Err(SignInFailure::NoRefreshToken) };
     let drive = service.connect(endpoints, Arc::new(StaticToken::new(tokens.access_token.clone())), http).open_alone();

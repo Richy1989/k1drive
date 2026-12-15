@@ -2,7 +2,7 @@ use super::*;
 
 fn config_with(drive: Option<&str>) -> (Config, AccountId) {
     let id = AccountId::new("3f9a1c0e5b7d");
-    let mut account = AccountConfig::new(id.clone(), "ann@contoso.com", Origin::Added);
+    let mut account = AccountConfig::new(id.clone(), "ann@contoso.com");
     account.drive_id = drive.and_then(DriveId::new);
     (Config { accounts: vec![account], ..Config::default() }, id)
 }

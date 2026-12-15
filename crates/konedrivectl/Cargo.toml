@@ -25,7 +25,7 @@ zbus.workspace = true
 [dev-dependencies]
 # Tests only: the private session bus.
 konedrive-dbus = { path = "../konedrive-dbus", features = ["testing"] }
-# Tests only: the daemon in the test's process, with the wallet in memory (`account::testing`).
+# Tests only: the daemon in the test's process, with the secret store in memory (`account::testing`).
 konedrived = { path = "../konedrived", features = ["testing"] }
 konedrive-onedrive = { path = "../konedrive-onedrive" }
 # Tests only: a token seeded without a sign-in, and the client of a sign-in.

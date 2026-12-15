@@ -270,6 +270,9 @@ fn the_manual_proxy_is_edited_then_saved_or_cancelled() {
     list.apply_daemon(DaemonEvent::ManualProxySet(Ok(())));
     assert_eq!(list.manual_proxy_edit, None);
     assert_eq!((list.shown_proxy(), list.proxy_user_name.as_str()), ("manual", "ann"));
+    assert_eq!(list.secret_store, "secret-service");
+    list.apply_daemon(DaemonEvent::Changed { properties: of([("SecretStore", Value::from("files"))]), invalidated: false });
+    assert_eq!(list.secret_store, "files", "the place of the password, as it changes");
 
     list.edit_manual_proxy();
     list.save_manual_proxy(typed("http://proxy.example", "", ""));

@@ -176,6 +176,24 @@ async fn binary_shows_and_changes_the_proxy() {
     assert!(!config().contains("proxy_user_name"), "{}", config());
 }
 
+/// `settings secret-store` prints where the secrets are kept; with an argument it changes it,
+/// written to `config.toml`, and prints what the daemon says was done. Another word is a
+/// usage error.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn binary_shows_and_changes_the_secret_store() {
+    let f = harness().await;
+    let addr = f._bus.address();
+    let config = || std::fs::read_to_string(f._config_dir.path().join("config.toml")).unwrap();
+
+    assert_eq!(out_text(&run(addr, &["settings", "secret-store"])).trim(), "Secrets: the Secret Service.");
+    let out = run(addr, &["settings", "secret-store", "files"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(out_text(&out).starts_with("KOneDrive's secrets are kept in files only you can read from now on."), "{}", out_text(&out));
+    assert_eq!(out_text(&run(addr, &["settings", "secret-store"])).trim(), "Secrets: files only you can read.");
+    assert!(config().contains("secret_store = \"files\""), "{}", config());
+    assert_eq!(run(addr, &["settings", "secret-store", "keyring"]).status.code(), Some(2));
+}
+
 /// While the account holds back by itself, `sync status` says why; `sync anyway`
 /// lifts the hold, and the line goes.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

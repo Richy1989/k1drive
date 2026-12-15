@@ -3,7 +3,7 @@ Version: @VERSION@
 Architecture: @ARCH@
 Maintainer: kartas <kartas39@gmail.com>
 Installed-Size: @INSTALLED_SIZE@
-Depends: konedrive (= @VERSION@), @SHLIBS@, dolphin, qt6-svg-plugins
+Depends: konedrived (= @VERSION@), @SHLIBS@, dolphin, qt6-svg-plugins
 Enhances: dolphin
 Section: kde
 Priority: optional

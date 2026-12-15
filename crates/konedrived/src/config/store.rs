@@ -1,22 +1,21 @@
 //! The one owner of `config.toml`: [`ConfigStore`].
 
-use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 use konedrive_proxy::proxy_setting::ProxySetting;
 
 use crate::config::atomic::write_atomic;
-use crate::config::migrate::V1Config;
 use crate::config::{
-    check_label, AccountConfig, AccountId, AppRegistration, Config, ConfigTrouble, DriveId, Mode, OnBattery, Origin, Paths, RootConfig,
+    check_label, AccountConfig, AccountId, AppRegistration, Config, ConfigTrouble, DriveId, Mode, OnBattery, Paths, RootConfig,
+    SecretStoreKind, SecretStoreSetting, CONFIG_VERSION,
 };
 
 /// Why a [`ConfigStore`] call changed nothing.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ConfigError {
-    /// `config.toml` cannot be read, was written by a newer version, or was replaced by a
-    /// version-1 file while the daemon ran: nothing is written over it (`Failed`).
+    /// `config.toml` cannot be read, or was written by a newer version: nothing is written
+    /// over it (`Failed`).
     #[error("{0}")]
     Unreadable(String),
     /// It could not be written (`Failed`).
@@ -64,7 +63,7 @@ impl From<ConfigError> for String {
 /// An unreadable file is never overwritten: the store is then *poisoned* for the life of
 /// the process — it has no accounts, refuses every write, and says why in
 /// [`last_error`](Self::last_error) (`Accounts.LastError`). A later start with the file
-/// fixed loads, or migrates, it then.
+/// fixed loads it then.
 ///
 /// The calls do blocking file I/O on a small file, as the single-account code did.
 pub struct ConfigStore {
@@ -77,35 +76,28 @@ struct Inner {
     config: Config,
     /// Why the file could not be loaded; `Some` means poisoned.
     poisoned: Option<String>,
-    /// Trouble that belongs to no account: the poison, an account not loaded, or a
-    /// migration step that failed, in the order they came.
+    /// Trouble that belongs to no account: the poison, an account not loaded, or a move of
+    /// keys that failed, in the order they came.
     troubles: Vec<ConfigTrouble>,
 }
 
-/// What `config.toml` holds.
-enum FileRead {
-    Missing,
-    V1 { text: String, config: V1Config },
-    V2(Config),
-}
-
-fn read(file: &Path) -> Result<FileRead, String> {
+/// What `config.toml` holds; `None` for a missing file. A file without `config_version`, or
+/// with version 1, is read as version 2: the keys version 2 does not know are ignored, and go
+/// at the next write.
+fn read(file: &Path) -> Result<Option<Config>, String> {
     let text = match std::fs::read_to_string(file) {
         Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(FileRead::Missing),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("{} cannot be read: {e}", file.display())),
     };
     let unreadable = |e: toml::de::Error| format!("{} cannot be read: {}", file.display(), e.message());
     let table: toml::Table = toml::from_str(&text).map_err(unreadable)?;
     match table.get("config_version") {
-        None | Some(toml::Value::Integer(1)) => {
-            let config = toml::from_str(&text).map_err(unreadable)?;
-            Ok(FileRead::V1 { text, config })
-        }
-        Some(toml::Value::Integer(2)) => {
+        None | Some(toml::Value::Integer(1 | 2)) => {
             let mut config: Config = toml::from_str(&text).map_err(unreadable)?;
+            config.config_version = CONFIG_VERSION;
             config.drop_konedrive_client_ids();
-            Ok(FileRead::V2(config))
+            Ok(Some(config))
         }
         Some(toml::Value::Integer(n)) if *n > 2 => Err(format!(
             "{} was written by a newer version of konedrive (configuration version {n})",
@@ -123,22 +115,11 @@ pub(super) fn write_config(file: &Path, config: &Config) -> Result<(), ConfigErr
 }
 
 impl ConfigStore {
-    /// Loads `paths.config_file` — first step of the daemon's start (`docs/design/accounts.md` §3.2). A
-    /// version-1 file is migrated (§9): `legacy_token` is the wallet's presence check for
-    /// the version-1 refresh token (no unlock; a Secret Service that does not answer counts
-    /// as present), and is awaited only when nothing else says there is an account to carry
-    /// over. A missing file is an empty configuration and is not written.
-    ///
-    /// Next, before any account's services open a file: [`crate::config::migrate::finish_file_moves`].
-    pub async fn open(paths: &Paths, legacy_token: impl Future<Output = bool>) -> Self {
+    /// Loads `paths.config_file` — first step of the daemon's start (`docs/design/accounts.md`
+    /// §3.2). A missing file is an empty configuration and is not written.
+    pub fn open(paths: &Paths) -> Self {
         let file = paths.config_file.clone();
-        let loaded = match read(&file) {
-            Ok(FileRead::Missing) => Ok(Config::default()),
-            Ok(FileRead::V2(config)) => Ok(config),
-            Ok(FileRead::V1 { text, config }) => crate::config::migrate::migrate(paths, &text, config, legacy_token).await,
-            Err(e) => Err(e),
-        };
-        let (config, poisoned) = match loaded {
+        let (config, poisoned) = match read(&file).map(Option::unwrap_or_default) {
             Ok(config) => (config, None),
             Err(e) => {
                 tracing::error!("{e}; no account is loaded, and the file is not written");
@@ -149,6 +130,9 @@ impl ConfigStore {
             if let Some(why) = held {
                 tracing::warn!("{}: account {:?} is held: {why}", file.display(), account.label);
             }
+        }
+        if let SecretStoreSetting::Unknown(value) = &config.secret_store {
+            tracing::error!("{}", ConfigTrouble::UnknownSecretStore { value: value.clone() });
         }
         let troubles = poisoned.iter().map(|detail| ConfigTrouble::Unreadable { detail: detail.clone() }).collect();
         Self { file, inner: Mutex::new(Inner { config, poisoned, troubles }) }
@@ -173,6 +157,11 @@ impl ConfigStore {
         self.lock().config.account(id).cloned()
     }
 
+    /// Where the secrets are kept now ([`Config::secret_store`]).
+    pub(crate) fn secret_store(&self) -> SecretStoreSetting {
+        self.lock().config.secret_store.clone()
+    }
+
     /// The app registration account `id` signs in with ([`Config::app_registration`]).
     pub(crate) fn app_registration(&self, id: &AccountId) -> AppRegistration {
         self.lock().config.app_registration(id)
@@ -182,10 +171,16 @@ impl ConfigStore {
         self.lock().poisoned.is_some()
     }
 
-    /// `Accounts.LastError`: why the file could not be loaded, or which migration step
-    /// failed. Empty when there is nothing.
+    /// `Accounts.LastError`: why the file could not be loaded, or which move of keys
+    /// failed, and a `secret_store` this version does not know while the file has it. Empty
+    /// when there is nothing.
     pub(crate) fn last_error(&self) -> String {
-        self.lock().troubles.iter().map(ToString::to_string).collect::<Vec<_>>().join("; ")
+        let inner = self.lock();
+        let unknown_store = match &inner.config.secret_store {
+            SecretStoreSetting::Unknown(value) => Some(ConfigTrouble::UnknownSecretStore { value: value.clone() }),
+            SecretStoreSetting::Known(_) => None,
+        };
+        inner.troubles.iter().chain(&unknown_store).map(ToString::to_string).collect::<Vec<_>>().join("; ")
     }
 
     /// Adds `trouble` to what `Accounts.LastError` says, and logs it.
@@ -197,25 +192,20 @@ impl ConfigStore {
     /// The one way to change `config.toml`: under the store's lock, re-reads the file,
     /// applies `change`, and writes the result atomically — or nothing, when `change`
     /// returns `Err` or changes nothing. Refused while poisoned, and when the file can no
-    /// longer be read or has become a version-1 file: what cannot be read is never
-    /// overwritten. A missing file is an empty configuration. `change` runs under the lock,
+    /// longer be read: what cannot be read is never overwritten. A missing file is an empty configuration. `change` runs under the lock,
     /// so a check and the write it allows are one step (the identity guard of §6.2).
+    ///
+    /// `secret_store` is not taken from the file: the running daemon's stays, and changes only
+    /// through [`set_secret_store`](Self::set_secret_store), within the switch of
+    /// `docs/design/accounts.md` §9. A file that says otherwise — edited meanwhile, or written
+    /// by a switch whose write failed after the rename — is written back with the store in use.
     pub fn update<R, E: From<ConfigError>>(&self, change: impl FnOnce(&mut Config) -> Result<R, E>) -> Result<R, E> {
         let mut inner = self.lock();
         if let Some(why) = &inner.poisoned {
             return Err(ConfigError::Unreadable(format!("{why}; it is not written until konedrived starts with it readable")).into());
         }
-        let mut config = match read(&self.file).map_err(ConfigError::Unreadable)? {
-            FileRead::Missing => Config::default(),
-            FileRead::V2(config) => config,
-            FileRead::V1 { .. } => {
-                return Err(ConfigError::Unreadable(format!(
-                    "{} was replaced by a version-1 configuration; restart konedrived to migrate it",
-                    self.file.display()
-                ))
-                .into())
-            }
-        };
+        let mut config = read(&self.file).map_err(ConfigError::Unreadable)?.unwrap_or_default();
+        config.secret_store = inner.config.secret_store.clone();
         let before = config.clone();
         let result = change(&mut config)?;
         if config != before {
@@ -263,6 +253,16 @@ impl ConfigStore {
         })
     }
 
+    /// `Accounts.SetSecretStore`'s write: `secret_store`, where the secrets are kept from now
+    /// on; the Secret Service is the key's absence. The one change of it
+    /// ([`update`](Self::update)).
+    pub fn set_secret_store(&self, kind: SecretStoreKind) -> Result<(), ConfigError> {
+        self.update(|config| {
+            config.secret_store = SecretStoreSetting::Known(kind);
+            Ok(())
+        })
+    }
+
     /// `Accounts.SetProxy`'s and `Accounts.SetManualProxy`'s write: `proxy`, and for a manual
     /// proxy its address and its user name. `system` keeps both; `none` keeps the address and
     /// drops the user name. Never the password.
@@ -287,7 +287,7 @@ impl ConfigStore {
         self.update(|config| {
             let label = check_label(label, config, None).map_err(ConfigError::InvalidLabel)?;
             let id = AccountId::fresh(config.accounts.iter().map(|a| &a.id));
-            let account = AccountConfig::new(id, label, Origin::Added);
+            let account = AccountConfig::new(id, label);
             config.accounts.push(account.clone());
             Ok(account)
         })
@@ -332,10 +332,7 @@ impl ConfigStore {
         if self.is_poisoned() {
             return None;
         }
-        match read(&self.file) {
-            Ok(FileRead::V2(config)) => Some(config),
-            _ => None,
-        }
+        read(&self.file).ok().flatten()
     }
 
     /// What `config.toml` says *now* about account `id`'s writes: the file is read again, so

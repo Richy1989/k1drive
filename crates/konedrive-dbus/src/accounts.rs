@@ -73,9 +73,15 @@ pub trait Accounts {
     /// The manual proxy from now on, gone through at once: `address`, and the login it asks
     /// for, two empty strings for none; a password left empty is the one kept for the same
     /// address and user name. Refused `org.freedesktop.DBus.Error.InvalidArgs` with the
-    /// reason, and `org.freedesktop.DBus.Error.Failed` when the wallet cannot keep the
+    /// reason, and `org.freedesktop.DBus.Error.Failed` when the secret store cannot keep the
     /// password.
     fn set_manual_proxy(&self, address: &str, user_name: &str, password: &str) -> zbus::Result<()>;
+    /// Where the secrets are kept from now on: `secret-service` or `files`; refused
+    /// `org.freedesktop.DBus.Error.InvalidArgs` otherwise. The store left is emptied of
+    /// KOneDrive's secrets and every account signed out; the reply says what to do now.
+    /// Refused `org.freedesktop.DBus.Error.Failed`, with nothing changed, when the store it
+    /// goes to does not answer or cannot be cleared first.
+    fn set_secret_store(&self, store: &str) -> zbus::Result<String>;
 
     /// Every account's object path, in the order the accounts were added.
     #[zbus(property)]
@@ -97,6 +103,10 @@ pub trait Accounts {
     /// on the bus.
     #[zbus(property)]
     fn proxy_user_name(&self) -> zbus::Result<String>;
+    /// Where the secrets are kept: `secret-service` or `files`; while `config.toml` has a value
+    /// the service does not know, that value, and `LastError` says what to do.
+    #[zbus(property)]
+    fn secret_store(&self) -> zbus::Result<String>;
     /// A release newer than the running service, which it asks GitHub for once a day: its
     /// version and its page; both empty when there is none.
     #[zbus(property)]

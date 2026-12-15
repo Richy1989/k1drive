@@ -12,9 +12,6 @@ use crate::config::{AccountHold, AccountId, AppRegistration, DriveId};
 /// The version of `config.toml` this build reads and writes.
 pub const CONFIG_VERSION: u32 = 2;
 
-/// The label of the account a version-1 configuration becomes.
-pub const MIGRATED_LABEL: &str = "Personal";
-
 /// The label of an account added by a sign-in that found no email, or one that cannot be a
 /// label ([`signed_in_label`]).
 pub const FALLBACK_LABEL: &str = "Personal";
@@ -22,6 +19,9 @@ pub const FALLBACK_LABEL: &str = "Personal";
 /// `config.toml`, version 2.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Config {
+    /// [`CONFIG_VERSION`]; a file without it is read as this version, its keys this version does
+    /// not know ignored (`ConfigStore`).
+    #[serde(default)]
     pub config_version: u32,
     /// The top-level `client_id` of before, the Entra application every account signed in
     /// with: read only to be moved to the accounts
@@ -57,9 +57,13 @@ pub struct Config {
     pub proxy_address: Option<String>,
     /// The user name the manual proxy is logged in with, kept with its address while `proxy`
     /// says `system`, and dropped by `none`; `None` for a proxy that asks for no login. Its
-    /// password is the wallet's, never this file's.
+    /// password is the secret store's, never this file's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proxy_user_name: Option<String>,
+    /// Where the secrets are kept (`docs/design/accounts.md` §9); absent for the Secret
+    /// Service. Changed only by `Accounts.SetSecretStore`.
+    #[serde(default, skip_serializing_if = "SecretStoreSetting::is_secret_service")]
+    pub secret_store: SecretStoreSetting,
     /// Every account, in the order it was added.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub accounts: Vec<AccountConfig>,
@@ -163,7 +167,7 @@ impl Config {
     }
 
     /// `proxy_address`, when it is an address that can be used, with `proxy_user_name`'s
-    /// login: its password is left empty here, for the wallet to give.
+    /// login: its password is left empty here, for the secret store to give.
     pub fn kept_manual_proxy(&self) -> Option<ProxyServer> {
         let address = self.proxy_address.as_deref().and_then(|text| ProxyAddress::parse(text).ok())?;
         let login = self.proxy_user_name.as_deref().filter(|user| !user.is_empty()).map(|user| ProxyLogin::new(user, ""));
@@ -182,6 +186,7 @@ impl Default for Config {
             proxy: None,
             proxy_address: None,
             proxy_user_name: None,
+            secret_store: SecretStoreSetting::default(),
             accounts: Vec::new(),
             transfers: None,
         }
@@ -196,8 +201,6 @@ pub struct AccountConfig {
     pub(crate) label: String,
     #[serde(default)]
     pub mode: Mode,
-    #[serde(default)]
-    pub(crate) origin: Origin,
     /// The cloud service the account is of; absent reads as the cloud, and it is written
     /// from the next write on.
     #[serde(default)]
@@ -220,14 +223,6 @@ pub struct AccountConfig {
     /// beside `client_id`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub(crate) tenant: String,
-    /// Set only until the refresh token of version 1 is moved to this account's own
-    /// Secret Service item (`docs/design/accounts.md` §9).
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub(crate) legacy_token: bool,
-    /// Set only until `account.json` and the store of version 1 are moved into this
-    /// account's directory ([`crate::config::migrate::finish_file_moves`]).
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub(crate) migrate_files: bool,
     /// The account's registered folder; `None` when it has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) root: Option<RootConfig>,
@@ -271,21 +266,18 @@ pub struct AccountConfig {
 }
 
 impl AccountConfig {
-    /// An account with nothing but its id, its label and where it came from: read-only, no
-    /// drive, no folder, every setting at its default.
-    pub fn new(id: AccountId, label: impl Into<String>, origin: Origin) -> Self {
+    /// An account with nothing but its id and its label: read-only, no drive, no folder, every
+    /// setting at its default.
+    pub fn new(id: AccountId, label: impl Into<String>) -> Self {
         Self {
             id,
             label: label.into(),
             mode: Mode::ReadOnly,
-            origin,
             service: crate::cloud_service::CloudService::OneDrive,
             drive_id: None,
             login_hint: String::new(),
             client_id: String::new(),
             tenant: String::new(),
-            legacy_token: false,
-            migrate_files: false,
             root: None,
             ignore: None,
             machine_name: String::new(),
@@ -388,8 +380,7 @@ fn is_false(value: &bool) -> bool {
     !value
 }
 
-/// `[accounts.root]`: the registered folder. The fields and their defaults are version 1's
-/// `sync_root_*`.
+/// `[accounts.root]`: the registered folder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RootConfig {
     pub(crate) path: PathBuf,
@@ -411,6 +402,92 @@ pub struct RootConfig {
 
 fn local_source() -> String {
     "local".into()
+}
+
+/// Where the daemon keeps its secrets, the refresh tokens and the manual proxy's password
+/// (`docs/design/accounts.md` §9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SecretStoreKind {
+    /// The desktop's, over the session bus: KWallet, GNOME Keyring.
+    SecretService,
+    /// Files only the user reads, in the state directory: for a machine without a desktop.
+    Files,
+}
+
+impl SecretStoreKind {
+    /// As `config.toml`, `Accounts.SecretStore` and `Accounts.SetSecretStore` spell it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SecretStoreKind::SecretService => "secret-service",
+            SecretStoreKind::Files => "files",
+        }
+    }
+
+    /// The kind `text` spells, if it spells one.
+    pub fn parse(text: &str) -> Option<SecretStoreKind> {
+        [SecretStoreKind::SecretService, SecretStoreKind::Files].into_iter().find(|kind| kind.as_str() == text)
+    }
+
+    /// The store this one is not.
+    pub fn other(self) -> SecretStoreKind {
+        match self {
+            SecretStoreKind::SecretService => SecretStoreKind::Files,
+            SecretStoreKind::Files => SecretStoreKind::SecretService,
+        }
+    }
+}
+
+/// `config.toml`'s `secret_store` (`docs/design/accounts.md` §9): a store this version knows —
+/// the Secret Service when the key is absent — or a value it does not know, kept as it is and
+/// written back so. While it is one it does not know, no secret is read from either store and
+/// nothing is deleted from either, and `Accounts.LastError` says what to do, until
+/// `Accounts.SetSecretStore` names a store.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SecretStoreSetting {
+    Known(SecretStoreKind),
+    Unknown(String),
+}
+
+impl Default for SecretStoreSetting {
+    fn default() -> Self {
+        SecretStoreSetting::Known(SecretStoreKind::SecretService)
+    }
+}
+
+impl SecretStoreSetting {
+    /// The store it names, if this version knows it.
+    pub fn kind(&self) -> Option<SecretStoreKind> {
+        match self {
+            SecretStoreSetting::Known(kind) => Some(*kind),
+            SecretStoreSetting::Unknown(_) => None,
+        }
+    }
+
+    /// As `config.toml` and `Accounts.SecretStore` spell it: a value this version does not know
+    /// as it is.
+    pub fn as_str(&self) -> &str {
+        match self {
+            SecretStoreSetting::Known(kind) => kind.as_str(),
+            SecretStoreSetting::Unknown(value) => value,
+        }
+    }
+
+    fn is_secret_service(&self) -> bool {
+        *self == SecretStoreSetting::Known(SecretStoreKind::SecretService)
+    }
+}
+
+impl Serialize for SecretStoreSetting {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for SecretStoreSetting {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Ok(SecretStoreKind::parse(&text).map_or(SecretStoreSetting::Unknown(text), SecretStoreSetting::Known))
+    }
 }
 
 /// An account's mode (`docs/design/writes.md` §2.1): read-only, the default, or read-write. The mode in
@@ -454,18 +531,6 @@ impl<'de> Deserialize<'de> for Mode {
             Mode::ReadOnly
         }))
     }
-}
-
-/// Where an account came from. `Migrated` marks the account that existed before multiple
-/// accounts — the user's real one, which write tests must never use — and is what a missing
-/// or unknown value reads as.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Origin {
-    Added,
-    #[default]
-    #[serde(other)]
-    Migrated,
 }
 
 /// Checks a label for `Account.SetLabel` and for every label the daemon gives: the rule of a

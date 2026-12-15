@@ -177,7 +177,7 @@ impl Account {
 /// `PropertiesChanged`; the task that sends them, to stop when the account goes.
 ///
 /// At startup this runs before the bus name is claimed (`crate::daemon::startup::serve`), and
-/// after the session was restored from the wallet: a D-Bus-activated client's first call is
+/// after the session was restored from the secret store: a D-Bus-activated client's first call is
 /// never answered from stale, pre-restore state.
 pub(crate) async fn export(connection: &Connection, path: &ObjectPath<'_>, service: Arc<AccountService>) -> zbus::Result<JoinHandle<()>> {
     // Captured before the interface is on the bus (not inside the task): otherwise a state

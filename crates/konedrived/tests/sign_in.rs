@@ -1,7 +1,7 @@
 //! `Accounts.SignIn` and `Accounts.SignInWithDeviceCode` over a private test bus: a sign-in
 //! for a new account belongs to no account, and the account is made, named by its email, only
 //! once it has succeeded; a sign-in that did not succeed never made anything. Microsoft is
-//! wiremock; the wallet is in memory.
+//! wiremock; the secret store is in memory.
 
 mod common;
 
@@ -14,8 +14,8 @@ use konedrive_dbus::accounts::{AccountProxy, AccountsProxy, SignInFinishedStream
 use konedrive_dbus::sign_in::{ALREADY_ADDED, CANCELLED, FAILED, SIGNED_IN};
 use konedrive_dbus::testing::TestBus;
 use konedrive_dbus::ACCOUNTS_PATH;
-use konedrived::account::secret::Slot;
-use konedrived::account::testing::MemoryWallet;
+use konedrived::account::secret::SecretId;
+use konedrived::account::testing::SecretMemoryStore;
 use konedrived::config::Paths;
 use serde_json::json;
 use wiremock::matchers::{body_string_contains, header, method, path};
@@ -32,7 +32,7 @@ struct Setup {
     client: zbus::Connection,
     manager: AccountsProxy<'static>,
     finished: SignInFinishedStream,
-    wallet: Arc<MemoryWallet>,
+    secret_store: Arc<SecretMemoryStore>,
     server: MockServer,
     dir: tempfile::TempDir,
     _bus: TestBus,
@@ -43,12 +43,12 @@ async fn setup(sign_in_timeout: Duration) -> Setup {
     let server = MockServer::start().await;
     mock_microsoft(&server).await;
     let dir = tempfile::tempdir().unwrap();
-    let wallet = Arc::new(MemoryWallet::default());
-    let daemon = start_daemon(&bus, dir.path(), endpoints(&server), wallet.clone(), sign_in_timeout).await;
+    let secret_store = Arc::new(SecretMemoryStore::default());
+    let daemon = start_daemon(&bus, dir.path(), endpoints(&server), secret_store.clone(), sign_in_timeout).await;
     let client = bus.connect().await;
     let manager = AccountsProxy::builder(&client).cache_properties(zbus::proxy::CacheProperties::No).build().await.unwrap();
     let finished = manager.receive_sign_in_finished().await.unwrap();
-    Setup { daemon, client, manager, finished, wallet, server, dir, _bus: bus }
+    Setup { daemon, client, manager, finished, secret_store, server, dir, _bus: bus }
 }
 
 /// Another Microsoft account: the code `code` signs it in, with `email` (or none) and `drive`.
@@ -118,7 +118,7 @@ impl Setup {
     }
 
     /// The daemon has `accounts` accounts and nothing else: in `List`, in `config.toml`,
-    /// in the state directory, in the wallet, on the bus and among the folders. So a
+    /// in the state directory, in the secret store, on the bus and among the folders. So a
     /// sign-in that is under way, or did not succeed, has made nothing.
     async fn there_are(&self, accounts: usize) {
         assert_eq!(self.manager.list().await.unwrap().len(), accounts, "List");
@@ -128,7 +128,7 @@ impl Setup {
             .map(|d| d.flatten().map(|e| e.path()).collect())
             .unwrap_or_default();
         assert_eq!(dirs.len(), accounts, "the state directory: {dirs:?}");
-        assert_eq!(self.wallet.count(), accounts, "the stored tokens");
+        assert_eq!(self.secret_store.count(), accounts, "the stored tokens");
         let objects = introspect(&self.client, ACCOUNTS_PATH).await;
         assert_eq!(objects.matches("<node name=").count(), accounts, "the objects on the bus: {objects}");
         assert_eq!(self.daemon.manager.accounts().len(), accounts);
@@ -192,7 +192,7 @@ async fn a_sign_in_that_succeeds_makes_the_account_under_its_email() {
     assert!(config.contains("label = \"test@outlook.com\"") && config.contains("drive_id = \"d1\""), "{config}");
     assert!(config.contains("login_hint = \"test@outlook.com\"") && !config.contains("draft"), "{config}");
     assert!(config.contains("mode = \"read-only\""), "{config}");
-    assert_eq!(s.wallet.current(&Slot::Account(id_of(&path))).as_deref(), Some("RT1"));
+    assert_eq!(s.secret_store.current(&SecretId::AccountToken(id_of(&path))).as_deref(), Some("RT1"));
     s.there_are(1).await;
     s.no_more_finished().await;
 
@@ -348,12 +348,12 @@ async fn a_sign_in_whose_account_cannot_be_saved_makes_nothing() {
     s.no_more_finished().await;
 }
 
-/// A token the wallet does not take: `failed`, and the entry, the directory and the
+/// A token the secret store does not take: `failed`, and the entry, the directory and the
 /// object the account was being made with are taken back.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_sign_in_whose_token_cannot_be_stored_makes_nothing() {
     let mut s = setup(Duration::from_secs(10)).await;
-    s.wallet.set_locked(true);
+    s.secret_store.set_locked(true);
     let (outcome, message, account) = s.sign_in_with("code=good-code").await;
     assert_eq!((outcome.as_str(), account.as_str()), (FAILED, "/"), "{message}");
     s.there_are(0).await;
@@ -504,7 +504,7 @@ async fn a_sign_in_with_a_device_code_makes_the_account_once_the_person_signed_i
     let account = s.account(&path).await;
     assert_eq!(account.state().await.unwrap(), "signed-in");
     assert!(s.config_text().contains("mode = \"read-write\""), "{}", s.config_text());
-    assert_eq!(s.wallet.current(&Slot::Account(id_of(&path))).as_deref(), Some("RT1"));
+    assert_eq!(s.secret_store.current(&SecretId::AccountToken(id_of(&path))).as_deref(), Some("RT1"));
     s.there_are(1).await;
     s.no_more_finished().await;
 }

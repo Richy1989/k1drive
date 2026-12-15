@@ -120,7 +120,7 @@ impl AccountService {
     /// step under the token manager's refresh lock (`TokenManager::replace_client`), so that
     /// no refresh runs with a refresh token of one registration and the client of the other:
     /// `client_id`, `tenant` and `login_hint` written to `config.toml`; the new refresh token
-    /// stored, or `config.toml` written back when the wallet does not take it; the new client
+    /// stored, or `config.toml` written back when the secret store does not take it; the new client
     /// and token in use. Then the account takes the registration, is signed in, and what the
     /// sign-in granted decides its mode. Anything else changes nothing but `LastError`.
     /// `browser`, a sign-in in the browser's, is told which it was; a change that is dropped

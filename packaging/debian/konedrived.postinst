@@ -1,0 +1,18 @@
+#!/bin/sh
+# konedrived's postinst (scripts/build-deb.sh). The daemon of every logged-in user whose daemon
+# runs is restarted on the new program: on an upgrade, as the RPM's
+# %systemd_user_postun_with_restart does, and on the install that takes the daemon over from a
+# konedrive before 0.3.99, which held it and whose scripts restart nothing then. try-restart starts
+# no daemon that is not running, so a first install starts nothing: D-Bus starts the daemon on the
+# first call of the window or konedrivectl (docs/design/packaging.md §4).
+set -e
+
+if [ "$1" = configure ] && [ -d /run/systemd/system ]; then
+    users=$(systemctl list-units 'user@*' --legend=no | sed -n -r 's/.*user@([0-9]+)\.service.*/\1/p')
+    for user in $users; do
+        SYSTEMD_BUS_TIMEOUT=15s systemctl --user -M "$user@" daemon-reload || true
+        SYSTEMD_BUS_TIMEOUT=15s systemctl --user -M "$user@" try-restart konedrived.service || true
+    done
+fi
+
+exit 0

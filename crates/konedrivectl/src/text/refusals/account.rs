@@ -9,7 +9,7 @@ use super::read_error;
 /// D-Bus error name, never the message, the same discipline
 /// [`explain_sync_error`](super::explain_sync_error) uses for the folder. Being signed out is worth its
 /// own sentence, since the fix (`konedrivectl login`) is not what the
-/// daemon's own message says; a locked wallet or a network error already
+/// daemon's own message says; a locked secret store or a network error already
 /// says what is wrong on its own, so its text is kept as is.
 pub fn explain_dev_error(error: &zbus::Error, prefix: &str) -> String {
     let (refusal, detail) = read_error(error);

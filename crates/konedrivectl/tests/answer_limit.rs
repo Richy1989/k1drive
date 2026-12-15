@@ -43,6 +43,23 @@ impl SlowFiles {
     }
 }
 
+/// `org.konedrive.Accounts` of a daemon with no account whose switch of the secret store takes
+/// longer than the answer limit: one waits for every account's refresh under way.
+struct SlowSecretStore;
+
+#[zbus::interface(name = "org.konedrive.Accounts")]
+impl SlowSecretStore {
+    #[zbus(property)]
+    async fn list(&self) -> Vec<OwnedObjectPath> {
+        Vec::new()
+    }
+
+    async fn set_secret_store(&self, _store: &str) -> String {
+        tokio::time::sleep(ANSWER_LIMIT + Duration::from_secs(2)).await;
+        "Switched.".to_owned()
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_daemon_that_does_not_answer_fails_the_command_after_the_limit() {
     let bus = TestBus::start();
@@ -84,4 +101,23 @@ async fn a_download_is_waited_for_past_the_limit() {
     let out = tokio::task::spawn_blocking(move || common::run(&address, &["sync", "hydrate", &path])).await.unwrap();
     assert!(out.status.success(), "{out:?}");
     assert_eq!(common::out_text(&out), format!("{}\n", konedrivectl::text::files::DOWNLOADED));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_switch_of_the_secret_store_is_waited_for_past_the_limit() {
+    let bus = TestBus::start();
+    let _fake = bus
+        .builder()
+        .serve_at(konedrive_dbus::ACCOUNTS_PATH, SlowSecretStore)
+        .unwrap()
+        .name(konedrive_dbus::SERVICE_NAME)
+        .unwrap()
+        .build()
+        .await
+        .unwrap();
+
+    let address = bus.address().to_owned();
+    let out = tokio::task::spawn_blocking(move || common::run(&address, &["settings", "secret-store", "files"])).await.unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(common::out_text(&out), "Switched.\n");
 }

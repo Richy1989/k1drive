@@ -17,13 +17,14 @@ blocks KOneDrive, see [Your own app registration](app-registration.md).
 
 ## Install
 
-KOneDrive comes as two packages:
+KOneDrive comes as three packages:
 
-- `konedrive`: the service, the window and `konedrivectl`, for any desktop.
-- `konedrive-kde`: the Dolphin plugins, which need KDE Frameworks 6.13 or later. Debian 12 takes
-  `konedrive` alone.
+- `konedrived`: the service and `konedrivectl`. It needs no desktop.
+- `konedrive`: the window and the tray icon, for any desktop. It brings `konedrived` along.
+- `konedrive-kde`: the Dolphin plugins, which need KDE Frameworks 6.13 or later. Debian 12 has no
+  `konedrive-kde`.
 
-Add KOneDrive's package repository once, then install both packages. After that the system's
+Add KOneDrive's package repository once, then install `konedrive` and `konedrive-kde`. After that the system's
 updates bring every new release. The repository serves Fedora 44 and 45, openSUSE Tumbleweed,
 Leap 16.0 and 16.1, Debian 12 and 13, and Ubuntu 26.04 LTS and 26.10, on x86_64 and arm64.
 
@@ -65,7 +66,8 @@ sudo apt update
 sudo apt install konedrive konedrive-kde
 ```
 
-Without Dolphin, and on Debian 12, install `konedrive` alone.
+Without Dolphin, and on Debian 12, install `konedrive` alone. On a machine without a desktop,
+install `konedrived` alone: see [Without a desktop](#without-a-desktop).
 
 **Without the repository**, download the packages for your system from the
 [latest release](https://github.com/kartas39/konedrive/releases/latest). `uname -m` prints your
@@ -79,8 +81,8 @@ machine's type.
 Then, in the folder with the files, run:
 
 ```
-sudo apt install ./konedrive_*.deb ./konedrive-kde_*.deb    # Debian, Ubuntu
-sudo dnf install ./konedrive-*.rpm                          # Fedora
+sudo apt install ./konedrived_*.deb ./konedrive_*.deb ./konedrive-kde_*.deb    # Debian, Ubuntu
+sudo dnf install ./konedrive*.rpm                                               # Fedora
 ```
 
 openSUSE installs them only with KOneDrive's key. Download it first, and look at its fingerprint:
@@ -96,10 +98,11 @@ The fingerprint it prints must be `145E4B528FDC2ED98ADF58EEC37920A892138E88`. If
 ```
 sudo rpm --import ~/konedrive.asc
 rm ~/konedrive.asc
-sudo zypper install ./konedrive-*.rpm
+sudo zypper install ./konedrive*.rpm
 ```
 
-Without Dolphin, install `./konedrive_*.deb` or `./konedrive-[0-9]*.rpm` alone. `SHA256SUMS` on
+Without Dolphin, leave out `./konedrive-kde_*.deb`, or name `./konedrived-*.rpm ./konedrive-[0-9]*.rpm`.
+Without a desktop, install `./konedrived_*.deb` or `./konedrived-*.rpm` alone. `SHA256SUMS` on
 the release page lists the files' checksums: download it too, and run
 `sha256sum -c --ignore-missing SHA256SUMS`. Such an install is not updated: install each newer
 release the same way.
@@ -114,11 +117,15 @@ newer packages as [above](#install).
 Close programs that have files of the folder open first. While the service restarts, the folder
 shows only downloaded files, and an open file gives an error.
 
+The upgrade from 0.3.1 or before brings a new package, `konedrived`, which now holds the service.
+`apt upgrade` installs it; `apt-get upgrade` holds KOneDrive back instead, and
+`sudo apt install konedrive` then upgrades it.
+
 ## Remove
 
 1. On **Account Settings**, choose **Disconnect This Account…**, for every account.
-2. Remove the packages: `sudo apt remove konedrive konedrive-kde`, or the same with `zypper` or
-   `dnf`. If you installed `konedrive` alone, name only `konedrive`.
+2. Remove the packages: `sudo apt remove konedrived`, or the same with `zypper` or `dnf`. It
+   takes `konedrive` and `konedrive-kde` with it.
 3. Remove the repository: `sudo rm /etc/yum.repos.d/konedrive.repo` on Fedora,
    `sudo zypper removerepo konedrive` on openSUSE, or
    `sudo rm /etc/apt/sources.list.d/konedrive.sources /etc/apt/keyrings/konedrive.asc` on Debian
@@ -136,6 +143,51 @@ rm -f ~/.config/autostart/org.konedrive.KOneDrive.desktop
 **If you removed the packages first**, the folder stays read-only, and the sign-in stays in your
 keyring. Install the packages again, disconnect, and remove them again. Or, to unlock the folder
 only, run `chmod -R u+w <folder>`, with the folder you chose. [R3](limitations/R3.md)
+
+## Without a desktop
+
+On a server, or a machine you reach over SSH, install `konedrived` alone, from the repository as
+[above](#install): `sudo apt install konedrived`, or the same with `dnf` or `zypper`. It brings
+nothing of a desktop. [`konedrivectl`](command-line.md) does what the window does.
+
+1. Keep the service running while you are not logged in, and start it when the machine starts:
+
+   ```
+   sudo loginctl enable-linger $USER
+   systemctl --user enable --now konedrived
+   ```
+
+   Without the first line, the service stops when your last session ends. Without the second, it
+   starts only when `konedrivectl` first asks for it.
+2. There is no wallet here: keep the sign-in in files instead, before you sign in:
+
+   ```
+   konedrivectl settings secret-store files
+   ```
+3. Add the account with a code, which you enter on any device, such as a phone, then make an
+   empty folder for it and choose it:
+
+   ```
+   konedrivectl account add --mode read-only --device-code
+   mkdir ~/OneDrive
+   konedrivectl sync register ~/OneDrive
+   ```
+
+   For two-way sync, use `--mode read-write`.
+4. See what the service does: `konedrivectl status`, `konedrivectl sync activity`,
+   `konedrivectl sync upload-queue`, `konedrivectl sync conflicts`, and its log,
+   `journalctl --user -u konedrived`.
+
+**Where the sign-in is kept.** On a desktop, in its wallet, such as KWallet or GNOME Keyring.
+After `konedrivectl settings secret-store files`, the service keeps each account's sign-in, and the
+manual proxy's password, in files only you can read, under `~/.local/state/konedrive/`. Root, and
+anyone who can read your files, can use them to reach your OneDrive: on a machine you share, keep
+that in mind. A switch moves nothing: each account signs in again, and the manual proxy's password
+is given again ([the command line](command-line.md#where-the-sign-in-is-kept)). If you edit
+`secret_store` in `~/.config/konedrive/config.toml` by hand and the service does not know the
+value, it reads and deletes no sign-in until you choose the store your sign-ins are in:
+`konedrivectl settings secret-store files` on a machine without a desktop, or `secret-service` on
+a desktop.
 
 ## Everyday use
 
@@ -202,7 +254,8 @@ mode. **Sync Anyway** syncs until the connection or the power changes.
   a host and a port, such as `http://proxy.example:3128`. Choose **Manual**, type the address, and
   the user name and password if the proxy asks for them, then **Save**. **Edit** changes it later;
   a password left empty keeps the one saved. The password is kept in the system's wallet (KWallet,
-  GNOME Keyring), not in KOneDrive's settings file. The manual proxy is kept when you choose
+  GNOME Keyring), or in a file only you can read on a machine
+  [without a desktop](#without-a-desktop), not in KOneDrive's settings file. The manual proxy is kept when you choose
   **System settings**, and comes back with **Manual**. **No proxy** keeps its address and
   forgets its user name and password. If the wallet cannot delete the password then, the journal
   says so: in KWallet Manager or Seahorse, remove the item "KOneDrive: the proxy's password"

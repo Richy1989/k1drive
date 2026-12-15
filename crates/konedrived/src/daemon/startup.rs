@@ -1,18 +1,12 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
 
 use konedrive_dbus::{ACCOUNTS_PATH, SERVICE_NAME};
 use zbus::{fdo, Connection};
 
 use crate::config::{ConfigStore, Paths};
-use crate::account::secret::Slot;
 use crate::account_folder::registry::Registry;
 use crate::daemon::manager::{AccountManager, Options};
-
-/// How long the migration waits for the wallet to say whether version 1's refresh token is
-/// there; a wallet that does not answer counts as "maybe".
-const WALLET_CHECK: Duration = Duration::from_secs(10);
 
 /// The daemon's accounts, on the bus.
 pub struct Daemon {
@@ -25,8 +19,7 @@ pub struct Daemon {
 
 /// Takes `config.toml.lock` beside `config_file`, or refuses: another konedrived runs on this
 /// configuration. Two daemons started at once — one by hand beside the D-Bus-activated one —
-/// could otherwise both migrate version 1, each under an account id of its own, and the one
-/// that loses the file would move the wallet's token into an account that is not there.
+/// would otherwise mount the same folders and refresh the same tokens, each on its own.
 fn lock_config(config_file: &Path) -> anyhow::Result<nix::fcntl::Flock<std::fs::File>> {
     use std::os::unix::fs::OpenOptionsExt;
     if let Some(dir) = config_file.parent() {
@@ -43,18 +36,17 @@ fn lock_config(config_file: &Path) -> anyhow::Result<nix::fcntl::Flock<std::fs::
 
 /// Starts the daemon's accounts on `builder`'s bus (`docs/design/accounts.md` §3.2):
 ///
-/// 1. `config.toml` loaded, a version-1 file migrated (§9) — refused while another
-///    konedrived holds the bus name, since it could write version 1 over the result, or
-///    holds `config.toml.lock`, which is taken before the file is read and kept for the
-///    life of the process;
-/// 2. the files of a migrated account moved, before anything opens them;
-/// 3. every account brought up: its session restored, and the folder `config.toml`
+/// 1. `config.toml` loaded, and keys of an older layout moved — refused while another
+///    konedrived holds the bus name, or holds `config.toml.lock`, which is taken before the
+///    file is read and kept for the life of the process;
+/// 2. every account brought up: its session restored, and the folder `config.toml`
 ///    records for it taken up;
-/// 4. `/org/konedrive/Accounts` and every account's object exported, and only then
+/// 3. `/org/konedrive/Accounts` and every account's object exported, and only then
 ///    `org.konedrive.Daemon` claimed; then the check for a newer release started (§13);
-/// 5. every folder brought up: mounted, and its sync started; beside it, the refresh tokens
-///    no account owns any more deleted from the wallet
-///    ([`AccountManager::remove_unowned_tokens`]).
+/// 4. every folder brought up: mounted, and its sync started; beside it, this
+///    configuration's secrets deleted from the store not in use
+///    ([`AccountManager::clear_store_not_in_use`]), then the refresh tokens no account owns
+///    any more from the store in use ([`AccountManager::remove_unowned_tokens`]).
 ///
 /// The connection answers calls from the moment it is there: see `connect`.
 ///
@@ -75,13 +67,7 @@ pub async fn start_on(
         anyhow::bail!("{SERVICE_NAME} is running already");
     }
     let lock = lock_config(&paths.config_file)?;
-    let wallet = Arc::clone(&options.wallet);
-    let legacy_token = async move {
-        // A wallet that does not answer, or answers with an error, counts as "maybe".
-        !matches!(tokio::time::timeout(WALLET_CHECK, wallet.exists(&Slot::V1)).await, Ok(Ok(false)))
-    };
-    let config = Arc::new(ConfigStore::open(&paths, legacy_token).await);
-    crate::config::migrate::finish_file_moves(&config, &paths);
+    let config = Arc::new(ConfigStore::open(&paths));
     crate::config::migrate::move_hold_settings(&config);
     crate::config::migrate::move_client_id(&config);
     let manager = AccountManager::new(config, paths, options, registry, Some(connection.clone()));
@@ -99,6 +85,8 @@ pub async fn start_on(
     let cleaning = Arc::downgrade(&manager);
     tokio::spawn(async move {
         if let Some(manager) = cleaning.upgrade() {
+            // First: the directories of the accounts no one owns name what to delete there too.
+            manager.clear_store_not_in_use().await;
             manager.remove_unowned_tokens().await;
         }
     });

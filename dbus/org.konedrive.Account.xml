@@ -91,13 +91,13 @@
          a SetMode that starts a sign-in or makes a signed-in account
          read-only, or CancelSignIn gives up the one waiting for its browser,
          which ends saying nothing. On success config.toml is written, then
-         the new refresh token stored (a wallet that does not take it has
+         the new refresh token stored (a secret store that does not take it has
          config.toml written back, a write that can fail too), ClientId and
          Tenant change, and the account goes on with its folder, files, pins
          and unsent changes as they were; a signed-out account is signed in,
          and what Microsoft granted decides Mode. Otherwise only LastError
          changes, saying why: another drive, a sign-in that failed or timed
-         out, or the wallet or config.toml not taking it. -->
+         out, or the secret store or config.toml not taking it. -->
     <method name="SetAppRegistration">
       <arg name="client_id" type="s" direction="in"/>
       <arg name="tenant" type="s" direction="in"/>

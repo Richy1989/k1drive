@@ -27,7 +27,6 @@ D-Bus API, the window and the tray in [desktop.md](desktop.md).
 | Label | the name people see and type |
 | Drive | the Graph drive id: the account's identity (§6) |
 | Mode | `read-only` or `read-write` (§10) |
-| Origin | `added`, or `migrated` from version 1 (§9) |
 | Folder | at most one registered folder (§7) |
 
 The id names the account's D-Bus object, its state directory and its Places entry; nobody types
@@ -53,7 +52,7 @@ konedrived
  ├─ ProxyResolver ──── the proxy every connection of every account goes through (§12)
  ├─ AccountManager ─── /org/konedrive/Accounts: Accounts, Files, ObjectManager
  │    └─ Account <id> ── /org/konedrive/Accounts/<id>: Account and the folder's interfaces
- │         ├─ AccountService  sign-in, tokens, its Secret Service item, its drive, its mode
+ │         ├─ AccountService  sign-in, tokens, its secret, its drive, its mode
  │         └─ SyncService     its folder: registration, mount, sync, pins, thumbnails, Baloo
  └─ watchers ───────── the network, and power and metering
 ```
@@ -69,17 +68,16 @@ Every object a client may call is on the bus before the bus name is claimed
 (`daemon/startup.rs`):
 
 1. The daemon stops if `org.konedrive.Daemon` has an owner, or if another daemon holds
-   `config.toml.lock`. It keeps the lock while it runs: two daemons could each migrate one file.
-2. `config.toml` is loaded, and migrated if it is version 1 (§9).
-3. A migration's files that are still to move are moved, and so are keys of an older layout
-   (§4.1).
-4. Each account is loaded in file order: its session is restored, and its folder taken up but not
+   `config.toml.lock`. It keeps the lock while it runs: two daemons would run the same accounts.
+2. `config.toml` is loaded, and keys of an older layout move (§4.1).
+3. Each account is loaded in file order: its session is restored, and its folder taken up but not
    brought up yet. `Folder.State` reads `waiting`.
-5. Every object is exported. Only then is `org.konedrive.Daemon` claimed.
-6. Every folder is brought up, one after another: mounted, and its sync started. A panic in one
+4. Every object is exported. Only then is `org.konedrive.Daemon` claimed.
+5. Every folder is brought up, one after another: mounted, and its sync started. A panic in one
    leaves that folder down, saying so, and the next is brought up all the same.
-   Beside it, what accounts no longer in `config.toml` left is undone (§4.4).
-7. The watchers of the network, power and metering start. When a task the daemon needs ends, it
+   Beside it, this configuration's secrets are deleted from the store not in use (§9), then what
+   accounts no longer in `config.toml` left is undone (§4.4).
+6. The watchers of the network, power and metering start. When a task the daemon needs ends, it
    exits with a failure, and systemd starts it again ([packaging.md](packaging.md) §3).
 
 ### 3.3 Which account a path belongs to
@@ -107,7 +105,6 @@ id = "3f9a1c0e5b7d"
 label = "ann@contoso.com"
 service = "onedrive"
 mode = "read-only"
-origin = "added"
 drive_id = "D1A2B3C4"
 login_hint = "ann@contoso.com"
 client_id = "0f8fad5b-d9cb-469f-a165-70867728950e"   # its own app registration (§8.1)
@@ -126,16 +123,18 @@ and has it from the next write on. The other keys are absent until set (`config/
 is described where it is used:
 
 - at the top: the automatic hold, `pause_on_metered` and `on_battery` ([writes.md](writes.md)
-  §6.3); the proxy, `proxy`, `proxy_address` and `proxy_user_name` (§12); `[transfers]` ([mount.md](mount.md) §5);
-  `write_test_drive_ids` (§10);
+  §6.3); the proxy, `proxy`, `proxy_address` and `proxy_user_name` (§12); `secret_store` (§9);
+  `[transfers]` ([mount.md](mount.md) §5); `write_test_drive_ids` (§10);
 - in an account: `ignore` and `machine_name` ([writes.md](writes.md) §3, §5), `thumbnails`,
   `free_space_reserve_gb` ([pinning.md](pinning.md) §3), `paused_until`, `read_only_wanted`
-  ([writes.md](writes.md) §2.3), and `legacy_token` and `migrate_files` during a migration (§9);
+  ([writes.md](writes.md) §2.3);
 - in `[accounts.root]`: a missing `source` reads as `local`, and such a folder is never brought up.
 
 At the start, keys of an older layout move: an account's own hold settings to the top, the
-strictest winning, and a top-level `client_id` to the accounts (§8.1). The file is written whole,
-mode `0600`, so comments and unknown keys are lost at the next write.
+strictest winning, and a top-level `client_id` to the accounts (§8.1). A file with no
+`config_version`, or with `1`, is read as version 2: what version 2 does not know is ignored, and
+such a file has no account. The file is written whole, mode `0600`, so comments and unknown keys
+are lost at the next write.
 
 ### 4.2 One owner
 
@@ -145,7 +144,7 @@ nothing. A check and the write it allows are one step, which the identity guard 
 
 **What cannot be read is never overwritten.** A file that cannot be parsed, has a bad
 `config_version`, or was written by a newer version *poisons* the store for the life of the
-process, and so does a migration whose writes failed. No account is loaded, every write is
+process. No account is loaded, every write is
 refused, and `Accounts.LastError` names the file and the reason.
 
 **Validation at load.** Accounts are checked in file order, and nothing is rewritten:
@@ -155,7 +154,9 @@ refused, and `Accounts.LastError` names the file and the reason.
 - an account whose label, drive, root id or folder collides with an earlier account's is *held
   back*: loaded, but its folder is not brought up, and `LastError` names the collision. Folders
   collide when one is, is inside, or contains the other;
-- an unknown `mode` loads as `read-only`, and is written back so at the next change.
+- an unknown `mode` loads as `read-only`, and is written back so at the next change;
+- an unknown `secret_store` loads as it is, and is written back so: no secret is read and none is
+  deleted, in either store, until a switch names a store (§9).
 
 ### 4.3 Where each account's files are
 
@@ -165,8 +166,8 @@ refused, and `Accounts.LastError` names the file and the reason.
 | The store | `$XDG_STATE_HOME/konedrive/accounts/<id>/fuse.sqlite` |
 | Cached profile, quota, last token's scopes and drive | `…/accounts/<id>/account.json` |
 | The folder, as `config.toml` records it | `…/accounts/<id>/folder.toml` (§4.4) |
-| Refresh token | the Secret Service (§4.4) |
-| The manual proxy's password | the Secret Service (§12) |
+| Refresh token | the secret store: the Secret Service, or `…/accounts/<id>/refresh-token` (§4.4, §9) |
+| The manual proxy's password | the secret store: the Secret Service, or `$XDG_STATE_HOME/konedrive/proxy-passwords/<key>` (§9, §12) |
 | The folder's root id and drive | `user.konedrive.root`, `user.konedrive.drive` (§6.3) |
 | Thumbnails | the freedesktop cache, keyed by file URI |
 
@@ -175,18 +176,21 @@ loses no file; what goes with it is in D36.
 
 ### 4.4 Refresh tokens
 
-Each account's refresh token is a Secret Service item of its own (`account/secret.rs`), with the
-attributes `application=konedrive`, `kind=account-refresh-token` and `account=<id>`. The version-1
-item has `kind=refresh-token`. The `kind`s differ because a Secret Service search matches every item
-whose attributes *include* the ones asked for: with an `account` attribute alone, a search for the
-version-1 item would find every account's too. The access token stays in the daemon's memory.
+Each account's refresh token is kept in the secret store `config.toml` names (§9), under the
+account's id (`account/secret.rs`). In the Secret Service it is an item of its own, with the
+attributes `application=konedrive`, `kind=account-refresh-token` and `account=<id>`, labelled
+"KOneDrive: <email>", or "KOneDrive refresh token" while the email is not known. In files it is
+`accounts/<id>/refresh-token`, and goes with that directory. The access token stays in the
+daemon's memory.
 
 **An account gone from `config.toml`.** A token can outlive its account: an adding that fails
-after storing it, with a wallet that then refuses the delete (§8.2), or an account taken out of
+after storing it, with a secret store that then refuses the delete (§8.2), or an account taken out of
 `config.toml` by hand. At every start, once the bus name is claimed, the daemon undoes what such an
 account left, in the order `Remove` does (`daemon/manager/unowned_tokens.rs`):
 
-1. its token is deleted from the wallet;
+1. its token is deleted from both secret stores: from the one not in use first, where a switch may
+   have left it (§9), then from the one `config.toml` names. The directory stays until it is gone
+   from both; a store that is not there has none;
 2. its folder is given back as Forget leaves it (§7.2), by `accounts/<id>/folder.toml`: the
    account's own copy of its `[accounts.root]`, which every start keeps equal to `config.toml`'s.
    Only a folder whose directory still carries the recorded root id is given back, and only one
@@ -194,15 +198,14 @@ account left, in the order `Remove` does (`daemon/manager/unowned_tokens.rs`):
 3. its directory `accounts/<id>/` is removed.
 
 Such an account is one with `accounts/<id>/` and neither an entry in `config.toml` nor a place among
-the accounts the daemon runs. Version 1's item goes too, once the file was migrated (§9) and no
-account still has `legacy_token`. The wallet is not searched: another configuration's daemon may
-keep its tokens in it. Its entry in Places goes the next time the window writes Places
+the accounts the daemon runs. The secret store is not searched: another configuration's daemon may
+keep its tokens in the same Secret Service. Its entry in Places goes the next time the window writes Places
 ([desktop.md](desktop.md) §4).
 
 What cannot be done now waits for the next start, with a line in the journal, and the directory
-stays as the record of it: a locked wallet (it is never unlocked, and a prompt is dismissed unseen),
-a mount that still lies over the folder, Baloo not answering. A wallet or folder that does not
-answer in 10 s waits the same way. Nothing is touched while `config.toml` cannot be read.
+stays as the record of it: a locked secret store (it is never unlocked, and a prompt is dismissed
+unseen), a mount that still lies over the folder, Baloo not answering. A secret store or folder that
+does not answer in 10 s waits the same way. Nothing is touched while `config.toml` cannot be read.
 
 The price: an account taken out by hand loses its store, with its pins, conflicts and unsent
 changes. The files in its folder stay.
@@ -368,8 +371,8 @@ the new account, `cancelled`, `already-added` with the account that has the driv
 
 A step that fails takes back what the steps before it made. The entry is written before the token,
 so a daemon that stops in between leaves a signed-out account anybody can see, sign in or remove,
-never a token no account owns. A token the wallet stored but then refuses to delete stays, and so
-does `accounts/<id>/`: the next start that finds the wallet open deletes both (§4.4).
+never a token no account owns. A token the secret store stored but then refuses to delete stays,
+and so does `accounts/<id>/`: the next start that finds the secret store open deletes both (§4.4).
 
 **The label** is the email, or the first free one of `<email> 2`, `<email> 3`, …. With no usable
 email it is `Personal`, `Personal 2`, …. Only the drive decides whether an account is added already.
@@ -380,10 +383,13 @@ email it is `Personal`, `Personal 2`, …. Only the drive decides whether an acc
 
 1. the folder is forgotten as Forget does it (§7.2), and no folder is registered or brought up for
    the account from then on;
-2. the account is signed out: a running sign-in is given up, and the refresh token, the version-1
-   item while `legacy_token` is set, and the cached profile are deleted;
+2. the account is signed out: a running sign-in is given up, and the refresh token and the cached
+   profile are deleted;
 3. the account is taken out of `config.toml`;
-4. `accounts/<id>/` is deleted;
+4. its token is deleted from the secret store not in use too, where a switch may have left it
+   (§9), then `accounts/<id>/` is deleted. While that store does not delete the token, the
+   directory stays, as the record by which a start deletes it (§4.4); the account is removed all
+   the same;
 5. the account's objects leave the bus.
 
 Remove is never refused for unsent changes: the caller warns first, with
@@ -416,31 +422,91 @@ own needs "Allow public client flows" (AADSTS70002).
 A device code cannot be pinned to the account: Microsoft takes no email to fill in. The drive
 checks after the sign-in refuse another Microsoft account, as they do for the browser's.
 
-## 9. From a version-1 configuration
+## 9. The secret store
 
-A `config.toml` with no `config_version`, or with `config_version = 1`, is a single-account file
-(`config/migrate.rs`). It is migrated as it is loaded, before anything is exported:
+The refresh tokens (§4.4) and the manual proxy's password (§12) are kept in one of two stores, as
+`config.toml`'s `secret_store` says (`account/secret.rs`):
 
-1. A version-1 file that cannot be read is not migrated, and the store is poisoned (§4.2).
-2. Is there an account to carry over? Yes, if the file names a folder, or `account.json` or a store
-   is at the version-1 place, `$XDG_STATE_HOME/konedrive/`. Only otherwise is the Secret Service
-   asked, with no unlock, whether the version-1 token is there. No answer counts as yes.
-3. Yes: one account, `Personal`, read-only, `migrated`, with the file's drive, folder and
-   `client_id`, and both migration flags set. No: version 2 with no account.
-4. The version-1 file is copied to `config.toml.v1` (mode `0600`), then version 2 is written: the
-   commit point. If either write fails, the store is poisoned for this run.
+- `secret-service`, the default, and what a missing key means: the desktop's own, over the session
+  bus: KWallet, GNOME Keyring. With none on the bus, a sign-in is refused, and why says to switch
+  to files;
+- `files`: a file for each secret, in the state directory (`account/secret_file_store.rs`): an
+  account's token is `accounts/<id>/refresh-token`, and the manual proxy's password is
+  `proxy-passwords/<key>`, one file for each login, `<key>` the SHA-256 of the proxy's address
+  and user name. Each file has mode `0600`, in a directory of mode `0700`, and is written through
+  a temporary file and a rename: a crash leaves the secret before or after, never part of one.
 
-**The files** move at every start while `migrate_files` is set: `account.json` and a store at the
-version-1 place go into `accounts/<id>/` before the account's services open them. Only a
-`fuse.sqlite` moves; a version-1 `tree.sqlite` is never read, so the account lists its drive into
-a new store (D36). A failed move keeps the flag, and `Accounts.LastError` says so. Every step is
-idempotent, so the next start finishes what a crash interrupted.
+The daemon never chooses by itself: a machine without a desktop, which as a rule has no Secret
+Service, is switched to files once, before its first sign-in
+([the user guide](../user-guide.md#without-a-desktop)). Each secret is looked for in the store
+named at the moment it is needed.
 
-**The refresh token** moves at its first load. The account's own item is used if it exists;
-otherwise the version-1 item is stored as the account's own and deleted. `legacy_token` is cleared
-unless that delete failed. No unlock prompt is added.
+**A value this version does not know**, such as `file` typed by hand, names neither store
+(`SecretStoreSetting::Unknown`, `account::secret::NoStore`). The file is not poisoned: the accounts
+load and are shown, signed out, but no secret is read from either store, none is stored, and
+nothing is deleted from either: no clean-up of the store not in use, none of the tokens no account
+owns, and `Accounts.Remove` is refused before its first step. `Accounts.SecretStore` is the value
+as it is, and `Accounts.LastError` and `konedrivectl status` say what to do:
+`secret_store = "file" in config.toml is not known: choose the store your sign-ins are in:
+konedrivectl settings secret-store files on a machine without a desktop, or secret-service on a
+desktop`. A switch from there asks the store it goes to whether it answers, as every
+switch does (step 1 below), then writes it and nothing else: no store was in use, so none is
+cleared and no account signed out. The accounts and the proxy's password are then
+read from the store named, as at a start, and the next start clears the other.
 
-The only way back is to copy `config.toml.v1` back by hand.
+`Accounts.SetSecretStore` takes `secret-service` or `files`, through
+`konedrivectl settings secret-store`; `Accounts.SecretStore` says which is set. The same store
+changes nothing. The running daemon's store changes only so: a `config.toml` that says another
+meanwhile, edited by hand or written by a switch whose write failed after the rename, is written
+back with the store in use at the next write of the file. Another, under `changing` (`daemon/manager/secret_store_switch.rs`):
+
+1. this configuration's secrets are deleted from the store it goes to, where an earlier switch
+   may have left them, so that it starts clean: no stale password is taken for one to give again.
+   A store that does not answer refuses the switch, whatever there is to delete: a Secret Service
+   that is not there may still keep them, to give them when it answers again. So does one that is
+   locked, or does not delete them. Nothing changes then;
+2. every account is signed out, and signs in again. The sign-out asks no store, so it cannot
+   fail: the token stays where it is until step 5, and a token being refreshed meanwhile is
+   stored first. Each account stays held until step 3 is done: no sign-in stores its token and
+   no refresh starts, so none puts a token in the store being left, or reads one there and
+   stores the next in the other;
+3. `config.toml` takes it: every secret goes to the new store from now on;
+4. the manual proxy is gone through without its password, as at a start before the password is
+   read, until it is given again. A password the start was still reading from the store left is
+   dropped when it comes;
+5. this configuration's secrets are deleted from the store left.
+
+Nothing moves from one store to the other. The reply says what to do now: sign in again, give the
+proxy's password again, and what was not deleted, and why. The journal says the same.
+
+*This configuration's secrets* are the token of every account it runs, `config.toml` has or keeps
+a directory of, and the manual proxy's password. They are deleted by name, never searched for,
+like the tokens no account owns (§4.4); from the files, which are this configuration's alone,
+every proxy password goes as well, of whatever login. No unlock is asked and no prompt shown, and
+a store that does not answer in 10 s keeps them.
+
+**The store not in use holds none of them.** What a switch could not delete from the store it
+left, or a stop in the middle of one left there, every start deletes, beside the clean-up of the
+tokens no account owns and before it (`AccountManager::clear_store_not_in_use`):
+
+- from the files, everything: every account's token, and every proxy password, of whatever login.
+  They are in this configuration's own state directory, so they are no one else's, and no secret
+  in plain text outlives a start;
+- from the Secret Service, the accounts' tokens alone: their ids are this configuration's. A
+  proxy password there may be another configuration's with the same login, so only a switch,
+  which knows it was this one's, deletes it from there. What may be left is in the wallet, never
+  in a file.
+
+A store that is not there, as the Secret Service on a machine without a desktop, is passed by
+quietly; a locked one waits for a start that finds it open.
+
+Every switch the daemon makes is counted: a proxy password the start was reading when one came is
+dropped, though another switch came back to the store it was read from.
+
+`Accounts.Remove` and the clean-up of the tokens no account owns delete an account's token from
+both stores, and keep `accounts/<id>/`, the record of it, until it is gone from both (§4.4, §8.3).
+A proxy password of a login no longer kept that a failed clean-up left in the Secret Service
+stays there: the person's own password, in their own wallet, after two failures in a row.
 
 ## 10. The mode
 
@@ -496,30 +562,32 @@ One setting for the whole app, beside the hold's, set in the window's Settings a
 and `proxy_user_name` for one with a login. Both stay while `system` is chosen, so that Manual
 takes them again; `none` keeps the address and forgets the login, its user name and its password,
 so that no password is left behind for a proxy no longer used: the user name goes from
-`config.toml`, and the password from the wallet once the connections go direct. A password the
-wallet cannot delete stays there, with a warning in the journal, and is removed by hand in KWallet
-Manager or Seahorse: the item "KOneDrive: the proxy's password" whose `proxy` and `user` attributes
-are the forgotten login's, since every proxy password has that label. The login it belonged to is
-forgotten, and no later choice deletes it. The password is the Secret Service's alone, an item with
-`application=konedrive`, `kind=proxy-password`, `proxy=<address>` and `user=<user name>`
-(`daemon/manager/manual_proxy.rs`). It comes in as an argument of `SetManualProxy`, and is never in
+`config.toml`, and the password from the secret store once the connections go direct. A password
+the secret store cannot delete stays there, with a warning in the journal. In the Secret Service it
+is removed by hand in KWallet Manager or Seahorse: the item "KOneDrive: the proxy's password" whose
+`proxy` and `user` attributes are the forgotten login's, since every proxy password has that label.
+The login it belonged to is forgotten, and no later choice deletes it. The password is the secret
+store's alone (§9): in the Secret Service, an item with `application=konedrive`,
+`kind=proxy-password`, `proxy=<address>` and `user=<user name>` (`daemon/manager/manual_proxy.rs`);
+in files, `proxy-passwords/<key>`. It comes in as an argument of `SetManualProxy`, and is never in
 `config.toml`, a property, a signal, the journal or a refusal. A value that cannot be read, or
 `manual` with no usable address, reads as `system`, with a warning.
 
 `Accounts.SetProxy` takes `system`, `none` or `manual`. `Accounts.SetManualProxy` takes the
 address, the user name and the password, two empty strings for none, and goes through them; an
 empty password is the one kept for the same address and user name. A new password goes into the
-wallet first, then `config.toml` takes the address and the user name, then the proxy is gone
-through, and only then is the item of the login before deleted, so that a wallet that asks to be
-unlocked for it holds up no connection. A step that fails leaves what is set as it was: a new
+secret store first, then `config.toml` takes the address and the user name, then the proxy is gone
+through, and only then is the password of the login before deleted, so that a secret store that
+asks to be unlocked for it holds up no connection. A step that fails leaves what is set as it was: a new
 password for the same address and user has the one it replaced put back. `Accounts.Proxy`,
 `ProxyAddress` and `ProxyUserName` say what is set, in one change. An address with a login
 in it is refused without being repeated. NTLM and Kerberos are not supported.
 
-At the start the password is read from the wallet beside the rest, so that a wallet that asks to be
-unlocked holds nothing up. Until it comes, the proxy is gone through without one; a wallet that has
-none, or cannot be read, leaves it so, with a warning. The item is no account's: the cleanup of
-tokens no account owns (§4.4) passes it by.
+At the start the password is read from the secret store beside the rest, so that a secret store that
+asks to be unlocked holds nothing up. Until it comes, the proxy is gone through without one; a
+secret store that has none, or cannot be read, leaves it so, with a warning. The password is no
+account's: the cleanup of tokens no account owns (§4.4) passes it by. A switch of the secret store
+deletes it, and it is given again (§9).
 
 The crate `konedrive-proxy` holds the parts. The daemon has one of each, made at the start; every
 connection of the daemon is made through them, and the window makes none to the network.

@@ -76,6 +76,7 @@ component ManualProxyFields inherits VerticalLayout {
     property <bool> saving: Store.app-settings.proxy-saving;
     property <string> kept-address: Store.app-settings.proxy-address;
     property <string> kept-user: Store.app-settings.proxy-user-name;
+    property <bool> secrets-in-files: Store.app-settings.secrets-in-files;
     property <string> typed-address: root.kept-address;
     property <string> typed-user: root.kept-user;
     property <string> typed-password;
@@ -172,7 +173,8 @@ component ManualProxyFields inherits VerticalLayout {
         wrap: word-wrap;
     }
     DimLabel {
-        text: "http://, https:// or socks5://, with a host and a port. The password is kept in the system's wallet.";
+        text: "http://, https:// or socks5://, with a host and a port. The password is kept in "
+            + (root.secrets-in-files ? "a file only you can read." : "the system's wallet.");
         wrap: word-wrap;
     }
 }

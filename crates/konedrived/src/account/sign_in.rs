@@ -64,7 +64,7 @@ pub fn claim_new(
     config.take_old_client_id();
     let id = AccountId::fresh(config.accounts.iter().map(|a| &a.id));
     let label = crate::config::signed_in_label(config, &id, email);
-    let mut account = AccountConfig::new(id, label, Origin::Added);
+    let mut account = AccountConfig::new(id, label);
     account.drive_id = Some(drive.clone());
     account.mode = mode;
     account.set_app_registration(registration);
@@ -77,7 +77,7 @@ pub fn claim_new(
 
 /// Of `accounts`, those the guard cannot tell apart from a drive (§6.2), by id: those with
 /// no drive recorded that may be signed in to one — signed in, or holding a refresh token
-/// they have not used yet (a wallet that did not answer at startup leaves an account signed
+/// they have not used yet (a secret store that did not answer at startup leaves an account signed
 /// out with its token still stored). Each is asked for its drive first, and is left out
 /// once it has one.
 pub(super) async fn settle(accounts: Vec<Arc<AccountService>>) -> Vec<AccountId> {
@@ -124,7 +124,7 @@ impl AccountService {
     /// leaves the state as it was; one that `start` cannot make says why in `LastError`.
     ///
     /// What can be refused without the lock is refused before it is taken: the lock is held
-    /// across a wallet prompt (a commit) and across a refresh in flight (a sign-out), and an
+    /// across a prompt of the secret store (a commit) and across a refresh in flight (a sign-out), and an
     /// account that is signed in or signing in answers `Busy` at once, not after them. The
     /// same is asked again under the lock, which is what decides. A device code is asked of
     /// Microsoft under it: a cancel or a sign-out meanwhile waits for that answer.
@@ -255,19 +255,46 @@ impl AccountService {
     /// Signs the account out: a sign-in under way is given up, the refresh token deleted,
     /// the cached name and quota forgotten.
     ///
-    /// When the wallet refuses the delete, this fails and the token stays. An account that
+    /// When the secret store refuses the delete, this fails and the token stays. An account that
     /// was signed in stays signed in, as it was. One that was signing in is `signed-out` by
-    /// then, its attempt given up: that does not wait for the wallet.
+    /// then, its attempt given up: that does not wait for the secret store.
     pub async fn sign_out(&self) -> Result<(), AccountError> {
-        // Held for the whole call: supersedes any in-flight sign-in attempt, and makes
-        // this mutually exclusive with `refresh_account_info`'s cache-save-and-apply step,
-        // so neither a stale sign-in nor a stale refresh can resurrect state afterwards.
+        let _session = self.give_up_sign_in().await;
+        // Takes TokenManager's own lock, so an in-flight access-token refresh commits its
+        // rotated refresh token to the secret store before this deletes it.
+        self.tokens.forget().await.map_err(|e| AccountError::Failed(e.to_string()))?;
+        self.forget_session();
+        Ok(())
+    }
+
+    /// Signs the account out here alone, as [`sign_out`](Self::sign_out) does, and leaves its
+    /// refresh token in the secret store, for the caller to delete: a switch of the secret
+    /// store, which deletes it by name from the store it leaves (`docs/design/accounts.md` §9).
+    /// Asks no secret store, so it cannot fail; a refresh in flight has stored its rotated
+    /// token when this returns.
+    ///
+    /// The account stays held until the caller drops what this returns: no sign-in stores its
+    /// token and no refresh starts meanwhile, so neither puts one in the store being left
+    /// after the caller has chosen the other, nor reads one there and stores the next in the other.
+    pub async fn sign_out_here(&self) -> SignedOutHere<'_> {
+        let session = self.give_up_sign_in().await;
+        let refreshing = self.tokens.forget_cached().await;
+        self.forget_session();
+        SignedOutHere { _session: session, _refreshing: refreshing }
+    }
+
+    /// The first half of a sign-out: the session's lock, taken and returned for the whole
+    /// sign-out, and a sign-in under way given up. The lock supersedes any in-flight sign-in
+    /// attempt, and makes the sign-out mutually exclusive with `refresh_account_info`'s
+    /// cache-save-and-apply step, so neither a stale sign-in nor a stale refresh can resurrect
+    /// state afterwards.
+    async fn give_up_sign_in(&self) -> tokio::sync::MutexGuard<'_, Session> {
         let mut session = self.session.lock().await;
         session.generation += 1;
         if let Some(cancel) = session.cancel.take() {
             let _ = cancel.send(());
         }
-        // The attempt is over whatever the wallet answers below: an account never shows
+        // The attempt is over whatever the secret store answers next: an account never shows
         // `signing-in` with no attempt behind it.
         self.state.update(|s| {
             if s.state == SignInState::SigningIn {
@@ -275,9 +302,12 @@ impl AccountService {
                 s.clear_error();
             }
         });
-        // Takes TokenManager's own lock, so an in-flight access-token refresh commits its
-        // rotated refresh token to the wallet before this deletes it.
-        self.tokens.forget().await.map_err(|e| AccountError::Failed(e.to_string()))?;
+        session
+    }
+
+    /// The last half of a sign-out, with the session's lock held: the cached name and quota
+    /// forgotten, and the account signed out.
+    fn forget_session(&self) {
         crate::account::cache::remove(&self.cache);
         // Nothing is granted any more: read-only until the next sign-in, which asks for the
         // mode config.toml keeps; said with the sign-out.
@@ -286,7 +316,6 @@ impl AccountService {
             s.clear_error();
             s.clear_account();
         });
-        Ok(())
     }
 
     pub async fn refresh_account_info(&self) {
@@ -305,7 +334,7 @@ impl AccountService {
             // The token was rejected and could not be renewed. A renewal that signed the account
             // out said why itself (`SESSION_EXPIRED`), and that stays; while it is still signed
             // in, the token is asked again, so that what its trouble says is set as at the
-            // start, a lost wallet item a sign-out.
+            // start, a lost secret a sign-out.
             Err(konedrive_cloud::CloudError::SignedOut) if self.state.get().state != SignInState::SignedIn => return,
             Err(konedrive_cloud::CloudError::SignedOut) if self.token_for_refresh().await.is_err() => return,
             Err(e) => {
@@ -322,8 +351,8 @@ impl AccountService {
         if self.state.get().state != SignInState::SignedIn {
             return;
         }
-        // The drive comes with the quota (§6.1): an account that has none recorded yet —
-        // migrated from a folder that never recorded one — records it now.
+        // The drive comes with the quota (§6.1): an account that has none recorded yet
+        // records it now.
         if let Err(e) = self.record_drive(&drive) {
             tracing::warn!("cannot record the drive of account {:?}: {e}", self.id);
         }
@@ -401,16 +430,16 @@ impl AccountService {
                 self.state.update(|s| s.set_error(AccountTrouble::ProfileNotRead { detail: message }));
                 Err(())
             }
-            // Wallet locked: the token manager already set `LastError` and the state is
+            // Store locked: the token manager already set `LastError` and the state is
             // still `SignedIn`, so a later unlock lets a retry succeed without user action.
             Err(AuthError::Locked) => Err(()),
             // `SignedOut` covers two different situations in the token manager:
             //   - invalid_grant: it already moved the state to `SignedOut` with
             //     `SESSION_EXPIRED`. The `still signed-in` guard below then does nothing,
             //     leaving that message alone.
-            //   - no refresh token in the wallet: the state was never touched, so it is
+            //   - no refresh token in the secret store: the state was never touched, so it is
             //     still `SignedIn` here even though there is no way to actually refresh
-            //     anything; that is the "signed in with a lost wallet item" bug this guards
+            //     anything; that is the "signed in with a lost secret" bug this guards
             //     against.
             Err(AuthError::SignedOut) => {
                 self.state.update(|s| {
@@ -549,7 +578,7 @@ impl AccountService {
 
     /// Stores the refresh token of `signed_in` and marks the session signed in with its
     /// tokens. Called with the session lock held, once the identity guard has let the drive
-    /// into this slot. `Err`: the wallet did not take the token, and nothing changed.
+    /// into this slot. `Err`: the secret store did not take the token, and nothing changed.
     async fn keep_sign_in(&self, signed_in: &SignedIn, asked: &'static str) -> Result<(), Refused> {
         let SignedIn { tokens, refresh_token, identity } = signed_in;
         if let Some(email) = &identity.email {
@@ -572,7 +601,7 @@ impl AccountService {
     /// `Accounts.SignIn`'s: this account was just made for the sign-in `signed_in`, whose
     /// drive the identity guard let in as the entry in `config.toml` was written
     /// ([`claim_new`]); it is signed in with it, as an account's own sign-in leaves it.
-    /// `Err`: the wallet did not take the token, and the account is signed out.
+    /// `Err`: the secret store did not take the token, and the account is signed out.
     pub(crate) async fn start_signed_in(&self, signed_in: &SignedIn, asked: &'static str) -> Result<(), Refused> {
         let _session = self.session.lock().await;
         self.keep_sign_in(signed_in, asked).await

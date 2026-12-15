@@ -98,7 +98,7 @@ On Fedora, as yourself, never as root:
 sudo dnf install rpm-build
 sudo dnf builddep packaging/rpm/konedrive.spec
 scripts/build-rpm.sh
-sudo dnf install ./target/rpm/RPMS/$(uname -m)/konedrive-*.rpm
+sudo dnf install ./target/rpm/RPMS/$(uname -m)/konedrive*.rpm
 ```
 
 The script packages the committed tree; uncommitted changes are left out. `--dev-tools` adds the
@@ -108,7 +108,7 @@ them ([releasing.md](releasing.md#the-version)). Two builds of `main` have the s
 `dnf install` leaves the first in place. Put the second over it with:
 
 ```
-sudo dnf reinstall ./target/rpm/RPMS/$(uname -m)/konedrive-*.rpm
+sudo dnf reinstall ./target/rpm/RPMS/$(uname -m)/konedrive*.rpm
 ```
 
 ## Building the Debian packages
@@ -116,21 +116,20 @@ sudo dnf reinstall ./target/rpm/RPMS/$(uname -m)/konedrive-*.rpm
 On Debian or Ubuntu, with `dpkg-dev` installed, as yourself:
 
 ```
-scripts/build-deb.sh konedrive
+scripts/build-deb.sh konedrive         # konedrived and konedrive
 scripts/build-deb.sh konedrive-kde
-sudo apt install ./target/deb/konedrive_*.deb ./target/deb/konedrive-kde_*.deb
+sudo apt install ./target/deb/konedrived_*.deb ./target/deb/konedrive_*.deb ./target/deb/konedrive-kde_*.deb
 ```
 
 The packages are `X.Y.Z-0`, below the release's `X.Y.Z-1`, as with the RPMs. Two builds of `main`
 have the same version: put the second over the first with:
 
 ```
-sudo apt install --reinstall ./target/deb/konedrive_*.deb ./target/deb/konedrive-kde_*.deb
+sudo apt install --reinstall ./target/deb/konedrived_*.deb ./target/deb/konedrive_*.deb ./target/deb/konedrive-kde_*.deb
 ```
 
-Debian 12 has no KDE Frameworks 6: build and install `konedrive` alone there
-(`scripts/build-deb.sh konedrive`, then `sudo apt install ./target/deb/konedrive_*.deb`, and
-`sudo apt install --reinstall ./target/deb/konedrive_*.deb` for a second build).
+Debian 12 has no KDE Frameworks 6: build and install `konedrived` and `konedrive` alone there
+(`scripts/build-deb.sh konedrive`, then the same `apt install` without `konedrive-kde`).
 
 To build as the release does, run these in podman containers of `debian:12` and `debian:13`, then
 `scripts/build-rpm.sh --prebuilt target/deb/prebuilt` in one of `fedora:44`.
@@ -138,7 +137,10 @@ To build as the release does, run these in podman containers of `debian:12` and 
 keyring of one secret key, makes the package repository of the packages in `DIR`. As root in a
 clean container of a release, `scripts/check-packages.sh SITE VERSION` installs the packages of
 `VERSION`, their version and release such as `0.3.99-0`, from it and checks that they start
-(`--no-kde` on Debian 12). Why:
+(`--no-kde` on Debian 12). `--upgrade` upgrades to them from the release before while a user's
+daemon runs, in a container whose first process is systemd: start it with
+`podman run -d --systemd=always … scripts/check-packages.sh --boot`, then run the check with
+`podman exec`, as the release's `upgrade` job does. Why:
 [design/packaging.md](design/packaging.md) §2 and §6.
 
 ## Switching from the developer install to the packages
@@ -148,7 +150,7 @@ The development install's files take precedence over the packages'
 
 ```
 scripts/dev-uninstall.sh
-sudo dnf install ./target/rpm/RPMS/$(uname -m)/konedrive-*.rpm
+sudo dnf install ./target/rpm/RPMS/$(uname -m)/konedrive*.rpm
 ```
 
 The packaged daemon carries on where this one stopped. Remove the Dolphin plugins you installed

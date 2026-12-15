@@ -270,6 +270,9 @@ export struct AppSettingsData {
     proxy-address: string,
     // The user name it is logged in with; empty for none.
     proxy-user-name: string,
+    // The service keeps its secrets in files, not in the system's wallet
+    // (`konedrivectl settings secret-store`).
+    secrets-in-files: bool,
     // The manual proxy is being edited: its fields take input.
     proxy-editing: bool,
     // Its Save waits for the service's answer.

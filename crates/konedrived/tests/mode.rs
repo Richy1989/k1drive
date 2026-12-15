@@ -20,9 +20,9 @@ use konedrived::account::state::{ReadOnlyWish, SignInState, WritesRefusal};
 use konedrived::account::{AccountFolder, AccountService, FolderAccount, HeldUnsentChanges, DRIVE_NOT_KNOWN};
 use konedrived::account::cache::AccountInfo;
 use konedrived::config::{AccountId, ConfigError, ConfigStore, DriveId, Mode, Paths};
-use konedrive_oauth::secret::MemoryStore;
-use konedrived::account::secret::Slot;
-use konedrived::account::testing::{single_account, MemoryWallet};
+use konedrive_oauth::secret::RefreshTokenMemoryStore;
+use konedrived::account::secret::SecretId;
+use konedrived::account::testing::{single_account, SecretMemoryStore};
 use serde_json::json;
 use wiremock::matchers::{body_string_contains, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -104,7 +104,7 @@ async fn refreshes(server: &MockServer) -> Vec<String> {
 
 struct Setup {
     server: MockServer,
-    wallet: Arc<MemoryWallet>,
+    secret_store: Arc<SecretMemoryStore>,
     daemon: konedrived::daemon::startup::Daemon,
     account: AccountProxy<'static>,
     /// Served only by a development build (the `dev-tools` feature).
@@ -126,7 +126,7 @@ impl Setup {
     }
 
     fn refresh_token(&self) -> Option<String> {
-        self.wallet.current(&Slot::Account(self.id.clone()))
+        self.secret_store.current(&SecretId::AccountToken(self.id.clone()))
     }
 }
 
@@ -144,8 +144,8 @@ async fn signed_in_with(allowed: &[&str], code: &str, wide: bool) -> Setup {
     mock_microsoft(&server).await;
     mock_read_write(&server, wide).await;
     let dir = tempfile::tempdir().unwrap();
-    let wallet = Arc::new(MemoryWallet::default());
-    let daemon = start_daemon(&bus, dir.path(), endpoints(&server), wallet.clone(), Duration::from_secs(10)).await;
+    let secret_store = Arc::new(SecretMemoryStore::default());
+    let daemon = start_daemon(&bus, dir.path(), endpoints(&server), secret_store.clone(), Duration::from_secs(10)).await;
     let allowed: Vec<DriveId> = allowed.iter().filter_map(|d| DriveId::new(*d)).collect();
     daemon
         .manager
@@ -182,7 +182,7 @@ async fn signed_in_with(allowed: &[&str], code: &str, wide: bool) -> Setup {
     assert!(recorded(), "the sign-in records the drive");
     eventually("the account's email", || async move { proxy.email().await.unwrap() == "test@outlook.com" }).await;
     assert_eq!(account.mode().await.unwrap(), "read-only");
-    Setup { server, wallet, daemon, account, export, service, id: AccountId::new(id), _dir: dir, _bus: bus }
+    Setup { server, secret_store, daemon, account, export, service, id: AccountId::new(id), _dir: dir, _bus: bus }
 }
 
 async fn wait_for_error(account: &AccountProxy<'static>, words: &str) -> String {
@@ -704,7 +704,7 @@ async fn a_read_write_account_runs_read_write_only_with_the_grant_for_its_own_dr
         }
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::in_dir(dir.path());
-        let config = ConfigStore::open(&paths, async { false }).await;
+        let config = ConfigStore::open(&paths);
         let id = config.add_account("Test").unwrap().id;
         config.record_drive(&id, &DriveId::new("D1").unwrap()).unwrap();
         config
@@ -723,7 +723,7 @@ async fn a_read_write_account_runs_read_write_only_with_the_grant_for_its_own_dr
             };
             konedrived::account::cache::save(&paths.account(&id).unwrap().account_cache, &info).unwrap();
         }
-        let svc = single_account(dir.path(), endpoints(&server), Arc::new(MemoryStore::with_token("RT0")), Duration::from_secs(5))
+        let svc = single_account(dir.path(), endpoints(&server), Arc::new(RefreshTokenMemoryStore::with_token("RT0")), Duration::from_secs(5))
             .await
             .unwrap();
         svc.startup().await;

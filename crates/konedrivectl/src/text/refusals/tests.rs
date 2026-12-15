@@ -68,7 +68,7 @@ fn an_upload_queue_command_is_told_to_register_only_when_there_is_no_folder() {
     assert!(bare.starts_with("the sync folder (/home/u/OneDrive) is not up, so nothing was done."), "{bare}");
 }
 
-/// Being signed out gets its own sentence, distinct from a locked wallet
+/// Being signed out gets its own sentence, distinct from a locked secret store
 /// or a network error, which keep the daemon's own message: the fix for
 /// each is different, so folding them into one generic sentence would
 /// hide which one applies.
@@ -81,7 +81,7 @@ fn dev_refusal_text_distinguishes_signed_out_from_other_failures() {
     assert!(locked.contains("secret storage is locked"), "{locked}");
     assert!(
         !locked.to_lowercase().contains("are you signed in"),
-        "a locked wallet is not the same thing as being signed out: {locked}"
+        "a locked secret store is not the same thing as being signed out: {locked}"
     );
 
     let network = dev_refusal_text(

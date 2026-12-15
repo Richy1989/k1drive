@@ -10,8 +10,8 @@ use konedrived::account::cache::AccountInfo;
 use konedrived::account::quota::QuotaFigures;
 use konedrived::config::{ConfigStore, DriveId, Paths, DEFAULT_CLIENT_ID};
 use konedrive_oauth::oauth_client::TokenResponse;
-use konedrive_oauth::secret::MemoryStore;
-use konedrived::account::secret::SecretStore;
+use konedrive_oauth::secret::RefreshTokenMemoryStore;
+use konedrived::account::secret::RefreshTokenStore;
 use konedrived::account::state::SignInState;
 use konedrive_oauth::token::SESSION_EXPIRED;
 use konedrive_proxy::http_client::HttpClient;
@@ -22,7 +22,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 async fn sign_in_with_no_client_id_set_uses_the_built_in_one() {
     let server = MockServer::start().await;
     let dir = tempfile::tempdir().unwrap();
-    let svc = single_account(dir.path(), endpoints(&server), Arc::new(MemoryStore::default()), Duration::from_secs(5)).await.unwrap();
+    let svc = single_account(dir.path(), endpoints(&server), Arc::new(RefreshTokenMemoryStore::default()), Duration::from_secs(5)).await.unwrap();
     let url = svc.begin_sign_in().await.unwrap();
     assert!(url.contains(&format!("client_id={DEFAULT_CLIENT_ID}")), "{url}");
     assert_eq!(svc.state().get().state, SignInState::SigningIn);
@@ -178,7 +178,7 @@ async fn profile_failure_does_not_undo_sign_in() {
         .mount(&server)
         .await;
     let dir = tempfile::tempdir().unwrap();
-    let store = Arc::new(MemoryStore::default());
+    let store = Arc::new(RefreshTokenMemoryStore::default());
     let svc = single_account(dir.path(), endpoints(&server), store.clone(), Duration::from_secs(10)).await
         .unwrap();
     let url = svc.begin_sign_in().await.unwrap();
@@ -189,7 +189,7 @@ async fn profile_failure_does_not_undo_sign_in() {
     assert_eq!(store.current().as_deref(), Some("RT1"));
 }
 
-/// `startup`'s wallet check must not clobber a sign-in that is already under way, e.g. one
+/// `startup`'s check of the secret store must not clobber a sign-in that is already under way, e.g. one
 /// answered from a D-Bus call that arrived in the window before the daemon finished
 /// starting up (the daemon claims its bus name before this runs; see `main.rs`).
 #[tokio::test]
@@ -197,8 +197,8 @@ async fn startup_does_not_clobber_an_in_progress_sign_in() {
     let server = MockServer::start().await;
     mock_microsoft(&server).await;
     let dir = tempfile::tempdir().unwrap();
-    // A token already in the wallet, as if a previous session had signed in.
-    let store = Arc::new(MemoryStore::with_token("RT-OLD"));
+    // A token already in the secret store, as if a previous session had signed in.
+    let store = Arc::new(RefreshTokenMemoryStore::with_token("RT-OLD"));
     let svc = single_account(dir.path(), endpoints(&server), store.clone(), Duration::from_secs(10)).await
         .unwrap();
     svc.begin_sign_in().await.unwrap();
@@ -252,7 +252,7 @@ async fn graph_401_invalidates_the_cached_token_and_retries_once() {
         .mount(&server)
         .await;
     let dir = tempfile::tempdir().unwrap();
-    let store = Arc::new(MemoryStore::with_token("RT0"));
+    let store = Arc::new(RefreshTokenMemoryStore::with_token("RT0"));
     let svc = single_account(dir.path(), endpoints(&server), store.clone(), Duration::from_secs(10)).await
         .unwrap();
     svc.state().update(|s| s.state = SignInState::SignedIn);
@@ -269,7 +269,7 @@ async fn graph_401_invalidates_the_cached_token_and_retries_once() {
     assert_eq!(s.published_error(), "");
 }
 
-/// An account on konedrive's own app registration (e.g. `config.toml` was lost while a wallet
+/// An account on konedrive's own app registration (e.g. `config.toml` was lost while a secret store
 /// item survives) stays signed in: its token is refreshed with the built-in client ID.
 #[tokio::test]
 async fn refresh_on_konedrives_registration_uses_the_built_in_client_id() {
@@ -301,10 +301,10 @@ async fn refresh_on_konedrives_registration_uses_the_built_in_client_id() {
         .mount(&server)
         .await;
     let dir = tempfile::tempdir().unwrap();
-    let store = Arc::new(MemoryStore::with_token("RT0"));
+    let store = Arc::new(RefreshTokenMemoryStore::with_token("RT0"));
     let svc = single_account(dir.path(), endpoints(&server), store.clone(), Duration::from_secs(10)).await
         .unwrap();
-    // As `startup` would after a lost config.toml: the wallet still holds a token, so the
+    // As `startup` would after a lost config.toml: the secret store still holds a token, so the
     // service is signed in, on konedrive's own registration.
     svc.state().update(|s| s.state = SignInState::SignedIn);
 
@@ -316,13 +316,13 @@ async fn refresh_on_konedrives_registration_uses_the_built_in_client_id() {
     assert_eq!((s.display_name.as_str(), s.quota.total), ("Test User", 2));
 }
 
-/// The other `SignedOut` case from `access_token`: no refresh token in the wallet at all
+/// The other `SignedOut` case from `access_token`: no refresh token in the secret store at all
 /// (e.g. it was removed outside the daemon), with a client ID configured.
 #[tokio::test]
-async fn refresh_with_missing_wallet_item_signs_out_and_explains_why() {
+async fn refresh_with_missing_secret_signs_out_and_explains_why() {
     let server = MockServer::start().await;
     let dir = tempfile::tempdir().unwrap();
-    let store = Arc::new(MemoryStore::default());
+    let store = Arc::new(RefreshTokenMemoryStore::default());
     let svc = single_account(dir.path(), endpoints(&server), store.clone(), Duration::from_secs(10)).await
         .unwrap();
     svc.state().update(|s| s.state = SignInState::SignedIn);
@@ -337,11 +337,11 @@ async fn refresh_with_missing_wallet_item_signs_out_and_explains_why() {
 /// The same with a cached token that still looks fresh: the cloud rejects it, the drive's
 /// renewal finds no refresh token, and the account signs out as it would at the start.
 #[tokio::test]
-async fn refresh_whose_token_is_rejected_with_the_wallet_item_lost_signs_out() {
+async fn refresh_whose_token_is_rejected_with_the_secret_lost_signs_out() {
     let server = MockServer::start().await;
     Mock::given(method("GET")).respond_with(ResponseTemplate::new(401)).mount(&server).await;
     let dir = tempfile::tempdir().unwrap();
-    let store = Arc::new(MemoryStore::default());
+    let store = Arc::new(RefreshTokenMemoryStore::default());
     let svc = single_account(dir.path(), endpoints(&server), store.clone(), Duration::from_secs(10)).await
         .unwrap();
     svc.state().update(|s| s.state = SignInState::SignedIn);
@@ -358,11 +358,11 @@ async fn refresh_whose_token_is_rejected_with_the_wallet_item_lost_signs_out() {
 
 /// A cached token the cloud rejects, whose renewal is refused for good: the token manager
 /// signs out with `SESSION_EXPIRED`, and the refresh asks no token again, which would find
-/// the wallet locked by then and say that instead.
+/// the secret store locked by then and say that instead.
 #[tokio::test]
 async fn refresh_whose_rejected_token_cannot_be_renewed_keeps_the_session_expired_message() {
     let server = MockServer::start().await;
-    let store = Arc::new(MemoryStore::with_token("RT0"));
+    let store = Arc::new(RefreshTokenMemoryStore::with_token("RT0"));
     let locking = store.clone();
     Mock::given(method("POST"))
         .and(path(TOKEN_PATH))
@@ -405,7 +405,7 @@ async fn refresh_after_invalid_grant_keeps_the_session_expired_message() {
         .mount(&server)
         .await;
     let dir = tempfile::tempdir().unwrap();
-    let store = Arc::new(MemoryStore::with_token("RT0"));
+    let store = Arc::new(RefreshTokenMemoryStore::with_token("RT0"));
     let svc = single_account(dir.path(), endpoints(&server), store.clone(), Duration::from_secs(10)).await
         .unwrap();
     svc.state().update(|s| s.state = SignInState::SignedIn);
@@ -418,12 +418,12 @@ async fn refresh_after_invalid_grant_keeps_the_session_expired_message() {
 }
 
 #[tokio::test]
-async fn startup_restores_session_from_wallet_and_cache() {
+async fn startup_restores_session_from_secret_store_and_cache() {
     let server = MockServer::start().await;
     mock_microsoft(&server).await;
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::in_dir(dir.path());
-    let config = ConfigStore::open(&paths, async { false }).await;
+    let config = ConfigStore::open(&paths);
     let account = config.add_account("Personal").unwrap();
     give_registration(&config, &account.id, &own_registration());
     konedrived::account::cache::save(
@@ -438,7 +438,7 @@ async fn startup_restores_session_from_wallet_and_cache() {
         },
     )
     .unwrap();
-    let store = Arc::new(MemoryStore::with_token("RT0"));
+    let store = Arc::new(RefreshTokenMemoryStore::with_token("RT0"));
     let svc = single_account(dir.path(), endpoints(&server), store.clone(), Duration::from_secs(5)).await.unwrap();
     assert_eq!(*svc.id(), account.id);
 
@@ -473,9 +473,9 @@ async fn startup_without_token_stays_signed_out_and_drops_stale_cache() {
 }
 
 /// A background refresh (from `refresh_account_info`) that is in flight when `sign_out`
-/// runs must never leave a rotated refresh token behind in the wallet.
+/// runs must never leave a rotated refresh token behind in the secret store.
 #[tokio::test]
-async fn sign_out_during_refresh_keeps_wallet_empty() {
+async fn sign_out_during_refresh_keeps_secret_store_empty() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path(TOKEN_PATH))
@@ -507,12 +507,12 @@ async fn sign_out_during_refresh_keeps_wallet_empty() {
         .mount(&server)
         .await;
     let dir = tempfile::tempdir().unwrap();
-    let store = Arc::new(MemoryStore::with_token("RT0"));
+    let store = Arc::new(RefreshTokenMemoryStore::with_token("RT0"));
     let svc = single_account(dir.path(), endpoints(&server), store.clone(), Duration::from_secs(10)).await
         .unwrap();
     // Without a client ID no OAuth client is installed and `access_token()` would return
     // `SignedOut` without ever making a request, making this test pass vacuously.
-    // As `startup` would: the wallet already holds a token, so the service is signed in.
+    // As `startup` would: the secret store already holds a token, so the service is signed in.
     svc.state().update(|s| s.state = SignInState::SignedIn);
 
     let refreshing = svc.clone();
@@ -546,7 +546,7 @@ async fn sign_out_during_token_exchange_discards_tokens() {
         .mount(&server)
         .await;
     let dir = tempfile::tempdir().unwrap();
-    let store = Arc::new(MemoryStore::default());
+    let store = Arc::new(RefreshTokenMemoryStore::default());
     let svc = single_account(dir.path(), endpoints(&server), store.clone(), Duration::from_secs(10)).await
         .unwrap();
     let url = svc.begin_sign_in().await.unwrap();
@@ -585,7 +585,7 @@ async fn cancel_after_callback_signs_out() {
         .mount(&server)
         .await;
     let dir = tempfile::tempdir().unwrap();
-    let store = Arc::new(MemoryStore::default());
+    let store = Arc::new(RefreshTokenMemoryStore::default());
     let svc = single_account(dir.path(), endpoints(&server), store.clone(), Duration::from_secs(10)).await
         .unwrap();
     let url = svc.begin_sign_in().await.unwrap();
@@ -613,9 +613,9 @@ struct Two {
     _dir: tempfile::TempDir,
     config: Arc<ConfigStore>,
     a: Arc<AccountService>,
-    a_wallet: Arc<MemoryStore>,
+    a_secrets: Arc<RefreshTokenMemoryStore>,
     b: Arc<AccountService>,
-    b_wallet: Arc<MemoryStore>,
+    b_secrets: Arc<RefreshTokenMemoryStore>,
 }
 
 async fn two_accounts() -> Two {
@@ -655,27 +655,27 @@ async fn two_accounts() -> Two {
     }
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::in_dir(dir.path());
-    let config = Arc::new(ConfigStore::open(&paths, async { false }).await);
+    let config = Arc::new(ConfigStore::open(&paths));
     let siblings = Arc::new(konedrived::account::Siblings::default());
     let account = |label: &str| {
         let id = config.add_account(label).unwrap().id;
         give_registration(&config, &id, &own_registration());
-        let wallet = Arc::new(MemoryStore::default());
+        let secret_store = Arc::new(RefreshTokenMemoryStore::default());
         let service = AccountService::new(
             Arc::clone(&config),
             &id,
             paths.account(&id).unwrap(),
             endpoints(&server),
-            wallet.clone(),
+            secret_store.clone(),
             Duration::from_secs(10),
             &HttpClient::direct(),
         );
         siblings.add(&service);
-        (service, wallet)
+        (service, secret_store)
     };
-    let (a, a_wallet) = account("A");
-    let (b, b_wallet) = account("B");
-    Two { _server: server, _dir: dir, config, a, a_wallet, b, b_wallet }
+    let (a, a_secrets) = account("A");
+    let (b, b_secrets) = account("B");
+    Two { _server: server, _dir: dir, config, a, a_secrets, b, b_secrets }
 }
 
 /// Signs `account` in with the browser's `code`, and waits until the sign-in is over.
@@ -708,7 +708,7 @@ async fn a_drive_connected_as_one_account_is_refused_to_another() {
     assert_eq!(b.state, SignInState::SignedOut);
     assert_eq!(b.published_error(), "This Microsoft account is already connected as 'A'.");
     assert!(page.contains("<p>This Microsoft account is already connected as &#39;A&#39;.</p>"), "{page}");
-    assert_eq!(two.b_wallet.current(), None, "a refused sign-in stores nothing");
+    assert_eq!(two.b_secrets.current(), None, "a refused sign-in stores nothing");
     assert_eq!(drive_of(&two, &two.b), None);
     assert_eq!(two.b.set_label(" a "), Err(AccountError::InvalidLabel("the label \"A\" is already used".into())));
 }
@@ -727,42 +727,42 @@ async fn an_account_signed_in_again_as_someone_else_is_refused() {
     // The browser reads the refusal, not that the sign-in is finished.
     let said = a.published_error().replace('\'', "&#39;");
     assert!(page.contains(&format!("<p>{said}</p>")), "{page}");
-    assert_eq!(two.a_wallet.current(), None);
+    assert_eq!(two.a_secrets.current(), None);
     assert_eq!(drive_of(&two, &two.a), DriveId::new("DA"), "the slot keeps its drive");
 }
 
-/// A signed-in account with no drive recorded yet — one migrated from a folder that never
-/// recorded one — is asked for its drive before another account's sign-in is let through;
-/// when it cannot be asked, the sign-in is refused (fail-closed).
+/// A signed-in account with no drive recorded yet is asked for its drive before another
+/// account's sign-in is let through; when it cannot be asked, the sign-in is refused
+/// (fail-closed).
 #[tokio::test]
 async fn an_account_with_no_drive_recorded_is_asked_first() {
     let two = two_accounts().await;
     two.a.state().update(|s| s.state = SignInState::SignedIn);
-    two.a_wallet.store("RT-unknown").await.unwrap();
+    two.a_secrets.store("RT-unknown").await.unwrap();
 
     let b = sign_in_with(&two.b, "code-b").await;
     assert_eq!(b.state, SignInState::SignedOut, "A could not be asked");
     assert_eq!(b.published_error(), "Could not check which account this is; try again.");
-    assert_eq!(two.b_wallet.current(), None);
+    assert_eq!(two.b_secrets.current(), None);
 
-    // An account signed out while its token is still stored — a wallet that did
+    // An account signed out while its token is still stored — a secret store that did
     // not answer at startup — may be any drive too.
     two.a.state().update(|s| s.state = SignInState::SignedOut);
     let b = sign_in_with(&two.b, "code-b").await;
     assert_eq!(b.published_error(), "Could not check which account this is; try again.", "A holds a token it could not use");
 
-    two.a_wallet.store("RT-a").await.unwrap();
+    two.a_secrets.store("RT-a").await.unwrap();
     let b = sign_in_with(&two.b, "code-b").await;
     assert_eq!(b.state, SignInState::SignedIn, "{}", b.published_error());
     assert_eq!((drive_of(&two, &two.a), drive_of(&two, &two.b)), (DriveId::new("DA"), DriveId::new("DB")));
-    assert_eq!(two.b_wallet.current().as_deref(), Some("RT-b"));
+    assert_eq!(two.b_secrets.current().as_deref(), Some("RT-b"));
 }
 
-/// A wallet that refuses to store: its unlock prompt refused.
-struct RefusingWallet;
+/// A secret store that refuses to store: its unlock prompt refused.
+struct RefusingStore;
 
 #[async_trait::async_trait]
-impl SecretStore for RefusingWallet {
+impl RefreshTokenStore for RefusingStore {
     async fn exists(&self) -> Result<bool, konedrived::account::secret::SecretError> {
         Ok(false)
     }
@@ -785,7 +785,7 @@ async fn a_sign_in_whose_token_cannot_be_stored_records_no_drive() {
     let server = MockServer::start().await;
     mock_microsoft(&server).await;
     let dir = tempfile::tempdir().unwrap();
-    let svc = single_account(dir.path(), endpoints(&server), Arc::new(RefusingWallet), Duration::from_secs(10))
+    let svc = single_account(dir.path(), endpoints(&server), Arc::new(RefusingStore), Duration::from_secs(10))
         .await
         .unwrap();
     let url = svc.begin_sign_in().await.unwrap();
@@ -803,17 +803,17 @@ async fn a_retired_account_begins_no_sign_in() {
     assert_eq!(f.svc.begin_sign_in().await, Err(AccountError::Failed("this account is being removed".into())));
 }
 
-/// A wallet whose `delete` waits, once it has said it was entered, until the test lets it go:
-/// a sign-out held inside the wallet, with the session locked.
+/// A secret store whose `delete` waits, once it has said it was entered, until the test lets it go:
+/// a sign-out held inside the secret store, with the session locked.
 #[derive(Default)]
-struct HeldWallet {
-    inner: MemoryStore,
+struct HeldStore {
+    inner: RefreshTokenMemoryStore,
     entered: tokio::sync::Notify,
     release: tokio::sync::Notify,
 }
 
 #[async_trait::async_trait]
-impl SecretStore for HeldWallet {
+impl RefreshTokenStore for HeldStore {
     async fn exists(&self) -> Result<bool, konedrived::account::secret::SecretError> {
         self.inner.exists().await
     }
@@ -835,7 +835,7 @@ impl SecretStore for HeldWallet {
 
 /// Finding AC1. The start of a sign-in is one step under the session lock: the state, the
 /// generation and the cancel channel change together. A sign-out that holds the lock (here
-/// across the wallet's delete) while a sign-in begins therefore ends before the attempt
+/// across the secret store's delete) while a sign-in begins therefore ends before the attempt
 /// starts, and cannot put the state back to `signed-out` under a live attempt.
 ///
 /// The sign-out is of a signed-out account, so the sign-in passes what is asked without the
@@ -848,20 +848,20 @@ async fn a_sign_in_that_answered_a_url_is_shown_as_signing_in() {
     let server = MockServer::start().await;
     mock_microsoft(&server).await;
     let dir = tempfile::tempdir().unwrap();
-    let wallet = Arc::new(HeldWallet::default());
-    let svc = single_account(dir.path(), endpoints(&server), wallet.clone(), Duration::from_secs(10)).await.unwrap();
+    let secret_store = Arc::new(HeldStore::default());
+    let svc = single_account(dir.path(), endpoints(&server), secret_store.clone(), Duration::from_secs(10)).await.unwrap();
 
-    // A sign-out of the signed-out account, now inside the wallet with the session locked.
+    // A sign-out of the signed-out account, now inside the secret store with the session locked.
     let signing_out = tokio::spawn({
         let svc = Arc::clone(&svc);
         async move { svc.sign_out().await }
     });
-    wallet.entered.notified().await;
+    secret_store.entered.notified().await;
     // The sign-in, begun meanwhile, as far as it goes: to the session lock. (Before the fix
     // it was `signing-in` by now, and the sign-out then put it back with the attempt live.)
     let mut beginning = std::pin::pin!(svc.begin_sign_in());
     assert!(futures_util::poll!(beginning.as_mut()).is_pending(), "the sign-in waits for the sign-out");
-    wallet.release.notify_one();
+    secret_store.release.notify_one();
     signing_out.await.unwrap().unwrap();
     // Refused is right too: then there is no attempt.
     let Ok(url) = beginning.await else { return };
@@ -874,7 +874,7 @@ async fn a_sign_in_that_answered_a_url_is_shown_as_signing_in() {
         "begin_sign_in answered a sign-in URL and the account showed {shown:?}"
     );
     wait_for(svc.state(), |s| s.state == SignInState::SignedIn).await;
-    assert_eq!(wallet.inner.current().as_deref(), Some("RT1"));
+    assert_eq!(secret_store.inner.current().as_deref(), Some("RT1"));
 }
 
 /// Finding AC1, the commit's side: an attempt whose account no longer shows `signing-in`

@@ -78,7 +78,9 @@ sudo apt update
 sudo apt install konedrive konedrive-kde
 ```
 
-Without Dolphin, and on Debian 12, install `konedrive` alone.
+Without Dolphin, and on Debian 12, install `konedrive` alone. On a server, or another machine
+without a desktop, install `konedrived` alone, the service and `konedrivectl`: see
+[Without a desktop](docs/user-guide.md#without-a-desktop).
 
 Open **KOneDrive** from the launcher, choose read-only or two-way sync, sign in, and choose an
 empty folder. The packages on the

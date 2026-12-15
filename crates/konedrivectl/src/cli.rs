@@ -198,10 +198,19 @@ pub(crate) enum SettingsCmd {
         /// and a port, such as http://proxy.example:3128
         proxy: Option<String>,
         /// The user name the manual proxy asks for, with an address or manual: its password
-        /// is asked for then, and kept in the wallet. Without it, an address given asks for no
-        /// login
+        /// is asked for then, and kept in the secret store. Without it, an address given asks
+        /// for no login
         #[arg(long, value_name = "NAME")]
         user: Option<String>,
+    },
+    /// Show or change where the secrets are kept: the Secret Service of the desktop
+    /// (secret-service), or files only you can read (files), for a machine without one
+    ///
+    /// A change moves nothing: the secrets are deleted from the store left, every account is
+    /// signed out and signs in again, and the manual proxy's password is given again.
+    SecretStore {
+        #[arg(value_parser = ["secret-service", "files"])]
+        store: Option<String>,
     },
 }
 

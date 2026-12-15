@@ -11,7 +11,7 @@ use std::time::Duration;
 use konedrive_dbus::testing::TestBus;
 
 /// The daemon on `bus`, with `config.toml` and the accounts' files in `dir`, and no account
-/// yet. Its accounts have no drive, its wallet is in memory, it runs no Baloo
+/// yet. Its accounts have no drive, its secret store is in memory, it runs no Baloo
 /// and fills no thumbnails, and Microsoft is an address where nothing answers: no test
 /// signs in for real.
 pub async fn start_daemon(bus: &TestBus, dir: &Path) -> konedrived::daemon::startup::Daemon {
@@ -41,7 +41,7 @@ async fn start_daemon_with(
 ) -> konedrived::daemon::startup::Daemon {
     let options = konedrived::daemon::manager::Options {
         endpoints,
-        wallet: Arc::new(konedrived::account::testing::MemoryWallet::default()),
+        secret_stores: Arc::new(konedrived::account::testing::SecretMemoryStore::default()).as_secret_service(),
         sign_in_timeout: Duration::from_secs(5),
         baloo: konedrived::desktop::baloo::Baloo::disabled,
         thumbnails: None,

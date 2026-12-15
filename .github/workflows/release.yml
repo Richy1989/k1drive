@@ -1,14 +1,16 @@
 # A release for every pushed tag vX.Y.Z: the tag is checked first (it is v and
 # the version in Cargo.toml, and its commit is on main); then the packages,
 # built once for every distribution, on x86_64 and on aarch64 (arm64), each on
-# GitHub's runner of its architecture: konedrive on Debian 12 (the oldest glibc)
-# and konedrive-kde on Debian 13 (the oldest Qt and KDE Frameworks), each as a
-# .deb, and both as RPMs made from the same programs and plugins; the package
-# repository of these packages and of the two releases before them, signed;
-# the packages installed from it in a clean container of every release they are
-# for, where the programs must start; then a GitHub Release for the tag, with
-# the packages, and the repository on GitHub Pages. No test of the code runs
-# here: the pull requests ran them (tests.yml). Run by hand (workflow_dispatch)
+# GitHub's runner of its architecture: the programs on Debian 12 (the oldest
+# glibc), as konedrived and konedrive, and the plugins on Debian 13 (the oldest
+# Qt and KDE Frameworks), as konedrive-kde, each as a .deb, and all three as
+# RPMs made from the same programs and plugins; the package repository of these
+# packages and of the two releases before them, signed; the packages installed
+# from it in a clean container of every release they are for, where the
+# programs must start, and the upgrade from the release before, for apt, dnf
+# and zypper, where the user's daemon must run on; then a GitHub Release for
+# the tag, with the packages, and the repository on GitHub Pages. No test of
+# the code runs here: the pull requests ran them (tests.yml). Run by hand (workflow_dispatch)
 # it is a dry run: the packages and the repository, signed with a key made for
 # the run, are kept as the run's artifacts, and nothing is released or
 # deployed. docs/releasing.md, docs/design/packaging.md.
@@ -95,8 +97,8 @@ jobs:
           } >>"$GITHUB_OUTPUT"
 
   # The daemon, konedrivectl and the window, on the oldest glibc of the
-  # releases: konedrive's .deb, and the programs for the RPM. Each
-  # architecture builds on its own runner; nothing is cross-compiled. Every
+  # releases: the .debs of konedrived and konedrive, and the programs for the
+  # RPMs. Each architecture builds on its own runner; nothing is cross-compiled. Every
   # artifact's name ends in the architecture, uname -m's word.
   build-konedrive:
     name: build-konedrive (${{ matrix.platform.arch }})
@@ -205,7 +207,7 @@ jobs:
           path: target/deb/prebuilt/
           if-no-files-found: error
 
-  # Both RPMs, for Fedora and openSUSE alike, from the programs and plugins
+  # The three RPMs, for Fedora and openSUSE alike, from the programs and plugins
   # built above for the same architecture: no compiler runs here. On that
   # architecture's runner too, so that rpmbuild reads and strips its objects
   # with its own tools.
@@ -289,7 +291,7 @@ jobs:
       - name: Check out
         uses: actions/checkout@v7
 
-      # Both architectures' packages, eight, side by side.
+      # Both architectures' packages, twelve, side by side.
       - name: Fetch this run's packages
         uses: actions/download-artifact@v8
         with:
@@ -394,9 +396,49 @@ jobs:
           rm site/artifact.tar
           sh scripts/check-packages.sh site "${{ needs.version.outputs.package_version }}" ${{ matrix.release.only }}
 
+  # The upgrade from the newest release in the package repository to this
+  # run's packages, while the user's daemon runs, once for each package manager:
+  # the package that holds the daemon changed in 0.3.99, and the scripts of the
+  # one before and the one after must keep it running on the new program
+  # (scripts/check-packages.sh, docs/design/packaging.md §4). In a container
+  # whose first process is systemd, which a job's own container cannot be: the
+  # runner's podman starts it.
+  upgrade:
+    name: upgrade ${{ matrix.release.name }}
+    needs: [version, repository]
+    strategy:
+      fail-fast: true
+      matrix:
+        release:
+          - { name: debian12, image: "docker.io/library/debian:12" }
+          - { name: leap16.0, image: "docker.io/opensuse/leap:16.0" }
+          - { name: fedora44, image: "docker.io/library/fedora:44" }
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Fetch the package repository
+        uses: actions/download-artifact@v8
+        with:
+          name: github-pages
+          path: site
+
+      - name: Upgrade while the daemon runs
+        env:
+          IMAGE: ${{ matrix.release.image }}
+          VERSION: ${{ needs.version.outputs.package_version }}
+        run: |
+          tar -xf site/artifact.tar -C site
+          rm site/artifact.tar
+          sudo podman run -d --name upgrade --systemd=always -v "$PWD:/work:ro" "$IMAGE" \
+            sh /work/scripts/check-packages.sh --boot
+          sudo podman exec upgrade sh /work/scripts/check-packages.sh /work/site "$VERSION" --upgrade
+
   # Only a release (the version job's RELEASE).
   publish:
-    needs: [version, install]
+    needs: [version, install, upgrade]
     if: needs.version.outputs.release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -414,7 +456,7 @@ jobs:
           name: github-pages
           path: site
 
-      # This release's packages, eight, as the repository has them: the RPMs
+      # This release's packages, twelve, as the repository has them: the RPMs
       # signed. The repository's other packages are earlier releases'.
       - name: Take this release's packages, and list their checksums
         run: |

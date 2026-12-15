@@ -1,5 +1,6 @@
-# KOneDrive's RPMs: two binary packages from one source.
-#   konedrive      the daemon, the command line and the window
+# KOneDrive's RPMs: three binary packages from one source.
+#   konedrived     the daemon and the command line, for any machine, a desktop or none
+#   konedrive      the window and the tray
 #   konedrive-kde  the Dolphin plugins, for KDE Plasma
 # Made by scripts/build-rpm.sh from the committed tree, in one of two ways:
 #   - from source, offline from vendored crates: a local build on Fedora;
@@ -35,7 +36,7 @@ Name:           konedrive
 # for any other build, and a changelog entry for it (docs/releasing.md).
 Version:        0.0.0
 Release:        1%{?dist}
-Summary:        OneDrive client with files on demand: the daemon, the command line and the window
+Summary:        OneDrive client with files on demand: the window and the tray
 
 # Only the project's own license. The binaries also link the vendored crates,
 # each under its own license (MIT, Apache-2.0 and others). A public build
@@ -86,11 +87,10 @@ BuildRequires:  systemd-rpm-macros
 
 # Every Requires: below that is not one of ours names a library or a package that Fedora and
 # openSUSE both have, since the release's RPMs serve both (docs/design/packaging.md).
-# The daemon mounts each OneDrive folder with fusermount3. Nothing of KDE or
-# Qt: that is all konedrive-kde's.
-Requires:       fuse3
-# The daemon checks the server's certificate against the system's roots.
-Requires:       ca-certificates
+# The window is a client of the daemon's own build: the D-Bus interfaces carry
+# no version (docs/design/desktop.md §2). Nothing of KDE or Qt: that is all
+# konedrive-kde's.
+Requires:       konedrived%{?_isa} = %{version}-%{release}
 # The window picks the folder through the desktop portal's file chooser, and a
 # backend of it draws the dialog. Where the desktop has its own (Plasma's -kde,
 # -kde6 on openSUSE; GNOME's -gnome) no other comes; elsewhere the GTK one,
@@ -118,24 +118,47 @@ Conflicts:      %{name}-kde < %{version}-%{release}
 %description
 KOneDrive shows your OneDrive as a folder of files at their real sizes; a file
 takes no space until something reads it, and reading it downloads it. This
+package is its window, with its tray icon and notifications, where OneDrive
+accounts are added and each one's folder, space, transfers and history are
+shown. The daemon and the konedrivectl command line are konedrived, and the
+Dolphin plugins for KDE Plasma are konedrive-kde. Each OneDrive is added
+read-only or for two-way sync, as you choose, and can be switched later.
+
+%package -n     konedrived
+Summary:        OneDrive client with files on demand: the daemon and the command line
+# The daemon mounts each OneDrive folder with fusermount3.
+Requires:       fuse3
+# The daemon checks the server's certificate against the system's roots.
+Requires:       ca-certificates
+# The user unit is Type=dbus, on the user's session bus, which a minimal system may lack:
+# Fedora's systemd does not require one. Fedora's dbus brings dbus-broker; openSUSE has no
+# dbus, and its daemons provide dbus-service.
+Requires:       (dbus or dbus-service)
+# A konedrive before 0.3.99 holds the daemon, konedrivectl, the unit and the
+# D-Bus activation file, which are this package's now: the two are upgraded
+# together, as apt's Breaks has it (docs/design/packaging.md §4).
+Conflicts:      %{name} < 0.3.99
+
+%description -n konedrived
+KOneDrive shows your OneDrive as a folder of files at their real sizes; a file
+takes no space until something reads it, and reading it downloads it. This
 package is its daemon, which runs as your user and serves the folder as a
-FUSE mount; the konedrivectl command line; and the window, with its tray icon
-and notifications, where OneDrive accounts are added and each one's folder,
-space, transfers and history are shown. The Dolphin plugins for KDE Plasma
-are konedrive-kde. Each OneDrive is added read-only or for two-way sync, as
-you choose, and can be switched later.
+FUSE mount, and the konedrivectl command line, which does all the window
+does. It needs no desktop: a server, or a machine reached over SSH, takes it
+alone. The window is konedrive, and the Dolphin plugins for KDE Plasma are
+konedrive-kde.
 
 %package        kde
 Summary:        KOneDrive for KDE Plasma: the Dolphin plugins
 # The plugins speak the D-Bus interfaces of the daemon's own build, which
-# carry no version (docs/design/desktop.md §2).
-Requires:       %{name}%{?_isa} = %{version}-%{release}
+# carry no version (docs/design/desktop.md §2). They open no window.
+Requires:       konedrived%{?_isa} = %{version}-%{release}
 Requires:       dolphin
 # The emblems are SVG: Qt's SVG library, whose package holds its icon engine
 # on Fedora and openSUSE.
 Requires:       libQt6Svg.so.6()(64bit)
 # Installed with the daemon where Dolphin is, from a repository.
-Supplements:    (%{name} and dolphin)
+Supplements:    (konedrived and dolphin)
 
 %description    kde
 Two Dolphin plugins for the KOneDrive folder: an emblem on each file that
@@ -223,28 +246,34 @@ if ! grep -aq org.konedrive.TokenExport %{buildroot}%{_bindir}/konedrived; then
 fi
 %endif
 
-%post
+# The unit's scripts are the package's that holds the unit. An upgrade from a
+# konedrive before 0.3.99, which held it, has that package's own scripts
+# restart the daemon as it goes (docs/design/packaging.md §4).
+%post -n konedrived
 %systemd_user_post konedrived.service
 
-%preun
+%preun -n konedrived
 # Removal only: every running daemon is stopped and disabled.
 %systemd_user_preun konedrived.service
 
-%postun
+%postun -n konedrived
 # Upgrade only: the daemon of every logged-in user restarts once the
 # transaction ends.
 %systemd_user_postun_with_restart konedrived.service
 
-# The license is the one document either package carries: the documentation is
-# the repository's, on GitHub (docs/design/packaging.md).
+# The license is the one document a package carries: the documentation is the
+# repository's, on GitHub (docs/design/packaging.md).
 %files
+%license LICENSE
+%{_bindir}/konedrive
+%{_datadir}/applications/org.konedrive.KOneDrive.desktop
+
+%files -n konedrived
 %license LICENSE
 %{_bindir}/konedrived
 %{_bindir}/konedrivectl
-%{_bindir}/konedrive
 %{_userunitdir}/konedrived.service
 %{_datadir}/dbus-1/services/org.konedrive.Daemon.service
-%{_datadir}/applications/org.konedrive.KOneDrive.desktop
 
 %files kde
 %license LICENSE

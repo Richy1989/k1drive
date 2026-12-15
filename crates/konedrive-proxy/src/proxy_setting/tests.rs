@@ -84,7 +84,7 @@ fn a_password_left_out_with_none_kept_is_refused() {
     assert_eq!(ProxyServer::parse("http://other.example:3128", "ann", "", Some(&kept)), Err(SettingRefusal::NoPassword));
     assert_eq!(ProxyServer::parse("http://proxy.example:3128", "bob", "", Some(&kept)), Err(SettingRefusal::NoPassword));
     assert_eq!(ProxyServer::parse("http://proxy.example:3128", "ann", "", None), Err(SettingRefusal::NoPassword));
-    // One the wallet could not give.
+    // One the secret store could not give.
     let unknown = with_login("http://proxy.example:3128", "ann", "");
     assert_eq!(ProxyServer::parse("http://proxy.example:3128", "ann", "", Some(&unknown)), Err(SettingRefusal::NoPassword));
     assert_eq!(SettingRefusal::NoPassword.to_string(), "give the proxy's password");

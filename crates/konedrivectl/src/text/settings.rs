@@ -1,5 +1,5 @@
-//! `settings`: what every account does on a metered connection and on battery, and the proxy it
-//! connects through.
+//! `settings`: what every account does on a metered connection and on battery, the proxy it
+//! connects through, and where the secrets are kept.
 
 /// `settings on-metered`'s answer.
 pub fn on_metered_text(pause: bool) -> &'static str {
@@ -35,5 +35,14 @@ pub fn proxy_text(proxy: &str, address: &str, user: &str) -> String {
         "manual" => shown,
         _ if address.is_empty() => shown,
         _ => format!("{shown}\nManual proxy, kept for later: {manual}"),
+    }
+}
+
+/// `settings secret-store`'s answer, for `Accounts.SecretStore` (`secret-service` or `files`).
+pub fn secret_store_text(store: &str) -> String {
+    match store {
+        "secret-service" => "Secrets: the Secret Service.".to_owned(),
+        "files" => "Secrets: files only you can read.".to_owned(),
+        other => format!("Secrets: {other}."),
     }
 }

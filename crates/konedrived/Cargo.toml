@@ -16,7 +16,7 @@ fault-injection = ["dep:wiremock", "dep:tempfile"]
 # hands out access tokens for the stress tests and the test-account harness. Off by default: the released package has no such interface, and
 # its `%build` refuses a daemon that names it. `scripts/dev-install.sh` turns it on.
 dev-tools = []
-# Tests only: the test support of `account/` (`account::testing`: a wallet in memory, one
+# Tests only: the test support of `account/` (`account::testing`: a secret store in memory, one
 # account with no accounts manager). The crate's own tests and `konedrivectl`'s turn it on;
 # no build that ships has it.
 testing = []
@@ -47,6 +47,8 @@ reqwest.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# The file of a manual proxy's password is named by its login's hash (`account::secret_file_store`).
+sha2.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "process", "signal"] }
 tokio-util.workspace = true

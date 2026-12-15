@@ -79,6 +79,8 @@ pub struct AccountList {
     /// `Accounts.ProxyUserName`: the user name the manual proxy is logged in with; empty for
     /// none.
     pub proxy_user_name: String,
+    /// `Accounts.SecretStore`: where the proxy's password is kept, `secret-service` or `files`.
+    pub secret_store: String,
     /// The manual proxy is being edited in Settings: from Edit, or from Manual chosen with
     /// none kept, until a Save goes through or Cancel. Settings shows Manual meanwhile,
     /// whatever `proxy` says.
@@ -126,6 +128,7 @@ impl AccountList {
             proxy: "system".to_owned(),
             proxy_address: String::new(),
             proxy_user_name: String::new(),
+            secret_store: "secret-service".to_owned(),
             manual_proxy_edit: None,
             newer_release: Default::default(),
             last_error: String::new(),
@@ -324,6 +327,7 @@ impl AccountList {
         take(properties, "Proxy", &mut self.proxy);
         take(properties, "ProxyAddress", &mut self.proxy_address);
         take(properties, "ProxyUserName", &mut self.proxy_user_name);
+        take(properties, "SecretStore", &mut self.secret_store);
         take(properties, "NewerRelease", &mut self.newer_release);
         let mut list: Option<Vec<OwnedObjectPath>> = None;
         if let Some(value) = properties.get("List").and_then(|value| value.try_clone().ok()) {

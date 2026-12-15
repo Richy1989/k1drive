@@ -789,7 +789,7 @@ async fn an_item_read_again_is_given_back_under_the_id_that_was_asked() {
 /// A configuration of its own in a temporary directory, with the accounts `Mine` and
 /// `Other`: the record of `Mine`'s drive, and `Other`'s id.
 async fn open_config(directory: &std::path::Path) -> (DriveRecord, crate::config::AccountId) {
-    let config = Arc::new(crate::config::ConfigStore::open(&crate::config::Paths::in_dir(directory), async { false }).await);
+    let config = Arc::new(crate::config::ConfigStore::open(&crate::config::Paths::in_dir(directory)));
     let mine = config.add_account("Mine").expect("an account").id;
     let other = config.add_account("Other").expect("another account").id;
     (DriveRecord { store: config, account: mine, recorded: None }, other)

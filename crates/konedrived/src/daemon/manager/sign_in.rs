@@ -15,12 +15,12 @@ use tokio::sync::oneshot;
 use zbus::zvariant::{ObjectPath, OwnedObjectPath};
 use zbus::Connection;
 
-use super::unowned_tokens::WALLET_ANSWER;
+use super::unowned_tokens::STORE_ANSWER;
 use super::{follow_mode, remove_account_dir, Account, AccountManager, ManagerError};
 use crate::account::account_trouble::SignInFailure;
 use crate::account::attempt::{self, Attempt, BrowserAttempt, DeviceCodeAttempt, SignedIn, UserCode};
 use crate::account::{claim_new, new_account_access, signed_in_sentence, NewAccountAccess, Refused};
-use crate::account::secret::Slot;
+use crate::account::secret::SecretId;
 use crate::cloud_service::CloudService;
 use crate::config::{AccountId, AppRegistration, Mode};
 
@@ -45,7 +45,7 @@ struct UnderWay {
 /// How far [`AccountManager::make_signed_in`] got with an account before a step failed.
 #[derive(Clone, Copy)]
 enum Unfinished {
-    /// The wallet refused its token, and it is not listed.
+    /// The secret store refused its token, and it is not listed.
     TokenNotStored,
     /// Listed, with its token stored, and not put on the bus.
     NotOnBus,
@@ -151,7 +151,7 @@ impl AccountManager {
     /// `Accounts.CancelSignIn`: ends the sign-in `number` as `cancelled`, and says whether
     /// it did. `false` for a number that is not under way — ended already, or being made
     /// an account: then nothing changes, and for the second `signed-in` or `failed`
-    /// follows. It waits for nothing: not for a change of the accounts, nor for the wallet.
+    /// follows. It waits for nothing: not for a change of the accounts, nor for the secret store.
     pub(crate) async fn cancel_sign_in(&self, number: u32) -> bool {
         self.end_sign_in(Some(number)).await
     }
@@ -241,14 +241,14 @@ impl AccountManager {
     ///    the check, and the entry it allows, with its label, drive, `login_hint`, app
     ///    registration and the mode of `access`.
     ///    Refused, nothing was made.
-    /// 2. The account built, its token stored and its session signed in. The wallet is
+    /// 2. The account built, its token stored and its session signed in. The secret store is
     ///    asked with `changing` held (limitations log A31).
     /// 3. Listed, and put on the bus.
     ///
     /// A step that fails takes back what the steps before it made. The entry is written
     /// before the token is stored, so that a daemon that stops in between leaves a
     /// signed-out account anybody can see, sign in again or remove — never a token in the
-    /// wallet that no account owns.
+    /// secret store that no account owns.
     async fn make_signed_in(
         &self,
         connection: &Connection,
@@ -298,23 +298,23 @@ impl AccountManager {
     /// on the bus, no stored token, no entry in `config.toml`, no directory. `unfinished`
     /// says how far the making got.
     ///
-    /// A stored token the wallet does not let go of stays, and so does the account's
+    /// A stored token the secret store does not let go of stays, and so does the account's
     /// directory: it is the record by which the next start finds the token and deletes it,
     /// and the directory after it (`AccountManager::remove_unowned_tokens`).
     async fn unmake(&self, account: &Account, connection: &Connection, unfinished: Unfinished) {
         self.unexport(connection, account, true).await;
         let token_left = match unfinished {
             // No delete, which could only show the unlock prompt that refused the token once
-            // more. A store that failed may still have stored it, its reply lost: the wallet
+            // more. A store that failed may still have stored it, its reply lost: the secret store
             // is asked, with no unlock, and only one that says it has the token keeps the
             // directory. One that cannot say failed the store the same way.
             Unfinished::TokenNotStored => {
-                let slot = Slot::Account(account.id.clone());
-                let stored = matches!(tokio::time::timeout(WALLET_ANSWER, self.options.wallet.exists(&slot)).await, Ok(Ok(true)));
+                let slot = SecretId::AccountToken(account.id.clone());
+                let stored = matches!(tokio::time::timeout(STORE_ANSWER, self.secret_store().exists(&slot)).await, Ok(Ok(true)));
                 if stored {
                     tracing::warn!(
-                        "the wallet kept the refresh token of the account {}, which could not be added, though it refused \
-                         it; it is deleted at the next start that finds the wallet open",
+                        "the secret store kept the refresh token of the account {}, which could not be added, though it refused \
+                         it; it is deleted at the next start that finds the secret store open",
                         account.id
                     );
                 }
@@ -327,7 +327,7 @@ impl AccountManager {
                     Err(e) => {
                         tracing::warn!(
                             "cannot delete the refresh token of the account {}, which could not be added: {e}; it is deleted at \
-                             the next start that finds the wallet open",
+                             the next start that finds the secret store open",
                             account.id
                         );
                         true

@@ -6,7 +6,7 @@
     <!-- An access token of this account that can change nothing: about an
          hour of Files.Read on its drive, whatever the account's mode — for a
          read-write account, one obtained by a refresh that asks for
-         Files.Read only. Never the refresh token, which stays in the wallet.
+         Files.Read only. Never the refresh token, which stays in the secret store.
          Refused NotSignedIn when there is none. -->
     <method name="ReadOnly">
       <arg name="token" type="s" direction="out"/>

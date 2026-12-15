@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds the RPM packages from the committed tree (HEAD), as yourself: no root.
 #
-#     scripts/build-rpm.sh                   # both binary packages and the source RPM
+#     scripts/build-rpm.sh                   # the three binary packages and the source RPM
 #     scripts/build-rpm.sh --sources-only    # only the source tarballs
 #     scripts/build-rpm.sh --version X.Y.Z   # a release (the release workflow): X.Y.Z must be
 #                                            # the version in Cargo.toml, and not X.Y.99
@@ -199,7 +199,7 @@ echo
 echo "Built ($version-$package_release$([ "$dev_tools" = yes ] && echo ", with dev-tools")):"
 find "$top/RPMS" "$top/SRPMS" -name '*.rpm' | sort
 echo
-echo "Install both packages (see docs/user-guide.md, \"Install\"):"
-echo "    sudo dnf install $top/RPMS/*/konedrive-*$version-$package_release.*.rpm"
+echo "Install the packages (see docs/user-guide.md, \"Install\"):"
+echo "    sudo dnf install $top/RPMS/*/konedrive*-$version-$package_release.*.rpm"
 echo "Over an installed build of the same version, such as another build of main:"
-echo "    sudo dnf reinstall $top/RPMS/*/konedrive-*$version-$package_release.*.rpm"
+echo "    sudo dnf reinstall $top/RPMS/*/konedrive*-$version-$package_release.*.rpm"

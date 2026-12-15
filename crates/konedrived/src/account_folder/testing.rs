@@ -150,11 +150,7 @@ impl FolderAccount for Account {
 pub fn persist(file: &Path) -> Persist {
     assert_eq!(file.file_name().and_then(|n| n.to_str()), Some("config.toml"));
     let paths = crate::config::Paths::in_dir(file.parent().unwrap());
-    // `open` awaits nothing but the wallet check, which here is ready.
-    let opening = std::pin::pin!(ConfigStore::open(&paths, async { false }));
-    let std::task::Poll::Ready(store) = opening.poll(&mut std::task::Context::from_waker(std::task::Waker::noop())) else {
-        unreachable!("ConfigStore::open waited")
-    };
+    let store = ConfigStore::open(&paths);
     let account = match store.snapshot().accounts.first() {
         Some(account) => account.id.clone(),
         None => store.add_account("Personal").map(|a| a.id).unwrap_or_else(|_| crate::config::AccountId::new("0123456789ab")),

@@ -41,8 +41,8 @@ async fn every_property_on_the_bus_is_a_row_of_the_table() {
 
     // The account's: `Id` never changes.
     let dir = tempfile::tempdir().unwrap();
-    let wallet = std::sync::Arc::new(konedrive_oauth::secret::MemoryStore::default());
-    let account = crate::account::testing::single_account(dir.path(), konedrive_onedrive::sign_in::Endpoints::microsoft(), wallet, std::time::Duration::from_secs(1)).await.unwrap();
+    let secret_store = std::sync::Arc::new(konedrive_oauth::secret::RefreshTokenMemoryStore::default());
+    let account = crate::account::testing::single_account(dir.path(), konedrive_onedrive::sign_in::Endpoints::microsoft(), secret_store, std::time::Duration::from_secs(1)).await.unwrap();
     assert!(account::PROPERTIES.iter().all(|row| row.interface() == ACCOUNT_INTERFACE_NAME));
     let account_rows: BTreeSet<String> = account::PROPERTIES.iter().map(|row| row.name().to_owned()).collect();
     assert_eq!(account_rows.len(), account::PROPERTIES.len(), "no name is there twice");

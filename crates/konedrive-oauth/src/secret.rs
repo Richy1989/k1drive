@@ -1,4 +1,4 @@
-//! The refresh token's store, as the token manager sees it. The daemon keeps it in the wallet;
+//! The refresh token's store, as the token manager sees it. The daemon keeps it in the secret store;
 //! tests keep it in memory.
 
 #[cfg(any(test, feature = "testing"))]
@@ -11,7 +11,7 @@ pub enum SecretError {
     /// No Secret Service provider on the session bus.
     #[error("no secret storage available: {0}")]
     Unavailable(String),
-    /// The wallet is locked and the user did not unlock it.
+    /// The secret store is locked and the user did not unlock it.
     #[error("secret storage is locked")]
     Locked,
     #[error("secret storage error: {0}")]
@@ -20,14 +20,14 @@ pub enum SecretError {
 
 /// One account's refresh token, as its services see it.
 #[async_trait]
-pub trait SecretStore: Send + Sync {
-    /// Whether a refresh token is stored. Must not require unlocking the wallet.
+pub trait RefreshTokenStore: Send + Sync {
+    /// Whether a refresh token is stored. Must not require unlocking the secret store.
     async fn exists(&self) -> Result<bool, SecretError>;
-    /// Reads the refresh token; the wallet may prompt the user to unlock it.
+    /// Reads the refresh token; the secret store may prompt the user to unlock it.
     async fn load(&self) -> Result<Option<String>, SecretError>;
     async fn store(&self, refresh_token: &str) -> Result<(), SecretError>;
     async fn delete(&self) -> Result<(), SecretError>;
-    /// Who the token belongs to, for the label of the wallet item stored from now on. Does
+    /// Who the token belongs to, for the label of the secret stored from now on. Does
     /// nothing by default.
     fn describe(&self, _email: &str) {}
 }
@@ -35,20 +35,20 @@ pub trait SecretStore: Send + Sync {
 /// In-memory store of one token, for tests.
 #[cfg(any(test, feature = "testing"))]
 #[derive(Default)]
-pub struct MemoryStore {
+pub struct RefreshTokenMemoryStore {
     token: Mutex<Option<String>>,
     locked: Mutex<bool>,
 }
 
 #[cfg(any(test, feature = "testing"))]
-impl MemoryStore {
+impl RefreshTokenMemoryStore {
     pub fn with_token(token: &str) -> Self {
         let store = Self::default();
         *crate::lock(&store.token) = Some(token.to_owned());
         store
     }
 
-    /// Simulates a locked wallet whose unlock prompt the user refuses: nothing is read or
+    /// Simulates a locked secret store whose unlock prompt the user refuses: nothing is read or
     /// stored.
     pub fn set_locked(&self, locked: bool) {
         *crate::lock(&self.locked) = locked;
@@ -61,7 +61,7 @@ impl MemoryStore {
 
 #[cfg(any(test, feature = "testing"))]
 #[async_trait]
-impl SecretStore for MemoryStore {
+impl RefreshTokenStore for RefreshTokenMemoryStore {
     async fn exists(&self) -> Result<bool, SecretError> {
         Ok(crate::lock(&self.token).is_some())
     }

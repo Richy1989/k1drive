@@ -19,7 +19,7 @@ use url::Url;
 use crate::account::{AccountError, AccountService, Siblings};
 use sign_in::SignIns;
 use crate::config::{AccountConfig, AccountId, AccountPaths, ConfigError, ConfigStore, ConfigTrouble, OnBattery, Paths};
-use crate::account::secret::{AccountSecrets, Wallet};
+use crate::account::secret::{AccountSecrets, SecretStores};
 use crate::desktop::baloo::Baloo;
 use crate::account_folder::menu::{self, Menu};
 use crate::account_folder::registry::Registry;
@@ -47,12 +47,14 @@ pub fn no_drive() -> DriveOf {
 
 /// What the daemon's accounts are made with. `main` gives Microsoft, the Secret Service, the
 /// real `balooctl6`, the freedesktop thumbnail cache, each account's own drive, the
-/// process's proxy variables and GitHub; a test gives wiremock, a wallet in memory
-/// (`account::testing::MemoryWallet`), [`Baloo::disabled`], no thumbnails, the drive its
+/// process's proxy variables and GitHub; a test gives wiremock, stores in memory
+/// (`account::testing::SecretMemoryStore`), [`Baloo::disabled`], no thumbnails, the drive its
 /// folders show, or none, no proxy variables, and no check for a newer release.
 pub struct Options {
     pub endpoints: Endpoints,
-    pub wallet: Arc<dyn Wallet>,
+    /// The Secret Service and the files; `config.toml`'s `secret_store` says which one keeps
+    /// the secrets.
+    pub secret_stores: SecretStores,
     pub sign_in_timeout: Duration,
     /// Each account's Baloo.
     pub baloo: fn() -> Baloo,
@@ -188,9 +190,13 @@ pub struct AccountManager {
     /// in none of the lists above.
     sign_ins: Mutex<SignIns>,
     /// [`add`](Self::add), `SignIn` and the making of its account, `Remove`,
-    /// `SetPauseOnMetered`, `SetOnBattery`, `SetProxy` and `SetManualProxy`, and the taking of
-    /// the manual proxy's password from the wallet, one at a time.
+    /// `SetPauseOnMetered`, `SetOnBattery`, `SetProxy`, `SetManualProxy` and `SetSecretStore`,
+    /// and the taking of
+    /// the manual proxy's password from the secret store, one at a time.
     changing: tokio::sync::Mutex<()>,
+    /// How many switches of the secret store this daemon made: a password read before one is
+    /// not taken, though the switches came back to the store it was read from.
+    secret_store_switches: std::sync::atomic::AtomicU64,
     /// `Accounts.NewerRelease`: what the check for a newer release found.
     newer_release: watch::Sender<Option<NewerRelease>>,
     /// Cancelled when the manager goes, and the check for a newer release with it.
@@ -223,6 +229,7 @@ impl AccountManager {
             accounts: watch::Sender::new(Vec::new()),
             sign_ins: Mutex::new(SignIns::default()),
             changing: tokio::sync::Mutex::new(()),
+            secret_store_switches: std::sync::atomic::AtomicU64::new(0),
             newer_release: watch::Sender::new(None),
             release_check: CancellationToken::new(),
         })
@@ -287,7 +294,7 @@ impl AccountManager {
     }
 
     /// Loads every account `config.toml` holds, in file order (`docs/design/accounts.md` §3.2, step 4):
-    /// the session restored from the wallet and the cache, and its folder taken up, down
+    /// the session restored from the secret store and the cache, and its folder taken up, down
     /// until [`resume_all`](Self::resume_all) brings it up. An account that repeats an earlier one's id, label, drive
     /// or folder is loaded but held back (§4.2); one whose id cannot name an object or a
     /// directory, or repeats an id, is not loaded at all, and `Accounts.LastError` says so.
@@ -326,7 +333,7 @@ impl AccountManager {
         if let Err(e) = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&paths.dir) {
             tracing::warn!("cannot create {}: {e}", paths.dir.display());
         }
-        let secrets = Arc::new(AccountSecrets::new(Arc::clone(&self.options.wallet), Arc::clone(&self.config), &entry.id));
+        let secrets = Arc::new(AccountSecrets::new(self.options.secret_stores.clone(), Arc::clone(&self.config), &entry.id));
         let account = AccountService::new(
             Arc::clone(&self.config),
             &entry.id,
@@ -425,20 +432,25 @@ impl AccountManager {
     /// `Folder.Unregister` forgets it — never refused for what is unsent: the caller warns
     /// first, by `UploadQueue.UnsentCount()` —, its tree
     /// store with it — then a sign-in under way cancelled, the refresh token and the cached
-    /// name and quota deleted, the account taken out of `config.toml`, its directory deleted
+    /// name and quota deleted, the account taken out of `config.toml`, its token deleted from
+    /// the store not in use too, where a switch may have left it, its directory deleted
     /// with what is left in it, and its object off the bus. The folder's files and the
-    /// kept copies are kept.
+    /// kept copies are kept. A store not in use that does not delete the token keeps the
+    /// directory, the record by which a start deletes it (§4.4); the account is removed all
+    /// the same.
     ///
     /// A removal that fails after the account was retired — the sign-in cannot be deleted,
     /// or the account cannot be taken out of `config.toml` — leaves the account as an
     /// account: listed, taking a folder, a sign-in and a mode again, and removable again.
     /// What the steps before did is not taken back (a folder forgotten is unmounted, and
     /// its tree store is gone), and the refusal, under the name
-    /// the failure always had, says what was done.
+    /// the failure always had, says what was done. Refused before any step, with
+    /// `Accounts.LastError`'s sentence, while `config.toml` is poisoned or names a secret store
+    /// this version does not know, whose sign-in could not be deleted (§9).
     pub(crate) async fn remove(&self, path: &ObjectPath<'_>, connection: &Connection) -> Result<(), ManagerError> {
         let _changing = self.changing.lock().await;
         let account = self.account(path).ok_or_else(|| ManagerError::NoAccount(path.to_string()))?;
-        if self.config.is_poisoned() {
+        if self.config.is_poisoned() || self.config.secret_store().kind().is_none() {
             return Err(ManagerError::Failed(self.config.last_error()));
         }
         // Retired first, each under its own lock, so that no call on the account's own
@@ -461,7 +473,15 @@ impl AccountManager {
             tracing::error!("{error}");
             return Err(error);
         }
-        remove_account_dir(&account.paths.dir);
+        match self.delete_token_from_store_not_in_use(&account.id).await {
+            Ok(()) => {
+                remove_account_dir(&account.paths.dir);
+            }
+            Err(why) => tracing::warn!(
+                "the refresh token of the account {} may be left: {why}; its directory stays until a start deletes it",
+                account.id
+            ),
+        }
         self.unexport(connection, &account, false).await;
         self.unlist(&account);
         self.siblings.remove(&account.id);
@@ -768,6 +788,8 @@ fn itself<'a>(folders: &'a [(Arc<Account>, PathBuf)], real: &[Option<PathBuf>], 
 
 mod manual_proxy;
 pub use manual_proxy::ProxyConfiguration;
+mod secret_store_switch;
+pub use secret_store_switch::SecretStoreSwitch;
 mod sign_in;
 #[cfg(test)]
 mod tests;

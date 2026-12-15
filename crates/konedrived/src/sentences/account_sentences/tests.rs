@@ -51,7 +51,7 @@ fn each_refusal_of_a_sign_in_says_why() {
             "This account is 'Work' (w@example.com). You signed in as a different Microsoft account; to connect that one, \
              add a new account.",
         ),
-        (Refused::NotStored { detail: "the wallet is locked".into() }, "the wallet is locked"),
+        (Refused::NotStored { detail: "the secret store is locked".into() }, "the secret store is locked"),
         (Refused::NotSaved { detail: "config.toml cannot be written".into() }, "config.toml cannot be written"),
         (Refused::NotMade { detail: "no directory".into() }, "no directory"),
         (Refused::NotOnBus { detail: "name taken".into() }, "cannot put the account on the bus: name taken"),
@@ -89,7 +89,7 @@ fn each_failure_of_a_switch_to_read_write_says_the_account_stays_read_only() {
             ReadWriteFailure::ConfigUnreadable,
             "config.toml cannot be read now, so the switch to read-write was not saved; the account stays read-only.".to_owned(),
         ),
-        (ReadWriteFailure::NotStored { detail: "the wallet is locked".into() }, "the wallet is locked; the account stays read-only.".to_owned()),
+        (ReadWriteFailure::NotStored { detail: "the secret store is locked".into() }, "the secret store is locked; the account stays read-only.".to_owned()),
         (ReadWriteFailure::NotSaved { detail: "config.toml cannot be written".into() }, "config.toml cannot be written".to_owned()),
     ];
     for (failure, sentence) in said {

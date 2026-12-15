@@ -13,8 +13,8 @@ use futures_util::StreamExt;
 use konedrive_dbus::accounts::{AccountProxy, AccountsProxy, FolderProxy};
 use konedrive_dbus::testing::TestBus;
 use konedrive_dbus::{ACCOUNT_INTERFACE_NAME, FOLDER_INTERFACE_NAME};
-use konedrived::account::secret::Slot;
-use konedrived::account::testing::MemoryWallet;
+use konedrived::account::secret::SecretId;
+use konedrived::account::testing::SecretMemoryStore;
 use konedrived::config::AccountId;
 use wiremock::MockServer;
 
@@ -25,7 +25,7 @@ struct Setup {
     manager: AccountsProxy<'static>,
     proxy: AccountProxy<'static>,
     id: String,
-    wallet: Arc<MemoryWallet>,
+    secret_store: Arc<SecretMemoryStore>,
     client: zbus::Connection,
     _daemon: konedrived::daemon::startup::Daemon,
     _server: MockServer,
@@ -39,14 +39,14 @@ async fn setup(sign_in_timeout: Duration) -> Setup {
     let server = MockServer::start().await;
     mock_microsoft(&server).await;
     let dir = tempfile::tempdir().unwrap();
-    let wallet = Arc::new(MemoryWallet::default());
-    let daemon = start_daemon(&bus, dir.path(), endpoints(&server), wallet.clone(), sign_in_timeout).await;
+    let secret_store = Arc::new(SecretMemoryStore::default());
+    let daemon = start_daemon(&bus, dir.path(), endpoints(&server), secret_store.clone(), sign_in_timeout).await;
     let client = bus.connect().await;
     let manager = AccountsProxy::new(&client).await.unwrap();
     let path = daemon.manager.add("Personal", &daemon.connection).await.unwrap().path.clone();
     let id = path.as_str().rsplit('/').next().unwrap().to_owned();
     let proxy = AccountProxy::new(&client, path).await.unwrap();
-    Setup { manager, proxy, id, wallet, client, _daemon: daemon, _server: server, _dir: dir, _bus: bus }
+    Setup { manager, proxy, id, secret_store, client, _daemon: daemon, _server: server, _dir: dir, _bus: bus }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -138,14 +138,14 @@ async fn sign_in_and_out_over_dbus() {
     assert_eq!(proxy.display_name().await.unwrap(), "Test User");
     assert_eq!(proxy.email().await.unwrap(), "test@outlook.com");
     assert_eq!(proxy.quota_used().await.unwrap(), 1073741824);
-    let item = Slot::Account(AccountId::new(s.id.clone()));
-    assert_eq!(s.wallet.current(&item).as_deref(), Some("RT1"));
-    assert_eq!(s.wallet.label(&item).as_deref(), Some("KOneDrive: test@outlook.com"));
+    let item = SecretId::AccountToken(AccountId::new(s.id.clone()));
+    assert_eq!(s.secret_store.current(&item).as_deref(), Some("RT1"));
+    assert_eq!(s.secret_store.label(&item).as_deref(), Some("KOneDrive: test@outlook.com"));
 
     proxy.sign_out().await.unwrap();
     eventually("signed-out", || async move { proxy.state().await.unwrap() == "signed-out" }).await;
     assert_eq!(proxy.display_name().await.unwrap(), "");
-    assert_eq!(s.wallet.current(&item), None);
+    assert_eq!(s.secret_store.current(&item), None);
 }
 
 /// One change of the account's state is one `PropertiesChanged`, carrying every property it

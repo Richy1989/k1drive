@@ -9,7 +9,7 @@ use konedrived::account::testing::single_account;
 use konedrived::account::AccountService;
 use konedrived::config::{AccountId, AppRegistration, ConfigError, ConfigStore, Paths, Tenant};
 use konedrive_onedrive::sign_in::Endpoints;
-use konedrive_oauth::secret::MemoryStore;
+use konedrive_oauth::secret::RefreshTokenMemoryStore;
 use konedrived::account::state::{AccountSnapshot, StateHandle};
 use serde_json::json;
 use url::Url;
@@ -129,7 +129,7 @@ pub async fn mock_device_code_poll(server: &MockServer, answer: Option<&str>, ti
 pub struct Fixture {
     pub server: MockServer,
     pub dir: tempfile::TempDir,
-    pub store: Arc<MemoryStore>,
+    pub store: Arc<RefreshTokenMemoryStore>,
     pub svc: Arc<AccountService>,
 }
 
@@ -138,8 +138,8 @@ impl Fixture {
         let server = MockServer::start().await;
         mock_microsoft(&server).await;
         let dir = tempfile::tempdir().unwrap();
-        let store = Arc::new(MemoryStore::default());
-        let config = ConfigStore::open(&Paths::in_dir(dir.path()), async { false }).await;
+        let store = Arc::new(RefreshTokenMemoryStore::default());
+        let config = ConfigStore::open(&Paths::in_dir(dir.path()));
         let id = config.add_account("Personal").unwrap().id;
         give_registration(&config, &id, &own_registration());
         let svc = single_account(dir.path(), endpoints(&server), store.clone(), sign_in_timeout).await.unwrap();
@@ -158,18 +158,18 @@ pub fn cache_of(dir: &Path, svc: &AccountService) -> PathBuf {
 }
 
 /// The daemon as `main` starts it (`accounts::start`), on a private bus: its files in
-/// `dir`, Microsoft at `endpoints`, `wallet` for the Secret Service, neither Baloo nor
+/// `dir`, Microsoft at `endpoints`, `secret_store` for the Secret Service, neither Baloo nor
 /// thumbnails, and local folders only (`Options::drive` gives none).
 pub async fn start_daemon(
     bus: &konedrive_dbus::testing::TestBus,
     dir: &Path,
     endpoints: Endpoints,
-    wallet: Arc<konedrived::account::testing::MemoryWallet>,
+    secret_store: Arc<konedrived::account::testing::SecretMemoryStore>,
     sign_in_timeout: Duration,
 ) -> konedrived::daemon::startup::Daemon {
     let options = konedrived::daemon::manager::Options {
         endpoints,
-        wallet,
+        secret_stores: secret_store.as_secret_service(),
         sign_in_timeout,
         baloo: konedrived::desktop::baloo::Baloo::disabled,
         thumbnails: None,

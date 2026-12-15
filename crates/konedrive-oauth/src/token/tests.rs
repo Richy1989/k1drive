@@ -10,7 +10,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
 use crate::oauth_client::OAuthEndpoints;
-use crate::secret::MemoryStore;
+use crate::secret::RefreshTokenMemoryStore;
 
 /// A service's scopes as OneDrive's are: `Files.Read` for a read-only account, and a scope that
 /// names a write is no read-only one.
@@ -64,7 +64,7 @@ impl RefreshReport for StateHandle {
     }
 }
 
-fn manager(server: &MockServer, store: Arc<MemoryStore>) -> (TokenManager, StateHandle) {
+fn manager(server: &MockServer, store: Arc<RefreshTokenMemoryStore>) -> (TokenManager, StateHandle) {
     let state = StateHandle(Arc::new(std::sync::Mutex::new(AccountSnapshot { state: SignInState::SignedIn, last_error: String::new() })));
     let tokens = TokenManager::new(store, state.clone(), &SCOPES);
     tokens.set_oauth(Some(client(server, "common", "cid")));
@@ -95,7 +95,7 @@ async fn a_refresh_asks_for_the_installed_scope_and_reports_the_grant() {
         .expect(1)
         .mount(&server)
         .await;
-    let (tokens, _) = manager(&server, Arc::new(MemoryStore::with_token("RT0")));
+    let (tokens, _) = manager(&server, Arc::new(RefreshTokenMemoryStore::with_token("RT0")));
     let oauth = tokens.oauth.lock().unwrap().clone().unwrap();
     tokens.set_oauth(Some(oauth.with_scope(SCOPES.read_write)));
     let granted = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -115,7 +115,7 @@ async fn a_refresh_asks_for_the_installed_scope_and_reports_the_grant() {
 async fn no_refresh_starts_during_a_commit_and_it_seeds_only_when_it_succeeds() {
     let server = MockServer::start().await;
     mock_refresh(&server, 200, rotated(), 0).await;
-    let (tokens, _) = manager(&server, Arc::new(MemoryStore::with_token("RT0")));
+    let (tokens, _) = manager(&server, Arc::new(RefreshTokenMemoryStore::with_token("RT0")));
     tokens.seed(&response("AT-OLD", 3600)).await;
     let refused: Result<(), &str> = tokens.commit_as(&scoped("AT-NEW", "Files.ReadWrite"), SCOPES.read_only, || Err("refused")).await;
     assert!(refused.is_err());
@@ -142,7 +142,7 @@ async fn a_token_asked_for_under_another_scope_is_refreshed_down() {
         .expect(1)
         .mount(&server)
         .await;
-    let (tokens, _) = manager(&server, Arc::new(MemoryStore::with_token("RT0")));
+    let (tokens, _) = manager(&server, Arc::new(RefreshTokenMemoryStore::with_token("RT0")));
     tokens.seed_as(&response("AT-RW", 3600), SCOPES.read_write).await;
     assert_eq!(tokens.access_token().await.unwrap(), "AT-RO");
     assert_eq!(tokens.access_token().await.unwrap(), "AT-RO", "cached from then on");
@@ -164,7 +164,7 @@ async fn the_read_only_token_is_a_subset_refresh_when_the_account_can_write() {
         .expect(1)
         .mount(&server)
         .await;
-    let store = Arc::new(MemoryStore::with_token("RT0"));
+    let store = Arc::new(RefreshTokenMemoryStore::with_token("RT0"));
     let (tokens, _) = read_write_manager(&server, store.clone());
     tokens.seed(&scoped("AT-RW", "Files.ReadWrite User.Read")).await;
     assert_eq!(tokens.read_only_token().await.unwrap(), "AT-RO");
@@ -180,7 +180,7 @@ async fn the_read_only_token_is_a_subset_refresh_when_the_account_can_write() {
 async fn a_read_only_token_that_can_write_is_refused() {
     let server = MockServer::start().await;
     mock_refresh(&server, 200, json!({"access_token": "AT-RW2", "expires_in": 3600, "scope": "Files.ReadWrite"}), 1).await;
-    let (tokens, _) = read_write_manager(&server, Arc::new(MemoryStore::with_token("RT0")));
+    let (tokens, _) = read_write_manager(&server, Arc::new(RefreshTokenMemoryStore::with_token("RT0")));
     tokens.seed(&scoped("AT-RW", "Files.ReadWrite User.Read")).await;
     assert!(matches!(tokens.read_only_token().await, Err(AuthError::Transient(_))));
 }
@@ -190,7 +190,7 @@ fn scoped(access: &str, scope: &str) -> TokenResponse {
 }
 
 /// [`manager`], refreshing for a read-write account.
-fn read_write_manager(server: &MockServer, store: Arc<MemoryStore>) -> (TokenManager, StateHandle) {
+fn read_write_manager(server: &MockServer, store: Arc<RefreshTokenMemoryStore>) -> (TokenManager, StateHandle) {
     let (tokens, state) = manager(server, store);
     let oauth = tokens.oauth.lock().unwrap().clone().unwrap();
     tokens.set_oauth(Some(oauth.with_scope(SCOPES.read_write)));
@@ -215,7 +215,7 @@ fn rotated() -> serde_json::Value {
 async fn fresh_cached_token_needs_no_request() {
     let server = MockServer::start().await;
     mock_refresh(&server, 200, rotated(), 0).await;
-    let (tokens, _) = manager(&server, Arc::new(MemoryStore::with_token("RT0")));
+    let (tokens, _) = manager(&server, Arc::new(RefreshTokenMemoryStore::with_token("RT0")));
     tokens.seed(&response("AT0", 3600)).await;
     assert_eq!(tokens.access_token().await.unwrap(), "AT0");
 }
@@ -224,7 +224,7 @@ async fn fresh_cached_token_needs_no_request() {
 async fn near_expiry_refreshes_and_stores_the_rotated_token() {
     let server = MockServer::start().await;
     mock_refresh(&server, 200, rotated(), 1).await;
-    let store = Arc::new(MemoryStore::with_token("RT0"));
+    let store = Arc::new(RefreshTokenMemoryStore::with_token("RT0"));
     let (tokens, _) = manager(&server, store.clone());
     tokens.seed(&response("AT0", 60)).await;
     assert_eq!(tokens.access_token().await.unwrap(), "AT1");
@@ -235,7 +235,7 @@ async fn near_expiry_refreshes_and_stores_the_rotated_token() {
 async fn concurrent_callers_share_one_refresh() {
     let server = MockServer::start().await;
     mock_refresh(&server, 200, rotated(), 1).await;
-    let (tokens, _) = manager(&server, Arc::new(MemoryStore::with_token("RT0")));
+    let (tokens, _) = manager(&server, Arc::new(RefreshTokenMemoryStore::with_token("RT0")));
     let tokens = Arc::new(tokens);
     let calls: Vec<_> = (0..10)
         .map(|_| {
@@ -252,7 +252,7 @@ async fn concurrent_callers_share_one_refresh() {
 async fn a_late_rejection_of_a_renewed_token_keeps_the_new_one() {
     let server = MockServer::start().await;
     mock_refresh(&server, 200, rotated(), 1).await;
-    let (tokens, _) = manager(&server, Arc::new(MemoryStore::with_token("RT0")));
+    let (tokens, _) = manager(&server, Arc::new(RefreshTokenMemoryStore::with_token("RT0")));
     tokens.seed(&response("AT0", 3600)).await;
     tokens.reject("AT0").await;
     assert_eq!(tokens.access_token().await.unwrap(), "AT1", "the rejected token is renewed");
@@ -264,7 +264,7 @@ async fn a_late_rejection_of_a_renewed_token_keeps_the_new_one() {
 async fn invalid_grant_signs_out() {
     let server = MockServer::start().await;
     mock_refresh(&server, 400, json!({"error": "invalid_grant", "error_description": "expired"}), 1).await;
-    let store = Arc::new(MemoryStore::with_token("RT0"));
+    let store = Arc::new(RefreshTokenMemoryStore::with_token("RT0"));
     let (tokens, state) = manager(&server, store.clone());
     assert_eq!(tokens.access_token().await, Err(AuthError::SignedOut));
     assert_eq!(store.current(), None);
@@ -277,7 +277,7 @@ async fn invalid_grant_signs_out() {
 #[tokio::test]
 async fn a_token_endpoint_that_does_not_answer_is_unreachable_and_keeps_the_session() {
     let state = StateHandle(Arc::new(std::sync::Mutex::new(AccountSnapshot { state: SignInState::SignedIn, last_error: String::new() })));
-    let store = Arc::new(MemoryStore::with_token("RT0"));
+    let store = Arc::new(RefreshTokenMemoryStore::with_token("RT0"));
     let tokens = TokenManager::new(store.clone(), state.clone(), &SCOPES);
     let nobody = Url::parse("http://127.0.0.1:9/common/oauth2/v2.0/").unwrap();
     tokens.set_oauth(Some(OAuthClient::new(HttpClient::direct(), endpoints_under(nobody), "cid".into(), SCOPES.read_only)));
@@ -290,7 +290,7 @@ async fn a_token_endpoint_that_does_not_answer_is_unreachable_and_keeps_the_sess
 async fn server_errors_are_transient_and_keep_the_session() {
     let server = MockServer::start().await;
     mock_refresh(&server, 503, json!({}), 1).await;
-    let store = Arc::new(MemoryStore::with_token("RT0"));
+    let store = Arc::new(RefreshTokenMemoryStore::with_token("RT0"));
     let (tokens, state) = manager(&server, store.clone());
     assert!(matches!(tokens.access_token().await, Err(AuthError::Transient(_))));
     assert_eq!(store.current().as_deref(), Some("RT0"));
@@ -298,14 +298,14 @@ async fn server_errors_are_transient_and_keep_the_session() {
 }
 
 #[tokio::test]
-async fn locked_wallet_is_reported() {
+async fn locked_store_is_reported() {
     let server = MockServer::start().await;
     mock_refresh(&server, 200, rotated(), 0).await;
-    let store = Arc::new(MemoryStore::with_token("RT0"));
+    let store = Arc::new(RefreshTokenMemoryStore::with_token("RT0"));
     store.set_locked(true);
     let (tokens, state) = manager(&server, store);
     assert_eq!(tokens.access_token().await, Err(AuthError::Locked));
-    assert_eq!(state.get().last_error, WALLET_LOCKED);
+    assert_eq!(state.get().last_error, STORE_LOCKED);
     assert_eq!(state.get().state, SignInState::SignedIn);
 }
 
@@ -313,7 +313,7 @@ async fn locked_wallet_is_reported() {
 async fn no_stored_token_means_signed_out() {
     let server = MockServer::start().await;
     mock_refresh(&server, 200, rotated(), 0).await;
-    let (tokens, _) = manager(&server, Arc::new(MemoryStore::default()));
+    let (tokens, _) = manager(&server, Arc::new(RefreshTokenMemoryStore::default()));
     assert_eq!(tokens.access_token().await, Err(AuthError::SignedOut));
 }
 
@@ -321,7 +321,7 @@ async fn no_stored_token_means_signed_out() {
 async fn forget_deletes_the_secret_and_the_cache() {
     let server = MockServer::start().await;
     mock_refresh(&server, 200, rotated(), 0).await;
-    let store = Arc::new(MemoryStore::with_token("RT0"));
+    let store = Arc::new(RefreshTokenMemoryStore::with_token("RT0"));
     let (tokens, _) = manager(&server, store.clone());
     tokens.seed(&response("AT0", 3600)).await;
     tokens.forget().await.unwrap();
@@ -330,10 +330,25 @@ async fn forget_deletes_the_secret_and_the_cache() {
 }
 
 #[tokio::test]
+async fn forget_cached_keeps_the_secret_and_drops_the_cache() {
+    let server = MockServer::start().await;
+    mock_refresh(&server, 200, rotated(), 1).await;
+    let store = Arc::new(RefreshTokenMemoryStore::with_token("RT0"));
+    let (tokens, _) = manager(&server, store.clone());
+    tokens.seed(&response("AT0", 3600)).await;
+    let held = tokens.forget_cached().await;
+    assert_eq!(store.current().as_deref(), Some("RT0"), "the stored token stays");
+    let waiting = tokio::time::timeout(Duration::from_millis(50), tokens.access_token()).await;
+    assert!(waiting.is_err(), "no refresh while the lock is held: {waiting:?}");
+    drop(held);
+    assert_eq!(tokens.access_token().await.unwrap(), "AT1", "the cached one is gone: a refresh is asked");
+}
+
+#[tokio::test]
 async fn forget_waits_for_an_in_flight_refresh_to_commit_first() {
     let server = MockServer::start().await;
     mock_refresh(&server, 200, rotated(), 1).await;
-    let store = Arc::new(MemoryStore::with_token("RT0"));
+    let store = Arc::new(RefreshTokenMemoryStore::with_token("RT0"));
     let (tokens, _) = manager(&server, store.clone());
     tokens.seed(&response("AT0", 60)).await;
     let tokens = Arc::new(tokens);
@@ -370,7 +385,7 @@ fn read_only_refresh(delay: Duration) -> Mock {
 async fn the_accounts_own_token_does_not_wait_for_a_read_only_refresh() {
     let server = MockServer::start().await;
     read_only_refresh(Duration::from_secs(2)).mount(&server).await;
-    let (tokens, _) = read_write_manager(&server, Arc::new(MemoryStore::with_token("RT0")));
+    let (tokens, _) = read_write_manager(&server, Arc::new(RefreshTokenMemoryStore::with_token("RT0")));
     let tokens = Arc::new(tokens);
     tokens.seed(&scoped("AT-RW", "Files.ReadWrite User.Read")).await;
     let export = tokio::spawn({
@@ -393,7 +408,7 @@ async fn the_accounts_own_token_does_not_wait_for_a_read_only_refresh() {
 async fn the_kept_read_only_token_is_dropped_with_the_accounts_own() {
     let server = MockServer::start().await;
     read_only_refresh(Duration::ZERO).mount(&server).await;
-    let (tokens, _) = read_write_manager(&server, Arc::new(MemoryStore::with_token("RT0")));
+    let (tokens, _) = read_write_manager(&server, Arc::new(RefreshTokenMemoryStore::with_token("RT0")));
     let requests = || async { server.received_requests().await.unwrap().len() };
 
     tokens.seed(&scoped("AT-RW", "Files.ReadWrite User.Read")).await;
@@ -433,7 +448,7 @@ async fn an_invalid_grant_drops_the_kept_read_only_token() {
         .respond_with(ResponseTemplate::new(400).set_body_json(json!({"error": "invalid_grant", "error_description": "expired"})))
         .mount(&server)
         .await;
-    let store = Arc::new(MemoryStore::with_token("RT0"));
+    let store = Arc::new(RefreshTokenMemoryStore::with_token("RT0"));
     let (tokens, _) = read_write_manager(&server, store.clone());
     // The account's own token is about to expire; the read-only one is fresh.
     tokens.seed(&TokenResponse { scope: Some("Files.ReadWrite User.Read".into()), ..response("AT-RW", 60) }).await;
@@ -448,7 +463,7 @@ async fn an_invalid_grant_drops_the_kept_read_only_token() {
 
 /// A change of app registration: the caller's write, the new refresh token stored, and the
 /// new client and its token in use, so the next refresh goes to the new tenant with the new
-/// client ID. A store the wallet refuses runs the caller's undo, and the old client and its
+/// client ID. A store the secret store refuses runs the caller's undo, and the old client and its
 /// token stay.
 #[tokio::test]
 async fn replace_client_installs_the_new_registration_only_once_its_token_is_stored() {
@@ -461,7 +476,7 @@ async fn replace_client_installs_the_new_registration_only_once_its_token_is_sto
         .expect(1)
         .mount(&server)
         .await;
-    let store = Arc::new(MemoryStore::with_token("RT0"));
+    let store = Arc::new(RefreshTokenMemoryStore::with_token("RT0"));
     let (tokens, _) = manager(&server, store.clone());
     tokens.seed(&response("AT-OLD", 3600)).await;
 
@@ -498,7 +513,7 @@ async fn replace_client_installs_the_new_registration_only_once_its_token_is_sto
 #[tokio::test]
 async fn set_scope_keeps_the_client() {
     let server = MockServer::start().await;
-    let (tokens, _) = manager(&server, Arc::new(MemoryStore::with_token("RT0")));
+    let (tokens, _) = manager(&server, Arc::new(RefreshTokenMemoryStore::with_token("RT0")));
     tokens.set_oauth(Some(client(&server, "consumers", "cid")));
     tokens.set_scope(SCOPES.read_write);
     let oauth = tokens.oauth.lock().unwrap().clone().unwrap();

@@ -2,13 +2,13 @@ use std::io::{BufRead, IsTerminal, Write};
 
 use anyhow::{anyhow, bail, Context};
 use konedrivectl::text::refusals::{explain_account_error, AccountAction};
-use konedrivectl::text::settings::{on_battery_text, on_metered_text, proxy_text};
+use konedrivectl::text::settings::{on_battery_text, on_metered_text, proxy_text, secret_store_text};
 
 use crate::cli::SettingsCmd;
 use crate::daemon::Daemon;
 
-/// `settings`: the manager's `PauseOnMetered`, `OnBattery` and `Proxy`, one of each for every
-/// account.
+/// `settings`: the manager's `PauseOnMetered`, `OnBattery`, `Proxy` and `SecretStore`, one of
+/// each for every account.
 pub(crate) async fn settings(daemon: &Daemon, command: SettingsCmd) -> anyhow::Result<()> {
     let manager = &daemon.manager;
     match command {
@@ -47,6 +47,13 @@ pub(crate) async fn settings(daemon: &Daemon, command: SettingsCmd) -> anyhow::R
             }
             // As the daemon keeps it: an address given is written back in its own form.
             println!("{}", proxy_text(&manager.proxy().await?, &manager.proxy_address().await?, &manager.proxy_user_name().await?));
+        }
+        SettingsCmd::SecretStore { store: None } => println!("{}", secret_store_text(&manager.secret_store().await?)),
+        // What was done and what to do now, as the daemon says it. Without the answer limit:
+        // answered once every account is signed out, which waits for a refresh under way.
+        SettingsCmd::SecretStore { store: Some(store) } => {
+            let switched = daemon.unlimited_manager().await?.set_secret_store(&store).await;
+            println!("{}", switched.map_err(|e| anyhow!(explain_account_error(AccountAction::Settings, &e)))?);
         }
     }
     Ok(())

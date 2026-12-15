@@ -1,24 +1,25 @@
 #!/bin/sh
-# Builds a Debian package from the committed tree (HEAD), as yourself: no root.
+# Builds Debian packages from the committed tree (HEAD), as yourself: no root.
 #
-#     scripts/build-deb.sh konedrive                   # the daemon, konedrivectl and the window
-#     scripts/build-deb.sh konedrive-kde               # the Dolphin plugins
+#     scripts/build-deb.sh konedrive                   # the programs: konedrived (the daemon and
+#                                                      # konedrivectl) and konedrive (the window)
+#     scripts/build-deb.sh konedrive-kde               # the Dolphin plugins: konedrive-kde
 #     scripts/build-deb.sh konedrive --version X.Y.Z   # a release (the release workflow): X.Y.Z
 #                                                      # must be the version in Cargo.toml, and
 #                                                      # not X.Y.99
 #
 # One build of each serves every Debian and Ubuntu release, and the RPMs too
-# (docs/design/packaging.md, "One build for every distribution"): konedrive is built on Debian 12,
-# the oldest glibc of them, and konedrive-kde on Debian 13, the oldest Qt and KDE Frameworks. The
-# package is for the architecture it is built on, dpkg's (amd64, arm64): the release builds each
-# on both.
-# The package lands in target/deb/, and what it holds of the build in target/deb/prebuilt/: bin/
-# (konedrive) and plugins/ (konedrive-kde, under Qt's plugin directory), from which
+# (docs/design/packaging.md, "One build for every distribution"): the programs are built on Debian
+# 12, the oldest glibc of them, and the plugins on Debian 13, the oldest Qt and KDE Frameworks. The
+# packages are for the architecture they are built on, dpkg's (amd64, arm64): the release builds
+# each on both.
+# The packages land in target/deb/, and what they hold of the build in target/deb/prebuilt/: bin/
+# (the programs) and plugins/ (under Qt's plugin directory), from which
 # `scripts/build-rpm.sh --prebuilt target/deb/prebuilt` makes the RPMs.
 #
-# Needs dpkg-dev; for konedrive the Rust of RUST_VERSION (.github/workflows/tests.yml), a C and
+# Needs dpkg-dev; for the programs the Rust of RUST_VERSION (.github/workflows/tests.yml), a C and
 # C++ compiler, pkg-config, curl, and the fontconfig and freetype headers (Skia's prebuilt library
-# is downloaded by the skia-bindings crate); for konedrive-kde cmake, extra-cmake-modules and the
+# is downloaded by the skia-bindings crate); for the plugins cmake, extra-cmake-modules and the
 # headers of Qt 6 and of KIO, KCoreAddons and KI18n.
 #
 # The version: HEAD's Cargo.toml's as it is (scripts/version.sh), such as 0.3.99 between releases,
@@ -33,11 +34,11 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 out="$root/target/deb"
 . "$root/scripts/version.sh"
 
-package=
+build=
 version=
 while [ $# -gt 0 ]; do
     case $1 in
-        konedrive | konedrive-kde) package=$1 ;;
+        konedrive | konedrive-kde) build=$1 ;;
         --version)
             [ $# -ge 2 ] || { echo "--version needs a version, X.Y.Z" >&2; exit 2; }
             version=$2
@@ -47,7 +48,7 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
-[ -n "$package" ] || { echo "which package: konedrive or konedrive-kde (see the top of this script)" >&2; exit 2; }
+[ -n "$build" ] || { echo "which build: konedrive or konedrive-kde (see the top of this script)" >&2; exit 2; }
 
 local_build=no
 if [ -n "$version" ]; then
@@ -68,16 +69,20 @@ if [ -n "$(git -C "$root" status --porcelain --untracked-files=no)" ]; then
     echo "note: the working tree has uncommitted changes; only what HEAD holds is packaged." >&2
 fi
 
-# This package's part of target/deb/ starts from nothing; the other package's stays, since the two
-# are built in different containers that share the checkout.
-work="$out/work-$package"
-staging="$work/root"
-case $package in
-    konedrive) prebuilt="$out/prebuilt/bin" ;;
-    konedrive-kde) prebuilt="$out/prebuilt/plugins" ;;
+# This build's part of target/deb/ starts from nothing; the other build's stays, since the two are
+# made in different containers that share the checkout. Each package is staged in a tree of its
+# own, $work/<package>.
+work="$out/work-$build"
+case $build in
+    konedrive) packages="konedrived konedrive" prebuilt="$out/prebuilt/bin" ;;
+    konedrive-kde) packages="konedrive-kde" prebuilt="$out/prebuilt/plugins" ;;
 esac
-rm -rf "$work" "$prebuilt" "$out/${package}_"*.deb
-mkdir -p "$work/tree" "$staging/DEBIAN" "$prebuilt"
+rm -rf "$work" "$prebuilt"
+for package in $packages; do
+    rm -f "$out/${package}_"*.deb
+    mkdir -p "$work/$package/DEBIAN"
+done
+mkdir -p "$work/tree" "$prebuilt"
 
 # The committed tree. Its files take this build's time (-m), not the commit's: two builds of one
 # version unpack at the same path, and Cargo, whose output a local build keeps, tells a changed
@@ -85,7 +90,7 @@ mkdir -p "$work/tree" "$staging/DEBIAN" "$prebuilt"
 tree="$work/tree/konedrive-$version"
 git -C "$root" archive --format=tar --prefix="konedrive-$version/" HEAD | tar -xmf - -C "$work/tree"
 
-case $package in
+case $build in
     konedrive)
         # The Rust workspace, with crates.io and Skia's archive from the network. A release's build
         # compiles everything anew, in the tree; a local build keeps Cargo's output beside
@@ -107,24 +112,29 @@ case $package in
         for program in konedrived konedrivectl konedrive; do
             install -Dm 0755 "$cargo_target/release/$program" "$prebuilt/$program"
             strip "$prebuilt/$program"
-            install -Dm 0755 "$prebuilt/$program" "$staging/usr/bin/$program"
         done
-        (cd "$tree" && sh scripts/install-session-files.sh "$staging")
-        install -m 0755 "$tree/packaging/debian/konedrive.postinst" "$staging/DEBIAN/postinst"
-        install -m 0755 "$tree/packaging/debian/konedrive.prerm" "$staging/DEBIAN/prerm"
-        objects=$(cd "$staging" && find usr/bin -type f)
+        install -Dm 0755 -t "$work/konedrived/usr/bin" "$prebuilt/konedrived" "$prebuilt/konedrivectl"
+        install -Dm 0755 -t "$work/konedrive/usr/bin" "$prebuilt/konedrive"
+        # The unit and the D-Bus activation file are the daemon's package's, and the launcher
+        # entry is the window's.
+        (cd "$tree" && sh scripts/install-session-files.sh "$work/konedrived")
+        launcher=usr/share/applications/org.konedrive.KOneDrive.desktop
+        install -Dm 0644 "$work/konedrived/$launcher" "$work/konedrive/$launcher"
+        rm -r "$work/konedrived/usr/share/applications"
+        install -m 0755 "$tree/packaging/debian/konedrived.postinst" "$work/konedrived/DEBIAN/postinst"
+        install -m 0755 "$tree/packaging/debian/konedrived.prerm" "$work/konedrived/DEBIAN/prerm"
         ;;
     konedrive-kde)
         # The plugins with KDE's install directories under /usr: on Debian and Ubuntu, Qt's plugin
         # directory is /usr/lib/<triplet>/qt6/plugins.
+        staging="$work/konedrive-kde"
         cmake -S "$tree/dolphin" -B "$work/build" -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX=/usr -DBUILD_TESTING=OFF >/dev/null
         cmake --build "$work/build" --parallel
         DESTDIR="$staging" cmake --install "$work/build" >/dev/null
         plugins=$(cd "$staging" && find usr/lib -type d -path '*/qt6/plugins' | head -n 1)
         [ -n "$plugins" ] || { echo "no Qt plugin directory under $staging/usr/lib" >&2; exit 1; }
-        objects=$(cd "$staging" && find "$plugins" -type f -name '*.so')
-        for object in $objects; do
+        for object in $(cd "$staging" && find "$plugins" -type f -name '*.so'); do
             strip --strip-unneeded "$staging/$object"
             install -Dm 0644 "$staging/$object" "$prebuilt/${object#"$plugins"/}"
         done
@@ -132,36 +142,45 @@ case $package in
         [ -f "$prebuilt/kf6/kfileitemaction/konedriveactions.so" ]
         ;;
 esac
-# The license, as Debian's copyright file, is the one document a package carries: the
-# documentation is the repository's, on GitHub (docs/design/packaging.md).
-install -Dm 0644 "$tree/LICENSE" "$staging/usr/share/doc/$package/copyright"
 
-# The libraries the programs or plugins link, as dpkg-shlibdeps names their packages; it reads
-# a debian/control beside the package's tree, which only has to exist. $objects are the package's
-# own paths, relative to its tree, so none has a space, wherever the checkout is.
+# dpkg-shlibdeps reads a debian/control beside the packages' trees, which only has to exist.
 mkdir -p "$work/debian"
 echo "Source: konedrive" >"$work/debian/control"
-set --
-for object in $objects; do
-    set -- "$@" "root/$object"
-done
-shlibs=$(cd "$work" && dpkg-shlibdeps -O "$@" | sed -n 's/^shlibs:Depends=//p')
-[ -n "$shlibs" ] || { echo "dpkg-shlibdeps found no library" >&2; exit 1; }
-
-size=$(du -sk "$staging/usr" | cut -f1)
 arch=$(dpkg --print-architecture)
-sed -e "s|@VERSION@|$deb_version|g" -e "s|@ARCH@|$arch|" -e "s|@SHLIBS@|$shlibs|" \
-    -e "s|@INSTALLED_SIZE@|$size|" "$tree/packaging/debian/$package.control" >"$staging/DEBIAN/control"
-if grep -q '@[A-Z_]*@' "$staging/DEBIAN/control"; then
-    echo "a placeholder is left in $package's control file" >&2
-    exit 1
-fi
+built=
+for package in $packages; do
+    staging="$work/$package"
+    # The license, as Debian's copyright file, is the one document a package carries: the
+    # documentation is the repository's, on GitHub (docs/design/packaging.md).
+    install -Dm 0644 "$tree/LICENSE" "$staging/usr/share/doc/$package/copyright"
 
-# xz, which every release's dpkg reads (Debian 12's reads no zstd).
-file="$out/${package}_${deb_version}_${arch}.deb"
-dpkg-deb --root-owner-group -Zxz --build "$staging" "$file" >/dev/null
+    # The libraries the package's programs or plugins link, as dpkg-shlibdeps names their
+    # packages. The objects are the package's own paths, relative to its tree, so none has a
+    # space, wherever the checkout is.
+    set --
+    for object in $(cd "$staging" && find usr -type f \( -path 'usr/bin/*' -o -name '*.so' \)); do
+        set -- "$@" "$package/$object"
+    done
+    shlibs=$(cd "$work" && dpkg-shlibdeps -O "$@" | sed -n 's/^shlibs:Depends=//p')
+    [ -n "$shlibs" ] || { echo "dpkg-shlibdeps found no library for $package" >&2; exit 1; }
+
+    size=$(du -sk "$staging/usr" | cut -f1)
+    sed -e "s|@VERSION@|$deb_version|g" -e "s|@ARCH@|$arch|" -e "s|@SHLIBS@|$shlibs|" \
+        -e "s|@INSTALLED_SIZE@|$size|" "$tree/packaging/debian/$package.control" >"$staging/DEBIAN/control"
+    if grep -q '@[A-Z_]*@' "$staging/DEBIAN/control"; then
+        echo "a placeholder is left in $package's control file" >&2
+        exit 1
+    fi
+
+    # xz, which every release's dpkg reads (Debian 12's reads no zstd).
+    file="$out/${package}_${deb_version}_${arch}.deb"
+    dpkg-deb --root-owner-group -Zxz --build "$staging" "$file" >/dev/null
+    built="$built $file"
+done
 rm -rf "$work"
 
 echo
-echo "Built ($deb_version): $file"
-echo "Depends: $(dpkg-deb -f "$file" Depends)"
+for file in $built; do
+    echo "Built ($deb_version): $file"
+    echo "Depends: $(dpkg-deb -f "$file" Depends)"
+done

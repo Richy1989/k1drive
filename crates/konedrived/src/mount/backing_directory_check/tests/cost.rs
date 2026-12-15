@@ -6,7 +6,7 @@
 use std::fs;
 use std::time::Instant;
 
-use konedrive_fs::placeholder::{State, XATTR_CTAG, XATTR_ITEM_ID, XATTR_STATE};
+use konedrive_fs::placeholder::{State, XATTR_CONTENT_TAG, XATTR_ITEM_ID, XATTR_STATE};
 use konedrive_tree::{ContentVersion, ItemKind};
 
 use super::super::backing_directory_contents::BackingDirectoryContents;
@@ -22,7 +22,7 @@ fn the_cost_of_a_check_of_a_hundred_thousand_files() {
     let mut f = folder();
     let built = Instant::now();
     // Fifty directories of a hundred directories of twenty files: half of the files clean
-    // copies of OneDrive's, half the user's own.
+    // copies of the cloud's, half the user's own.
     for top in 0..DIRECTORIES / 100 {
         let top_rel = format!("top-{top}");
         f.make_directory(&top_rel);
@@ -41,20 +41,20 @@ fn the_cost_of_a_check_of_a_hundred_thousand_files() {
                     let path = f.disk(&rel);
                     xattr::set(&path, XATTR_ITEM_ID, format!("I{id}").as_bytes()).unwrap();
                     xattr::set(&path, XATTR_STATE, State::Hydrated.as_str().as_bytes()).unwrap();
-                    xattr::set(&path, XATTR_CTAG, format!("c-I{id}").as_bytes()).unwrap();
+                    xattr::set(&path, XATTR_CONTENT_TAG, format!("c-I{id}").as_bytes()).unwrap();
                 }
             }
         }
     }
-    // What is marked is OneDrive's and agreed on, written as it is: no operation of the
+    // What is marked is the cloud's and agreed on, written as it is: no operation of the
     // store writes what was agreed on yet.
     f.store
         .bench_sql(
-            "UPDATE items SET onedrive_drive_id = 'd1', onedrive_item_id = 'I' || local_item_id, synced_parent_id = local_parent_id, synced_name = local_name
+            "UPDATE items SET cloud_drive_id = 'd1', cloud_item_id = 'I' || local_item_id, synced_parent_id = local_parent_id, synced_name = local_name
                WHERE local_item_id != 1 AND (kind = 'directory' AND local_name LIKE 'directory-%' OR kind = 'file' AND CAST(substr(local_name, 6) AS INTEGER) % 2 = 0);
-             UPDATE items SET local_hash = 'h', local_ctag = 'c-I' || local_item_id, local_change_count = NULL,
-                              synced_size = local_size, synced_mtime = local_mtime, synced_mtime_nsec = 0, synced_hash = 'h', synced_ctag = 'c-I' || local_item_id
-               WHERE kind = 'file' AND onedrive_item_id IS NOT NULL;",
+             UPDATE items SET local_hash = 'h', local_content_tag = 'c-I' || local_item_id, local_change_count = NULL,
+                              synced_size = local_size, synced_mtime = local_mtime, synced_mtime_nsec = 0, synced_hash = 'h', synced_content_tag = 'c-I' || local_item_id
+               WHERE kind = 'file' AND cloud_item_id IS NOT NULL;",
         )
         .unwrap();
     let rows = f.rows().len();

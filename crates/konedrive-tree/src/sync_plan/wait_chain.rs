@@ -32,8 +32,8 @@ fn end_wait_without_end(is_listing_under_way: bool, item: LocalItemId) -> ItemDe
 /// Gives every item that waits for another item a wait that ends, or says it has none.
 ///
 /// - The other item was not given: the item says which, for the caller to give.
-/// - The other item is left here, and so never in OneDrive: the item waits for the user, as
-///   for a directory that is not in OneDrive.
+/// - The other item is left here, and so never in the cloud: the item waits for the user, as
+///   for a directory that is not in the cloud.
 /// - The other item has nothing to do, or a rule leaves it out, or the items wait for one
 ///   another in a circle nothing broke: a listing under way may yet say otherwise;
 ///   with none, a fault.

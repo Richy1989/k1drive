@@ -8,22 +8,22 @@ use crate::{TreeError, TreeStore};
 
 /// The schema's version ([`crate::schema`]).
 pub(crate) const SCHEMA_VERSION: &str = "schema_version";
-/// The link the next delta is asked from.
-pub(crate) const DELTA_LINK: &str = "delta_link";
+/// Where the change feed is read from next: the service's own token (`ChangeCursor`).
+pub(crate) const CHANGE_CURSOR: &str = "change_cursor";
 /// The item id of the drive's root.
 pub(crate) const ROOT_ITEM_ID: &str = "root_item_id";
 /// The drive the tree is a listing of.
 pub(crate) const DRIVE_ID: &str = "drive_id";
 /// When a cycle last ended, unix seconds.
 const LAST_CHECKED: &str = "last_checked";
-/// The count of confirmations: how many times OneDrive confirmed something to a step of
+/// The count of confirmations: how many times the cloud confirmed something to a step of
 /// the client, which the row it confirmed is stamped with (`items.confirmed_at_count`). The
 /// guard against an outdated listing compares the two.
 pub(crate) const CONFIRMATION_COUNT: &str = "confirmation_count";
 /// The count of listings begun, into `items`: the id of the last one. A full listing marks
 /// the rows it sees with its id (`items.seen_in_full_listing`). Read and written, as the
 /// four keys after it, by the owner of the listing under way alone
-/// (`item_store::onedrive_versions::listing_under_way`).
+/// (`item_store::cloud_versions::listing_under_way`).
 pub(crate) const LISTING_COUNT: &str = "listing_count";
 /// The id of the listing under way; set from the beginning of a listing written into
 /// `items` to its end, and so what says one is under way.
@@ -32,8 +32,8 @@ pub(crate) const LISTING_UNDER_WAY: &str = "listing_under_way";
 pub(crate) const LISTING_BEGAN_AT_COUNT: &str = "listing_began_at_count";
 /// Set while the listing under way is a full one.
 pub(crate) const FULL_LISTING_UNDER_WAY: &str = "full_listing_under_way";
-/// The link the next page of the listing under way is asked from.
-pub(crate) const LISTING_NEXT_LINK: &str = "listing_next_link";
+/// Where the next page of the listing under way is read from.
+pub(crate) const LISTING_NEXT_PAGE: &str = "listing_next_page";
 /// The last stamp given to an item that came to be unsent (`items.unsent_since`): one
 /// counter of the store, raised by the schema's triggers and never lowered. Its row is made
 /// with the schema.
@@ -68,8 +68,10 @@ impl TreeStore {
         set(&self.conn, key, value)
     }
 
-    pub fn delta_link(&self) -> Result<Option<String>, TreeError> {
-        self.meta(DELTA_LINK)
+    /// Where the next listing of changes is read from; `None` before the first full listing
+    /// ended, and while one is under way.
+    pub fn change_cursor(&self) -> Result<Option<konedrive_cloud::ChangeCursor>, TreeError> {
+        Ok(self.meta(CHANGE_CURSOR)?.map(konedrive_cloud::ChangeCursor::new))
     }
 
     /// The drive the tree is a listing of, once recorded.

@@ -38,16 +38,16 @@ use crate::{FoldedName, ItemMemory, TreeError};
 pub struct CallerFacts {
     /// Every item a step of the caller runs for. The plan's `items_with_running_step` are
     /// these AND the items of the request records that stand
-    /// (`ItemReader::list_request_records`, read by the reading): a request to OneDrive whose
+    /// (`ItemReader::list_request_records`, read by the reading): a request to the cloud whose
     /// answer was lost, or that a stop or a kill of the daemon left between its request and
-    /// its commit, is on record until what became of it was read from OneDrive.
+    /// its commit, is on record until what became of it was read from the cloud.
     pub items_with_running_step: BTreeSet<LocalItemId>,
-    /// The rows of the directories of OneDrive the caller's running steps send into: where a
+    /// The rows of the directories of the cloud the caller's running steps send into: where a
     /// new directory is made, a new file sent, an item moved. The plan's
     /// `destinations_of_running_steps` are these AND the rows of the directories the
     /// request records that stand send into (`RecordedRequest::destination`).
     pub destinations_of_running_steps: BTreeSet<LocalItemId>,
-    pub is_onedrive_full: bool,
+    pub is_cloud_full: bool,
     /// Unix seconds: the plan's `now`.
     pub now: i64,
     /// This computer's name, as a conflict copy's name holds it.
@@ -56,7 +56,7 @@ pub struct CallerFacts {
     /// of them that are given.
     pub items_left_by_start_up_check: BTreeSet<LocalItemId>,
     /// The next tries the caller keeps itself, each under the kind of the step it is of: of
-    /// a step towards the folder, of the rows, or towards OneDrive where the store keeps
+    /// a step towards the folder, of the rows, or towards the cloud where the store keeps
     /// none ([`describe_next_tries`]).
     pub next_tries: BTreeMap<(LocalItemId, TriedStep), NextTry>,
     /// How many unsent items, and how many of each other kind of item that differs, are
@@ -71,7 +71,7 @@ pub struct CallerFacts {
 /// What only the caller of a plan knows of one row it is given: asked once of each row.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ItemFacts {
-    /// Why OneDrive cannot hold the item's name here, when it cannot: the plan's
+    /// Why the cloud cannot hold the item's name here, when it cannot: the plan's
     /// `name_refusals`.
     pub name_refusal: Option<Reason>,
     /// When the quiet time of the item's content ends, Unix seconds, while it lasts: the
@@ -141,14 +141,14 @@ struct GivenItems {
     /// What the steps remember of a row, read once in this reading.
     memories: BTreeMap<LocalItemId, ItemMemory>,
     /// The directories whose items below were given whole, with how many: the plan's
-    /// `onedrive_item_count_below` and `shown_item_count_in`.
-    onedrive_item_count_below: BTreeMap<LocalItemId, u64>,
+    /// `cloud_item_count_below` and `shown_item_count_in`.
+    cloud_item_count_below: BTreeMap<LocalItemId, u64>,
     shown_item_count_in: BTreeMap<LocalItemId, u64>,
 }
 
-/// The places `item` is at: the local one, OneDrive's and the one agreed on.
+/// The places `item` is at: the local one, the cloud's and the one agreed on.
 fn list_places(item: &Item) -> impl Iterator<Item = &ItemPlace> {
-    item.local.iter().filter_map(|local| local.place.as_ref()).chain(item.onedrive.iter().filter_map(|onedrive| onedrive.place.as_ref())).chain(item.synced_place.iter())
+    item.local.iter().filter_map(|local| local.place.as_ref()).chain(item.cloud.iter().filter_map(|cloud| cloud.place.as_ref())).chain(item.synced_place.iter())
 }
 
 impl GivenItems {
@@ -171,10 +171,10 @@ impl GivenItems {
         Ok(&self.memories[&item])
     }
 
-    /// Gives all OneDrive has in `directory` and below it, with its count.
-    fn give_onedrive_items_below(&mut self, items: &ItemReader<'_>, directory: LocalItemId) -> Result<(), TreeError> {
-        let below = items.list_below_in_onedrive(directory)?;
-        self.onedrive_item_count_below.insert(directory, below.len() as u64);
+    /// Gives all the cloud has in `directory` and below it, with its count.
+    fn give_cloud_items_below(&mut self, items: &ItemReader<'_>, directory: LocalItemId) -> Result<(), TreeError> {
+        let below = items.list_below_in_cloud(directory)?;
+        self.cloud_item_count_below.insert(directory, below.len() as u64);
         self.give(below);
         Ok(())
     }
@@ -187,19 +187,19 @@ impl GivenItems {
         Ok(())
     }
 
-    /// Gives what has each name of `tried` in `directory` on either side, as OneDrive
+    /// Gives what has each name of `tried` in `directory` on either side, as the cloud
     /// compares names, in their order, up to the first name neither side has there: the
     /// names a plan tries for one item in a directory, until the one it takes.
     fn give_holders_until_free(&mut self, items: &ItemReader<'_>, directory: LocalItemId, tried: impl Iterator<Item = OsString>) -> Result<(), TreeError> {
         for name in tried {
             let folded = FoldedName::of(&name);
             let shown = items.list_children_with_folded_name(directory, &folded)?;
-            let in_onedrive = items.list_children_in_onedrive_with_folded_name(directory, &folded)?;
-            if shown.is_empty() && in_onedrive.is_empty() {
+            let in_cloud = items.list_children_in_cloud_with_folded_name(directory, &folded)?;
+            if shown.is_empty() && in_cloud.is_empty() {
                 break;
             }
             self.give(shown);
-            self.give(in_onedrive);
+            self.give(in_cloud);
         }
         Ok(())
     }
@@ -257,7 +257,7 @@ pub(crate) enum WindowDecision {
 /// every kind. And the unsent items that wait for the user must not hold the window: the
 /// unsent are read oldest first, so a window full of items that cannot be sent would keep
 /// every newer one from ever being planned while any other step (a download, a change of
-/// OneDrive's) is. While more unsent items are there and fewer than `items_read_at_once`
+/// the cloud's) is. While more unsent items are there and fewer than `items_read_at_once`
 /// of those read can have a step, twice as many unsent are read: the window moves on past
 /// those that wait for the user. Ends: each case that reads more is one of more being
 /// there. Pure.
@@ -320,7 +320,7 @@ pub fn plan_next_steps(items: &ItemReader<'_>, facts: &CallerFacts, describe_ite
 /// the folder ([`describe_folder`]) and them ([`describe_given_items`]), makes the plan
 /// (`make_sync_plan`); then, for what the plan answers it was not given, gives it and makes
 /// the plan again: for `WaitReason::ItemNotGiven(item)` the row; for
-/// `ItemsInDirectoryNotGiven(directory)` ([`give_items_in_directory`]) all OneDrive has
+/// `ItemsInDirectoryNotGiven(directory)` ([`give_items_in_directory`]) all the cloud has
 /// below a directory removed here, or what the folder shows in one it shows, with its
 /// count. No more askings than rows and directories: each gives what was not given.
 pub(crate) fn plan_rows(items: &ItemReader<'_>, facts: &CallerFacts, describe_item: &dyn Fn(&Item) -> ItemFacts, rows: Vec<Item>) -> Result<PlannedRows, TreeError> {
@@ -370,8 +370,8 @@ struct DifferingItemsRead {
 }
 
 /// The first `window.unsent` of what is unsent (`list_unsent`, the oldest first), and the
-/// first `window.of_each_other_kind` of each of: what OneDrive changed
-/// (`list_changed_in_onedrive`), the shown items that cannot be shown any more
+/// first `window.of_each_other_kind` of each of: what the cloud changed
+/// (`list_changed_in_cloud`), the shown items that cannot be shown any more
 /// (`list_shown_items_that_cannot_be_shown`, by its index), and — when
 /// `is_pinned_files_reader_asked` — the pinned files that are only to be downloaded
 /// (`list_pinned_files_to_download`, which scans all below the pinned directories: asked
@@ -383,7 +383,7 @@ struct DifferingItemsRead {
 fn read_differing_items(items: &ItemReader<'_>, window: ReadWindow, is_pinned_files_reader_asked: bool) -> Result<DifferingItemsRead, TreeError> {
     let read_at_once = window.of_each_other_kind;
     let unsent = items.list_unsent(None, window.unsent)?;
-    let changed = items.list_changed_in_onedrive(None, read_at_once)?;
+    let changed = items.list_changed_in_cloud(None, read_at_once)?;
     let cannot_be_shown = items.list_shown_items_that_cannot_be_shown(None, read_at_once)?;
     let pinned = if is_pinned_files_reader_asked { items.list_pinned_files_to_download(None, read_at_once)? } else { Vec::new() };
     let pinned_files_reading = match (is_pinned_files_reader_asked, pinned.is_empty()) {
@@ -403,11 +403,11 @@ fn read_differing_items(items: &ItemReader<'_>, window: ReadWindow, is_pinned_fi
 /// it keeps, a temporary name it could take (`list_temporary_names`) or a conflict copy's
 /// name it could take (`list_conflict_copy_names`) — each list from its first name until
 /// one is free on both sides — in each directory it is in on any side; for a directory
-/// removed here (`is_directory_removed_here`) all OneDrive has in it; for a directory the
-/// folder shows, what the folder shows and OneDrive has in it; and for a shown directory
+/// removed here (`is_directory_removed_here`) all the cloud has in it; for a directory the
+/// folder shows, what the folder shows and the cloud has in it; and for a shown directory
 /// that cannot be shown, what the folder shows in it — each of the last three with its
 /// count. A directory given for another's sake gets no count here: the plan asks for it
-/// when it needs it ([`give_items_in_directory`]). A directory OneDrive has that the
+/// when it needs it ([`give_items_in_directory`]). A directory the cloud has that the
 /// folder does not show yet is given with nothing below it.
 fn close_given_items(items: &ItemReader<'_>, given: &mut GivenItems, computer_name: &str) -> Result<(), TreeError> {
     while let Some(item) = given.unclosed.pop() {
@@ -416,9 +416,9 @@ fn close_given_items(items: &ItemReader<'_>, given: &mut GivenItems, computer_na
             given.give(items.find_item(place.parent_local_item_id)?);
         }
         let is_shown_directory = row.kind == ItemKind::Directory && row.local.is_some();
-        // A directory the folder shows that OneDrive has where the folder cannot show it
+        // A directory the folder shows that the cloud has where the folder cannot show it
         // may agree on everything: what the folder shows in it.
-        if is_shown_directory && row.onedrive.is_some() && items.find_folder_visibility(item)? == FolderVisibility::CannotBeShown {
+        if is_shown_directory && row.cloud.is_some() && items.find_folder_visibility(item)? == FolderVisibility::CannotBeShown {
             given.give_shown_items_in(items, item)?;
         }
         if !is_differing(&row) {
@@ -431,7 +431,7 @@ fn close_given_items(items: &ItemReader<'_>, given: &mut GivenItems, computer_na
             for name in own_names.iter().chain(kept_temporary_name.as_ref()) {
                 let folded = FoldedName::of(name);
                 given.give(items.list_children_with_folded_name(directory, &folded)?);
-                given.give(items.list_children_in_onedrive_with_folded_name(directory, &folded)?);
+                given.give(items.list_children_in_cloud_with_folded_name(directory, &folded)?);
             }
             given.give_holders_until_free(items, directory, list_temporary_names(item))?;
             for name in &own_names {
@@ -439,19 +439,19 @@ fn close_given_items(items: &ItemReader<'_>, given: &mut GivenItems, computer_na
             }
         }
         if is_directory_removed_here(&row) {
-            given.give_onedrive_items_below(items, item)?;
+            given.give_cloud_items_below(items, item)?;
         } else if is_shown_directory {
             given.give_shown_items_in(items, item)?;
-            given.give(items.list_children_in_onedrive(item)?);
+            given.give(items.list_children_in_cloud(item)?);
         }
     }
     Ok(())
 }
 
 /// The plan answered `WaitReason::ItemsInDirectoryNotGiven(directory)`: gives
-/// `list_below_in_onedrive(directory)` with its length in `onedrive_item_count_below`
+/// `list_below_in_cloud(directory)` with its length in `cloud_item_count_below`
 /// when the directory was removed here, or `list_children(directory)` with its length in
-/// `shown_item_count_in` when the folder shows it and OneDrive lacks it or cannot show
+/// `shown_item_count_in` when the folder shows it and the cloud lacks it or cannot show
 /// it.
 fn give_items_in_directory(items: &ItemReader<'_>, given: &mut GivenItems, directory: LocalItemId) -> Result<(), TreeError> {
     let row = match given.rows.get(&directory) {
@@ -460,7 +460,7 @@ fn give_items_in_directory(items: &ItemReader<'_>, given: &mut GivenItems, direc
     };
     let Some(row) = row else { return Ok(()) };
     if row.local.is_none() {
-        given.give_onedrive_items_below(items, directory)?;
+        given.give_cloud_items_below(items, directory)?;
     } else {
         given.give_shown_items_in(items, directory)?;
     }
@@ -470,7 +470,7 @@ fn give_items_in_directory(items: &ItemReader<'_>, given: &mut GivenItems, direc
 
 /// What the plan is told of the folder as a whole, with no row yet. What the store says —
 /// whether a listing is under way, the requests on record — and what `facts` say: running,
-/// the destinations of the running steps, OneDrive full, the time, the computer's name.
+/// the destinations of the running steps, the cloud full, the time, the computer's name.
 fn describe_folder(items: &ItemReader<'_>, facts: &CallerFacts) -> Result<SyncPlanInput, TreeError> {
     // A request on record is not settled either, whether its step runs or not: its item is busy, and the directory it sends into is a destination.
     let mut items_with_running_step = facts.items_with_running_step.clone();
@@ -492,9 +492,9 @@ fn describe_folder(items: &ItemReader<'_>, facts: &CallerFacts) -> Result<SyncPl
         destinations_of_running_steps,
         pinned_items: BTreeSet::new(),
         is_listing_under_way: items.find_listing_under_way()?.is_some(),
-        is_onedrive_full: facts.is_onedrive_full,
+        is_cloud_full: facts.is_cloud_full,
         computer_name: facts.computer_name.clone(),
-        places_taken_in_onedrive: BTreeMap::new(),
+        places_taken_in_cloud: BTreeMap::new(),
         items_left_by_uploads: BTreeMap::new(),
         temporary_names: BTreeMap::new(),
         own_upload_contents: BTreeMap::new(),
@@ -502,7 +502,7 @@ fn describe_folder(items: &ItemReader<'_>, facts: &CallerFacts) -> Result<SyncPl
         next_tries: BTreeMap::new(),
         sending_refusals: BTreeMap::new(),
         items_left_by_start_up_check: BTreeSet::new(),
-        onedrive_item_count_below: BTreeMap::new(),
+        cloud_item_count_below: BTreeMap::new(),
         shown_item_count_in: BTreeMap::new(),
     })
 }
@@ -510,13 +510,13 @@ fn describe_folder(items: &ItemReader<'_>, facts: &CallerFacts) -> Result<SyncPl
 /// Tells `input` the rows of `given` it does not say yet, each once however often the
 /// plan is made again: what the store says of the row (whether the folder can show it,
 /// whether it is left here, whether a pin holds for it); what the step memory says of it —
-/// the names OneDrive answered are taken in it (`list_taken_names` of each directory
+/// the names the cloud answered are taken in it (`list_taken_names` of each directory
 /// given), and its memory, kept in `given`, with the temporary name it keeps
 /// (`SyncPlanInput::temporary_names`), and whether it is an item an upload left with other
 /// content (`ItemReader::find_mismatched_item` of its binding:
-/// `SyncPlanInput::items_left_by_uploads`), and whether its content in OneDrive is what an
+/// `SyncPlanInput::items_left_by_uploads`), and whether its content in the cloud is what an
 /// upload of this folder left (`ItemReader::find_own_upload_content`:
-/// `SyncPlanInput::own_upload_contents`); what `describe_item` says of it (a name OneDrive
+/// `SyncPlanInput::own_upload_contents`); what `describe_item` says of it (a name the cloud
 /// cannot hold, its quiet time, open for writing); and whether the check at start left it.
 /// Then, of everything given so far: the rows by their id, the counts of the directories
 /// given whole, the next tries ([`describe_next_tries`]) and the refusals
@@ -527,14 +527,14 @@ fn describe_given_items(items: &ItemReader<'_>, facts: &CallerFacts, describe_it
         if let Some(temporary_name) = given.find_memory(items, item)?.temporary_name.clone() {
             input.temporary_names.insert(item, temporary_name);
         }
-        // An item of OneDrive an upload of this folder left with other content, which a listing brought.
-        if let Some(upload) = row.onedrive_item.as_ref().map(|onedrive_item| items.find_mismatched_item(onedrive_item)).transpose()?.flatten() {
+        // An item of the cloud an upload of this folder left with other content, which a listing brought.
+        if let Some(upload) = row.cloud_item.as_ref().map(|cloud_item| items.find_mismatched_item(cloud_item)).transpose()?.flatten() {
             input.items_left_by_uploads.insert(item, upload.file);
         }
         if let Some(upload) = items.find_own_upload_content(item)? {
             input.own_upload_contents.insert(item, upload);
         }
-        if row.onedrive.is_some() {
+        if row.cloud.is_some() {
             input.folder_visibility.insert(item, items.find_folder_visibility(item)?);
         }
         if items.is_ignored(item)? {
@@ -554,7 +554,7 @@ fn describe_given_items(items: &ItemReader<'_>, facts: &CallerFacts, describe_it
             input.pinned_items.insert(item);
         }
         if row.kind == ItemKind::Directory {
-            input.places_taken_in_onedrive.extend(items.list_taken_names(item)?.into_iter().map(|taken| (taken.item, taken.taken_name.place)));
+            input.places_taken_in_cloud.extend(items.list_taken_names(item)?.into_iter().map(|taken| (taken.item, taken.taken_name.place)));
         }
         if facts.items_left_by_start_up_check.contains(&item) {
             input.items_left_by_start_up_check.insert(item);
@@ -562,7 +562,7 @@ fn describe_given_items(items: &ItemReader<'_>, facts: &CallerFacts, describe_it
         input.items.push(row);
     }
     input.items.sort_by_key(|row| row.local_item_id);
-    input.onedrive_item_count_below.clone_from(&given.onedrive_item_count_below);
+    input.cloud_item_count_below.clone_from(&given.cloud_item_count_below);
     input.shown_item_count_in.clone_from(&given.shown_item_count_in);
     input.next_tries = describe_next_tries(&given.memories, &facts.next_tries);
     input.sending_refusals = describe_sending_refusals(&given.memories);
@@ -571,16 +571,16 @@ fn describe_given_items(items: &ItemReader<'_>, facts: &CallerFacts, describe_it
 
 /// The plan's `next_tries`, from the two that keep tries. For each item whose memory keeps
 /// failed tries with a time: that time and the reason of the last failure, under
-/// `TriedStep::TowardsOneDrive` — the store keeps the tries of what is sent, and answers
+/// `TriedStep::TowardsCloud` — the store keeps the tries of what is sent, and answers
 /// them only for the unsent change they are of. And the caller's own (`kept_by_caller`),
 /// each under the kind of the step it is of — a step towards the folder, of the rows, or
-/// towards OneDrive (from a row that is not unsent, or a try the store could not be
+/// towards the cloud (from a row that is not unsent, or a try the store could not be
 /// written; where both keep a try of what is sent of an item, the later time stands).
 /// Every entry is given, due or not: the plan compares with its `now`. Pure.
 fn describe_next_tries(memories: &BTreeMap<LocalItemId, ItemMemory>, kept_by_caller: &BTreeMap<(LocalItemId, TriedStep), NextTry>) -> BTreeMap<(LocalItemId, TriedStep), NextTry> {
     let describe_sent = |(item, memory): (&LocalItemId, &ItemMemory)| {
         let failed_tries = memory.failed_tries.as_ref()?;
-        Some(((*item, TriedStep::TowardsOneDrive), NextTry { not_before: failed_tries.next_try_at?, reason: failed_tries.last_failure.clone() }))
+        Some(((*item, TriedStep::TowardsCloud), NextTry { not_before: failed_tries.next_try_at?, reason: failed_tries.last_failure.clone() }))
     };
     let mut next_tries: BTreeMap<(LocalItemId, TriedStep), NextTry> = memories.iter().filter_map(describe_sent).collect();
     for (step, kept) in kept_by_caller {
@@ -597,7 +597,7 @@ fn describe_next_tries(memories: &BTreeMap<LocalItemId, ItemMemory>, kept_by_cal
     next_tries
 }
 
-/// The plan's `sending_refusals`: for each item OneDrive refuses for good as its row is
+/// The plan's `sending_refusals`: for each item the cloud refuses for good as its row is
 /// now (`Refusal`), that reason; else, for a file too big for the space there is
 /// (`SpaceRefusal`), `Reason::TooBig` with what it needs and what is free. Pure.
 fn describe_sending_refusals(memories: &BTreeMap<LocalItemId, ItemMemory>) -> BTreeMap<LocalItemId, Reason> {

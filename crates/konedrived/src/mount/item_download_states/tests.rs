@@ -7,18 +7,18 @@ fn download_states() -> ItemDownloadStates {
     ItemDownloadStates::new()
 }
 
-fn key(item: i64, ctag: &str) -> DownloadKey {
-    DownloadKey { item: LocalItemId::new(item), content: ContentVersion::Hashed { size: 10, mtime: 1_700_000_000, mtime_nsec: 0, hash: None, ctag: Some(ctag.into()) } }
+fn key(item: i64, content_tag: &str) -> DownloadKey {
+    DownloadKey { item: LocalItemId::new(item), content: ContentVersion::Hashed { size: 10, mtime: 1_700_000_000, mtime_nsec: 0, hash: None, content_tag: Some(content_tag.into()) } }
 }
 
 /// The plan's pin, as its step asks: with the versions the step was planned from.
 fn plan_pin() -> DownloadAsker {
     let planned_from = ItemVersions {
         local_item_id: LocalItemId::new(5),
-        onedrive_item: None,
+        cloud_item: None,
         local: None,
-        onedrive: None,
-        onedrive_etag: None,
+        cloud: None,
+        cloud_item_tag: None,
         synced_place: None,
         synced_content: None,
         content_presence: konedrive_tree::ContentPresence::NotOnDisk,
@@ -330,7 +330,7 @@ fn a_download_whose_file_is_whole_keeps_no_unfinished_file_however_it_ends() {
 }
 
 #[test]
-fn a_download_onedrive_answered_with_another_content_is_remembered_until_the_next_download_of_the_key_is_answered() {
+fn a_download_cloud_answered_with_another_content_is_remembered_until_the_next_download_of_the_key_is_answered() {
     let download_states = download_states();
     assert!(!download_states.is_another_content(&key(5, "c1")));
     let (waiter, told) = oneshot::channel();
@@ -350,7 +350,7 @@ fn a_download_onedrive_answered_with_another_content_is_remembered_until_the_nex
     download_states.finish_as_another_content(&run).answer();
     download_states.finish(&run, Ok(())).answer();
     assert!(download_states.is_another_content(&key(5, "c1")));
-    // Asked again: remembered until OneDrive has answered, not until it is asked.
+    // Asked again: remembered until the cloud has answered, not until it is asked.
     let older = start_anew(&download_states, &key(5, "c1"));
     assert!(download_states.is_another_content(&key(5, "c1")), "the download that asks anew has no answer yet");
     assert!(download_states.is_downloading(LocalItemId::new(5)));
@@ -436,7 +436,7 @@ fn the_whole_download_is_due_by_the_bytes_read_at_a_read_and_by_the_whole_file_a
 }
 
 #[test]
-fn no_more_than_the_latest_contents_onedrive_answered_with_another_are_remembered() {
+fn no_more_than_the_latest_contents_cloud_answered_with_another_are_remembered() {
     let download_states = download_states();
     let answer_with_another_content = |item: i64| download_states.finish_as_another_content(&start_anew(&download_states, &key(item, "c1"))).answer();
     let count_remembered = |items: std::ops::Range<i64>| items.filter(|item| download_states.is_another_content(&key(*item, "c1"))).count();
@@ -460,7 +460,7 @@ fn no_more_than_the_latest_contents_onedrive_answered_with_another_are_remembere
 }
 
 #[test]
-fn the_failure_of_a_download_onedrive_did_not_answer_is_kept_with_what_is_remembered_of_its_key() {
+fn the_failure_of_a_download_cloud_did_not_answer_is_kept_with_what_is_remembered_of_its_key() {
     let download_states = download_states();
     let key = key(5, "c1");
     let failed_asking = || download_states.find_another_content(&key).map(|remembered| remembered.failed_asking);
@@ -485,7 +485,7 @@ fn the_failure_of_a_download_onedrive_did_not_answer_is_kept_with_what_is_rememb
     assert!(download_states.withdraw_plan(&key, true));
     assert_eq!(failed_asking(), Some(Some(libc::ESTALE)));
 
-    // OneDrive answers with another content again: no failure stands.
+    // The cloud answers with another content again: no failure stands.
     download_states.finish_as_another_content(&start_anew(&download_states, &key)).answer();
     assert_eq!(failed_asking(), Some(None));
 
@@ -523,7 +523,7 @@ fn the_unfinished_files_are_those_of_the_running_downloads_that_are_not_whole_an
     let whole_file = unnamed_file();
     download_states.begin_writing(&whole, Arc::clone(&whole_file));
     download_states.end_writing(&whole);
-    // One OneDrive answered with another content: nothing of its file is kept.
+    // One the cloud answered with another content: nothing of its file is kept.
     let another = start_anew(&download_states, &key(8, "c4"));
     let another_file = unnamed_file();
     download_states.begin_writing(&another, Arc::clone(&another_file));

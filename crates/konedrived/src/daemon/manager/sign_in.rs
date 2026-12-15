@@ -9,8 +9,8 @@ use std::sync::Arc;
 
 use konedrive_dbus::account_path;
 use konedrive_dbus::sign_in::{ALREADY_ADDED, CANCELLED, FAILED, SIGNED_IN};
-use konedrive_graph::loopback::Answer;
-use konedrive_graph::oauth::OAuthClient;
+use konedrive_oauth::loopback::Answer;
+use konedrive_oauth::oauth_client::OAuthClient;
 use tokio::sync::oneshot;
 use zbus::zvariant::{ObjectPath, OwnedObjectPath};
 use zbus::Connection;
@@ -21,6 +21,7 @@ use crate::account::account_trouble::SignInFailure;
 use crate::account::attempt::{self, Attempt, BrowserAttempt, DeviceCodeAttempt, SignedIn, UserCode};
 use crate::account::{claim_new, new_account_access, signed_in_sentence, NewAccountAccess, Refused};
 use crate::account::secret::Slot;
+use crate::cloud_service::CloudService;
 use crate::config::{AccountId, AppRegistration, Mode};
 
 /// The sign-ins `Accounts.SignIn` and `Accounts.SignInWithDeviceCode` answered: the number of
@@ -117,7 +118,7 @@ impl AccountManager {
     ) -> Result<(u32, A), ManagerError> {
         // The account could not be written at the end: said before the sign-in is started.
         self.config.check_writable().map_err(|e| ManagerError::Failed(e.to_string()))?;
-        let graph = attempt::graph(&self.options.endpoints, &self.http);
+        let (endpoints, http) = (self.options.endpoints.clone(), self.http.clone());
         let access = new_account_access(mode);
         let oauth = attempt::oauth_client(self.http.clone(), &self.options.endpoints, &registration, access.scope);
         let (attempt, told) = start(oauth).await.map_err(|failure| ManagerError::Failed(failure.to_string()))?;
@@ -136,7 +137,8 @@ impl AccountManager {
         tokio::spawn(async move {
             // The browser's request stays unanswered until the account is made or refused.
             let (signed_in, browser) = match attempt.tokens(timeout, cancelled).await {
-                Ok((tokens, browser)) => (attempt::confirm(tokens, &graph).await, browser),
+                // A new account is made by Microsoft's sign-in (`Accounts.SignIn`): the cloud.
+                Ok((tokens, browser)) => (attempt::confirm(tokens, CloudService::OneDrive, &endpoints, &http).await, browser),
                 Err(why) => (Err(why), None),
             };
             let Some(manager) = manager.upgrade() else { return };
@@ -183,7 +185,7 @@ impl AccountManager {
     /// ended meanwhile leaves the browser untold.
     ///
     /// The other accounts' drives are settled first, before `changing` is taken: that asks
-    /// Graph, and no other change of the accounts waits for it. What it finds may be old
+    /// the cloud, and no other change of the accounts waits for it. What it finds may be old
     /// by the time the account is made; the guard is asked again in the write itself,
     /// which sees every drive recorded since.
     async fn finish_sign_in(

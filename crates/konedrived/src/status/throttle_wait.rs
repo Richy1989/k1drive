@@ -1,5 +1,5 @@
-//! The wait OneDrive asked an account for with a throttle (`429` or `503` and a
-//! `Retry-After`), as whoever asks OneDrive for content on behalf of a program sees it.
+//! The wait the cloud asked an account for with a throttle (`429` or `503` and a
+//! `Retry-After`), as whoever asks the cloud for content on behalf of a program sees it.
 //!
 //! **State owned:** none of its own. The seconds left are the transfer pool's, as it last
 //! published them into the folder's state (`TransferStatus::throughput`, `retry_after`); the
@@ -8,7 +8,7 @@
 //! (`SyncStateHandle::set_throughput`).
 //!
 //! **Answers for:** a program not being kept waiting for the whole wait. The pool hands out
-//! no slot until the wait is over, and a request OneDrive refused sleeps it out; a program
+//! no slot until the wait is over, and a request the cloud refused sleeps it out; a program
 //! that reads a file is answered at once instead ([`decide_content_request`]), and what
 //! it asked under way is given up the moment the wait starts
 //! ([`ThrottleWait::ask_unless_refused`]). The work nobody waits for — the plan's
@@ -24,7 +24,7 @@ use std::future::Future;
 
 use crate::status::snapshot::SyncStateHandle;
 
-/// Who waits for the content that is asked of OneDrive.
+/// Who waits for the content that is asked of the cloud.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ContentAsker {
     /// A program: a read, an open for writing, a truncation, `Files.Hydrate`.
@@ -36,9 +36,9 @@ pub(crate) enum ContentAsker {
 /// What becomes of a request for content.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ContentRequest {
-    /// OneDrive is asked.
+    /// The cloud is asked.
     Asked,
-    /// It is refused at once: OneDrive asked the account to wait, and this many seconds
+    /// It is refused at once: the cloud asked the account to wait, and this many seconds
     /// of the wait are left.
     Refused { seconds_left: u32 },
 }
@@ -46,7 +46,7 @@ pub(crate) enum ContentRequest {
 /// What becomes of a request for content that `asker` waits for while `seconds_left` of a
 /// throttle's wait are left (0: no wait runs). Pure.
 ///
-/// - No wait runs: OneDrive is asked, whoever waits.
+/// - No wait runs: the cloud is asked, whoever waits.
 /// - A wait runs and a program waits: refused. The program is told now and asks again
 ///   after the wait.
 /// - A wait runs and nobody waits: asked. The pool holds the request back until the wait
@@ -89,7 +89,7 @@ impl ThrottleWait {
         }
     }
 
-    /// The answer of `asking`, which asks OneDrive for content `asker` waits for; or, for
+    /// The answer of `asking`, which asks the cloud for content `asker` waits for; or, for
     /// a program, the seconds left of a wait that runs already or starts before `asking`
     /// has answered: `asking` is dropped then, so it must be safe to drop where it
     /// waits.
@@ -121,7 +121,7 @@ impl ThrottleWait {
             }
         });
         if is_first {
-            tracing::warn!("OneDrive asked to wait {seconds_left} s: {path} is not read from OneDrive until then, nor is any other file that is not on this computer");
+            tracing::warn!("the cloud asked to wait {seconds_left} s: {path} is not read from the cloud until then, nor is any other file that is not on this computer");
         }
         seconds_left > 0
     }

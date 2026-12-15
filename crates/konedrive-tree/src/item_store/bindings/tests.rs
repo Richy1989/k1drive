@@ -6,8 +6,8 @@ use crate::{TreeError, TreeStore};
 
 const ROOT: LocalItemId = LocalItemId::ROOT;
 
-fn bound_to(store: &mut TreeStore, onedrive_id: &str) -> Option<LocalItemId> {
-    store.item_store().find_bound_item(&reference(onedrive_id)).unwrap().map(|item| item.local_item_id)
+fn bound_to(store: &mut TreeStore, cloud_id: &str) -> Option<LocalItemId> {
+    store.item_store().find_bound_item(&reference(cloud_id)).unwrap().map(|item| item.local_item_id)
 }
 
 /// `take_over_binding` in a transaction of its own, as `ItemStore` has the other two.
@@ -34,7 +34,7 @@ fn take_over_binding_moves_the_binding_and_the_replaced_row_goes() {
     take_over(&mut store, replacing, replaced).unwrap();
     assert_eq!(
         item(&mut store, replacing),
-        Item { onedrive_item: Some(reference("A")), synced_place: Some(place(ROOT, "report")), synced_content: Some(hashed("A")), ..before },
+        Item { cloud_item: Some(reference("A")), synced_place: Some(place(ROOT, "report")), synced_content: Some(hashed("A")), ..before },
         "its id, its local version and its presence stay"
     );
     assert_eq!(replaced_row.synced_content, Some(hashed("A")));
@@ -51,8 +51,8 @@ fn take_over_binding_moves_the_binding_and_the_replaced_row_goes() {
 fn take_over_binding_refuses_what_would_lose_a_binding_or_a_shown_item() {
     let mut store = TreeStore::in_memory().unwrap();
     let (a, b, local, shown) = (make_file(&mut store, ROOT, "a"), make_file(&mut store, ROOT, "b"), make_file(&mut store, ROOT, "local"), make_file(&mut store, ROOT, "shown"));
-    for (id, onedrive_id) in [(a, "A"), (b, "B"), (shown, "S"), (ROOT, "R")] {
-        synced(&mut store, id, onedrive_id);
+    for (id, cloud_id) in [(a, "A"), (b, "B"), (shown, "S"), (ROOT, "R")] {
+        synced(&mut store, id, cloud_id);
     }
     remove(&mut store, a);
     remove(&mut store, b);
@@ -64,7 +64,7 @@ fn take_over_binding_refuses_what_would_lose_a_binding_or_a_shown_item() {
 }
 
 /// `give_up_binding`: the item keeps its id, its place and its content and is an item
-/// OneDrive does not have; a new row takes the binding, and nothing else: the folder does
+/// the cloud does not have; a new row takes the binding, and nothing else: the folder does
 /// not show it, and nothing was agreed on for it.
 #[test]
 fn give_up_binding_leaves_the_item_local_and_a_new_row_takes_the_binding() {
@@ -78,7 +78,7 @@ fn give_up_binding_leaves_the_item_local_and_a_new_row_takes_the_binding() {
     assert_ne!(taker, file);
     assert_eq!(
         item(&mut store, file),
-        Item { onedrive_item: None, synced_place: None, synced_content: None, ..before },
+        Item { cloud_item: None, synced_place: None, synced_content: None, ..before },
         "a program writing it goes on writing the same item"
     );
     assert_eq!(item(&mut store, file).file_sync_state(), Some(FileSyncState::LocalOnly));
@@ -86,12 +86,12 @@ fn give_up_binding_leaves_the_item_local_and_a_new_row_takes_the_binding() {
         item(&mut store, taker),
         Item {
             local_item_id: taker,
-            onedrive_item: Some(reference("A")),
+            cloud_item: Some(reference("A")),
             kind: ItemKind::File,
             local: None,
-            onedrive: None,
-            onedrive_etag: None,
-            onedrive_mime: None,
+            cloud: None,
+            cloud_item_tag: None,
+            cloud_mime: None,
             synced_place: None,
             synced_content: None,
             content_presence: ContentPresence::NotOnDisk,
@@ -107,7 +107,7 @@ fn give_up_binding_leaves_the_item_local_and_a_new_row_takes_the_binding() {
 }
 
 /// A directory that gives up its binding keeps what the folder shows in it; what the two
-/// sides agreed is in that directory of OneDrive is in the row that took the binding.
+/// sides agreed is in that directory of the cloud is in the row that took the binding.
 #[test]
 fn give_up_binding_of_a_directory_keeps_its_content_and_hands_on_what_was_agreed() {
     let mut store = TreeStore::in_memory().unwrap();
@@ -126,7 +126,7 @@ fn give_up_binding_of_a_directory_keeps_its_content_and_hands_on_what_was_agreed
 
 /// An item that gives its binding up is an item with no binding that has a name: what the
 /// upload rules say of that name is written then, as the caller says it, whatever the row
-/// said while OneDrive had the item. The row that takes the binding has no name.
+/// said while the cloud had the item. The row that takes the binding has no name.
 #[test]
 fn give_up_binding_writes_what_the_upload_rules_say_of_the_givers_name() {
     let mut store = TreeStore::in_memory().unwrap();
@@ -164,7 +164,7 @@ fn give_up_binding_refuses_an_item_with_none_the_root_and_one_not_shown() {
     assert_eq!(bound_to(&mut store, "G"), Some(removed));
 }
 
-/// `merge_items`: a new item here and a new item in OneDrive are one. The local row takes
+/// `merge_items`: a new item here and a new item in the cloud are one. The local row takes
 /// the binding and what was agreed for the other, and keeps its id and its local version;
 /// the other row goes, and what it had below it is below the local row.
 #[test]
@@ -184,7 +184,7 @@ fn merge_items_gives_the_local_row_the_binding_and_the_other_row_goes() {
 
     store.item_store().merge_items(local, listed).unwrap();
     assert!(before.unsent_since.is_some());
-    assert_eq!(item(&mut store, local), Item { onedrive_item: Some(reference("P")), synced_place: Some(place(ROOT, "Photos")), unsent_since: None, ..before }, "a directory where the two sides agree it is: nothing of it is unsent");
+    assert_eq!(item(&mut store, local), Item { cloud_item: Some(reference("P")), synced_place: Some(place(ROOT, "Photos")), unsent_since: None, ..before }, "a directory where the two sides agree it is: nothing of it is unsent");
     assert_eq!(store.item_store().find_item(listed).unwrap(), None);
     assert_eq!(bound_to(&mut store, "P"), Some(local));
     assert_eq!(item(&mut store, listed_file).synced_place, Some(place(local, "a.jpg")));
@@ -198,8 +198,8 @@ fn merge_items_refuses_two_items_that_are_not_one() {
     let mut store = TreeStore::in_memory().unwrap();
     let (local, other_local) = (make_file(&mut store, ROOT, "local"), make_file(&mut store, ROOT, "other-local"));
     let (shown, bound, gone) = (make_file(&mut store, ROOT, "shown"), make_file(&mut store, ROOT, "bound"), make_file(&mut store, ROOT, "gone"));
-    for (id, onedrive_id) in [(shown, "S"), (bound, "B"), (gone, "G")] {
-        synced(&mut store, id, onedrive_id);
+    for (id, cloud_id) in [(shown, "S"), (bound, "B"), (gone, "G")] {
+        synced(&mut store, id, cloud_id);
     }
     synced(&mut store, ROOT, "R");
     remove(&mut store, gone);
@@ -212,7 +212,7 @@ fn merge_items_refuses_two_items_that_are_not_one() {
 
 /// A binding stays with an item of its kind: a directory does not take over a file's, a
 /// file's is not merged into a directory, and the new row of a binding given up is of the
-/// giver's kind. An id of OneDrive never changes its kind.
+/// giver's kind. An id of the cloud never changes its kind.
 #[test]
 fn a_binding_does_not_move_between_a_file_and_a_directory() {
     let mut store = TreeStore::in_memory().unwrap();
@@ -243,25 +243,25 @@ fn the_schema_refuses_a_second_row_with_one_binding() {
     let (a, b) = (make_file(&mut store, ROOT, "a"), make_file(&mut store, ROOT, "b"));
     synced(&mut store, a, "A");
     let mut second = item(&mut store, b);
-    second.onedrive_item = Some(reference("A"));
+    second.cloud_item = Some(reference("A"));
     assert!(is_refused_by_schema(write_item(&store.conn, &second)));
     assert_eq!(bound_to(&mut store, "A"), Some(a));
 }
 
-/// `bind_item`: an item of the folder that OneDrive did not have gets its binding when
-/// OneDrive confirms it as a new item. It keeps its id and everything else.
+/// `bind_item`: an item of the folder that the cloud did not have gets its binding when
+/// the cloud confirms it as a new item. It keeps its id and everything else.
 #[test]
 fn bind_item_gives_an_item_of_the_folder_its_first_binding() {
     let mut store = TreeStore::in_memory().unwrap();
     let file = make_file(&mut store, ROOT, "new");
     let before = item(&mut store, file);
     store.item_store().bind_item(file, &reference("N")).unwrap();
-    assert_eq!(item(&mut store, file), Item { onedrive_item: Some(reference("N")), ..before });
+    assert_eq!(item(&mut store, file), Item { cloud_item: Some(reference("N")), ..before });
     assert_eq!(bound_to(&mut store, "N"), Some(file));
 }
 
 /// A daemon that died between marking an uploaded file and its commit finds, when it runs
-/// again, the item OneDrive has under that reference as a row of its own that the folder
+/// again, the item the cloud has under that reference as a row of its own that the folder
 /// does not show. Binding the item of the folder to the reference merges that row into it:
 /// the item keeps its id and takes what was agreed on, and the other row goes.
 #[test]
@@ -274,7 +274,7 @@ fn bind_item_merges_the_row_the_folder_does_not_show_that_has_the_reference() {
     let before = item(&mut store, uploaded);
 
     store.item_store().bind_item(uploaded, &reference("N")).unwrap();
-    assert_eq!(item(&mut store, uploaded), Item { onedrive_item: Some(reference("N")), synced_place: listed_row.synced_place, synced_content: listed_row.synced_content, ..before });
+    assert_eq!(item(&mut store, uploaded), Item { cloud_item: Some(reference("N")), synced_place: listed_row.synced_place, synced_content: listed_row.synced_content, ..before });
     assert_eq!(store.item_store().find_item(listed).unwrap(), None);
     assert_eq!(bound_to(&mut store, "N"), Some(uploaded));
 }
@@ -307,35 +307,35 @@ fn bind_item_refuses_a_reference_of_a_shown_item_and_an_item_that_has_a_binding(
     let mut store = TreeStore::in_memory().unwrap();
     let (local, shown, gone) = (make_file(&mut store, ROOT, "local"), make_file(&mut store, ROOT, "shown"), make_file(&mut store, ROOT, "gone"));
     let directory = make_directory(&mut store, ROOT, "directory");
-    for (id, onedrive_id) in [(shown, "S"), (gone, "G"), (directory, "D")] {
-        synced(&mut store, id, onedrive_id);
+    for (id, cloud_id) in [(shown, "S"), (gone, "G"), (directory, "D")] {
+        synced(&mut store, id, cloud_id);
     }
     remove(&mut store, gone);
     remove(&mut store, directory);
     let mut items = store.item_store();
-    for (id, onedrive_id) in [(local, "S"), (local, "D"), (shown, "X"), (gone, "X"), (ROOT, "X"), (LocalItemId::new(99), "X")] {
-        assert!(is_refused(items.bind_item(id, &reference(onedrive_id))), "{id} to {onedrive_id}");
+    for (id, cloud_id) in [(local, "S"), (local, "D"), (shown, "X"), (gone, "X"), (ROOT, "X"), (LocalItemId::new(99), "X")] {
+        assert!(is_refused(items.bind_item(id, &reference(cloud_id))), "{id} to {cloud_id}");
     }
     assert_eq!([bound_to(&mut store, "S"), bound_to(&mut store, "G"), bound_to(&mut store, "D"), bound_to(&mut store, "X")], [Some(shown), Some(gone), Some(directory), None]);
 }
 
-/// `make_onedrive_item`: a row for an item of OneDrive the client did not know, as at a
+/// `make_cloud_item`: a row for an item of the cloud the client did not know, as at a
 /// parent's first mention in a listing: the binding and the kind, and nothing else. A
 /// reference that is an item's already is refused.
 #[test]
-fn make_onedrive_item_makes_a_row_with_the_binding_and_the_kind_alone() {
+fn make_cloud_item_makes_a_row_with_the_binding_and_the_kind_alone() {
     let mut store = TreeStore::in_memory().unwrap();
-    let parent = store.item_store().make_onedrive_item(&reference("P"), ItemKind::Directory).unwrap();
+    let parent = store.item_store().make_cloud_item(&reference("P"), ItemKind::Directory).unwrap();
     assert_eq!(
         item(&mut store, parent),
         Item {
             local_item_id: parent,
-            onedrive_item: Some(reference("P")),
+            cloud_item: Some(reference("P")),
             kind: ItemKind::Directory,
             local: None,
-            onedrive: None,
-            onedrive_etag: None,
-            onedrive_mime: None,
+            cloud: None,
+            cloud_item_tag: None,
+            cloud_mime: None,
             synced_place: None,
             synced_content: None,
             content_presence: ContentPresence::NotOnDisk,
@@ -347,13 +347,13 @@ fn make_onedrive_item_makes_a_row_with_the_binding_and_the_kind_alone() {
             is_executable: false,
         }
     );
-    let file = store.item_store().make_onedrive_item(&reference("F"), ItemKind::File).unwrap();
+    let file = store.item_store().make_cloud_item(&reference("F"), ItemKind::File).unwrap();
     assert_eq!((item(&mut store, file).kind, item(&mut store, file).file_sync_state()), (ItemKind::File, None));
-    assert!(is_refused(store.item_store().make_onedrive_item(&reference("P"), ItemKind::Directory)));
+    assert!(is_refused(store.item_store().make_cloud_item(&reference("P"), ItemKind::Directory)));
     assert_eq!(bound_to(&mut store, "P"), Some(parent));
 }
 
-/// An item id of OneDrive is never the empty text: the code refuses a binding with one
+/// An item id of the cloud is never the empty text: the code refuses a binding with one
 /// wherever a binding is written, before the schema would, and the root is not bound to a
 /// drive's root whose id the store has as the empty text.
 #[test]
@@ -361,21 +361,21 @@ fn a_binding_with_an_empty_item_id_is_refused() {
     let mut store = TreeStore::in_memory().unwrap();
     let local = make_file(&mut store, ROOT, "local");
     assert!(is_refused(store.item_store().bind_item(local, &reference(""))));
-    assert!(is_refused(store.item_store().make_onedrive_item(&reference(""), ItemKind::Directory)));
-    assert_eq!((item(&mut store, local).onedrive_item, bound_to(&mut store, "")), (None, None));
+    assert!(is_refused(store.item_store().make_cloud_item(&reference(""), ItemKind::Directory)));
+    assert_eq!((item(&mut store, local).cloud_item, bound_to(&mut store, "")), (None, None));
 
     store.set_meta(crate::meta::ROOT_ITEM_ID, Some("")).unwrap();
     store.set_drive_id("d1").unwrap();
-    assert_eq!(item(&mut store, ROOT).onedrive_item, None);
+    assert_eq!(item(&mut store, ROOT).cloud_item, None);
 }
 
-/// `id`, which is bound, as OneDrive has it at `at` with the eTag `etag`, stamped and seen
-/// by a full listing: every column of the OneDrive side set to something of its own.
-fn with_onedrive_version(store: &mut TreeStore, id: LocalItemId, at: crate::model::ItemPlace, etag: &str) -> Item {
+/// `id`, which is bound, as the cloud has it at `at` with the item tag `item_tag`, stamped and seen
+/// by a full listing: every column of the cloud side set to something of its own.
+fn with_cloud_version(store: &mut TreeStore, id: LocalItemId, at: crate::model::ItemPlace, item_tag: &str) -> Item {
     let mut row = item(store, id);
-    let content = (row.kind == ItemKind::File).then(|| hashed(etag));
-    row.onedrive = Some(crate::model::ItemVersion { place: Some(at), content });
-    row.onedrive_etag = Some(etag.to_owned());
+    let content = (row.kind == ItemKind::File).then(|| hashed(item_tag));
+    row.cloud = Some(crate::model::ItemVersion { place: Some(at), content });
+    row.cloud_item_tag = Some(item_tag.into());
     row.placement = crate::model::Placement::Skipped(crate::model::SkipReason::NameTooLong);
     row.confirmed_at_count = 7;
     write_item(&store.conn, &row).unwrap();
@@ -387,47 +387,47 @@ fn seen_in_full_listing(store: &TreeStore, id: LocalItemId) -> u64 {
     crate::item_store::item_row::find_seen_in_full_listing(&store.conn, id).unwrap()
 }
 
-/// The binding is moved with all that is OneDrive's: the item that takes a binding takes
-/// the OneDrive version, its eTag, the placement, the stamp of the confirmation and the
-/// full listing that saw the item, and what OneDrive has in the directory is in the row
+/// The binding is moved with all that is the cloud's: the item that takes a binding takes
+/// The cloud version, its item tag, the placement, the stamp of the confirmation and the
+/// full listing that saw the item, and what the cloud has in the directory is in the row
 /// that has the directory's binding. A merge of two directories shows all of it.
 #[test]
-fn an_item_that_takes_a_binding_takes_what_onedrive_has_under_it() {
+fn an_item_that_takes_a_binding_takes_what_cloud_has_under_it() {
     let mut store = TreeStore::in_memory().unwrap();
-    let listed = store.item_store().make_onedrive_item(&reference("P"), ItemKind::Directory).unwrap();
-    let listed_row = with_onedrive_version(&mut store, listed, place(ROOT, "Photos"), "e-P");
-    let child = store.item_store().make_onedrive_item(&reference("C"), ItemKind::File).unwrap();
-    with_onedrive_version(&mut store, child, place(listed, "child"), "e-C");
+    let listed = store.item_store().make_cloud_item(&reference("P"), ItemKind::Directory).unwrap();
+    let listed_row = with_cloud_version(&mut store, listed, place(ROOT, "Photos"), "e-P");
+    let child = store.item_store().make_cloud_item(&reference("C"), ItemKind::File).unwrap();
+    with_cloud_version(&mut store, child, place(listed, "child"), "e-C");
     let local = make_directory(&mut store, ROOT, "Photos");
     let before = item(&mut store, local);
 
     store.item_store().merge_items(local, listed).unwrap();
     assert_eq!(
         item(&mut store, local),
-        Item { onedrive_item: Some(reference("P")), onedrive: listed_row.onedrive, onedrive_etag: Some("e-P".to_owned()), placement: listed_row.placement, confirmed_at_count: 7, ..before }
+        Item { cloud_item: Some(reference("P")), cloud: listed_row.cloud, cloud_item_tag: Some("e-P".into()), placement: listed_row.placement, confirmed_at_count: 7, ..before }
     );
     assert_eq!(seen_in_full_listing(&store, local), 3);
-    assert_eq!(item(&mut store, child).onedrive.unwrap().place, Some(place(local, "child")), "what OneDrive has in the directory is in the row that has its binding");
+    assert_eq!(item(&mut store, child).cloud.unwrap().place, Some(place(local, "child")), "what OneDrive has in the directory is in the row that has its binding");
     assert_eq!(store.item_store().find_item(listed).unwrap(), None);
 }
 
-/// `give_up_binding`: the new row takes the binding and what OneDrive has under it, and
-/// the item that gave it up has nothing of OneDrive's left.
+/// `give_up_binding`: the new row takes the binding and what the cloud has under it, and
+/// the item that gave it up has nothing of the cloud's left.
 #[test]
-fn give_up_binding_hands_what_onedrive_has_to_the_row_that_takes_the_binding() {
+fn give_up_binding_hands_what_cloud_has_to_the_row_that_takes_the_binding() {
     let mut store = TreeStore::in_memory().unwrap();
     let directory = make_directory(&mut store, ROOT, "Photos");
     synced(&mut store, directory, "P");
-    let listed_row = with_onedrive_version(&mut store, directory, place(ROOT, "Photos"), "e-P");
-    let child = store.item_store().make_onedrive_item(&reference("C"), ItemKind::File).unwrap();
-    with_onedrive_version(&mut store, child, place(directory, "child"), "e-C");
+    let listed_row = with_cloud_version(&mut store, directory, place(ROOT, "Photos"), "e-P");
+    let child = store.item_store().make_cloud_item(&reference("C"), ItemKind::File).unwrap();
+    with_cloud_version(&mut store, child, place(directory, "child"), "e-C");
 
     let taker = store.item_store().give_up_binding(directory, false).unwrap();
     let giver = item(&mut store, directory);
-    assert_eq!((giver.onedrive, giver.onedrive_etag, giver.placement, giver.confirmed_at_count), (None, None, crate::model::Placement::Placed, 0));
+    assert_eq!((giver.cloud, giver.cloud_item_tag, giver.placement, giver.confirmed_at_count), (None, None, crate::model::Placement::Placed, 0));
     assert_eq!(seen_in_full_listing(&store, directory), 0);
     let taker_row = item(&mut store, taker);
-    assert_eq!((taker_row.onedrive, taker_row.onedrive_etag, taker_row.placement, taker_row.confirmed_at_count), (listed_row.onedrive, Some("e-P".to_owned()), listed_row.placement, 7));
+    assert_eq!((taker_row.cloud, taker_row.cloud_item_tag, taker_row.placement, taker_row.confirmed_at_count), (listed_row.cloud, Some("e-P".into()), listed_row.placement, 7));
     assert_eq!(seen_in_full_listing(&store, taker), 3);
-    assert_eq!(item(&mut store, child).onedrive.unwrap().place, Some(place(taker, "child")));
+    assert_eq!(item(&mut store, child).cloud.unwrap().place, Some(place(taker, "child")));
 }

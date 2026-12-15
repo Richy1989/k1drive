@@ -4,7 +4,7 @@
 //!   another version means the file changed in the cloud mid-download: the download starts
 //!   over, once.
 //! - A checkpoint is continued only for the same version, and only when that version has a
-//!   quickXorHash, after its bytes are read back into the hash (`guards::resume`); anything
+//!   hash, after its bytes are read back into the hash (`guards::resume`); anything
 //!   else starts from zero. A version without a hash is never checkpointed either, and a
 //!   failed download of it keeps nothing.
 //! - A read error or a short stream is a break: the next fetch asks from where the bytes
@@ -21,7 +21,6 @@ use std::io;
 use std::os::unix::fs::FileExt;
 
 use konedrive_fs::placeholder::{write_progress, Progress};
-use konedrive_graph::quickxor::QuickXor;
 use tokio::io::AsyncReadExt;
 
 use super::guards::{check_answer, errno_of, open, resume, same_version, verify, Breaks, End, StartOver, Tuning, BUFFER};
@@ -43,7 +42,8 @@ pub(crate) struct Downloaded {
 /// (`docs/design/mount.md` §5.3). The file may hold the start of an earlier download of
 /// the item, with its checkpoint: that one is continued when it is of the same version.
 /// `size` is the item's size as its row has it; `split`, for a large file that nothing waits to open,
-/// downloads it in parallel parts.
+/// downloads it in parallel parts where the source's hash allows parts
+/// (`ContentSource::content_hasher_at`).
 pub(crate) async fn download_staged(file: &File, item_id: &str, size: u64, source: &dyn ContentSource, split: Option<&Split>) -> Result<Downloaded, i32> {
     let target = Target::new(file.try_clone().map_err(|e| errno_of(&e))?);
     let tuning = Tuning::default();
@@ -57,6 +57,7 @@ pub(crate) async fn download_staged(file: &File, item_id: &str, size: u64, sourc
             resume
         })
         .await;
+    let split = split.filter(|_| source.content_hasher_at(0).is_some());
     let downloaded = match split {
         Some(split) => super::parts::download(&target, item_id, size, source, resume, split, &tuning).await?,
         None => download(&target, item_id, size, source, resume, &tuning).await?,
@@ -103,7 +104,7 @@ async fn attempt(
     let mut buffer = vec![0u8; BUFFER];
     let mut written = checkpoint.as_ref().map_or(0, |p| p.bytes);
     let mut last_checkpoint = written;
-    let mut hasher = QuickXor::new();
+    let mut hasher = source.content_hasher();
     // The version the bytes on disk belong to, once the first answer says.
     let mut expected: Option<Option<Version>> = None;
 
@@ -113,7 +114,7 @@ async fn attempt(
         let version = match &expected {
             None => {
                 if let Some(progress) = checkpoint.take() {
-                    hasher = resume(target, item_id, &progress, &fetched.version, size).await?;
+                    hasher = resume(target, item_id, &progress, &fetched.version, size, source.content_hasher()).await?;
                 }
                 expected.insert(fetched.version.clone()).clone()
             }
@@ -136,8 +137,8 @@ async fn attempt(
             // count ahead of the data it vouches for. Only for a version with a hash: no
             // resume would trust any other.
             let checkpoint = match (&version, tuning.checkpoint_every) {
-                (Some(Version { ctag, quick_xor: Some(_) }), Some(every)) if written - last_checkpoint >= every => {
-                    Some(Progress { ctag: ctag.clone(), bytes: written })
+                (Some(Version { content_tag, hash: Some(_) }), Some(every)) if written - last_checkpoint >= every => {
+                    Some(Progress { content_tag: content_tag.as_str().to_owned(), bytes: written })
                 }
                 _ => None,
             };
@@ -160,9 +161,9 @@ async fn attempt(
         };
         match broke {
             None if written >= size => {
-                verify(item_id, &version, &hasher)?;
+                verify(item_id, &version, hasher.as_ref())?;
                 // More bytes than the file has are not its content, whatever they hash to.
-                if written != size && version.as_ref().is_some_and(|v| v.quick_xor.is_some()) {
+                if written != size && version.as_ref().is_some_and(|v| v.hash.is_some()) {
                     return Err(End::Mismatch);
                 }
                 return Ok(Downloaded { size, version });

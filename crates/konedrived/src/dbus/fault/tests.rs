@@ -19,7 +19,7 @@ fn every_refusal_of_the_folder_goes_out_under_its_name() {
         SyncError::NoConflict("/f/a".into()),
         SyncError::NotAllowed("/f/a".into()),
         SyncError::NotUploaded("/f/a".into()),
-        SyncError::NotInOneDrive("/f/a".into()),
+        SyncError::NotInCloud("/f/a".into()),
         SyncError::Unreachable("no network".into()),
         SyncError::InvalidArgs("\"a/b\": a pattern names one name".into()),
         SyncError::Config("cannot record the sync folder in config.toml".into()),
@@ -56,7 +56,7 @@ fn every_refusal_of_the_folder_goes_out_under_its_name() {
             SyncError::NotSignedIn => ("org.konedrive.Error.NotSignedIn", said.clone()),
             SyncError::NoConflict(_) => ("org.konedrive.Error.NoConflict", said.clone()),
             SyncError::NotAllowed(_) => ("org.konedrive.Error.NotAllowed", said.clone()),
-            SyncError::NotUploaded(_) | SyncError::NotInOneDrive(_) => ("org.konedrive.Error.NotUploaded", said.clone()),
+            SyncError::NotUploaded(_) | SyncError::NotInCloud(_) => ("org.konedrive.Error.NotUploaded", said.clone()),
             SyncError::Unreachable(_) => ("org.konedrive.Error.Unreachable", said.clone()),
             SyncError::FolderDown(_) | SyncError::NotUp(_) | SyncError::RestoreRefused(RestoreRefusal::Stopping) => {
                 ("org.konedrive.Error.NotUp", said.clone())
@@ -102,7 +102,7 @@ fn a_refusal_carries_the_values_a_client_words_its_sentence_from() {
         sent(SyncError::NotUploaded("/f/a".into())),
         ("/f/a is not uploaded yet, so freeing it up would lose the changes made here".to_owned(), path("/f/a"))
     );
-    assert_eq!(sent(SyncError::NotInOneDrive("/f/a".into())), ("/f/a is not uploaded yet, so OneDrive does not have it".to_owned(), path("/f/a")));
+    assert_eq!(sent(SyncError::NotInCloud("/f/a".into())), ("/f/a is not uploaded yet, so OneDrive does not have it".to_owned(), path("/f/a")));
     // Routed to an account, and not below its folder: through a link to the folder, say.
     assert_eq!(sent(SyncError::OutsideRoot("/alias/a".into())), ("not a file or folder inside this sync root".to_owned(), path("/alias/a")));
     assert_eq!(

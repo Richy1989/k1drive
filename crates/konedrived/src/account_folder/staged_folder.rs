@@ -66,7 +66,7 @@ pub(super) fn publish_running_view(service: &SyncService, fixture: &ItemFixture,
         parts: Some(parts),
         poll: Some(poll),
         sending_holds: Some(Arc::clone(&fixture.sending_holds)),
-        onedrive_space: Some(Arc::clone(&fixture.onedrive_space)),
+        cloud_space: Some(Arc::clone(&fixture.cloud_space)),
         sync: super::folder::SyncView::Running(tokio_util::sync::CancellationToken::new()),
         ..View::default()
     });
@@ -95,10 +95,10 @@ pub(super) async fn wait_for_folder(service: &SyncService, mut is_reached: impl 
 /// A service whose drive is `drive` and whose store is `fixture`'s, on a clock the test
 /// moves: a start of its folder over the parts a stopped sync kept is a real one — stages 5
 /// to 7, over the fixture's mount, built and not served — and mounts nothing.
-pub(super) fn make_service_with_drive(fixture: &ItemFixture, drive: konedrive_graph::drive::DriveClient) -> (Arc<SyncService>, Arc<ManualClock>) {
+pub(super) fn make_service_with_drive(fixture: &ItemFixture, drive: konedrive_onedrive::drive::DriveClient) -> (Arc<SyncService>, Arc<ManualClock>) {
     let clock = ManualClock::at(START);
     let paths = super::SyncPaths { tree_db: fixture.store_path.clone(), thumbnails: None };
-    let service = wiring().clock(&clock).onedrive(drive, paths).build();
+    let service = wiring().clock(&clock).cloud(crate::cloud_service::DriveConnection::OneDrive(drive), paths).build();
     // The list the kept mount was built with, by its content: the service's own is another value.
     *crate::panic::write(&service.ignore) = crate::panic::read(&fixture.ignore).clone();
     (service, clock)
@@ -109,7 +109,7 @@ pub(super) fn make_service_with_drive(fixture: &ItemFixture, drive: konedrive_gr
 /// service's own lease, state and take-down report, put into the folder's state and
 /// published as a start of the owner's leaves it. The test ends it with
 /// [`end_running_sync`] before the fixture goes.
-pub(super) async fn stage_running_sync(service: &Arc<SyncService>, fixture: &ItemFixture, drive: konedrive_graph::drive::DriveClient) {
+pub(super) async fn stage_running_sync(service: &Arc<SyncService>, fixture: &ItemFixture, drive: konedrive_onedrive::drive::DriveClient) {
     let mut input = crate::sync_tasks::tests::make_start_input(fixture, drive);
     input.lease = crate::sync_parts::lease::Lease::on(&service.folder);
     input.state = service.state.clone();

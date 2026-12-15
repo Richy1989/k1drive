@@ -67,15 +67,15 @@
 //! answers it has told to be of that content (`item_downloader::download_source`), and
 //! which is taken back to 0 the moment the download finds what it wrote not to be the
 //! content. `fetch_read_range` answers what the range fetcher lets through
-//! (`item_range_fetcher::decide_is_another_content`), which through Graph cannot tell
+//! (`item_range_fetcher::decide_is_another_content`), which through OneDrive cannot tell
 //! another content of the item until a download or a listing did.
 //!
-//! **A content OneDrive stated another one for** in its answer to the last download of it
+//! **A content the cloud stated another one for** in its answer to the last download of it
 //! (`ItemDownloadStates::is_another_content`) is not an error by itself: that is a fact
-//! from one answer, and it only changes what the read asks of OneDrive. No range is
+//! from one answer, and it only changes what the read asks of the cloud. No range is
 //! trusted for it, so the read asks for the whole download of the content — or joins
 //! the one that runs and has no answer yet — and waits for it
-//! (`fetch_range_after_download`): the download asks OneDrive anew, and what was
+//! (`fetch_range_after_download`): the download asks the cloud anew, and what was
 //! remembered is void at the first answer it accepts, not before: until then every read
 //! of the content joins that one download. Stated another content again:
 //! `ESTALE`, remembered again. Stated the asked content: the download lands, and the
@@ -99,13 +99,13 @@
 // test: a_read_of_a_file_not_on_disk_reads_its_rows_on_the_mounts_thread_and_fetches_on_the_runtime
 // test: an_append_is_put_at_the_size_the_writers_file_has
 // test: the_bridges_own_lookup_is_answered_from_the_announcement_in_progress
-// test: an_open_of_a_row_that_says_on_disk_over_no_file_mends_a_clean_row_and_reads_from_onedrive
+// test: an_open_of_a_row_that_says_on_disk_over_no_file_mends_a_clean_row_and_reads_from_cloud
 // test: the_reading_requests_answer_what_the_rows_show
 // test: a_range_of_a_file_not_on_disk_per_case
 // test: a_removal_the_bridge_announces_per_case
 // test: a_read_of_a_small_file_not_on_disk_downloads_it_once_all_of_it_was_read
 // test: an_open_of_an_empty_file_not_on_disk_downloads_it
-// test: a_read_through_a_handle_whose_content_onedrive_changed_is_stale
+// test: a_read_through_a_handle_whose_content_cloud_changed_is_stale
 // test: a_file_not_on_disk_is_downloaded_before_it_is_opened_for_writing
 // test: a_download_that_fails_refuses_the_open_for_writing_and_the_truncation_with_its_errno
 // test: a_truncation_to_nothing_of_a_file_not_on_disk_downloads_nothing
@@ -125,13 +125,13 @@
 // test: a_read_through_a_handle_is_never_answered_from_a_download_of_another_content
 // test: a_due_whole_download_is_not_started_again_while_downloads_end_without_landing
 // test: a_reader_whose_content_landed_reads_the_backing_file_beside_a_writer_that_opened_since
-// test: a_read_of_a_content_onedrive_answered_with_another_once_asks_anew_and_succeeds
-// test: every_read_is_stale_and_costs_one_asking_while_onedrive_states_another_content
-// test: a_read_of_an_item_onedrive_did_not_have_once_goes_on_as_ranges
+// test: a_read_of_a_content_cloud_answered_with_another_once_asks_anew_and_succeeds
+// test: every_read_is_stale_and_costs_one_asking_while_cloud_states_another_content
+// test: a_read_of_an_item_cloud_did_not_have_once_goes_on_as_ranges
 // test: a_read_is_not_answered_from_a_downloads_file_once_its_bytes_failed_the_hash
 // test: what_a_read_does_once_its_whole_download_ended_per_case
-// test: reads_of_a_remembered_content_join_its_download_until_onedrive_has_answered
-// test: while_onedrive_asks_to_wait_what_needs_its_content_fails_at_once_and_the_rest_is_answered
+// test: reads_of_a_remembered_content_join_its_download_until_cloud_has_answered
+// test: while_cloud_asks_to_wait_what_needs_its_content_fails_at_once_and_the_rest_is_answered
 // test: a_directory_is_synced_and_one_the_folder_does_not_show_has_nothing_to_sync
 
 use std::ffi::OsStr;
@@ -230,11 +230,11 @@ pub(super) enum ReadAnswer {
     /// The bytes, read from a backing file (also once the content landed since the open,
     /// and from the file of the download of this content that runs).
     Bytes(Vec<u8>),
-    /// A range to fetch from OneDrive on the runtime.
+    /// A range to fetch from the cloud on the runtime.
     Range(RangeToFetch),
-    /// A range of a content OneDrive stated another one for in its last answer to a
+    /// A range of a content the cloud stated another one for in its last answer to a
     /// download of it: on the runtime, the whole download of the content is asked for
-    /// first, or the one that runs and has no answer yet is joined, which asks OneDrive
+    /// first, or the one that runs and has no answer yet is joined, which asks the cloud
     /// anew, and the range fetched once it landed (`fetch_range_after_download`).
     WholeDownload(RangeToFetch),
 }
@@ -259,10 +259,10 @@ pub(super) struct RangeToFetch {
 pub(super) enum ContentDownload {
     /// No download of it runs, or the one that runs has no file yet.
     None,
-    /// One runs, OneDrive answered it with this content, and it has written its file up
+    /// One runs, the cloud answered it with this content, and it has written its file up
     /// to here in order.
     WrittenUpTo(u64),
-    /// OneDrive stated another content in its answer to the last one, and has answered
+    /// The cloud stated another content in its answer to the last one, and has answered
     /// none since: none was started, or the one that runs has no answer yet.
     AnotherContent,
 }
@@ -275,9 +275,9 @@ pub(super) enum RangeOrigin {
     /// The file the running download of this content writes into, which is surely
     /// written that far: the bytes from `from` up to `end`.
     RunningDownload { from: u64, end: u64 },
-    /// OneDrive: the bytes from `from` up to `end`.
-    OneDrive { from: u64, end: u64 },
-    /// OneDrive, once the whole download of the content was asked for and landed: the
+    /// The cloud: the bytes from `from` up to `end`.
+    Cloud { from: u64, end: u64 },
+    /// The cloud, once the whole download of the content was asked for and landed: the
     /// bytes from `from` up to `end`.
     WholeDownload { from: u64, end: u64 },
 }
@@ -292,7 +292,7 @@ pub(super) fn decide_range_origin(content_size: u64, download: ContentDownload, 
     }
     match download {
         ContentDownload::WrittenUpTo(written_up_to) if end.saturating_add(WRITTEN_BEHIND) <= written_up_to => RangeOrigin::RunningDownload { from: offset, end },
-        ContentDownload::WrittenUpTo(_) | ContentDownload::None => RangeOrigin::OneDrive { from: offset, end },
+        ContentDownload::WrittenUpTo(_) | ContentDownload::None => RangeOrigin::Cloud { from: offset, end },
         ContentDownload::AnotherContent => RangeOrigin::WholeDownload { from: offset, end },
     }
 }
@@ -301,11 +301,11 @@ pub(super) fn decide_range_origin(content_size: u64, download: ContentDownload, 
 /// ended and its waiter heard `heard`: `Ok` to fetch its range, or the errno it is
 /// answered. Pure.
 ///
-/// - Landed: OneDrive stated the asked content, and the range is fetched.
-/// - `EEXIST`, a place held on disk: OneDrive stated the asked content all the same —
+/// - Landed: the cloud stated the asked content, and the range is fetched.
+/// - `EEXIST`, a place held on disk: the cloud stated the asked content all the same —
 ///   the file was whole and checked — and the range is fetched, as the reads of such a
 ///   file are answered while nothing was remembered of it.
-/// - `ESTALE`: OneDrive stated another content again, or does not have the item, or the
+/// - `ESTALE`: the cloud stated another content again, or does not have the item, or the
 ///   row changed. Any other errno: the asking failed, and so does the read.
 pub(super) fn decide_read_after_download(heard: Result<(), i32>) -> Result<(), Errno> {
     match heard {
@@ -528,7 +528,7 @@ impl ItemKernelRequests {
         let mut is_mended = false;
         for _try in 0..ROW_TRIES {
             match decide_open_to_read(&self.lookup.find_shown_item(node)?)? {
-                // While OneDrive asks the account to wait, the open is refused, not the read:
+                // While the cloud asks the account to wait, the open is refused, not the read:
                 // an errno of an open reaches the program as it is, and one of a read through
                 // the page cache reaches it as `EIO` whatever the mount answered (seen in the
                 // VM: `cat` said "Input/output error"). A handle opened before the wait is
@@ -571,7 +571,7 @@ impl ItemKernelRequests {
     /// (`PlaceChanges::open_at_row_path`, whose closure asks the same decision of the row
     /// it reads the path with; `ItemHandles::switch_to_backing_file`), or the file of the
     /// running download of that content (`ItemDownloadStates::find_running_download`),
-    /// or a range to fetch, or — for a content OneDrive stated another one for in its
+    /// or a range to fetch, or — for a content the cloud stated another one for in its
     /// last answer to a download of it (`ItemDownloadStates::is_another_content`, asked
     /// before the running download's mark counts: also while the next download runs and
     /// has no answer) — a range to fetch once the whole download was asked for anew
@@ -584,14 +584,14 @@ impl ItemKernelRequests {
         for _try in 0..ROW_TRIES {
             let source = match decide_not_on_disk_read_origin(&self.lookup.find_node_row(item)?, &content) {
                 NotOnDiskReadOrigin::Refused(errno) => return Err(errno),
-                NotOnDiskReadOrigin::OneDriveRange(source) => source,
+                NotOnDiskReadOrigin::CloudRange(source) => source,
                 NotOnDiskReadOrigin::LandedSince => {
                     let opened = self.place_changes.open_at_row_path(|| {
                         // The row the path is read with, in one read: it must still say
                         // the content the handle was opened as is on disk.
                         self.read_connections.read(|reader| match decide_not_on_disk_read_origin(&to_node_row(reader.find_item(item)?), &content) {
                             NotOnDiskReadOrigin::LandedSince => Ok(reader.find_path(item)?.map(|path| (path, ()))),
-                            NotOnDiskReadOrigin::OneDriveRange(_) | NotOnDiskReadOrigin::Refused(_) => Ok(None),
+                            NotOnDiskReadOrigin::CloudRange(_) | NotOnDiskReadOrigin::Refused(_) => Ok(None),
                         })
                     });
                     match opened {
@@ -618,20 +618,20 @@ impl ItemKernelRequests {
             // read past.
             let running_download = self.download_states.find_running_download(&key);
             let download = match &running_download {
-                // What one answer of OneDrive said: it answers nothing here, and only
-                // changes what the read asks of OneDrive.
+                // What one answer of the cloud said: it answers nothing here, and only
+                // changes what the read asks of the cloud.
                 _ if self.download_states.is_another_content(&key) => ContentDownload::AnotherContent,
                 Some(running) => ContentDownload::WrittenUpTo(running.written_up_to),
                 None => ContentDownload::None,
             };
-            let to_fetch = |from, end| RangeToFetch { item, from, end, download_when_due: ItemToDownload { item, onedrive_item: source.onedrive_item.clone(), content: content.clone() }, source: source.clone(), bytes_read: bytes_read.clone() };
+            let to_fetch = |from, end| RangeToFetch { item, from, end, download_when_due: ItemToDownload { item, cloud_item: source.cloud_item.clone(), content: content.clone() }, source: source.clone(), bytes_read: bytes_read.clone() };
             return match decide_range_origin(content.size(), download, offset, size) {
                 RangeOrigin::Nothing => Ok(ReadAnswer::Bytes(Vec::new())),
                 RangeOrigin::RunningDownload { from, end } => match running_download {
                     Some(running) => read_file_range(&running.file, from, (end - from) as u32).map(ReadAnswer::Bytes),
                     None => Err(Errno::EIO),
                 },
-                RangeOrigin::OneDrive { from, end } => Ok(ReadAnswer::Range(to_fetch(from, end))),
+                RangeOrigin::Cloud { from, end } => Ok(ReadAnswer::Range(to_fetch(from, end))),
                 RangeOrigin::WholeDownload { from, end } => Ok(ReadAnswer::WholeDownload(to_fetch(from, end))),
             };
         }
@@ -653,28 +653,28 @@ impl ItemKernelRequests {
         Ok(bytes)
     }
 
-    /// The rest of a read of a content OneDrive stated another one for
+    /// The rest of a read of a content the cloud stated another one for
     /// (`ReadAnswer::WholeDownload`), on the runtime: the whole download of the content
     /// is asked for, or joined (`ItemDownloader::download` as `DownloadAsker::Read`, with
-    /// a waiter) — it asks OneDrive anew, and its first accepted answer voids what was
+    /// a waiter) — it asks the cloud anew, and its first accepted answer voids what was
     /// remembered; every read of the content that comes before that answer joins it —
     /// and awaited; then what its waiter heard decides ([`decide_read_after_download`]):
-    /// `ESTALE` where OneDrive stated another content again, which is remembered again,
+    /// `ESTALE` where the cloud stated another content again, which is remembered again,
     /// and the range fetched where it stated the asked one. That range is not counted
     /// towards a whole download: one just ended. No row is read here. The caller keeps
     /// the task's abort handle for the kernel's interrupt, as for
     /// [`fetch_read_range`](Self::fetch_read_range).
     ///
-    /// **What one such read costs.** One asking of OneDrive for the content — through
-    /// Graph the item's metadata and the request for its bytes, whose body is dropped
+    /// **What one such read costs.** One asking of the cloud for the content — through
+    /// The cloud the item's metadata and the request for its bytes, whose body is dropped
     /// unread where the metadata states another content — in one slot of the pool's open
-    /// class, given back when the download ends; reads that come before OneDrive has
-    /// answered it join it. While OneDrive states another content again, nothing but
+    /// class, given back when the download ends; reads that come before the cloud has
+    /// answered it join it. While the cloud states another content again, nothing but
     /// the first such answer is told, and while it gives no answer and the asking keeps
     /// failing the same way, nothing but the first such failure
     /// (`item_downloader::decide_end_news`).
     /// Nothing but the program's own reads bounds how often: a read is asked by a
-    /// program, and each is answered what OneDrive states then.
+    /// program, and each is answered what the cloud states then.
     pub(super) async fn fetch_range_after_download(&self, range: RangeToFetch) -> Result<Vec<u8>, Errno> {
         let (waiter, downloaded) = oneshot::channel();
         self.downloader.download(range.download_when_due.clone(), DownloadAsker::Read, Some(waiter));
@@ -682,8 +682,8 @@ impl ItemKernelRequests {
         self.fetch_range(&range).await
     }
 
-    /// The bytes of `range`, from OneDrive (`ItemRangeFetcher::fetch_range`); another
-    /// content than the one opened is `ESTALE`. While OneDrive asks the account to wait
+    /// The bytes of `range`, from the cloud (`ItemRangeFetcher::fetch_range`); another
+    /// content than the one opened is `ESTALE`. While the cloud asks the account to wait
     /// the read fails at once with `errno::THROTTLE_WAIT_ERRNO`, and the file is told as
     /// the one refused during the wait, when it is the first
     /// (`ItemDownloader::tell_throttle_refusal`).
@@ -699,7 +699,7 @@ impl ItemKernelRequests {
         }
     }
 
-    /// An open of `node` was refused because OneDrive asked the account to wait: the file
+    /// An open of `node` was refused because the cloud asked the account to wait: the file
     /// is told as the one refused during the wait, when it is the first
     /// (`ItemDownloader::tell_throttle_refusal`). On the runtime: the path is read there.
     pub(super) async fn tell_throttle_refusal(&self, node: LocalItemId) {

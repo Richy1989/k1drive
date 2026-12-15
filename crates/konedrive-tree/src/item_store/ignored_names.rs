@@ -12,7 +12,7 @@
 //! **Tested without the rest:**
 // test: an_unbound_item_whose_name_the_new_list_ignores_is_left_here_with_what_is_below_it
 // test: an_unbound_item_whose_name_the_new_list_no_longer_ignores_is_unsent_again
-// test: an_item_onedrive_has_keeps_being_sent_whatever_the_list_says_of_its_name
+// test: an_item_cloud_has_keeps_being_sent_whatever_the_list_says_of_its_name
 // test: the_flag_below_an_ignored_directory_equals_the_walk_up_after_the_go_over
 use std::ffi::OsStr;
 

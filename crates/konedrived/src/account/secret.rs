@@ -14,7 +14,7 @@ use async_trait::async_trait;
 
 use crate::config::{AccountId, ConfigError, ConfigStore};
 
-pub use konedrive_graph::secret::{SecretError, SecretStore};
+pub use konedrive_oauth::secret::{SecretError, SecretStore};
 
 /// Where a secret is kept in the wallet: a refresh token, or the manual proxy's password.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

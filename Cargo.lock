@@ -2839,6 +2839,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
+name = "konedrive-cloud"
+version = "0.3.99"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "futures-util",
+ "serde",
+ "thiserror 2.0.20",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "konedrive-dbus"
 version = "0.3.99"
 dependencies = [
@@ -2861,19 +2875,40 @@ dependencies = [
 ]
 
 [[package]]
-name = "konedrive-graph"
+name = "konedrive-oauth"
 version = "0.3.99"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
  "futures-util",
  "getrandom 0.2.17",
- "http",
  "konedrive-proxy",
  "reqwest",
  "serde",
  "serde_json",
  "sha2",
+ "thiserror 2.0.20",
+ "tokio",
+ "tracing",
+ "url",
+ "wiremock",
+]
+
+[[package]]
+name = "konedrive-onedrive"
+version = "0.3.99"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "bytes",
+ "futures-util",
+ "http",
+ "konedrive-cloud",
+ "konedrive-oauth",
+ "konedrive-proxy",
+ "reqwest",
+ "serde",
+ "serde_json",
  "thiserror 2.0.20",
  "tokio",
  "tokio-tungstenite",
@@ -2918,6 +2953,7 @@ name = "konedrive-tree"
 version = "0.3.99"
 dependencies = [
  "icu_normalizer",
+ "konedrive-cloud",
  "konedrive-fs",
  "konedrive-reason",
  "libc",
@@ -2963,7 +2999,8 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
- "konedrive-graph",
+ "konedrive-oauth",
+ "konedrive-onedrive",
  "konedrive-proxy",
  "konedrived",
  "libc",
@@ -2985,7 +3022,8 @@ dependencies = [
  "clap",
  "futures-util",
  "konedrive-dbus",
- "konedrive-graph",
+ "konedrive-oauth",
+ "konedrive-onedrive",
  "konedrive-proxy",
  "konedrive-reason",
  "konedrive-text",
@@ -3008,14 +3046,17 @@ version = "0.3.99"
 dependencies = [
  "anyhow",
  "async-trait",
+ "bytes",
  "dirs",
  "fuser",
  "futures-util",
  "getrandom 0.2.17",
  "image",
+ "konedrive-cloud",
  "konedrive-dbus",
  "konedrive-fs",
- "konedrive-graph",
+ "konedrive-oauth",
+ "konedrive-onedrive",
  "konedrive-proxy",
  "konedrive-tree",
  "konedrived",

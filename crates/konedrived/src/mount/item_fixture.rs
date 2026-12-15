@@ -1,18 +1,18 @@
 //! The one fixture the tests of the mount over the rows, of the steps and of the plan's
 //! task share: a store in a file of a temporary directory (so that a reading connection
 //! is a real second connection), a temporary backing directory under no mount, the leaf
-//! state, and the fake OneDrive holding what the rows say OneDrive has.
+//! state, and the fake OneDrive holding what the rows say the cloud has.
 //!
 //! Test code, so that no part's tests build their own "store + backing directory + fake
 //! OneDrive": each part's tests make this fixture and the ONE part they test, and reach
 //! every neighbour through the fixture's leaf state (`SyncPlanWake`, `PublishedPlan`,
-//! `RunningSteps`, `SendingHolds`, `OneDriveSpace`, `MountTakeDown`, `ItemHandles`,
+//! `RunningSteps`, `SendingHolds`, `CloudSpace`, `MountTakeDown`, `ItemHandles`,
 //! `ReadConnections`, `PlaceChanges`, `ItemDownloadStates`, the bridge's queue, the range
 //! fetcher). What a part outside `mount` cannot make itself the fixture
 //! makes for it: a mount that is built and not served (`build_mount`: its
 //! `ItemContentFiles`, `ItemFilesInterface` and the parts of the folder steps through the
 //! accessors), a content source and
-//! a clock the test holds, a `GraphAccess` over the fake OneDrive, a poll handle that
+//! a clock the test holds, a `CloudAccess` over the fake OneDrive, a poll handle that
 //! counts what it was asked, and a stand-in for the runners of steps.
 //!
 //! **Two sets of leaves, never mixed.** A mount built by [`ItemFixture::build_mount`] has
@@ -44,11 +44,11 @@ use std::sync::atomic::{AtomicI64, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
 
-use konedrive_fs::placeholder::{self, State, XATTR_CTAG, XATTR_ITEM_ID, XATTR_STATE};
-use konedrive_graph::pool::TransferPool;
+use konedrive_fs::placeholder::{self, State, XATTR_CONTENT_TAG, XATTR_ITEM_ID, XATTR_STATE};
+use konedrive_cloud::transfer_pool::TransferPool;
 use konedrive_tree::{
-    Change, ContentPresence, ContentVersion, DriveId, Item, ItemKind, ItemPlace, ItemReader, ItemVersions, Kind, ListedChangeOutcome, ListingLink, LocalItemId, LocalVersionChange, OneDriveItemId, OneDriveItemReference,
-    Placement, Row, StepCommitOutcome, Store, TreeError, TreeStore,
+    ChangeCursor, ChangePageEnd, CloudChange, CloudContent, CloudItemKind, CloudItemState, ContentPresence, ContentTag, ContentVersion, DriveId, Item, ItemKind, ItemPlace, ItemReader, ItemTag, ItemVersions, ListedChangeOutcome,
+    LocalItemId, LocalVersionChange, CloudItemId, CloudItemReference, Placement, StepCommitOutcome, Store, TreeError, TreeStore,
 };
 
 use super::access_mode_switch::{AccessMode, AccessModeSwitch};
@@ -81,8 +81,8 @@ use crate::status::report::Report;
 use crate::status::snapshot::{SyncSnapshot, SyncStateHandle};
 use crate::status::throttle_wait::ThrottleWait;
 use crate::sync_plan_task::step_runners::StepRunners;
-use crate::sync_parts::onedrive_space::OneDriveSpace;
-use crate::onedrive_steps::GraphAccess;
+use crate::sync_parts::cloud_space::CloudSpace;
+use crate::cloud_steps::CloudAccess;
 use crate::sync_parts::sending_holds::SendingHolds;
 
 /// The content source of the fixture.
@@ -99,9 +99,9 @@ pub(crate) use step_stand_in::make_stand_in_hash;
 /// The drive the fixture's store knows.
 pub(crate) const DRIVE_ID: &str = "d1";
 /// The id of the drive's root: the fake OneDrive's.
-pub const ROOT_ONEDRIVE_ID: &str = crate::fake_onedrive::ROOT;
-/// Unix seconds: the time OneDrive says every file the fixture lists was modified at.
-pub(crate) const ONEDRIVE_MTIME: i64 = 1_600_000_000;
+pub const ROOT_CLOUD_ID: &str = crate::fake_onedrive::ROOT;
+/// Unix seconds: the time the cloud says every file the fixture lists was modified at.
+pub(crate) const CLOUD_MTIME: i64 = 1_600_000_000;
 /// Unix seconds: what the fixture's clock answers until the test sets another.
 pub(crate) const START_TIME: i64 = 1_700_000_000;
 /// `[transfers] download_after` of the fixture's kernel requests and of a built mount.
@@ -112,12 +112,12 @@ pub(crate) const IGNORED_NAMES: [&str; 2] = ["*.tmp", "cache"];
 /// The marks an entry of the backing directory carries.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DiskMarksRead {
-    /// The OneDrive item id it is marked with.
-    pub(crate) onedrive_item_id: Option<String>,
+    /// The cloud item id it is marked with.
+    pub(crate) cloud_item_id: Option<String>,
     /// Whether it is marked as a whole downloaded copy.
     pub(crate) is_whole: bool,
-    /// The cTag it is marked as downloaded with.
-    pub(crate) ctag: Option<String>,
+    /// The content tag it is marked as downloaded with.
+    pub(crate) content_tag: Option<ContentTag>,
 }
 
 /// One job of a thread the fixture runs jobs on.
@@ -185,18 +185,54 @@ fn run_and_wait<T: Send + 'static>(run: impl FnOnce(ThreadJob), job: impl FnOnce
     }
 }
 
-/// The OneDrive item id the fixture gives the item at `path` of the drive: the root's for
+/// The cloud item id the fixture gives the item at `path` of the drive: the root's for
 /// the empty path, and otherwise the path itself with `!` between its names. One path,
 /// one id: an item listed again at its path is the same item.
-pub(crate) fn onedrive_id_of(path: &str) -> String {
+pub(crate) fn cloud_id_of(path: &str) -> String {
     match path {
-        "" => ROOT_ONEDRIVE_ID.to_owned(),
+        "" => ROOT_CLOUD_ID.to_owned(),
         path => path.replace('/', "!"),
     }
 }
 
 fn split_path(path: &str) -> (&str, &str) {
     path.rsplit_once('/').unwrap_or(("", path))
+}
+
+/// A page a test writes by hand: the cloud has the file `id` in the root under `name`, of
+/// `size` bytes last changed at [`CLOUD_MTIME`], with the content tag `content_tag` and the
+/// item tag `item_tag`, and no hash.
+pub(crate) fn listed_root_file(id: &str, name: &str, size: u64, content_tag: &str, item_tag: &str) -> CloudChange {
+    let content = CloudContent { size, mtime: CLOUD_MTIME, hash: None, content_tag: Some(content_tag.into()), mime: None };
+    let reference = |id: &str| CloudItemReference { drive_id: DriveId::new(DRIVE_ID).expect("a drive id"), item_id: CloudItemId::new(id) };
+    CloudChange::Present(CloudItemState {
+        item: reference(id),
+        parent: Some(reference(ROOT_CLOUD_ID)),
+        name: name.to_owned(),
+        kind: CloudItemKind::File,
+        content: Some(content),
+        item_tag: Some(item_tag.into()),
+        placement: Placement::Placed,
+        child_count: None,
+        created_at: None,
+    })
+}
+
+/// The item the fixture lists at `path` as a listing gives it: of `kind`, with `content`,
+/// the item tag `item_tag`, placed. The root, for the empty path, has no parent.
+fn listed_state(path: &str, kind: CloudItemKind, content: Option<CloudContent>, item_tag: ItemTag) -> CloudItemState {
+    let (parent, name) = split_path(path);
+    CloudItemState {
+        item: ItemFixture::cloud_reference_of(path),
+        parent: (!path.is_empty()).then(|| ItemFixture::cloud_reference_of(parent)),
+        name: name.to_owned(),
+        kind,
+        content,
+        item_tag: Some(item_tag),
+        placement: Placement::Placed,
+        child_count: None,
+        created_at: None,
+    }
 }
 
 /// A folder with no mount, no kernel and no daemon.
@@ -231,11 +267,11 @@ pub(crate) struct ItemFixture {
     /// As the folder's start makes them: the first listing has not ended, which holds
     /// what is sent until the test says otherwise (`SendingHolds::set_listing_ended`).
     pub(crate) sending_holds: Arc<SendingHolds>,
-    /// Over a quota of its own, never read: OneDrive is not full.
-    pub(crate) onedrive_space: Arc<OneDriveSpace>,
+    /// Over a quota of its own, never read: the cloud is not full.
+    pub(crate) cloud_space: Arc<CloudSpace>,
     pub(crate) pool: Arc<TransferPool>,
     /// The folder's published state, as far as the fixture's leaves read it: whether
-    /// OneDrive asks the account to wait (`start_throttle_wait`). Nothing publishes it.
+    /// the cloud asks the account to wait (`start_throttle_wait`). Nothing publishes it.
     pub(crate) sync_state: SyncStateHandle,
     pub(crate) split_download_share: Arc<Share>,
     /// Unix seconds: what `clock()` answers; the test sets it.
@@ -244,7 +280,7 @@ pub(crate) struct ItemFixture {
     /// `mount_take_down` and by a built mount's.
     pub(crate) take_downs: Arc<Mutex<Vec<TakeDownCause>>>,
     content_source: Arc<FixtureContentSource>,
-    /// How many versions of items the fixture listed: what an eTag is made of.
+    /// How many versions of items the fixture listed: what an item tag is made of.
     listed_version_count: AtomicU64,
     /// `None` once the fixture is dropped.
     runtime: Option<tokio::runtime::Runtime>,
@@ -253,7 +289,7 @@ pub(crate) struct ItemFixture {
 
 impl ItemFixture {
     /// A folder whose store knows its drive ([`DRIVE_ID`]) and whose root a full listing
-    /// told of and ended ([`ROOT_ONEDRIVE_ID`]), with nothing in it, on disk or in the
+    /// told of and ended ([`ROOT_CLOUD_ID`]), with nothing in it, on disk or in the
     /// rows.
     pub fn new() -> Self {
         let directory = tempfile::tempdir().expect("a temporary directory");
@@ -262,9 +298,9 @@ impl ItemFixture {
         let mut tree_store = TreeStore::open(&store_path).expect("the store");
         tree_store.set_drive_id(DRIVE_ID).expect("the drive");
         let listing = tree_store.item_store().begin_full_listing().expect("a full listing");
-        let root = Change::Root(Row { id: ROOT_ONEDRIVE_ID.into(), parent_id: None, name: String::new(), kind: Kind::Folder, size: 0, mtime: 0, etag: Some("e-R".into()), ctag: None, quickxor: None, mime: None, placement: Placement::Placed });
-        let listed = tree_store.item_store().write_listed_changes(listing.id, &[root], listing.began_at_count, &ListingLink::DeltaLink("link-0".into())).expect("the root is listed");
-        assert!(listed.is_link_written(), "the first listing ended");
+        let root = CloudChange::Root(listed_state("", CloudItemKind::Directory, None, "e-R".into()));
+        let listed = tree_store.item_store().write_listed_changes(listing.id, &[root], listing.began_at_count, &ChangePageEnd::UpToDate(ChangeCursor::new("link-0"))).expect("the root is listed");
+        assert!(listed.is_cursor_written(), "the first listing ended");
         let store = Store::new(tree_store);
 
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().expect("the fixture's runtime");
@@ -306,7 +342,7 @@ impl ItemFixture {
             sync_plan_wake,
             running_steps: Arc::new(RunningSteps::new()),
             published_plan: Arc::new(PublishedPlan::new()),
-            onedrive_space: Arc::new(OneDriveSpace::new(Quota::detached())),
+            cloud_space: Arc::new(CloudSpace::new(Quota::detached())),
             pool,
             sync_state,
             split_download_share: Share::new(),
@@ -352,7 +388,7 @@ impl ItemFixture {
     }
 
     /// The content source: it serves the bytes every listed file was listed with
-    /// ([`list_onedrive_file`](Self::list_onedrive_file)) or the test gave since
+    /// ([`list_cloud_file`](Self::list_cloud_file)) or the test gave since
     /// ([`serve_content`](Self::serve_content)), and refuses as the test asks
     /// ([`refuse_content`](Self::refuse_content)).
     pub(crate) fn content_source(&self) -> Arc<dyn ContentSource> {
@@ -365,87 +401,87 @@ impl ItemFixture {
         &self.content_source
     }
 
-    /// The content source serves `content` for the OneDrive item of `item` from now on,
-    /// as the content OneDrive would tell for these bytes
-    /// ([`onedrive_content_of`](Self::onedrive_content_of)); the rows are not touched.
+    /// The content source serves `content` for the cloud item of `item` from now on,
+    /// as the content the cloud would tell for these bytes
+    /// ([`cloud_content_of`](Self::cloud_content_of)); the rows are not touched.
     pub(crate) fn serve_content(&self, item: LocalItemId, content: &[u8]) {
-        let onedrive_item = self.find_item(item).and_then(|row| row.onedrive_item).unwrap_or_else(|| panic!("item {item} has no binding: nothing of OneDrive to serve"));
-        self.serve_onedrive_content(onedrive_item.item_id.as_str(), content);
+        let cloud_item = self.find_item(item).and_then(|row| row.cloud_item).unwrap_or_else(|| panic!("item {item} has no binding: nothing of OneDrive to serve"));
+        self.serve_cloud_content(cloud_item.item_id.as_str(), content);
     }
 
-    /// The content source answers `refusal` for the OneDrive item of `item` from now on;
+    /// The content source answers `refusal` for the cloud item of `item` from now on;
     /// `None` takes the refusal away.
     pub(crate) fn refuse_content(&self, item: LocalItemId, refusal: Option<ContentRefusal>) {
-        let onedrive_item = self.find_item(item).and_then(|row| row.onedrive_item).unwrap_or_else(|| panic!("item {item} has no binding: nothing of OneDrive to refuse"));
-        self.content_source.refuse(onedrive_item.item_id.as_str(), refusal);
+        let cloud_item = self.find_item(item).and_then(|row| row.cloud_item).unwrap_or_else(|| panic!("item {item} has no binding: nothing of OneDrive to refuse"));
+        self.content_source.refuse(cloud_item.item_id.as_str(), refusal);
     }
 
-    fn serve_onedrive_content(&self, onedrive_item_id: &str, content: &[u8]) {
-        let mut hash = konedrive_graph::quickxor::QuickXor::new();
-        hash.update(content);
-        let version = Version { ctag: format!("c-{}", qx(content)), quick_xor: Some(hash.finish()) };
-        self.content_source.serve(onedrive_item_id, content, ONEDRIVE_MTIME, Some(version));
+    fn serve_cloud_content(&self, cloud_item_id: &str, content: &[u8]) {
+        let version = Version { content_tag: format!("c-{}", qx(content)).into(), hash: Some(qx(content).into()) };
+        self.content_source.serve(cloud_item_id, content, CLOUD_MTIME, Some(version));
     }
 
     /// The fake OneDrive (wiremock) with the drive the fixture's store knows, holding
-    /// what the rows say OneDrive has now, each file with the bytes the content source
-    /// serves for it: for the steps towards OneDrive and the listing. Its `cloud` is the
+    /// what the rows say the cloud has now, each file with the bytes the content source
+    /// serves for it: for the steps towards the cloud and the listing. Its `cloud` is the
     /// test's to look at and to script.
     ///
     /// `GET me/drive` answers the store's drive ([`DRIVE_ID`]) with the fake's own quota
     /// (`cloud.free`), and is in `cloud.log`; what a test scripts, throttles or delays for
-    /// that one request is not applied to it. The store's delta link is the fake's from
+    /// that one request is not applied to it. The store's change cursor is the fake's from
     /// here on, unless a listing is under way or the store has none: a listing cycle over
     /// the fixture asks the changes made in `cloud` after this call.
     pub async fn start_fake_onedrive(&self) -> FakeGraph {
         let graph = FakeGraph::start().await;
         let items = self.store.call(|store| store.item_store().list_items()).await.expect("the rows");
-        let onedrive_id_of_row = |id: LocalItemId| items.iter().find(|item| item.local_item_id == id).and_then(|item| item.onedrive_item.as_ref()).map(|reference| reference.item_id.as_str().to_owned());
+        let cloud_id_of_row = |id: LocalItemId| items.iter().find(|item| item.local_item_id == id).and_then(|item| item.cloud_item.as_ref()).map(|reference| reference.item_id.as_str().to_owned());
         graph.with(|cloud| {
             for item in &items {
-                let (Some(reference), Some(onedrive)) = (&item.onedrive_item, &item.onedrive) else { continue };
+                let (Some(reference), Some(version)) = (&item.cloud_item, &item.cloud) else { continue };
                 // The root is in the fake drive already.
-                let Some(place) = &onedrive.place else { continue };
+                let Some(place) = &version.place else { continue };
                 let id = reference.item_id.as_str().to_owned();
-                let (hash, ctag) = match &onedrive.content {
-                    Some(ContentVersion::Hashed { hash, ctag, .. }) => (hash.clone(), ctag.clone()),
+                let (hash, content_tag) = match &version.content {
+                    Some(ContentVersion::Hashed { hash, content_tag, .. }) => (hash.as_ref().map(|hash| hash.as_str().to_owned()), content_tag.as_ref().map(|tag| tag.as_str().to_owned())),
                     _ => (None, None),
                 };
-                let size = onedrive.content.as_ref().map_or(0, ContentVersion::size);
+                let size = version.content.as_ref().map_or(0, ContentVersion::size);
                 let content = self.content_source.find_served_bytes(&id).unwrap_or_else(|| vec![0; size as usize]);
                 cloud.add(FakeItem {
-                    parent: onedrive_id_of_row(place.parent_local_item_id),
+                    parent: cloud_id_of_row(place.parent_local_item_id),
                     name: place.name.to_string_lossy().into_owned(),
                     folder: item.kind == ItemKind::Directory,
                     content,
                     hash,
                     size,
-                    etag: item.onedrive_etag.clone().unwrap_or_else(|| format!("e-{id}")),
-                    ctag: ctag.unwrap_or_else(|| format!("c-{id}")),
-                    mtime: onedrive.content.as_ref().map_or(0, |content| content.mtime().0),
+                    item_tag: item.cloud_item_tag.as_ref().map_or_else(|| format!("e-{id}"), |tag| tag.as_str().to_owned()),
+                    content_tag: content_tag.unwrap_or_else(|| format!("c-{id}")),
+                    mtime: version.content.as_ref().map_or(0, |content| content.mtime().0),
                     id,
                 });
             }
         });
         wiremock::Mock::given(wiremock::matchers::method("GET")).and(wiremock::matchers::path("/me/drive")).respond_with(FixtureDriveAnswer { cloud: Arc::clone(&graph.cloud) }).mount(&graph.server).await;
-        let delta_link = graph.with(|cloud| cloud.delta_body())["@odata.deltaLink"].as_str().expect("the fake's delta link").to_owned();
+        let delta_link = graph.with(|cloud| cloud.delta_body())["@odata.deltaLink"].as_str().expect("the fake's change cursor").to_owned();
         self.write_rows(move |store| {
-            if store.delta_link()?.is_some() && store.item_store().find_listing_under_way()?.is_none() {
+            if store.change_cursor()?.is_some() && store.item_store().find_listing_under_way()?.is_none() {
                 let listing = store.item_store().begin_delta_listing()?;
-                store.item_store().write_listed_changes(listing.id, &[], listing.began_at_count, &ListingLink::DeltaLink(delta_link))?;
+                store.item_store().write_listed_changes(listing.id, &[], listing.began_at_count, &ChangePageEnd::UpToDate(ChangeCursor::new(delta_link)))?;
             }
             Ok(())
         });
         graph
     }
 
-    /// What every part that asks Graph is made with, over `fake_onedrive`, with the
+    /// What every part that asks the cloud is made with, over `fake_onedrive`, with the
     /// fixture's store, drive and clock.
-    pub fn graph_access(&self, fake_onedrive: &FakeGraph) -> GraphAccess {
-        GraphAccess { drive: fake_onedrive.client(), drive_id: self.drive_id(), store: self.store.clone(), clock: self.clock() }
+    pub fn cloud_access(&self, fake_onedrive: &FakeGraph) -> CloudAccess {
+        let client = fake_onedrive.client();
+        let pool = Arc::clone(client.pool());
+        CloudAccess { drive: Arc::new(konedrive_onedrive::OneDrive::new(client)), pool, drive_id: self.drive_id(), store: self.store.clone(), clock: self.clock() }
     }
 
-    /// The local contents of the folder as a step towards OneDrive reads and marks them,
+    /// The local contents of the folder as a step towards the cloud reads and marks them,
     /// over the fixture's own leaves (its place changes and handles): what a runner of
     /// steps is made with in a test that builds no mount.
     pub(crate) fn make_content_files(&self) -> Arc<super::item_content_files::ItemContentFiles> {
@@ -460,9 +496,9 @@ impl ItemFixture {
 
     /// A stand-in for the runners of steps, as the plan's task takes them
     /// (`sync_plan_task::step_runners::StepRunners`): each step is committed by its own
-    /// commit of `step_commit`, under the tree lock, with answers made up as OneDrive
-    /// would give them from what the rows say it has (a new id, a fresh eTag, the content
-    /// sent; the name taken where another item of OneDrive has it), and nothing on disk:
+    /// commit of `step_commit`, under the tree lock, with answers made up as the cloud
+    /// would give them from what the rows say it has (a new id, a fresh item tag, the content
+    /// sent; the name taken where another item of the cloud has it), and nothing on disk:
     /// after a `DownloadContent` it ran, the row says on disk over no file. Written here,
     /// in the fixture (`item_fixture::step_stand_in`); the convergence test's stand-in in
     /// `konedrive-tree` is its model, not its code.
@@ -470,17 +506,17 @@ impl ItemFixture {
         step_stand_in::StepStandIn::new(self.store.clone(), Arc::clone(&self.tree_lock), Arc::clone(&self.upload_rules)).into_step_runners()
     }
 
-    /// A report that goes nowhere but for the wait OneDrive asked for, which is the
+    /// A report that goes nowhere but for the wait the cloud asked for, which is the
     /// fixture's (`sync_state`): what a downloader over the fixture's leaves is made
     /// with when a test starts a wait.
     pub fn report(&self) -> Report {
         Report { throttle_wait: ThrottleWait::new(self.sync_state.clone()), ..Report::nowhere() }
     }
 
-    /// OneDrive asks the account to wait, and `seconds_left` of the wait are left, as the
+    /// The cloud asks the account to wait, and `seconds_left` of the wait are left, as the
     /// pool would publish it; 0 ends the wait.
     pub(crate) fn start_throttle_wait(&self, seconds_left: u32) {
-        self.sync_state.set_throughput(konedrive_graph::pool::Throughput { retry_after: seconds_left, ..Default::default() });
+        self.sync_state.set_throughput(konedrive_cloud::transfer_pool::Throughput { retry_after: seconds_left, ..Default::default() });
     }
 
     /// What a mount over the fixture's folder is made with: the fixture's store, tree
@@ -489,7 +525,7 @@ impl ItemFixture {
     /// report into `take_downs`).
     pub(crate) fn mount_setup(&self) -> ItemMountSetup {
         ItemMountSetup {
-            root: SyncRoot { path: self.folder(), root_id: ROOT_ONEDRIVE_ID.into() },
+            root: SyncRoot { path: self.folder(), root_id: ROOT_CLOUD_ID.into() },
             store_path: self.store_path.clone(),
             store: self.store.clone(),
             drive_id: self.drive_id(),
@@ -580,136 +616,128 @@ impl ItemFixture {
 
     // The rows, made through the store's operations, and the disk beside them.
 
-    /// The content version OneDrive would tell for `content`: its size, a fixed time
-    /// ([`ONEDRIVE_MTIME`]), its QuickXorHash and a cTag made of it.
-    pub(crate) fn onedrive_content_of(content: &[u8]) -> ContentVersion {
+    /// The content version the cloud would tell for `content`: its size, a fixed time
+    /// ([`CLOUD_MTIME`]), its QuickXorHash and a content tag made of it.
+    pub(crate) fn cloud_content_of(content: &[u8]) -> ContentVersion {
         let hash = qx(content);
-        ContentVersion::Hashed { size: content.len() as u64, mtime: ONEDRIVE_MTIME, mtime_nsec: 0, ctag: Some(format!("c-{hash}")), hash: Some(hash) }
+        ContentVersion::Hashed { size: content.len() as u64, mtime: CLOUD_MTIME, mtime_nsec: 0, content_tag: Some(format!("c-{hash}").into()), hash: Some(hash.into()) }
     }
 
-    /// The reference of the OneDrive item the fixture lists at `path`.
-    pub(crate) fn onedrive_reference_of(path: &str) -> OneDriveItemReference {
-        OneDriveItemReference { drive_id: DriveId::new(DRIVE_ID).expect("a drive id"), item_id: OneDriveItemId::new(onedrive_id_of(path)) }
+    /// The reference of the cloud item the fixture lists at `path`.
+    pub(crate) fn cloud_reference_of(path: &str) -> CloudItemReference {
+        CloudItemReference { drive_id: DriveId::new(DRIVE_ID).expect("a drive id"), item_id: CloudItemId::new(cloud_id_of(path)) }
     }
 
     /// A listing of changes that begins now, says `changes` in one page and ends: what a
     /// cycle of the delta listing writes. Every change must be written whole. It ends
-    /// with the delta link the store had, which stays the store's.
-    pub fn write_listing(&self, changes: Vec<Change>) {
+    /// with the change cursor the store had, which stays the store's.
+    pub fn write_listing(&self, changes: Vec<CloudChange>) {
         let listed = self.write_rows(move |store| {
-            let link = store.delta_link()?.unwrap_or_else(|| "link-0".to_owned());
+            let cursor = store.change_cursor()?.unwrap_or_else(|| ChangeCursor::new("link-0"));
             let listing = store.item_store().begin_delta_listing()?;
-            store.item_store().write_listed_changes(listing.id, &changes, listing.began_at_count, &ListingLink::DeltaLink(link))
+            store.item_store().write_listed_changes(listing.id, &changes, listing.began_at_count, &ChangePageEnd::UpToDate(cursor))
         });
-        assert!(listed.is_link_written(), "the listing left something to read again: {listed:?}");
+        assert!(listed.is_cursor_written(), "the listing left something to read again: {listed:?}");
         assert!(listed.changes.iter().all(|change| *change == ListedChangeOutcome::Written), "the listing was not written whole: {listed:?}");
     }
 
-    fn make_listed_row(&self, path: &str, kind: Kind, content: Option<&[u8]>) -> Row {
-        let (parent, name) = split_path(path);
+    /// The item at `path` as a listing gives it now: of `kind`, with `content` for a file,
+    /// and an item tag of its own.
+    fn make_listed_state(&self, path: &str, kind: CloudItemKind, content: Option<&[u8]>) -> CloudItemState {
         let version = self.listed_version_count.fetch_add(1, Ordering::SeqCst) + 1;
-        let hash = content.map(qx);
-        Row {
-            id: onedrive_id_of(path),
-            parent_id: Some(onedrive_id_of(parent)),
-            name: name.to_owned(),
-            kind,
-            size: content.map_or(0, |content| content.len() as u64),
-            mtime: ONEDRIVE_MTIME,
-            etag: Some(format!("e-{}-{version}", onedrive_id_of(path))),
-            ctag: hash.as_ref().map(|hash| format!("c-{hash}")),
-            quickxor: hash,
-            mime: None,
-            placement: Placement::Placed,
-        }
+        let content = (kind == CloudItemKind::File).then(|| {
+            let hash = content.map(qx);
+            CloudContent { size: content.map_or(0, |content| content.len() as u64), mtime: CLOUD_MTIME, content_tag: hash.as_ref().map(|hash| format!("c-{hash}").into()), hash: hash.map(Into::into), mime: None }
+        });
+        listed_state(path, kind, content, format!("e-{}-{version}", cloud_id_of(path)).into())
     }
 
     fn find_listed(&self, path: &str) -> Item {
-        let reference = Self::onedrive_reference_of(path);
+        let reference = Self::cloud_reference_of(path);
         self.read_rows(move |reader| reader.find_bound_item(&reference)).unwrap_or_else(|| panic!("the item OneDrive has at {path} has no row"))
     }
 
-    /// OneDrive has a file at `path` with `content` (the directory it is in was listed
+    /// The cloud has a file at `path` with `content` (the directory it is in was listed
     /// before): a listing says so, and the folder does not show it — an item new in
-    /// OneDrive. Called again for the same path, OneDrive changed the file's content:
+    /// the cloud. Called again for the same path, the cloud changed the file's content:
     /// what the folder shows stays. The content source serves `content` for it. Its row.
-    pub(crate) fn list_onedrive_file(&self, path: &str, content: &[u8]) -> Item {
-        self.write_listing(vec![Change::Upsert(self.make_listed_row(path, Kind::File, Some(content)))]);
-        self.serve_onedrive_content(&onedrive_id_of(path), content);
+    pub(crate) fn list_cloud_file(&self, path: &str, content: &[u8]) -> Item {
+        self.write_listing(vec![CloudChange::Present(self.make_listed_state(path, CloudItemKind::File, Some(content)))]);
+        self.serve_cloud_content(&cloud_id_of(path), content);
         self.find_listed(path)
     }
 
-    /// As [`list_onedrive_file`](Self::list_onedrive_file) for a file the folder cannot
+    /// As [`list_cloud_file`](Self::list_cloud_file) for a file the folder cannot
     /// show, for `reason`: no step ever shows it.
-    pub(crate) fn list_onedrive_file_not_placed(&self, path: &str, content: &[u8], reason: konedrive_tree::SkipReason) -> Item {
-        self.write_listing(vec![Change::Upsert(Row { placement: Placement::Skipped(reason), ..self.make_listed_row(path, Kind::File, Some(content)) })]);
+    pub(crate) fn list_cloud_file_not_placed(&self, path: &str, content: &[u8], reason: konedrive_tree::SkipReason) -> Item {
+        self.write_listing(vec![CloudChange::Present(CloudItemState { placement: Placement::Skipped(reason), ..self.make_listed_state(path, CloudItemKind::File, Some(content)) })]);
         self.find_listed(path)
     }
 
-    /// As [`list_onedrive_file`](Self::list_onedrive_file) for a directory.
-    pub(crate) fn list_onedrive_directory(&self, path: &str) -> Item {
-        self.write_listing(vec![Change::Upsert(self.make_listed_row(path, Kind::Folder, None))]);
+    /// As [`list_cloud_file`](Self::list_cloud_file) for a directory.
+    pub(crate) fn list_cloud_directory(&self, path: &str) -> Item {
+        self.write_listing(vec![CloudChange::Present(self.make_listed_state(path, CloudItemKind::Directory, None))]);
         self.find_listed(path)
     }
 
-    /// A listing says the item OneDrive had at `from` is at `to` now (the directory `to` is
+    /// A listing says the item the cloud had at `from` is at `to` now (the directory `to` is
     /// in was listed before), with the content it had. The item keeps the id of the path
-    /// it was first listed at: [`onedrive_id_of`] of `from`, not of `to`. Its row.
-    pub(crate) fn list_onedrive_move(&self, from: &str, to: &str) -> Item {
+    /// it was first listed at: [`cloud_id_of`] of `from`, not of `to`. Its row.
+    pub(crate) fn list_cloud_move(&self, from: &str, to: &str) -> Item {
         let listed = self.find_listed(from);
         let (parent, name) = split_path(to);
-        let moved = self.make_listed_row(from, if listed.kind == ItemKind::Directory { Kind::Folder } else { Kind::File }, None);
-        let (size, quickxor, ctag) = match listed.onedrive.as_ref().and_then(|onedrive| onedrive.content.as_ref()) {
-            Some(ContentVersion::Hashed { size, hash, ctag, .. }) => (*size, hash.clone(), ctag.clone()),
-            _ => (0, None, None),
-        };
-        self.write_listing(vec![Change::Upsert(Row { parent_id: Some(onedrive_id_of(parent)), name: name.to_owned(), size, quickxor, ctag, ..moved })]);
+        let moved = self.make_listed_state(from, if listed.kind == ItemKind::Directory { CloudItemKind::Directory } else { CloudItemKind::File }, None);
+        let content = moved.content.map(|content| match listed.cloud.as_ref().and_then(|cloud| cloud.content.as_ref()) {
+            Some(ContentVersion::Hashed { size, hash, content_tag, .. }) => CloudContent { size: *size, hash: hash.clone(), content_tag: content_tag.clone(), ..content },
+            _ => CloudContent { size: 0, hash: None, content_tag: None, ..content },
+        });
+        self.write_listing(vec![CloudChange::Present(CloudItemState { parent: Some(Self::cloud_reference_of(parent)), name: name.to_owned(), content, ..moved })]);
         self.find_listed(from)
     }
 
-    /// A listing says OneDrive does not have the item it had at `path` any more.
-    pub(crate) fn list_onedrive_removal(&self, path: &str) {
-        self.write_listing(vec![Change::Delete(onedrive_id_of(path))]);
+    /// A listing says the cloud does not have the item it had at `path` any more.
+    pub(crate) fn list_cloud_removal(&self, path: &str) {
+        self.write_listing(vec![CloudChange::Removed(CloudItemId::new(cloud_id_of(path)))]);
     }
 
-    /// The folder shows the item of `listed` as OneDrive has it: the commit of the step
+    /// The folder shows the item of `listed` as the cloud has it: the commit of the step
     /// that shows it (`commit_show_item`). The directory it is in must be shown. Its row.
     pub(crate) fn show_listed_item(&self, listed: &Item) -> Item {
         let (versions, id) = (ItemVersions::of(listed), listed.local_item_id);
-        let name = listed.onedrive.as_ref().and_then(|onedrive| onedrive.place.clone()).expect("an item OneDrive has").name;
+        let name = listed.cloud.as_ref().and_then(|cloud| cloud.place.clone()).expect("an item OneDrive has").name;
         let is_name_ignored = self.upload_rules.is_name_ignored(&name);
         let shown = self.write_rows(move |store| store.item_store().commit_show_item(&versions, is_name_ignored));
         assert_eq!(shown, StepCommitOutcome::Written, "the folder shows item {id}: is the directory it is in shown?");
         self.find_item(id).expect("the shown item's row")
     }
 
-    /// Lists a file of OneDrive at `path` with `content` into the rows
-    /// ([`list_onedrive_file`](Self::list_onedrive_file)) and shows it
+    /// Lists a file of the cloud at `path` with `content` into the rows
+    /// ([`list_cloud_file`](Self::list_cloud_file)) and shows it
     /// ([`show_listed_item`](Self::show_listed_item)): synced, its content not on disk,
     /// nothing in the backing directory. Its row.
-    pub(crate) fn show_onedrive_file(&self, path: &str, content: &[u8]) -> Item {
-        let listed = self.list_onedrive_file(path, content);
+    pub(crate) fn show_cloud_file(&self, path: &str, content: &[u8]) -> Item {
+        let listed = self.list_cloud_file(path, content);
         self.show_listed_item(&listed)
     }
 
-    /// As [`show_onedrive_file`](Self::show_onedrive_file) for a directory: shown, with
+    /// As [`show_cloud_file`](Self::show_cloud_file) for a directory: shown, with
     /// nothing in the backing directory ([`make_directory_on_disk`](Self::make_directory_on_disk)
     /// puts it there).
-    pub(crate) fn show_onedrive_directory(&self, path: &str) -> Item {
-        let listed = self.list_onedrive_directory(path);
+    pub(crate) fn show_cloud_directory(&self, path: &str) -> Item {
+        let listed = self.list_cloud_directory(path);
         self.show_listed_item(&listed)
     }
 
     /// The path of `item` in the folder and the marks of the directories on it
     /// (`ItemReader::find_path_with_marks`); a panic for an item the folder does not show.
-    fn find_path_with_marks(&self, item: LocalItemId) -> (PathBuf, Vec<Option<OneDriveItemId>>) {
+    fn find_path_with_marks(&self, item: LocalItemId) -> (PathBuf, Vec<Option<CloudItemId>>) {
         self.read_rows(move |reader| reader.find_path_with_marks(item)).unwrap_or_else(|| panic!("the folder does not show item {item}: it has no path"))
     }
 
     /// Makes on disk every directory of the first `count` names of `path` that is not
     /// there, and marks each with the item id `marks` has for it, as a place change does
     /// for the directories above a place.
-    fn make_marked_directories(&self, path: &Path, marks: &[Option<OneDriveItemId>], count: usize) {
+    fn make_marked_directories(&self, path: &Path, marks: &[Option<CloudItemId>], count: usize) {
         let mut at = self.folder();
         for (name, mark) in path.components().zip(marks).take(count) {
             at.push(name);
@@ -732,13 +760,13 @@ impl ItemFixture {
 
     /// Puts the whole copy of the shown file `item` on disk — in its directory, made and
     /// marked where it was not there, with the marks of a downloaded copy (the item id,
-    /// the whole state, the cTag) and the time of the content — and says so in its row,
+    /// the whole state, the content tag) and the time of the content — and says so in its row,
     /// as a landing does (`commit_landed_content`): an agreed file with a clean copy.
     /// `content` must be the bytes of the row's local content, by its size.
     pub(crate) fn land_copy(&self, item: LocalItemId, content: &[u8]) {
         let row = self.find_item(item).unwrap_or_else(|| panic!("item {item} has no row"));
         let downloaded = row.local.as_ref().and_then(|local| local.content.clone()).unwrap_or_else(|| panic!("item {item} is no file the folder shows"));
-        let binding = row.onedrive_item.as_ref().unwrap_or_else(|| panic!("item {item} has no binding: nothing was downloaded for it"));
+        let binding = row.cloud_item.as_ref().unwrap_or_else(|| panic!("item {item} has no binding: nothing was downloaded for it"));
         assert_eq!(content.len() as u64, downloaded.size(), "the copy of item {item} has the size its row says");
         let (path, marks) = self.find_path_with_marks(item);
         self.make_marked_directories(&path, &marks, marks.len().saturating_sub(1));
@@ -746,8 +774,8 @@ impl ItemFixture {
         fs::write(&on_disk, content).expect("the copy");
         xattr::set(&on_disk, XATTR_ITEM_ID, binding.item_id.as_str().as_bytes()).expect("the copy's id mark");
         xattr::set(&on_disk, XATTR_STATE, State::Hydrated.as_str().as_bytes()).expect("the copy's whole mark");
-        if let ContentVersion::Hashed { ctag: Some(ctag), .. } = &downloaded {
-            xattr::set(&on_disk, XATTR_CTAG, ctag.as_bytes()).expect("the copy's cTag mark");
+        if let ContentVersion::Hashed { content_tag: Some(content_tag), .. } = &downloaded {
+            xattr::set(&on_disk, XATTR_CONTENT_TAG, content_tag.as_str().as_bytes()).expect("the copy's content tag mark");
         }
         self.set_disk_mtime(&path.to_string_lossy(), downloaded.mtime().0);
         let landed = self.write_rows(move |store| store.item_store().commit_landed_content(item, &downloaded, None));
@@ -773,7 +801,7 @@ impl ItemFixture {
 
     /// Makes a file of the user's own at `path` on disk and in the rows, as the mount's
     /// `make` and a close do: unmarked, last modified at the clock's time, its row with a
-    /// content changed here and nothing of OneDrive — a new local file. The directory it
+    /// content changed here and nothing of the cloud — a new local file. The directory it
     /// is in must be shown; it is put on disk when it is not there. Its row.
     pub(crate) fn make_own_file(&self, path: &str, content: &[u8]) -> Item {
         let now = self.now.load(Ordering::SeqCst);
@@ -795,7 +823,7 @@ impl ItemFixture {
     /// `content` and closed it: the first writer's open, the bytes, and the last close, as
     /// the mount's content writes leave the row (`OpenedForWriting`, `ClosedChanged`) and
     /// the disk (the file's marks stay; its time is the clock's). Its row: for an item
-    /// OneDrive has, changed here and not sent.
+    /// the cloud has, changed here and not sent.
     pub(crate) fn change_file_here(&self, item: LocalItemId, content: &[u8]) -> Item {
         let (path, _) = self.find_path_with_marks(item);
         let path = path.to_string_lossy().into_owned();
@@ -810,7 +838,7 @@ impl ItemFixture {
 
     /// A program moved `item` to `to` in the folder (the directory `to` is in must be
     /// shown; nothing is at `to`): on disk, when the item is there, and in its row
-    /// (`Moved`). Its row: for an item OneDrive has, a move to send.
+    /// (`Moved`). Its row: for an item the cloud has, a move to send.
     pub(crate) fn move_here(&self, item: LocalItemId, to: &str) -> Item {
         let (from, _) = self.find_path_with_marks(item);
         let (parent, name) = split_path(to);
@@ -824,7 +852,7 @@ impl ItemFixture {
     }
 
     /// A program removed `item` from the folder: from disk, with what is in it, and from
-    /// the rows (`Removed`). What is left of its row: nothing for an item OneDrive never
+    /// the rows (`Removed`). What is left of its row: nothing for an item the cloud never
     /// had; for one it has, the row with a removal to send.
     pub(crate) fn remove_here(&self, item: LocalItemId) -> Option<Item> {
         let (path, _) = self.find_path_with_marks(item);
@@ -876,7 +904,7 @@ impl ItemFixture {
     pub(crate) fn read_disk_marks(&self, path: &str) -> DiskMarksRead {
         let on_disk = self.disk_path(path);
         let read = |mark: &str| xattr::get(&on_disk, mark).ok().flatten().map(|value| String::from_utf8_lossy(&value).into_owned());
-        DiskMarksRead { onedrive_item_id: read(XATTR_ITEM_ID), is_whole: read(XATTR_STATE).as_deref() == Some(State::Hydrated.as_str()), ctag: read(XATTR_CTAG) }
+        DiskMarksRead { cloud_item_id: read(XATTR_ITEM_ID), is_whole: read(XATTR_STATE).as_deref() == Some(State::Hydrated.as_str()), content_tag: read(XATTR_CONTENT_TAG).map(ContentTag::new) }
     }
 
     /// Puts a file with `content` at `path` in the backing directory, with no mark and no
@@ -892,7 +920,8 @@ impl ItemFixture {
     pub(crate) fn write_disk_marks(&self, path: &str, marks: &DiskMarksRead) {
         let on_disk = self.disk_path(path);
         let whole = marks.is_whole.then(|| State::Hydrated.as_str().to_owned());
-        for (mark, value) in [(XATTR_ITEM_ID, &marks.onedrive_item_id), (XATTR_STATE, &whole), (XATTR_CTAG, &marks.ctag)] {
+        let content_tag = marks.content_tag.as_ref().map(|tag| tag.as_str().to_owned());
+        for (mark, value) in [(XATTR_ITEM_ID, &marks.cloud_item_id), (XATTR_STATE, &whole), (XATTR_CONTENT_TAG, &content_tag)] {
             match value {
                 Some(value) => xattr::set(&on_disk, mark, value.as_bytes()).unwrap_or_else(|error| panic!("the mark {mark} of {path:?} is written: {error}")),
                 None => drop(xattr::remove(&on_disk, mark)),

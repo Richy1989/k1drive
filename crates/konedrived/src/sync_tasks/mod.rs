@@ -72,7 +72,7 @@ pub(crate) mod stop_order;
 
 /// The running tasks of one folder's sync.
 pub(crate) struct SyncTasks {
-    /// The listing's poller: a cycle on its schedule, on a refresh, when the live socket
+    /// The listing's poller: a cycle on its schedule, on a refresh, when the push channel
     /// says so. `None` once [`stop`](Self::stop) took it to stop it.
     listing_poller: Option<ListingPoller>,
     /// The poller's handle, cloned from it at the start: what [`poll`](Self::poll)

@@ -26,8 +26,8 @@ fn waiting_for_the_user() -> ItemAnswer {
 #[test]
 fn the_sources_of_a_running_sync_are_the_plans_answers_the_running_steps_and_the_holds() {
     let fixture = ItemFixture::new();
-    let directory = fixture.show_onedrive_directory("docs");
-    let file = fixture.show_onedrive_file("a.txt", b"content");
+    let directory = fixture.show_cloud_directory("docs");
+    let file = fixture.show_cloud_file("a.txt", b"content");
     fixture.runtime().block_on(async {
         let (service, _clock) = make_service();
         let kept = make_kept_parts(&fixture);
@@ -60,7 +60,7 @@ fn the_sources_of_a_running_sync_are_the_plans_answers_the_running_steps_and_the
 #[test]
 fn the_sources_of_a_stopped_sync_are_its_store_alone() {
     let fixture = ItemFixture::new();
-    let file = fixture.show_onedrive_file("a.txt", b"content");
+    let file = fixture.show_cloud_file("a.txt", b"content");
     fixture.runtime().block_on(async {
         let (service, _clock) = make_service();
         let kept = make_kept_parts(&fixture);

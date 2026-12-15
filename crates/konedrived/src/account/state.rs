@@ -154,11 +154,11 @@ pub enum ModeNote {
     /// A read-only request was answered with a token that can change files; what it was
     /// granted. No refusal: the account is read-only already, and says why it holds more.
     WiderGrant(String),
-    /// The account may not write to OneDrive: why.
+    /// The account may not write to the cloud: why.
     WritesRefused(WritesRefusal),
 }
 
-/// Why an account `config.toml` says is read-write may not write to OneDrive now
+/// Why an account `config.toml` says is read-write may not write to the cloud now
 /// (`crate::account::mode::decide_writes_refusal`), and `config.toml` that cannot be read,
 /// which refuses for any account.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -214,7 +214,7 @@ impl StateHandle {
 }
 
 /// What a failed token refresh does to the account's state.
-impl konedrive_graph::token::RefreshReport for StateHandle {
+impl konedrive_oauth::token::RefreshReport for StateHandle {
     fn failed(&self, message: &str) {
         self.update(|s| s.set_error(AccountTrouble::Token { detail: message.to_owned() }));
     }

@@ -34,8 +34,8 @@ fn list_root_names(fixture: &ItemFixture) -> Vec<String> {
 #[test]
 fn the_parts_are_built_in_an_order_in_which_each_has_what_it_is_made_with() {
     let fixture = ItemFixture::new();
-    fixture.show_onedrive_directory("docs");
-    let copy = fixture.show_onedrive_file("docs/copy.txt", b"copy");
+    fixture.show_cloud_directory("docs");
+    let copy = fixture.show_cloud_file("docs/copy.txt", b"copy");
     fixture.land_copy(copy.local_item_id, b"copy");
     fixture.make_own_file("own.txt", b"own");
     let rows = fixture.list_items();
@@ -60,7 +60,7 @@ fn the_parts_are_built_in_an_order_in_which_each_has_what_it_is_made_with() {
 fn the_check_at_start_runs_before_any_part_reads_the_rows() {
     let fixture = ItemFixture::new();
     fixture.write_disk_file("kept.txt", b"kept");
-    fixture.write_disk_marks("kept.txt", &DiskMarksRead { onedrive_item_id: Some("KEPT".into()), is_whole: true, ctag: Some("c-kept".into()) });
+    fixture.write_disk_marks("kept.txt", &DiskMarksRead { cloud_item_id: Some("KEPT".into()), is_whole: true, content_tag: Some("c-kept".into()) });
 
     let (mount, _kernel_requests) = build(&fixture);
 
@@ -69,7 +69,7 @@ fn the_check_at_start_runs_before_any_part_reads_the_rows() {
     let rows = mount.parts_to_stop.read_connections.read(|reader| reader.list_children(LocalItemId::ROOT)).unwrap();
     let names: Vec<_> = rows.iter().filter_map(|row| row.local.as_ref().and_then(|local| local.place.as_ref())).map(|place| place.name.to_string_lossy().into_owned()).collect();
     assert_eq!(names, ["kept.txt"]);
-    assert_eq!(rows[0].onedrive_item.as_ref().map(|reference| reference.item_id.as_str()), Some("KEPT"));
+    assert_eq!(rows[0].cloud_item.as_ref().map(|reference| reference.item_id.as_str()), Some("KEPT"));
 }
 
 #[test]
@@ -98,11 +98,11 @@ fn the_entries_still_set_aside_are_removed_after_the_check_and_never_before() {
 #[test]
 fn a_mount_that_stops_aborts_the_downloads_fails_the_waiters_closes_the_reading_connections_and_drops_the_queued_jobs() {
     let fixture = ItemFixture::new();
-    let file = fixture.show_onedrive_file("a.txt", b"a");
+    let file = fixture.show_cloud_file("a.txt", b"a");
     let (mount, _kernel_requests) = build(&fixture);
     let parts = &mount.parts_to_stop;
     // A download that runs, with a waiter.
-    let key = DownloadKey { item: file.local_item_id, content: ItemFixture::onedrive_content_of(b"a") };
+    let key = DownloadKey { item: file.local_item_id, content: ItemFixture::cloud_content_of(b"a") };
     let (waiter, waited) = oneshot::channel();
     assert!(matches!(parts.download_states.start_or_join(&key, &DownloadAsker::Read, Some(waiter)), ItemDownloadStart::Started { .. }));
     // A job that waits for the thread, which waits for the tree lock.
@@ -130,7 +130,7 @@ fn a_mount_that_stops_aborts_the_downloads_fails_the_waiters_closes_the_reading_
 #[test]
 fn after_a_stop_and_the_drop_of_the_mount_no_clone_of_the_store_is_held_by_it() {
     let fixture = ItemFixture::new();
-    fixture.show_onedrive_file("a.txt", b"a");
+    fixture.show_cloud_file("a.txt", b"a");
     let before = fixture.store.count_handles();
 
     let (mount, kernel_requests) = build(&fixture);

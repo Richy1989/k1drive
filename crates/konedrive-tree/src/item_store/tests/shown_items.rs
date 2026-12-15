@@ -1,4 +1,4 @@
-//! A store with items of OneDrive that the folder shows, built as the daemon builds one: a
+//! A store with items of the cloud that the folder shows, built as the daemon builds one: a
 //! listing names the item, the step that shows it commits. What the tests of the readers
 //! and of the mount's own writers start from.
 
@@ -9,15 +9,15 @@ use super::row_rules::find_broken_rule;
 use crate::item_store::counts_below::counted_anew;
 use crate::model::{ContentVersion, Item, LocalItemId};
 use crate::sync_plan::ItemVersions;
-use crate::{ListingLink, StepCommitOutcome, TreeStore};
+use crate::{ChangePageEnd, StepCommitOutcome, TreeStore};
 
 /// `store` knows its drive, `d1`, and a full listing told of the drive's root, `R`, and
 /// ended.
 pub(crate) fn write_listed_root(store: &mut TreeStore) {
     store.set_drive_id("d1").unwrap();
     let listing = store.item_store().begin_full_listing().unwrap();
-    let outcome = store.item_store().write_listed_changes(listing.id, &[listed_root()], listing.began_at_count, &ListingLink::DeltaLink("link-0".into())).unwrap();
-    assert!(outcome.is_link_written());
+    let outcome = store.item_store().write_listed_changes(listing.id, &[listed_root()], listing.began_at_count, &ChangePageEnd::UpToDate("link-0".into())).unwrap();
+    assert!(outcome.is_cursor_written());
 }
 
 /// A store in a file at `path`, whose root a full listing told of: one a second connection
@@ -28,7 +28,7 @@ pub(crate) fn store_in_file_with_listed_root(path: &Path) -> TreeStore {
     store
 }
 
-/// The row of the item of OneDrive `item_id`.
+/// The row of the item of the cloud `item_id`.
 pub(crate) fn bound(store: &mut TreeStore, item_id: &str) -> Item {
     store.item_store().find_bound_item(&reference(item_id)).unwrap().unwrap_or_else(|| panic!("the item of OneDrive {item_id} has no row"))
 }
@@ -37,7 +37,7 @@ pub(crate) fn row(store: &mut TreeStore, id: LocalItemId) -> Item {
     store.item_store().find_item(id).unwrap().unwrap_or_else(|| panic!("item {id} has no row"))
 }
 
-/// The folder shows the item of OneDrive `item_id`, which a listing named: the commit of
+/// The folder shows the item of the cloud `item_id`, which a listing named: the commit of
 /// the step that shows it.
 pub(crate) fn show(store: &mut TreeStore, item_id: &str) -> LocalItemId {
     let listed = bound(store, item_id);
@@ -60,7 +60,7 @@ pub(crate) fn show_listed_file(store: &mut TreeStore, item_id: &str, parent: &st
 
 /// The content [`show_listed_file`] gives a file of `hash`.
 pub(crate) fn listed_content(hash: &str) -> ContentVersion {
-    ContentVersion::Hashed { size: 3, mtime: 1000, mtime_nsec: 0, hash: Some(hash.to_owned()), ctag: Some(format!("c-{hash}")) }
+    ContentVersion::Hashed { size: 3, mtime: 1000, mtime_nsec: 0, hash: Some(hash.into()), content_tag: Some(format!("c-{hash}").into()) }
 }
 
 /// The rows keep their rules, with no listing under way, and each directory counts what is

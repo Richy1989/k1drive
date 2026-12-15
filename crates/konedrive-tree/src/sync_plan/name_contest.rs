@@ -1,5 +1,5 @@
-//! A name of a directory that an item of the folder is to have in OneDrive, and what else
-//! has or wants that name there, as OneDrive compares names: what frees a name goes before
+//! A name of a directory that an item of the folder is to have in the cloud, and what else
+//! has or wants that name there, as the cloud compares names: what frees a name goes before
 //! what takes it, two new items of one name are one, and otherwise the user's own item
 //! steps aside under a conflict copy's name.
 
@@ -9,12 +9,12 @@ use super::conflict_copy_name::find_free_conflict_copy_name;
 use super::item_decision::{ItemAnswers, ItemCase, ItemDecision, OverruledAnswers, Overruling};
 use super::plan_items::PlanItems;
 use super::side_change::{compare_local_content, ContentChange, PlaceChange, SideChange};
-use super::sync_step::{FolderStep, ItemVersions, OneDriveStep, RowStep, SyncStep};
+use super::sync_step::{FolderStep, ItemVersions, CloudStep, RowStep, SyncStep};
 use super::{PlanFault, WaitReason};
 use crate::folded_name::FoldedName;
 use crate::model::{FolderVisibility, Item, ItemKind, ItemPlace, ItemVersion, LocalItemId};
 
-/// The other item OneDrive has under the name an item is to have there.
+/// The other item the cloud has under the name an item is to have there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NameHolder<'a> {
     /// It leaves the name by a sending of its own, a move or a removal: which item.
@@ -25,33 +25,33 @@ pub(crate) enum NameHolder<'a> {
     /// which item. Whether it leaves the name or stays under it is known once that ended.
     IsHeldBack(LocalItemId),
     /// An upload of this folder left it there with other content than was sent, and it
-    /// waits to be removed in OneDrive: the file whose upload left it, none when that
+    /// waits to be removed in the cloud: the file whose upload left it, none when that
     /// file's row went. What the claimant's own upload left is no holder, and is passed
     /// over where the holder is found ([`settle_name_contests`]).
     IsLeftByUpload { file: Option<LocalItemId> },
 }
 
-/// An item whose place here is to be its place in OneDrive, and what stands against it.
+/// An item whose place here is to be its place in the cloud, and what stands against it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct NameClaim<'a> {
     pub(crate) claimant: &'a Item,
     /// The claimant is left here, and so never sent.
     pub(crate) is_left_here: bool,
     pub(crate) holder: Option<NameHolder<'a>>,
-    /// Another item of the folder is to have the name in OneDrive too, and came to be
+    /// Another item of the folder is to have the name in the cloud too, and came to be
     /// unsent earlier.
     pub(crate) has_earlier_rival: bool,
-    /// OneDrive answered the sending of the claimant to this name that the name is taken.
+    /// The cloud answered the sending of the claimant to this name that the name is taken.
     pub(crate) is_answered_taken: bool,
-    /// The folder cannot show the holder as OneDrive has it.
+    /// The folder cannot show the holder as the cloud has it.
     pub(crate) holder_cannot_be_shown: bool,
-    /// OneDrive has the claimant in that directory already, under a name that is this one
+    /// The cloud has the claimant in that directory already, under a name that is this one
     /// as the plan compares names: the claimant is renamed here within that fold.
-    pub(crate) has_the_name_in_onedrive: bool,
+    pub(crate) has_the_name_in_cloud: bool,
     pub(crate) is_listing_under_way: bool,
 }
 
-/// What becomes of an item that is to have a name in OneDrive.
+/// What becomes of an item that is to have a name in the cloud.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NameContestOutcome {
     /// Nothing else has or wants the name.
@@ -60,10 +60,10 @@ pub(crate) enum NameContestOutcome {
     WaitsFor(LocalItemId),
     /// A listing is being written, and may yet say the holder is elsewhere.
     WaitsForListing,
-    /// It waits for the holder to be removed in OneDrive by the daemon by itself: an item
+    /// It waits for the holder to be removed in the cloud by the daemon by itself: an item
     /// an upload left, of a file whose row went.
     WaitsForRemovalOfHolder,
-    /// It and the holder, a new item of OneDrive, are one item.
+    /// It and the holder, a new item of the cloud, are one item.
     MergesWith(LocalItemId),
     /// Whether it and the holder are one file is known once its content is hashed.
     HashesLocalContent,
@@ -75,12 +75,12 @@ pub(crate) enum NameContestOutcome {
 ///
 /// - another item of the folder is to have the name too, and was unsent earlier: the
 ///   claimant steps aside;
-/// - OneDrive has the claimant and the holder in that directory already, each under a name
-///   of this fold: OneDrive has judged, and keeps the two apart. The name is free, once no
-///   listing is under way that may yet say one of the two is elsewhere; should OneDrive
+/// - the cloud has the claimant and the holder in that directory already, each under a name
+///   of this fold: the cloud has judged, and keeps the two apart. The name is free, once no
+///   listing is under way that may yet say one of the two is elsewhere; should the cloud
 ///   refuse the move, that answer is kept, and decides the next plan;
-/// - nothing in OneDrive has the name, by the plan's rule for comparing names: it is free,
-///   unless OneDrive answered the claimant's sending that the name is taken. OneDrive is
+/// - nothing in the cloud has the name, by the plan's rule for comparing names: it is free,
+///   unless the cloud answered the claimant's sending that the name is taken. The cloud is
 ///   the judge: the claimant then steps aside, once no listing is under way that may yet
 ///   bring the item that has the name;
 /// - the holder leaves the name: the claimant waits for it; one that is left here, and so
@@ -95,7 +95,7 @@ pub(crate) enum NameContestOutcome {
 /// - the holder stays, and both are new, each on its side, and of one kind: two
 ///   directories are one item, and so are two files of one content; where only hashing the
 ///   local content says whether they are, it is hashed first. An item that is left here is
-///   never one with an item of OneDrive, and nothing is one with an item the folder cannot
+///   never one with an item of the cloud, and nothing is one with an item the folder cannot
 ///   show: what the user made would leave the folder with it;
 /// - otherwise the claimant steps aside.
 pub(crate) fn decide_name_contest(claim: &NameClaim<'_>) -> NameContestOutcome {
@@ -103,7 +103,7 @@ pub(crate) fn decide_name_contest(claim: &NameClaim<'_>) -> NameContestOutcome {
     if claim.has_earlier_rival {
         return NameContestOutcome::StepsAside;
     }
-    if claim.has_the_name_in_onedrive && claim.holder.is_some() && !claim.is_answered_taken {
+    if claim.has_the_name_in_cloud && claim.holder.is_some() && !claim.is_answered_taken {
         return if claim.is_listing_under_way { NameContestOutcome::WaitsForListing } else { NameContestOutcome::NameIsFree };
     }
     let holder = match claim.holder {
@@ -120,35 +120,35 @@ pub(crate) fn decide_name_contest(claim: &NameClaim<'_>) -> NameContestOutcome {
         Some(NameHolder::Stays(_)) if claim.is_listing_under_way => return NameContestOutcome::WaitsForListing,
         Some(NameHolder::Stays(holder)) => holder,
     };
-    let is_new_in_onedrive = holder.local.is_none() && holder.synced_place.is_none() && holder.synced_content.is_none();
-    if claim.is_left_here || claimant.onedrive_item.is_some() || !is_new_in_onedrive || claim.holder_cannot_be_shown || claimant.kind != holder.kind {
+    let is_new_in_cloud = holder.local.is_none() && holder.synced_place.is_none() && holder.synced_content.is_none();
+    if claim.is_left_here || claimant.cloud_item.is_some() || !is_new_in_cloud || claim.holder_cannot_be_shown || claimant.kind != holder.kind {
         return NameContestOutcome::StepsAside;
     }
     let content = |version: &'_ Option<ItemVersion>| version.as_ref().and_then(|version| version.content.clone());
-    match (claimant.kind, compare_local_content(content(&claimant.local).as_ref(), content(&holder.onedrive).as_ref())) {
+    match (claimant.kind, compare_local_content(content(&claimant.local).as_ref(), content(&holder.cloud).as_ref())) {
         (ItemKind::Directory, _) | (ItemKind::File, ContentChange::Same) => NameContestOutcome::MergesWith(holder.local_item_id),
         (ItemKind::File, ContentChange::NotKnownWithoutHash) => NameContestOutcome::HashesLocalContent,
         (ItemKind::File, ContentChange::Changed) => NameContestOutcome::StepsAside,
     }
 }
 
-/// Whether the place the folder shows `item` at is to be its place in OneDrive, by what the
+/// Whether the place the folder shows `item` at is to be its place in the cloud, by what the
 /// plan answers for it: a new item of the folder, and an item whose move is sent.
 fn claims_its_name(item: &Item, decision: Option<&ItemDecision>) -> bool {
-    item.local.is_some() && (item.onedrive_item.is_none() || matches!(decision, Some(ItemDecision::Step(SyncStep::OneDrive(OneDriveStep::SendMove { .. })))))
+    item.local.is_some() && (item.cloud_item.is_none() || matches!(decision, Some(ItemDecision::Step(SyncStep::Cloud(CloudStep::SendMove { .. })))))
 }
 
-/// Whether `holder`, which OneDrive has under the name `name` of `directory`, leaves that
+/// Whether `holder`, which the cloud has under the name `name` of `directory`, leaves that
 /// name by a sending of its own, by what the plan answers for it: its move elsewhere or its
 /// removal is a step, or waits. A file removed here that waits for another item comes back
 /// instead, and stays.
 fn leaves_its_name(holder: &Item, decision: Option<&ItemDecision>, directory: LocalItemId, name: &FoldedName) -> bool {
     let is_elsewhere_here = holder.local.as_ref().and_then(|local| local.place.as_ref()).is_some_and(|place| place.parent_local_item_id != directory || FoldedName::of(&place.name) != *name);
     match decision {
-        Some(ItemDecision::Step(SyncStep::OneDrive(step))) => match step {
-            OneDriveStep::SendMove { .. } => is_elsewhere_here,
-            OneDriveStep::SendFileRemoval { .. } | OneDriveStep::SendDirectoryRemoval { .. } => true,
-            OneDriveStep::MakeDirectory { .. } | OneDriveStep::SendNewFile { .. } | OneDriveStep::SendContent { .. } => false,
+        Some(ItemDecision::Step(SyncStep::Cloud(step))) => match step {
+            CloudStep::SendMove { .. } => is_elsewhere_here,
+            CloudStep::SendFileRemoval { .. } | CloudStep::SendDirectoryRemoval { .. } => true,
+            CloudStep::MakeDirectory { .. } | CloudStep::SendNewFile { .. } | CloudStep::SendContent { .. } => false,
         },
         Some(ItemDecision::Wait(reason)) => match SideChange::of_local(holder) {
             SideChange::Removed => match reason {
@@ -163,31 +163,31 @@ fn leaves_its_name(holder: &Item, decision: Option<&ItemDecision>, directory: Lo
     }
 }
 
-/// What was decided of the names of a directory of OneDrive.
+/// What was decided of the names of a directory of the cloud.
 pub(crate) struct NameContests {
     pub(crate) overrulings: Vec<Overruling>,
-    /// The steps towards OneDrive that now wait for a name another item leaves, by item:
+    /// The steps towards the cloud that now wait for a name another item leaves, by item:
     /// what waits in a circle goes through a temporary name
     /// ([`name_exchange`](super::name_exchange)).
-    pub(crate) sendings_that_wait: BTreeMap<LocalItemId, OneDriveStep>,
+    pub(crate) sendings_that_wait: BTreeMap<LocalItemId, CloudStep>,
 }
 
-/// Decides every item whose place here is to be its place in OneDrive against what else has
+/// Decides every item whose place here is to be its place in the cloud against what else has
 /// or wants that name there ([`decide_name_contest`]), the items by their ids. An item
-/// that is left here is decided too: it steps aside for an item of OneDrive that stays at
-/// its name, the same byte for byte — it is never sent, so a name of OneDrive that only
+/// that is left here is decided too: it steps aside for an item of the cloud that stays at
+/// its name, the same byte for byte — it is never sent, so a name of the cloud that only
 /// folds to its own takes nothing from it, and the folder shows both. An item that is held back — a step is running for it, a program holds it open
 /// for writing — is not decided, and as a holder it is waited for.
-/// `places_taken_in_onedrive` is what OneDrive answered is taken, and
-/// `items_left_by_uploads` the items an upload of this folder left in OneDrive, each with
+/// `places_taken_in_cloud` is what the cloud answered is taken, and
+/// `items_left_by_uploads` the items an upload of this folder left in the cloud, each with
 /// the file it was left by ([`SyncPlanInput`](super::SyncPlanInput)). `moves_taken_back` are the items whose move here does not stand
-/// ([`move_cycle`](super::move_cycle)): such a holder stays at its name in OneDrive.
+/// ([`move_cycle`](super::move_cycle)): such a holder stays at its name in the cloud.
 pub(crate) fn settle_name_contests(
     cases: &[ItemCase<'_>],
     items: &PlanItems<'_>,
     answers: &ItemAnswers,
     computer_name: &str,
-    places_taken_in_onedrive: &BTreeMap<LocalItemId, ItemPlace>,
+    places_taken_in_cloud: &BTreeMap<LocalItemId, ItemPlace>,
     items_left_by_uploads: &BTreeMap<LocalItemId, Option<LocalItemId>>,
     moves_taken_back: &BTreeSet<LocalItemId>,
 ) -> NameContests {
@@ -205,16 +205,16 @@ pub(crate) fn settle_name_contests(
             continue;
         }
         let (directory, name) = (place.parent_local_item_id, FoldedName::of(&place.name));
-        let in_onedrive = items.list_in_onedrive_with_name(directory, &name);
-        // An item that is left here is never sent: how OneDrive compares names says nothing
-        // of it, and only an item OneDrive has under its very name needs its place.
-        let has_the_place = |holder: &&Item| !is_left_here(id) || holder.onedrive.as_ref().and_then(|onedrive| onedrive.place.as_ref()).is_some_and(|in_onedrive| in_onedrive.name == place.name);
+        let in_cloud = items.list_in_cloud_with_name(directory, &name);
+        // An item that is left here is never sent: how the cloud compares names says nothing
+        // of it, and only an item the cloud has under its very name needs its place.
+        let has_the_place = |holder: &&Item| !is_left_here(id) || holder.cloud.as_ref().and_then(|cloud| cloud.place.as_ref()).is_some_and(|in_cloud| in_cloud.name == place.name);
         // What the claimant's own upload left is no holder: the step that sends the
-        // claimant again removes it first. An answer of OneDrive that the name is taken is
+        // claimant again removes it first. An answer of the cloud that the name is taken is
         // never of it: while such an answer stands the claimant is not sent to the name,
         // and an upload that went through leaves it.
         let is_own_leftover = |holder: &LocalItemId| items_left_by_uploads.get(holder) == Some(&Some(id));
-        let holder = in_onedrive.iter().filter(|holder| **holder != id && !is_own_leftover(holder)).filter_map(|holder| items.find(*holder)).find(has_the_place);
+        let holder = in_cloud.iter().filter(|holder| **holder != id && !is_own_leftover(holder)).filter_map(|holder| items.find(*holder)).find(has_the_place);
         let holder_cannot_be_shown = holder.is_some_and(|holder| cannot_be_shown(holder.local_item_id));
         let holder = holder.map(|holder| {
             if answers.is_held(holder.local_item_id) {
@@ -229,7 +229,7 @@ pub(crate) fn settle_name_contests(
         });
         let is_earlier_rival = |rival: &&Item| {
             let rival_id = rival.local_item_id;
-            rival_id != id && !in_onedrive.contains(&rival_id) && !is_left_here(rival_id) && claims_its_name(rival, answers.find(rival_id)) && (rival.unsent_since, rival_id) < (item.unsent_since, id)
+            rival_id != id && !in_cloud.contains(&rival_id) && !is_left_here(rival_id) && claims_its_name(rival, answers.find(rival_id)) && (rival.unsent_since, rival_id) < (item.unsent_since, id)
         };
         let has_earlier_rival = !is_left_here(id) && items.list_shown_with_name(directory, &name).into_iter().filter_map(|rival| items.find(rival)).any(|rival| is_earlier_rival(&rival));
         let claim = NameClaim {
@@ -237,13 +237,13 @@ pub(crate) fn settle_name_contests(
             is_left_here: is_left_here(id),
             holder,
             has_earlier_rival,
-            is_answered_taken: places_taken_in_onedrive.get(&id) == Some(place),
+            is_answered_taken: places_taken_in_cloud.get(&id) == Some(place),
             holder_cannot_be_shown,
-            has_the_name_in_onedrive: in_onedrive.contains(&id),
+            has_the_name_in_cloud: in_cloud.contains(&id),
             is_listing_under_way: case.is_listing_under_way,
         };
         let sending = match &decision {
-            Some(ItemDecision::Step(SyncStep::OneDrive(step @ (OneDriveStep::MakeDirectory { .. } | OneDriveStep::SendNewFile { .. } | OneDriveStep::SendMove { .. })))) => Some(step.clone()),
+            Some(ItemDecision::Step(SyncStep::Cloud(step @ (CloudStep::MakeDirectory { .. } | CloudStep::SendNewFile { .. } | CloudStep::SendMove { .. })))) => Some(step.clone()),
             _ => None,
         };
         match (decide_name_contest(&claim), sending) {
@@ -259,8 +259,8 @@ pub(crate) fn settle_name_contests(
             // the holder itself would end at an item a rule leaves out, a fault.
             (NameContestOutcome::WaitsForRemovalOfHolder, Some(_)) => answers.overrule(id, ItemDecision::Wait(WaitReason::RunningStep)),
             (NameContestOutcome::MergesWith(holder), _) => {
-                let Some(onedrive) = items.find(holder) else { continue };
-                answers.overrule(id, ItemDecision::Step(SyncStep::Row(RowStep::MergeItems { local: ItemVersions::of(item), onedrive: ItemVersions::of(onedrive) })));
+                let Some(cloud) = items.find(holder) else { continue };
+                answers.overrule(id, ItemDecision::Step(SyncStep::Row(RowStep::MergeItems { local: ItemVersions::of(item), cloud: ItemVersions::of(cloud) })));
                 answers.overrule(holder, ItemDecision::Wait(WaitReason::AnotherItem(id)));
             }
             (NameContestOutcome::HashesLocalContent, _) => {
@@ -270,7 +270,7 @@ pub(crate) fn settle_name_contests(
             }
             (NameContestOutcome::StepsAside, _) => {
                 let is_taken = |candidate: &FoldedName| {
-                    !items.list_shown_with_name(directory, candidate).is_empty() || !items.list_in_onedrive_with_name(directory, candidate).is_empty() || names_given.contains(&(directory, candidate.clone()))
+                    !items.list_shown_with_name(directory, candidate).is_empty() || !items.list_in_cloud_with_name(directory, candidate).is_empty() || names_given.contains(&(directory, candidate.clone()))
                 };
                 let decision = match find_free_conflict_copy_name(&place.name, computer_name, is_taken) {
                     Some(name) => {

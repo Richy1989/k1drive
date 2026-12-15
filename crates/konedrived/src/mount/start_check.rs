@@ -36,7 +36,7 @@ pub(crate) struct StartCheckFindings {
     pub(crate) has_unread_part: bool,
     /// How many paths the check left (each said in the journal with its reason).
     pub(crate) unresolved_path_count: usize,
-    /// How many entries were bound by a mark no row had: OneDrive's version of them is not
+    /// How many entries were bound by a mark no row had: the cloud's version of them is not
     /// known until a full listing says it.
     pub(crate) bound_by_mark_count: usize,
 }

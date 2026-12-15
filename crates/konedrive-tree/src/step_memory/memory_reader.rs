@@ -14,7 +14,7 @@
 
 use crate::item_store::ItemReader;
 use crate::step_memory;
-use crate::model::{ItemPlace, LocalItemId, OneDriveItemReference};
+use crate::model::{ItemPlace, LocalItemId, CloudItemReference};
 use konedrive_reason::Reason;
 
 use crate::{EmptyFileSession, ItemMemory, ItemRefusalReason, ItemTakenName, MismatchedItem, MismatchedItemUpload, OpeningWindow, RequestRecord, TimedWait, TreeError, UploadSessionAddress};
@@ -31,7 +31,7 @@ impl ItemReader<'_> {
         step_memory::list_timed_waits(self.conn(), limit)
     }
 
-    /// As `StepMemory::list_refusal_reasons`: the items OneDrive refuses for good, of
+    /// As `StepMemory::list_refusal_reasons`: the items the cloud refuses for good, of
     /// `reason` or of any.
     pub fn list_refusal_reasons(&self, reason: Option<&Reason>, after: Option<LocalItemId>, limit: usize) -> Result<Vec<ItemRefusalReason>, TreeError> {
         step_memory::list_refusal_reasons(self.conn(), reason, after, limit)
@@ -79,16 +79,16 @@ impl ItemReader<'_> {
         step_memory::list_mismatched_item_removals(self.conn(), limit)
     }
 
-    /// As `StepMemory::find_mismatched_item`: whether the item `onedrive_item` of OneDrive
+    /// As `StepMemory::find_mismatched_item`: whether the item `cloud_item` of the cloud
     /// is one an upload of this folder left with other content, and of which file. What the
     /// plan's input is built with for an item a listing brought.
-    pub fn find_mismatched_item(&self, onedrive_item: &OneDriveItemReference) -> Result<Option<MismatchedItemUpload>, TreeError> {
-        step_memory::find_mismatched_item(self.conn(), onedrive_item)
+    pub fn find_mismatched_item(&self, cloud_item: &CloudItemReference) -> Result<Option<MismatchedItemUpload>, TreeError> {
+        step_memory::find_mismatched_item(self.conn(), cloud_item)
     }
 
-    /// Up to `limit` requests that changed OneDrive and are not settled yet, the one sent
+    /// Up to `limit` requests that changed the cloud and are not settled yet, the one sent
     /// first first: what the plan's input takes the busy items and the destinations from,
-    /// beside the running steps, and what is settled by reading OneDrive after a start.
+    /// beside the running steps, and what is settled by reading the cloud after a start.
     pub fn list_request_records(&self, limit: usize) -> Result<Vec<RequestRecord>, TreeError> {
         step_memory::list_request_records(self.conn(), limit)
     }

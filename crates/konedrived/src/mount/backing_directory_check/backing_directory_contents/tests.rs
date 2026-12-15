@@ -9,14 +9,14 @@ use crate::mount::backing_directory_check::mark_change::EntryLinks;
 /// Over the disk: the marks, the names a file has, and the names the daemon uses for itself.
 #[test]
 fn the_disk_is_read_with_each_entrys_marks_and_links_and_without_the_daemons_own_names() {
-    use konedrive_fs::placeholder::{State, XATTR_CTAG, XATTR_ITEM_ID, XATTR_STATE};
+    use konedrive_fs::placeholder::{State, XATTR_CONTENT_TAG, XATTR_ITEM_ID, XATTR_STATE};
     let dir = tempfile::tempdir().unwrap();
     let at = |rel: &str| dir.path().join(rel);
     std::fs::create_dir(at("docs")).unwrap();
     std::fs::write(at("docs/copy.txt"), b"copy").unwrap();
     xattr::set(at("docs/copy.txt"), XATTR_ITEM_ID, b"A").unwrap();
     xattr::set(at("docs/copy.txt"), XATTR_STATE, State::Hydrated.as_str().as_bytes()).unwrap();
-    xattr::set(at("docs/copy.txt"), XATTR_CTAG, b"c-A").unwrap();
+    xattr::set(at("docs/copy.txt"), XATTR_CONTENT_TAG, b"c-A").unwrap();
     std::fs::write(at("own.txt"), b"own").unwrap();
     std::fs::hard_link(at("own.txt"), at("docs/link.txt")).unwrap();
     std::fs::write(at("id-alone.txt"), b"x").unwrap();
@@ -36,9 +36,9 @@ fn the_disk_is_read_with_each_entrys_marks_and_links_and_without_the_daemons_own
 
     let entry = |directory, name: &str| contents.entry(contents.find_inside(directory, name.as_ref()).unwrap()).clone();
     let copy = entry(Some(docs), "copy.txt");
-    assert_eq!((copy.onedrive_id.as_deref(), copy.wholeness, copy.links, copy.file.size, copy.file.ctag.as_deref()), (Some("A"), CopyWholeness::Whole, EntryLinks::One, 4, Some("c-A")));
+    assert_eq!((copy.cloud_id.as_deref(), copy.wholeness, copy.links, copy.file.size, copy.file.content_tag.as_deref()), (Some("A"), CopyWholeness::Whole, EntryLinks::One, 4, Some("c-A")));
     let id_alone = entry(None, "id-alone.txt");
-    assert_eq!((id_alone.onedrive_id.as_deref(), id_alone.wholeness), (Some("B"), CopyWholeness::NotWhole));
+    assert_eq!((id_alone.cloud_id.as_deref(), id_alone.wholeness), (Some("B"), CopyWholeness::NotWhole));
     assert_eq!((entry(None, "own.txt").links, entry(Some(docs), "link.txt").links), (EntryLinks::Several, EntryLinks::Several));
-    assert_eq!((entry(None, "own.txt").onedrive_id, entry(None, "docs").links), (None, EntryLinks::One));
+    assert_eq!((entry(None, "own.txt").cloud_id, entry(None, "docs").links), (None, EntryLinks::One));
 }

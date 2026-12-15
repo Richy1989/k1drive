@@ -1,4 +1,4 @@
-//! The sync plan: the steps that make the local and the OneDrive versions of the items agree
+//! The sync plan: the steps that make the local and the cloud versions of the items agree
 //! again. One pure function ([`make_sync_plan`]): it is given rows and a few facts as values
 //! ([`SyncPlanInput`]) and answers the steps that can run now and, for every other item it
 //! was given, why not ([`SyncPlan`]). No disk, no network, no clock and no store in it.
@@ -13,10 +13,10 @@
 //! items and what was answered for every item so far, and answers what it overrules; none
 //! changes another's answer itself ([`item_decision`], `ItemAnswers`):
 //!
-//! - a directory moved here into what OneDrive has in it ([`move_cycle`]);
-//! - the items that have or want one name of a directory of OneDrive ([`name_contest`]),
+//! - a directory moved here into what the cloud has in it ([`move_cycle`]);
+//! - the items that have or want one name of a directory of the cloud ([`name_contest`]),
 //!   and the name the one that steps aside gets ([`conflict_copy_name`]);
-//! - the items the rows say OneDrive has under one name ([`onedrive_name_holders`]);
+//! - the items the rows say the cloud has under one name ([`cloud_name_holders`]);
 //! - a directory one side removed, and what the other side has in it
 //!   ([`removed_directory`]);
 //! - a directory whose binding moves to another row — it gives it up, or is merged —, and
@@ -44,14 +44,14 @@ use crate::{OwnUploadContent, TemporaryName};
 mod conflict_copy_name;
 /// The binding of a directory that moves to another row, and what was agreed to be in it.
 mod directory_binding;
-/// A directory moved here into what OneDrive has in it.
+/// A directory moved here into what the cloud has in it.
 mod move_cycle;
-/// A name of a directory of OneDrive, and the items that have or want it.
+/// A name of a directory of the cloud, and the items that have or want it.
 mod name_contest;
 /// The items that wait for each other's names, and the temporary name one goes through.
 mod name_exchange;
-/// The items the rows say OneDrive has under one name of a directory.
-mod onedrive_name_holders;
+/// The items the rows say the cloud has under one name of a directory.
+mod cloud_name_holders;
 /// A directory one side removed, and what the other side has in it.
 mod removed_directory;
 /// The items that wait for one another, and where that ends.
@@ -60,7 +60,7 @@ mod wait_chain;
 mod plan_items;
 /// The three tables: what the two sides' changes mean for one item by itself.
 mod item_decision;
-/// What is not sent to OneDrive, and why.
+/// What is not sent to the cloud, and why.
 mod sending_obstacle;
 /// What one side did to one item since the two sides last agreed.
 mod side_change;
@@ -75,11 +75,11 @@ pub(crate) use name_exchange::list_temporary_names;
 pub(crate) use removed_directory::{decide_directory_removal, is_directory_removed_here, DirectoryRemovalOutcome, ItemBelowRemovedDirectory};
 pub(crate) use side_change::is_same_content_but_for_time;
 pub(crate) use side_change::{compare_local_content, ContentChange};
-pub use sync_step::{FolderStep, FolderStepKind, ItemVersions, OneDriveStep, RowStep, RowStepKind, SyncStep};
+pub use sync_step::{FolderStep, FolderStepKind, ItemVersions, CloudStep, RowStep, RowStepKind, SyncStep};
 pub use tried_step::TriedStep;
 
 use plan_items::PlanItems;
-use item_decision::{decide_content_while_place_waits, ItemAnswers, ItemCase, ItemDecision, LocalDirectoryBinding, LocalPlaceAvailability, OneDriveContentOrigin, Overruling};
+use item_decision::{decide_content_while_place_waits, ItemAnswers, ItemCase, ItemDecision, LocalDirectoryBinding, LocalPlaceAvailability, CloudContentOrigin, Overruling};
 use sending_obstacle::SendingConditions;
 
 /// What stands behind "not allowed now" (`Reason::NotAllowed`) for an unsent item of a
@@ -97,9 +97,9 @@ pub const READ_ONLY_FOLDER: &str = "the folder is read-only";
 /// told to it: a caller that reads the store need not close a set of rows itself.
 ///
 /// **The rows.** `items` are a bounded number of the items that are unsent
-/// ([`ItemStore::list_unsent`](crate::ItemStore::list_unsent)), whose OneDrive version is
+/// ([`ItemStore::list_unsent`](crate::ItemStore::list_unsent)), whose cloud version is
 /// not the synced one
-/// ([`ItemStore::list_changed_in_onedrive`](crate::ItemStore::list_changed_in_onedrive)),
+/// ([`ItemStore::list_changed_in_cloud`](crate::ItemStore::list_changed_in_cloud)),
 /// the pinned files that are only to be downloaded
 /// ([`ItemStore::list_pinned_files_to_download`](crate::ItemStore::list_pinned_files_to_download))
 /// and the shown items whose own placement says the folder cannot show them
@@ -111,10 +111,10 @@ pub const READ_ONLY_FOLDER: &str = "the folder is read-only";
 /// 1. the directory it is in on each side and by what was agreed on, and the directories
 ///    above that one on each side up to the root. *Enforced*: an item waits for a directory
 ///    the plan needs and was not given ([`WaitReason::ItemNotGiven`]), and no removal is
-///    planned for an item given without the directories above it in OneDrive.
-/// 2. for a directory that was removed here, all OneDrive has in it and below it, at any
-///    depth ([`ItemStore::list_below_in_onedrive`](crate::ItemStore::list_below_in_onedrive)),
-///    and how many those are, in `onedrive_item_count_below`: its removal is sent only when
+///    planned for an item given without the directories above it in the cloud.
+/// 2. for a directory that was removed here, all the cloud has in it and below it, at any
+///    depth ([`ItemStore::list_below_in_cloud`](crate::ItemStore::list_below_in_cloud)),
+///    and how many those are, in `cloud_item_count_below`: its removal is sent only when
 ///    all of that was shown here and removed here. *Enforced*: with another number given
 ///    than rows, or none, the directory waits ([`WaitReason::ItemsInDirectoryNotGiven`])
 ///    and no removal is planned. The rows and both numbers of this and the next point are
@@ -123,24 +123,24 @@ pub const READ_ONLY_FOLDER: &str = "the folder is read-only";
 ///    (their length) agrees always, and enforces nothing. What covers the time after the
 ///    reading: the step asks the store again before its request leaves
 ///    ([`ItemStore::can_directory_removal_be_sent`](crate::ItemStore::can_directory_removal_be_sent)),
-///    and its commit once more; for what OneDrive made in the directory or moved into
+///    and its commit once more; for what the cloud made in the directory or moved into
 ///    it after the last listing, nothing does: an item the folder shows that another
 ///    client moved into it goes with the removal, and is then taken off the folder as
-///    one OneDrive removed.
-/// 3. for a directory the folder shows that OneDrive does not have, and for one OneDrive
+///    one cloud removed.
+/// 3. for a directory the folder shows that the cloud does not have, and for one cloud
 ///    has where the folder cannot show it (the caller asks
 ///    [`ItemStore::find_folder_visibility`](crate::ItemStore::find_folder_visibility) of
 ///    every directory it gives, also one that agrees on everything): what the folder shows
 ///    in it ([`ItemStore::list_children`](crate::ItemStore::list_children)), and how many
 ///    those are, in `shown_item_count_in`. *Enforced*, as for 2.
-/// 4. the items that have its name in the same directory on either side, as OneDrive
+/// 4. the items that have its name in the same directory on either side, as the cloud
 ///    compares names ([`FoldedName`](crate::FoldedName)), and those that have a conflict
 ///    copy's name it could take or a temporary name it could take, each in the order the
 ///    plan tries them ([`conflict_copy_name::make_conflict_copy_name`],
 ///    [`make_temporary_name`], from the first attempt on until one is free on both sides).
 ///    *Not enforced*: an item that has a name the plan asks about and was not given
 ///    is not known to the plan, and the name reads as free; the step that takes it is
-///    refused by OneDrive or by its commit.
+///    refused by the cloud or by its commit.
 ///
 /// An item that agrees on everything is given for another's sake, or because it is a pinned
 /// file whose content is not on disk. The root's row is among them once anything is in the
@@ -159,14 +159,14 @@ pub const READ_ONLY_FOLDER: &str = "the folder is read-only";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyncPlanInput {
     pub items: Vec<Item>,
-    /// Whether the folder can show an item as OneDrive has it
+    /// Whether the folder can show an item as the cloud has it
     /// ([`ItemStore::find_folder_visibility`](crate::ItemStore::find_folder_visibility)),
-    /// for every item OneDrive has. An item OneDrive has that is not named here is not
+    /// for every item the cloud has. An item the cloud has that is not named here is not
     /// known yet.
     pub folder_visibility: BTreeMap<LocalItemId, FolderVisibility>,
     /// The items that are left here ([`ItemStore::is_ignored`](crate::ItemStore::is_ignored)).
     pub ignored_items: BTreeSet<LocalItemId>,
-    /// The items whose name here OneDrive cannot hold, each with the reason.
+    /// The items whose name here the cloud cannot hold, each with the reason.
     pub name_refusals: BTreeMap<LocalItemId, Reason>,
     /// The files a program holds open for writing. One left out is planned as its row
     /// says, while its content on disk is not the row's.
@@ -177,10 +177,10 @@ pub struct SyncPlanInput {
     /// The items a step is running for: every item a request of this client is about that
     /// is not settled yet, and every item a step towards the folder or of the rows is
     /// running for. A request is not settled until its outcome is known — its commit was
-    /// written, OneDrive refused it, or the item was read from OneDrive after it — and so
+    /// written, the cloud refused it, or the item was read from the cloud after it — and so
     /// also while its answer is lost: the caller owes that the step of such a request
     /// goes on running until the item was read. Across a stop of the daemon the caller
-    /// keeps nothing, and owes instead that no plan's step towards OneDrive is started
+    /// keeps nothing, and owes instead that no plan's step towards the cloud is started
     /// before a listing that began after the start has ended: that listing names what a
     /// request that was under way changed. One step per item:
     /// an item left out gets a second step beside the one that runs.
@@ -199,46 +199,46 @@ pub struct SyncPlanInput {
     /// A listing is being written into the rows
     /// ([`ItemStore::find_listing_under_way`](crate::ItemStore::find_listing_under_way)).
     pub is_listing_under_way: bool,
-    pub is_onedrive_full: bool,
+    pub is_cloud_full: bool,
     /// This computer's name, as a conflict copy's name holds it
     /// ([`conflict_copy_name::make_conflict_copy_name`]).
     pub computer_name: String,
-    /// What the steps remember of a name OneDrive answered is taken: for each item whose
-    /// sending OneDrive refused so, the place the folder showed it at when it was sent —
+    /// What the steps remember of a name the cloud answered is taken: for each item whose
+    /// sending the cloud refused so, the place the folder showed it at when it was sent —
     /// its local place, also when the request named a temporary name. While the item is at
     /// that place here, its name there is another item's to the plan, whatever the plan's
     /// own rule for comparing names says.
-    pub places_taken_in_onedrive: BTreeMap<LocalItemId, ItemPlace>,
-    /// The items of OneDrive, each by the row a listing made for it, that an upload of
+    pub places_taken_in_cloud: BTreeMap<LocalItemId, ItemPlace>,
+    /// The items of the cloud, each by the row a listing made for it, that an upload of
     /// this folder left with other content than was sent, with the file whose upload left
     /// it — none when that file's row went
     /// ([`ItemReader::find_mismatched_item`](crate::ItemReader::find_mismatched_item), asked
     /// by the caller of the binding of every row it gives; an item the folder has by now
     /// is not among them). Such an item is no item of another's: it is not shown, no file
     /// is merged with it or renamed to a conflict copy for it, and its name is not taken
-    /// to the file it was left by. It waits to be removed in OneDrive, which is not the
+    /// to the file it was left by. It waits to be removed in the cloud, which is not the
     /// plan's: the step that sends the file again removes it first, and what is left when
     /// the file's row went is removed by the daemon by itself.
-    // Once such an item was removed in OneDrive or found gone, its row loses its OneDrive version in the transaction that forgets the item (`StepMemory::forget_removed_mismatched_item`): the plan is never given a row that says OneDrive has a leftover that is gone.
+    // Once such an item was removed in the cloud or found gone, its row loses its cloud version in the transaction that forgets the item (`StepMemory::forget_removed_mismatched_item`): the plan is never given a row that says the cloud has a leftover that is gone.
     pub items_left_by_uploads: BTreeMap<LocalItemId, Option<LocalItemId>>,
-    /// What the steps remember of a temporary name an item goes through in OneDrive
+    /// What the steps remember of a temporary name an item goes through in the cloud
     /// ([`ItemMemory::temporary_name`](crate::ItemMemory)), for every item given that
     /// keeps one: the name, and the local place the item was on its way to. An item
-    /// OneDrive has under its temporary name ([`TemporaryName::is_at`]) is there by this
+    /// the cloud has under its temporary name ([`TemporaryName::is_at`]) is there by this
     /// folder's own request: the folder is not moved to that name (`MoveItem`), and the
     /// item is sent on to its local place (`SendMove`) — also for a new item whose row
     /// was merged with the one a listing made of it under the temporary name.
     pub temporary_names: BTreeMap<LocalItemId, TemporaryName>,
-    /// The files whose content in OneDrive is what an upload of this folder left there in
+    /// The files whose content in the cloud is what an upload of this folder left there in
     /// place of what it sent, each with that content and the local one that was sent
     /// ([`ItemReader::find_own_upload_content`](crate::ItemReader::find_own_upload_content),
     /// asked by the caller of every file it gives). Such a content is no change of
-    /// OneDrive's: the local content stands and is sent again (`SendContent`), the file
-    /// does not take it (`TakeOneDriveContent`), no conflict copy is made against it, and
+    /// the cloud's: the local content stands and is sent again (`SendContent`), the file
+    /// does not take it (`TakeCloudContent`), no conflict copy is made against it, and
     /// a file removed here does not come back for it. *Enforced* as far as the row says
-    /// it: an entry counts only while the row's OneDrive content is the one it names. The
+    /// it: an entry counts only while the row's cloud content is the one it names. The
     /// store answers the fact so too — a listing that wrote another content voids it —
-    /// and forgets it once the content was sent again and confirmed or OneDrive's was
+    /// and forgets it once the content was sent again and confirmed or the cloud's was
     /// taken; it goes with the item's row, and stays with the item when its binding moves.
     pub own_upload_contents: BTreeMap<LocalItemId, OwnUploadContent>,
     /// The time now, in Unix seconds: what a time the caller gives is compared with.
@@ -247,29 +247,29 @@ pub struct SyncPlanInput {
     /// try was of ([`TriedStep`]), the next try. While that is not before a time still to
     /// come, the item waits until then ([`WaitReason::Time`], with the reason of the
     /// failure) in place of such a step, and what is behind it waits for it. A try of
-    /// what was sent holds every step towards OneDrive and no other: a step towards the
+    /// what was sent holds every step towards the cloud and no other: a step towards the
     /// folder is no try of a sending. A try of a step towards the folder or of the rows
     /// holds that one step, by its kind, and no other step of the item. The caller gives
     /// the first from what the store keeps of an unsent change, and the second from what
     /// it keeps itself of the steps it ran.
     pub next_tries: BTreeMap<(LocalItemId, TriedStep), NextTry>,
-    /// What the steps remember of what OneDrive refused: the items it refuses for good as
+    /// What the steps remember of what the cloud refused: the items it refuses for good as
     /// they are, and those too big for the space it has, each with the reason. Such an item
-    /// waits for the user ([`WaitReason::User`]) in place of any step towards OneDrive; the
-    /// caller forgets the entry when the item changes or OneDrive has more space.
+    /// waits for the user ([`WaitReason::User`]) in place of any step towards the cloud; the
+    /// caller forgets the entry when the item changes or the cloud has more space.
     pub sending_refusals: BTreeMap<LocalItemId, Reason>,
     /// The items the check of the backing directory at start could not decide: nothing of
     /// such an item is sent, nothing is taken over for it, and no removal takes it from
-    /// OneDrive ([`WaitReason::StartUpCheck`]). What the folder shows in such an item, or
+    /// the cloud ([`WaitReason::StartUpCheck`]). What the folder shows in such an item, or
     /// the two sides agreed is in it, at any depth, is held with it: *enforced*, the plan
     /// finds those by the rows it was given, and the caller names the items the check left
     /// and no others.
     pub items_left_by_start_up_check: BTreeSet<LocalItemId>,
     /// For every directory given that was removed here: how many items the rows say
-    /// OneDrive has in it and below it, at any depth, counted by the store in the reading
+    /// the cloud has in it and below it, at any depth, counted by the store in the reading
     /// the rows are of.
-    pub onedrive_item_count_below: BTreeMap<LocalItemId, u64>,
-    /// For every directory given that the folder shows and that OneDrive does not have, or
+    pub cloud_item_count_below: BTreeMap<LocalItemId, u64>,
+    /// For every directory given that the folder shows and that the cloud does not have, or
     /// has where the folder cannot show it: how many items the folder shows in it, counted
     /// by the store in the reading the rows are of.
     pub shown_item_count_in: BTreeMap<LocalItemId, u64>,
@@ -303,7 +303,7 @@ pub enum WaitReason {
     /// The check of the backing directory at start could not decide the item: it waits for
     /// a check that does.
     StartUpCheck,
-    /// It waits for a listing to end: what the rows say of the item in OneDrive cannot be
+    /// It waits for a listing to end: what the rows say of the item in the cloud cannot be
     /// judged yet.
     Listing,
     /// It is a directory whose answer is made from what is in it, and the plan was not
@@ -324,11 +324,11 @@ pub struct ItemWait {
 pub enum ExclusionReason {
     /// The item is left here: its name, or that of a directory above it, is ignored.
     NameIgnored,
-    /// The folder cannot show the item as OneDrive has it.
+    /// The folder cannot show the item as the cloud has it.
     CannotBeShown,
-    /// An upload of this folder left the item in OneDrive with other content than was
+    /// An upload of this folder left the item in the cloud with other content than was
     /// sent ([`SyncPlanInput::items_left_by_uploads`]): the folder does not show it, and
-    /// its removal in OneDrive is not the plan's.
+    /// its removal in the cloud is not the plan's.
     LeftByUpload,
 }
 
@@ -346,7 +346,7 @@ pub enum PlanFault {
     /// The row of this item, or what the plan was given about it, says what no operation
     /// leaves.
     RowAgainstRules(LocalItemId),
-    /// What the rows say of this item in OneDrive cannot be judged, and no listing is under
+    /// What the rows say of this item in the cloud cannot be judged, and no listing is under
     /// way that would say it: a full listing mends the rows.
     FullListingNeeded(LocalItemId),
     /// This item waits for another item, and nothing the plan answers ends that wait: no
@@ -376,7 +376,7 @@ impl PlanFault {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SyncPlan {
     /// The steps that can run now, one per item: those of what is unsent first, the item
-    /// that came to be unsent first before the others, then those for what OneDrive changed,
+    /// that came to be unsent first before the others, then those for what the cloud changed,
     /// in the order the items were given.
     pub steps: Vec<SyncStep>,
     pub waits: Vec<ItemWait>,
@@ -384,11 +384,11 @@ pub struct SyncPlan {
     pub faults: Vec<PlanFault>,
 }
 
-/// Whether the folder can show `item` as OneDrive has it, by what `input` says and by the
+/// Whether the folder can show `item` as the cloud has it, by what `input` says and by the
 /// names of the directories above it.
 fn find_folder_visibility(input: &SyncPlanInput, items: &PlanItems<'_>, item: &Item) -> FolderVisibility {
-    if item.onedrive.is_none() {
-        return FolderVisibility::NotInOneDrive;
+    if item.cloud.is_none() {
+        return FolderVisibility::NotInCloud;
     }
     match input.folder_visibility.get(&item.local_item_id).copied().unwrap_or(FolderVisibility::NotKnownYet) {
         FolderVisibility::CanBeShown if is_in_directory_the_folder_cannot_name(items, item) => FolderVisibility::CannotBeShown,
@@ -396,10 +396,10 @@ fn find_folder_visibility(input: &SyncPlanInput, items: &PlanItems<'_>, item: &I
     }
 }
 
-/// How OneDrive knows the directory the folder shows `item` in. A binding counts only while
-/// the rows say OneDrive has the directory: one it removed, and one no listing told of yet,
+/// How the cloud knows the directory the folder shows `item` in. A binding counts only while
+/// the rows say the cloud has the directory: one it removed, and one no listing told of yet,
 /// keep their binding and are nothing to send into. Nor is a directory that is left here,
-/// or one OneDrive has where the folder cannot show it.
+/// or one cloud has where the folder cannot show it.
 fn find_local_directory_binding(input: &SyncPlanInput, items: &PlanItems<'_>, item: &Item) -> LocalDirectoryBinding {
     let Some(place) = item.local.as_ref().and_then(|local| local.place.as_ref()) else { return LocalDirectoryBinding::NoLocalPlace };
     let id = place.parent_local_item_id;
@@ -407,20 +407,20 @@ fn find_local_directory_binding(input: &SyncPlanInput, items: &PlanItems<'_>, it
     if input.ignored_items.contains(&id) {
         return LocalDirectoryBinding::LeftHere(id);
     }
-    match directory.onedrive.as_ref().and(directory.onedrive_item.clone()) {
+    match directory.cloud.as_ref().and(directory.cloud_item.clone()) {
         Some(_) if find_folder_visibility(input, items, directory) == FolderVisibility::CannotBeShown => LocalDirectoryBinding::CannotBeShown(id),
         Some(directory) => LocalDirectoryBinding::Bound(directory),
         None => LocalDirectoryBinding::NotBound(id),
     }
 }
 
-/// Whose the content is that OneDrive has of `item`: this folder's own upload while the
-/// content `input` names for it is the one the row says OneDrive has.
-fn find_onedrive_content_origin(input: &SyncPlanInput, item: &Item) -> OneDriveContentOrigin {
-    let in_onedrive = item.onedrive.as_ref().and_then(|onedrive| onedrive.content.as_ref());
+/// Whose the content is that the cloud has of `item`: this folder's own upload while the
+/// content `input` names for it is the one the row says the cloud has.
+fn find_cloud_content_origin(input: &SyncPlanInput, item: &Item) -> CloudContentOrigin {
+    let in_cloud = item.cloud.as_ref().and_then(|cloud| cloud.content.as_ref());
     match input.own_upload_contents.get(&item.local_item_id) {
-        Some(upload) if in_onedrive == Some(&upload.onedrive_content) => OneDriveContentOrigin::OwnUpload,
-        _ => OneDriveContentOrigin::OneDrive,
+        Some(upload) if in_cloud == Some(&upload.cloud_content) => CloudContentOrigin::OwnUpload,
+        _ => CloudContentOrigin::Cloud,
     }
 }
 
@@ -432,16 +432,16 @@ fn is_given_with_all_in_it(input: &SyncPlanInput, items: &PlanItems<'_>, item: &
         return true;
     }
     if removed_directory::is_directory_removed_here(item) {
-        return input.onedrive_item_count_below.get(&id) == Some(&(items.list_below_in_onedrive(id).len() as u64));
+        return input.cloud_item_count_below.get(&id) == Some(&(items.list_below_in_cloud(id).len() as u64));
     }
-    let leaves_the_folder = item.local.is_some() && item.onedrive_item.is_some() && (item.onedrive.is_none() || folder_visibility == FolderVisibility::CannotBeShown);
+    let leaves_the_folder = item.local.is_some() && item.cloud_item.is_some() && (item.cloud.is_none() || folder_visibility == FolderVisibility::CannotBeShown);
     !leaves_the_folder || input.shown_item_count_in.get(&id) == Some(&(items.list_shown_in(id).len() as u64))
 }
 
-/// The first directory above `item` in OneDrive, on the way up to the root, whose row was
+/// The first directory above `item` in the cloud, on the way up to the root, whose row was
 /// not given.
-fn find_onedrive_directory_not_given(items: &PlanItems<'_>, item: &Item) -> Option<LocalItemId> {
-    let directory_of = |item: &Item| item.onedrive.as_ref().and_then(|onedrive| onedrive.place.as_ref()).map(|place| place.parent_local_item_id);
+fn find_cloud_directory_not_given(items: &PlanItems<'_>, item: &Item) -> Option<LocalItemId> {
+    let directory_of = |item: &Item| item.cloud.as_ref().and_then(|cloud| cloud.place.as_ref()).map(|place| place.parent_local_item_id);
     let mut above = directory_of(item);
     for _ in 0..=items.count() {
         let directory = above?;
@@ -453,26 +453,26 @@ fn find_onedrive_directory_not_given(items: &PlanItems<'_>, item: &Item) -> Opti
     None
 }
 
-/// Whether the folder can take the place OneDrive has `item` at. The place is no place for
+/// Whether the folder can take the place the cloud has `item` at. The place is no place for
 /// the folder to take where it is the temporary name `input` says the item goes through
 /// ([`TemporaryName::is_at`]) and the folder shows the item: asked first, whatever the
 /// directory and the name are here. Nor is it where the folder does not show `item` and
 /// the place is the temporary name of another item that has no binding yet: the row a
 /// listing made of what that item's request put there. An item that has a binding is
-/// another item of OneDrive than the listed one, whatever it remembers.
+/// another item of the cloud than the listed one, whatever it remembers.
 fn find_local_place_availability(input: &SyncPlanInput, items: &PlanItems<'_>, item: &Item) -> LocalPlaceAvailability {
-    let Some(place) = item.onedrive.as_ref().and_then(|onedrive| onedrive.place.as_ref()) else { return LocalPlaceAvailability::NoOneDrivePlace };
-    // TODO: the owner's to decide, nothing is lost meanwhile: an item the folder does not show that OneDrive has under its temporary name (an exchange of names was killed in the middle, the item was then removed here, and its content changed in OneDrive, so it comes back) is shown under the temporary name, as the place of any item — it has no local place to be sent on to. What is missing is the decision whether it is to be shown at the place it was on its way to (`TemporaryName::toward`) and renamed so in OneDrive, or stays as it is for the user to rename.
+    let Some(place) = item.cloud.as_ref().and_then(|cloud| cloud.place.as_ref()) else { return LocalPlaceAvailability::NoCloudPlace };
+    // TODO: the owner's to decide, nothing is lost meanwhile: an item the folder does not show that the cloud has under its temporary name (an exchange of names was killed in the middle, the item was then removed here, and its content changed in the cloud, so it comes back) is shown under the temporary name, as the place of any item — it has no local place to be sent on to. What is missing is the decision whether it is to be shown at the place it was on its way to (`TemporaryName::toward`) and renamed so in the cloud, or stays as it is for the user to rename.
     if item.local.is_some() && input.temporary_names.get(&item.local_item_id).is_some_and(|temporary_name| temporary_name.is_at(place)) {
         return LocalPlaceAvailability::IsTemporaryName;
     }
     if item.local.is_none() {
-        let is_new_here = |another: LocalItemId| items.find(another).is_some_and(|keeper| keeper.local.is_some() && keeper.onedrive_item.is_none());
+        let is_new_here = |another: LocalItemId| items.find(another).is_some_and(|keeper| keeper.local.is_some() && keeper.cloud_item.is_none());
         if let Some((another, _)) = input.temporary_names.iter().find(|(another, temporary_name)| **another != item.local_item_id && temporary_name.is_at(place) && is_new_here(**another)) {
             return LocalPlaceAvailability::IsTemporaryNameOf(*another);
         }
     }
-    // What a name of OneDrive is asked before the folder takes it.
+    // What a name of the cloud is asked before the folder takes it.
     if check_directory_entry_name(&place.name).is_err() {
         return LocalPlaceAvailability::NameUnusable;
     }
@@ -487,13 +487,13 @@ fn find_local_place_availability(input: &SyncPlanInput, items: &PlanItems<'_>, i
     }
 }
 
-/// Whether a directory OneDrive has above `item`, at any depth, has a name that cannot be
+/// Whether a directory the cloud has above `item`, at any depth, has a name that cannot be
 /// the name of a directory entry here: the folder then cannot show `item` either.
 fn is_in_directory_the_folder_cannot_name(items: &PlanItems<'_>, item: &Item) -> bool {
-    let place_in_onedrive = |item: &Item| item.onedrive.as_ref().and_then(|onedrive| onedrive.place.clone());
-    let mut above = place_in_onedrive(item).and_then(|place| items.find(place.parent_local_item_id));
+    let place_in_cloud = |item: &Item| item.cloud.as_ref().and_then(|cloud| cloud.place.clone());
+    let mut above = place_in_cloud(item).and_then(|place| items.find(place.parent_local_item_id));
     for _ in 0..items.count() {
-        let Some(place) = above.and_then(place_in_onedrive) else { return false };
+        let Some(place) = above.and_then(place_in_cloud) else { return false };
         if check_directory_entry_name(&place.name).is_err() {
             return true;
         }
@@ -523,13 +523,13 @@ fn is_left_by_start_up_check(input: &SyncPlanInput, items: &PlanItems<'_>, item:
 }
 
 /// Every item of `input` as the plan decides on it ([`describe_item`]), and with a
-/// directory that was removed here, what the rows and the caller say of all OneDrive has
+/// directory that was removed here, what the rows and the caller say of all the cloud has
 /// below it.
 fn describe_items<'a>(input: &'a SyncPlanInput, items: &PlanItems<'_>) -> Vec<ItemCase<'a>> {
     let mut cases: Vec<ItemCase<'_>> = input.items.iter().map(|item| describe_item(input, items, item)).collect();
     let mut below = removed_directory::list_below_removed_directories(&cases, items);
     for case in &mut cases {
-        case.below_in_onedrive = below.remove(&case.item.local_item_id).unwrap_or_default();
+        case.below_in_cloud = below.remove(&case.item.local_item_id).unwrap_or_default();
     }
     cases
 }
@@ -550,24 +550,24 @@ fn describe_item<'a>(input: &SyncPlanInput, items: &PlanItems<'_>, item: &'a Ite
         local_directory: find_local_directory_binding(input, items, item),
         local_place_availability: find_local_place_availability(input, items, item),
         is_left_by_upload: input.items_left_by_uploads.contains_key(&id),
-        onedrive_content_origin: find_onedrive_content_origin(input, item),
+        cloud_content_origin: find_cloud_content_origin(input, item),
         is_left_by_start_up_check: is_left_by_start_up_check(input, items, item),
         is_sent_into_by_running_step: input.destinations_of_running_steps.contains(&id),
         first_shown_in_it: items.find_first_shown_in(id),
         is_given_with_all_in_it: is_given_with_all_in_it(input, items, item, folder_visibility),
-        onedrive_directory_not_given: find_onedrive_directory_not_given(items, item),
+        cloud_directory_not_given: find_cloud_directory_not_given(items, item),
         holds_what_was_agreed_on_in_it: items.list_shown_in(id).iter().filter_map(|shown| items.find(*shown)).any(|shown| {
-            [shown.synced_place.as_ref(), shown.onedrive.as_ref().and_then(|onedrive| onedrive.place.as_ref())].into_iter().flatten().any(|place| place.parent_local_item_id == id)
+            [shown.synced_place.as_ref(), shown.cloud.as_ref().and_then(|cloud| cloud.place.as_ref())].into_iter().flatten().any(|place| place.parent_local_item_id == id)
         }),
-        below_in_onedrive: Vec::new(),
+        below_in_cloud: Vec::new(),
         sending: SendingConditions {
             is_ignored: input.ignored_items.contains(&id),
             name_refusal: input.name_refusals.get(&id).cloned(),
             size: item.local.as_ref().and_then(|local| local.content.as_ref()).map(|content| content.size()),
             quiet_until: input.quiet_until.get(&id).copied(),
-            is_onedrive_full: input.is_onedrive_full,
+            is_cloud_full: input.is_cloud_full,
             refusal: input.sending_refusals.get(&id).cloned(),
-            next_try: input.next_tries.get(&(id, TriedStep::TowardsOneDrive)).cloned(),
+            next_try: input.next_tries.get(&(id, TriedStep::TowardsCloud)).cloned(),
             now: input.now,
         },
     }
@@ -577,7 +577,7 @@ impl SyncPlan {
     /// The answer made of what was decided for each of `items`: its step, its wait, the
     /// rule that leaves it out, or its fault; nothing for an item nothing is done for. The
     /// steps of what is unsent come first, the item that was unsent first before the
-    /// others; the steps for what OneDrive changed follow, in the order the items were
+    /// others; the steps for what the cloud changed follow, in the order the items were
     /// given. Everything else is in the order given.
     fn of_answers(items: &[Item], decisions: ItemAnswers) -> Self {
         let unsent_since: BTreeMap<LocalItemId, u64> = items.iter().filter_map(|item| Some((item.local_item_id, item.unsent_since?))).collect();
@@ -600,15 +600,15 @@ impl SyncPlan {
 /// (`item_decision`); then the items are decided for each other, each kind of case by its
 /// own module, in this order:
 ///
-/// 1. a directory moved here into what OneDrive has in it (`move_cycle`);
-/// 2. the items that have or want one name of a directory of OneDrive (`name_contest`);
+/// 1. a directory moved here into what the cloud has in it (`move_cycle`);
+/// 2. the items that have or want one name of a directory of the cloud (`name_contest`);
 ///    then a new item and the row a listing made of it under its temporary name
 ///    (`name_exchange`), which are one: after the names, so that the merge stands in
 ///    place of the item's sending or its wait for a name, and before the circles of names
 ///    (5), which would send the item again under the next temporary name;
-/// 3. the items the rows say OneDrive has under one name (`onedrive_name_holders`);
-/// 4. what OneDrive has below a directory that was removed here, while that directory's
-///    removal is still to be sent, and a directory OneDrive removed that holds the user's
+/// 3. the items the rows say the cloud has under one name (`cloud_name_holders`);
+/// 4. what the cloud has below a directory that was removed here, while that directory's
+///    removal is still to be sent, and a directory the cloud removed that holds the user's
 ///    own (`removed_directory`); then a directory whose binding moves to another row, and
 ///    what was agreed to be in it (`directory_binding`);
 /// 5. the items that wait for each other's names (`name_exchange`);
@@ -637,10 +637,10 @@ pub fn make_sync_plan(input: &SyncPlanInput) -> SyncPlan {
     answers.overrule(tried_step::hold_steps_until_next_try(&input.next_tries, input.now, &answers));
     let move_cycles = move_cycle::take_back_moves_into_own_content(&cases, &items, &answers);
     answers.overrule(move_cycles.overrulings);
-    let name_contests = name_contest::settle_name_contests(&cases, &items, &answers, &input.computer_name, &input.places_taken_in_onedrive, &input.items_left_by_uploads, &move_cycles.moves_taken_back);
+    let name_contests = name_contest::settle_name_contests(&cases, &items, &answers, &input.computer_name, &input.places_taken_in_cloud, &input.items_left_by_uploads, &move_cycles.moves_taken_back);
     answers.overrule(name_contests.overrulings);
     answers.overrule(name_exchange::merge_rows_listed_under_temporary_names(&cases, &answers));
-    answers.overrule(onedrive_name_holders::bring_one_holder_of_each_name_here(&cases, &items, &answers));
+    answers.overrule(cloud_name_holders::bring_one_holder_of_each_name_here(&cases, &items, &answers));
     answers.overrule(removed_directory::wait_for_removals_of_directories(&cases, &items));
     answers.overrule(removed_directory::keep_directories_that_hold_the_users_own(&cases, &items, &answers));
     answers.overrule(directory_binding::wait_for_directories_that_give_up_their_binding(&cases, &answers));

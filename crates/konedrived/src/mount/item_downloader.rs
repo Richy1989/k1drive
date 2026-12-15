@@ -1,4 +1,4 @@
-//! What downloads a file of OneDrive whole into the backing directory, by item
+//! What downloads a file of the cloud whole into the backing directory, by item
 //! (`docs/design/mount.md` §5.3).
 //!
 //! **State owned:** none; the states are `ItemDownloadStates`'. It holds what a download
@@ -22,9 +22,9 @@
 //! **What the source refuses, typed.** The download (`download_staged`) answers an errno;
 //! the source it fetches through (`download_source`) keeps what the content source
 //! refused, and a download that failed is answered by it: a sign-out, a throttle, an item
-//! OneDrive does not have, another content than the asked one.
+//! the cloud does not have, another content than the asked one.
 //!
-//! **Another content than was asked for** — OneDrive states another content than the row
+//! **Another content than was asked for** — the cloud states another content than the row
 //! by now — is told from the FIRST answer of the source, before a byte of it is written
 //! and before the mark that reads go by is raised (`download_source`): the download ends
 //! there and fetches no further, its waiters hear `ESTALE`, nothing lands, nothing of its
@@ -32,28 +32,28 @@
 //! (`ItemDownloadStates::finish_as_another_content`). So a read is answered from a
 //! running download's file only once that download is known to be of the content the
 //! handle was opened as. What is remembered answers nothing by itself: the next download
-//! of that item and content asks OneDrive anew — a read of such a content asks for
+//! of that item and content asks the cloud anew — a read of such a content asks for
 //! exactly that (`item_kernel_requests`), and the plan's next step for a pinned file
 //! does — and it is forgotten at the first answer that download's source accepts
 //! (`download_source`), not at its start.
 //!
-//! **A download of a content that is remembered so** is told from OneDrive's
+//! **A download of a content that is remembered so** is told from the cloud's
 //! answer on, not from its asking: it is not announced as being downloaded at its start,
 //! and where its first answer states another content again, its end is no news
 //! ([`decide_end_news`]) — no activity event, no count of the space, no announcement.
-//! Where OneDrive gives it no answer about the content — the account is offline, signed
+//! Where the cloud gives it no answer about the content — the account is offline, signed
 //! out, held back, the item is not there —, its failure is news once: while the downloads
-//! of the key keep failing with the same errno and OneDrive has answered none of them,
+//! of the key keep failing with the same errno and the cloud has answered none of them,
 //! nothing more is told (`AnotherContentFact::failed_asking`).
 //! The first time a content is found to be another one, everything is told.
 //!
 //! **`Transfers` shows a download for as long as it holds its slot of the pool**
-//! (`fetch_and_land`): from the slot, while OneDrive is asked, through the bytes, the check
+//! (`fetch_and_land`): from the slot, while the cloud is asked, through the bytes, the check
 //! and the landing, to the row written or the failure. One that waits for its slot is not
-//! shown; one OneDrive does not answer, or answers with another content, is shown for the
+//! shown; one cloud does not answer, or answers with another content, is shown for the
 //! time of its asking and leaves nothing behind.
 //!
-//! **An item OneDrive does not have** (`DownloadRefusal::ItemGone`: the source's "no such
+//! **An item the cloud does not have** (`DownloadRefusal::ItemGone`: the source's "no such
 //! item"), and an answer that tells neither a size nor a version, state no other content:
 //! the download failed, as by any other refusal. Its waiters hear the errno, nothing is
 //! remembered, and its unfinished file is kept to be gone on from.
@@ -63,12 +63,12 @@
 //! its slot: it gives that wait up and asks for an open's slot, which a pause does not
 //! hold back. A program is never kept in `open()` for as long as syncing is paused.
 //!
-//! **While OneDrive asks the account to wait** (`status::throttle_wait`) a download a
+//! **While the cloud asks the account to wait** (`status::throttle_wait`) a download a
 //! program waits for — a read's, an open for writing's, `Files.Hydrate`'s — is not
 //! started and not joined: its waiter hears `errno::THROTTLE_WAIT_ERRNO` at once
 //! ([`decide_content_asker`], `throttle_wait::decide_content_request`). One that runs when
 //! the wait starts is given up where it asks: while it waits for its slot of the pool, and
-//! while OneDrive has not answered a fetch of it (`download_source`); its waiters hear the
+//! while the cloud has not answered a fetch of it (`download_source`); its waiters hear the
 //! same errno, and its unfinished file is kept to be gone on from. An answer whose bytes
 //! come is read to its end, and the file lands. The plan's download of a pinned file that
 //! nobody else asked for waits the time out in the pool, as before. The file first
@@ -126,7 +126,7 @@
 // test: a_refusal_of_the_source_is_typed_by_what_the_plans_task_does_about_it
 // test: a_download_ends_by_what_came_of_it_and_who_asked_case_by_case
 // test: content_of_another_size_or_version_than_was_asked_for_is_not_the_asked_content
-// test: a_download_of_content_onedrive_no_longer_has_lands_nothing
+// test: a_download_of_content_cloud_no_longer_has_lands_nothing
 // test: a_plan_that_joins_a_reads_download_is_answered_that_the_rows_changed
 // test: an_answer_of_the_source_is_used_by_its_content_and_its_place_case_by_case
 // test: an_answer_of_another_content_ends_the_download_before_the_mark_is_raised_or_a_byte_read
@@ -134,12 +134,12 @@
 // test: a_download_asked_for_after_the_stop_answers_eio_and_fetches_nothing
 // test: an_open_for_writing_that_joins_the_plans_download_does_not_wait_for_the_pause
 // test: a_download_whose_landing_removed_what_it_named_starts_the_next_with_a_new_file
-// test: a_download_of_an_item_onedrive_does_not_have_fails_and_keeps_its_unfinished_file
+// test: a_download_of_an_item_cloud_does_not_have_fails_and_keeps_its_unfinished_file
 // test: a_size_the_source_does_not_tell_is_no_other_content
 // test: the_mark_is_taken_back_the_moment_the_download_does_not_trust_what_is_on_disk
 // test: what_was_remembered_of_a_key_is_void_at_the_first_answer_its_next_download_accepts
 // test: the_end_of_a_download_is_news_per_case
-// test: a_failure_that_stands_for_a_content_onedrive_stated_another_one_for_is_told_once
+// test: a_failure_that_stands_for_a_content_cloud_stated_another_one_for_is_told_once
 // test: a_download_is_shown_from_its_slot_to_its_landing
 // test: the_end_of_a_download_is_announced_once_its_states_say_it_runs_no_more
 // test: a_download_that_fails_is_shown_while_it_is_tried_and_leaves_no_entry
@@ -147,7 +147,7 @@
 // test: a_program_is_the_asker_of_every_download_but_the_plans_pin
 // test: a_download_a_program_asks_for_during_the_wait_is_refused_at_once_and_fetches_nothing
 // test: a_download_that_waits_for_its_slot_is_given_up_when_the_wait_starts
-// test: a_download_onedrive_has_not_answered_is_given_up_when_the_wait_starts
+// test: a_download_cloud_has_not_answered_is_given_up_when_the_wait_starts
 // test: the_plans_download_waits_the_wait_out
 // test: the_first_file_refused_during_a_wait_is_told_and_no_failure_is_recorded
 
@@ -156,9 +156,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use konedrive_dbus::{DownloadFailure, TransferOutcome};
-use konedrive_graph::pool::{Class, Size, Slot, TransferPool};
-use konedrive_graph::quickxor::decode_base64;
-use konedrive_tree::{ContentVersion, ItemVersions, LocalItemId, OneDriveItemReference};
+use konedrive_cloud::transfer_pool::{Class, Size, Slot, TransferPool};
+use konedrive_tree::{ContentVersion, ItemVersions, LocalItemId, CloudItemReference};
 use tokio::sync::{oneshot, watch};
 
 use super::backing_directory::BackingDirectory;
@@ -183,14 +182,14 @@ mod download_source;
 
 use download_source::{wait_for_throttle_refusal, DownloadSource};
 
-/// A file of OneDrive that is to be downloaded whole. Who asks, and for the plan the
+/// A file of the cloud that is to be downloaded whole. Who asks, and for the plan the
 /// versions its step was planned from, is not said here: `DownloadAsker` says it, once.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ItemToDownload {
     pub(crate) item: LocalItemId,
     /// What the content source is asked by.
-    pub(crate) onedrive_item: OneDriveItemReference,
-    /// The content to download: the item's local content, which is OneDrive's while the
+    pub(crate) cloud_item: CloudItemReference,
+    /// The content to download: the item's local content, which is the cloud's while the
     /// file is not on disk.
     pub(crate) content: ContentVersion,
 }
@@ -202,10 +201,10 @@ pub(crate) enum DownloadRefusal {
     SignedOut,
     /// 429 or 503, with the time the source named.
     Throttled { retry_after: Option<std::time::Duration> },
-    /// OneDrive does not have the item (the source's "no such item"): this one asking
+    /// The cloud does not have the item (the source's "no such item"): this one asking
     /// failed, and nothing is said of the content.
     ItemGone,
-    /// OneDrive stated another content of the item than the asked one: a size or a
+    /// The cloud stated another content of the item than the asked one: a size or a
     /// version that disagrees, in an answer to this download.
     AnotherContent,
     /// The network, or the download was aborted: tried again later.
@@ -252,25 +251,25 @@ pub(super) fn decide_content_asker(asker: &DownloadAsker) -> ContentAsker {
     }
 }
 
-/// Whether what OneDrive told — `size` bytes, when a size was told, of `version`, when the
+/// Whether what the cloud told — `size` bytes, when a size was told, of `version`, when the
 /// source said one — is `content`, the content that was asked for. Pure. What was not
 /// told disagrees with nothing: the content is told by what else was.
 ///
 /// - Another size: no.
-/// - The source said a version: it is the asked one when both have a QuickXorHash and the
-///   hashes are equal; when either has none, when the asked content has no cTag or the
-///   cTags are equal.
+/// - The source said a version: it is the asked one when both have a hash and the
+///   hashes are equal; when either has none, when the asked content has no content tag or
+///   the tags are equal.
 /// - The source said none: the size alone says it.
 /// - Neither was told: nothing disagrees.
 pub(super) fn decide_is_asked_content(content: &ContentVersion, size: Option<u64>, version: Option<&Version>) -> bool {
-    let (asked_hash, asked_ctag) = match content {
-        ContentVersion::Hashed { hash, ctag, .. } => (hash.as_deref().and_then(decode_base64), ctag.as_deref()),
+    let (asked_hash, asked_tag) = match content {
+        ContentVersion::Hashed { hash, content_tag, .. } => (hash.as_ref(), content_tag.as_ref()),
         ContentVersion::ChangedHere { .. } => (None, None),
     };
     size.is_none_or(|size| content.size() == size)
-        && version.is_none_or(|version| match (asked_hash, version.quick_xor) {
+        && version.is_none_or(|version| match (asked_hash, version.hash.as_ref()) {
             (Some(asked), Some(downloaded)) => asked == downloaded,
-            (None, _) | (_, None) => asked_ctag.is_none_or(|ctag| ctag == version.ctag),
+            (None, _) | (_, None) => asked_tag.is_none_or(|tag| *tag == version.content_tag),
         })
 }
 
@@ -311,9 +310,9 @@ pub(super) fn decide_download_failure(end: &DownloadEnd) -> Option<DownloadFailu
 /// - A program waits for it (`is_for_program`): anything else failed, as the program was
 ///   answered.
 /// - The plan's pin alone: the disk full failed, until space is freed; a cause that passes
-///   by itself — OneDrive's wait, the network, the disk refusing otherwise, a place held on
+///   by itself — the cloud's wait, the network, the disk refusing otherwise, a place held on
 ///   disk — is retried by the plan; a sign-out, the plan withdrawing it, and the item
-///   changed or gone in OneDrive stopped it: what follows is the next plan's.
+///   changed or gone in the cloud stopped it: what follows is the next plan's.
 pub(super) fn decide_download_outcome(end: &DownloadEnd, is_for_program: bool) -> TransferOutcome {
     match end {
         Ok(ItemLandingOutcome::Landed { .. }) => TransferOutcome::Done,
@@ -330,14 +329,14 @@ pub(super) fn decide_download_outcome(end: &DownloadEnd, is_for_program: bool) -
 /// the count of the space, the folder's watchers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum DownloadEndNews {
-    /// It is: the download landed, or failed, or OneDrive stated another content than
+    /// It is: the download landed, or failed, or the cloud stated another content than
     /// anything known of the key said.
     Changed,
-    /// It is not: OneDrive stated another content in the first answer to a download of a
+    /// It is not: the cloud stated another content in the first answer to a download of a
     /// key the download states remembered so already. Nothing changed since that was
     /// told.
     AnotherContentAgain,
-    /// It is not: a download of a key remembered so got no answer of OneDrive about the
+    /// It is not: a download of a key remembered so got no answer of the cloud about the
     /// content, and failed with the errno the last download of the key failed with, which
     /// was told then. The same failure stands.
     SameFailureAgain,
@@ -349,12 +348,12 @@ pub(super) enum DownloadEndNews {
 /// answer the download accepted would have voided it). Pure.
 ///
 /// - Nothing is remembered of the key: news, whatever the end.
-/// - Remembered, and OneDrive stated another content again: no news.
+/// - Remembered, and the cloud stated another content again: no news.
 /// - Remembered, and the download failed otherwise — the source refused, or the download
-///   ended with an errno; OneDrive gave no answer about the content —: news the first
+///   ended with an errno; the cloud gave no answer about the content —: news the first
 ///   time, and when the errno its waiters hear
 ///   ([`decide_waiters_answer`]) is another one than the last such download of the key
-///   failed with; no news while it is the same. An answer of OneDrive between two
+///   failed with; no news while it is the same. An answer of the cloud between two
 ///   failures — another content again — ends that: the failure after it is told.
 pub(super) fn decide_end_news(end: &DownloadEnd, fact: Option<AnotherContentFact>) -> DownloadEndNews {
     match (end, fact) {
@@ -370,9 +369,9 @@ pub(super) fn decide_end_news(end: &DownloadEnd, fact: Option<AnotherContentFact
 }
 
 /// What whoever waits for a download is answered when it ended as `end`: nothing for a
-/// landed file, else an errno. `ESTALE` when the row, or OneDrive's content, is not what
-/// was asked for any more, and when OneDrive does not have the item;
-/// `errno::THROTTLE_WAIT_ERRNO` when OneDrive asked the account to wait. Pure.
+/// landed file, else an errno. `ESTALE` when the row, or the cloud's content, is not what
+/// was asked for any more, and when the cloud does not have the item;
+/// `errno::THROTTLE_WAIT_ERRNO` when the cloud asked the account to wait. Pure.
 pub(super) fn decide_waiters_answer(end: &DownloadEnd) -> Result<(), i32> {
     match end {
         Ok(ItemLandingOutcome::Landed { .. }) => Ok(()),
@@ -503,7 +502,7 @@ impl ItemDownloader {
     ///
     /// Called by a read as ranges and an open to read when the whole download is due
     /// (`item_download_states::is_whole_download_due`; `DownloadAsker::Read`, no waiter),
-    /// by a read of a content OneDrive stated another one for (`Read`, with a
+    /// by a read of a content the cloud stated another one for (`Read`, with a
     /// waiter: `ItemKernelRequests::fetch_range_after_download`), by the open for writing and the truncation of a file that is not on disk
     /// (`OpenForWriting`), by `ItemFilesInterface::download` (`FilesInterface`), and by
     /// [`download_and_land`](Self::download_and_land) (`PlanPin`, which carries the
@@ -512,7 +511,7 @@ impl ItemDownloader {
     /// the content alone otherwise (`ItemDownloadStates::begin_landing`); one that joins
     /// takes the landing it finds.
     ///
-    /// While OneDrive asks the account to wait, an asking a program waits for starts and
+    /// While the cloud asks the account to wait, an asking a program waits for starts and
     /// joins nothing: `waiter` hears `errno::THROTTLE_WAIT_ERRNO` at once, and the file is
     /// told as refused during the wait.
     pub(super) fn download(self: &Arc<Self>, file: ItemToDownload, asker: DownloadAsker, waiter: Option<Waiter>) {
@@ -565,7 +564,7 @@ impl ItemDownloader {
     ///
     /// A download of a key remembered as another content
     /// (`ItemDownloadStates::is_another_content`) is not announced at its start: it asks
-    /// OneDrive anew, and nothing is known to change yet. Where it ends as
+    /// the cloud anew, and nothing is known to change yet. Where it ends as
     /// [`DownloadEndNews::AnotherContentAgain`] or [`DownloadEndNews::SameFailureAgain`],
     /// nothing is told at its end either: no change to announce.
     async fn run_download(self: &Arc<Self>, file: &ItemToDownload, asker: &DownloadAsker, run: &Arc<DownloadRun>, unfinished_file: Option<Arc<File>>) -> (DownloadEnd, Option<ItemAnnouncement>) {
@@ -585,7 +584,7 @@ impl ItemDownloader {
             DownloadEndNews::AnotherContentAgain | DownloadEndNews::SameFailureAgain => return (end, None),
             DownloadEndNews::Changed => {}
         }
-        // A program was refused the file because of OneDrive's wait: told as the wait's
+        // A program was refused the file because of the cloud's wait: told as the wait's
         // refusal, once for the wait, and no failure of this file.
         let is_told_as_throttle_refusal = matches!(end, Err(DownloadRefusal::Throttled { .. })) && self.download_states.is_asked_beyond_plan(run) && self.report.throttle_wait.tell_refusal(&shown_path);
         // Recorded here for a program; the plan's step records what came of its own.
@@ -612,7 +611,7 @@ impl ItemDownloader {
     /// an open's slot: a pause holds back everything but opens, and a program waits for
     /// this one. A slot that is held already is kept as it is.
     ///
-    /// The pool hands out no slot while OneDrive asks the account to wait: the caller
+    /// The pool hands out no slot while the cloud asks the account to wait: the caller
     /// gives this wait up for a download a program waits for
     /// ([`fetch_and_land`](Self::fetch_and_land)).
     async fn acquire_slot(&self, asker: &DownloadAsker, run: &DownloadRun, size: Size) -> Slot {
@@ -629,7 +628,7 @@ impl ItemDownloader {
     /// asked for, gives it the content's time and the marks of a whole copy, syncs it,
     /// with no lock held, and lands it as one job of the write-operation thread.
     ///
-    /// An empty content is whole as it is: nothing is asked of OneDrive for it, so its
+    /// An empty content is whole as it is: nothing is asked of the cloud for it, so its
     /// download lands offline and signed out too, and it holds no slot of the pool and
     /// shows as no transfer. It lands as any other does, against the row's content.
     ///
@@ -652,10 +651,10 @@ impl ItemDownloader {
         // The time, the marks and the data synced here, by the downloader, with no lock
         // held: the landing's job, under the tree lock, waits for no file to reach the
         // disk, and a copy that has its name after a power loss has its marks too.
-        let (to_sync, onedrive_item_id, content) = (Arc::clone(&staged), file.onedrive_item.item_id.clone(), file.content.clone());
+        let (to_sync, cloud_item_id, content) = (Arc::clone(&staged), file.cloud_item.item_id.clone(), file.content.clone());
         let synced = tokio::task::spawn_blocking(move || {
             konedrive_fs::placeholder::set_mtime(&to_sync, to_content_time(&content))?;
-            write_whole_copy_marks(&to_sync, onedrive_item_id.as_str(), &content)?;
+            write_whole_copy_marks(&to_sync, cloud_item_id.as_str(), &content)?;
             to_sync.sync_all()
         });
         match synced.await {
@@ -681,7 +680,7 @@ impl ItemDownloader {
     async fn fetch(self: &Arc<Self>, file: &ItemToDownload, asker: &DownloadAsker, run: &Arc<DownloadRun>, unfinished_file: Option<Arc<File>>, shown_path: &str) -> Result<(Arc<File>, FetchedIn), (DownloadEnd, Option<FetchedIn>)> {
         let fail = |error: std::io::Error| Ok(ItemLandingOutcome::Failed { errno: error.raw_os_error().unwrap_or(libc::EIO) });
         let size = file.content.size();
-        // Given up the moment OneDrive asks the account to wait while a program waits for
+        // Given up the moment the cloud asks the account to wait while a program waits for
         // this download: the pool hands out no slot until the wait is over.
         let slot = tokio::select! {
             biased;
@@ -712,7 +711,7 @@ impl ItemDownloader {
         // A large file that nothing waits to open (a pinned one) goes in parallel parts,
         // the slot held here being its first stream's.
         let split = (class != Class::Open && Size::of(size) == Size::Large).then(|| Split::new(Arc::clone(&self.pool), Arc::clone(&self.split_download_share)));
-        let downloaded = download_staged(&staged, file.onedrive_item.item_id.as_str(), size, &tracked, split.as_ref()).await;
+        let downloaded = download_staged(&staged, file.cloud_item.item_id.as_str(), size, &tracked, split.as_ref()).await;
         let refusal = source.find_refusal();
         let downloaded = match downloaded {
             Ok(downloaded) => downloaded,
@@ -721,7 +720,7 @@ impl ItemDownloader {
         // Every answer was held against the asked content already; asked once more of
         // what the download says it checked the whole file as.
         if !decide_is_asked_content(&file.content, Some(downloaded.size), downloaded.version.as_ref()) {
-            tracing::info!("{shown_path}: OneDrive has another content than the one that was asked for; nothing lands");
+            tracing::info!("{shown_path}: the cloud has another content than the one that was asked for; nothing lands");
             return Err((Err(DownloadRefusal::AnotherContent), Some(fetched)));
         }
         Ok((staged, fetched))
@@ -803,13 +802,13 @@ impl ItemDownloader {
         }
     }
 
-    /// The wait OneDrive asked the account for, as the downloads go by it: for whoever
+    /// The wait the cloud asked the account for, as the downloads go by it: for whoever
     /// says a refused download in words (`ItemFilesInterface`).
     pub(super) fn throttle_wait(&self) -> &crate::status::throttle_wait::ThrottleWait {
         &self.report.throttle_wait
     }
 
-    /// A program was refused the content of `item` because OneDrive asked the account to
+    /// A program was refused the content of `item` because the cloud asked the account to
     /// wait: told as the file refused during the wait, by the path the folder shows it
     /// at, when it is the first of this wait (`ThrottleWait::tell_refusal`); the path is
     /// read only then. Called for a range that was refused

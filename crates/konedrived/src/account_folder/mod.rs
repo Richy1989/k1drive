@@ -44,7 +44,7 @@ use crate::local;
 use crate::listing::listing_cycle;
 
 use folder::{Folder, View};
-pub use wiring::{OneDrive, Persist, SyncPaths, Transfers, Wiring};
+pub use wiring::{Cloud, Persist, SyncPaths, Transfers, Wiring};
 
 // --- the folder's interfaces' own half of the work ------------------------
 //
@@ -94,12 +94,12 @@ pub enum SyncError {
     /// §4.1): the message names it.
     #[error("{0} is not uploaded yet, so freeing it up would lose the changes made here")]
     NotUploaded(String),
-    /// `WebUrl` or `Revisions` of a file or folder that carries no item id: OneDrive does
+    /// `WebUrl` or `Revisions` of a file or folder that carries no item id: the cloud does
     /// not have it yet, so it has no page and no revisions there. `Files` answers it
     /// `NotUploaded`.
     #[error("{0} is not uploaded yet, so OneDrive does not have it")]
-    NotInOneDrive(String),
-    /// `RestoreRevision` of a file that is not what was read of it: it changed in OneDrive,
+    NotInCloud(String),
+    /// `RestoreRevision` of a file that is not what was read of it: it changed in the cloud,
     /// or is gone from there, since. The sentence says which.
     #[error("{0}")]
     ItemChanged(String),
@@ -107,7 +107,7 @@ pub enum SyncError {
     /// ([`file_revisions::decide_restore`]).
     #[error("{0}")]
     RestoreRefused(file_revisions::RestoreRefusal),
-    /// OneDrive did not answer (`WebUrl`): no network, Graph kept refusing, the
+    /// The cloud did not answer (`WebUrl`): no network, the service kept refusing, the
     /// secret storage is locked, or the answer could not be read. The message
     /// is that cause alone; the clients put their own sentence in front of it.
     #[error("{0}")]
@@ -132,7 +132,7 @@ pub enum SyncError {
     /// The account is held back (`config.toml` gives it what an earlier account has): why.
     #[error("{0}")]
     HeldBack(String),
-    /// OneDrive asked the account to wait (`429` or `503` with a `Retry-After`), and a
+    /// The cloud asked the account to wait (`429` or `503` with a `Retry-After`), and a
     /// download was asked for meanwhile (`Files.Hydrate`), or it answered a restore of a
     /// revision so (`Files.RestoreRevision`): the sentence, with the seconds left.
     #[error("{0}")]
@@ -161,11 +161,11 @@ impl From<RegisterError> for SyncError {
     }
 }
 
-/// One account's folder: its registration, its sync with OneDrive, and what is asked of a
+/// One account's folder: its registration, its sync with the cloud, and what is asked of a
 /// file in it — what that account's `org.konedrive.Folder` and its sibling interfaces
 /// expose, and what `org.konedrive.Files` routes to it.
 ///
-/// A folder that is up shows OneDrive through its mount (`crate::mount`), which answers every
+/// A folder that is up shows the cloud through its mount (`crate::mount`), which answers every
 /// read, download, free-up and pin; the service asks the mount, and keeps what the bus
 /// shows of the answers.
 pub struct SyncService {
@@ -199,9 +199,16 @@ pub struct SyncService {
     ignore: local::SharedIgnore,
     /// The pause as it is shown, and the timer that ends a timed one (`pause`).
     clock: pause::PauseClock,
-    /// The account's transfer pool (`konedrive_graph::pool`): every download, upload and change of
-    /// an item takes a slot of it. The drive of the wiring reports into it.
-    pool: Arc<konedrive_graph::pool::TransferPool>,
+    /// The account's transfer pool (`konedrive_cloud::transfer_pool`): every download, upload and
+    /// change of an item takes a slot of it. The folder's drive reports into it.
+    pool: Arc<konedrive_cloud::transfer_pool::TransferPool>,
+    /// The folder's drive, opened once from the wiring's connection; `None` when the
+    /// account has none.
+    drive: Option<Arc<dyn konedrive_cloud::CloudDrive>>,
+    /// Whether the service answers the account's requests: one for the account's life,
+    /// which the drive reports into and every sync of its folder follows
+    /// (`SendingHolds::follow_reachability`).
+    reachability: Arc<konedrive_cloud::reachability::Reachability>,
     /// The large pinned files downloading in parts, and how many streams each has: who is
     /// due the next free large slot of `pool` (`source::parts`).
     parts: Arc<source::Share>,
@@ -232,26 +239,25 @@ impl SyncService {
     /// One account's folder, made with `wiring`, on a tokio runtime: its totals are counted
     /// from now on. It is not one of the daemon's accounts until whoever made it adds it
     /// to the registry ([`registry::Registry::add`]).
-    pub fn new(mut wiring: Wiring) -> Arc<Self> {
+    pub fn new(wiring: Wiring) -> Arc<Self> {
         let settings = wiring.persist.store.account(&wiring.persist.account).map(|a| running::Settings::of(&a)).unwrap_or_default();
         let ignore = settings::configured_ignore(&wiring.persist);
         let published = settings::folder_settings(&settings, &crate::panic::read(&ignore));
         let state = SyncStateHandle::new(SyncSnapshot { settings: published, ..SyncSnapshot::default() });
-        let pool = konedrive_graph::pool::TransferPool::new(konedrive_graph::pool::DEFAULT_CEILING);
+        let pool = konedrive_cloud::transfer_pool::TransferPool::new(konedrive_cloud::transfer_pool::DEFAULT_CEILING);
         let shown = state.clone();
         pool.set_observer(Arc::new(move |throughput| shown.set_throughput(throughput)));
         pool.set_limits(wiring.transfers.ceiling, wiring.transfers.large);
-        // The drive reports into the account's pool, and into one reachability for the account's life: every sync
-        // of its folder follows it (`SendingHolds::follow_reachability`).
-        if let Some(onedrive) = wiring.onedrive.take() {
-            let drive = onedrive.drive.with_pool(Arc::clone(&pool)).with_reachability(konedrive_graph::reachability::Reachability::new());
-            wiring.onedrive = Some(OneDrive { drive, paths: onedrive.paths });
-        }
+        // The drive reports into the account's pool, and into one reachability for the account's life.
+        let reachability = konedrive_cloud::reachability::Reachability::new();
+        let drive = wiring.cloud.as_ref().map(|cloud| cloud.connection.open(Arc::clone(&pool), Arc::clone(&reachability)));
         let report = Report::new(state.clone());
         // The pins' downloads go through this very service, which they must
         // not keep alive: a weak reference.
         Arc::new_cyclic(|me: &std::sync::Weak<Self>| Self {
             pool,
+            drive,
+            reachability,
             parts: source::Share::new(),
             ignore,
             running: Arc::new(running::Running::new(settings, Arc::clone(&wiring.clock))),
@@ -308,13 +314,13 @@ impl SyncService {
     }
 
     /// The drive a folder shows; without one, none can be registered.
-    fn drive(&self) -> Option<&konedrive_graph::drive::DriveClient> {
-        self.wiring.onedrive.as_ref().map(|onedrive| &onedrive.drive)
+    fn drive(&self) -> Option<&Arc<dyn konedrive_cloud::CloudDrive>> {
+        self.drive.as_ref()
     }
 
-    /// Where a OneDrive folder's tree store and thumbnails go.
+    /// Where a cloud folder's tree store and thumbnails go.
     fn sync_paths(&self) -> Option<&SyncPaths> {
-        self.wiring.onedrive.as_ref().map(|onedrive| &onedrive.paths)
+        self.wiring.cloud.as_ref().map(|cloud| &cloud.paths)
     }
 
     pub fn state(&self) -> &SyncStateHandle {
@@ -396,7 +402,7 @@ impl SyncService {
         self.state.get().folder.writable
     }
 
-    /// Why a call that needs the folder's sync cannot have it, for a OneDrive folder
+    /// Why a call that needs the folder's sync cannot have it, for a cloud folder
     /// whose sync does not run: the folder is not up, or its sync could not start, or has
     /// not started.
     fn sync_not_running(&self) -> SyncError {

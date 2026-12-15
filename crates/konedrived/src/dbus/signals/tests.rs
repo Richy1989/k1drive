@@ -109,7 +109,7 @@ async fn the_overall_state_is_sent_when_it_changes_and_not_again_when_it_does_no
     assert_eq!(since(&sent), [vec![overall(Reason::UpToDate), sync(Reason::UpToDate)]]);
 
     // What does not change the state or the reason sends nothing: a counter, the account's
-    // name, a check with OneDrive.
+    // name, a check with the cloud.
     state.update(|s| {
         s.cycle.items_listed = 7;
         s.cycle.last_checked = 1_700_000_000;

@@ -10,7 +10,7 @@
 //! whether more than one entry carries it — an id that several entries carry binds none
 //! of them: each is a new item of the user's own.
 //!
-//! **State owned:** the directories still to be gone through, the OneDrive item ids the
+//! **State owned:** the directories still to be gone through, the cloud item ids the
 //! walk itself bound, and what was found and left so far.
 //!
 //! **The order of the writes** needs no search, because no row is moved. At a place: a row
@@ -45,7 +45,7 @@ enum DiskDirectory {
     /// The backing directory itself.
     Root,
     Entry(EntryIndex),
-    /// A directory of OneDrive that has none on disk: nothing is at any place in it.
+    /// A directory of the cloud that has none on disk: nothing is at any place in it.
     NotOnDisk,
 }
 
@@ -55,7 +55,7 @@ struct DirectoryVisit {
     disk: DiskDirectory,
     /// Relative to the backing directory.
     path: PathBuf,
-    /// The drive of the nearest directory of OneDrive from this one up, or the folder's
+    /// The drive of the nearest directory of the cloud from this one up, or the folder's
     /// own: the drive an entry in it is bound in when its mark names an id no row has.
     drive: DriveId,
 }
@@ -79,7 +79,7 @@ fn tell_writer_at_stop(row: &Item) -> WriterAtStop {
 }
 
 fn tell_binding(row: &Item) -> ItemBinding {
-    if row.onedrive_item.is_some() {
+    if row.cloud_item.is_some() {
         ItemBinding::Bound
     } else {
         ItemBinding::Unbound
@@ -95,8 +95,8 @@ pub(super) struct PlaceWalk<'a, 'store> {
     contents: &'a BackingDirectoryContents,
     standing_place_changes: &'a StandingPlaceChanges,
     writer: RowWriter<'a, 'store>,
-    /// The OneDrive item ids this walk bound an entry to: a row has each of them now.
-    bound_onedrive_ids: HashSet<String>,
+    /// The cloud item ids this walk bound an entry to: a row has each of them now.
+    bound_cloud_ids: HashSet<String>,
     outcome: DiskFindings,
 }
 
@@ -111,7 +111,7 @@ impl<'a, 'store> PlaceWalk<'a, 'store> {
     ) -> Self {
         let unresolved = contents.list_unresolved().iter().chain(standing_place_changes.list_unresolved()).cloned().collect();
         let outcome = DiskFindings::begin(unresolved, contents.has_unread_part() || !standing_place_changes.is_settled());
-        PlaceWalk { backing_directory, drive_id, rows, contents, standing_place_changes, writer, bound_onedrive_ids: HashSet::new(), outcome }
+        PlaceWalk { backing_directory, drive_id, rows, contents, standing_place_changes, writer, bound_cloud_ids: HashSet::new(), outcome }
     }
 
     /// Goes through every place, writes what is found, and answers how many of each
@@ -192,7 +192,7 @@ impl<'a, 'store> PlaceWalk<'a, 'store> {
                 if let Some(entry) = entry {
                     self.change_marks(row, self.contents.entry(entry), &path);
                 }
-                let drive = match &row.onedrive_item {
+                let drive = match &row.cloud_item {
                     Some(reference) => reference.drive_id.clone(),
                     None => directory.drive.clone(),
                 };
@@ -217,13 +217,13 @@ impl<'a, 'store> PlaceWalk<'a, 'store> {
     /// Whose the id is that `entry` is marked with, as far as its own place tells: the one
     /// of `row`, the row at its place; of no row; or of some row.
     fn tell_mark(&self, row: Option<&Item>, entry: &BackingDirectoryEntry) -> EntryMark {
-        let Some(onedrive_id) = entry.onedrive_id.as_deref() else { return EntryMark::Unmarked };
-        let is_of_row_at_place = row.and_then(|row| row.onedrive_item.as_ref()).is_some_and(|reference| reference.item_id.as_str() == onedrive_id);
+        let Some(cloud_id) = entry.cloud_id.as_deref() else { return EntryMark::Unmarked };
+        let is_of_row_at_place = row.and_then(|row| row.cloud_item.as_ref()).is_some_and(|reference| reference.item_id.as_str() == cloud_id);
         if is_of_row_at_place {
             EntryMark::OfRowAtPlace
-        } else if self.rows.has_onedrive_id(onedrive_id) || self.bound_onedrive_ids.contains(onedrive_id) {
+        } else if self.rows.has_cloud_id(cloud_id) || self.bound_cloud_ids.contains(cloud_id) {
             EntryMark::OfAnotherRow
-        } else if self.contents.count_entries_marked(onedrive_id) > 1 {
+        } else if self.contents.count_entries_marked(cloud_id) > 1 {
             EntryMark::OfSeveralEntries
         } else {
             EntryMark::OfNoRow
@@ -247,19 +247,19 @@ impl<'a, 'store> PlaceWalk<'a, 'store> {
 
     /// The marks of `entry`, which is the own entry of the item of `row`.
     fn change_marks(&mut self, row: &Item, entry: &BackingDirectoryEntry, path: &Path) {
-        let (owner, onedrive_id) = match &row.onedrive_item {
+        let (owner, cloud_id) = match &row.cloud_item {
             Some(reference) => (EntryOwner::BoundRow, Some(reference.item_id.as_str())),
             None => (EntryOwner::UnboundRow, None),
         };
-        self.write_mark_change(decide_mark_change(owner, self.tell_mark(Some(row), entry), entry.links), onedrive_id, path);
+        self.write_mark_change(decide_mark_change(owner, self.tell_mark(Some(row), entry), entry.links), cloud_id, path);
     }
 
-    fn write_mark_change(&mut self, change: MarkChange, onedrive_id: Option<&str>, path: &Path) {
-        let written = match (change, onedrive_id) {
+    fn write_mark_change(&mut self, change: MarkChange, cloud_id: Option<&str>, path: &Path) {
+        let written = match (change, cloud_id) {
             (MarkChange::Nothing, _) => Ok(()),
-            (MarkChange::WriteId, Some(onedrive_id)) => self.backing_directory.mark_with_onedrive_id(path, onedrive_id),
-            (MarkChange::ReplaceWithId, Some(onedrive_id)) => self.backing_directory.remove_onedrive_marks(path).and_then(|()| self.backing_directory.mark_with_onedrive_id(path, onedrive_id)),
-            (MarkChange::TakeOff, _) => self.backing_directory.remove_onedrive_marks(path),
+            (MarkChange::WriteId, Some(cloud_id)) => self.backing_directory.mark_with_cloud_id(path, cloud_id),
+            (MarkChange::ReplaceWithId, Some(cloud_id)) => self.backing_directory.remove_cloud_marks(path).and_then(|()| self.backing_directory.mark_with_cloud_id(path, cloud_id)),
+            (MarkChange::TakeOff, _) => self.backing_directory.remove_cloud_marks(path),
             // An id is written for an item that has one.
             (MarkChange::WriteId | MarkChange::ReplaceWithId, None) => Ok(()),
         };
@@ -282,11 +282,11 @@ impl<'a, 'store> PlaceWalk<'a, 'store> {
             Ok(item) => item,
             Err(reason) => return self.outcome.leave(path, reason),
         };
-        let owner = match (finding, made.onedrive_id.as_deref()) {
-            (DiskFinding::MarkedWithoutRow, Some(onedrive_id)) => {
-                match self.writer.bind(item, &directory.drive, onedrive_id) {
+        let owner = match (finding, made.cloud_id.as_deref()) {
+            (DiskFinding::MarkedWithoutRow, Some(cloud_id)) => {
+                match self.writer.bind(item, &directory.drive, cloud_id) {
                     Ok(()) => {
-                        self.bound_onedrive_ids.insert(onedrive_id.to_owned());
+                        self.bound_cloud_ids.insert(cloud_id.to_owned());
                     }
                     // It stays an item of the user's own, and keeps its mark.
                     Err(reason) => self.outcome.leave(path.clone(), reason),
@@ -305,7 +305,7 @@ impl<'a, 'store> PlaceWalk<'a, 'store> {
 
     /// The item of `row` leaves the folder as `finding` says, after everything the rows say
     /// is below it, deepest first: each as the decision of a row with no place finds it,
-    /// an item of OneDrive not shown any more and one OneDrive never had gone. Whether it
+    /// an item of the cloud not shown any more and one cloud never had gone. Whether it
     /// left: a row below it that is left as it is, or whose write is refused, keeps it.
     fn take_from_folder(&mut self, row: &Item, finding: DiskFinding, path: &Path) -> bool {
         let mut is_empty = true;

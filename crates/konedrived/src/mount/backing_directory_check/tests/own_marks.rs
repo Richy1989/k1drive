@@ -1,12 +1,12 @@
-//! What the check writes of marks: the id of its item on the own entry of an item OneDrive
+//! What the check writes of marks: the id of its item on the own entry of an item the cloud
 //! has, and nothing through one name of a file that has several.
 
 use std::fs;
 
-use super::{assert_no_item_of_onedrive_is_removed_or_moved, folder_of_each, found, DiskFinding};
+use super::{assert_no_item_of_cloud_is_removed_or_moved, folder_of_each, found, DiskFinding};
 
 #[test]
-fn the_own_entry_of_an_item_of_onedrive_gets_the_id_it_lacks() {
+fn the_own_entry_of_an_item_of_cloud_gets_the_id_it_lacks() {
     let mut f = folder_of_each();
     // Saved by rename: the file at the name is a new one, with no marks. And a directory
     // made again by hand.
@@ -45,7 +45,7 @@ fn another_items_copy_laid_over_a_file_is_that_files_content_changed_and_carries
 }
 
 #[test]
-fn the_entry_of_an_item_onedrive_never_had_keeps_whatever_marks_it_has() {
+fn the_entry_of_an_item_cloud_never_had_keeps_whatever_marks_it_has() {
     let mut f = folder_of_each();
     fs::remove_file(f.disk("top.txt")).unwrap();
     f.copy_with_marks("docs/a.txt", "top.txt");
@@ -65,8 +65,8 @@ fn the_marks_of_a_file_with_a_second_name_are_left_and_a_second_check_writes_not
     for name in ["docs/a.txt", "a-link.txt"] {
         assert_eq!((f.mark_of(name).as_deref(), f.copy_marks_of(name)), (Some("A"), (true, Some("c-A".to_owned()))), "{name}");
     }
-    assert_eq!(f.row("a-link.txt").unwrap().onedrive_item, None);
-    assert_no_item_of_onedrive_is_removed_or_moved(&before, &f.rows());
+    assert_eq!(f.row("a-link.txt").unwrap().cloud_item, None);
+    assert_no_item_of_cloud_is_removed_or_moved(&before, &f.rows());
     // Start after start: nothing is written, on disk or in the rows.
     for _ in 0..3 {
         f.assert_settled();

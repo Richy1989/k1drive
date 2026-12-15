@@ -20,7 +20,7 @@ use konedrived::account::state::{ReadOnlyWish, SignInState, WritesRefusal};
 use konedrived::account::{AccountFolder, AccountService, FolderAccount, HeldUnsentChanges, DRIVE_NOT_KNOWN};
 use konedrived::account::cache::AccountInfo;
 use konedrived::config::{AccountId, ConfigError, ConfigStore, DriveId, Mode, Paths};
-use konedrive_graph::secret::MemoryStore;
+use konedrive_oauth::secret::MemoryStore;
 use konedrived::account::secret::Slot;
 use konedrived::account::testing::{single_account, MemoryWallet};
 use serde_json::json;
@@ -423,7 +423,7 @@ async fn a_switch_of_an_account_with_no_recorded_drive_learns_it_or_is_refused_b
 }
 
 /// An account's folder as the switch between the modes asks it (`AccountFolder`), faked
-/// here: how many changes are unsent, whether a request that changes OneDrive is in
+/// here: how many changes are unsent, whether a request that changes the cloud is in
 /// flight, and whether it was told to hold what is unsent. It drops nothing: what is
 /// unsent stays unsent when it is held.
 #[derive(Default)]
@@ -623,7 +623,7 @@ async fn a_switch_to_read_only_of_a_read_only_account_holds_again_and_drops_noth
     }
 }
 
-/// The token that can write is not given up while a request that changes OneDrive is in
+/// The token that can write is not given up while a request that changes the cloud is in
 /// flight: the switch is made (`config.toml`, the folder held), the account is read-only
 /// and says nothing of it — no wish waits — and the folder is asked again after a short
 /// wait until it says none is; then it is asked no more.
@@ -790,7 +790,8 @@ async fn a_token_reaching_another_drive_than_the_recorded_one_is_never_read_writ
     let refused = s.export.read_write().await.unwrap_err();
     assert_eq!(error_name(&refused), Some("org.konedrive.Error.WritesNotAllowed"), "{refused:?}");
     assert_eq!(s.account.mode().await.unwrap(), "read-only");
-    assert!(s.account.last_error().await.unwrap().contains("reaches the OneDrive drive D1"));
+    // The drive the token reaches is named as the drive read gives it: a drive id, in lower case.
+    assert!(s.account.last_error().await.unwrap().contains("reaches the OneDrive drive d1"));
     assert_eq!(s.service.tokens().access_token().await.unwrap(), "AT-RO", "the token that could write is not used");
     assert_eq!(refreshes(&s.server).await.last().unwrap(), "Files.Read User.Read offline_access");
     s.account.refresh_info().await.unwrap();

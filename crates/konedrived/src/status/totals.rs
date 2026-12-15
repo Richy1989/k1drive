@@ -14,16 +14,17 @@
 //!   download runs. A download is under way from its slot of the pool to its landing
 //!   (`Transfers`): one whose bytes are all here and whose file is not in place yet is
 //!   still a file left, with no byte left.
-//!   What is kept back — blocked, waiting for space while OneDrive is full, too big for
+//!   What is kept back — blocked, waiting for space while the cloud is full, too big for
 //!   the space left — is not left: the Not Uploaded page counts it.
 //! - **Done.** The bytes moved that way (the transfer pool's count) since nothing was last
 //!   left that way, or since the daemon started; 0 while nothing is left.
 //! - **Time left.** The bytes left over the pool's average speed (`pool::AVERAGE_SPAN`); none
 //!   while nothing has moved that way for `pool::STILL_AFTER` (the average is 0 then), while
-//!   OneDrive's `Retry-After` runs, and — for uploads — while syncing is paused or held back.
+//!   The cloud's `Retry-After` runs, and — for uploads — while syncing is paused or held back.
 //!
 //! [`run`] counts them into the published state at most once a
-//! [`PUBLISH_EVERY`](konedrive_graph::pool::PUBLISH_EVERY), as the pool publishes its speeds.
+//! [`PUBLISH_EVERY`](konedrive_cloud::transfer_pool::PUBLISH_EVERY), as the pool publishes its
+//! speeds.
 
 use std::collections::BTreeMap;
 
@@ -105,9 +106,9 @@ pub(crate) fn count_downloads_left(pinned: PinnedDownloadTotal, transfers: &BTre
     (u32::try_from(count).unwrap_or(u32::MAX), pinned.bytes.saturating_sub(received_of_pins).saturating_add(left_of_opened))
 }
 
-/// Counts the totals into `state`: at once, then whenever the state or the downloads under
-/// way change — at most once a [`PUBLISH_EVERY`](konedrive_graph::pool::PUBLISH_EVERY). Never returns
-/// while `state` is held here: the account's folder, which starts it, aborts it as it goes
+/// Counts the totals into `state`: at once, then whenever the state or the downloads under way
+/// change — at most once a [`PUBLISH_EVERY`](konedrive_cloud::transfer_pool::PUBLISH_EVERY). Never
+/// returns while `state` is held here: the account's folder, which starts it, aborts it as it goes
 /// (`account_folder::SyncService`).
 pub async fn run(state: SyncStateHandle, transfers: Transfers) {
     let mut changes = state.subscribe();
@@ -117,7 +118,7 @@ pub async fn run(state: SyncStateHandle, transfers: Transfers) {
         // Both borrows end with the statement, before the state is written.
         let totals = counter.count(&changes.borrow_and_update(), &moving.borrow_and_update());
         state.set_queue(totals);
-        tokio::time::sleep(konedrive_graph::pool::PUBLISH_EVERY).await;
+        tokio::time::sleep(konedrive_cloud::transfer_pool::PUBLISH_EVERY).await;
         tokio::select! {
             changed = changes.changed() => if changed.is_err() { return },
             changed = moving.changed() => if changed.is_err() { return },

@@ -21,7 +21,7 @@ impl TokenExport {
     async fn read_only(&self) -> std::result::Result<String, Fault> {
         match self.service.read_only_token().await {
             Ok(token) => Ok(token),
-            Err(konedrive_graph::token::AuthError::SignedOut) => Err(Fault::refused(Refusal::NotSignedIn, "nobody is signed in")),
+            Err(konedrive_oauth::token::AuthError::SignedOut) => Err(Fault::refused(Refusal::NotSignedIn, "nobody is signed in")),
             Err(e) => Err(Fault::refused(Refusal::Failed, e.to_string())),
         }
     }

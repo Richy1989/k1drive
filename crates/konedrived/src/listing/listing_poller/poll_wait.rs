@@ -1,23 +1,27 @@
 //! How long the listing's poller waits: after a cycle, until the next one is due; and
-//! while the account's work is stopped, until a timed pause ends. The two decisions of
-//! the poller's task, as functions of what the schedule, the last cycle, the notification
-//! socket and the account's clock said.
+//! while the account's work is stopped, until a timed pause ends. And whether a push
+//! channel is kept beside it. The decisions of the poller's task, as functions of what the
+//! schedule, the last cycle, the push channel, the drive and the account's clock said.
 //!
 //! **State owned:** none.
 //!
 //! **Tested without the rest**, a test per case:
 // test: after_a_cycle_that_ended_the_next_is_due_after_the_interval
-// test: while_the_notification_socket_is_up_the_next_cycle_is_due_after_the_live_interval
+// test: while_the_push_channel_is_up_the_next_cycle_is_due_after_the_live_interval
 // test: after_a_failure_the_next_cycle_is_due_by_the_retry_schedule
 // test: beyond_the_retry_schedule_a_failed_cycle_is_tried_again_after_the_interval
-// test: a_failed_cycle_is_tried_again_by_the_retry_schedule_whatever_the_socket
+// test: a_failed_cycle_is_tried_again_by_the_retry_schedule_whatever_the_push_channel
 // test: a_timed_pause_is_waited_for_until_its_end_and_no_less_than_a_second
 // test: a_pause_with_no_end_and_a_hold_are_not_waited_for_by_the_clock
+// test: a_drive_that_offers_no_push_channel_is_polled_alone
 
 use std::time::Duration;
 
+use konedrive_cloud::PushChannelOffer;
+
 use crate::conditions::running::Stop;
 use crate::listing::listing_poller::Schedule;
+use crate::listing::live::Timing;
 
 /// How the last cycle ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,23 +32,23 @@ pub(crate) enum LastCycle {
     Failed { failures_before: usize },
 }
 
-/// Whether the notification socket is up: while it is, OneDrive says when something
-/// changed, and the poll is the safety net alone.
+/// Whether the push channel is up (`listing::live`): while it is, the cloud says when
+/// something changed, and the poll is the safety net alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum NotificationSocket {
+pub(crate) enum PushChannelState {
     Up,
     Down,
 }
 
 /// How long after the end of the last cycle the next one is due. Pure. After a failure,
 /// the wait the retry schedule has for it, and beyond the schedule's end the ordinary
-/// interval, whatever the socket; after a cycle that ended, the interval, or the longer
-/// one while the socket is up.
-pub(crate) fn decide_cycle_wait(schedule: &Schedule, last_cycle: LastCycle, socket: NotificationSocket) -> Duration {
-    match (last_cycle, socket) {
+/// interval, whatever the channel; after a cycle that ended, the interval, or the longer
+/// one while the channel is up.
+pub(crate) fn decide_cycle_wait(schedule: &Schedule, last_cycle: LastCycle, channel: PushChannelState) -> Duration {
+    match (last_cycle, channel) {
         (LastCycle::Failed { failures_before }, _) => schedule.retry.get(failures_before).copied().unwrap_or(schedule.interval),
-        (LastCycle::Ended, NotificationSocket::Up) => schedule.live_interval,
-        (LastCycle::Ended, NotificationSocket::Down) => schedule.interval,
+        (LastCycle::Ended, PushChannelState::Up) => schedule.live_interval,
+        (LastCycle::Ended, PushChannelState::Down) => schedule.interval,
     }
 }
 
@@ -64,6 +68,16 @@ pub(crate) fn decide_pause_wait(stop: Stop, now: i64) -> PauseWait {
     match stop {
         Stop::Paused(until) if until > 0 => PauseWait::UntilClock(until.max(now.saturating_add(1))),
         Stop::Paused(_) | Stop::Held(_) => PauseWait::NotByClock,
+    }
+}
+
+/// The live task's waits, where the schedule runs one (`live`) and the drive offers a push
+/// channel (`offer`, `CloudCapabilities::push_channel`); `None` runs none, and the poll
+/// alone brings changes, every `interval`. Pure.
+pub(crate) fn decide_live_timing(live: Option<&Timing>, offer: PushChannelOffer) -> Option<Timing> {
+    match offer {
+        PushChannelOffer::Offered => live.cloned(),
+        PushChannelOffer::NotOffered => None,
     }
 }
 

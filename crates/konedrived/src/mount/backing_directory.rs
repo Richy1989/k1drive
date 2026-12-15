@@ -3,13 +3,13 @@
 //! [`BackingDirectory`] owns the descriptor opened on the directory before the mount, and
 //! everything in it is reached through that descriptor, never through the mount. It knows the
 //! disk and nothing else: not the store, not the kernel's node ids, not the upload queue, not the
-//! mount. Which file or directory of OneDrive an entry on disk belongs to is told by the
-//! OneDrive id the entry is marked with, and whoever asks brings the id.
+//! mount. Which file or directory of the cloud an entry on disk belongs to is told by the
+//! cloud id the entry is marked with, and whoever asks brings the id.
 //!
 //! What it answers for, each in a module of its own:
 //!
 //! - [`disk_metadata`]: what the filesystem says of an entry: its kind, size, blocks and time;
-//! - [`disk_marks`]: the marks an entry carries — the OneDrive id it belongs to, and whether it
+//! - [`disk_marks`]: the marks an entry carries — the cloud id it belongs to, and whether it
 //!   is that file's downloaded copy;
 //! - [`file_operations`]: the files and directories a change makes and removes;
 //! - [`write_bits`]: the write bits of the folder on disk, removed while no mount lies over

@@ -8,7 +8,7 @@
 //! its section of `config.toml`: it is there whether the account's sync runs or not.
 //!
 //! - **Paused or held back**: everything but work on demand stops — uploads, pinned downloads,
-//!   replacements of changed files, checking OneDrive for changes, thumbnails. Opening a
+//!   replacements of changed files, checking the cloud for changes, thumbnails. Opening a
 //!   file and `Hydrate` go on.
 //! - **Thumbnails off**: the filler makes no request; everything else runs.
 //!
@@ -289,7 +289,7 @@ impl Running {
         self.stop().is_some()
     }
 
-    /// Whether the thumbnail filler may ask Graph for thumbnails now.
+    /// Whether the thumbnail filler may ask the cloud for thumbnails now.
     pub(crate) fn thumbnails_go(&self) -> bool {
         self.settings().thumbnails && !self.stopped()
     }

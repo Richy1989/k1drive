@@ -140,7 +140,7 @@ name_held_by_what_the_folder_cannot_show_is_refused() {
         "mv: cannot overwrite non-directory 'Documents/IT' with directory 'Documents/IT-soname-krasnov'"
     check "mv of a file to it is refused" "$(user "mv notes.txt Documents/IT 2>&1")" "mv: cannot overwrite 'Documents/IT': File exists"
     check "each stays where it was" "$(listing)" "Documents Documents/IT-soname-krasnov notes.txt"
-    check "the user is told once" "$(daemon activity | grep -o NameTakenInOneDrive | wc -l)" 1
+    check "the user is told once" "$(daemon activity | grep -o NameTakenInCloud | wc -l)" 1
     check_sent
     check "OneDrive holds the notebook and the rest as they were" "$(onedrive paths)" "Documents Documents/IT Documents/IT-soname-krasnov notes.txt"
 }

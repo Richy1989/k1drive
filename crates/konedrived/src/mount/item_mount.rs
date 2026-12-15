@@ -21,7 +21,7 @@
 //! of the access mode are tested over a mount that was built and not served.
 //!
 //! **What the folder's sync takes from it:** the runner of the steps towards the folder,
-//! the local contents for the steps towards OneDrive, the open handles (whether a file is
+//! the local contents for the steps towards the cloud, the open handles (whether a file is
 //! open for writing), the `Files` interface, the findings of the check at start, and the
 //! switch of the access mode.
 //!
@@ -41,7 +41,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use konedrive_graph::pool::TransferPool;
+use konedrive_cloud::transfer_pool::TransferPool;
 use konedrive_tree::{DriveId, Store, TreeError};
 
 use super::access_mode_switch::AccessModeSwitch;
@@ -156,7 +156,7 @@ struct ServedSession {
     session: fuser::BackgroundSession,
     /// The connection the kernel numbers the mount by, read when it went over the folder.
     fuse_connection: FuseConnection,
-    /// The reads that wait for OneDrive on the runtime: aborted at the stop.
+    /// The reads that wait for the cloud on the runtime: aborted at the stop.
     interruptible_reads: Arc<InterruptibleReads>,
 }
 
@@ -252,7 +252,7 @@ impl ItemMount {
         parts.inotify_bridge.stop();
         parts.downloader.stop();
         if let Some(ServedSession { session, fuse_connection, interruptible_reads }) = session {
-            // Every read that waits for OneDrive is given up, and none is kept from here
+            // Every read that waits for the cloud is given up, and none is kept from here
             // on: a read left running would hold the mount's parts, and the store with them.
             interruptible_reads.stop();
             let folder = self.folder_step_parts.folder.clone();
@@ -331,7 +331,7 @@ impl ItemMount {
         self.folder_step_parts.mount_take_down.is_asked()
     }
 
-    /// The local contents: the steps towards OneDrive's and the row steps'.
+    /// The local contents: the steps towards the cloud's and the row steps'.
     pub(crate) fn item_content_files(&self) -> &Arc<ItemContentFiles> {
         &self.item_content_files
     }

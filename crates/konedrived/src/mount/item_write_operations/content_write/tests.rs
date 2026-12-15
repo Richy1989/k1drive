@@ -7,7 +7,7 @@ use std::time::Duration;
 use konedrive_tree::FileSyncState;
 
 use super::*;
-use crate::mount::item_fixture::{onedrive_id_of, DiskMarksRead, ItemFixture, ONEDRIVE_MTIME};
+use crate::mount::item_fixture::{cloud_id_of, DiskMarksRead, ItemFixture, CLOUD_MTIME};
 use crate::mount::item_write_operations::tests::{bind, make_row, take_off_disk, OperationPoint, OperationsFixture};
 
 #[test]
@@ -15,7 +15,7 @@ fn each_case_of_what_is_downloaded_before_a_write_is_decided() {
     let on_disk = bind(make_row(7, ItemKind::File));
     let not_on_disk = take_off_disk(on_disk.clone());
     let content = not_on_disk.local.as_ref().unwrap().content.clone().unwrap();
-    let download = FileToFill::Download(ItemToDownload { item: not_on_disk.local_item_id, onedrive_item: not_on_disk.onedrive_item.clone().unwrap(), content });
+    let download = FileToFill::Download(ItemToDownload { item: not_on_disk.local_item_id, cloud_item: not_on_disk.cloud_item.clone().unwrap(), content });
     for new_size in [None, Some(0), Some(5)] {
         assert_eq!(decide_file_to_fill(&on_disk, new_size), Ok(FileToFill::Nothing), "on disk");
     }
@@ -23,15 +23,15 @@ fn each_case_of_what_is_downloaded_before_a_write_is_decided() {
     assert_eq!(decide_file_to_fill(&not_on_disk, Some(5)), Ok(download), "cut to a size: what stays is needed");
     assert_eq!(decide_file_to_fill(&not_on_disk, Some(0)), Ok(FileToFill::Nothing), "cut to nothing");
     let mut empty = not_on_disk.clone();
-    empty.local.as_mut().unwrap().content = Some(ContentVersion::Hashed { size: 0, mtime: 1, mtime_nsec: 0, hash: None, ctag: None });
+    empty.local.as_mut().unwrap().content = Some(ContentVersion::Hashed { size: 0, mtime: 1, mtime_nsec: 0, hash: None, content_tag: None });
     assert_eq!(decide_file_to_fill(&empty, None), Ok(FileToFill::Nothing), "an empty file has nothing to download");
     assert_eq!(decide_file_to_fill(&Item { local: None, ..not_on_disk.clone() }, None), Err(Errno::ESTALE), "the folder does not show it");
     assert_eq!(decide_file_to_fill(&make_row(8, ItemKind::Directory), None), Err(Errno::EISDIR));
 }
 
-/// A file of OneDrive at `path` with its clean copy on disk.
+/// A file of the cloud at `path` with its clean copy on disk.
 fn land(operations: &OperationsFixture, path: &str, content: &[u8]) -> LocalItemId {
-    let copy = operations.fixture.show_onedrive_file(path, content).local_item_id;
+    let copy = operations.fixture.show_cloud_file(path, content).local_item_id;
     operations.fixture.land_copy(copy, content);
     copy
 }
@@ -57,12 +57,12 @@ fn disk_time(operations: &OperationsFixture, path: &str) -> (i64, u32) {
 fn the_first_writers_open_raises_the_change_count_before_the_file_is_opened() {
     let operations = OperationsFixture::new();
     let copy = land(&operations, "doc.txt", b"the copy");
-    let clean = ItemFixture::onedrive_content_of(b"the copy");
+    let clean = ItemFixture::cloud_content_of(b"the copy");
     let opened = open(&operations, copy).unwrap();
     // The row says another content already, with no byte written: the same size and
     // time, changed here; and it keeps what the content was.
     let row = operations.fixture.find_item(copy).unwrap();
-    assert_eq!(row.local.as_ref().unwrap().content, Some(ContentVersion::ChangedHere { size: 8, mtime: ONEDRIVE_MTIME, mtime_nsec: 0, change_count: 1 }));
+    assert_eq!(row.local.as_ref().unwrap().content, Some(ContentVersion::ChangedHere { size: 8, mtime: CLOUD_MTIME, mtime_nsec: 0, change_count: 1 }));
     assert_eq!((row.content_before_write.clone(), row.content_presence), (Some(clean), ContentPresence::OnDisk));
     assert!(operations.fixture.item_handles.is_open_for_writing(copy));
     assert!(Arc::ptr_eq(&operations.fixture.item_handles.find_writer_file(copy).unwrap(), &opened.backing_file), "the handle writes the file that is answered");
@@ -84,7 +84,7 @@ fn the_first_writers_open_raises_the_change_count_before_the_file_is_opened() {
     std::fs::remove_file(operations.fixture.disk_path("gone.txt")).unwrap();
     assert_eq!(open(&operations, gone).map(|opened| opened.fh), Err(Errno::ENOENT));
     let row = operations.fixture.find_item(gone).unwrap();
-    assert_eq!((row.local.unwrap().content, row.content_before_write), (Some(ItemFixture::onedrive_content_of(b"gone")), None), "the open that failed is taken back");
+    assert_eq!((row.local.unwrap().content, row.content_before_write), (Some(ItemFixture::cloud_content_of(b"gone")), None), "the open that failed is taken back");
 }
 
 #[test]
@@ -103,12 +103,12 @@ fn a_second_writers_open_writes_no_row() {
 #[test]
 fn a_file_not_on_disk_and_not_empty_is_downloaded_before_it_is_opened_for_writing() {
     let operations = OperationsFixture::new();
-    let remote = operations.fixture.show_onedrive_file("remote.txt", b"in OneDrive");
+    let remote = operations.fixture.show_cloud_file("remote.txt", b"in OneDrive");
     let id = remote.local_item_id;
     // Asked on a thread of the mount, before the job is queued.
     let on_mount_thread = Arc::clone(&operations.operations);
     let fill = operations.fixture.run_on_mount_like_thread(move || (on_mount_thread.find_file_to_fill(id, None), on_mount_thread.find_file_to_fill(id, Some(3)), on_mount_thread.find_file_to_fill(id, Some(0)), on_mount_thread.find_file_to_fill(LocalItemId::new(999), None)));
-    let download = FileToFill::Download(ItemToDownload { item: id, onedrive_item: ItemFixture::onedrive_reference_of("remote.txt"), content: ItemFixture::onedrive_content_of(b"in OneDrive") });
+    let download = FileToFill::Download(ItemToDownload { item: id, cloud_item: ItemFixture::cloud_reference_of("remote.txt"), content: ItemFixture::cloud_content_of(b"in OneDrive") });
     assert_eq!(fill, (Ok(download.clone()), Ok(download), Ok(FileToFill::Nothing), Err(Errno::ESTALE)));
     // An open whose download did not land writes nothing and makes nothing.
     assert_eq!(open(&operations, id).map(|opened| opened.fh), Err(Errno::ESTALE));
@@ -126,8 +126,8 @@ fn a_file_not_on_disk_and_not_empty_is_downloaded_before_it_is_opened_for_writin
 #[test]
 fn an_empty_file_not_on_disk_is_opened_and_said_on_disk_in_one_transaction() {
     let operations = OperationsFixture::new();
-    operations.fixture.show_onedrive_directory("docs");
-    let empty = operations.fixture.show_onedrive_file("docs/empty.txt", b"").local_item_id;
+    operations.fixture.show_cloud_directory("docs");
+    let empty = operations.fixture.show_cloud_file("docs/empty.txt", b"").local_item_id;
     // When the row is written the file is not made yet: the row says both at once, and
     // the change is on record.
     let (store, on_disk) = (operations.fixture.store.clone(), operations.fixture.disk_path("docs/empty.txt"));
@@ -138,7 +138,7 @@ fn an_empty_file_not_on_disk_is_opened_and_said_on_disk_in_one_transaction() {
     });
     let opened = open(&operations, empty).unwrap();
     assert_eq!(operations.fixture.read_disk_file("docs/empty.txt").as_deref(), Some(&b""[..]));
-    assert_eq!(operations.fixture.read_disk_marks("docs").onedrive_item_id, Some(onedrive_id_of("docs")), "the directory above was made, marked");
+    assert_eq!(operations.fixture.read_disk_marks("docs").cloud_item_id, Some(cloud_id_of("docs")), "the directory above was made, marked");
     assert_eq!(operations.list_records(), [], "the record is taken once the file is made");
     assert!(operations.fixture.item_handles.is_open_for_writing(empty));
     operations.write_through(opened.fh, b"written");
@@ -150,15 +150,15 @@ fn an_empty_file_not_on_disk_is_opened_and_said_on_disk_in_one_transaction() {
 #[test]
 fn an_empty_file_opened_and_closed_untouched_is_a_clean_copy_again() {
     let operations = OperationsFixture::new();
-    let empty = operations.fixture.show_onedrive_file("empty.txt", b"");
+    let empty = operations.fixture.show_cloud_file("empty.txt", b"");
     let opened = open(&operations, empty.local_item_id).unwrap();
     operations.close(opened.fh);
     let row = operations.fixture.find_item(empty.local_item_id).unwrap();
     assert_eq!((row.local.clone(), row.content_before_write.clone(), row.content_presence, row.file_sync_state()), (empty.local.clone(), None, ContentPresence::OnDisk, Some(FileSyncState::Synced)));
     // The made file is the whole copy of that content: its marks and its time say so.
-    let ContentVersion::Hashed { ctag, .. } = ItemFixture::onedrive_content_of(b"") else { unreachable!() };
-    assert_eq!(operations.fixture.read_disk_marks("empty.txt"), DiskMarksRead { onedrive_item_id: Some(onedrive_id_of("empty.txt")), is_whole: true, ctag });
-    assert_eq!(disk_time(&operations, "empty.txt"), (ONEDRIVE_MTIME, 0));
+    let ContentVersion::Hashed { content_tag, .. } = ItemFixture::cloud_content_of(b"") else { unreachable!() };
+    assert_eq!(operations.fixture.read_disk_marks("empty.txt"), DiskMarksRead { cloud_item_id: Some(cloud_id_of("empty.txt")), is_whole: true, content_tag });
+    assert_eq!(disk_time(&operations, "empty.txt"), (CLOUD_MTIME, 0));
     operations.fixture.assert_rows_and_disk_agree();
     // So the check at start finds nothing to change.
     let rows = operations.fixture.list_items();
@@ -169,7 +169,7 @@ fn an_empty_file_opened_and_closed_untouched_is_a_clean_copy_again() {
 #[test]
 fn a_reader_between_the_row_that_says_on_disk_and_the_file_being_made_waits_and_gets_the_file() {
     let operations = OperationsFixture::new();
-    let empty = operations.fixture.show_onedrive_file("empty.txt", b"").local_item_id;
+    let empty = operations.fixture.show_cloud_file("empty.txt", b"").local_item_id;
     // A reader that begins when the row says on disk and no file is there: it sleeps for
     // the place change, and opens the file that was made; it is never told "no file".
     let reader: Arc<std::sync::Mutex<Option<std::thread::JoinHandle<bool>>>> = Arc::default();
@@ -190,14 +190,14 @@ fn a_reader_between_the_row_that_says_on_disk_and_the_file_being_made_waits_and_
 #[test]
 fn a_file_opened_to_be_overwritten_is_not_downloaded() {
     let operations = OperationsFixture::new();
-    let remote = operations.fixture.show_onedrive_file("remote.txt", b"in OneDrive").local_item_id;
+    let remote = operations.fixture.show_cloud_file("remote.txt", b"in OneDrive").local_item_id;
     let opened = overwrite(&operations, remote).unwrap();
     assert_eq!(operations.fixture.fixture_content_source().list_fetches(), [], "nothing was fetched");
     assert_eq!(operations.fixture.read_disk_file("remote.txt").as_deref(), Some(&b""[..]));
     let row = operations.fixture.find_item(remote).unwrap();
-    assert_eq!((row.content_presence, row.content_before_write.clone()), (ContentPresence::OnDisk, Some(ItemFixture::onedrive_content_of(b"in OneDrive"))));
-    // The file is the user's own from its making: the item's, and no whole copy of what OneDrive has.
-    assert_eq!(operations.fixture.read_disk_marks("remote.txt"), DiskMarksRead { onedrive_item_id: Some(onedrive_id_of("remote.txt")), is_whole: false, ctag: None });
+    assert_eq!((row.content_presence, row.content_before_write.clone()), (ContentPresence::OnDisk, Some(ItemFixture::cloud_content_of(b"in OneDrive"))));
+    // The file is the user's own from its making: the item's, and no whole copy of what the cloud has.
+    assert_eq!(operations.fixture.read_disk_marks("remote.txt"), DiskMarksRead { cloud_item_id: Some(cloud_id_of("remote.txt")), is_whole: false, content_tag: None });
     assert_eq!(operations.list_records(), []);
     // Closed with nothing more written, it is changed all the same: it was cut to nothing.
     operations.close(opened.fh);
@@ -288,7 +288,7 @@ fn a_truncation_with_no_writer_writes_the_new_size_before_the_file_is_cut() {
     assert!(matches!(content_of(&operations, copy), ContentVersion::ChangedHere { size: 6, change_count: 2, .. }));
     operations.fixture.assert_rows_and_disk_agree();
     // A file that is not on disk, cut to nothing: on disk in the same transaction, then made.
-    let remote = operations.fixture.show_onedrive_file("remote.txt", b"in OneDrive").local_item_id;
+    let remote = operations.fixture.show_cloud_file("remote.txt", b"in OneDrive").local_item_id;
     let (store, on_disk) = (operations.fixture.store.clone(), operations.fixture.disk_path("remote.txt"));
     operations.run_at(OperationPoint::RowWritten, move || {
         let row = store.call_blocking(move |store| store.item_store().reader().find_item(remote)).unwrap().unwrap();
@@ -310,12 +310,12 @@ fn a_truncation_with_no_writer_writes_the_new_size_before_the_file_is_cut() {
 fn a_truncated_file_has_the_time_its_row_was_given() {
     let operations = OperationsFixture::new();
     let copy = land(&operations, "doc.txt", b"the copy");
-    let remote = operations.fixture.show_onedrive_file("remote.txt", b"in OneDrive").local_item_id;
+    let remote = operations.fixture.show_cloud_file("remote.txt", b"in OneDrive").local_item_id;
     operations.run(move |operations| operations.truncate(copy, None, 3)).unwrap();
     operations.run(move |operations| operations.truncate(remote, None, 0)).unwrap();
     for (item, path) in [(copy, "doc.txt"), (remote, "remote.txt")] {
         assert_eq!(content_of(&operations, item).mtime(), disk_time(&operations, path), "{path}: a step finds the content it was planned from by its size and time");
-        assert_ne!(disk_time(&operations, path).0, ONEDRIVE_MTIME);
+        assert_ne!(disk_time(&operations, path).0, CLOUD_MTIME);
     }
 }
 
@@ -344,7 +344,7 @@ fn a_time_set_alone_goes_to_the_backing_file_and_to_the_row() {
     assert_eq!(row.local.as_ref().unwrap().content.as_ref().unwrap().mtime(), (1_650_000_000, 123));
     assert_eq!((row.file_sync_state(), row.unsent_since), (Some(FileSyncState::Synced), None), "a clean copy stays clean: nothing is sent");
     // A file that is not on disk: the row alone.
-    let remote = operations.fixture.show_onedrive_file("remote.txt", b"in OneDrive").local_item_id;
+    let remote = operations.fixture.show_cloud_file("remote.txt", b"in OneDrive").local_item_id;
     assert_eq!(operations.run(move |operations| operations.set_modified_time(remote, None, 1_650_000_000, 0)), Ok(()));
     assert_eq!(content_of(&operations, remote).mtime(), (1_650_000_000, 0));
     assert!(!operations.fixture.disk_path("remote.txt").exists());
@@ -391,7 +391,7 @@ fn a_close_in_a_folder_switched_to_read_only_meanwhile_is_still_written() {
 #[test]
 fn a_backing_file_that_cannot_be_made_after_its_row_asks_for_the_take_down() {
     let operations = OperationsFixture::new();
-    let remote = operations.fixture.show_onedrive_file("remote.txt", b"in OneDrive").local_item_id;
+    let remote = operations.fixture.show_cloud_file("remote.txt", b"in OneDrive").local_item_id;
     // The disk holds something at the name that no row says: the file cannot be made.
     operations.fixture.write_disk_file("remote.txt", b"what no row says");
     assert_eq!(overwrite(&operations, remote).map(|opened| opened.fh), Err(Errno::EIO));
@@ -415,13 +415,13 @@ fn bytes_written_through_a_handle_that_was_never_closed_are_unsent_after_the_che
     let clean = operations.fixture.find_item(doc).unwrap();
     let fh = open(&operations, doc).unwrap().fh;
     operations.write_through(fh, b"AS IT WAS");
-    operations.run(move |operations| operations.set_modified_time(doc, Some(fh), ONEDRIVE_MTIME, 0)).unwrap();
-    assert_eq!(disk_time(&operations, "doc.txt"), (ONEDRIVE_MTIME, 0), "the file has the size and the time of the clean copy");
+    operations.run(move |operations| operations.set_modified_time(doc, Some(fh), CLOUD_MTIME, 0)).unwrap();
+    assert_eq!(disk_time(&operations, "doc.txt"), (CLOUD_MTIME, 0), "the file has the size and the time of the clean copy");
     // No close: the daemon stops, or dies.
     operations.fixture.run_start_check();
     let row = operations.fixture.find_item(doc).unwrap();
     let content = row.local.clone().unwrap().content.unwrap();
-    assert!(matches!(content, ContentVersion::ChangedHere { size: 9, mtime: ONEDRIVE_MTIME, .. }), "the row says the content was changed here: {content:?}");
+    assert!(matches!(content, ContentVersion::ChangedHere { size: 9, mtime: CLOUD_MTIME, .. }), "the row says the content was changed here: {content:?}");
     assert_eq!(row.content_before_write, None, "as a close that changed the file leaves it");
     assert_eq!((row.synced_content.clone(), row.content_presence), (clean.synced_content.clone(), ContentPresence::OnDisk));
     assert!(row.unsent_since.is_some() && row.file_sync_state() != Some(FileSyncState::Synced), "the row is unsent: {row:?}");
@@ -441,7 +441,7 @@ fn a_file_opened_for_writing_and_never_closed_is_changed_here_after_the_check_at
     operations.fixture.run_start_check();
     let row = operations.fixture.find_item(doc).unwrap();
     let content = row.local.clone().unwrap().content.unwrap();
-    assert!(matches!(content, ContentVersion::ChangedHere { size: 9, mtime: ONEDRIVE_MTIME, .. }), "{content:?}");
+    assert!(matches!(content, ContentVersion::ChangedHere { size: 9, mtime: CLOUD_MTIME, .. }), "{content:?}");
     assert_eq!(row.content_before_write, None);
     assert!(row.unsent_since.is_some(), "{row:?}");
 }
@@ -452,7 +452,7 @@ fn a_file_opened_for_writing_and_never_closed_is_changed_here_after_the_check_at
 fn what_is_downloaded_before_a_write_is_read_without_waiting_for_the_stores_reading_thread() {
     use std::sync::mpsc;
     let operations = OperationsFixture::new();
-    let remote = operations.fixture.show_onedrive_file("remote.txt", b"in OneDrive").local_item_id;
+    let remote = operations.fixture.show_cloud_file("remote.txt", b"in OneDrive").local_item_id;
     // The store's reading thread is taken, as by the plan's read of every row.
     let ((let_go, held), (taken_sender, taken)) = (mpsc::channel::<()>(), mpsc::channel::<()>());
     let store = operations.fixture.store.clone();

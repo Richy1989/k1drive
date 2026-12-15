@@ -4,14 +4,14 @@
 //! store (the listing) and the account's transfer pool (the throttle, the files being
 //! opened, what waits for a slot), with the filler's own count of requests under way.
 //!
-//! **Answers for:** that thumbnails stay far below what OneDrive throttles an account at,
-//! and give way to everything else. A thumbnail is a request to the Graph API, like a
+//! **Answers for:** that thumbnails stay far below what the cloud throttles an account at,
+//! and give way to everything else. A thumbnail is a request to the service's API, like a
 //! page of the listing, not a download from the content host: it takes no slot of the
 //! pool and does not make the pool grow. It has a limit of its own
 //! ([`REQUESTS_AT_ONCE`]), and none starts
 //!
 //! - before the folder's first listing ended, or while any listing is under way;
-//! - while Microsoft does not answer the account's requests (`konedrive_graph::reachability`);
+//! - while Microsoft does not answer the account's requests (`konedrive_cloud::reachability`);
 //! - during a throttle's `Retry-After`;
 //! - while a file is being opened, or an open waits for its slot;
 //! - while an upload, a download of a pinned file or a metadata operation waits for a
@@ -22,7 +22,7 @@ use std::time::Duration;
 /// Thumbnail requests under way at once, at most. A choice: a request takes about a
 /// second (seen on a live account: 820 a minute through 16 slots, 1403 to 2142 a minute
 /// through 32), so two at once are about two requests a second — a seventh of the rate
-/// that went on for a minute before OneDrive answered `429`, which leaves the account's
+/// that went on for a minute before the cloud answered `429`, which leaves the account's
 /// allowance to the listing and to what is sent; a few thousand photos still get their
 /// thumbnails within an hour.
 pub(crate) const REQUESTS_AT_ONCE: usize = 2;
@@ -37,7 +37,7 @@ pub(crate) const ASKED_AGAIN_AFTER: Duration = Duration::from_secs(2);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ListingProgress {
     /// The folder's first listing has not ended, or a full listing asked for later has
-    /// not: the store has no delta link.
+    /// not: the store has no change cursor.
     FullNotEnded,
     /// A listing of changes is under way.
     UnderWay,
@@ -49,7 +49,7 @@ pub(crate) enum ListingProgress {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RequestFacts {
     pub(crate) listing: ListingProgress,
-    /// What is left of OneDrive's `Retry-After`; zero when the account is not throttled.
+    /// What is left of the cloud's `Retry-After`; zero when the account is not throttled.
     pub(crate) throttle_left: Duration,
     /// A file being opened holds a slot of the pool.
     pub(crate) is_file_being_opened: bool,
@@ -73,7 +73,7 @@ pub(crate) enum RequestWait {
     /// Microsoft does not answer the account's requests: every request would be given up.
     /// Ends with the first answer; the listing that ends after it nudges the filler.
     Unreachable,
-    /// OneDrive asked to wait, this much longer.
+    /// The cloud asked to wait, this much longer.
     Throttled { left: Duration },
     /// A file is being opened.
     FileBeingOpened,

@@ -196,7 +196,7 @@ impl ItemFreeUp {
     /// The row of `item` says its content is on disk and an open found no file there:
     /// when the row is a clean copy (its local content is the synced one) it is written
     /// not on disk (`ItemStore::commit_freed_content`), and the next open reads from
-    /// OneDrive; a changed one is left as it is, for the check at start to read as a
+    /// the cloud; a changed one is left as it is, for the check at start to read as a
     /// removal by hand. Whether it was mended; a mended row is announced. The disk is
     /// asked once more here, where no place change runs: a file that is there by now is
     /// no missing copy.
@@ -231,7 +231,7 @@ impl ItemFreeUp {
     }
 }
 
-/// What a free-up does with a file or directory of OneDrive.
+/// What a free-up does with a file or directory of the cloud.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FreeUpDecision {
     /// Its downloaded copy is removed: the file stays in the folder as a name.

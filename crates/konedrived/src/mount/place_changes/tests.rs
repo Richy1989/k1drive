@@ -112,7 +112,7 @@ impl Fixture {
     }
 
     fn read_mark(&self, rel: &str) -> Option<String> {
-        self.backing_directory.read_onedrive_id(Path::new(rel))
+        self.backing_directory.read_cloud_id(Path::new(rel))
     }
 
     fn count(&self) -> u64 {
@@ -180,7 +180,7 @@ fn no_marks() -> DirectoryMarks {
 }
 
 fn marks(ids: &[Option<&str>]) -> DirectoryMarks {
-    ids.iter().map(|id| id.map(konedrive_tree::OneDriveItemId::new)).collect()
+    ids.iter().map(|id| id.map(konedrive_tree::CloudItemId::new)).collect()
 }
 
 fn item(number: i64) -> LocalItemId {
@@ -717,7 +717,7 @@ fn a_directory_made_where_one_is_on_disk_takes_it_and_marks_it_again() {
     // Taken with no mark written — none given, or the directory carries it already —
     // there is nothing to take back: the mark it has is not this change's.
     assert_eq!(f.change(|change| change.make_entry(Path::new("docs"), EntryKind::Directory, &no_marks()).map(|(_, undo)| undo)), Ok(PlaceUndo::Nothing));
-    f.backing_directory.mark_with_onedrive_id(Path::new("docs"), "D-NEW").unwrap();
+    f.backing_directory.mark_with_cloud_id(Path::new("docs"), "D-NEW").unwrap();
     let undo = f.change(|change| change.make_entry(Path::new("docs"), EntryKind::Directory, &marks(&[Some("D-NEW")])).map(|(_, undo)| undo)).unwrap();
     assert_eq!(undo, PlaceUndo::Nothing);
     f.change(move |change| change.undo(undo)).unwrap();
@@ -753,7 +753,7 @@ fn a_move_over_what_is_not_on_disk_or_cannot_be_set_aside() {
     // A directory that holds what no row says is not set aside: the place is held.
     f.make_directory("moved-directory");
     f.write("held/by-hand", "the user's");
-    f.backing_directory.mark_with_onedrive_id(Path::new("held"), "D-HELD").unwrap();
+    f.backing_directory.mark_with_cloud_id(Path::new("held"), "D-HELD").unwrap();
     let refusal = f.change(|change| change.move_entry_over(Path::new("moved-directory"), Path::new("held"), item(8), &no_marks()));
     assert_eq!(refusal, Err(PlaceRefusal::PlaceHeld { path: PathBuf::from("held") }));
     assert_eq!(f.read_mark("held").as_deref(), Some("D-HELD"), "a refused move takes no mark off");

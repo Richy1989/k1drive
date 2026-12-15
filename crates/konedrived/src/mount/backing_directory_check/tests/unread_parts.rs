@@ -5,7 +5,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
-use super::{assert_no_item_of_onedrive_is_removed_or_moved, folder_of_each, found, left, DiskFinding, DiskFindings, Folder, UnresolvedReason};
+use super::{assert_no_item_of_cloud_is_removed_or_moved, folder_of_each, found, left, DiskFinding, DiskFindings, Folder, UnresolvedReason};
 
 /// Whether the tests run as root, whom no mode keeps from reading a directory.
 pub(super) fn is_root() -> bool {
@@ -90,7 +90,7 @@ fn the_row_at_a_name_that_is_no_file_and_no_directory_is_held_and_nothing_else_i
     assert_eq!(left(&findings), [PathBuf::from("docs/a.txt"), PathBuf::from("stray-link")]);
     assert!(findings.unresolved().iter().all(|left| left.reason == UnresolvedReason::NotFileOrDirectory));
     assert_eq!(Some(&f.item(a)), before.iter().find(|row| row.local_item_id == a));
-    assert_no_item_of_onedrive_is_removed_or_moved(&before, &f.rows());
+    assert_no_item_of_cloud_is_removed_or_moved(&before, &f.rows());
 }
 
 #[test]

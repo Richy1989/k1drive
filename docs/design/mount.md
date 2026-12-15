@@ -7,8 +7,10 @@ learn of changes. The terms are those of the [Glossary](README.md#glossary).
 ## 1. Scope
 
 This document covers `crates/konedrived/src/mount/` (its `mod.rs` lists the parts), the disk side
-of `folder_steps/`, the content sources in `content_source/`, and the download client in
-`crates/konedrive-graph/src/drive/` and `pool.rs`.
+of `folder_steps/`, the content sources in `content_source/`, which read through the account's
+`CloudDrive` ([cloud-services.md](cloud-services.md) §3), OneDrive's download client in
+`crates/konedrive-onedrive/src/drive/`, and the transfer pool in
+`crates/konedrive-cloud/src/transfer_pool.rs`.
 
 Elsewhere: the item and who writes it in [sync.md](sync.md) §2–§4; the plan and its steps in
 [sync.md](sync.md) §6–§7; a folder's start and stop in [sync.md](sync.md) §9; uploads and the access
@@ -162,12 +164,12 @@ The backing directory carries extended attributes, the marks:
 | `user.konedrive.item-id` | OneDrive entries on disk | which OneDrive item it is |
 | `user.konedrive.state` = `hydrated` | a whole copy | it holds that item's content |
 | `user.konedrive.ctag` | a whole copy | which content |
-| `user.konedrive.progress` | an unfinished download | the cTag and bytes so far (§5.3) |
+| `user.konedrive.progress` | an unfinished download | the content tag and bytes so far (§5.3) |
 
 A landing, an upload's commit and the start-up check write them. A file the user overwrote carries
 only the item id. No program can write a mark (§4.2) and no kernel request reads them: they serve
-the start-up check and a lost database (§7). Without the cTag, an old clean copy could not be told
-from an edit.
+the start-up check and a lost database (§7). Without the content tag, an old clean copy could not be
+told from an edit.
 
 The attributes a program reads through the mount (`user.konedrive.item-id`, `.state`, `.pin`,
 `.sync`) are not these marks. The mount answers them from the row and the plan (`item_lookup.rs`).
@@ -243,8 +245,8 @@ A read through a handle opened not on disk is decided against the row as it is n
 
 - the content has landed, or is kept from before a writer: read the backing file;
 - a download of that very content is far enough ahead: read its file;
-- otherwise fetch the range from OneDrive (`ItemRangeFetcher::fetch_range`). The kernel's
-  interrupt aborts it.
+- otherwise fetch the range from the cloud (`ItemRangeFetcher::fetch_range`, through
+  `CloudDrive::read_content_range`). The kernel's interrupt aborts it.
 
 An answer that starts elsewhere or ends early fails the read with `EIO`. A file read as ranges holds
 a transfer pool slot like an open, so what a program reads goes before background downloads.
@@ -277,13 +279,15 @@ and announcements as any other.
 made its whole download due (§5.2), an open for writing, `Files.Hydrate`, or the plan's step for a
 pinned file. A second ask for the same content joins the running download.
 
-1. **Fetch** into a nameless file. Each fetch reads the item's metadata afresh and streams from
-   where the bytes stop. A failed try's unfinished file of the same cTag is resumed.
+1. **Fetch** into a nameless file, through `CloudDrive::read_content`. Each fetch reads what the
+   service says of the content afresh (OneDrive's: the item's metadata) and streams from where the
+   bytes stop. A failed try's unfinished file of the same content tag is resumed.
 2. **Hold against the asked content.** Every answer is compared with the asked content before a
    byte is written. Another content ends the download (§5.5). An answer with no size is refused,
    and a size of 0 for a content that has bytes counts as another content.
-3. **Check** the quickXorHash as bytes are written. A content with a hash never lands unless it
-   matches. A file without one lands with a warning ([F34](../limitations/F34.md)).
+3. **Check** the hash as bytes are written, of the drive's kind (`CloudDrive::content_hasher`;
+   OneDrive's is QuickXorHash). A content with a hash never lands unless it matches. A file
+   without one lands with a warning ([F34](../limitations/F34.md)).
 4. **Checkpoint** now and then: sync and write `user.konedrive.progress`.
 5. **Sync** the data, time and marks, with no lock held.
 6. **Land** (§5.4), end the download in its states, announce (§9), answer the waiters.
@@ -299,7 +303,8 @@ stopped it, and the next plan decides.
 
 A pinned file of 100 MiB or more, which nothing waits to open, downloads in parallel parts
 (`content_source/source/parts.rs`). Extra streams take only large slots nothing else waits for.
-Each part is hashed at its offset into the whole file's hash.
+Each part is hashed at its offset into the whole file's hash (`CloudDrive::content_hasher_at`),
+which a hash kind with no parts would not allow.
 
 ### 5.4 Landing
 
@@ -328,17 +333,19 @@ one of three ways:
   the next open reads the new one.
 - **A download's answer** names another content. The download stops before writing a byte, its
   waiters get `ESTALE`, and the fact is remembered until a later answer matches.
-- **A range** cannot tell: Graph's range answer names no version ([F297](../limitations/F297.md)).
+- **A range** cannot tell where the drive's range answer names no version, as OneDrive's does not
+  ([F297](../limitations/F297.md)).
 
 Why: a file mixed from two versions is corrupt with no error to say so.
 
 ### 5.6 The transfer pool, a throttle, a pause
 
-Every transfer of an account takes a slot of its transfer pool (`konedrive-graph/src/pool.rs`). The
-pool grows while work waits, up to `[transfers] max`, and halves on a `429` or `503`. A free slot
-goes first to a file being opened, then to metadata, then to background transfers.
+Every transfer of an account takes a slot of its transfer pool
+(`konedrive-cloud/src/transfer_pool.rs`). The pool grows while work waits, up to `[transfers] max`,
+and halves on a `429` or `503`. A free slot goes first to a file being opened, then to metadata,
+then to background transfers.
 `[transfers] large` limits the transfers of 100 MiB or more that run at once; an open is never
-counted as large. The numbers are in `pool.rs`, and all are chosen, not measured.
+counted as large. The numbers are in `transfer_pool.rs`, and all are chosen, not measured.
 
 **A throttle.** While OneDrive asks the account to wait, a program's open of a file not on disk, a
 range, a download before a write and `Files.Hydrate` fail at once with `EAGAIN`. A download already
@@ -394,7 +401,7 @@ guess would change OneDrive and every other device.
 
 ### 7.2 The cases
 
-Content is compared by size, time in whole seconds, and the cTag mark (`compare_content`).
+Content is compared by size, time in whole seconds, and the content tag mark (`compare_content`).
 
 | The row says, at that place | The disk has there | Finding |
 |---|---|---|
@@ -428,8 +435,8 @@ held for them.
 A lost database, or one of another layout, is made again ([D36](../limitations/D36.md)). The check
 then finds every entry without a row:
 - an entry marked with an item id no other entry carries is bound to that id;
-- a whole copy with a cTag mark gets that content, and counts as clean once the full listing the
-  start asks for brings OneDrive's version and the plan compares the two;
+- a whole copy with a content tag mark gets that content, and counts as clean once the full listing
+  the start asks for brings the cloud version and the plan compares the two;
 - any other file is changed here, and an unmarked entry is a new item.
 
 Unsent removals and moves that left nothing on disk are lost.

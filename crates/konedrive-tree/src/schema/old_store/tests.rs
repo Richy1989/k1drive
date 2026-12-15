@@ -35,7 +35,7 @@ fn a_store_of_todays_version_is_used() {
     let (mut store, origin) = TreeStore::open_with_origin(&path).unwrap();
     assert_eq!(origin, StoreOrigin::Kept);
     assert!(store.item_store().find_item(file).unwrap().is_some(), "what it held is there");
-    assert_eq!(store.delta_link().unwrap().as_deref(), Some("link"));
+    assert_eq!(store.change_cursor().unwrap(), Some("link".into()));
 }
 
 #[test]
@@ -54,18 +54,103 @@ fn a_store_of_an_older_version_is_rebuilt_and_never_migrated() {
         let (mut store, origin) = TreeStore::open_with_origin(&path).unwrap();
         assert_eq!(origin, StoreOrigin::MadeEmpty { loss: Some(RebuildLoss::default()) }, "version {version}");
         assert_eq!(store.item_store().find_item(file).unwrap(), None, "nothing of the old store is carried over");
-        assert_eq!(store.delta_link().unwrap(), None, "the first listing is a full one");
+        assert_eq!(store.change_cursor().unwrap(), None, "the first listing is a full one");
         assert_eq!(store.meta("schema_version").unwrap().as_deref(), Some(SCHEMA_VERSION));
         drop(store);
         assert_eq!(TreeStore::open_with_origin(&path).unwrap().1, StoreOrigin::Kept, "rebuilt once, then kept");
     }
 }
 
+/// What a column of a store of version 34 was named before it: the inverse of
+/// [`decide_column_name_of_34`], to make the stores of the versions before.
+fn column_name_before_34(column: &str) -> String {
+    match column {
+        "cloud_item_tag" => "onedrive_etag".to_owned(),
+        "mismatched_item_tag" => "mismatched_etag".to_owned(),
+        "item_tag" => "etag".to_owned(),
+        "content_tag" => "ctag".to_owned(),
+        _ => column.replace("cloud_", "onedrive_").replace("_content_tag", "_ctag"),
+    }
+}
+
+/// Gives the store behind `conn`, made at version 34, the names it had before: its columns,
+/// the indexes of `items` that named OneDrive and the keys of `meta` of the change feed.
+fn name_as_before_34(conn: &Connection) {
+    let names = |sql: &str| -> Vec<String> { conn.prepare(sql).unwrap().query_map([], |row| row.get(0)).unwrap().collect::<Result<_, _>>().unwrap() };
+    let mut batch = "DROP INDEX items_cloud_item; DROP INDEX items_cloud_place; DROP INDEX items_cloud_folded_place; DROP INDEX items_changed_in_cloud;".to_owned();
+    for table in names("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'") {
+        for column in names(&format!("SELECT name FROM pragma_table_info('{table}')")) {
+            assert!(!["onedrive", "ctag", "etag"].iter().any(|word| column.contains(word)), "{table}.{column}: a column of version 34 says the cloud's word");
+            let before = column_name_before_34(&column);
+            if before != column {
+                assert_eq!(decide_column_name_of_34(&before).as_deref(), Some(column.as_str()), "{table}.{column}");
+                batch.push_str(&format!("ALTER TABLE {table} RENAME COLUMN {column} TO {before};"));
+            } else {
+                assert_eq!(decide_column_name_of_34(&column), None, "{table}.{column}");
+            }
+        }
+    }
+    batch.push_str(
+        "CREATE UNIQUE INDEX items_onedrive_item ON items(onedrive_drive_id, onedrive_item_id) WHERE onedrive_item_id IS NOT NULL;
+         CREATE INDEX items_onedrive_place ON items(onedrive_parent_id, onedrive_name);
+         CREATE INDEX items_onedrive_folded_place ON items(onedrive_parent_id, onedrive_folded_name);
+         CREATE INDEX items_changed_in_onedrive ON items(local_item_id);
+         UPDATE meta SET key = 'delta_link' WHERE key = 'change_cursor';
+         UPDATE meta SET key = 'listing_next_link' WHERE key = 'listing_next_page';",
+    );
+    conn.execute_batch(&batch).unwrap();
+}
+
+/// Every row of every table but `items` and `meta`, as SQLite holds its values, whatever the
+/// columns are named.
+fn rows_of_tables(conn: &Connection) -> Vec<(String, Vec<String>)> {
+    let tables: Vec<String> =
+        conn.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT IN ('items', 'meta') ORDER BY name").unwrap().query_map([], |row| row.get(0)).unwrap().collect::<Result<_, _>>().unwrap();
+    tables
+        .into_iter()
+        .map(|table| {
+            let mut statement = conn.prepare(&format!("SELECT * FROM {table}")).unwrap();
+            let width = statement.column_count();
+            let mut rows: Vec<String> = statement
+                .query_map([], |row| (0..width).map(|at| row.get::<_, rusqlite::types::Value>(at)).collect::<Result<Vec<_>, _>>().map(|values| format!("{values:?}")))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            rows.sort();
+            (table, rows)
+        })
+        .collect()
+}
+
+/// Every table, index and trigger, as `sqlite_master` holds it.
+fn whole_schema(conn: &Connection) -> Vec<(String, String, Option<String>)> {
+    conn.prepare("SELECT type, name, sql FROM sqlite_master ORDER BY type, name").unwrap().query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).unwrap().collect::<Result<_, _>>().unwrap()
+}
+
+#[test]
+fn a_column_of_a_store_before_34_is_named_as_the_clouds_and_any_other_keeps_its_name() {
+    let cases = [
+        ("onedrive_item_id", Some("cloud_item_id")),
+        ("onedrive_ctag", Some("cloud_content_tag")),
+        ("onedrive_etag", Some("cloud_item_tag")),
+        ("synced_ctag", Some("synced_content_tag")),
+        ("ctag", Some("content_tag")),
+        ("etag", Some("item_tag")),
+        ("mismatched_etag", Some("mismatched_item_tag")),
+        ("mismatched_drive_id", None),
+        ("local_name", None),
+    ];
+    for (column, renamed) in cases {
+        assert_eq!(decide_column_name_of_34(column).as_deref(), renamed, "{column}");
+    }
+}
+
 #[test]
 fn a_store_of_a_version_before_is_migrated_in_place_and_keeps_what_it_held() {
-    // Version 31: this build's, without the columns of what a directory counts below it and
-    // without the triggers that keep them. Version 32, of development builds: with two of
-    // the columns and triggers that kept those.
+    // Each is this build's under the names before version 34. Version 31: without the
+    // columns of what a directory counts below it and without the triggers that keep them.
+    // Version 32, of development builds: with two of the columns and triggers that kept
+    // those. Version 33: with all of them.
     let older_shapes = [
         ("31", "ALTER TABLE items DROP COLUMN files_below; ALTER TABLE items DROP COLUMN online_only_below; ALTER TABLE items DROP COLUMN unsent_below;"),
         (
@@ -75,6 +160,7 @@ fn a_store_of_a_version_before_is_migrated_in_place_and_keeps_what_it_held() {
              CREATE TRIGGER items_counts_below_update AFTER UPDATE ON items BEGIN SELECT 1; END;
              CREATE TRIGGER items_counts_below_delete AFTER DELETE ON items BEGIN SELECT 1; END;",
         ),
+        ("33", ""),
     ];
     for (version, shape) in older_shapes {
         assert_eq!(decide_old_store(&StoredVersion::Version(version.to_owned())), OldStoreDecision::Migrate, "version {version}");
@@ -87,10 +173,17 @@ fn a_store_of_a_version_before_is_migrated_in_place_and_keeps_what_it_held() {
         let made = store.item_store().apply(&LocalVersionChange::Made { kind: ItemKind::File, place: ItemPlace { parent_local_item_id: directory, name: "new".into() }, content: Some(ContentVersion::ChangedHere { size: 0, mtime: 1, mtime_nsec: 0, change_count: 1 }), is_name_ignored: false, replaced: None }).unwrap();
         let rows = [directory, file, made].map(|item| store.item_store().find_item(item).unwrap());
         store.set_pin("F", true).unwrap();
+        store.add_activity(&[ActivityRow { at: 1, kind: ActivityKind::Uploaded, path: "/d/f".into(), detail: String::new() }]).unwrap();
+        store.add_conflicts(&[ConflictRow { at: 1, original: "/d/f".into(), kept_copy: "/d/f (copy)".into() }]).unwrap();
+        // A file an upload of `f` left with other content: its tags are in columns version 34 renames.
+        let left = crate::step_memory::MismatchedItem::of_answer(crate::item_store::tests::reference("BAD"), Some(&"c-h9".into()), None);
+        assert_eq!(store.step_memory().remember_mismatched_item(file, &left).unwrap(), crate::step_memory::MismatchedItemStanding::LeftToRemove);
         drop(store);
         let conn = Connection::open(&path).unwrap();
         conn.execute_batch("DROP TRIGGER items_counts_below_insert; DROP TRIGGER items_counts_below_update; DROP TRIGGER items_counts_below_delete;").unwrap();
         conn.execute_batch(shape).unwrap();
+        name_as_before_34(&conn);
+        let held = rows_of_tables(&conn);
         drop(conn);
         set_stored_version(&path, version);
 
@@ -98,8 +191,9 @@ fn a_store_of_a_version_before_is_migrated_in_place_and_keeps_what_it_held() {
         assert_eq!(origin, StoreOrigin::Kept, "version {version}: nothing is rebuilt, no full listing follows");
         assert_eq!(store.meta("schema_version").unwrap().as_deref(), Some(SCHEMA_VERSION));
         assert_eq!([directory, file, made].map(|item| store.item_store().find_item(item).unwrap()), rows, "the rows are as they were");
-        assert_eq!(store.delta_link().unwrap().as_deref(), Some("link"), "the listing goes on from where it was");
+        assert_eq!(store.change_cursor().unwrap(), Some("link".into()), "the listing goes on from where it was");
         assert_eq!(store.pins().unwrap(), ["F".to_owned()], "the pins are kept");
+        assert_eq!(rows_of_tables(&store.conn), held, "version {version}: the pins, the activity, the conflicts and the step memory are as they were");
         let counts = store.item_store().reader().find_counts_below(directory).unwrap();
         assert_eq!((counts.files, counts.online_only_files, counts.unsent_items), (1, 1, 1), "version {version}: counted from the rows");
         assert_counts_below_hold(&mut store);
@@ -120,6 +214,9 @@ fn a_store_of_a_version_before_is_migrated_in_place_and_keeps_what_it_held() {
             statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))).unwrap().collect::<Result<_, _>>().unwrap()
         };
         assert_eq!(item_columns(&store.conn), item_columns(&made.conn), "version {version}");
+        if version == "33" {
+            assert_eq!(whole_schema(&store.conn), whole_schema(&made.conn), "every table, index and trigger is a new store's");
+        }
         drop(store);
         assert_eq!(TreeStore::open_with_origin(&path).unwrap().1, StoreOrigin::Kept, "migrated once, then used");
     }

@@ -21,7 +21,7 @@ pub(crate) struct CallerFacts {
     pub(crate) items_open_for_writing: BTreeSet<LocalItemId>,
     pub(crate) quiet_until: BTreeMap<LocalItemId, i64>,
     pub(crate) items_with_running_step: BTreeSet<LocalItemId>,
-    pub(crate) is_onedrive_full: bool,
+    pub(crate) is_cloud_full: bool,
     pub(crate) destinations_of_running_steps: BTreeSet<LocalItemId>,
     /// The time, in Unix seconds: the plan's `now`.
     pub(crate) now: i64,
@@ -34,7 +34,7 @@ impl CallerFacts {
             items_open_for_writing: BTreeSet::new(),
             quiet_until: BTreeMap::new(),
             items_with_running_step: BTreeSet::new(),
-            is_onedrive_full: false,
+            is_cloud_full: false,
             destinations_of_running_steps: BTreeSet::new(),
             now: 0,
         }
@@ -47,7 +47,7 @@ impl CallerFacts {
         sync_plan_reading::CallerFacts {
             items_with_running_step: self.items_with_running_step.clone(),
             destinations_of_running_steps: self.destinations_of_running_steps.clone(),
-            is_onedrive_full: self.is_onedrive_full,
+            is_cloud_full: self.is_cloud_full,
             now: self.now,
             computer_name: COMPUTER_NAME.to_owned(),
             items_left_by_start_up_check: BTreeSet::new(),
@@ -57,7 +57,7 @@ impl CallerFacts {
         }
     }
 
-    /// What the reading is told of `row`: the tests' rule for a name OneDrive cannot hold
+    /// What the reading is told of `row`: the tests' rule for a name the cloud cannot hold
     /// (one with `:`), and what was drawn of it.
     fn describe_item(&self, row: &Item) -> ItemFacts {
         let local_name = row.local.as_ref().and_then(|local| local.place.as_ref()).map(|place| &place.name);

@@ -81,15 +81,15 @@ pub(crate) fn can_cause_leave_pinned_file_missing(cause: WakeCause) -> bool {
 
 /// Whether `step` ended as `outcome` can have left a pinned file with no content on disk:
 /// a download that ended otherwise than landed; and any other step that was written — an
-/// item shown, a content of OneDrive's taken (the copy goes), an item moved into a pinned
+/// item shown, a content of the cloud's taken (the copy goes), an item moved into a pinned
 /// directory here or its move confirmed, two rows agreeing: after it the item may agree
 /// on everything and be given to no plan but by the reader of pinned files. Pure.
 pub(crate) fn can_step_leave_pinned_file_missing(step: &SyncStep, outcome: &StepOutcome) -> bool {
     match (step, outcome) {
         (SyncStep::Folder(FolderStep::DownloadContent { .. }), StepOutcome::Written { .. }) => false,
         (SyncStep::Folder(FolderStep::DownloadContent { .. }), StepOutcome::RowsChanged(_) | StepOutcome::Refused(_) | StepOutcome::NotRun(_) | StepOutcome::Failed(_)) => true,
-        (SyncStep::Folder(_) | SyncStep::OneDrive(_) | SyncStep::Row(_), StepOutcome::Written { .. }) => true,
-        (SyncStep::Folder(_) | SyncStep::OneDrive(_) | SyncStep::Row(_), StepOutcome::RowsChanged(_) | StepOutcome::Refused(_) | StepOutcome::NotRun(_) | StepOutcome::Failed(_)) => false,
+        (SyncStep::Folder(_) | SyncStep::Cloud(_) | SyncStep::Row(_), StepOutcome::Written { .. }) => true,
+        (SyncStep::Folder(_) | SyncStep::Cloud(_) | SyncStep::Row(_), StepOutcome::RowsChanged(_) | StepOutcome::Refused(_) | StepOutcome::NotRun(_) | StepOutcome::Failed(_)) => false,
     }
 }
 

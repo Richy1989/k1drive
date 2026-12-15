@@ -18,9 +18,9 @@
 //!   under the hold, and is sent when the folder is read-write again. Nothing is
 //!   dropped, ever, and no stamp of the switch is kept: a read-only folder sends
 //!   nothing at all;
-//! - no request that changes OneDrive leaves under a token that cannot write: the hold
+//! - no request that changes the cloud leaves under a token that cannot write: the hold
 //!   is set, and what is in flight has ended — or the bounded wait for it ran out, which
-//!   the answer says (`StepsTowardsOneDrive::StillRunning`) —, BEFORE
+//!   the answer says (`StepsTowardsCloud::StillRunning`) —, BEFORE
 //!   `switch_to_read_only` returns, and
 //!   the account gives its token up only after it returned
 //!   (`AccountFolder::hold_unsent_changes`; the account's order is `config.toml`, its
@@ -30,11 +30,11 @@
 //! The sync is not stopped and started for a switch: every task runs in either access mode.
 //!
 //! **The order, to read-only:** the hold (`SendingHolds::set_folder_read_only(true)`,
-//! which wakes the plan: nothing towards OneDrive is started from here on, an upload
+//! which wakes the plan: nothing towards the cloud is started from here on, an upload
 //! stops after its fragment and keeps its session); the mount's switch, awaited
 //! (`ItemMount::switch_to_read_only`: made on the write-operation thread, so that no
 //! write operation is half done across it; after it the mount writes only the last
-//! closes of files that were open); then the steps towards OneDrive that still run are
+//! closes of files that were open); then the steps towards the cloud that still run are
 //! waited for (`RunningSteps::list_steps` has none of the classes `Content` and
 //! `Metadata` left; a step whose answer was lost goes on reading what became of its
 //! request, which a token that cannot write may do), and with them the restores of a
@@ -43,9 +43,9 @@
 //!
 //! **Tested without the rest:**
 // test: a_folder_switched_to_read_only_refuses_changes_at_once_and_sends_nothing_more
-// test: the_switch_to_read_only_returns_only_when_no_step_towards_onedrive_runs
-// test: only_a_step_that_sends_content_or_metadata_is_a_step_towards_onedrive
-// test: a_step_towards_onedrive_that_does_not_end_holds_the_switch_for_its_bound_and_is_said
+// test: the_switch_to_read_only_returns_only_when_no_step_towards_cloud_runs
+// test: only_a_step_that_sends_content_or_metadata_is_a_step_towards_cloud
+// test: a_step_towards_cloud_that_does_not_end_holds_the_switch_for_its_bound_and_is_said
 // test: the_switch_to_read_only_returns_only_when_no_restore_request_is_in_flight
 // test: a_switch_to_read_only_of_a_mount_whose_thread_is_gone_is_an_error_and_the_hold_stands
 // test: a_mount_whose_take_down_was_asked_is_not_switched_to_read_write
@@ -60,31 +60,31 @@ use crate::sync_parts::running_steps::{RunningStep, RunningSteps, StepClass};
 use crate::sync_parts::sending_holds::SendingHolds;
 use crate::sync_parts::sync_plan_wake::{SyncPlanWake, WakeCause};
 
-/// How often a switch to read-only looks whether a step towards OneDrive still runs:
+/// How often a switch to read-only looks whether a step towards the cloud still runs:
 /// `RunningSteps` tells nobody when a step ends.
 const RUNNING_STEPS_LOOKED_AT_EVERY: std::time::Duration = std::time::Duration::from_millis(50);
 
-/// How long a switch to read-only waits for the steps towards OneDrive that still run. A
+/// How long a switch to read-only waits for the steps towards the cloud that still run. A
 /// guess: longer than a fragment of an upload takes on a slow line.
 const RUNNING_STEPS_WAITED_FOR: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// Whether the steps towards OneDrive had ended when a switch to read-only returned.
+/// Whether the steps towards the cloud had ended when a switch to read-only returned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum StepsTowardsOneDrive {
-    /// None runs: no request that changes OneDrive is in flight.
+pub(crate) enum StepsTowardsCloud {
+    /// None runs: no request that changes the cloud is in flight.
     Ended,
     /// The wait ran out with one still running.
     StillRunning,
 }
 
-/// Whether a step towards OneDrive is among `steps`: one that sends content or
+/// Whether a step towards the cloud is among `steps`: one that sends content or
 /// metadata. Pure.
-fn has_step_towards_onedrive(steps: &[RunningStep]) -> bool {
+fn has_step_towards_cloud(steps: &[RunningStep]) -> bool {
     steps.iter().any(|step| matches!(step.class, StepClass::Content | StepClass::Metadata))
 }
 
 /// Switches the folder to read-only: the order of the module's doc. Answers when the
-/// folder takes no change, sends nothing, and no step towards OneDrive runs nor any
+/// folder takes no change, sends nothing, and no step towards the cloud runs nor any
 /// restore's request is in flight. The tasks go
 /// on. Called by the owner of the folder's state (`AccountFolder::hold_unsent_changes`,
 /// and `follow_mode` for a folder that follows an account that turned read-only for a
@@ -93,22 +93,22 @@ fn has_step_towards_onedrive(steps: &[RunningStep]) -> bool {
 /// thread is gone: the hold stands all the same.
 ///
 /// The wait for the running steps is bounded ([`RUNNING_STEPS_WAITED_FOR`]): after it the
-/// switch goes on with a warning and answers [`StepsTowardsOneDrive::StillRunning`].
+/// switch goes on with a warning and answers [`StepsTowardsCloud::StillRunning`].
 /// Sending is held by then, so a step that still runs starts nothing new — an upload
 /// stops after its fragment — but a request of it that hangs may still be sent again by
-/// the Graph client. Whether the account gives its token up all the same is the
+/// the drive's client. Whether the account gives its token up all the same is the
 /// caller's: a request sent under a token that cannot write is refused, and that
 /// refusal is kept.
-pub(crate) async fn switch_to_read_only(mount: &ItemMount, sending_holds: &SendingHolds, running_steps: &RunningSteps, restore_requests: &RestoreRequests) -> Result<StepsTowardsOneDrive, String> {
-    // Nothing towards OneDrive is started from here on.
+pub(crate) async fn switch_to_read_only(mount: &ItemMount, sending_holds: &SendingHolds, running_steps: &RunningSteps, restore_requests: &RestoreRequests) -> Result<StepsTowardsCloud, String> {
+    // Nothing towards the cloud is started from here on.
     sending_holds.set_folder_read_only(true);
     let switched = mount.switch_to_read_only().await;
     let waited_since = tokio::time::Instant::now();
-    let mut steps = StepsTowardsOneDrive::Ended;
-    while has_step_towards_onedrive(&running_steps.list_steps()) || restore_requests.has_request_in_flight() {
+    let mut steps = StepsTowardsCloud::Ended;
+    while has_step_towards_cloud(&running_steps.list_steps()) || restore_requests.has_request_in_flight() {
         if waited_since.elapsed() >= RUNNING_STEPS_WAITED_FOR {
-            tracing::warn!("a step towards OneDrive still runs {} s after the folder was switched to read-only; the switch goes on", RUNNING_STEPS_WAITED_FOR.as_secs());
-            steps = StepsTowardsOneDrive::StillRunning;
+            tracing::warn!("a step towards the cloud still runs {} s after the folder was switched to read-only; the switch goes on", RUNNING_STEPS_WAITED_FOR.as_secs());
+            steps = StepsTowardsCloud::StillRunning;
             break;
         }
         tokio::time::sleep(RUNNING_STEPS_LOOKED_AT_EVERY).await;

@@ -41,10 +41,10 @@ impl SyncService {
     ///
     /// Never refused because something is unsent, and there is no forced variant: who
     /// asks for it accepts that the unsent files stay only here, as plain local files —
-    /// also a change OneDrive refused for good. The warning is the caller's, BEFORE it
+    /// also a change the cloud refused for good. The warning is the caller's, BEFORE it
     /// calls: the window and `konedrivectl` read how many changes are unsent
     /// ([`count_unsent`](Self::count_unsent)) and show "N changes were not sent to
-    /// OneDrive and will stay only on this computer".
+    /// the cloud and will stay only on this computer".
     pub async fn unregister_root(&self) -> Result<(), SyncError> {
         self.forget(false).await.map(drop)
     }
@@ -54,7 +54,7 @@ impl SyncService {
     /// (`View::parts`), whether or not its sync runs; for a folder that keeps no open
     /// store (not up, taken down) `sync_tasks::stop_order::count_unsent_of_closed_store`
     /// of its store's file, off the runtime; 0 with no folder. Every unsent change counts,
-    /// whatever holds it, also one OneDrive refused for good and one the check at start
+    /// whatever holds it, also one cloud refused for good and one the check at start
     /// left: all of them stay only here after a Forget. (The count a switch to read-only
     /// waits for is another one, and leaves those out:
     /// `SyncPlanTaskParts::unsent_count_report`.) — the three counts of the queue's properties do not add up to

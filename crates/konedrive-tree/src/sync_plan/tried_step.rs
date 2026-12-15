@@ -1,6 +1,6 @@
 //! Which steps of an item a next try holds ([`TriedStep`]), and the steps towards the folder
 //! and of the rows that wait for theirs (`hold_steps_until_next_try`). A step towards
-//! OneDrive is held where everything that is not sent is decided
+//! the cloud is held where everything that is not sent is decided
 //! (`sending_obstacle`). A decision of values the plan was
 //! given; it reads no row.
 
@@ -14,9 +14,9 @@ use crate::model::LocalItemId;
 /// The steps of an item a try that failed was a try of: what its next try holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum TriedStep {
-    /// What is sent of the item: any step towards OneDrive. A request that failed says
+    /// What is sent of the item: any step towards the cloud. A request that failed says
     /// that the next one, whatever it sends of the item, waits.
-    TowardsOneDrive,
+    TowardsCloud,
     /// One step towards the folder, by its kind.
     TowardsFolder(FolderStepKind),
     /// One step of the rows alone, by its kind.
@@ -27,7 +27,7 @@ impl TriedStep {
     /// What a try of `step` is a try of.
     pub fn of(step: &SyncStep) -> Self {
         match step {
-            SyncStep::OneDrive(_) => TriedStep::TowardsOneDrive,
+            SyncStep::Cloud(_) => TriedStep::TowardsCloud,
             SyncStep::Folder(step) => TriedStep::TowardsFolder(step.kind()),
             SyncStep::Row(step) => TriedStep::OfRows(step.kind()),
         }

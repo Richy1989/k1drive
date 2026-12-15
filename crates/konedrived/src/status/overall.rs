@@ -64,7 +64,7 @@ pub fn reason(sign_in: SignInState, s: &SyncSnapshot, downloads: usize) -> Reaso
     }
     let sync = decide_sync_reason(s, downloads);
     match sync {
-        // A pause, the account's own hold and OneDrive's wait rank over trouble that does
+        // A pause, the account's own hold and the cloud's wait rank over trouble that does
         // not stop the folder. While the first listing runs, that trouble is not counted:
         // the listing is what the account is doing.
         Reason::Paused | Reason::HeldBack | Reason::Throttled | Reason::Listing => sync,
@@ -99,7 +99,7 @@ fn decide_sync_reason(s: &SyncSnapshot, downloads: usize) -> Reason {
     if !s.pause.held_back.is_empty() {
         return Reason::HeldBack;
     }
-    // OneDrive asked the account to wait: nothing is listed or moved until then, whatever
+    // The cloud asked the account to wait: nothing is listed or moved until then, whatever
     // the account was doing, and what its uploads' hold says is this very wait.
     if s.transfers.throughput.retry_after > 0 {
         return Reason::Throttled;

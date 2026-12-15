@@ -3,12 +3,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
+use konedrive_onedrive::quickxor::QuickXor;
 use konedrive_tree::{ConfirmedItem, ContentVersion, ItemPlace, ItemVersions, LocalItemId, LocalVersionChange, StepCommitOutcome};
 
 use super::*;
 use crate::fake_onedrive::qx;
 use crate::sync_parts::step_outcome::{StepObstacle, StepTrouble};
-use crate::mount::item_fixture::{DiskMarksRead, ItemFixture, ONEDRIVE_MTIME, START_TIME};
+use crate::mount::item_fixture::{DiskMarksRead, ItemFixture, CLOUD_MTIME, START_TIME};
 
 fn make_content_files(fixture: &ItemFixture) -> Arc<ItemContentFiles> {
     Arc::new(ItemContentFiles::new(Arc::clone(&fixture.place_changes), fixture.store_path.clone(), Arc::clone(&fixture.item_handles)))
@@ -26,13 +27,13 @@ fn mark<T: Send + 'static>(fixture: &ItemFixture, content_files: &Arc<ItemConten
     fixture.run_on_mount_like_thread(move || mark(&content_files))
 }
 
-fn confirmed_file(path: &str, content: &[u8], ctag: &str, mtime: i64) -> ConfirmedItem {
+fn confirmed_file(path: &str, content: &[u8], content_tag: &str, mtime: i64) -> ConfirmedItem {
     ConfirmedItem {
-        item: ItemFixture::onedrive_reference_of(path),
-        parent: ItemFixture::onedrive_reference_of(""),
+        item: ItemFixture::cloud_reference_of(path),
+        parent: ItemFixture::cloud_reference_of(""),
         name: path.into(),
-        content: Some(ContentVersion::Hashed { size: content.len() as u64, mtime, mtime_nsec: 0, hash: Some(qx(content)), ctag: Some(ctag.to_owned()) }),
-        etag: "e-sent".into(),
+        content: Some(ContentVersion::Hashed { size: content.len() as u64, mtime, mtime_nsec: 0, hash: Some(qx(content).into()), content_tag: Some(content_tag.into()) }),
+        item_tag: "e-sent".into(),
     }
 }
 
@@ -41,12 +42,12 @@ fn disk_mtime(fixture: &ItemFixture, path: &str) -> i64 {
 }
 
 fn unmarked() -> DiskMarksRead {
-    DiskMarksRead { onedrive_item_id: None, is_whole: false, ctag: None }
+    DiskMarksRead { cloud_item_id: None, is_whole: false, content_tag: None }
 }
 
 #[test]
 fn a_file_has_the_size_and_time_of_a_content_by_its_size_its_seconds_and_the_nanoseconds_the_content_has() {
-    let whole_seconds = ContentVersion::Hashed { size: 3, mtime: 100, mtime_nsec: 0, hash: None, ctag: None };
+    let whole_seconds = ContentVersion::Hashed { size: 3, mtime: 100, mtime_nsec: 0, hash: None, content_tag: None };
     let with_nanoseconds = ContentVersion::ChangedHere { size: 3, mtime: 100, mtime_nsec: 7, change_count: 1 };
     assert!(has_size_and_time_of(&whole_seconds, 3, 100, 0));
     assert!(has_size_and_time_of(&whole_seconds, 3, 100, 999), "a content told in whole seconds asks no nanoseconds");
@@ -59,7 +60,7 @@ fn a_file_has_the_size_and_time_of_a_content_by_its_size_its_seconds_and_the_nan
 #[test]
 fn the_content_is_opened_at_the_path_of_the_local_version() {
     let fixture = ItemFixture::new();
-    fixture.show_onedrive_directory("docs");
+    fixture.show_cloud_directory("docs");
     let made = fixture.make_own_file("docs/report.txt", b"the report");
     let content_files = make_content_files(&fixture);
 
@@ -182,7 +183,7 @@ fn a_fragment_read_after_the_file_changed_says_so() {
     fixture.set_disk_mtime("report.txt", START_TIME + 60);
 
     assert_eq!(opened.read_fragment(0, 10).err(), Some(StepTrouble::Obstacle(StepObstacle::ContentChanged)), "the same size at another time");
-    assert_eq!(opened.hash().err(), Some(StepTrouble::Obstacle(StepObstacle::ContentChanged)));
+    assert_eq!(opened.hash(Box::new(QuickXor::new())).err(), Some(StepTrouble::Obstacle(StepObstacle::ContentChanged)));
 
     fs::write(fixture.disk_path("report.txt"), b"short").expect("the file is written by hand");
     fixture.set_disk_mtime("report.txt", START_TIME);
@@ -198,25 +199,25 @@ fn the_hash_of_the_content_is_the_quickxorhash_of_its_bytes() {
     let content_files = make_content_files(&fixture);
     let opened = open_to_send(&fixture, &content_files, &ItemVersions::of(&made)).expect("the local content is opened");
 
-    assert_eq!(opened.hash().expect("the hash"), qx(&content));
+    assert_eq!(opened.hash(Box::new(QuickXor::new())).expect("the hash").as_str(), qx(&content));
 
     let empty = fixture.make_own_file("empty.bin", b"");
     let opened = open_to_send(&fixture, &content_files, &ItemVersions::of(&empty)).expect("an empty content is opened");
-    assert_eq!(opened.hash().expect("the hash of nothing"), qx(b""));
+    assert_eq!(opened.hash(Box::new(QuickXor::new())).expect("the hash of nothing").as_str(), qx(b""));
 }
 
 #[test]
-fn a_sent_file_is_marked_with_the_item_id_the_whole_copy_state_and_the_ctag() {
+fn a_sent_file_is_marked_with_the_item_id_the_whole_copy_state_and_the_content_tag() {
     let fixture = ItemFixture::new();
     let made = fixture.make_own_file("report.txt", b"the report");
     let content_files = make_content_files(&fixture);
     let opened = open_to_send(&fixture, &content_files, &ItemVersions::of(&made)).expect("the local content is opened");
-    let sent = confirmed_file("report.txt", b"the report", "c-sent", ONEDRIVE_MTIME);
+    let sent = confirmed_file("report.txt", b"the report", "c-sent", CLOUD_MTIME);
 
     content_files.mark_sent_file(&opened, &sent).expect("the sent file is marked");
 
-    assert_eq!(fixture.read_disk_marks("report.txt"), DiskMarksRead { onedrive_item_id: Some("report.txt".into()), is_whole: true, ctag: Some("c-sent".into()) });
-    assert_eq!(disk_mtime(&fixture, "report.txt"), ONEDRIVE_MTIME, "the file has the time of the content the row has from now on");
+    assert_eq!(fixture.read_disk_marks("report.txt"), DiskMarksRead { cloud_item_id: Some("report.txt".into()), is_whole: true, content_tag: Some("c-sent".into()) });
+    assert_eq!(disk_mtime(&fixture, "report.txt"), CLOUD_MTIME, "the file has the time of the content the row has from now on");
     assert_eq!(fixture.read_disk_file("report.txt").as_deref(), Some(&b"the report"[..]));
 }
 
@@ -228,7 +229,7 @@ fn a_sent_file_that_changed_since_is_not_marked() {
     let opened = open_to_send(&fixture, &content_files, &ItemVersions::of(&made)).expect("the local content is opened");
     fixture.change_file_here(made.local_item_id, b"another report");
 
-    content_files.mark_sent_file(&opened, &confirmed_file("report.txt", b"the report", "c-sent", ONEDRIVE_MTIME)).expect("nothing to mark is no failure");
+    content_files.mark_sent_file(&opened, &confirmed_file("report.txt", b"the report", "c-sent", CLOUD_MTIME)).expect("nothing to mark is no failure");
 
     assert_eq!(fixture.read_disk_marks("report.txt"), unmarked(), "the file holds another content than was sent");
     assert_eq!(disk_mtime(&fixture, "report.txt"), START_TIME);
@@ -242,25 +243,25 @@ fn a_file_freed_or_renamed_during_its_upload_is_marked_through_its_descriptor() 
     let opened = open_to_send(&fixture, &content_files, &ItemVersions::of(&made)).expect("the local content is opened");
     rename_in_root(&fixture, made.local_item_id, "report.txt", "moved.txt");
 
-    content_files.mark_sent_file(&opened, &confirmed_file("report.txt", b"the report", "c-sent", ONEDRIVE_MTIME)).expect("the sent file is marked");
+    content_files.mark_sent_file(&opened, &confirmed_file("report.txt", b"the report", "c-sent", CLOUD_MTIME)).expect("the sent file is marked");
 
-    assert_eq!(fixture.read_disk_marks("moved.txt"), DiskMarksRead { onedrive_item_id: Some("report.txt".into()), is_whole: true, ctag: Some("c-sent".into()) }, "marked where it is by now");
+    assert_eq!(fixture.read_disk_marks("moved.txt"), DiskMarksRead { cloud_item_id: Some("report.txt".into()), is_whole: true, content_tag: Some("c-sent".into()) }, "marked where it is by now");
 
     // Removed from its directory: the marks go to the file the descriptor holds, and nowhere else.
     let other = fixture.make_own_file("other.txt", b"the other");
     let opened = open_to_send(&fixture, &content_files, &ItemVersions::of(&other)).expect("the local content is opened");
     fs::remove_file(fixture.disk_path("other.txt")).expect("the file is removed");
     fixture.write_disk_file("other.txt", b"a new file");
-    content_files.mark_sent_file(&opened, &confirmed_file("other.txt", b"the other", "c-other", ONEDRIVE_MTIME)).expect("a file that has no name is marked all the same");
+    content_files.mark_sent_file(&opened, &confirmed_file("other.txt", b"the other", "c-other", CLOUD_MTIME)).expect("a file that has no name is marked all the same");
     assert_eq!(fixture.read_disk_marks("other.txt"), unmarked(), "what has the name now is another file");
 }
 
 #[test]
-fn a_directory_made_in_onedrive_is_marked_with_its_item_id_when_it_is_on_disk() {
+fn a_directory_made_in_cloud_is_marked_with_its_item_id_when_it_is_on_disk() {
     let fixture = ItemFixture::new();
     let made = fixture.make_own_directory("photos");
     let content_files = make_content_files(&fixture);
-    let (versions, confirmed) = (ItemVersions::of(&made), ConfirmedItem { item: ItemFixture::onedrive_reference_of("photos"), parent: ItemFixture::onedrive_reference_of(""), name: "photos".into(), content: None, etag: "e-photos".into() });
+    let (versions, confirmed) = (ItemVersions::of(&made), ConfirmedItem { item: ItemFixture::cloud_reference_of("photos"), parent: ItemFixture::cloud_reference_of(""), name: "photos".into(), content: None, item_tag: "e-photos".into() });
 
     let (step, answer) = (versions.clone(), confirmed.clone());
     mark(&fixture, &content_files, move |content_files| content_files.mark_made_directory(&step, &answer)).expect("a directory with no binding is left");
@@ -271,7 +272,7 @@ fn a_directory_made_in_onedrive_is_marked_with_its_item_id_when_it_is_on_disk() 
     assert_eq!(committed, StepCommitOutcome::Written);
     let (step, answer) = (versions.clone(), confirmed.clone());
     mark(&fixture, &content_files, move |content_files| content_files.mark_made_directory(&step, &answer)).expect("the made directory is marked");
-    assert_eq!(fixture.read_disk_marks("photos"), DiskMarksRead { onedrive_item_id: Some("photos".into()), is_whole: false, ctag: None });
+    assert_eq!(fixture.read_disk_marks("photos"), DiskMarksRead { cloud_item_id: Some("photos".into()), is_whole: false, content_tag: None });
 
     // One that is not on disk has nothing to mark.
     fs::remove_dir(fixture.disk_path("photos")).expect("the directory is removed by hand");
@@ -279,10 +280,10 @@ fn a_directory_made_in_onedrive_is_marked_with_its_item_id_when_it_is_on_disk() 
 }
 
 #[test]
-fn what_the_two_sides_agree_on_is_marked_as_the_whole_copy_with_the_bindings_id_and_the_ctag() {
+fn what_the_two_sides_agree_on_is_marked_as_the_whole_copy_with_the_bindings_id_and_the_content_tag() {
     let fixture = ItemFixture::new();
-    let directory = fixture.show_onedrive_directory("docs");
-    let file = fixture.show_onedrive_file("docs/report.txt", b"the report");
+    let directory = fixture.show_cloud_directory("docs");
+    let file = fixture.show_cloud_file("docs/report.txt", b"the report");
     fixture.land_copy(file.local_item_id, b"the report");
     fixture.write_disk_marks("docs", &unmarked());
     fixture.write_disk_marks("docs/report.txt", &unmarked());
@@ -293,16 +294,16 @@ fn what_the_two_sides_agree_on_is_marked_as_the_whole_copy_with_the_bindings_id_
     mark(&fixture, &content_files, move |content_files| content_files.mark_agreed_content(file_id)).expect("the file is marked");
     mark(&fixture, &content_files, move |content_files| content_files.mark_agreed_content(directory_id)).expect("the directory is marked");
 
-    let ctag = format!("c-{}", qx(b"the report"));
-    assert_eq!(fixture.read_disk_marks("docs/report.txt"), DiskMarksRead { onedrive_item_id: Some("docs!report.txt".into()), is_whole: true, ctag: Some(ctag) });
-    assert_eq!(disk_mtime(&fixture, "docs/report.txt"), ONEDRIVE_MTIME, "the time of the content agreed on");
-    assert_eq!(fixture.read_disk_marks("docs"), DiskMarksRead { onedrive_item_id: Some("docs".into()), is_whole: false, ctag: None });
+    let content_tag = format!("c-{}", qx(b"the report"));
+    assert_eq!(fixture.read_disk_marks("docs/report.txt"), DiskMarksRead { cloud_item_id: Some("docs!report.txt".into()), is_whole: true, content_tag: Some(content_tag.into()) });
+    assert_eq!(disk_mtime(&fixture, "docs/report.txt"), CLOUD_MTIME, "the time of the content agreed on");
+    assert_eq!(fixture.read_disk_marks("docs"), DiskMarksRead { cloud_item_id: Some("docs".into()), is_whole: false, content_tag: None });
 
-    // A file changed here since is the entry of its item of OneDrive and no whole copy.
+    // A file changed here since is the entry of its item of the cloud and no whole copy.
     fixture.change_file_here(file_id, b"changed here");
     fixture.write_disk_marks("docs/report.txt", &unmarked());
     mark(&fixture, &content_files, move |content_files| content_files.mark_agreed_content(file_id)).expect("the changed file is marked");
-    assert_eq!(fixture.read_disk_marks("docs/report.txt"), DiskMarksRead { onedrive_item_id: Some("docs!report.txt".into()), is_whole: false, ctag: None });
+    assert_eq!(fixture.read_disk_marks("docs/report.txt"), DiskMarksRead { cloud_item_id: Some("docs!report.txt".into()), is_whole: false, content_tag: None });
     assert_eq!(disk_mtime(&fixture, "docs/report.txt"), START_TIME, "its time is its own");
 }
 
@@ -310,16 +311,16 @@ fn what_the_two_sides_agree_on_is_marked_as_the_whole_copy_with_the_bindings_id_
 fn an_item_that_gave_its_binding_up_loses_its_marks() {
     let fixture = ItemFixture::new();
     let own = fixture.make_own_file("report.txt", b"the report");
-    fixture.write_disk_marks("report.txt", &DiskMarksRead { onedrive_item_id: Some("gone".into()), is_whole: true, ctag: Some("c-gone".into()) });
+    fixture.write_disk_marks("report.txt", &DiskMarksRead { cloud_item_id: Some("gone".into()), is_whole: true, content_tag: Some("c-gone".into()) });
     xattr::set(fixture.disk_path("report.txt"), konedrive_fs::placeholder::XATTR_PIN, b"1").expect("another attribute of konedrive's");
-    let bound = fixture.show_onedrive_file("kept.txt", b"kept");
+    let bound = fixture.show_cloud_file("kept.txt", b"kept");
     fixture.land_copy(bound.local_item_id, b"kept");
     let marks_of_bound = fixture.read_disk_marks("kept.txt");
     let content_files = make_content_files(&fixture);
 
     let (own_id, bound_id) = (own.local_item_id, bound.local_item_id);
-    mark(&fixture, &content_files, move |content_files| content_files.remove_onedrive_marks(own_id)).expect("the marks are taken off");
-    mark(&fixture, &content_files, move |content_files| content_files.remove_onedrive_marks(bound_id)).expect("an item with a binding is left");
+    mark(&fixture, &content_files, move |content_files| content_files.remove_cloud_marks(own_id)).expect("the marks are taken off");
+    mark(&fixture, &content_files, move |content_files| content_files.remove_cloud_marks(bound_id)).expect("an item with a binding is left");
 
     assert_eq!(fixture.read_disk_marks("report.txt"), unmarked());
     assert!(xattr::get(fixture.disk_path("report.txt"), konedrive_fs::placeholder::XATTR_PIN).expect("the attributes are read").is_some(), "what else konedrive keeps on it stays");
@@ -350,7 +351,7 @@ fn the_rows_are_read_without_waiting_for_the_stores_reading_thread() {
     let (asked, versions, directory) = (Arc::clone(&content_files), ItemVersions::of(&own), directory.local_item_id);
     let asker = std::thread::spawn(move || {
         let opened = asked.open_to_send(&versions).map(|file| file.size());
-        let marked = asked.remove_onedrive_marks(directory).map_err(|error| error.to_string());
+        let marked = asked.remove_cloud_marks(directory).map_err(|error| error.to_string());
         let _ = answer_sender.send((opened, marked));
     });
     let answered = answer.recv_timeout(Duration::from_secs(2));
@@ -366,6 +367,6 @@ fn the_time_a_file_is_given_is_its_contents_with_the_nanoseconds() {
     use std::time::Duration;
     let content = ContentVersion::ChangedHere { size: 3, mtime: 1_700_000_000, mtime_nsec: 123_456_789, change_count: 1 };
     assert_eq!(to_content_time(&content), UNIX_EPOCH + Duration::new(1_700_000_000, 123_456_789), "a file given this time has the size and the time of its content");
-    let listed = ContentVersion::Hashed { size: 3, mtime: 1_600_000_000, mtime_nsec: 0, hash: None, ctag: None };
+    let listed = ContentVersion::Hashed { size: 3, mtime: 1_600_000_000, mtime_nsec: 0, hash: None, content_tag: None };
     assert_eq!(to_content_time(&listed), UNIX_EPOCH + Duration::from_secs(1_600_000_000));
 }

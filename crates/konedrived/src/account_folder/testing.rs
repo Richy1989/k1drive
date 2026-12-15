@@ -8,7 +8,7 @@
 //! - the content sources: [`Sources`], the real ones until the test puts its own in;
 //! - the clock: [`ManualClock`], moved by hand.
 //!
-//! OneDrive itself is wiremock, or the fake OneDrive (`crate::fake_onedrive`), behind the drive a
+//! The cloud itself is wiremock, or the fake OneDrive (`crate::fake_onedrive`), behind the drive a
 //! test gives [`Builder::onedrive`].
 //!
 //! Built for the crate's tests and, with the `fault-injection` feature, for the VM suite.
@@ -20,11 +20,11 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use async_trait::async_trait;
-use konedrive_graph::drive::DriveClient;
+use konedrive_cloud::CloudDrive;
 use tokio::sync::watch;
 
 use super::registry::Registry;
-use super::wiring::{self, OneDrive, Persist, SyncPaths, Wiring};
+use super::wiring::{self, Cloud, Persist, SyncPaths, Wiring};
 use super::SyncService;
 use crate::account::quota::Quota;
 use crate::account::state::{AccountSnapshot, SignInState, StateHandle};
@@ -32,7 +32,8 @@ use crate::account::FolderAccount;
 use crate::conditions::running::Clock;
 use crate::config::ConfigStore;
 use crate::desktop::baloo::Baloo;
-use crate::content_source::graph_source::GraphSource;
+use crate::cloud_service::DriveConnection;
+use crate::content_source::cloud_source::CloudSource;
 use crate::content_source::source::{ContentSource, Fetched, SourceError};
 use crate::listing::listing_poller::Schedule;
 
@@ -175,9 +176,9 @@ impl Sources {
 }
 
 impl wiring::Sources for Sources {
-    fn onedrive(&self, drive: &DriveClient) -> Arc<dyn ContentSource> {
+    fn cloud(&self, drive: &Arc<dyn CloudDrive>) -> Arc<dyn ContentSource> {
         assert!(!self.broken.load(Ordering::SeqCst), "broken on purpose");
-        Arc::new(Replaceable { real: Arc::new(GraphSource::new(drive.clone())), instead: Arc::clone(&self.instead) })
+        Arc::new(Replaceable { real: Arc::new(CloudSource::new(Arc::clone(drive))), instead: Arc::clone(&self.instead) })
     }
 }
 
@@ -209,6 +210,14 @@ impl ContentSource for Replaceable {
 
     fn progress(&self, done: u64, size: u64) {
         self.now().progress(done, size);
+    }
+
+    fn content_hasher(&self) -> Box<dyn konedrive_cloud::ContentHasher> {
+        self.now().content_hasher()
+    }
+
+    fn content_hasher_at(&self, offset: u64) -> Option<Box<dyn konedrive_cloud::ContentHasher>> {
+        self.now().content_hasher_at(offset)
     }
 }
 
@@ -245,7 +254,7 @@ pub struct Builder {
     registry: Option<Arc<Registry>>,
     account: Option<StateHandle>,
     persist: Option<Persist>,
-    onedrive: Option<OneDrive>,
+    cloud: Option<Cloud>,
     baloo: Option<Baloo>,
     schedule: Option<Schedule>,
     clock: Option<Arc<ManualClock>>,
@@ -271,9 +280,9 @@ impl Builder {
         self
     }
 
-    /// A folder registered while signed in shows `drive`.
-    pub fn onedrive(mut self, drive: DriveClient, paths: SyncPaths) -> Self {
-        self.onedrive = Some(OneDrive { drive, paths });
+    /// A folder registered while signed in shows the drive of `connection`.
+    pub fn cloud(mut self, connection: DriveConnection, paths: SyncPaths) -> Self {
+        self.cloud = Some(Cloud { connection, paths });
         self
     }
 
@@ -309,7 +318,7 @@ impl Builder {
         };
         let sources = Arc::new(Sources::default());
         let mut wiring = Wiring {
-            onedrive: self.onedrive,
+            cloud: self.cloud,
             sources: Arc::clone(&sources) as Arc<dyn wiring::Sources>,
             ..Wiring::new(Arc::clone(&registry), Arc::clone(&account) as Arc<dyn FolderAccount>, persist.clone())
         };

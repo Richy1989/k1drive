@@ -3,7 +3,7 @@
 //! ([`PlaceRow`]) and of what the backing directory has there ([`PlaceEntry`]), with no disk
 //! and no store in it. It is the table of `docs/design/mount.md` §7.2, a row of the table an arm.
 //!
-//! A file's content is compared by its size, its time and its cTag mark, with one
+//! A file's content is compared by its size, its time and its content tag mark, with one
 //! exception: a row that still keeps the content of before a write ([`WriterAtStop::Open`])
 //! is of a file a program held open when the daemon stopped, and is changed here whatever
 //! the comparison says. A file opened for writing and never written is so sent once more.
@@ -29,7 +29,7 @@ pub(in crate::mount) enum DiskFinding {
     NothingChanged,
     /// A file or directory no row has at its place: a new item.
     Made,
-    /// A file or directory no row has at its place, marked with a OneDrive item id that no
+    /// A file or directory no row has at its place, marked with a cloud item id that no
     /// row has: a new item bound to that id. A store that was lost.
     MarkedWithoutRow,
     /// A file whose content is not the one its row has.
@@ -37,12 +37,12 @@ pub(in crate::mount) enum DiskFinding {
     /// The whole copy of a file whose row says its content is not on disk: a download that
     /// landed before its row was written.
     CopyLandedBeforeRow,
-    /// An item of OneDrive that the folder does not show any more: nothing of it is where
+    /// An item of the cloud that the folder does not show any more: nothing of it is where
     /// its row says, or an entry of the other kind is. Its local version and what was
-    /// agreed on are taken away; its binding and what OneDrive has stay. Nothing is removed
-    /// in OneDrive.
+    /// agreed on are taken away; its binding and what the cloud has stay. Nothing is removed
+    /// in the cloud.
     NotShownAnyMore,
-    /// An item OneDrive never had, with nothing where its row says: the row goes.
+    /// An item the cloud never had, with nothing where its row says: the row goes.
     Removed,
 }
 
@@ -59,7 +59,7 @@ impl DiskFinding {
     ];
 }
 
-/// Whether an item has a binding: OneDrive has it, or never had.
+/// Whether an item has a binding: the cloud has it, or never had.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ItemBinding {
     Bound,
@@ -86,7 +86,7 @@ pub(super) enum PlaceRow {
     Directory { binding: ItemBinding },
 }
 
-/// Whose the OneDrive item id is that an entry of the backing directory is marked with, as
+/// Whose cloud item id is that an entry of the backing directory is marked with, as
 /// far as the place itself tells.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum EntryMark {
@@ -113,7 +113,7 @@ pub(super) enum CopyWholeness {
 }
 
 /// Whether a file on disk has the content its row has, as far as its size, its time and its
-/// cTag mark tell ([`compare_content`]).
+/// content tag mark tell ([`compare_content`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ContentComparison {
     Same,
@@ -156,25 +156,25 @@ pub(super) struct DiskContent {
     /// Whole Unix seconds, and the nanoseconds beyond them.
     pub(super) mtime: i64,
     pub(super) mtime_nsec: u32,
-    /// The cTag the file is marked with, when it is.
-    pub(super) ctag: Option<String>,
+    /// The content tag the file is marked with, when it is.
+    pub(super) content_tag: Option<String>,
 }
 
-/// Whether the file on disk has the content `row` says: its size and its time in whole
-/// seconds are the row's, and its cTag mark is the row's cTag where both have one. A row
-/// whose content was changed here has no cTag, and the mark, which is of the copy the change
-/// began from, is not asked.
+/// Whether the file on disk has the content `row` says: its size and its time in whole seconds are
+/// the row's, and its content tag mark is the row's content tag where both have one. A row whose
+/// content was changed here has no content tag, and the mark, which is of the copy the change began
+/// from, is not asked.
 ///
-/// The cTag mark of a file that has several names is not asked either: the mark is the
+/// The content tag mark of a file that has several names is not asked either: the mark is the
 /// file's, written through whichever name was last sent or downloaded, and says nothing of
 /// the item of another name.
 pub(super) fn compare_content(row: &ContentVersion, file: &DiskContent, links: EntryLinks) -> ContentComparison {
 
-    let row_ctag = match row {
-        ContentVersion::Hashed { ctag, .. } => ctag.as_deref(),
+    let row_content_tag = match row {
+        ContentVersion::Hashed { content_tag, .. } => content_tag.as_ref().map(|tag| tag.as_str()),
         ContentVersion::ChangedHere { .. } => None,
     };
-    let is_marked_as_the_rows = match (links, row_ctag, file.ctag.as_deref()) {
+    let is_marked_as_the_rows = match (links, row_content_tag, file.content_tag.as_deref()) {
         (EntryLinks::One, Some(of_row), Some(mark)) => of_row == mark,
         _ => true,
     };
@@ -206,14 +206,14 @@ pub(super) fn decide_finding(row: PlaceRow, entry: PlaceEntry) -> DiskFinding {
         (PlaceRow::File { content_presence: NotOnDisk, .. }, PlaceEntry::File { .. }) => DiskFinding::ContentChanged,
 
         // Nothing where the row says nothing of the item is on disk: a file that is not
-        // downloaded, a directory of OneDrive, which needs none.
+        // downloaded, a directory of the cloud, which needs none.
         (PlaceRow::File { binding: Bound, content_presence: NotOnDisk, .. } | PlaceRow::Directory { binding: Bound }, PlaceEntry::Nothing) => DiskFinding::NothingChanged,
-        // Row 4: an item OneDrive has, and nothing where its copy was, or an entry of the
+        // Row 4: an item the cloud has, and nothing where its copy was, or an entry of the
         // other kind.
         (PlaceRow::File { binding: Bound, content_presence: OnDisk, .. }, PlaceEntry::Nothing)
         | (PlaceRow::File { binding: Bound, .. }, PlaceEntry::Directory { .. })
         | (PlaceRow::Directory { binding: Bound }, PlaceEntry::File { .. }) => DiskFinding::NotShownAnyMore,
-        // Row 5: an item OneDrive never had, and nothing or an entry of the other kind.
+        // Row 5: an item the cloud never had, and nothing or an entry of the other kind.
         (PlaceRow::File { binding: Unbound, .. }, PlaceEntry::Nothing | PlaceEntry::Directory { .. }) | (PlaceRow::Directory { binding: Unbound }, PlaceEntry::Nothing | PlaceEntry::File { .. }) => DiskFinding::Removed,
 
         // Row 6: an entry no row has, marked with an id no row has.

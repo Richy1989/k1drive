@@ -61,8 +61,8 @@ impl FakeOneDriveCommands {
                         content: Vec::new(),
                         hash: None,
                         size: 0,
-                        etag: format!("e-{id}"),
-                        ctag: format!("c-{id}"),
+                        item_tag: format!("e-{id}"),
+                        content_tag: format!("c-{id}"),
                         mtime: 0,
                     })
                 });

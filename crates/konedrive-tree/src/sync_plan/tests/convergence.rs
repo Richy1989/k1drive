@@ -3,31 +3,31 @@
 //! lost (`docs/design/sync.md` §10).
 //!
 //! Every row is made by an operation of [`ItemStore`](crate::ItemStore): a change of the
-//! folder by `apply`, a change of OneDrive by a listing, and what the two agree on by the
-//! commit of a step. OneDrive and the folder are nothing but those commits, given plausible
-//! answers ([`step_stand_in`]): OneDrive has what the rows say it has. The plan is given
+//! folder by `apply`, a change of the cloud by a listing, and what the two agree on by the
+//! commit of a step. The cloud and the folder are nothing but those commits, given plausible
+//! answers ([`step_stand_in`]): the cloud has what the rows say it has. The plan is given
 //! what a caller reads from the store's bounded readers ([`plan_input`]).
 //!
 //! What is asked, of every run:
 //!
 //! 1. it ends within a bound of rounds, with no step left, no fault, and no step whose
-//!    commit finds the rows changed or whose name OneDrive answers is taken: the steps of
+//!    commit finds the rows changed or whose name the cloud answers is taken: the steps of
 //!    one plan run in an order made at random;
 //! 2. the rules of the rows hold after every step;
-//! 3. at the end every item has its three versions equal but for the time of OneDrive's
+//! 3. at the end every item has its three versions equal but for the time of the cloud's
 //!    content, which the content here need not have, but an item that is left here and
 //!    what is in one;
 //! 4. nothing is lost ([`ExpectedEnd`]): every content that one side alone had, new or
 //!    changed there, is on both sides under some name; every item one side alone had is on
 //!    both sides; every item both sides had, that neither removed, still is; and what the
-//!    user made is in the folder whatever became of it in OneDrive. No removal of a
-//!    directory is such a loss: what OneDrive made in a directory that was removed here,
-//!    and the content OneDrive gave since to a file the user removed in it, the folder
+//!    user made is in the folder whatever became of it in the cloud. No removal of a
+//!    directory is such a loss: what the cloud made in a directory that was removed here,
+//!    and the content the cloud gave since to a file the user removed in it, the folder
 //!    never showed, and both are on both sides at the end;
 //! 5. a plan over every row of what has converged has no step;
 //! 6. no step leaves that must not ([`step_rules`]): asked of every step of every run, in
 //!    words of its own, beside the plan's and the commits';
-//! 7. where OneDrive is a state of its own ([`requests_in_flight`]), the rows say at the
+//! 7. where the cloud is a state of its own ([`requests_in_flight`]), the rows say at the
 //!    end what it has.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -35,13 +35,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use konedrive_reason::Reason;
 
 use super::*;
-use crate::item_store::tests::listed_drive::{listed_directory, listed_file, reference as onedrive_reference, store_with_listed_root, write_listing_of_changes};
+use crate::item_store::tests::listed_drive::{listed_directory, listed_file, reference as cloud_reference, store_with_listed_root, write_listing_of_changes};
 use crate::item_store::tests::row_rules::find_broken_rule;
 use crate::item_store::tests::shown_items::find_counts_below_not_kept;
-use crate::model::{Change, ContentPresence, Kind, LocalVersionChange};
-use crate::{ListingLink, TreeStore};
+use crate::model::{CloudChange, ContentPresence, CloudItemKind, LocalVersionChange};
+use crate::{ChangePageEnd, TreeStore};
 
-/// OneDrive in these tests: what it has, and what changes it.
+/// The cloud in these tests: what it has, and what changes it.
 mod drive;
 /// The caller of the plan in miniature: what it reads and gives.
 pub(crate) mod plan_input;
@@ -52,13 +52,13 @@ mod requests_in_flight;
 mod step_rules;
 /// Changes made at random on both sides, from a seed.
 mod random_changes;
-/// The stand-in for OneDrive and the folder: the commits of the steps.
+/// The stand-in for the cloud and the folder: the commits of the steps.
 mod step_stand_in;
 /// Sequences of changes run through the store step by step, with the state each ends in.
 mod review_sequences;
 
 use plan_input::{plan_every_item, plan_next_steps, CallerFacts};
-use drive::OneDriveChanges;
+use drive::CloudChanges;
 use random_changes::{RandomChanges, RandomSource};
 use requests_in_flight::RequestsInFlight;
 use step_stand_in::{hash_of, StepOutcome, StepStandIn};
@@ -85,10 +85,10 @@ struct World {
     what_facts_are_drawn_with: RandomSource,
     /// What must be on both sides, read after the folder was last changed while steps ran.
     expected_since_steps_ran: Option<ExpectedEnd>,
-    /// OneDrive as a state of its own ([`RunKind::RequestsInFlight`]): the requests of the
+    /// The cloud as a state of its own ([`RunKind::RequestsInFlight`]): the requests of the
     /// steps change it whatever becomes of their commits, and a listing reads it. `None`
-    /// where OneDrive is what the rows say it has.
-    drive: Option<OneDriveChanges>,
+    /// where the cloud is what the rows say it has.
+    drive: Option<CloudChanges>,
     requests: RequestsInFlight,
 }
 
@@ -101,7 +101,7 @@ fn rows(store: &mut TreeStore) -> Vec<Item> {
 /// The rows in a line each: what a failure is read by.
 fn describe_rows(rows: &[Item]) -> String {
     let place = |place: Option<&ItemPlace>| place.map_or_else(|| "-".to_owned(), |place| format!("{}/{}", place.parent_local_item_id, place.name.to_string_lossy()));
-    let content = |content: Option<&ContentVersion>| content.map_or_else(String::new, |content| format!(" {}", hash_of(content)));
+    let content = |content: Option<&ContentVersion>| content.map_or_else(String::new, |content| format!(" {}", hash_of(content).as_str()));
     let version = |version: &Option<ItemVersion>| version.as_ref().map_or_else(|| "-".to_owned(), |version| format!("{}{}", place(version.place.as_ref()), content(version.content.as_ref())));
     rows.iter()
         .map(|row| {
@@ -109,9 +109,9 @@ fn describe_rows(rows: &[Item]) -> String {
                 "  {} {:?} {} here {} | OneDrive {} | agreed {}{} | {:?}{}\n",
                 row.local_item_id,
                 row.kind,
-                row.onedrive_item.as_ref().map_or("-", |reference| reference.item_id.as_str()),
+                row.cloud_item.as_ref().map_or("-", |reference| reference.item_id.as_str()),
                 version(&row.local),
-                version(&row.onedrive),
+                version(&row.cloud),
                 place(row.synced_place.as_ref()),
                 content(row.synced_content.as_ref()),
                 row.content_presence,
@@ -161,7 +161,7 @@ impl World {
     /// The directory `step` sends its item into, when it sends one into a directory.
     fn destination_of(store: &mut TreeStore, step: &SyncStep) -> Option<LocalItemId> {
         match step {
-            SyncStep::OneDrive(OneDriveStep::MakeDirectory { parent, .. } | OneDriveStep::SendNewFile { parent, .. } | OneDriveStep::SendMove { parent, .. }) => {
+            SyncStep::Cloud(CloudStep::MakeDirectory { parent, .. } | CloudStep::SendNewFile { parent, .. } | CloudStep::SendMove { parent, .. }) => {
                 store.item_store().find_bound_item(parent).unwrap().map(|directory| directory.local_item_id)
             }
             _ => None,
@@ -187,7 +187,7 @@ impl World {
     }
 
     /// What only the caller knows, drawn at random for one round: files a program holds
-    /// open, files in their quiet time, OneDrive full. Nothing of it
+    /// open, files in their quiet time, the cloud full. Nothing of it
     /// once the rounds of drawn facts are over.
     fn draw_callers_facts(&mut self) {
         let is_drawn = self.fact_rounds_left > 0;
@@ -196,13 +196,13 @@ impl World {
         let random = &mut self.what_facts_are_drawn_with;
         self.facts.items_open_for_writing = files.iter().copied().filter(|_| is_drawn && random.below(6) == 0).collect();
         self.facts.quiet_until = files.iter().copied().filter(|_| is_drawn && random.below(6) == 0).map(|file| (file, 1000)).collect();
-        self.facts.is_onedrive_full = is_drawn && random.below(4) == 0;
+        self.facts.is_cloud_full = is_drawn && random.below(4) == 0;
     }
 
     /// Makes plans and runs their steps until a plan has none, for `rounds` rounds at most:
     /// the plan that has no step, or `None` when the last of the rounds still had one.
     /// While the caller's facts are drawn ([`RunKind::CallerFactsDrawn`]), some of the
-    /// steps towards OneDrive and towards the folder are left running for a round or two,
+    /// steps towards the cloud and towards the folder are left running for a round or two,
     /// and the folder is changed while they run.
     fn run(&mut self, rounds: usize) -> Result<Option<SyncPlan>, Failure> {
         for _ in 0..rounds {
@@ -238,7 +238,7 @@ impl World {
                 }
                 match self.run_step(step)? {
                     StepOutcome::Written => {}
-                    // OneDrive is a state of its own, and has not what the rows say: the
+                    // The cloud is a state of its own, and has not what the rows say: the
                     // items the request named are read again before the next plan.
                     StepOutcome::NotDone if self.drive.is_some() => is_refused = true,
                     StepOutcome::NotDone => return Err(format!("OneDrive refused a step of one plan: {step:?}")),
@@ -260,12 +260,12 @@ impl World {
                     self.changes.change_folder(&mut self.store);
                 }
                 let mut expected = ExpectedEnd::of(&mut self.store);
-                // A file removed here while a step runs for it: where OneDrive has it is
+                // A file removed here while a step runs for it: where the cloud has it is
                 // known once that step ended — its move into a directory that was removed
                 // here since may yet be confirmed, and its content then goes with that
                 // directory's removal, which stands.
                 for row in rows(&mut self.store).iter().filter(|row| row.local.is_none() && self.facts.items_with_running_step.contains(&row.local_item_id)) {
-                    expected.contents.retain(|content| Some(content) != content_of(&row.onedrive).as_ref());
+                    expected.contents.retain(|content| Some(content) != content_of(&row.cloud).as_ref());
                 }
                 self.expected_since_steps_ran = Some(expected);
             }
@@ -281,9 +281,9 @@ impl World {
     }
 
     /// Whether `row` is of an item that is left here, or that the folder shows in one, or
-    /// that OneDrive has where the folder cannot show it: what the plan leaves as it is.
+    /// that the cloud has where the folder cannot show it: what the plan leaves as it is.
     fn is_left_as_it_is(&mut self, by_id: &BTreeMap<LocalItemId, &Item>, row: &Item) -> bool {
-        if row.onedrive.is_some() && self.store.item_store().find_folder_visibility(row.local_item_id).unwrap() == FolderVisibility::CannotBeShown {
+        if row.cloud.is_some() && self.store.item_store().find_folder_visibility(row.local_item_id).unwrap() == FolderVisibility::CannotBeShown {
             return true;
         }
         let mut at = Some(row.local_item_id);
@@ -299,7 +299,7 @@ impl World {
     /// The run has ended: the two sides are equal, nothing of `expected` was lost, and a
     /// plan over every row has no step. An item is left as it is, with whatever its sides
     /// say, when it is left here or shown in a directory that is, and when it waits for
-    /// such an item: an item of OneDrive moved here into a directory that is left here
+    /// such an item: an item of the cloud moved here into a directory that is left here
     /// waits for the user, and what waits for it waits with it.
     fn check_converged(&mut self, expected: &ExpectedEnd) -> Result<(), Failure> {
         let rows = rows(&mut self.store);
@@ -327,16 +327,16 @@ impl World {
             left_as_they_are.insert(wait.item);
         }
         for row in rows.iter().filter(|row| !left_as_they_are.contains(&row.local_item_id)) {
-            let is_no_item = row.local.is_none() && row.onedrive.is_none() && row.synced_place.is_none() && row.synced_content.is_none();
-            // The time of a content here stays local: OneDrive's content is the one agreed
+            let is_no_item = row.local.is_none() && row.cloud.is_none() && row.synced_place.is_none() && row.synced_content.is_none();
+            // The time of a content here stays local: the cloud's content is the one agreed
             // on but for its time, where the two were agreed on without a file written.
             let (place, content) = (|version: &Option<ItemVersion>| version.as_ref().and_then(|version| version.place.clone()), |version: &Option<ItemVersion>| version.as_ref().and_then(|version| version.content.clone()));
             let agrees = row.local.is_some()
-                && row.onedrive.is_some()
-                && place(&row.local) == place(&row.onedrive)
+                && row.cloud.is_some()
+                && place(&row.local) == place(&row.cloud)
                 && row.synced_place == place(&row.local)
                 && row.synced_content == content(&row.local)
-                && crate::sync_plan::side_change::is_same_content_but_for_time(content(&row.onedrive).as_ref(), row.synced_content.as_ref());
+                && crate::sync_plan::side_change::is_same_content_but_for_time(content(&row.cloud).as_ref(), row.synced_content.as_ref());
             if !is_no_item && !agrees {
                 return Err(format!("item {} does not have its three versions equal but for the time of OneDrive's content, and waits for nothing", row.local_item_id));
             }
@@ -347,25 +347,25 @@ impl World {
         expected.find_loss(&rows, &left_as_they_are).map_or(Ok(()), Err)
     }
 
-    /// Changes at random: `here` of the folder, then `in_onedrive` of OneDrive, which are
+    /// Changes at random: `here` of the folder, then `in_cloud` of the cloud, which are
     /// answered as the changes a listing is to say.
-    fn make_changes(&mut self, here: usize, in_onedrive: usize) -> Vec<Change> {
+    fn make_changes(&mut self, here: usize, in_cloud: usize) -> Vec<CloudChange> {
         for _ in 0..here {
             self.changes.change_folder(&mut self.store);
         }
         self.listing_count += 1;
-        let mut drive = OneDriveChanges::of(&rows(&mut self.store), self.listing_count * 1_000_000);
+        let mut drive = CloudChanges::of(&rows(&mut self.store), self.listing_count * 1_000_000);
         self.changes.make_case_on_purpose(&mut self.store, &mut drive);
-        for _ in 0..in_onedrive {
-            self.changes.change_onedrive(&mut drive);
+        for _ in 0..in_cloud {
+            self.changes.change_cloud(&mut drive);
         }
         drive.listed
     }
 
-    /// Both sides are changed at random, a listing says OneDrive's changes, and the plan
+    /// Both sides are changed at random, a listing says the cloud's changes, and the plan
     /// runs to its end.
-    fn change_and_converge(&mut self, here: usize, in_onedrive: usize) -> Result<(), Failure> {
-        let listed = self.make_changes(here, in_onedrive);
+    fn change_and_converge(&mut self, here: usize, in_cloud: usize) -> Result<(), Failure> {
+        let listed = self.make_changes(here, in_cloud);
         write_listing_of_changes(&mut self.store, &listed);
         let expected = ExpectedEnd::of(&mut self.store);
         self.expected_since_steps_ran = None;
@@ -377,12 +377,12 @@ impl World {
     /// As [`change_and_converge`](Self::change_and_converge), with the listing written in
     /// two pages and the plan run to where it waits between them: the rows then say what a
     /// listing said so far.
-    fn change_and_converge_through_a_listing_of_two_pages(&mut self, here: usize, in_onedrive: usize) -> Result<(), Failure> {
-        let listed = self.make_changes(here, in_onedrive);
+    fn change_and_converge_through_a_listing_of_two_pages(&mut self, here: usize, in_cloud: usize) -> Result<(), Failure> {
+        let listed = self.make_changes(here, in_cloud);
         let (first, second) = listed.split_at(listed.len() / 2);
         let listing = self.store.item_store().begin_delta_listing().unwrap();
-        let outcome = self.store.item_store().write_listed_changes(listing.id, first, listing.began_at_count, &ListingLink::NextLink("next".into())).unwrap();
-        assert!(outcome.is_link_written());
+        let outcome = self.store.item_store().write_listed_changes(listing.id, first, listing.began_at_count, &ChangePageEnd::NextPage("next".into())).unwrap();
+        assert!(outcome.is_cursor_written());
         // What the plan can do meanwhile, it does; what it cannot judge yet waits, for the
         // listing, for the user, or for an item that does.
         let waiting = self.run_to_the_end()?;
@@ -397,15 +397,15 @@ impl World {
                 return Err(format!("while a listing is under way item {} waits for nothing that ends: {:?}, at last {reason:?}", wait.item, wait.reason));
             }
         }
-        // The second page is fetched now, and says OneDrive as it is now: the steps that ran
+        // The second page is fetched now, and says the cloud as it is now: the steps that ran
         // since the first page changed it, and the other client makes the rest of its
-        // changes in what they left, each where OneDrive's rules still let it.
+        // changes in what they left, each where the cloud's rules still let it.
         self.listing_count += 1;
-        let mut drive = OneDriveChanges::of(&rows(&mut self.store), self.listing_count * 1_000_000);
+        let mut drive = CloudChanges::of(&rows(&mut self.store), self.listing_count * 1_000_000);
         second.iter().for_each(|change| drive.make_again(change));
         let fetch_began_at_count = self.store.item_store().confirmation_count().unwrap();
-        let outcome = self.store.item_store().write_listed_changes(listing.id, &drive.listed, fetch_began_at_count, &ListingLink::DeltaLink("link".into())).unwrap();
-        assert!(outcome.is_link_written() && outcome.changes.iter().all(|change| *change == crate::ListedChangeOutcome::Written), "{outcome:?}");
+        let outcome = self.store.item_store().write_listed_changes(listing.id, &drive.listed, fetch_began_at_count, &ChangePageEnd::UpToDate("link".into())).unwrap();
+        assert!(outcome.is_cursor_written() && outcome.changes.iter().all(|change| *change == crate::ListedChangeOutcome::Written), "{outcome:?}");
         let expected = ExpectedEnd::of(&mut self.store);
         self.run_to_the_end()?;
         self.check_converged(&expected)
@@ -420,34 +420,34 @@ impl World {
 ///   file is new or changed there: it must be on both sides at the end, under some name.
 ///   (A content that was agreed on and that one side replaced or removed may go: that is
 ///   the change.)
-/// - *Items.* An item the folder shows and OneDrive never had, and one OneDrive has and
+/// - *Items.* An item the folder shows and the cloud never had, and one cloud has and
 ///   the folder never showed, must be on both sides at the end. What the user made must be
 ///   in the folder at the end whatever else: also where it waits for the user for good, in
-///   a directory the folder cannot show as OneDrive has it.
+///   a directory the folder cannot show as the cloud has it.
 /// - *What both sides have* and neither removed must be on both sides at the end: the
-///   plan's first duty. Not asked of an item in a directory OneDrive removed, which goes
+///   plan's first duty. Not asked of an item in a directory the cloud removed, which goes
 ///   with it when it is clean, nor of one the folder cannot show.
-/// - *What OneDrive removed and the folder changed*: a file whose content was changed here,
+/// - *What the cloud removed and the folder changed*: a file whose content was changed here,
 ///   or that was moved here with its content on disk, is sent again, and is on both sides
 ///   at the end.
 ///
-/// Not left out: what OneDrive has below a directory that was removed here and that the
-/// folder never showed — an item, or the content OneDrive gave since to a file the user
+/// Not left out: what the cloud has below a directory that was removed here and that the
+/// folder never showed — an item, or the content the cloud gave since to a file the user
 /// removed —, which no removal takes. Left out: what is left here, which is never sent,
-/// with what the folder shows in a directory that is left here: an item of OneDrive moved
+/// with what the folder shows in a directory that is left here: an item of the cloud moved
 /// here into one waits for the user, with all of it.
 struct ExpectedEnd {
     contents: BTreeSet<String>,
     /// The contents of the files the folder alone has: of what the user made.
     contents_of_new_items: BTreeSet<String>,
     new_here: BTreeSet<LocalItemId>,
-    new_in_onedrive: Vec<OneDriveItemReference>,
+    new_in_cloud: Vec<CloudItemReference>,
     on_both_sides: BTreeSet<LocalItemId>,
     sent_again: BTreeSet<LocalItemId>,
 }
 
 fn content_of(version: &Option<ItemVersion>) -> Option<String> {
-    version.as_ref().and_then(|version| version.content.as_ref()).map(hash_of)
+    version.as_ref().and_then(|version| version.content.as_ref()).map(|content| hash_of(content).into_string())
 }
 
 impl ExpectedEnd {
@@ -455,7 +455,7 @@ impl ExpectedEnd {
         let rows = rows(store);
         let by_id: BTreeMap<LocalItemId, &Item> = rows.iter().map(|row| (row.local_item_id, row)).collect();
         let cannot_be_shown: BTreeSet<LocalItemId> =
-            rows.iter().filter(|row| row.onedrive.is_some() && store.item_store().find_folder_visibility(row.local_item_id).unwrap() != FolderVisibility::CanBeShown).map(|row| row.local_item_id).collect();
+            rows.iter().filter(|row| row.cloud.is_some() && store.item_store().find_folder_visibility(row.local_item_id).unwrap() != FolderVisibility::CanBeShown).map(|row| row.local_item_id).collect();
         // Left here, or shown in a directory that is: left as it is, with all of it.
         let mut is_left_as_it_is = |row: &Item| {
             let mut at = Some(row.local_item_id);
@@ -468,44 +468,44 @@ impl ExpectedEnd {
             }
             false
         };
-        // Shown in a directory OneDrive removed, at any depth: it goes with it when clean.
-        let is_in_directory_onedrive_removed = |row: &Item| {
+        // Shown in a directory the cloud removed, at any depth: it goes with it when clean.
+        let is_in_directory_cloud_removed = |row: &Item| {
             let directory_of = |row: &Item| row.local.as_ref().and_then(|local| local.place.as_ref()).and_then(|place| by_id.get(&place.parent_local_item_id).copied());
             let mut above = directory_of(row);
             for _ in 0..rows.len() {
                 let Some(directory) = above else { break };
-                if directory.onedrive.is_none() && directory.local_item_id != ROOT {
+                if directory.cloud.is_none() && directory.local_item_id != ROOT {
                     return true;
                 }
                 above = directory_of(directory);
             }
             false
         };
-        let mut expected = Self { contents: BTreeSet::new(), contents_of_new_items: BTreeSet::new(), new_here: BTreeSet::new(), new_in_onedrive: Vec::new(), on_both_sides: BTreeSet::new(), sent_again: BTreeSet::new() };
+        let mut expected = Self { contents: BTreeSet::new(), contents_of_new_items: BTreeSet::new(), new_here: BTreeSet::new(), new_in_cloud: Vec::new(), on_both_sides: BTreeSet::new(), sent_again: BTreeSet::new() };
         for row in rows.iter().filter(|row| row.local_item_id != ROOT) {
-            let agreed_on = row.synced_content.as_ref().map(hash_of);
+            let agreed_on = row.synced_content.as_ref().map(|content| hash_of(content).into_string());
             if is_left_as_it_is(row) {
                 continue;
             }
             if row.local.is_some() {
                 expected.contents.extend(content_of(&row.local).filter(|content| Some(content) != agreed_on.as_ref()));
-                if row.onedrive_item.is_none() {
+                if row.cloud_item.is_none() {
                     expected.new_here.insert(row.local_item_id);
                     expected.contents_of_new_items.extend(content_of(&row.local));
                 }
-                if row.onedrive.is_some() && !cannot_be_shown.contains(&row.local_item_id) && !is_in_directory_onedrive_removed(row) {
+                if row.cloud.is_some() && !cannot_be_shown.contains(&row.local_item_id) && !is_in_directory_cloud_removed(row) {
                     expected.on_both_sides.insert(row.local_item_id);
                 }
                 let is_changed_here = content_of(&row.local) != agreed_on;
                 let is_moved_here_on_disk = row.local.as_ref().and_then(|local| local.place.as_ref()) != row.synced_place.as_ref() && row.content_presence == ContentPresence::OnDisk;
-                if row.kind == ItemKind::File && row.onedrive.is_none() && row.synced_place.is_some() && (is_changed_here || is_moved_here_on_disk) {
+                if row.kind == ItemKind::File && row.cloud.is_none() && row.synced_place.is_some() && (is_changed_here || is_moved_here_on_disk) {
                     expected.sent_again.insert(row.local_item_id);
                 }
             }
-            if row.onedrive.is_some() {
-                expected.contents.extend(content_of(&row.onedrive).filter(|content| Some(content) != agreed_on.as_ref()));
+            if row.cloud.is_some() {
+                expected.contents.extend(content_of(&row.cloud).filter(|content| Some(content) != agreed_on.as_ref()));
                 if row.local.is_none() && row.synced_place.is_none() && row.synced_content.is_none() {
-                    expected.new_in_onedrive.extend(row.onedrive_item.clone());
+                    expected.new_in_cloud.extend(row.cloud_item.clone());
                 }
             }
         }
@@ -517,17 +517,17 @@ impl ExpectedEnd {
     /// them has on a side is not asked to be on the other.
     fn find_loss(&self, rows: &[Item], left_as_they_are: &BTreeSet<LocalItemId>) -> Option<Failure> {
         let here: BTreeSet<String> = rows.iter().filter_map(|row| content_of(&row.local)).collect();
-        let in_onedrive: BTreeSet<String> = rows.iter().filter_map(|row| content_of(&row.onedrive)).collect();
+        let in_cloud: BTreeSet<String> = rows.iter().filter_map(|row| content_of(&row.cloud)).collect();
         let left: Vec<&Item> = rows.iter().filter(|row| left_as_they_are.contains(&row.local_item_id)).collect();
-        // What is left here for good is never sent; an item OneDrive has that waits for the
+        // What is left here for good is never sent; an item the cloud has that waits for the
         // user with its place has its content sent all the same.
-        let is_left_here = |content: &String| left.iter().any(|row| row.onedrive_item.is_none() && content_of(&row.local).as_ref() == Some(content));
-        let is_left_in_onedrive = |content: &String| left.iter().any(|row| content_of(&row.onedrive).as_ref() == Some(content));
+        let is_left_here = |content: &String| left.iter().any(|row| row.cloud_item.is_none() && content_of(&row.local).as_ref() == Some(content));
+        let is_left_in_cloud = |content: &String| left.iter().any(|row| content_of(&row.cloud).as_ref() == Some(content));
         for content in &self.contents {
-            if !here.contains(content) && !is_left_in_onedrive(content) {
+            if !here.contains(content) && !is_left_in_cloud(content) {
                 return Some(format!("the content {content}, which one side alone had, is not in the folder"));
             }
-            if !in_onedrive.contains(content) && !is_left_here(content) {
+            if !in_cloud.contains(content) && !is_left_here(content) {
                 return Some(format!("the content {content}, which one side alone had, is not in OneDrive"));
             }
         }
@@ -537,21 +537,21 @@ impl ExpectedEnd {
             }
         }
         for new in &self.new_here {
-            let is_on_both_sides = rows.iter().any(|row| row.local_item_id == *new && row.local.is_some() && (row.onedrive.is_some() || left_as_they_are.contains(new)));
+            let is_on_both_sides = rows.iter().any(|row| row.local_item_id == *new && row.local.is_some() && (row.cloud.is_some() || left_as_they_are.contains(new)));
             if !is_on_both_sides {
                 return Some(format!("item {new}, which the folder alone had, is not on both sides, or not in the folder"));
             }
         }
         for (items, what) in [(&self.on_both_sides, "which both sides had and neither removed"), (&self.sent_again, "which OneDrive removed and the folder changed or moved")] {
             for item in items {
-                let is_on_both_sides = rows.iter().any(|row| row.local_item_id == *item && row.local.is_some() && (row.onedrive.is_some() || left_as_they_are.contains(item)));
+                let is_on_both_sides = rows.iter().any(|row| row.local_item_id == *item && row.local.is_some() && (row.cloud.is_some() || left_as_they_are.contains(item)));
                 if !is_on_both_sides {
                     return Some(format!("item {item}, {what}, is not on both sides"));
                 }
             }
         }
-        for new in &self.new_in_onedrive {
-            let is_on_both_sides = rows.iter().any(|row| row.onedrive_item.as_ref() == Some(new) && row.onedrive.is_some() && (row.local.is_some() || left_as_they_are.contains(&row.local_item_id)));
+        for new in &self.new_in_cloud {
+            let is_on_both_sides = rows.iter().any(|row| row.cloud_item.as_ref() == Some(new) && row.cloud.is_some() && (row.local.is_some() || left_as_they_are.contains(&row.local_item_id)));
             if !is_on_both_sides {
                 return Some(format!("the item {} of OneDrive, which OneDrive alone had, is not on both sides", new.item_id.as_str()));
             }
@@ -570,10 +570,10 @@ enum RunKind {
     /// Two unsent items and two of each other kind that differs are read at first.
     FewItemsGiven,
     /// For four rounds what only the caller knows is drawn at random — files held open for
-    /// writing, files in their quiet time, OneDrive full, removals not confirmed — and
+    /// writing, files in their quiet time, the cloud full, removals not confirmed — and
     /// steps are left running for a round or two while the folder is changed again.
     CallerFactsDrawn,
-    /// OneDrive is a state of its own ([`requests_in_flight`]): requests are answered late
+    /// The cloud is a state of its own ([`requests_in_flight`]): requests are answered late
     /// or never, pages are fetched before a confirmation and written after it, and both
     /// sides go on changing what the requests are about.
     RequestsInFlight,
@@ -591,7 +591,7 @@ fn run(seed: u64, kind: RunKind, times: usize, changes: usize) -> Result<World, 
         world.facts.items_read_at_once = 2;
     }
     if kind == RunKind::RequestsInFlight {
-        world.drive = Some(OneDriveChanges::of(&rows(&mut world.store), 1_000_000_000));
+        world.drive = Some(CloudChanges::of(&rows(&mut world.store), 1_000_000_000));
     }
     for time in 0..times {
         let said_before = world.changes.said.len();
@@ -681,7 +681,7 @@ fn many_seeds_of_changes_made_at_random_converge_and_nothing_is_lost() {
 /// A world with the files `names` in the root, agreed on: their local item ids.
 fn world_with_files(names: &[&str]) -> (World, Vec<LocalItemId>) {
     let mut world = World::new(1);
-    let listed: Vec<Change> = names.iter().enumerate().map(|(number, name)| listed_file(&format!("C{number}"), "R", name, (500 + number as u64, &format!("h{}-1000", 500 + number)), "e")).collect();
+    let listed: Vec<CloudChange> = names.iter().enumerate().map(|(number, name)| listed_file(&format!("C{number}"), "R", name, (500 + number as u64, &format!("h{}-1000", 500 + number)), "e")).collect();
     write_listing_of_changes(&mut world.store, &listed);
     let expected = ExpectedEnd::of(&mut world.store);
     world.run_to_the_end().and_then(|_| world.check_converged(&expected)).unwrap_or_else(|failure| panic!("{failure}"));
@@ -697,9 +697,9 @@ fn rotate_names_here(world: &mut World, items: &[LocalItemId]) {
     }
 }
 
-/// The names of the files `C<first>` … `C<last>` in OneDrive go round by `by`, as a listing
+/// The names of the files `C<first>` … `C<last>` in the cloud go round by `by`, as a listing
 /// says it: each has the name the file `by` after it had.
-fn rotate_names_in_onedrive(names: &[&str], numbers: std::ops::Range<usize>, by: usize) -> Vec<Change> {
+fn rotate_names_in_cloud(names: &[&str], numbers: std::ops::Range<usize>, by: usize) -> Vec<CloudChange> {
     let count = numbers.len();
     numbers.clone().enumerate().map(|(at, number)| listed_file(&format!("C{number}"), "R", names[numbers.start + (at + by) % count], (500 + number as u64, &format!("h{}-1000", 500 + number)), "e-rotated")).collect()
 }
@@ -714,11 +714,11 @@ fn names_here(world: &mut World, items: &[LocalItemId]) -> Vec<String> {
 fn circles_of_four_and_more_names_and_several_circles_at_once_converge() {
     let names = ["n0", "n1", "n2", "n3", "n4", "m0", "m1", "m2", "m3", "k0", "k1", "k2", "k3"];
     let (mut world, ids) = world_with_files(&names);
-    // Five names go round here; four in OneDrive; and four on both sides, the other way.
+    // Five names go round here; four in the cloud; and four on both sides, the other way.
     rotate_names_here(&mut world, &ids[0..5]);
-    let mut listed = rotate_names_in_onedrive(&names, 5..9, 1);
+    let mut listed = rotate_names_in_cloud(&names, 5..9, 1);
     rotate_names_here(&mut world, &ids[9..13]);
-    listed.extend(rotate_names_in_onedrive(&names, 9..13, 3));
+    listed.extend(rotate_names_in_cloud(&names, 9..13, 3));
     write_listing_of_changes(&mut world.store, &listed);
     let expected = ExpectedEnd::of(&mut world.store);
     world.run_to_the_end().and_then(|_| world.check_converged(&expected)).unwrap_or_else(|failure| panic!("{failure}\n{}", describe_rows(&rows(&mut world.store))));
@@ -727,19 +727,19 @@ fn circles_of_four_and_more_names_and_several_circles_at_once_converge() {
 }
 
 /// Directories moved into one another on the two sides, four in a ring: each was moved
-/// into the next, two of the moves here and two in OneDrive. OneDrive's moves stand, and
+/// into the next, two of the moves here and two in the cloud. The cloud's moves stand, and
 /// the moves here that would close the ring are taken back.
 #[test]
 fn directories_moved_into_one_another_in_a_ring_of_four_converge() {
     let mut world = World::new(1);
-    let listed: Vec<Change> = (0..4).map(|number| listed_directory(&format!("G{number}"), "R", &format!("ring{number}"), "e")).collect();
+    let listed: Vec<CloudChange> = (0..4).map(|number| listed_directory(&format!("G{number}"), "R", &format!("ring{number}"), "e")).collect();
     write_listing_of_changes(&mut world.store, &listed);
     world.run_to_the_end().unwrap_or_else(|failure| panic!("{failure}"));
     let ids: Vec<LocalItemId> = (0..4).map(|number| world.store.item_store().find_item_at(ROOT, format!("ring{number}").as_ref()).unwrap().expect("shown").local_item_id).collect();
     for number in [0, 2] {
         world.store.item_store().apply(&LocalVersionChange::Moved { item: ids[number], place: place(ids[number + 1], &format!("ring{number}")), is_name_ignored: false }).unwrap();
     }
-    let listed: Vec<Change> = [1, 3].iter().map(|number| listed_directory(&format!("G{number}"), &format!("G{}", (number + 1) % 4), &format!("ring{number}"), "e-moved")).collect();
+    let listed: Vec<CloudChange> = [1, 3].iter().map(|number| listed_directory(&format!("G{number}"), &format!("G{}", (number + 1) % 4), &format!("ring{number}"), "e-moved")).collect();
     write_listing_of_changes(&mut world.store, &listed);
     let expected = ExpectedEnd::of(&mut world.store);
     world.run_to_the_end().and_then(|_| world.check_converged(&expected)).unwrap_or_else(|failure| panic!("{failure}\n{}", describe_rows(&rows(&mut world.store))));
@@ -750,7 +750,7 @@ fn directories_moved_into_one_another_in_a_ring_of_four_converge() {
 /// A listing that has ended names two files in one directory under names
 /// that fold to one. Both are shown, and nothing asks for a listing again.
 #[test]
-fn two_files_onedrive_lists_under_names_that_fold_to_one_are_both_shown() {
+fn two_files_cloud_lists_under_names_that_fold_to_one_are_both_shown() {
     let mut world = World::new(1);
     let listed = [listed_file("U1", "R", "\u{e9}clair", (701, "h701-1000"), "e"), listed_file("U2", "R", "e\u{301}clair", (702, "h702-1000"), "e")];
     write_listing_of_changes(&mut world.store, &listed);
@@ -787,6 +787,6 @@ fn a_file_moved_out_of_a_removed_directory_survives_the_removal_while_a_step_run
         world.run_to_the_end().and_then(|_| world.check_converged(&expected)).unwrap_or_else(|failure| panic!("seed {seed}: {failure}\n{}", describe_rows(&rows(&mut world.store))));
         let kept = world.store.item_store().find_item(kept).unwrap().expect("its row");
         assert_eq!(kept.local.as_ref().and_then(|local| local.place.clone()), Some(place(ROOT, "kept.txt")));
-        assert!(kept.onedrive.is_some() && world.store.item_store().find_item_at(ROOT, "a2".as_ref()).unwrap().is_none());
+        assert!(kept.cloud.is_some() && world.store.item_store().find_item_at(ROOT, "a2".as_ref()).unwrap().is_none());
     }
 }

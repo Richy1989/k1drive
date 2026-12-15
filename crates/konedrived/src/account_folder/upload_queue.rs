@@ -32,7 +32,7 @@ pub struct Change {
     pub(crate) next_try: i64,
 }
 
-/// A file kept back from OneDrive, and why (`NotUploaded()`, `NotUploadedFiles()`).
+/// A file kept back from the cloud, and why (`NotUploaded()`, `NotUploadedFiles()`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct KeptBack {
     /// The full path.
@@ -63,12 +63,12 @@ impl SyncService {
         let folder = self.require_record()?.root.path;
         let view = self.view();
         let Some(parts) = view.parts else { return Err(self.sync_not_running()) };
-        let sources = match (&view.sending_holds, &view.onedrive_space) {
-            (Some(sending_holds), Some(onedrive_space)) => {
+        let sources = match (&view.sending_holds, &view.cloud_space) {
+            (Some(sending_holds), Some(cloud_space)) => {
                 QueueSources {
                     answers: parts.published_plan.list_answers(),
                     running: parts.running_steps.list_steps(),
-                    conditions: upload_queue::read_queue_conditions(sending_holds, onedrive_space, self.clock.now()),
+                    conditions: upload_queue::read_queue_conditions(sending_holds, cloud_space, self.clock.now()),
                     parts,
                     folder,
                 }
@@ -109,7 +109,7 @@ impl SyncService {
 
     /// `NotUploaded()`: what stays on this computer and why, by path — what is never uploaded (a symlink, a file from elsewhere
     /// that is not downloaded, …) and the changes that need the user
-    /// (blocked: a name OneDrive refuses, OneDrive full).
+    /// (blocked: a name the cloud refuses, the cloud full).
     pub async fn not_uploaded(&self) -> Result<Vec<KeptBack>, SyncError> {
         let QueueSources { parts, answers, running, conditions, folder } = self.read_queue_sources()?;
         let kept_back = parts

@@ -14,9 +14,9 @@ fn sorted(mut addresses: Vec<UploadSessionAddress>) -> Vec<String> {
 /// file is dropped, the taken name among them, its session to the cancellations with the
 /// one the replaced row had; the item an upload left is left to the daemon to remove: the
 /// file has a binding now, and no step of a new file runs for it. The temporary name the
-/// replaced file was under in OneDrive is the replacing file's: it has the binding.
+/// replaced file was under in the cloud is the replacing file's: it has the binding.
 #[test]
-fn a_binding_taken_over_drops_what_was_asked_of_onedrive() {
+fn a_binding_taken_over_drops_what_was_asked_of_cloud() {
     let mut store = TreeStore::in_memory().unwrap();
     let replaced = make_file(&mut store, ROOT, "report");
     synced(&mut store, replaced, "A");
@@ -37,10 +37,10 @@ fn a_binding_taken_over_drops_what_was_asked_of_onedrive() {
 
 /// `give_up_binding` of a file: it keeps its id and its content, and every fact of an unsent
 /// change of it as the item it was bound to is dropped, its session to the cancellations.
-/// The row that takes the binding has the temporary name the item is under in OneDrive, and
+/// The row that takes the binding has the temporary name the item is under in the cloud, and
 /// nothing else.
 #[test]
-fn a_file_that_gives_its_binding_up_drops_what_was_asked_of_onedrive_for_it() {
+fn a_file_that_gives_its_binding_up_drops_what_was_asked_of_cloud_for_it() {
     let mut store = TreeStore::in_memory().unwrap();
     let file = make_file(&mut store, ROOT, "report");
     synced(&mut store, file, "A");
@@ -59,12 +59,12 @@ fn a_file_that_gives_its_binding_up_drops_what_was_asked_of_onedrive_for_it() {
     assert_eq!((kept(&store, taker), abandoned(&mut store)), (ItemMemory { temporary_name: Some(under), ..ItemMemory::default() }, vec![address("update")]));
 }
 
-/// `give_up_binding` of a directory: what was asked of the directory of OneDrive is with the
+/// `give_up_binding` of a directory: what was asked of the directory of the cloud is with the
 /// row that has its binding now — the openings in it, and the empty files of the sessions
-/// in it, which are abandoned — and what OneDrive answered about sending an item into it is
-/// dropped, a taken name and a refusal: the directory the folder shows is one OneDrive does
+/// in it, which are abandoned — and what the cloud answered about sending an item into it is
+/// dropped, a taken name and a refusal: the directory the folder shows is one cloud does
 /// not have yet. Of a file removed in it, the refusal of the removal
-/// stands: it is removed from the same directory of OneDrive.
+/// stands: it is removed from the same directory of the cloud.
 #[test]
 fn a_directory_that_gives_its_binding_up_leaves_what_was_asked_of_it_with_the_binding() {
     let mut store = TreeStore::in_memory().unwrap();
@@ -96,22 +96,22 @@ fn a_directory_that_gives_its_binding_up_leaves_what_was_asked_of_it_with_the_bi
 /// as a new item is dropped, the taken name among them, its session to the cancellations;
 /// the item an upload left is left to the daemon to remove, as wherever its file gets a
 /// binding.
-/// The openings in a directory of OneDrive that is merged are in the local directory.
+/// The openings in a directory of the cloud that is merged are in the local directory.
 #[test]
 fn items_that_are_merged_drop_the_new_items_session_and_keep_the_openings_of_the_directory() {
     let mut store = TreeStore::in_memory().unwrap();
     let local = make_file(&mut store, ROOT, "report");
     let before = remember_everything_of_a_shown_file(&mut store, local);
-    let onedrive = store.item_store().make_onedrive_item(&reference("A"), ItemKind::File).unwrap();
-    store.item_store().merge_items(local, onedrive).unwrap();
+    let cloud = store.item_store().make_cloud_item(&reference("A"), ItemKind::File).unwrap();
+    store.item_store().merge_items(local, cloud).unwrap();
     assert_eq!(kept(&store, local), ItemMemory::default());
     assert_eq!(store.step_memory().list_mismatched_item_removals(10).unwrap(), before.mismatched_item.into_iter().collect::<Vec<_>>());
     assert_eq!(abandoned(&mut store), [address("1")]);
 
     let local_directory = make_directory(&mut store, ROOT, "docs");
-    let onedrive_directory = store.item_store().make_onedrive_item(&reference("D"), ItemKind::Directory).unwrap();
-    store.step_memory().remember_upload_session_opening(local, &place(onedrive_directory, "x"), 10).unwrap();
-    store.item_store().merge_items(local_directory, onedrive_directory).unwrap();
+    let cloud_directory = store.item_store().make_cloud_item(&reference("D"), ItemKind::Directory).unwrap();
+    store.step_memory().remember_upload_session_opening(local, &place(cloud_directory, "x"), 10).unwrap();
+    store.item_store().merge_items(local_directory, cloud_directory).unwrap();
     assert_eq!(windows(&mut store, &place(local_directory, "x")), [(10, 10)]);
 }
 
@@ -121,18 +121,18 @@ fn items_that_are_merged_drop_the_new_items_session_and_keep_the_openings_of_the
 fn the_openings_in_a_row_that_had_the_roots_binding_are_in_the_root() {
     let mut store = TreeStore::in_memory().unwrap();
     let file = make_file(&mut store, ROOT, "report");
-    let listed_first = store.item_store().make_onedrive_item(&reference("R"), ItemKind::Directory).unwrap();
+    let listed_first = store.item_store().make_cloud_item(&reference("R"), ItemKind::Directory).unwrap();
     store.step_memory().remember_upload_session_opening(file, &place(listed_first, "report"), 10).unwrap();
     crate::item_store::bindings::bind_root(&store.conn, &reference("R")).unwrap();
     assert_eq!((store.item_store().find_item(listed_first).unwrap(), windows(&mut store, &place(ROOT, "report"))), (None, vec![(10, 10)]));
 }
 
 /// A directory is made here as `plans`, and is made in
-/// OneDrive under a temporary name, remembered before the request; the answer is lost. A
+/// the cloud under a temporary name, remembered before the request; the answer is lost. A
 /// listing brings the item under the temporary name, and the row is merged with the
-/// directory. The temporary name is the directory's still: it says where OneDrive has the
+/// directory. The temporary name is the directory's still: it says where the cloud has the
 /// item, which nothing agreed on says, and its step finishes the exchange. Merged with an
-/// item OneDrive has under another name, or put over the binding of another file, the
+/// item the cloud has under another name, or put over the binding of another file, the
 /// temporary name was not that item's, and goes.
 #[test]
 fn a_new_item_merged_with_the_item_under_its_temporary_name_keeps_the_name() {
@@ -147,7 +147,7 @@ fn a_new_item_merged_with_the_item_under_its_temporary_name_keeps_the_name() {
         store.item_store().merge_items(plans, listed).unwrap();
         assert_eq!(kept(&store, plans).temporary_name, is_kept.then(|| under.clone()), "merged with the item OneDrive has as {listed_name}");
     }
-    // Bound by the item's id alone, before any listing said where OneDrive has it.
+    // Bound by the item's id alone, before any listing said where the cloud has it.
     let mut store = store_with_listed_root();
     let plans = make_directory(&mut store, ROOT, "plans");
     let under = TemporaryName { name: ".swap".into(), toward: place(ROOT, "plans") };
@@ -159,8 +159,8 @@ fn a_new_item_merged_with_the_item_under_its_temporary_name_keeps_the_name() {
 }
 
 /// The item that holds a taken name gives its binding up — it was changed here and in
-/// OneDrive, and is sent again as a new item — or its file is saved over: the binding, and
-/// OneDrive's place with it, is another row's from then on. OneDrive answered nothing
+/// the cloud, and is sent again as a new item — or its file is saved over: the binding, and
+/// the cloud's place with it, is another row's from then on. The cloud answered nothing
 /// about the name, which the item of that binding holds still: the taken name stays.
 #[test]
 fn a_holder_whose_binding_moves_to_another_row_leaves_the_name_taken() {

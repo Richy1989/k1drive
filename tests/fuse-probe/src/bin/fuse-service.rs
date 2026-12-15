@@ -31,8 +31,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use fuse_probe::fake_onedrive_commands::FakeOneDriveCommands;
-use konedrive_graph::drive::{DriveClient, RetryPolicy};
-use konedrive_graph::token::StaticToken;
+use konedrive_onedrive::drive::{DriveClient, RetryPolicy};
+use konedrive_oauth::token::StaticToken;
 use konedrive_proxy::http_client::HttpClient;
 use konedrived::account::state::{AccountSnapshot, SignInState, StateHandle};
 use konedrived::account::AccountFolder;
@@ -42,6 +42,7 @@ use konedrived::daemon::stop;
 use konedrived::account_folder::SyncService;
 use konedrived::account_folder::testing;
 use konedrived::account_folder::wiring::SyncPaths;
+use konedrived::cloud_service::DriveConnection;
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 #[tokio::main]
@@ -91,7 +92,7 @@ async fn main() {
         live_drive: FAKE_DRIVE.into(),
         ..AccountSnapshot::default()
     });
-    let service = testing::wiring().account(account.clone()).persist(persist.clone()).onedrive(drive, paths).build();
+    let service = testing::wiring().account(account.clone()).persist(persist.clone()).cloud(DriveConnection::OneDrive(drive), paths).build();
     // The folder takes the account's mode before it is brought up, as the accounts manager
     // has it.
     service.follow_mode(mode).await;

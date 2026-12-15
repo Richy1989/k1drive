@@ -23,11 +23,11 @@
 //!
 //! **Not here:** `Folder.Refresh()` is `SyncTasks::refresh` (`sync_tasks::stop_order`),
 //! which wakes the plan with `WakeCause::RefreshAsked` — the plan's task makes every
-//! next try due on that cause, and forgets what OneDrive refused as not allowed.
+//! next try due on that cause, and forgets what the cloud refused as not allowed.
 //!
 //! **With no running sync** (it could not start, the folder was taken down, a change of
 //! the folder is under way) the answers are read from the store alone: the published
-//! answers and the running steps are empty, and what holds sending and whether OneDrive
+//! answers and the running steps are empty, and what holds sending and whether the cloud
 //! is full are not known ([`describe_stopped_sync`]). Every unsent item is then an entry
 //! that reads `waiting`, but what the memory keeps as refused, which reads `blocked`;
 //! the properties are empty, as the stop published them ([`publish_stopped_queue`]).
@@ -41,8 +41,8 @@
 //! **The counts** are over every unsent item, the plan's answers over the items the last
 //! plan was given. `PendingCount`/`Bytes` begin as one sum of the store (`count_unsent`);
 //! what the steps remember as refused for good or for space is counted from the memory's
-//! own lists, over every item; what the plan alone knows (a name OneDrive cannot hold, a
-//! wait for space while OneDrive is full, an item it leaves out) from the answers. An
+//! own lists, over every item; what the plan alone knows (a name the cloud cannot hold, a
+//! wait for space while the cloud is full, an item it leaves out) from the answers. An
 //! item is counted once: an answered
 //! item the memory lists too is the memory's. An item beyond the plan's reach counts as
 //! pending until the plan reaches it; the plan is given the unsent items oldest first, so
@@ -64,7 +64,7 @@
 // test: a_wait_until_a_time_is_retry_when_a_failed_try_is_remembered_and_waiting_otherwise
 // test: an_item_refused_for_good_is_blocked_whatever_its_reasons_group
 // test: every_entry_that_is_not_blocked_is_paused_while_the_account_is
-// test: a_change_that_sends_content_waits_for_space_while_onedrive_is_full
+// test: a_change_that_sends_content_waits_for_space_while_cloud_is_full
 // test: an_item_the_last_plan_was_not_given_is_ready_or_what_the_memory_says
 // test: the_counts_are_the_stores_sum_less_what_the_memory_and_the_answers_take_out
 // test: an_item_the_memory_and_the_answers_both_refuse_is_counted_once
@@ -87,7 +87,7 @@
 // test: with_no_running_sync_every_unsent_item_waits_but_what_the_memory_refuses
 // test: an_entry_with_no_path_is_in_no_row
 // test: the_uploads_are_the_running_steps_that_send_content_under_their_paths
-// test: a_folder_that_shows_all_of_onedrive_has_no_row_of_what_is_not_shown
+// test: a_folder_that_shows_all_of_cloud_has_no_row_of_what_is_not_shown
 // test: the_properties_are_written_by_the_one_writer_and_emptied_at_a_stop
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -99,7 +99,7 @@ use konedrive_tree::{ContentVersion, Group, Item, ItemKind, ItemMemory, ItemNotS
 use crate::sync_parts::published_plan::{decide_is_shown_blocked, ItemAnswer};
 use crate::sync_parts::running_steps::{RunningStep, StepClass};
 use crate::status::snapshot::SyncStateHandle;
-use crate::sync_parts::onedrive_space::OneDriveSpace;
+use crate::sync_parts::cloud_space::CloudSpace;
 use crate::sync_parts::sending_holds::{SendingHold, SendingHolds};
 
 /// What of an item is unsent, in the five words of `Changes()`.
@@ -189,18 +189,18 @@ pub struct QueueConditions {
     /// the account is signed out, may not write, is throttled or has not ended its first
     /// listing, each entry keeps its own word and the folder's state says the hold.
     pub(crate) hold: Option<SendingHold>,
-    pub(crate) is_onedrive_full: bool,
-    /// Whether a sync runs. False: `hold` and `is_onedrive_full` are not known (`None`
+    pub(crate) is_cloud_full: bool,
+    /// Whether a sync runs. False: `hold` and `is_cloud_full` are not known (`None`
     /// and `false`), and say nothing ([`describe_stopped_sync`]).
     pub(crate) is_sync_running: bool,
 }
 
-/// The conditions of a folder whose sync does not run: no hold known, OneDrive not known
+/// The conditions of a folder whose sync does not run: no hold known, the cloud not known
 /// to be full, `is_sync_running` false. What the owner gives the readers in place of
-/// [`read_queue_conditions`] when it has no `SendingHolds` and no `OneDriveSpace` to ask,
+/// [`read_queue_conditions`] when it has no `SendingHolds` and no `CloudSpace` to ask,
 /// with empty answers and no running step. Pure.
 pub(crate) fn describe_stopped_sync() -> QueueConditions {
-    QueueConditions { hold: None, is_onedrive_full: false, is_sync_running: false }
+    QueueConditions { hold: None, is_cloud_full: false, is_sync_running: false }
 }
 
 /// An unsent item with the sources read for it. It has no path: the counts need none,
@@ -224,7 +224,7 @@ pub struct UnsentEntry {
 /// - `blocked`, by the one rule the emblem goes by too
 ///   (`sync_parts::published_plan::decide_is_shown_blocked`), which is: the memory keeps a refusal for good of it (`entry.memory.refusal`), given
 ///   to the last plan or not, and whatever the group of its reason — this comes before
-///   the rule of the group: OneDrive's `NotAllowed` is of the group `waiting`, and the
+///   the rule of the group: the cloud's `NotAllowed` is of the group `waiting`, and the
 ///   plan answers it with the same `WaitReason::User(NotAllowed(..))` as a read-only
 ///   folder's wait, which the memory alone tells apart; or the answer is
 ///   `WaitReason::User(reason)` with a reason that neither waits for space
@@ -242,7 +242,7 @@ pub struct UnsentEntry {
 ///   (`ItemMemory::failed_tries`);
 /// - `waiting`: any other `WaitReason::Time` (the quiet time, the next try of a step
 ///   towards the folder); `WaitReason::User(reason)` with a reason of the group
-///   `waiting` (a file open for writing, a directory OneDrive does not have, a read-only
+///   `waiting` (a file open for writing, a directory the cloud does not have, a read-only
 ///   folder); `AnotherItem`, `ItemNotGiven`, `RunningStep` with no step found, `Listing`,
 ///   `ItemsInDirectoryNotGiven`;
 /// - `ready`: a planned step of any class; a wait for the user whose reason waits for
@@ -292,8 +292,8 @@ pub(crate) fn decide_queue_state(entry: &UnsentEntry, sending: &QueueConditions)
 ///   (`ItemMemory::space_refusal`): `Reason::TooBig` with the size of the content refused
 ///   and the free space, 0;
 /// - any other wait: nothing, 0;
-/// - and where none of these gave a reason, while OneDrive is full
-///   (`sending.is_onedrive_full`) and `kind` sends content: `Reason::WaitingForSpace`.
+/// - and where none of these gave a reason, while the cloud is full
+///   (`sending.is_cloud_full`) and `kind` sends content: `Reason::WaitingForSpace`.
 ///
 /// What the window says of two of them, neither called blocked:
 /// an item the check at start left reads "could not be read on disk", an item the plan is
@@ -321,7 +321,7 @@ pub(crate) fn decide_queue_reason(kind: UnsentKind, state: QueueState, entry: &U
     if sending.hold == Some(SendingHold::FolderReadOnly) && state == QueueState::Waiting {
         return (Some(Reason::NotAllowed(Some(READ_ONLY_FOLDER.to_owned()))), 0);
     }
-    if sending.is_onedrive_full && kind.sends_content() {
+    if sending.is_cloud_full && kind.sends_content() {
         return (Some(Reason::WaitingForSpace), 0);
     }
     (None, 0)
@@ -542,8 +542,8 @@ pub fn describe_running_uploads(running: &[RunningStep], paths: &BTreeMap<LocalI
         .collect()
 }
 
-/// `Folder.Skipped()`'s row of an item the folder cannot show: its full path in OneDrive
-/// (`ItemNotShown::onedrive_path` under `folder`) and the reason as stored. `here` and
+/// `Folder.Skipped()`'s row of an item the folder cannot show: its full path in the cloud
+/// (`ItemNotShown::cloud_path` under `folder`) and the reason as stored. `here` and
 /// `waits` are empty when the folder does not show the item (`local_path` is `None`).
 /// While it does: `here` is `local_path` under `folder`, and `waits` what keeps it, as
 /// `WaitsFor` is stored, its path a full one: `WaitsFor::OpenForWriting(here)` for the
@@ -558,7 +558,7 @@ pub fn describe_running_uploads(running: &[RunningStep], paths: &BTreeMap<LocalI
 /// removed here: the rows of what it holds that cannot be shown
 /// (`mount`'s `rmdir` answers `ENOTEMPTY` for it and says so once in the activity log).
 pub(crate) fn describe_item_not_shown(not_shown: &ItemNotShown, local_path: Option<&Path>, answer: Option<&ItemAnswer>, folder: &Path) -> NotInFolder {
-    let path = describe_full_path(folder, &not_shown.onedrive_path);
+    let path = describe_full_path(folder, &not_shown.cloud_path);
     let reason = not_shown.reason.as_str().to_owned();
     let Some(local_path) = local_path else { return NotInFolder { path, reason, waits: String::new(), here: String::new() } };
     let here = describe_full_path(folder, local_path);
@@ -632,10 +632,10 @@ fn describe_kept_back(entry: &UnsentEntry, paths: &BTreeMap<LocalItemId, PathBuf
 // ---- thin: the sources read ----
 
 /// The state of the sending as a whole, now: `SendingHolds::find(now)` and
-/// `OneDriveSpace::is_full`. The one reader of it for the bus. Called before
+/// `CloudSpace::is_full`. The one reader of it for the bus. Called before
 /// `Store::read_items`, never inside it.
-pub(crate) fn read_queue_conditions(sending_holds: &SendingHolds, onedrive_space: &OneDriveSpace, now: i64) -> QueueConditions {
-    QueueConditions { hold: sending_holds.find(now), is_onedrive_full: onedrive_space.is_full(), is_sync_running: true }
+pub(crate) fn read_queue_conditions(sending_holds: &SendingHolds, cloud_space: &CloudSpace, now: i64) -> QueueConditions {
+    QueueConditions { hold: sending_holds.find(now), is_cloud_full: cloud_space.is_full(), is_sync_running: true }
 }
 
 /// The entry of `item`: its memory (`ItemReader::find_item_memory`), its answer of
@@ -756,7 +756,7 @@ pub(crate) fn read_running_upload_paths(items: &ItemReader<'_>, running: &[Runni
     Ok(paths)
 }
 
-/// `Folder.Skipped()`: a row ([`describe_item_not_shown`]) per item OneDrive has that the
+/// `Folder.Skipped()`: a row ([`describe_item_not_shown`]) per item the cloud has that the
 /// folder cannot show (`ItemReader::list_items_not_shown`, whole, in pages by item), each
 /// with its local path when the folder still shows it (`ItemReader::find_path`) and its
 /// answer of `answers`. Called inside `Store::read_items`, with `answers` taken before
@@ -779,7 +779,7 @@ pub(crate) fn read_items_not_shown(items: &ItemReader<'_>, answers: &BTreeMap<Lo
 
 /// Writes what the properties of the bus are read from, when it changed
 /// (`SyncStateHandle::update_if_changed`): `counts` into `SyncSnapshot::upload_queue`'s seven
-/// counts, `uploads` into its `uploads` (path, done, total) and `is_onedrive_full` into
+/// counts, `uploads` into its `uploads` (path, done, total) and `is_cloud_full` into
 /// its `quota_full`. The note there is the plan's task's and is left as it is. The one
 /// writer of these fields: the properties' change signals, the folder's overall state
 /// (`status::overall`) and what is left to upload (`status::totals`) follow from it.
@@ -792,7 +792,7 @@ pub(crate) fn read_items_not_shown(items: &ItemReader<'_>, answers: &BTreeMap<Lo
 /// a step that sends content runs, at most once a second, for the bytes of `uploads`
 /// (`RunningSteps::tell_progress` wakes nobody). The stop of a folder's sync publishes
 /// through [`publish_stopped_queue`].
-pub fn publish_queue_status(state: &SyncStateHandle, counts: QueueCounts, uploads: Vec<Transfer>, is_onedrive_full: bool) {
+pub fn publish_queue_status(state: &SyncStateHandle, counts: QueueCounts, uploads: Vec<Transfer>, is_cloud_full: bool) {
     state.update_if_changed(|snapshot| {
         let upload_queue = &mut snapshot.upload_queue;
         upload_queue.pending_count = counts.pending;
@@ -803,11 +803,11 @@ pub fn publish_queue_status(state: &SyncStateHandle, counts: QueueCounts, upload
         upload_queue.too_big_count = counts.too_big;
         upload_queue.too_big_bytes = counts.too_big_bytes;
         upload_queue.uploads = uploads;
-        upload_queue.quota_full = is_onedrive_full;
+        upload_queue.quota_full = is_cloud_full;
     });
 }
 
-/// Publishes the queue of a sync that stopped: every count 0, no upload, OneDrive not
+/// Publishes the queue of a sync that stopped: every count 0, no upload, the cloud not
 /// full, and the note none — the note is the plan's task's too, and a stopped task says
 /// nothing. Called by the plan's loop as the last thing before it returns at a stop
 /// (`SyncPlanTask::run`), so by the one writer of these fields; and by nobody else: a

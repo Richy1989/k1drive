@@ -1,7 +1,7 @@
 //! The kernel's interface of a served mount: the one `fuser::Filesystem`, over
 //! [`ItemKernelRequests`].
 //!
-//! **State owned:** the reads that wait for OneDrive on the runtime, each by the kernel's
+//! **State owned:** the reads that wait for the cloud on the runtime, each by the kernel's
 //! number of its request, for the kernel's interrupt. Everything else is
 //! `ItemKernelRequests`'.
 //!
@@ -46,7 +46,7 @@ const LONGEST_NAME: u32 = 255;
 /// Where a read is fetched on the runtime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RangeFetch {
-    /// The range itself, from OneDrive.
+    /// The range itself, from the cloud.
     Range,
     /// The range, once the whole download of its content was asked for and landed.
     AfterWholeDownload,
@@ -151,7 +151,7 @@ fn reply_to_done(reply: ReplyEmpty) -> ReplyTo<()> {
     })
 }
 
-/// The reads that wait for OneDrive, each by the number of its request; and whether the
+/// The reads that wait for the cloud, each by the number of its request; and whether the
 /// mount stopped, after which none is kept running.
 #[derive(Default)]
 struct KeptReads {
@@ -159,7 +159,7 @@ struct KeptReads {
     is_stopped: bool,
 }
 
-/// The reads of one served mount that wait for OneDrive on the runtime. Made by
+/// The reads of one served mount that wait for the cloud on the runtime. Made by
 /// `ItemMount::serve`, which keeps it beside the session: the kernel's interface adds and
 /// interrupts, the mount's stop aborts them all — a read left running would hold the
 /// mount's parts, and with them the store, past the stop.
@@ -483,7 +483,7 @@ impl Filesystem for KernelRequests {
         self.requests.queue_make(to_local_item_id(parent), name, MadeKind::Directory, false, req.pid(), reply_to_made_entry(reply))
     }
 
-    /// Only a regular file is made: nothing else has a place in OneDrive.
+    /// Only a regular file is made: nothing else has a place in the cloud.
     fn mknod(&self, req: &Request, parent: INodeNo, name: &OsStr, mode: u32, _umask: u32, _rdev: u32, reply: ReplyEntry) {
         if mode & libc::S_IFMT != libc::S_IFREG {
             return reply.error(self.refuse_unsupported(Errno::EPERM));
@@ -495,12 +495,12 @@ impl Filesystem for KernelRequests {
         self.requests.queue_make(to_local_item_id(parent), name, MadeKind::FileOpenedForWriting, has_executable_bit(mode), req.pid(), reply_to_created(reply))
     }
 
-    /// A symbolic link has nothing OneDrive could hold: none is made.
+    /// A symbolic link has nothing the cloud could hold: none is made.
     fn symlink(&self, _req: &Request, _parent: INodeNo, _name: &OsStr, _target: &Path, reply: ReplyEntry) {
         reply.error(self.refuse_unsupported(Errno::EPERM));
     }
 
-    /// OneDrive has no second name of a file: `EPERM`, as link(2) answers of a filesystem
+    /// The cloud has no second name of a file: `EPERM`, as link(2) answers of a filesystem
     /// that makes no hard links.
     fn link(&self, _req: &Request, _ino: INodeNo, _newparent: INodeNo, _newname: &OsStr, reply: ReplyEntry) {
         reply.error(self.refuse_unsupported(Errno::EPERM));

@@ -67,7 +67,7 @@ pub(crate) fn give_back_folder(folder: &Path) -> bool {
     !is_mounted(folder) && restore_write_bits(folder)
 }
 
-/// The folders `config_file`, the daemon's configuration, records as showing OneDrive: each
+/// The folders `config_file`, the daemon's configuration, records as showing the cloud: each
 /// is served by a mount while the daemon runs.
 fn read_served_folders(config_file: &Path) -> Vec<PathBuf> {
     let Some(config) = fs::read_to_string(config_file).ok().and_then(|text| text.parse::<toml::Table>().ok()) else { return Vec::new() };
@@ -77,7 +77,7 @@ fn read_served_folders(config_file: &Path) -> Vec<PathBuf> {
     served.filter_map(|root| root.get("path").and_then(|path| path.as_str())).map(PathBuf::from).collect()
 }
 
-/// [`tidy_folder`] for every folder `config_file` records as showing OneDrive. The folders.
+/// [`tidy_folder`] for every folder `config_file` records as showing the cloud. The folders.
 pub fn tidy_served_folders(config_file: &Path) -> Vec<PathBuf> {
     let folders = read_served_folders(config_file);
     folders.iter().for_each(|folder| tidy_folder(folder));

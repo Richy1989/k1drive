@@ -1,4 +1,4 @@
-//! The plan for an item an upload of this folder left in OneDrive with other content than
+//! The plan for an item an upload of this folder left in the cloud with other content than
 //! was sent ([`SyncPlanInput::items_left_by_uploads`]): the row a listing made of it is
 //! not shown, no file is merged with it or renamed to a conflict copy for it, its name is
 //! not taken to the file it was left by, and a directory is removed with it.
@@ -6,7 +6,7 @@
 use super::*;
 
 fn send_new_file(given: &SyncPlanInput, number: i64, name: &str) -> Answer {
-    onedrive_step(OneDriveStep::SendNewFile { item: versions(given, number), parent: reference("root"), name: name.into() })
+    cloud_step(CloudStep::SendNewFile { item: versions(given, number), parent: reference("root"), name: name.into() })
 }
 
 /// The file `new.txt` (2), and what its upload left under its name (3).
@@ -45,7 +45,7 @@ fn another_file_at_the_name_of_what_an_upload_left_waits_for_its_removal() {
 }
 
 /// What the file's own upload left is passed over where the holder of the
-/// name is found, so that another item OneDrive has under a name of that fold is asked.
+/// name is found, so that another item the cloud has under a name of that fold is asked.
 #[test]
 fn another_item_of_the_name_is_asked_past_what_the_files_own_upload_left() {
     let mut given = input(vec![listed(2, ItemKind::File, ROOT, "new.txt"), made_file(3, ROOT, "new.txt"), listed(4, ItemKind::File, ROOT, "NEW.txt")]);
@@ -63,7 +63,7 @@ fn a_directory_is_removed_with_what_an_upload_left_in_it() {
     assert_eq!(answer(&given, 2), row_step(RowStep::ForgetSyncedVersion { item: versions(&given, 2) }), "not told: what the folder never showed");
 
     given.items_left_by_uploads = [(id(4), None)].into();
-    assert_eq!(answer(&given, 2), onedrive_step(OneDriveStep::SendDirectoryRemoval { item: versions(&given, 2), below: vec![versions(&given, 3)] }));
+    assert_eq!(answer(&given, 2), cloud_step(CloudStep::SendDirectoryRemoval { item: versions(&given, 2), below: vec![versions(&given, 3)] }));
     assert_eq!(answer(&given, 3), Answer::Wait(WaitReason::AnotherItem(id(2))));
     assert_eq!(answer(&given, 4), Answer::Exclusion(ExclusionReason::LeftByUpload));
 }

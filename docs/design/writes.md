@@ -94,9 +94,9 @@ holds an unsent item back. The first rule that holds wins:
 | Rule | Owner | Result |
 |---|---|---|
 | no binding, and the name is ignored | `UploadRules`, `local/ignore.rs` | never sent, not listed |
-| a name OneDrive cannot hold | `local/names.rs` | blocked until renamed |
+| a name the cloud cannot hold | `CloudDrive::refuse_name` | blocked until renamed |
 | a kept refusal | the step memory ([sync.md](sync.md) §7.5) | waits for a change or for space |
-| OneDrive is full | `OneDriveSpace` (§4.7) | no content; moves and removals go on |
+| OneDrive is full | `CloudSpace` (§4.7) | no content; moves and removals go on |
 | content changed under 2 seconds ago | `plan_input::QUIET_TIME` | waits for the quiet time |
 | a retry not yet due | the step memory | waits for its time |
 
@@ -112,18 +112,22 @@ to items with no binding: what came from OneDrive syncs whatever its name. Each 
 its name is ignored, updated for all rows when the list changes (`item_store/ignored_names.rs`).
 
 **Names OneDrive cannot hold**: one of `" * : < > ? \ |`, a leading or trailing space, a reserved
-name such as `CON` or `desktop.ini`, and a name that is not UTF-8 (`local/names.rs`). Only what
+name such as `CON` or `desktop.ini`, and a name that is not UTF-8 (`konedrive-onedrive`'s
+`names.rs`, which the plan's input asks through `CloudDrive::refuse_name`). Only what
 Microsoft documents is blocked here. Any other name OneDrive refuses gets a `400`, kept as a refusal
 for good with OneDrive's message.
 
 **Names no program may make** get `EPERM`: `konedrived`'s own `.konedrive-` names
 ([mount.md](mount.md) §3.1), and a `.Trash*` directory in the root, which would be uploaded.
 
-## 4. The requests to OneDrive
+## 4. The requests to the cloud
 
-`OneDriveSteps` (`onedrive_steps/mod.rs`) runs the steps towards OneDrive. Each records what must
+`CloudSteps` (`cloud_steps/mod.rs`) runs the steps towards the cloud. Each records what must
 survive a crash before its request, sends with no lock held, and commits under the tree lock
-([sync.md](sync.md) §7).
+([sync.md](sync.md) §7). A step asks the account's `CloudDrive`
+([cloud-services.md](cloud-services.md) §3): it hands each write the `WritePrecondition` it was
+planned from, and reads each refusal as a `CloudError` (§4.6). The requests below are those
+OneDrive's implementation sends.
 
 ### 4.1 What is sent
 
@@ -149,17 +153,19 @@ answer comes. The file here follows at the next sync.
 
 A new empty file's `PUT` carries `conflictBehavior=fail` in its URL, because a `PUT` replaces by
 default. Times are sent in whole seconds. An upload URL is a credential for its file: requests to
-it never carry the account's token, and it is never logged (`konedrive-graph/src/drive/write.rs`,
+it never carry the account's token, and it is never logged (`konedrive-onedrive/src/drive/write.rs`,
 `upload.rs`).
 
 ### 4.2 The guards
 
-A guard comes from the versions the step was planned from (`onedrive_steps/confirmed_item.rs`),
-never from the row at send time. OneDrive accepts an eTag or a cTag in `If-Match`.
+A guard comes from the versions the step was planned from, never from the row at send time: the
+step sends a `WritePrecondition` of them (`cloud_steps/confirmed_item.rs`), and OneDrive's
+implementation makes the `If-Match` of it (`decide_guard`, `konedrive-onedrive`'s
+`cloud_drive/write_guard.rs`). OneDrive accepts an eTag or a cTag in `If-Match`.
 
-- **A move or a removal** (`decide_guard`): the planned eTag, else the synced cTag; with neither,
-  wait for a listing.
-- **New content** (`decide_content_guard`): the cTag of OneDrive's content as the row knows it,
+- **A move or a removal** (`WriteKind::Item`): the planned eTag, else the synced cTag; with
+  neither, wait for a listing.
+- **New content** (`WriteKind::Content`): the cTag of OneDrive's content as the row knows it,
   else the synced cTag, else the move's guard (the planned eTag). Only a content change breaks a
   cTag, so a rename in OneDrive does not hold a cTag-guarded upload back; with the eTag fallback,
   a rename gets `412`.
@@ -175,7 +181,7 @@ they make every step safe to retry.
 
 ### 4.3 Upload sessions
 
-Every file with content goes through an upload session (`onedrive_steps/content_upload.rs`), in
+Every file with content goes through an upload session (`cloud_steps/content_upload.rs`), in
 10 MiB fragments; a file up to 10 MiB is one fragment. The session request carries the guard and
 the file's time, but no `fileSize`, which a personal drive refuses, so a full OneDrive shows only
 when a fragment is refused ([F39](../limitations/F39.md)).
@@ -208,7 +214,7 @@ upload (`own_upload_contents`), so a listing that brings it is not taken for One
 Either way the content is sent again.
 
 **A session given up** (content changed, refused for good, row gone) is queued for cancelling.
-`SessionCancellations` (`onedrive_steps/session_cancellations.rs`) sends the cancels, removes
+`SessionCancellations` (`cloud_steps/session_cancellations.rs`) sends the cancels, removes
 mismatched items and settles request records (§4.5).
 
 An upload holds a slot of the transfer pool for its whole length ([mount.md](mount.md) §5.6).
@@ -217,7 +223,7 @@ An upload holds a slot of the transfer pool for its whole length ([mount.md](mou
 
 Until a new file's session completes or is cancelled, OneDrive holds the name with an empty file,
 and a second request for that name gets `409`. OneDrive does not say which device opened a
-session, so `NameHolders` (`onedrive_steps/name_holders.rs`) decides from what this folder
+session, so `NameHolders` (`cloud_steps/name_holders.rs`) decides from what this folder
 recorded. The first case that holds:
 
 | The holder | What is done |
@@ -240,7 +246,7 @@ record ([F172](../limitations/F172.md)).
 
 Every request with one answer is recorded before it is sent ([sync.md](sync.md) §7.4). An answer
 that says nothing certain (network error, timeout, `408`, a `5xx` other than `503`, an unreadable
-success) is followed by one read of OneDrive (`onedrive_steps/lost_answers.rs`):
+success) is followed by one read of OneDrive (`cloud_steps/lost_answers.rs`):
 
 | What OneDrive has | Outcome |
 |---|---|
@@ -255,29 +261,32 @@ same way by `SessionCancellations` after the first listing of the run. An upload
 session are its record.
 
 If a step's commit finds the item's row gone after it made a directory or a file, it removes what
-it made (`onedrive_steps/made_items.rs`). After a restart this is not done, so such a file comes
+it made (`cloud_steps/made_items.rs`). After a restart this is not done, so such a file comes
 back.
 
 ### 4.6 What the answers mean
 
-`graph_refusal::decide_refusal` reads a refusal; `sync_plan_task/step_settlement.rs` decides what
-follows and is the one place that counts tries ([sync.md](sync.md) §7.3).
+`cloud_refusal::decide_refusal` reads a refusal, a `CloudError` case: the implementation reads
+the service's answer (OneDrive's: `cloud_drive/answer_error.rs`), and the daemon never reads a
+status. `sync_plan_task/step_settlement.rs` decides what follows and is the one place that counts
+tries ([sync.md](sync.md) §7.3).
 
-| Answer | Action |
-|---|---|
-| `200`, `201` | commit |
-| `409` | a file: §4.4; a directory: adopt an unbound empty one; else `NameTaken` |
-| `412` | §4.2 |
-| `404` | ask for a listing; for a removal, done |
-| `507`, `quotaLimitReached` | §4.7 |
-| `413` | too large: refusal for good |
-| `400` | refusal for good, with OneDrive's message |
-| `403` | refusal for good; retried after sign-in or refresh |
-| `423` | locked by co-authoring: retried |
-| `429`, `503` | all steps towards OneDrive wait (§6.2) |
-| signed out | all sending held until sign-in |
-| another `4xx` | retried later |
-| network, timeout, other `5xx` | §4.5, then retried with a growing wait |
+| `CloudError` | OneDrive's answer | Action |
+|---|---|---|
+| none | `200`, `201` | commit |
+| `NameTaken` | `409` | a file: §4.4; a directory: adopt an unbound empty one; else `NameTaken` |
+| `ItemChanged` | `412` | §4.2 |
+| `NotFound` | `404` | ask for a listing; for a removal, done |
+| `UploadSessionEnded` | `404`, `410`, `401`, `403` from a session's URL | §4.3 |
+| `NoSpace` | `507`, `quotaLimitReached` | §4.7 |
+| `TooLarge` | `413` | too large: refusal for good |
+| `Refused` | `400` | refusal for good, with OneDrive's message |
+| `Forbidden` | `403` | refusal for good; retried after sign-in or refresh |
+| `Locked` | `423` | locked by co-authoring: retried |
+| `Throttled` | `429`, `503` | all steps towards the cloud wait (§6.2) |
+| `SignedOut` | the token cannot be refreshed | all sending held until sign-in |
+| `Failed` | another `4xx` | retried later |
+| `Transient` | network, timeout, other `5xx` | §4.5, then retried with a growing wait |
 
 On `NameTaken` the holder is kept, a listing is asked for, and the plan decides (§5). A refusal for
 good is kept with the local version sent; the item is not sent again until it changes, and the
@@ -299,7 +308,7 @@ could not keep, kept so as `index-error`.
 
 ### 4.7 A full OneDrive
 
-`OneDriveSpace` (`sync_parts/onedrive_space.rs`) owns "OneDrive is full": the quota's state is
+`CloudSpace` (`sync_parts/cloud_space.rs`) owns "OneDrive is full": the quota's state is
 `exceeded`, or almost nothing is left. A refusal for lack of space reads the quota at once:
 
 - **space left**: only this file waits, as too big, until a quota read shows it fits;
@@ -335,7 +344,7 @@ holds files only this computer has is sent again ([F255](../limitations/F255.md)
 the last dot: `Report.docx` becomes `Report-pc.docx`, `.bashrc` becomes `.bashrc-pc`. Later tries
 add a number (`Report-pc-2.docx`). The first name free on both sides, as OneDrive compares names,
 wins. The computer's name is `machine_name` in the account's section of `config.toml`, else the
-host name, cleaned for OneDrive (`local/names.rs`).
+host name, cleaned of what a cloud name may not hold (`local/machine_name.rs`).
 
 The rename is a step towards the folder (`RenameToConflictCopy`). Its commit writes the conflict
 record in the same transaction, so no copy exists that nothing knows of. `Conflicts.List()` and
@@ -398,10 +407,10 @@ by itself.
 
 ### 6.4 No answer from Microsoft
 
-Every request tells the account's `Reachability` (`konedrive_graph::reachability`) whether any
-answer came back (`drive/send.rs`). While none comes, the hold `Unreachable` stands, so a pinned
-file or an unsent change is not tried and failed file by file. Thumbnails wait too. A program that
-opens a file is not held; its download fails at once.
+Every request tells the account's `Reachability` (`konedrive_cloud::reachability`) whether any
+answer came back (OneDrive's: `drive/send.rs`). While none comes, the hold `Unreachable` stands, so
+a pinned file or an unsent change is not tried and failed file by file. Thumbnails wait too. A
+program that opens a file is not held; its download fails at once.
 
 The listing keeps retrying on its own schedule, and the hold asks it for a cycle at once.
 NetworkManager's "connected" asks for one too (`conditions/network.rs`). The first answer ends the

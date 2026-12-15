@@ -111,7 +111,7 @@ impl From<SyncError> for Fault {
             SyncError::NotSignedIn => Refusal::NotSignedIn,
             SyncError::NoConflict(_) => Refusal::NoConflict,
             SyncError::NotAllowed(_) => Refusal::NotAllowed,
-            SyncError::NotUploaded(_) | SyncError::NotInOneDrive(_) => Refusal::NotUploaded,
+            SyncError::NotUploaded(_) | SyncError::NotInCloud(_) => Refusal::NotUploaded,
             SyncError::Unreachable(_) => Refusal::Unreachable,
             // The bus's own name for it, as the label, the app registration and the mode go out.
             SyncError::InvalidArgs(_) => Refusal::InvalidArgs,
@@ -144,7 +144,7 @@ impl From<SyncError> for Fault {
 fn values_of(error: &SyncError) -> RefusalValues {
     match error {
         SyncError::NotAllowed(path) => RefusalValues { path: Some(path.display().to_string()), why: None },
-        SyncError::NotUploaded(path) | SyncError::NotInOneDrive(path) | SyncError::OutsideRoot(path) => {
+        SyncError::NotUploaded(path) | SyncError::NotInCloud(path) | SyncError::OutsideRoot(path) => {
             RefusalValues { path: Some(path.clone()), why: None }
         }
         SyncError::Unsupported { why, .. } | SyncError::FolderDown(why) => RefusalValues { path: None, why: Some(why.clone()) },

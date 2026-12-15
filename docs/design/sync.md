@@ -13,7 +13,7 @@ Everything here runs in `konedrived`, once per account's folder.
 | The database | `crates/konedrive-tree/src/item_store.rs` | §2, §3 |
 | The listing | `crates/konedrived/src/listing/listing_cycle.rs` | §5 |
 | The sync plan | `crates/konedrive-tree/src/sync_plan.rs` | §6 |
-| The steps | `crates/konedrived/src/onedrive_steps/`, `folder_steps/` | §7 |
+| The steps | `crates/konedrived/src/cloud_steps/`, `folder_steps/` | §7 |
 | The plan's task | `crates/konedrived/src/sync_plan_task/` | §8 |
 | Start and stop | `crates/konedrived/src/sync_tasks/` | §9 |
 
@@ -23,7 +23,7 @@ Each wakes the plan's task, which reads what differs, makes a plan and starts it
 ```mermaid
 flowchart LR
   kernel --> ops[mount's write operations] --> rows[(rows)]
-  graph[Graph delta] --> listing[listing] --> rows
+  feed[the drive's change feed] --> listing[listing] --> rows
   rows -- read --> task[plan's task] --> plan[make_sync_plan] --> steps
   steps -- commit --> rows
 ```
@@ -37,11 +37,11 @@ An item is one row of `items` (`Item`, `crates/konedrive-tree/src/model.rs`):
 | Field | Holds |
 |---|---|
 | `local_item_id` | the key, never reused |
-| `onedrive_item` | the binding to a OneDrive item, unique |
+| `cloud_item` | the binding to a cloud item, unique |
 | `kind` | file or directory, never changed |
-| `local`, `onedrive` | the two sides' versions |
+| `local`, `cloud` | the two sides' versions |
 | `synced_place`, `synced_content` | what both sides last agreed on |
-| `onedrive_etag`, `onedrive_mime` | the request guard; the type for thumbnails |
+| `cloud_item_tag`, `cloud_mime` | the item tag a request is guarded by; the type for thumbnails |
 | `content_presence` | on disk or not |
 | `content_before_write` | the content before the first writer opened it |
 | `placement` | whether the folder can show it ([P7](../limitations/P7.md)) |
@@ -87,8 +87,8 @@ generation is always 0 and no table of node ids exists. A request for a gone or 
 
 - The sync state of a file (`Item::file_sync_state`).
 - The path.
-- What is unsent and what OneDrive changed, through the indexes `items_unsent` and
-  `items_changed_in_onedrive`.
+- What is unsent and what the cloud changed, through the indexes `items_unsent` and
+  `items_changed_in_cloud`.
 - Whether an item stays here: no binding, and its name or an unbound directory's above it is
   ignored.
 - Whether the folder can show an item (`FolderVisibility`). A name the folder can take is the name
@@ -104,14 +104,14 @@ item.
 `$XDG_STATE_HOME/konedrive/accounts/<account id>/fuse.sqlite`, SQLite in WAL mode. One thread owns
 the writing connection (`Store`); readers (`ItemReader`) never wait for it. It also holds the step
 memory, the records of name changes ([mount.md](mount.md) §3.4), pins, conflicts, the activity log
-and the delta link. A database of another layout is rebuilt ([D36](../limitations/D36.md)).
+and the change cursor. A database of another layout is rebuilt ([D36](../limitations/D36.md)).
 
 ## 3. Who writes what
 
 | What | Written by |
 |---|---|
 | local version | the mount's write operations, the start-up check, steps towards the folder |
-| OneDrive version, eTag, placement | the listing |
+| cloud version, item tag, placement | the listing |
 | OneDrive and synced versions after a request | a step towards OneDrive (§7.2) |
 | synced version | steps towards the folder and of the rows |
 | `content_presence` | a landing, a free-up, a make, the start-up check |
@@ -122,7 +122,7 @@ and the delta link. A database of another layout is rebuilt ([D36](../limitation
 The listing takes no tree lock, so a `mkdir` never waits behind a listing. Write operations and
 commits take it ([mount.md](mount.md) §2.3).
 
-**The mount reads the local version alone**, never the OneDrive version, the plan or the disk.
+**The mount reads the local version alone**, never the cloud version, the plan or the disk.
 There are three exceptions:
 
 1. The sync state is derived from the row (§2.5).
@@ -144,7 +144,7 @@ one item. When they part, the binding moves by one of three operations
 | `merge_items` | the step `MergeItems` (§6.5) | two new items become one |
 
 Take-over covers an editor's save by rename, and a file made where one was removed but not yet
-sent. The OneDrive item keeps its id, history and sharing links. The OneDrive version, eTag and
+sent. The OneDrive item keeps its id, history and sharing links. The cloud version, item tag and
 pin go with the binding ([pinning.md](pinning.md)), and the step memory of the items is dropped
 (§7.5).
 
@@ -152,19 +152,22 @@ pin go with the binding ([pinning.md](pinning.md)), and the step memory of the i
 
 ### 5.1 A cycle
 
-`ListingCycle::run` reads OneDrive's delta listing into the OneDrive versions, page by page:
+`ListingCycle::run` reads the drive's change feed (`CloudDrive::read_changes`; OneDrive's delta)
+into the cloud versions, page by page:
 
 1. Check that the token still reaches the folder's drive ([accounts.md](accounts.md) §6).
-2. Resume a full listing, begin one, or ask for changes since the delta link.
-3. Classify each item of a page (`listing/classify.rs`), write the page in one transaction,
+2. Resume a full listing, begin one, or ask for changes since the change cursor.
+3. Place each item of a page: the drive says which of its items the folder cannot show, and the
+   folder's own rules follow (`listing/folder_placement.rs`); write the page in one transaction,
    re-read the items the guard rejects (§5.3), and wake the plan.
 
 Cycles never overlap. A cycle is cancelled only between requests.
 
 ### 5.2 The poller and the notification socket
 
-`ListingPoller` runs a cycle at start, then every minute, or every 5 minutes while Graph's
-notification socket (`listing/live.rs`) is up. An event, a reconnection or a refresh asks for a
+`ListingPoller` runs a cycle at start, then every minute, or every 5 minutes while the drive's push
+channel (`listing/live.rs`; OneDrive's notification socket) is up. A drive that offers none
+(`PushChannelOffer::NotOffered`) is polled alone. An event, a reconnection or a refresh asks for a
 cycle at once. No cycle runs while the account is paused or held back
 ([writes.md](writes.md) §6.3).
 
@@ -188,10 +191,10 @@ of a stopped full listing, after the start-up check bound entries by their marks
 (`PlanFault::FullListingNeeded`). A request for one is kept across a stop. At its end every row it
 did not see is taken as gone.
 
-### 5.5 The delta link
+### 5.5 The change cursor
 
 The database keeps the listing under way and the link to its next page. The link is written last,
-and the delta link only once nothing is left to re-read, so a stop loses nothing.
+and the change cursor only once nothing is left to re-read, so a stop loses nothing.
 
 ## 6. The sync plan
 
@@ -219,7 +222,7 @@ is on record (§7.4), a program holds it open for writing, or the start-up check
 ### 6.3 The tables
 
 One item alone; each cell has a test (`sync_plan/tests/existence.rs`, `place.rs`, `content.rs`).
-"Here" compares the local version with the synced one, "in OneDrive" the OneDrive version.
+"Here" compares the local version with the synced one, "in the cloud" the cloud version.
 
 **Whether the item exists:**
 
@@ -232,7 +235,7 @@ One item alone; each cell has a test (`sync_plan/tests/existence.rs`, `place.rs`
 - (a) A file changed here, or moved here and on disk, gets `GiveUpBinding` and is sent as new.
   Otherwise it is removed here. A directory goes once it is empty; one holding the user's items is
   in §6.4.
-- (b) Guarded by the eTag. If OneDrive changed the content, the file comes back instead.
+- (b) Guarded by the item tag. If OneDrive changed the content, the file comes back instead.
 - What the rows say OneDrive removed waits while a listing is under way.
 
 **Its place:**
@@ -248,10 +251,10 @@ One item alone; each cell has a test (`sync_plan/tests/existence.rs`, `place.rs`
 
 | here \ in OneDrive | same | changed |
 |---|---|---|
-| **same** | — | `TakeOneDriveContent` |
+| **same** | — | `TakeCloudContent` |
 | **changed** | `SendContent` | `AgreeOnContent` or a conflict (d) |
 
-- `TakeOneDriveContent` drops the copy on disk; a pinned file is then downloaded again.
+- `TakeCloudContent` drops the copy on disk; a pinned file is then downloaded again.
 - (d) Same hash: agreed. Another hash: `GiveUpBinding`, and the local file becomes a conflict copy
   (§6.5). No hash here: `HashLocalContent` first.
 
@@ -281,15 +284,17 @@ every relation proves the plan always moves forward (`sync_plan/tests/enumeratio
 - **The name of an item the folder cannot show**: the mount refuses that name here
   ([F304](../limitations/F304.md)). A new item made with it before a listing brought the other
   steps aside.
-- **Two rows claiming one OneDrive name** (`onedrive_name_holders`): the second waits for the
+- **Two rows claiming one cloud name** (`cloud_name_holders`): the second waits for the
   listing to finish.
 - **A wait is followed to its end** (`wait_chain`).
 
 ### 6.5 Names
 
-OneDrive treats names that differ only in case as one, and does not publish its rule.
+Names follow the service's `NameRule` ([cloud-services.md](cloud-services.md) §4). OneDrive's is
+`Unique(LowerCaseComposed)`: it treats names that differ only in case as one, and does not publish
+its rule.
 
-- **OneDrive is the judge.** The plan predicts clashes with a cautious rule (`FoldedName`). When
+- **The service is the judge.** The plan predicts clashes with a cautious rule (`FoldedName`). When
   OneDrive says a name is taken anyway, the step memory keeps that and the next plan treats the two
   names as one. A wrong guess costs one refused request, never a loop.
 - **A new item of one name on each side**: two directories, or two files with one content, merge
@@ -320,7 +325,7 @@ start removes nothing ([F298](../limitations/F298.md)); an ignored name removes 
 
 ## 7. A step
 
-A step is one case of `SyncStep`: `OneDriveStep` (one request), `FolderStep` (the backing
+A step is one case of `SyncStep`: `CloudStep` (one request), `FolderStep` (the backing
 directory and the local version) or `RowStep` (rows alone).
 
 ### 7.1 Every step is conditional
@@ -339,9 +344,9 @@ Why: a commit that wrote over changes made meanwhile would undo the user's or On
 
 ### 7.2 What OneDrive confirms
 
-A confirmation writes the OneDrive version, eTag and listing stamp (§5.3) together. An upload
+A confirmation writes the cloud version, item tag and listing stamp (§5.3) together. An upload
 becomes the local content only if the file did not change meanwhile. If the item was removed here
-while it was being created in OneDrive, the step removes it there (`onedrive_steps/made_items.rs`).
+while it was being created in OneDrive, the step removes it there (`cloud_steps/made_items.rs`).
 
 ### 7.3 Refusals
 

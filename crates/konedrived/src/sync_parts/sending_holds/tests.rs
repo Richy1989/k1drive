@@ -6,7 +6,7 @@ use super::*;
 use crate::account::state::WritesRefusal;
 use crate::sync_parts::sync_plan_wake::WakeCause;
 use crate::sync_parts::sending_holds::BACKOFF_MAX;
-use konedrive_graph::reachability::{Reachability, RequestEnd};
+use konedrive_cloud::reachability::{Reachability, RequestEnd};
 
 const NOW: i64 = 1_700_000_000;
 
@@ -43,8 +43,8 @@ fn throttled_until(holds: &SendingHolds, now: i64) -> Option<i64> {
 }
 
 #[test]
-fn a_time_onedrive_named_beats_one_that_was_chosen_and_the_later_of_two_stands() {
-    // Of two times OneDrive named, the later end stands, whichever answer came last.
+fn a_time_cloud_named_beats_one_that_was_chosen_and_the_later_of_two_stands() {
+    // Of two times the cloud named, the later end stands, whichever answer came last.
     let (_wake, holds) = sending_holds();
     holds.throttle(secs(120), NOW);
     holds.throttle(secs(1), NOW + 1);
@@ -63,7 +63,7 @@ fn a_time_onedrive_named_beats_one_that_was_chosen_and_the_later_of_two_stands()
     assert_eq!(throttled_until(&holds, NOW + 12), Some(NOW + 16));
     holds.throttle(secs(2), NOW + 13);
     assert_eq!(throttled_until(&holds, NOW + 13), Some(NOW + 16), "a named wait is not cut short by a named one");
-    // As long as OneDrive asked: at least a second, at most an hour.
+    // As long as the cloud asked: at least a second, at most an hour.
     let (_wake, holds) = sending_holds();
     holds.throttle(secs(0), NOW);
     assert_eq!(throttled_until(&holds, NOW), Some(NOW + 1));

@@ -62,24 +62,25 @@ comment that says what it holds. These rules hold for every change:
    by topic. Integration tests go in `crates/*/tests/`.
 3. **Layers.** In `crates/konedrived/src`, a directory uses only the directories before it in
    this order: `config`, `account`, `folder`, `conditions`, `status`, `content_source`, `local`,
-   `sync_parts`, `mount`, `folder_steps`, `onedrive_steps`, `listing`, `desktop`, `upload_queue`,
+   `sync_parts`, `mount`, `folder_steps`, `cloud_steps`, `listing`, `desktop`, `upload_queue`,
    `sync_plan_task`, `sync_tasks`, `account_folder`, `daemon`, `sentences`, `dbus`. `listing`
-   does not use `onedrive_steps`. A lower directory reaches a higher one through a trait.
+   does not use `cloud_steps`. A lower directory reaches a higher one through a trait.
 4. **One D-Bus interface, one file** in `crates/konedrived/src/dbus/`, named like its XML in
    `dbus/`.
 5. **Every `impl SyncService` is in `account_folder/`.** The directories before it do not know
    `SyncService`.
 6. **The guard**, `scripts/check-structure.sh`, checks rules 1–3, 7 and 8 on every pull request.
 7. **Locks.** Take a `std::sync` lock through `crate::panic::lock`, `read` or `write` in
-   `konedrived`, or `crate::lock` in `konedrive-graph` and `konedrive-proxy`, never with
-   `.lock().unwrap()`. These go on after a holder of the lock panicked, so what runs under a lock
-   must not leave data half-changed.
+   `konedrived`, or `crate::lock` in `konedrive-cloud`, `konedrive-oauth`, `konedrive-onedrive`
+   and `konedrive-proxy`, never with `.lock().unwrap()`. These go on after a holder of the lock
+   panicked, so what runs under a lock must not leave data half-changed.
 8. **A module names its tests.** Below its module doc, a module lists the tests that check it
    alone, one `// test: <name>` line each, or says it has none.
 
-Test code is exempt from rules 3 and 7. `konedrive-graph` and `konedrive-tree` know nothing of
-the daemon; the compiler keeps that order. A technical limit you cannot remove gets an entry in
-[docs/limitations/](docs/limitations/README.md); what a change in the code could remove is an issue.
+Test code is exempt from rules 3 and 7. `konedrive-cloud`, `konedrive-oauth`, `konedrive-onedrive` and
+`konedrive-tree` know nothing of the daemon; the compiler keeps that order. A technical limit you
+cannot remove gets an entry in [docs/limitations/](docs/limitations/README.md); what a change in the
+code could remove is an issue.
 
 ## Licensing
 

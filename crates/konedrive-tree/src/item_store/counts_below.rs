@@ -15,12 +15,12 @@
 //! count turned to or from 0, until the store's thread hands the notes to the watcher after
 //! the job ([`TreeStore::report_counts_below_turned`]).
 //!
-//! **What is counted.** A file: a file the folder shows that OneDrive has, on disk or not;
-//! a directory with none below it is empty to its emblem. An online-only file: a file the
-//! folder shows whose content OneDrive has and that is not on disk, which the mount answers `online-only` or `hydrating` for. An
-//! unsent item: an item the folder shows whose local version is not the one the two sides
-//! agreed on (`unsent_since`) and that is not left here ([`left_here`]), which the mount
-//! answers a sync mark for. What the folder does not show counts nowhere.
+//! **What is counted.** A file: a file the folder shows that the cloud has, on disk or not; a
+//! directory with none below it is empty to its emblem. An online-only file: a file the folder
+//! shows whose content the cloud has and that is not on disk, which the mount answers `online-only`
+//! or `hydrating` for. An unsent item: an item the folder shows whose local version is not the one
+//! the two sides agreed on (`unsent_since`) and that is not left here ([`left_here`]), which the
+//! mount answers a sync mark for. What the folder does not show counts nowhere.
 //!
 //! **Answers for:** the emblem of a folder in a file manager, read with one row
 //! ([`ItemReader::find_counts_below`]) and told when it may have changed: a count that
@@ -28,7 +28,7 @@
 //!
 //! **Tested without the rest:**
 // test: each_directory_counts_what_is_below_it_at_any_depth
-// test: a_file_counts_below_once_onedrive_has_it_and_until_it_goes
+// test: a_file_counts_below_once_cloud_has_it_and_until_it_goes
 // test: a_file_downloaded_freed_up_or_removed_changes_the_count_of_every_directory_above_it
 // test: a_moved_directory_takes_what_it_counts_from_the_directories_above_its_old_place_to_those_above_its_new_one
 // test: what_is_left_here_counts_as_unsent_nowhere
@@ -44,9 +44,9 @@ use crate::{TreeError, TreeStore, MAX_CHAIN};
 /// What is below a directory the folder shows, at any depth, as its row counts it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CountsBelow {
-    /// Files that OneDrive has, on disk or not.
+    /// Files that the cloud has, on disk or not.
     pub files: u64,
-    /// Files whose content OneDrive has and that is not on disk.
+    /// Files whose content the cloud has and that is not on disk.
     pub online_only_files: u64,
     /// Items with a change not sent, which are not left here.
     pub unsent_items: u64,
@@ -69,15 +69,15 @@ pub(crate) const COLUMNS: [(&str, &str); 3] = [
 pub(crate) const TRIGGERS: [&str; 3] = ["items_counts_below_insert", "items_counts_below_update", "items_counts_below_delete"];
 
 /// SQL for "the row `row` (`NEW.`, `OLD.`, or the empty text) is a file the folder shows that
-/// OneDrive has": 1 or 0.
+/// the cloud has": 1 or 0.
 fn is_file(row: &str) -> String {
-    format!("({row}kind = '{file}' AND {row}local_parent_id IS NOT NULL AND {row}onedrive_item_id IS NOT NULL)", file = ItemKind::File.as_str())
+    format!("({row}kind = '{file}' AND {row}local_parent_id IS NOT NULL AND {row}cloud_item_id IS NOT NULL)", file = ItemKind::File.as_str())
 }
 
 /// SQL for "the row `row` is an online-only file the folder shows": 1 or 0.
 fn is_online_only_file(row: &str) -> String {
     format!(
-        "({row}kind = '{file}' AND {row}local_parent_id IS NOT NULL AND {row}onedrive_item_id IS NOT NULL AND {row}content_presence = '{NOT_ON_DISK}')",
+        "({row}kind = '{file}' AND {row}local_parent_id IS NOT NULL AND {row}cloud_item_id IS NOT NULL AND {row}content_presence = '{NOT_ON_DISK}')",
         file = ItemKind::File.as_str()
     )
 }
@@ -130,7 +130,7 @@ pub(crate) fn schema() -> String {
                      unsent_below = unsent_below + {unsent_new}
                  WHERE local_item_id IN ({new_directories}); END;
          CREATE TRIGGER items_counts_below_update
-             AFTER UPDATE OF kind, local_parent_id, onedrive_item_id, content_presence, unsent_since, is_name_ignored, is_below_ignored_directory ON items
+             AFTER UPDATE OF kind, local_parent_id, cloud_item_id, content_presence, unsent_since, is_name_ignored, is_below_ignored_directory ON items
              WHEN OLD.local_parent_id IS NOT NEW.local_parent_id OR {files_old} != {files_new} OR {online_only_old} != {online_only_new}
                  OR {unsent_old} != {unsent_new}
              BEGIN UPDATE items SET

@@ -1,4 +1,4 @@
-//! Where the bytes of a file are read from: its backing file, or OneDrive.
+//! Where the bytes of a file are read from: its backing file, or the cloud.
 //!
 //! **State owned:** none: the decisions of open-to-read and of read, as functions of the
 //! row.
@@ -6,7 +6,7 @@
 //! **Answers for:** a read (`docs/design/mount.md` §5.1): content on disk comes from the
 //! backing file, found by the path of the row's local version (`docs/design/mount.md`
 //! §3.2) and opened through `PlaceChanges::open_at_row_path`, so that no rename comes
-//! between the row and the open; content not on disk comes as ranges from OneDrive, or
+//! between the row and the open; content not on disk comes as ranges from the cloud, or
 //! the file is downloaded. A reader of a file that is not on disk reads ONE content: the
 //! one it was opened as.
 //!
@@ -16,7 +16,7 @@
 // test: a_file_with_no_binding_and_nothing_on_disk_cannot_be_read
 
 use fuser::Errno;
-use konedrive_tree::{ContentPresence, ContentVersion, Item, ItemKind, OneDriveItemReference};
+use konedrive_tree::{ContentPresence, ContentVersion, Item, ItemKind, CloudItemReference};
 
 use super::item_downloader::ItemToDownload;
 use super::item_lookup::NodeRow;
@@ -43,9 +43,9 @@ pub(super) fn decide_open_to_read(item: &Item) -> Result<OpenToRead, Errno> {
     if item.kind == ItemKind::Directory {
         return Err(Errno::EISDIR);
     }
-    match (item.content_presence, &local.content, &item.onedrive_item) {
+    match (item.content_presence, &local.content, &item.cloud_item) {
         (ContentPresence::OnDisk, _, _) => Ok(OpenToRead::BackingFile),
-        (ContentPresence::NotOnDisk, Some(content), Some(onedrive_item)) => Ok(OpenToRead::NotOnDisk { file: ItemToDownload { item: item.local_item_id, onedrive_item: onedrive_item.clone(), content: content.clone() } }),
+        (ContentPresence::NotOnDisk, Some(content), Some(cloud_item)) => Ok(OpenToRead::NotOnDisk { file: ItemToDownload { item: item.local_item_id, cloud_item: cloud_item.clone(), content: content.clone() } }),
         (ContentPresence::NotOnDisk, _, _) => Err(Errno::EIO),
     }
 }
@@ -54,8 +54,8 @@ pub(super) fn decide_open_to_read(item: &Item) -> Result<OpenToRead, Errno> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RangeSource {
     /// The drive and the item; the content source is asked by the item id.
-    pub(crate) onedrive_item: OneDriveItemReference,
-    /// The content the range is a part of: its size is the end of the file, and its cTag
+    pub(crate) cloud_item: CloudItemReference,
+    /// The content the range is a part of: its size is the end of the file, and its content tag
     /// tells a download or a range of another version.
     pub(crate) content: ContentVersion,
 }
@@ -66,8 +66,8 @@ pub(super) enum NotOnDiskReadOrigin {
     /// The content landed since the open: the handle goes on from the backing file
     /// (opened through `PlaceChanges::open_at_row_path`).
     LandedSince,
-    /// A range from OneDrive, or from the file of the download of this content that runs.
-    OneDriveRange(RangeSource),
+    /// A range from the cloud, or from the file of the download of this content that runs.
+    CloudRange(RangeSource),
     /// Nothing to read from: the errno.
     Refused(Errno),
 }
@@ -98,8 +98,8 @@ pub(super) fn decide_not_on_disk_read_origin(row: &NodeRow, opened_as: &ContentV
     if !is_content_of_row {
         return NotOnDiskReadOrigin::Refused(Errno::ESTALE);
     }
-    match &item.onedrive_item {
-        Some(onedrive_item) => NotOnDiskReadOrigin::OneDriveRange(RangeSource { onedrive_item: onedrive_item.clone(), content: opened_as.clone() }),
+    match &item.cloud_item {
+        Some(cloud_item) => NotOnDiskReadOrigin::CloudRange(RangeSource { cloud_item: cloud_item.clone(), content: opened_as.clone() }),
         None => NotOnDiskReadOrigin::Refused(Errno::EIO),
     }
 }

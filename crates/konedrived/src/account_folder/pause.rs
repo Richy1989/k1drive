@@ -164,11 +164,11 @@ pub(super) fn decide_paused_until(stop: Option<Stop>) -> Option<Option<i64>> {
 }
 
 impl SyncService {
-    /// `Pause(seconds)`: nothing is uploaded, and OneDrive is not asked for
+    /// `Pause(seconds)`: nothing is uploaded, and the cloud is not asked for
     /// changes, until `seconds` have passed — or until `Resume()` when 0.
     /// Kept in the account's section of `config.toml`, so it outlasts a restart, and is
     /// taken whether the account's sync runs or not: one that starts later starts paused.
-    /// Refused `Unsupported` for a folder not connected to OneDrive.
+    /// Refused `Unsupported` for a folder not connected to the cloud.
     pub async fn pause_syncing(&self, seconds: u32) -> Result<(), SyncError> {
         let until = if seconds == 0 { 0 } else { self.clock.now() + i64::from(seconds) };
         self.change_run_settings(move |s| s.paused_until = Some(until)).await?;
@@ -212,7 +212,7 @@ impl SyncService {
     /// `Pause`, `Resume`, a sync starting, the sources, the settings, and the clock when a
     /// timed pause has run out.
     ///
-    /// Neither needs the folder's sync or its store: a OneDrive folder that is registered
+    /// Neither needs the folder's sync or its store: a cloud folder that is registered
     /// shows its pause in any state.
     pub(super) fn show_pause(&self) {
         // Only an account with a folder has background work to hold back.
@@ -220,11 +220,11 @@ impl SyncService {
             Ok(_) => self.running.held().map(|h| h.as_str().to_owned()).unwrap_or_default(),
             Err(_) => String::new(),
         };
-        let onedrive = self.require_record().is_ok();
+        let cloud = self.require_record().is_ok();
         let mut changed = false;
         self.clock.show(|| {
             let before = self.state.get();
-            let paused = if onedrive { self.running.user_pause() } else { None };
+            let paused = if cloud { self.running.user_pause() } else { None };
             let stopped = paused.is_some() || !held.is_empty();
             self.state.update(|s| {
                 s.pause.paused_until = paused;
@@ -283,7 +283,7 @@ impl SyncService {
 
     /// `SyncAnyway()`: the hold is lifted now, until a source or the global
     /// `pause_on_metered` / `on_battery` changes. Not kept across a restart. Refused
-    /// `Unsupported` for a folder not connected to OneDrive, as `Pause` is.
+    /// `Unsupported` for a folder not connected to the cloud, as `Pause` is.
     pub(crate) fn sync_anyway(&self) -> Result<(), SyncError> {
         self.require_record()?;
         self.running.sync_anyway();

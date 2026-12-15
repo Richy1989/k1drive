@@ -136,7 +136,7 @@ fn the_entry_set_aside_is_put_back_also_when_the_moved_one_is_gone() {
 
 // A set-aside before a removal: the record, the set-aside, the row.
 
-/// The row of a removal, or of OneDrive's content taken, was written: the entry that was
+/// The row of a removal, or of the cloud's content taken, was written: the entry that was
 /// set aside is the old copy, and putting it back would make it content changed here.
 #[test]
 fn an_entry_set_aside_is_never_put_back_once_its_row_was_written() {

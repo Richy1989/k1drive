@@ -50,21 +50,21 @@ fn the_items_of_a_directory_are_listed_on_each_side_all_of_them_and_by_a_folded_
     assert_eq!(given.list_shown_with_name(id(2), &a), [id(4), id(5)]);
     assert_eq!(given.list_shown_with_name(id(2), &b), []);
     assert_eq!(given.list_shown_with_name(ROOT, &a), []);
-    assert_eq!(given.list_in_onedrive_with_name(id(2), &a), [id(4)]);
-    assert_eq!(given.list_in_onedrive_with_name(id(2), &b), [id(3), id(6)], "two rows of one name, as while a listing is written");
+    assert_eq!(given.list_in_cloud_with_name(id(2), &a), [id(4)]);
+    assert_eq!(given.list_in_cloud_with_name(id(2), &b), [id(3), id(6)], "two rows of one name, as while a listing is written");
 }
 
 #[test]
 fn what_is_in_a_directory_at_any_depth_is_found_on_each_side() {
-    // The folder shows 4 in 3 in 2; OneDrive has 4 in 2, and 3 in the root.
+    // The folder shows 4 in 3 in 2; the cloud has 4 in 2, and 3 in the root.
     let items = [root(), synced_directory(2, ROOT, "d"), moved_here(synced_directory(3, ROOT, "e"), id(2), "e"), moved_here(synced_file(4, id(2), "a.txt"), id(3), "a.txt"), listed(5, ItemKind::File, id(3), "new.txt")];
     let given = PlanItems::of(&items);
-    assert_eq!(given.list_below_in_onedrive(id(2)), [id(4)]);
-    assert_eq!(given.list_below_in_onedrive(ROOT), [id(2), id(4), id(3), id(5)], "a directory before what is in it");
+    assert_eq!(given.list_below_in_cloud(id(2)), [id(4)]);
+    assert_eq!(given.list_below_in_cloud(ROOT), [id(2), id(4), id(3), id(5)], "a directory before what is in it");
     assert!(given.is_shown_in(id(4), id(2)) && given.is_shown_in(id(4), id(3)) && given.is_shown_in(id(3), id(2)));
     assert!(!given.is_shown_in(id(2), id(3)) && !given.is_shown_in(id(2), id(2)) && !given.is_shown_in(id(5), id(3)));
-    assert!(given.is_in_onedrive_in(id(4), id(2)) && given.is_in_onedrive_in(id(5), id(3)) && given.is_in_onedrive_in(id(5), ROOT));
-    assert!(!given.is_in_onedrive_in(id(4), id(3)) && !given.is_in_onedrive_in(id(3), id(2)));
+    assert!(given.is_in_cloud_in(id(4), id(2)) && given.is_in_cloud_in(id(5), id(3)) && given.is_in_cloud_in(id(5), ROOT));
+    assert!(!given.is_in_cloud_in(id(4), id(3)) && !given.is_in_cloud_in(id(3), id(2)));
     // A directory whose row was not given ends the way up.
     assert!(!given.is_shown_in(id(4), id(9)));
 }

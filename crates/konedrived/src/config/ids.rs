@@ -1,5 +1,5 @@
 //! The two ids `config.toml` keeps for an account, as types of their own: the account's id
-//! here ([`AccountId`]) and the id of its drive in OneDrive ([`DriveId`], which the tree store
+//! here ([`AccountId`]) and the id of its drive in the cloud ([`DriveId`], which the tree store
 //! has). Both are text, and one given where the other is asked for does not compile.
 
 use std::fmt;

@@ -36,35 +36,37 @@
 //!    states and the range fetcher keep of an item that left or changed content
 //!    forgotten; what happened answered for the activity log.
 //!
-//! | Case | Record | Disk | Commit | Order |
-//! |---|---|---|---|---|
-//! | `ShowItem` | none | nothing | `commit_show_items` | the commit alone, several in one job |
-//! | `MoveItem` | `MoveEntry` | move to OneDrive's place | `commit_move_item` | record, disk, commit |
-//! | `TakeMoveBack` | `MoveEntry` | move to OneDrive's place | `commit_take_move_back` | record, disk, commit |
-//! | `MoveToTemporaryName` | `MoveEntry` | move to the temporary name | `commit_move_to_temporary_name` | record, disk, commit |
-//! | `RenameToConflictCopy` | `MoveEntry` | move to the copy's name | `commit_rename_to_conflict_copy_on_record` | record, disk, commit |
-//! | `RemoveItem` | `SetAside` | the entry set aside, then removed | `commit_remove_item` | record, set aside, commit, remove |
-//! | `TakeOneDriveContent` | `SetAside` | the copy set aside, then removed | `commit_take_onedrive_content` | record, set aside, commit, remove |
-//! | `DownloadContent` | `LinkFile` | the file landed | `commit_download_content` | synced, record, named, directory synced, commit |
+//! | Case | Record | Disk | Commit | Order | |---|---|---|---|---| | `ShowItem` | none | nothing |
+//! `commit_show_items` | the commit alone, several in one job | | `MoveItem` | `MoveEntry` | move
+//! to the cloud's place | `commit_move_item` | record, disk, commit | | `TakeMoveBack` |
+//! `MoveEntry` | move to the cloud's place | `commit_take_move_back` | record, disk, commit | |
+//! `MoveToTemporaryName` | `MoveEntry` | move to the temporary name |
+//! `commit_move_to_temporary_name` | record, disk, commit | | `RenameToConflictCopy` | `MoveEntry`
+//! | move to the copy's name | `commit_rename_to_conflict_copy_on_record` | record, disk, commit |
+//! | `RemoveItem` | `SetAside` | the entry set aside, then removed | `commit_remove_item` | record,
+//! set aside, commit, remove | | `TakeCloudContent` | `SetAside` | the copy set aside, then removed
+//! | `commit_take_cloud_content` | record, set aside, commit, remove | | `DownloadContent` |
+//! `LinkFile` | the file landed | `commit_download_content` | synced, record, named, directory
+//! synced, commit |
 //!
 //! The record is the same for a step and for a program's operation, and does not say whose
 //! it is. So the check at start never writes a step's row from it: a move or a set-aside
 //! that died before its commit is undone on disk, the rows are as they were, and the plan
 //! plans the step again.
 //!
-//! `TakeOneDriveContent` is NOT "commit, then disk", as a free-up is: its copy is of the
+//! `TakeCloudContent` is NOT "commit, then disk", as a free-up is: its copy is of the
 //! OLD content. A death after the commit and before the disk would leave that copy under
 //! a row that says not on disk with the NEW content, which the check at start reads as
-//! content the user put there, and the old content would be sent over OneDrive's new one.
+//! content the user put there, and the old content would be sent over the cloud's new one.
 //! Set aside first and on record, a death before the commit leaves the old row and the
 //! record: the check at start puts the old copy back under its name, and the plan takes
-//! OneDrive's content again. A death after the commit leaves the new row, which says not
+//! the cloud's content again. A death after the commit leaves the new row, which says not
 //! on disk, and no record: the copy that was set aside is not put back
 //! (`AsideRow::Otherwise`) and goes with the cleaning of what was set aside.
 //!
-//! **Tested without the rest**, over the fixture (`item_fixture`), with no mount and no
-//! OneDrive; and by the races' test (`docs/design/sync.md` §10), which puts a failure and a death at
-//! every point between a disk change and its commit:
+//! **Tested without the rest**, over the fixture (`item_fixture`), with no mount and no the cloud;
+//! and by the races' test (`docs/design/sync.md` §10), which puts a failure and a death at every
+//! point between a disk change and its commit:
 // test: each_case_changes_the_disk_and_the_rows_as_its_line_of_the_table_says
 // test: a_step_planned_from_other_versions_than_the_rows_touches_nothing
 // test: a_step_for_a_file_a_program_opened_for_writing_since_touches_nothing
@@ -75,7 +77,7 @@
 // test: a_place_held_on_disk_by_what_no_row_says_stops_the_step_and_is_said
 // test: a_removed_file_is_put_back_when_its_commit_is_refused
 // test: a_directory_that_leaves_is_removed_on_disk_only_when_it_is_empty_there
-// test: a_death_after_the_copy_of_a_file_that_takes_onedrives_content_was_set_aside_is_not_read_as_an_edit
+// test: a_death_after_the_copy_of_a_file_that_takes_clouds_content_was_set_aside_is_not_read_as_an_edit
 // test: a_conflict_copy_is_on_record_with_its_commit
 // test: the_items_of_several_show_steps_are_committed_in_one_job_each_by_its_own_versions
 // test: every_step_announces_the_former_name_and_the_new_one
@@ -83,7 +85,7 @@
 // test: a_death_between_the_disk_and_the_commit_is_undone_by_the_check_at_start_from_the_steps_record
 // test: a_commit_that_writes_takes_the_steps_record_and_one_that_finds_the_rows_changed_leaves_it
 // test: what_a_download_answered_is_the_steps_outcome_case_by_case
-// test: a_pinned_files_download_that_onedrive_refused_once_lands_when_the_step_runs_again
+// test: a_pinned_files_download_that_cloud_refused_once_lands_when_the_step_runs_again
 // test: a_step_after_a_take_down_was_asked_for_and_one_whose_thread_stopped_do_not_run
 // test: steps_towards_the_folder_run_against_a_programs_writes_and_renames_and_deaths
 // test: the_obstacle_of_a_step_is_decided_from_the_row_and_its_writers
@@ -145,18 +147,18 @@ pub(super) fn decide_download_outcome(end: Result<ItemLandingOutcome, DownloadRe
         Err(DownloadRefusal::SignedOut) => StepOutcome::Refused(StepRefusal::SignedOut),
         Err(DownloadRefusal::Throttled { retry_after }) => StepOutcome::Refused(StepRefusal::Throttled { retry_after }),
         Err(DownloadRefusal::ItemGone) => StepOutcome::Refused(StepRefusal::ItemGone),
-        // OneDrive has another version of the item than the step was planned from.
+        // The cloud has another version of the item than the step was planned from.
         Err(DownloadRefusal::AnotherContent) => StepOutcome::Refused(StepRefusal::ItemChanged),
         Err(DownloadRefusal::Transient { detail }) => StepOutcome::Refused(StepRefusal::Transient { detail }),
     }
 }
 
 /// The order in which the items of several show steps are committed: a directory before
-/// what OneDrive has in it, and otherwise the order given. The positions in `items`.
+/// what the cloud has in it, and otherwise the order given. The positions in `items`.
 /// Pure.
 pub(super) fn order_shown_items(items: &[ItemVersions]) -> Vec<usize> {
     let position_of: BTreeMap<LocalItemId, usize> = items.iter().enumerate().map(|(position, item)| (item.local_item_id, position)).collect();
-    let directory_of = |position: usize| items[position].onedrive.as_ref().and_then(|onedrive| onedrive.place.as_ref()).and_then(|place| position_of.get(&place.parent_local_item_id)).copied();
+    let directory_of = |position: usize| items[position].cloud.as_ref().and_then(|cloud| cloud.place.as_ref()).and_then(|place| position_of.get(&place.parent_local_item_id)).copied();
     // How many directories of the batch are above each item; bounded, should rows ever say a circle.
     let depth_of = |position: usize| std::iter::successors(directory_of(position), |above| directory_of(*above)).take(items.len()).count();
     let mut order: Vec<usize> = (0..items.len()).collect();
@@ -260,7 +262,7 @@ impl FolderSteps {
     /// over): Dolphin reads the emblem again on it. The mark itself is not kept anywhere:
     /// it is answered from `RunningSteps` and `PublishedPlan` (`item_lookup::decide_sync_mark`),
     /// so whoever changes those says so here — the plan's task, and nobody else: after it
-    /// began or settled a step towards OneDrive (the items of the step), and after a
+    /// began or settled a step towards the cloud (the items of the step), and after a
     /// published plan, for the items whose answer turned to or from what the mark shows
     /// as blocked. Never waits for the kernel: the bridge's queue takes them. The pin's
     /// change is announced by who sets it (`ItemFilesInterface::set_pin`).
@@ -326,15 +328,15 @@ impl FolderSteps {
             FolderStep::MoveToTemporaryName { item, place } => self.run_move_to_temporary_name(item, place),
             FolderStep::RenameToConflictCopy { item, name } => self.run_rename_to_conflict_copy(item, name),
             FolderStep::RemoveItem { item } => self.run_remove_item(item),
-            FolderStep::TakeOneDriveContent { item } => self.run_take_onedrive_content(item),
+            FolderStep::TakeCloudContent { item } => self.run_take_cloud_content(item),
             // The two cases that are no such job: `run` sends them their own way.
             FolderStep::ShowItem { .. } | FolderStep::DownloadContent { .. } => StepOutcome::NotRun(StepObstacle::SendingStopped),
         }
     }
 
-    /// `ShowItem`, for every such step of one plan: the items of OneDrive the folder does
-    /// not show appear at OneDrive's places, their content not on disk. Nothing on disk:
-    /// a directory of OneDrive needs none, and a file's copy is not there. One job of the
+    /// `ShowItem`, for every such step of one plan: the items of the cloud the folder does
+    /// not show appear at the cloud's places, their content not on disk. Nothing on disk:
+    /// a directory of the cloud needs none, and a file's copy is not there. One job of the
     /// write-operation thread, in it one job of the store
     /// (`ItemStore::commit_show_items`, each item with whether its name is ignored, a
     /// directory before what is in it — the items are put in that order here,
@@ -353,7 +355,7 @@ impl FolderSteps {
             return vec![StepOutcome::NotRun(StepObstacle::SendingStopped); items.len()];
         }
         let order = order_shown_items(items);
-        let name_of = |item: &ItemVersions| item.onedrive.as_ref().and_then(|onedrive| onedrive.place.as_ref()).map(|place| place.name.clone());
+        let name_of = |item: &ItemVersions| item.cloud.as_ref().and_then(|cloud| cloud.place.as_ref()).map(|place| place.name.clone());
         let ordered: Vec<(ItemVersions, bool)> = order.iter().map(|position| (items[*position].clone(), name_of(&items[*position]).is_some_and(|name| self.upload_rules.is_name_ignored(&name)))).collect();
         let committed = self.store.call_blocking(move |store| {
             let item_store = &mut store.item_store();
@@ -403,9 +405,9 @@ impl FolderSteps {
     /// same content that runs already is joined), and only its landing is such a job
     /// (`ItemDownloadLanding::land`, which calls `commit_download_content`). The source's
     /// refusal is answered as `StepRefusal::{SignedOut, Throttled, ItemGone, ItemChanged,
-    /// Transient}` ([`decide_download_outcome`]). `ItemChanged` is OneDrive stating
+    /// Transient}` ([`decide_download_outcome`]). `ItemChanged` is the cloud stating
     /// another content than the row's: the settlement asks for a cycle and plans the
-    /// step again, and the next download of the content asks OneDrive anew
+    /// step again, and the next download of the content asks the cloud anew
     /// (`ItemDownloadStates::start_or_join` forgets what the last one was answered).
     /// The plan never aborts it: it withdraws it (`RunningSteps::withdraw_downloads`),
     /// which the download watches, and the step ends as `NotRun(SendingStopped)`
@@ -416,9 +418,9 @@ impl FolderSteps {
         if self.mount_take_down.is_asked() {
             return StepOutcome::NotRun(StepObstacle::SendingStopped);
         }
-        // A step for what is no file of OneDrive the folder shows was planned from other rows.
-        let (Some(onedrive_item), Some(content)) = (item.onedrive_item.clone(), item.local.as_ref().and_then(|local| local.content.clone())) else { return rows_changed() };
-        let file = ItemToDownload { item: item.local_item_id, onedrive_item, content };
+        // A step for what is no file of the cloud the folder shows was planned from other rows.
+        let (Some(cloud_item), Some(content)) = (item.cloud_item.clone(), item.local.as_ref().and_then(|local| local.content.clone())) else { return rows_changed() };
+        let file = ItemToDownload { item: item.local_item_id, cloud_item, content };
         decide_download_outcome(self.downloader.download_and_land(file, item).await)
     }
 
@@ -449,20 +451,20 @@ impl FolderSteps {
         }
     }
 
-    /// `MoveItem`: the item is moved here to OneDrive's place. `move_on_disk`, then
+    /// `MoveItem`: the item is moved here to the cloud's place. `move_on_disk`, then
     /// `commit_move_item(item, is_name_ignored, record)`. Announces the former name vanishing and
     /// the new one appearing.
     fn run_move_item(&self, item: &ItemVersions) -> StepOutcome {
-        let Some(place) = item.onedrive.as_ref().and_then(|onedrive| onedrive.place.clone()) else { return rows_changed() };
+        let Some(place) = item.cloud.as_ref().and_then(|cloud| cloud.place.clone()) else { return rows_changed() };
         let (versions, is_name_ignored) = (item.clone(), self.upload_rules.is_name_ignored(&place.name));
         self.run_move(item, &place, ActivityKind::Moved, Box::new(move |store, record| store.item_store().commit_move_item(&versions, is_name_ignored, record)))
     }
 
-    /// `TakeMoveBack`: a move made here is taken back to OneDrive's place. As
+    /// `TakeMoveBack`: a move made here is taken back to the cloud's place. As
     /// [`run_move_item`](Self::run_move_item), with `commit_take_move_back`
     /// (`docs/design/sync.md` §6.4).
     fn run_take_move_back(&self, item: &ItemVersions) -> StepOutcome {
-        let Some(place) = item.onedrive.as_ref().and_then(|onedrive| onedrive.place.clone()) else { return rows_changed() };
+        let Some(place) = item.cloud.as_ref().and_then(|cloud| cloud.place.clone()) else { return rows_changed() };
         let (versions, is_name_ignored) = (item.clone(), self.upload_rules.is_name_ignored(&place.name));
         self.run_move(item, &place, ActivityKind::Restored, Box::new(move |store, record| store.item_store().commit_take_move_back(&versions, is_name_ignored, record)))
     }
@@ -555,20 +557,20 @@ impl FolderSteps {
         StepOutcome::Written { events: vec![StepEvent { kind: ActivityKind::Removed, path: rows.path, former_path: None }] }
     }
 
-    /// `TakeOneDriveContent`: the file shows OneDrive's content from now on. On record
+    /// `TakeCloudContent`: the file shows the cloud's content from now on. On record
     /// (`SetAside { item, place, aside_name }`), the copy of the old content set aside
-    /// (`PlaceChange::set_aside`), then `commit_take_onedrive_content`, which takes the
+    /// (`PlaceChange::set_aside`), then `commit_take_cloud_content`, which takes the
     /// record; undo: restore, and the record taken by itself; after the change ended,
     /// `PlaceChanges::discard` (see the module's doc for why not the commit first). Announces the content changed; the ranges the
     /// content source remembers of the item (`ItemRangeFetcher::forget_ranges`) and its download states are
     /// forgotten.
-    fn run_take_onedrive_content(&self, item: &ItemVersions) -> StepOutcome {
+    fn run_take_cloud_content(&self, item: &ItemVersions) -> StepOutcome {
         let (set_aside, rows) = match self.prepare_set_aside(item, false) {
             Ok(prepared) => prepared,
             Err(outcome) => return outcome,
         };
         let versions = item.clone();
-        let rows = match self.commit_on_record(set_aside, rows, Box::new(move |store, record| store.item_store().commit_take_onedrive_content(&versions, record))) {
+        let rows = match self.commit_on_record(set_aside, rows, Box::new(move |store, record| store.item_store().commit_take_cloud_content(&versions, record))) {
             Ok(rows) => rows,
             Err(outcome) => return outcome,
         };
@@ -675,8 +677,8 @@ impl FolderSteps {
     /// left or shows another content, is forgotten.
     fn forget_content(&self, row: &Item) {
         self.download_states.forget_item(row.local_item_id);
-        if let (Some(onedrive_item), Some(content)) = (row.onedrive_item.clone(), row.local.as_ref().and_then(|local| local.content.clone())) {
-            self.range_fetcher.forget_ranges(&RangeSource { onedrive_item, content });
+        if let (Some(cloud_item), Some(content)) = (row.cloud_item.clone(), row.local.as_ref().and_then(|local| local.content.clone())) {
+            self.range_fetcher.forget_ranges(&RangeSource { cloud_item, content });
         }
     }
 }

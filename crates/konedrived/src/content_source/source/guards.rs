@@ -9,7 +9,7 @@ use std::os::unix::fs::FileExt;
 use std::time::Duration;
 
 use konedrive_fs::placeholder::{read_progress, remove_progress, Progress, XATTR_PROGRESS};
-use konedrive_graph::quickxor::QuickXor;
+use konedrive_cloud::ContentHasher;
 
 use super::target::Target;
 use super::{ContentSource, Fetched, SourceError, Version};
@@ -135,11 +135,11 @@ pub(super) async fn open(
         match source.fetch(item_id, from, end).await {
             Ok(fetched) => return Ok(fetched),
             Err(SourceError::NotFound(_) | SourceError::AnotherContent(_) | SourceError::SignedOut(_)) => return Err(End::Fail(libc::EIO)),
-            // OneDrive asked the account to wait: asking again before the wait is over
+            // The cloud asked the account to wait: asking again before the wait is over
             // is refused again. Whoever asked for the download hears the throttle, and
             // asks again after it.
             Err(SourceError::Throttled { detail, .. }) => {
-                tracing::warn!("{item_id}: {detail}; not tried again until OneDrive's wait is over");
+                tracing::warn!("{item_id}: {detail}; not tried again until the cloud's wait is over");
                 return Err(End::Fail(libc::EIO));
             }
             Err(SourceError::Transient(why)) => breaks.again(item_id, &why).await?,
@@ -156,7 +156,7 @@ pub(super) async fn open(
 ///   reported as a success.
 /// - A declared size of 0 against a content that has bytes (`original_size`) is refused,
 ///   not obeyed: obeying it truncates live content on the strength of one unconfirmed
-///   answer. A file emptied in OneDrive is a change a listing brings, not one a download
+///   answer. A file emptied in the cloud is a change a listing brings, not one a download
 ///   takes (`docs/design/mount.md` §5.3). Every other resize, in either
 ///   direction, goes through.
 /// - An answer that tells no size is refused, whatever the size asked for: a download
@@ -187,14 +187,15 @@ pub(super) fn check_answer(item_id: &str, fetched: &Fetched, asked_from: u64, or
 }
 
 pub(super) fn same_version(a: &Option<Version>, b: &Option<Version>) -> bool {
-    a.as_ref().map(|v| &v.ctag) == b.as_ref().map(|v| &v.ctag)
+    a.as_ref().map(|v| &v.content_tag) == b.as_ref().map(|v| &v.content_tag)
 }
 
 /// The hash a download continues with from the checkpoint `progress`, given the version
-/// and the size the first answer declares: the first `progress.bytes` of the file, read back from disk.
+/// and the size the first answer declares: the first `progress.bytes` of the file, read back
+/// from disk into `hasher`, a fresh one of the source's.
 ///
 /// A checkpoint is continued only for the same version, only when that version has a
-/// quickXorHash — nothing else vouches for bytes that lay on disk across a failure or a
+/// hash — nothing else vouches for bytes that lay on disk across a failure or a
 /// crash — and only when the file is still as long as the bytes it counts.
 /// [`End::DropCheckpoint`] for any other, and for a prefix that cannot be read back.
 pub(super) async fn resume(
@@ -203,12 +204,13 @@ pub(super) async fn resume(
     progress: &Progress,
     version: &Option<Version>,
     size: u64,
-) -> Result<QuickXor, End> {
+    hasher: Box<dyn ContentHasher>,
+) -> Result<Box<dyn ContentHasher>, End> {
     let continues =
-        version.as_ref().is_some_and(|v| v.ctag == progress.ctag && v.quick_xor.is_some()) && progress.bytes <= size;
+        version.as_ref().is_some_and(|v| v.content_tag.as_str() == progress.content_tag && v.hash.is_some()) && progress.bytes <= size;
     let rebuilt = if continues {
         let bytes = progress.bytes;
-        target.alone(move |file| rehash(file, bytes)).await
+        target.alone(move |file| rehash(file, bytes, hasher)).await
     } else {
         None
     };
@@ -222,11 +224,10 @@ pub(super) async fn resume(
     })
 }
 
-/// The hash of the first `bytes` of `file`, read back from disk. `None` if they cannot all
-/// be read.
-fn rehash(file: &File, bytes: u64) -> Option<QuickXor> {
+/// `hasher` with the first `bytes` of `file` read back from disk into it. `None` if they
+/// cannot all be read.
+fn rehash(file: &File, bytes: u64, mut hasher: Box<dyn ContentHasher>) -> Option<Box<dyn ContentHasher>> {
     let mut buffer = vec![0u8; BUFFER];
-    let mut hasher = QuickXor::new();
     let mut at = 0u64;
     while at < bytes {
         let want = buffer.len().min((bytes - at) as usize);
@@ -242,11 +243,11 @@ fn rehash(file: &File, bytes: u64) -> Option<QuickXor> {
 
 /// The whole file is down: its hash against the version's. [`End::Mismatch`] when they
 /// differ; a version without a hash cannot be checked, and passes with a warning.
-pub(super) fn verify(item_id: &str, version: &Option<Version>, hash: &QuickXor) -> Result<(), End> {
-    match version.as_ref().map(|v| v.quick_xor) {
-        Some(Some(want)) if hash.finish() != want => Err(End::Mismatch),
+pub(super) fn verify(item_id: &str, version: &Option<Version>, hash: &dyn ContentHasher) -> Result<(), End> {
+    match version.as_ref().map(|v| v.hash.as_ref()) {
+        Some(Some(want)) if hash.finish() != *want => Err(End::Mismatch),
         Some(None) => {
-            tracing::warn!("{item_id}: OneDrive gave no quickXorHash; the content could not be verified");
+            tracing::warn!("{item_id}: the cloud gave no hash of the content; it could not be verified");
             Ok(())
         }
         _ => Ok(()),

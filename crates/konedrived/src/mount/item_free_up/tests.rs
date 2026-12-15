@@ -22,9 +22,9 @@ fn mend(fixture: &ItemFixture, free_up: &Arc<ItemFreeUp>, item: &Item) -> bool {
     fixture.run_on_write_operation_thread(move || free_up.mend_missing_copy(item))
 }
 
-/// A file of OneDrive at `path` with its clean copy on disk.
+/// A file of the cloud at `path` with its clean copy on disk.
 fn make_clean_copy(fixture: &ItemFixture, path: &str, content: &[u8]) -> Item {
-    let shown = fixture.show_onedrive_file(path, content);
+    let shown = fixture.show_cloud_file(path, content);
     fixture.land_copy(shown.local_item_id, content);
     fixture.find_item(shown.local_item_id).expect("the row")
 }
@@ -41,9 +41,9 @@ fn presence_of(fixture: &ItemFixture, row: &Item) -> ContentPresence {
 #[test]
 fn the_decision_of_a_free_up_is_the_first_reason_that_holds() {
     let fixture = ItemFixture::new();
-    let directory = fixture.show_onedrive_directory("docs");
+    let directory = fixture.show_cloud_directory("docs");
     let clean = make_clean_copy(&fixture, "clean.txt", b"clean");
-    let not_on_disk = fixture.show_onedrive_file("remote.txt", b"remote");
+    let not_on_disk = fixture.show_cloud_file("remote.txt", b"remote");
     let own = fixture.make_own_file("own.txt", b"own");
     let changed = fixture.change_file_here(make_clean_copy(&fixture, "changed.txt", b"changed").local_item_id, b"changed here");
 
@@ -60,7 +60,7 @@ fn the_decision_of_a_free_up_is_the_first_reason_that_holds() {
 #[test]
 fn a_clean_copy_is_freed() {
     let fixture = ItemFixture::new();
-    fixture.show_onedrive_directory("docs");
+    fixture.show_cloud_directory("docs");
     let clean = make_clean_copy(&fixture, "docs/report.txt", &[7; 5000]);
     let free_up = make_free_up(&fixture);
 
@@ -80,7 +80,7 @@ fn a_file_being_downloaded_or_sent_is_left() {
     let (downloading, sent) = (make_clean_copy(&fixture, "downloading.txt", b"downloading"), make_clean_copy(&fixture, "sent.txt", b"sent"));
     let free_up = make_free_up(&fixture);
     // A download of another content of the file runs.
-    let key = DownloadKey { item: downloading.local_item_id, content: ItemFixture::onedrive_content_of(b"another content") };
+    let key = DownloadKey { item: downloading.local_item_id, content: ItemFixture::cloud_content_of(b"another content") };
     let _started = fixture.download_states.start_or_join(&key, &DownloadAsker::Read, None);
     assert!(fixture.running_steps.begin(RunningStep { id: 0, class: StepClass::Content, item: sent.local_item_id, other_items: Vec::new(), destination: None, sent: 0, total: 4 }));
 
@@ -92,9 +92,9 @@ fn a_file_being_downloaded_or_sent_is_left() {
 #[test]
 fn a_file_not_on_disk_and_a_directory_have_nothing_to_free() {
     let fixture = ItemFixture::new();
-    let directory = fixture.show_onedrive_directory("docs");
+    let directory = fixture.show_cloud_directory("docs");
     fixture.make_directory_on_disk(directory.local_item_id);
-    let not_on_disk = fixture.show_onedrive_file("docs/remote.txt", b"remote");
+    let not_on_disk = fixture.show_cloud_file("docs/remote.txt", b"remote");
     pin(&fixture, &not_on_disk);
     let gone = make_clean_copy(&fixture, "gone.txt", b"gone");
     fixture.remove_here(gone.local_item_id);
@@ -210,7 +210,7 @@ fn a_changed_row_that_says_on_disk_over_no_file_is_left_for_the_check_at_start()
 fn a_freed_copy_and_a_mended_row_are_announced_and_what_is_left_is_not() {
     use crate::mount::item_announcements::ItemAnnouncement;
     let fixture = ItemFixture::new();
-    fixture.show_onedrive_directory("docs");
+    fixture.show_cloud_directory("docs");
     let (freed, mended) = (make_clean_copy(&fixture, "docs/freed.txt", b"freed"), make_clean_copy(&fixture, "mended.txt", b"mended"));
     let (pinned, own) = (make_clean_copy(&fixture, "pinned.txt", b"pinned"), fixture.make_own_file("own.txt", b"the user's"));
     pin(&fixture, &pinned);

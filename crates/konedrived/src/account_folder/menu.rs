@@ -87,7 +87,7 @@ pub struct Menu {
     pub(crate) open_online: Offer,
     /// The path `WebUrl` is then called with; empty when `open_online` is `Hidden`.
     pub(crate) open_online_path: String,
-    /// "Version History…", for one selected file OneDrive has: `Revisions` is then called
+    /// "Version History…", for one selected file the cloud has: `Revisions` is then called
     /// with that path.
     pub(crate) revision_history: Offer,
 }
@@ -101,7 +101,7 @@ pub struct Taken {
     /// A file that is downloaded.
     pub(crate) hydrated: bool,
     /// It carries an item id: `WebUrl` has a page to ask for.
-    pub(crate) in_onedrive: bool,
+    pub(crate) in_cloud: bool,
 }
 
 /// One account's share of a selection.
@@ -135,7 +135,7 @@ impl SyncService {
                 is_dir: status.kind == ItemKind::Directory,
                 pinned: status.is_pinned,
                 hydrated: status.find_state_attribute() == Some(State::Hydrated),
-                in_onedrive: true,
+                in_cloud: true,
             }));
         }
         part.free_up_refused = changed.then_some(FreeUpWhy::NotUploaded);
@@ -167,10 +167,10 @@ pub fn decide(paths: &[String], parts: &[(Vec<usize>, Part)], account_folder: bo
         revision_history: Offer::Hidden,
     };
     // "Open in OneDrive" is for one selected path: an item `Pin` takes, which has a page
-    // once OneDrive has it, or an account's folder itself.
+    // once the cloud has it, or an account's folder itself.
     if let [only] = paths {
         let offer = match taken.as_slice() {
-            [(_, item)] if item.in_onedrive => Offer::Enabled,
+            [(_, item)] if item.in_cloud => Offer::Enabled,
             [_] => Offer::Disabled,
             _ if account_folder => Offer::Enabled,
             _ => Offer::Hidden,
@@ -179,10 +179,10 @@ pub fn decide(paths: &[String], parts: &[(Vec<usize>, Part)], account_folder: bo
             menu.open_online = offer;
             menu.open_online_path = only.clone();
         }
-        // OneDrive keeps revisions of files alone, once it has them.
+        // The cloud keeps revisions of files alone, once it has them.
         menu.revision_history = match taken.as_slice() {
             [(_, item)] if item.is_dir => Offer::Hidden,
-            [(_, item)] if item.in_onedrive => Offer::Enabled,
+            [(_, item)] if item.in_cloud => Offer::Enabled,
             [_] => Offer::Disabled,
             _ => Offer::Hidden,
         };

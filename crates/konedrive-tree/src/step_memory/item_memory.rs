@@ -3,7 +3,7 @@
 //! reads or writes the store: every decision is a function of a fact and a row.
 //!
 //! **A fact of a local change that is not sent** — the upload session, the failed tries of
-//! a step towards OneDrive for that change, the refusal for lack of space, the refusal for
+//! a step towards the cloud for that change, the refusal for lack of space, the refusal for
 //! good, the taken name — is learnt under the stamp the item's row has while its local version is not
 //! the synced one ([`Item::unsent_since`]). The stamp is given when the two first differ,
 //! stays while they differ, and is taken when they agree; the next difference gets another.
@@ -26,32 +26,33 @@
 //! The refusal of a removal is asked that the row is a removal, which the stamp implies.
 //! The failed tries are asked nothing more.
 //!
-//! **A fact of what OneDrive has** holds no version of the item and is not of an unsent
-//! change: the temporary name says under which name OneDrive has the item that has the
-//! binding, and goes with the binding; the item an upload left is an item of OneDrive, told
+//! **A fact of what the cloud has** holds no version of the item and is not of an unsent
+//! change: the temporary name says under which name the cloud has the item that has the
+//! binding, and goes with the binding; the item an upload left is an item of the cloud, told
 //! by its own id.
 //!
 //! **Every fact names what voids it**, and the voider is something that happens for every
-//! way the fact can stop being true. What a fact says of OneDrive is void when OneDrive
+//! way the fact can stop being true. What a fact says of the cloud is void when the cloud
 //! has answered again about that item: by the step's own next answer, or by a listing that
 //! names the item. Each type here says its voiders in one line, with where the store does
 //! it. A fact that can name no such voider is not kept in the store: the failed tries of a
 //! step towards the folder or of the rows alone, which nothing of a row tells from the
 //! tries of the next piece of work, are kept by the plan's task for its run, and the store
-//! keeps the tries of what is sent to OneDrive alone ([`FailedTries`]).
+//! keeps the tries of what is sent to the cloud alone ([`FailedTries`]).
 //!
 //! What becomes of the facts when something other than the row's versions changes is
-//! decided here too, each a function of the memory and of typed cases: a request OneDrive
+//! decided here too, each a function of the memory and of typed cases: a request the cloud
 //! confirmed (`ConfirmedRequest`), an operation on the item's binding, a directory that
 //! gave its binding up, a content told by its hash from now on.
 
+use crate::model::{ContentTag, ItemTag};
 use std::ffi::OsString;
 
 use konedrive_reason::Reason;
 
-use crate::model::{ContentVersion, Item, ItemPlace, ItemVersion, LocalItemId, OneDriveItemReference};
+use crate::model::{ContentVersion, Item, ItemPlace, ItemVersion, LocalItemId, CloudItemReference};
 
-/// The address OneDrive gave an upload session: what its fragments are sent to and what it
+/// The address the cloud gave an upload session: what its fragments are sent to and what it
 /// is cancelled by. Whoever has it can write to the session, so it is never printed.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct UploadSessionAddress(String);
@@ -73,7 +74,7 @@ impl std::fmt::Debug for UploadSessionAddress {
 }
 
 /// An upload session that was opened and has not ended: what a step goes on with after a
-/// stop or a crash. It says that OneDrive has a session at this address, which got so far,
+/// stop or a crash. It says that the cloud has a session at this address, which got so far,
 /// for this content of the item.
 ///
 /// *Voided by:* the step's own next answer from the session — a fragment taken
@@ -85,21 +86,21 @@ impl std::fmt::Debug for UploadSessionAddress {
 /// on that of the directory its empty file is in ([`ItemMemory::drop_facts_of_binding`],
 /// [`ItemMemory::drop_answers_of_directory`]). No listing names a session. A session whose
 /// item has no step that would ask — it is left here, or waits for the user — ends at the
-/// time OneDrive said (`expires_at`): the step of another item that finds the name held
+/// time the cloud said (`expires_at`): the step of another item that finds the name held
 /// by it is answered that time and acts on it (`EmptyFileSession::Continued`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UploadSession {
     pub address: UploadSessionAddress,
-    /// When OneDrive ends the session by itself, Unix seconds; `None` when it did not say.
+    /// When the cloud ends the session by itself, Unix seconds; `None` when it did not say.
     pub expires_at: Option<i64>,
-    /// The first byte OneDrive does not have yet: how far the upload got.
+    /// The first byte the cloud does not have yet: how far the upload got.
     pub next_offset: u64,
     /// The content version being sent: the session is the item's while these bytes are the
     /// file's.
     pub content: ContentVersion,
-    /// For the session of a new file: the place in OneDrive its empty file holds until the
+    /// For the session of a new file: the place in the cloud its empty file holds until the
     /// upload ends, the directory named by its local item id. `None` for a session that
-    /// sends into an item OneDrive has.
+    /// sends into an item the cloud has.
     pub empty_file_place: Option<ItemPlace>,
 }
 
@@ -120,23 +121,23 @@ pub enum UploadSessionStanding {
     OfAnotherItem,
 }
 
-/// What tells whether an item of OneDrive is still what an upload left there.
+/// What tells whether an item of the cloud is still what an upload left there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UploadTag {
-    /// The cTag the upload's answer gave: the item is still that upload while its content
-    /// tag is this one, whatever became of its eTag.
-    CTag(String),
-    /// The eTag of the answer, which carried no cTag.
-    ETag(String),
+    /// The content tag the upload's answer gave: the item is still that upload while its
+    /// content tag is this one, whatever became of its item tag.
+    ContentTag(ContentTag),
+    /// The item tag of the answer, which carried no content tag.
+    ItemTag(ItemTag),
     /// The answer carried neither: nothing says the item is not that upload.
     NotGiven,
 }
 
-/// The item an upload of a new file left in OneDrive with other content than was sent: to be
+/// The item an upload of a new file left in the cloud with other content than was sent: to be
 /// removed before the file is sent again.
 ///
 /// *Voided by:* the answer to the request that removes it, or that reads it first —
-/// removed or gone (`forget_removed_mismatched_item`, which takes the OneDrive version of
+/// removed or gone (`forget_removed_mismatched_item`, which takes the cloud version of
 /// the row a listing made of it in the same transaction), changed by another or adopted
 /// (`forget_mismatched_item`); the folder having the
 /// item (the schema's triggers `mismatched_item_of_folder*`, whoever writes the row); a
@@ -149,17 +150,17 @@ pub enum UploadTag {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MismatchedItem {
     /// The item, with its drive: what its removal is asked of.
-    pub item: OneDriveItemReference,
+    pub item: CloudItemReference,
     pub tag: UploadTag,
 }
 
 impl MismatchedItem {
-    /// What the upload's answer says of the item it made: its cTag, or its eTag when it has
-    /// no cTag.
-    pub fn of_answer(item: OneDriveItemReference, ctag: Option<&str>, etag: Option<&str>) -> Self {
-        let tag = match (ctag, etag) {
-            (Some(ctag), _) => UploadTag::CTag(ctag.to_owned()),
-            (None, Some(etag)) => UploadTag::ETag(etag.to_owned()),
+    /// What the upload's answer says of the item it made: its content tag, or its item tag
+    /// when it has no content tag.
+    pub fn of_answer(item: CloudItemReference, content_tag: Option<&ContentTag>, item_tag: Option<&ItemTag>) -> Self {
+        let tag = match (content_tag, item_tag) {
+            (Some(content_tag), _) => UploadTag::ContentTag(content_tag.clone()),
+            (None, Some(item_tag)) => UploadTag::ItemTag(item_tag.clone()),
             (None, None) => UploadTag::NotGiven,
         };
         Self { item, tag }
@@ -168,34 +169,34 @@ impl MismatchedItem {
     /// Whether a listing that names the item with these tags says that it is not what the
     /// upload left any more: the tag the answer gave is given again, and is another one. A
     /// listing that does not give that tag says nothing.
-    pub fn is_listed_changed(&self, ctag: Option<&str>, etag: Option<&str>) -> bool {
+    pub fn is_listed_changed(&self, content_tag: Option<&ContentTag>, item_tag: Option<&ItemTag>) -> bool {
         match &self.tag {
-            UploadTag::CTag(kept) => ctag.is_some_and(|ctag| ctag != kept),
-            UploadTag::ETag(kept) => etag.is_some_and(|etag| etag != kept),
+            UploadTag::ContentTag(kept) => content_tag.is_some_and(|content_tag| content_tag != kept),
+            UploadTag::ItemTag(kept) => item_tag.is_some_and(|item_tag| item_tag != kept),
             UploadTag::NotGiven => false,
         }
     }
 
-    /// Whether an item OneDrive has now with these tags is still what the upload left, and
+    /// Whether an item the cloud has now with these tags is still what the upload left, and
     /// not something another client wrote since. With no tag kept, nothing says it is not.
-    pub fn is_unchanged_since_upload(&self, ctag: Option<&str>, etag: Option<&str>) -> bool {
+    pub fn is_unchanged_since_upload(&self, content_tag: Option<&ContentTag>, item_tag: Option<&ItemTag>) -> bool {
         match &self.tag {
-            UploadTag::CTag(kept) => ctag == Some(kept.as_str()),
-            UploadTag::ETag(kept) => etag == Some(kept.as_str()),
+            UploadTag::ContentTag(kept) => content_tag == Some(kept),
+            UploadTag::ItemTag(kept) => item_tag == Some(kept),
             UploadTag::NotGiven => true,
         }
     }
 }
 
 /// The temporary name an exchange of names is going through: the name an item is given in
-/// OneDrive while the name it takes is still another item's. It says where OneDrive has the
-/// item from the first request of the exchange until OneDrive confirmed it at another
+/// the cloud while the name it takes is still another item's. It says where the cloud has the
+/// item from the first request of the exchange until the cloud confirmed it at another
 /// place.
 ///
-/// *Voided by:* the commit of a request OneDrive confirmed the item at another place by —
+/// *Voided by:* the commit of a request the cloud confirmed the item at another place by —
 /// a move ([`ItemMemory::forget_confirmed_request`]), the making of a new item
 /// (`forget_temporary_name_unless_at`) — or removed
-/// (`forget_temporary_names_of_items_onedrive_lacks`); a listing that names the item at
+/// (`forget_temporary_names_of_items_cloud_lacks`); a listing that names the item at
 /// another place (`forget_temporary_name_unless_at`, in the page's transaction) or as
 /// gone, by itself or with a directory above it (the sweep at the end of every page). It
 /// goes with the binding to the row that has it.
@@ -203,26 +204,26 @@ impl MismatchedItem {
 pub struct TemporaryName {
     /// The temporary name, in the directory of `toward`.
     pub name: OsString,
-    /// The local place the item was on its way to in OneDrive. Whether it is still the
+    /// The local place the item was on its way to in the cloud. Whether it is still the
     /// item's local place is its step's question.
     pub toward: ItemPlace,
 }
 
 impl TemporaryName {
-    /// Whether `place`, a place in OneDrive, is the temporary name itself: in the
+    /// Whether `place`, a place in the cloud, is the temporary name itself: in the
     /// directory of `toward`, under the temporary name.
     pub fn is_at(&self, place: &ItemPlace) -> bool {
         self.toward.parent_local_item_id == place.parent_local_item_id && self.name == place.name
     }
 }
 
-/// The tries of an item's step towards OneDrive that failed: how many, when the next is
+/// The tries of an item's step towards the cloud that failed: how many, when the next is
 /// due, and why the last failed. They are tries of the unsent change the memory's stamp
-/// tells ([`ItemMemory::unsent_since`]): every step towards OneDrive is planned from a row
+/// tells ([`ItemMemory::unsent_since`]): every step towards the cloud is planned from a row
 /// that has something unsent.
 ///
 /// *Voided by:* the row's stamp being another or none (the change was sent, taken back, or
-/// is another one: [`ItemMemory::split_by_standing`]); the commit of a request OneDrive
+/// is another one: [`ItemMemory::split_by_standing`]); the commit of a request the cloud
 /// confirmed while the item stays unsent ([`ItemMemory::forget_confirmed_request`]); an
 /// operation on the item's binding ([`ItemMemory::drop_facts_of_binding`]); and the wait
 /// alone by its time, or by the user's refresh (`clear_next_tries`).
@@ -245,10 +246,10 @@ pub enum FailedTryStanding {
     ChangeGone,
 }
 
-/// A file OneDrive refused as too big for the space it has.
+/// A file the cloud refused as too big for the space it has.
 ///
 /// *Voided by:* a quota read that says the file fits (`forget_fitting_space_refusals`:
-/// OneDrive answered again about its space; one that says it does not fit is the free
+/// the cloud answered again about its space; one that says it does not fit is the free
 /// space the refusal holds from then on); the row not being the unsent change or the bytes
 /// that were refused ([`ItemMemory::split_by_standing`]); an operation on the item's
 /// binding ([`ItemMemory::drop_facts_of_binding`]).
@@ -256,7 +257,7 @@ pub enum FailedTryStanding {
 pub struct SpaceRefusal {
     /// The content that was refused; its size is what the file needs.
     pub content: ContentVersion,
-    /// The free space of OneDrive, in bytes, as the quota read at the refusal, or the last
+    /// The free space of the cloud, in bytes, as the quota read at the refusal, or the last
     /// one since, said it.
     pub free_space: u64,
 }
@@ -280,13 +281,13 @@ impl SpaceRefusal {
     }
 }
 
-/// Whether `item` is a removal made here: OneDrive has the item, the folder does not show
+/// Whether `item` is a removal made here: the cloud has the item, the folder does not show
 /// it, and the two sides agreed on a place. Such a row is unsent, and has a stamp.
 fn is_removal(item: &Item) -> bool {
-    item.onedrive_item.is_some() && item.local.is_none() && item.synced_place.is_some()
+    item.cloud_item.is_some() && item.local.is_none() && item.synced_place.is_some()
 }
 
-/// What OneDrive refused of an item.
+/// What the cloud refused of an item.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RefusedVersion {
     /// The local version the folder showed: the item at that place, with that content.
@@ -295,43 +296,42 @@ pub enum RefusedVersion {
     Removal,
 }
 
-/// An item OneDrive refuses for good, until it changes.
+/// An item the cloud refuses for good, until it changes.
 ///
-/// *Voided by:* the row not being what was refused — the unsent change, the version at
-/// that place, the removal ([`ItemMemory::split_by_standing`]); an operation on the
-/// item's binding, or the directory it was sent into giving its binding up
-/// ([`ItemMemory::drop_facts_of_binding`], [`ItemMemory::drop_answers_of_directory`]);
-/// and, for what was not allowed, a new sign-in or a refresh (`forget_refusals_for`).
-/// Nothing asks OneDrive again while the item is as it was refused, and no listing says that OneDrive
-/// would take it now: that is "until the item changes" (`docs/design/sync.md` §7.5), and the one fact here
-/// that an answer of OneDrive does not void.
+/// *Voided by:* the row not being what was refused — the unsent change, the version at that place,
+/// the removal ([`ItemMemory::split_by_standing`]); an operation on the item's binding, or the
+/// directory it was sent into giving its binding up ([`ItemMemory::drop_facts_of_binding`],
+/// [`ItemMemory::drop_answers_of_directory`]); and, for what was not allowed, a new sign-in or a
+/// refresh (`forget_refusals_for`). Nothing asks the cloud again while the item is as it was
+/// refused, and no listing says that the cloud would take it now: that is "until the item changes"
+/// (`docs/design/sync.md` §7.5), and the one fact here that an answer of the cloud does not void.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refusal {
-    /// Why, as OneDrive answered: not allowed, or refused with its message.
+    /// Why, as the cloud answered: not allowed, or refused with its message.
     pub reason: Reason,
     /// What was refused.
     pub version: RefusedVersion,
 }
 
-/// A name OneDrive answered is taken, though the client's own rule of names did not foresee
+/// A name the cloud answered is taken, though the client's own rule of names did not foresee
 /// it. It says two things: that this item was sent under this place — of the unsent
-/// change —, and that OneDrive has another item under that name — of what OneDrive has.
+/// change —, and that the cloud has another item under that name — of what the cloud has.
 ///
 /// *Voided by:* the row not being that unsent change at that place
 /// ([`ItemMemory::split_by_standing`]); an operation on the item's binding or on the
-/// directory's; the commit of a move OneDrive confirmed the item at that place by
-/// ([`ItemMemory::forget_confirmed_request`]); and OneDrive answering again about the
+/// directory's; the commit of a move the cloud confirmed the item at that place by
+/// ([`ItemMemory::forget_confirmed_request`]); and the cloud answering again about the
 /// name, whoever writes it into the rows — a row that says the holder has the name is
 /// moved, renamed or removed, or another item is put under a name a row already has
 /// (the schema's triggers `taken_name_holder_left` and `taken_name_other_item_came`, in
 /// the transaction of the page or of the commit), or a listing ends and no row says that
-/// OneDrive has an item under the name (`forget_taken_names_onedrive_lacks`).
+/// the cloud has an item under the name (`forget_taken_names_cloud_lacks`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TakenName {
     /// The place the item was sent to.
     pub place: ItemPlace,
-    /// The name of the item OneDrive has there, as OneDrive spells it: the two names are one
-    /// name to OneDrive.
+    /// The name of the item the cloud has there, as the cloud spells it: the two names are one
+    /// name to the cloud.
     pub holder_name: OsString,
 }
 
@@ -384,12 +384,12 @@ impl RefusedVersion {
     }
 }
 
-/// A request to OneDrive that OneDrive confirmed and that may leave the item unsent, as the
+/// A request to the cloud that the cloud confirmed and that may leave the item unsent, as the
 /// commit of its step says it. A removal is not among them: its row is a binding alone
 /// after it, with no stamp.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ConfirmedRequest<'a> {
-    /// The content of a file OneDrive has was sent, by the upload session at
+    /// The content of a file the cloud has was sent, by the upload session at
     /// `ended_session` when one sent it: that session ended.
     Upload { ended_session: Option<&'a UploadSessionAddress> },
     /// The item was moved to the place `to`, which is the place agreed on from now on.
@@ -409,9 +409,9 @@ pub struct ItemMemory {
     pub space_refusal: Option<SpaceRefusal>,
     pub refusal: Option<Refusal>,
     pub taken_name: Option<TakenName>,
-    /// Of what OneDrive has, under no stamp.
+    /// Of what the cloud has, under no stamp.
     pub mismatched_item: Option<MismatchedItem>,
-    /// Of what OneDrive has, under no stamp.
+    /// Of what the cloud has, under no stamp.
     pub temporary_name: Option<TemporaryName>,
 }
 
@@ -447,8 +447,8 @@ impl ItemMemory {
     ///
     /// A fact of an unsent change is said while the row has the stamp the memory holds, and
     /// what the fact is asked beside the stamp holds too (the module's words say what, for
-    /// each). The temporary name and the item an upload left are of what OneDrive has, and
-    /// are said as long as they are kept: what voids them is done where OneDrive answers.
+    /// each). The temporary name and the item an upload left are of what the cloud has, and
+    /// are said as long as they are kept: what voids them is done where the cloud answers.
     pub fn split_by_standing(self, item: &Item) -> ItemMemoryParts {
         let mut parts = ItemMemoryParts::default();
         let is_same_unsent_change = self.unsent_since.is_some() && self.unsent_since == item.unsent_since;
@@ -492,12 +492,12 @@ impl ItemMemory {
         }
     }
 
-    /// OneDrive confirmed `request` of the item, an item OneDrive has. The stamp says
+    /// The cloud confirmed `request` of the item, an item the cloud has. The stamp says
     /// nothing of it where the item is still unsent after it — it was changed here again
     /// while the request ran —, so what the request ends is forgotten here. The failed
     /// tries of an upload and of a move: the request went through. The taken name of the
-    /// place a move was confirmed to: OneDrive has the item there. The temporary name,
-    /// unless the move was to that very name: OneDrive has the item at the place it
+    /// place a move was confirmed to: the cloud has the item there. The temporary name,
+    /// unless the move was to that very name: the cloud has the item at the place it
     /// confirmed, or does not have it any more. The upload session that ended is not here:
     /// it is told by its address, and taken by it.
     pub(crate) fn forget_confirmed_request(&mut self, request: ConfirmedRequest<'_>) {
@@ -516,8 +516,8 @@ impl ItemMemory {
         self.keep_stamp_only_with_its_facts();
     }
 
-    /// OneDrive said that it has the item at `place`: a temporary name that is not that
-    /// place's is not the name OneDrive has the item under.
+    /// The cloud said that it has the item at `place`: a temporary name that is not that
+    /// place's is not the name the cloud has the item under.
     pub(crate) fn forget_temporary_name_unless_at(&mut self, place: &ItemPlace) {
         if !self.temporary_name.as_ref().is_some_and(|temporary_name| temporary_name.is_at(place)) {
             self.temporary_name = None;
@@ -526,22 +526,22 @@ impl ItemMemory {
 
     /// An operation was done on the item's binding — it was given one, took one over, was
     /// merged, or gave its own up: every fact of an unsent change is dropped, whatever the
-    /// stamp. Each is an answer of OneDrive, or of the user, about the item as it was bound
+    /// stamp. Each is an answer of the cloud, or of the user, about the item as it was bound
     /// before. The upload session is returned to be cancelled: continued, it would send
     /// into an item that is not this one's any more, or make a second one. The temporary
     /// name is returned too: it goes with the binding. The item an upload left stays: it is
-    /// in OneDrive whatever this item is bound to.
+    /// in the cloud whatever this item is bound to.
     pub(crate) fn drop_facts_of_binding(&mut self) -> (Option<UploadSession>, Option<TemporaryName>) {
         (self.failed_tries, self.space_refusal, self.refusal, self.taken_name, self.unsent_since) = (None, None, None, None, None);
         (self.upload_session.take(), self.temporary_name.take())
     }
 
-    /// `directory` gave its binding up, and is a directory OneDrive does not have yet: what
-    /// OneDrive answered about sending the item into the directory it had is dropped. The
+    /// `directory` gave its binding up, and is a directory the cloud does not have yet: what
+    /// the cloud answered about sending the item into the directory it had is dropped. The
     /// refusal of a version at a place in it, the name taken in it, and the upload session
     /// whose empty file is in it, which is returned to be cancelled: it would end in the
-    /// directory of OneDrive that is another row's now. A refusal and a confirmation of a
-    /// removal stay: the item is removed from the same directory of OneDrive.
+    /// directory of the cloud that is another row's now. A refusal and a confirmation of a
+    /// removal stay: the item is removed from the same directory of the cloud.
     pub(crate) fn drop_answers_of_directory(&mut self, directory: LocalItemId) -> Option<UploadSession> {
         let is_in_directory = |place: Option<&ItemPlace>| place.is_some_and(|place| place.parent_local_item_id == directory);
         if matches!(&self.refusal, Some(Refusal { version: RefusedVersion::Shown(version), .. }) if is_in_directory(version.place.as_ref())) {

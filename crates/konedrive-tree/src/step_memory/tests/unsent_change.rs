@@ -21,7 +21,7 @@ pub(super) fn show(store: &mut TreeStore, item_id: &str) -> LocalItemId {
     id
 }
 
-/// A store whose folder shows the directory `docs` of OneDrive, `D`.
+/// A store whose folder shows the directory `docs` of the cloud, `D`.
 pub(super) fn store_with_docs() -> (TreeStore, LocalItemId) {
     let mut store = store_with_listed_root();
     write_listing_of_changes(&mut store, &[listed_directory("D", "R", "docs", "e-D")]);
@@ -29,9 +29,9 @@ pub(super) fn store_with_docs() -> (TreeStore, LocalItemId) {
     (store, docs)
 }
 
-/// A taken name says that another item of OneDrive has the name. A new file is answered
+/// A taken name says that another item of the cloud has the name. A new file is answered
 /// that its name is taken; a listing brings the holder, and the plan merges the two; the
-/// holder is removed in OneDrive and the file, changed here, gives its binding up to be
+/// holder is removed in the cloud and the file, changed here, gives its binding up to be
 /// sent again under its own name: no name is answered as taken for it.
 #[test]
 fn a_taken_name_is_not_answered_once_the_item_is_the_one_that_holds_the_name() {
@@ -41,8 +41,8 @@ fn a_taken_name_is_not_answered_once_the_item_is_the_one_that_holds_the_name() {
     assert_eq!(remember_taken(&mut store, file, &taken), StillSaid);
     write_listing_of_changes(&mut store, &[listed_file("N", "D", "Report", (0, "h-N"), "e-N")]);
     let holder = store.item_store().find_bound_item(&reference("N")).unwrap().unwrap().local_item_id;
-    let (local, onedrive) = (versions(&mut store, file), versions(&mut store, holder));
-    assert_eq!(store.item_store().commit_merge_items(&local, &onedrive).unwrap(), StepCommitOutcome::Written);
+    let (local, cloud) = (versions(&mut store, file), versions(&mut store, holder));
+    assert_eq!(store.item_store().commit_merge_items(&local, &cloud).unwrap(), StepCommitOutcome::Written);
     assert_eq!((said(&mut store, file).taken_name, kept(&store, file)), (None, ItemMemory::default()), "the item is bound to the holder");
 
     change_content(&mut store, file);
@@ -118,8 +118,8 @@ fn the_session_a_commit_is_told_ended_is_forgotten_and_another_is_cancelled() {
         store.item_store().apply(&LocalVersionChange::OpenedForWriting { item: file }).unwrap();
         assert!(said(&mut store, file).upload_session.is_some(), "what it was before the writer is what the session sends");
         let planned_from = versions(&mut store, file);
-        let content = ContentVersion::Hashed { size: 77, mtime: 1000, mtime_nsec: 0, hash: Some("h-sent".to_owned()), ctag: Some("c-h-sent".to_owned()) };
-        let sent = ConfirmedItem { item: reference("X"), parent: reference("D"), name: "report".into(), content: Some(content), etag: "e-X2".to_owned() };
+        let content = ContentVersion::Hashed { size: 77, mtime: 1000, mtime_nsec: 0, hash: Some("h-sent".into()), content_tag: Some("c-h-sent".into()) };
+        let sent = ConfirmedItem { item: reference("X"), parent: reference("D"), name: "report".into(), content: Some(content), item_tag: "e-X2".into() };
         let ended = address("1");
         assert_eq!(store.item_store().commit_send_content(&planned_from, &sent, is_told.then_some(&ended)).unwrap(), StepCommitOutcome::Written);
         assert_eq!((item(&mut store, file).unsent_since, said(&mut store, file).upload_session), (None, None), "told: {is_told}");
@@ -130,7 +130,7 @@ fn the_session_a_commit_is_told_ended_is_forgotten_and_another_is_cancelled() {
 
 /// A new file renamed while its upload session runs: the upload ends under the name of the
 /// session's empty file, and its commit is given that name. The place agreed on is then the
-/// one OneDrive has, and the rename is unsent, to be sent as a move.
+/// one cloud has, and the rename is unsent, to be sent as a move.
 #[test]
 fn a_new_file_renamed_during_its_upload_is_committed_under_its_sessions_name() {
     let (mut store, docs) = store_with_docs();
@@ -141,11 +141,11 @@ fn a_new_file_renamed_during_its_upload_is_committed_under_its_sessions_name() {
     store.item_store().apply(&LocalVersionChange::Moved { item: file, place: place(docs, "final"), is_name_ignored: false }).unwrap();
     let session = said(&mut store, file).upload_session.expect("a rename leaves the bytes");
     let at = session.empty_file_place.expect("of a new file");
-    let content = ContentVersion::Hashed { size: 0, mtime: 200, mtime_nsec: 0, hash: Some("h-new".to_owned()), ctag: Some("c-new".to_owned()) };
-    let made = ConfirmedItem { item: reference("NEW"), parent: reference("D"), name: at.name.clone(), content: Some(content), etag: "e-NEW".to_owned() };
+    let content = ContentVersion::Hashed { size: 0, mtime: 200, mtime_nsec: 0, hash: Some("h-new".into()), content_tag: Some("c-new".into()) };
+    let made = ConfirmedItem { item: reference("NEW"), parent: reference("D"), name: at.name.clone(), content: Some(content), item_tag: "e-NEW".into() };
     assert_eq!(store.item_store().commit_send_new_file(&planned_from, &reference("D"), OsStr::new(&at.name), &made, Some(&session.address)).unwrap(), StepCommitOutcome::Written);
     let row = item(&mut store, file);
-    assert_eq!((row.local.unwrap().place, row.onedrive.unwrap().place, row.synced_place), (Some(place(docs, "final")), Some(at.clone()), Some(at)));
+    assert_eq!((row.local.unwrap().place, row.cloud.unwrap().place, row.synced_place), (Some(place(docs, "final")), Some(at.clone()), Some(at)));
     assert!(row.unsent_since.is_some(), "the rename is still to be sent");
     assert_eq!((kept(&store, file), abandoned(&mut store)), (ItemMemory::default(), vec![]));
 }

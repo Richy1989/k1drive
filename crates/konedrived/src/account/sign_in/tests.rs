@@ -1,4 +1,4 @@
-use konedrive_graph::oauth::{READ_WRITE_SCOPES, SCOPES};
+use konedrive_onedrive::sign_in::{READ_WRITE_SCOPES, SCOPES};
 
 use super::*;
 use crate::config::Tenant;

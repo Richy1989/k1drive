@@ -16,7 +16,7 @@ pub const XATTR_ROOT: &str = "user.konedrive.root";
 /// On a OneDrive folder's root directory: the drive id of the account it shows. A folder
 /// forgotten by one account is refused to another that is not the same drive.
 pub const XATTR_DRIVE: &str = "user.konedrive.drive";
-pub const XATTR_CTAG: &str = "user.konedrive.ctag";
+pub const XATTR_CONTENT_TAG: &str = "user.konedrive.ctag";
 pub const XATTR_PROGRESS: &str = "user.konedrive.progress";
 /// "Always keep on this device": `"1"` on every item a pin holds for, its own or a
 /// directory's above it, and `"partial"` instead on such a directory with an exception from
@@ -179,8 +179,8 @@ pub fn write_item_id(file: &File, item_id: &str) -> io::Result<()> {
     set_xattr(file, XATTR_ITEM_ID, item_id.as_bytes())
 }
 
-pub fn write_ctag(file: &File, ctag: &str) -> io::Result<()> {
-    set_xattr(file, XATTR_CTAG, ctag.as_bytes())
+pub fn write_content_tag(file: &File, content_tag: &str) -> io::Result<()> {
+    set_xattr(file, XATTR_CONTENT_TAG, content_tag.as_bytes())
 }
 
 /// Sets the file's times to `mtime`, which may be before 1970: `futimens` takes a negative
@@ -203,26 +203,26 @@ pub fn set_mtime(file: &File, mtime: SystemTime) -> io::Result<()> {
     Ok(())
 }
 
-/// How far an interrupted download got, durably: the cTag of the
+/// How far an interrupted download got, durably: the content tag of the
 /// version it was downloading and the bytes on disk that are known good.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Progress {
-    pub ctag: String,
+    pub content_tag: String,
     pub bytes: u64,
 }
 
 impl Progress {
     fn encode(&self) -> String {
-        format!("{} {}", self.ctag, self.bytes)
+        format!("{} {}", self.content_tag, self.bytes)
     }
 
-    /// The count is the last word; a cTag may itself contain spaces.
+    /// The count is the last word; a content tag may itself contain spaces.
     fn decode(value: &str) -> Option<Self> {
-        let (ctag, bytes) = value.rsplit_once(' ')?;
-        if ctag.is_empty() {
+        let (content_tag, bytes) = value.rsplit_once(' ')?;
+        if content_tag.is_empty() {
             return None;
         }
-        Some(Self { ctag: ctag.to_owned(), bytes: bytes.parse().ok()? })
+        Some(Self { content_tag: content_tag.to_owned(), bytes: bytes.parse().ok()? })
     }
 }
 

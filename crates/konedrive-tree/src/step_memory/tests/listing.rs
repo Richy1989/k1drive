@@ -1,4 +1,4 @@
-//! The facts of what OneDrive has against a listing: a listing is an answer of OneDrive, and
+//! The facts of what the cloud has against a listing: a listing is an answer of the cloud, and
 //! what it says of an item voids what a step remembered of that item, in the transaction
 //! that writes the page.
 
@@ -38,10 +38,10 @@ fn a_taken_name_is_void_once_a_listing_says_the_holder_is_gone() {
     store.item_store().apply(&LocalVersionChange::ClosedUnchanged { item: file }).unwrap();
     assert_eq!(taken_names(&mut store, docs), [], "OneDrive answered again about the holder");
     assert_eq!(kept(&store, file).taken_name, None, "forgotten with the page, not only left unanswered");
-    assert_eq!(planned_steps(&mut store, &[], file), ["OneDrive(SendNewFile"]);
+    assert_eq!(planned_steps(&mut store, &[], file), ["Cloud(SendNewFile"]);
 }
 
-/// The holder is renamed in OneDrive, or moved out of the directory: the name is free.
+/// The holder is renamed in the cloud, or moved out of the directory: the name is free.
 #[test]
 fn a_taken_name_is_void_once_a_listing_says_the_holder_left_the_name() {
     for (parent, name) in [("D", "Minutes"), ("R", "Report")] {
@@ -54,12 +54,12 @@ fn a_taken_name_is_void_once_a_listing_says_the_holder_left_the_name() {
 
         write_listing_of_changes(&mut store, &[listed_file("N", parent, name, (5, "h-N"), "e-N2")]);
         assert_eq!((taken_names(&mut store, docs), kept(&store, file).taken_name), (vec![], None), "the holder went to {parent}/{name}");
-        assert_eq!(planned_steps(&mut store, &[], file), ["OneDrive(SendNewFile"], "the file is sent under its name");
+        assert_eq!(planned_steps(&mut store, &[], file), ["Cloud(SendNewFile"], "the file is sent under its name");
     }
 }
 
 /// What a listing says of the holder that leaves it under the name — another content,
-/// another eTag — voids nothing: the name is taken as it was.
+/// another item tag — voids nothing: the name is taken as it was.
 #[test]
 fn a_taken_name_stays_while_the_listings_leave_the_holder_under_the_name() {
     let (mut store, docs) = store_with_docs();
@@ -71,7 +71,7 @@ fn a_taken_name_stays_while_the_listings_leave_the_holder_under_the_name() {
     assert_eq!(taken_names(&mut store, docs), [file]);
 }
 
-/// Another item is listed into the name while a row still says the holder has it: OneDrive
+/// Another item is listed into the name while a row still says the holder has it: the cloud
 /// has answered again about that name, and the plan decides from the rows.
 #[test]
 fn a_taken_name_is_void_once_a_listing_puts_another_item_under_the_name() {
@@ -83,8 +83,8 @@ fn a_taken_name_is_void_once_a_listing_puts_another_item_under_the_name() {
     assert_eq!((taken_names(&mut store, docs), kept(&store, file).taken_name), (vec![], None));
 }
 
-/// The holder was made and removed in OneDrive before any listing named it: no row ever
-/// said it had the name. The listing that ends after the answer says OneDrive has no item
+/// The holder was made and removed in the cloud before any listing named it: no row ever
+/// said it had the name. The listing that ends after the answer says the cloud has no item
 /// under the name, and the taken name is void by that.
 #[test]
 fn a_taken_name_is_void_once_a_listing_ends_with_no_item_under_the_name() {
@@ -94,14 +94,14 @@ fn a_taken_name_is_void_once_a_listing_ends_with_no_item_under_the_name() {
     assert_eq!(taken_names(&mut store, docs), [file], "until OneDrive answers again");
     write_listing_of_changes(&mut store, &[listed_file("O", "D", "other", (1, "h-O"), "e-O")]);
     assert_eq!((taken_names(&mut store, docs), kept(&store, file).taken_name), (vec![], None));
-    assert_eq!(planned_steps(&mut store, &[], file), ["OneDrive(SendNewFile"]);
+    assert_eq!(planned_steps(&mut store, &[], file), ["Cloud(SendNewFile"]);
 }
 
 fn left(item_id: &str) -> MismatchedItem {
-    MismatchedItem::of_answer(reference(item_id), Some(&format!("c-h-{item_id}")), None)
+    MismatchedItem::of_answer(reference(item_id), Some(&format!("c-h-{item_id}").into()), None)
 }
 
-/// The item an upload left is an item of OneDrive, and a listing names it: with the tag
+/// The item an upload left is an item of the cloud, and a listing names it: with the tag
 /// the upload's answer gave it is what the upload left still; with another tag, another
 /// client wrote it since, and it is nobody's to remove; listed gone, nothing is left to
 /// remove. Kept with its file or among the removals left, it is forgotten the same way.

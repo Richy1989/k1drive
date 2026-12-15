@@ -22,7 +22,7 @@ trait NetworkManager {
     fn state_changed(&self, state: u32) -> zbus::Result<()>;
 }
 
-/// Asks every account's OneDrive folder for a cycle each time the machine is
+/// Asks every account's folder for a cycle each time the machine is
 /// online again: one watcher for the daemon, whose registry knows every account.
 /// For the life of the daemon; never in a test (it is the system bus).
 pub async fn watch(accounts: Arc<impl Accounts>) {

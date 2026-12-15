@@ -3,17 +3,17 @@
 
 use std::ffi::OsString;
 
-use konedrive_tree::{ContentPresence, DriveId, ItemVersions, OneDriveItemId, OneDriveItemReference};
+use konedrive_tree::{ContentPresence, DriveId, ItemVersions, CloudItemId, CloudItemReference};
 
 use super::*;
 
 fn versions(number: i64) -> ItemVersions {
     ItemVersions {
         local_item_id: LocalItemId::new(number),
-        onedrive_item: None,
+        cloud_item: None,
         local: None,
-        onedrive: None,
-        onedrive_etag: None,
+        cloud: None,
+        cloud_item_tag: None,
         synced_place: None,
         synced_content: None,
         content_presence: ContentPresence::OnDisk,
@@ -21,24 +21,24 @@ fn versions(number: i64) -> ItemVersions {
     }
 }
 
-fn reference(number: i64) -> OneDriveItemReference {
-    OneDriveItemReference { drive_id: DriveId::new("d1").unwrap(), item_id: OneDriveItemId::new(format!("I{number}")) }
+fn reference(number: i64) -> CloudItemReference {
+    CloudItemReference { drive_id: DriveId::new("d1").unwrap(), item_id: CloudItemId::new(format!("I{number}")) }
 }
 
 fn send_content(number: i64) -> SyncStep {
-    SyncStep::OneDrive(OneDriveStep::SendContent { item: versions(number) })
+    SyncStep::Cloud(CloudStep::SendContent { item: versions(number) })
 }
 
 fn send_new_file(number: i64) -> SyncStep {
-    SyncStep::OneDrive(OneDriveStep::SendNewFile { item: versions(number), parent: reference(1), name: OsString::from("new") })
+    SyncStep::Cloud(CloudStep::SendNewFile { item: versions(number), parent: reference(1), name: OsString::from("new") })
 }
 
 fn send_removal(number: i64) -> SyncStep {
-    SyncStep::OneDrive(OneDriveStep::SendFileRemoval { item: versions(number) })
+    SyncStep::Cloud(CloudStep::SendFileRemoval { item: versions(number) })
 }
 
 fn send_directory_removal(number: i64, below: &[i64]) -> SyncStep {
-    SyncStep::OneDrive(OneDriveStep::SendDirectoryRemoval { item: versions(number), below: below.iter().map(|&n| versions(n)).collect() })
+    SyncStep::Cloud(CloudStep::SendDirectoryRemoval { item: versions(number), below: below.iter().map(|&n| versions(n)).collect() })
 }
 
 fn download(number: i64) -> SyncStep {
@@ -53,8 +53,8 @@ fn remove_here(number: i64) -> SyncStep {
     SyncStep::Folder(FolderStep::RemoveItem { item: versions(number) })
 }
 
-fn merge(local: i64, onedrive: i64) -> SyncStep {
-    SyncStep::Row(RowStep::MergeItems { local: versions(local), onedrive: versions(onedrive) })
+fn merge(local: i64, cloud: i64) -> SyncStep {
+    SyncStep::Row(RowStep::MergeItems { local: versions(local), cloud: versions(cloud) })
 }
 
 fn give_up_binding(number: i64) -> SyncStep {
@@ -88,7 +88,7 @@ fn each_step_is_of_its_class() {
     }
 }
 
-/// What holds all sending holds both classes towards OneDrive; the pause and the sign-out
+/// What holds all sending holds both classes towards the cloud; the pause and the sign-out
 /// hold downloads too. A step towards the folder and a step of the rows are never held.
 #[test]
 fn nothing_of_a_held_class_starts_and_every_other_step_does() {
@@ -116,7 +116,7 @@ fn no_step_starts_for_a_row_that_a_running_step_or_a_step_started_before_it_carr
     assert_eq!(items(&choice.left), [2, 4, 6, 7, 9]);
 }
 
-/// The steps that run count against the limits: one step towards OneDrive that is not
+/// The steps that run count against the limits: one step towards the cloud that is not
 /// content at a time, and as many uploads and downloads as the pool's slots and four more.
 #[test]
 fn of_a_bounded_class_as_many_start_as_the_limits_leave_beside_what_runs() {

@@ -2,6 +2,7 @@
 //! and written to it, and the table as the schema has it ([`schema`], `item_gone_statements`).
 //! What is here writes a row as it is told and asks no rule.
 
+use crate::model::{ContentHash, ContentTag, ItemTag};
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
 
@@ -10,12 +11,12 @@ use rusqlite::types::{FromSql, Value};
 use rusqlite::{Connection, OptionalExtension};
 
 use super::item_memory::{FailedTries, ItemMemory, MismatchedItem, Refusal, RefusedVersion, SpaceRefusal, TakenName, TemporaryName, UploadSession, UploadSessionAddress, UploadTag};
-use crate::model::{ContentVersion, DriveId, ItemPlace, ItemVersion, LocalItemId, OneDriveItemId, OneDriveItemReference};
+use crate::model::{ContentVersion, DriveId, ItemPlace, ItemVersion, LocalItemId, CloudItemId, CloudItemReference};
 use crate::path_column::{path_from, path_value};
 use crate::{FoldedName, TreeError};
 
 /// The columns of a content, after the word that says whose it is, as `items` has them.
-const CONTENT_COLUMNS: [&str; 6] = ["size", "mtime", "mtime_nsec", "hash", "ctag", "change_count"];
+const CONTENT_COLUMNS: [&str; 6] = ["size", "mtime", "mtime_nsec", "hash", "content_tag", "change_count"];
 
 /// The columns of `step_memory` after its key, in the order [`memory_from`] reads them and
 /// [`values_of`] gives them, each with its type in the schema.
@@ -24,7 +25,7 @@ fn columns() -> Vec<(String, &'static str)> {
         names.iter().map(|name| ((*name).to_owned(), kind)).collect()
     }
     fn content(of: &str) -> Vec<(String, &'static str)> {
-        CONTENT_COLUMNS.iter().map(|column| (format!("{of}_{column}"), if matches!(*column, "hash" | "ctag") { "TEXT" } else { "INTEGER" })).collect()
+        CONTENT_COLUMNS.iter().map(|column| (format!("{of}_{column}"), if matches!(*column, "hash" | "content_tag") { "TEXT" } else { "INTEGER" })).collect()
     }
     [
         named(&["unsent_since"], "INTEGER"),
@@ -33,7 +34,7 @@ fn columns() -> Vec<(String, &'static str)> {
         content("session"),
         named(&["session_empty_file_parent_id"], "INTEGER"),
         named(&["session_empty_file_name", "session_empty_file_folded_name"], ""),
-        named(&["mismatched_drive_id", "mismatched_item_id", "mismatched_ctag", "mismatched_etag"], "TEXT"),
+        named(&["mismatched_drive_id", "mismatched_item_id", "mismatched_content_tag", "mismatched_item_tag"], "TEXT"),
         named(&["temporary_name"], ""),
         named(&["temporary_toward_parent_id"], "INTEGER"),
         named(&["temporary_toward_name"], ""),
@@ -56,9 +57,9 @@ fn columns() -> Vec<(String, &'static str)> {
 /// unsent change were learnt under, and none of them is kept without it. A refusal with a
 /// place is of the version shown there, and one without is of a removal. The item an
 /// upload left is kept with its drive. Each reader that is not by the item has an index:
-/// the items that wait until a time, those OneDrive refused for good and those it refused
+/// the items that wait until a time, those the cloud refused for good and those it refused
 /// for lack of space, and by directory the names that are
-/// taken in it (with the holder's name folded as OneDrive compares names, which is what a
+/// taken in it (with the holder's name folded as the cloud compares names, which is what a
 /// row that leaves or takes that name is matched by), the versions that were refused in it and the empty files of upload
 /// sessions in it; a session is found by its address, and the item an upload left by its
 /// id.
@@ -75,7 +76,7 @@ pub(super) fn schema() -> String {
              CHECK ((session_empty_file_parent_id IS NULL) = (session_empty_file_name IS NULL)
                 AND (session_empty_file_parent_id IS NULL) = (session_empty_file_folded_name IS NULL)),
              CHECK ((mismatched_item_id IS NULL) = (mismatched_drive_id IS NULL)),
-             CHECK (mismatched_item_id IS NOT NULL OR (mismatched_ctag IS NULL AND mismatched_etag IS NULL)),
+             CHECK (mismatched_item_id IS NOT NULL OR (mismatched_content_tag IS NULL AND mismatched_item_tag IS NULL)),
              CHECK ((temporary_name IS NULL) = (temporary_toward_parent_id IS NULL) AND (temporary_name IS NULL) = (temporary_toward_name IS NULL)),
              CHECK ((tries_count IS NULL) = (last_failure IS NULL) AND (next_try_at IS NULL OR tries_count IS NOT NULL)),
              CHECK ((space_refusal_size IS NULL) = (space_refusal_free_space IS NULL)),
@@ -109,7 +110,7 @@ pub(super) fn item_gone_statements() -> String {
      WHERE session_empty_file_parent_id = OLD.local_item_id;
     UPDATE step_memory SET {TAKEN_NAME_CLEARED} WHERE taken_parent_id = OLD.local_item_id;
     UPDATE step_memory SET refusal_reason = NULL, refused_parent_id = NULL, refused_name = NULL, refused_size = NULL, refused_mtime = NULL,
-           refused_mtime_nsec = NULL, refused_hash = NULL, refused_ctag = NULL, refused_change_count = NULL
+           refused_mtime_nsec = NULL, refused_hash = NULL, refused_content_tag = NULL, refused_change_count = NULL
      WHERE refused_parent_id = OLD.local_item_id;"
     )
 }
@@ -124,7 +125,7 @@ pub(super) fn name_value(name: &OsStr) -> Value {
     path_value(Path::new(name))
 }
 
-/// A name folded as OneDrive compares names, as the tables keep it.
+/// A name folded as the cloud compares names, as the tables keep it.
 pub(super) fn folded_name_value(name: &OsStr) -> Value {
     name_value(FoldedName::of(name).as_os_str())
 }
@@ -154,12 +155,12 @@ impl RowReader<'_, '_> {
 
     fn content(&mut self) -> rusqlite::Result<Option<ContentVersion>> {
         let (size, mtime, mtime_nsec): (Option<i64>, Option<i64>, Option<u32>) = (self.next()?, self.next()?, self.next()?);
-        let (hash, ctag, change_count): (Option<String>, Option<String>, Option<i64>) = (self.next()?, self.next()?, self.next()?);
+        let (hash, content_tag, change_count): (Option<String>, Option<String>, Option<i64>) = (self.next()?, self.next()?, self.next()?);
         let Some(size) = size else { return Ok(None) };
         let (size, mtime, mtime_nsec) = (size.max(0) as u64, mtime.unwrap_or(0), mtime_nsec.unwrap_or(0));
         Ok(Some(match change_count {
             Some(change_count) => ContentVersion::ChangedHere { size, mtime, mtime_nsec, change_count: change_count.max(0) as u64 },
-            None => ContentVersion::Hashed { size, mtime, mtime_nsec, hash, ctag },
+            None => ContentVersion::Hashed { size, mtime, mtime_nsec, hash: hash.map(ContentHash::new), content_tag: content_tag.map(ContentTag::new) },
         }))
     }
 }
@@ -178,8 +179,8 @@ fn memory_from(row: &rusqlite::Row<'_>, first: usize) -> rusqlite::Result<ItemMe
         content,
         empty_file_place,
     });
-    let (drive_id, item_id, ctag, etag): (Option<String>, Option<String>, Option<String>, Option<String>) = (read.next()?, read.next()?, read.next()?, read.next()?);
-    let mismatched_item = mismatched_item_from(drive_id, item_id, ctag.as_deref(), etag.as_deref());
+    let (drive_id, item_id, content_tag, item_tag): (Option<String>, Option<String>, Option<String>, Option<String>) = (read.next()?, read.next()?, read.next()?, read.next()?);
+    let mismatched_item = mismatched_item_from(drive_id, item_id, content_tag.map(ContentTag::new), item_tag.map(ItemTag::new));
     let (name, toward) = (read.name()?, read.place()?);
     let temporary_name = name.zip(toward).map(|(name, toward)| TemporaryName { name, toward });
     let (count, next_try_at, last_failure): (Option<u32>, Option<i64>, Option<String>) = (read.next()?, read.next()?, read.next()?);
@@ -201,26 +202,27 @@ fn memory_from(row: &rusqlite::Row<'_>, first: usize) -> rusqlite::Result<ItemMe
 
 /// The item an upload left, as two tables keep it: its drive, its id, and the tag of the
 /// upload's answer. `None` where no id is kept, and for a drive id that is no drive's.
-pub(super) fn mismatched_item_from(drive_id: Option<String>, item_id: Option<String>, ctag: Option<&str>, etag: Option<&str>) -> Option<MismatchedItem> {
-    let item = OneDriveItemReference { drive_id: drive_id.and_then(DriveId::new)?, item_id: OneDriveItemId::new(item_id?) };
-    Some(MismatchedItem::of_answer(item, ctag, etag))
+pub(super) fn mismatched_item_from(drive_id: Option<String>, item_id: Option<String>, content_tag: Option<ContentTag>, item_tag: Option<ItemTag>) -> Option<MismatchedItem> {
+    let item = CloudItemReference { drive_id: drive_id.and_then(DriveId::new)?, item_id: CloudItemId::new(item_id?) };
+    Some(MismatchedItem::of_answer(item, content_tag.as_ref(), item_tag.as_ref()))
 }
 
-/// The cTag and the eTag an upload's tag is kept as.
+/// The content tag and the item tag an upload's tag is kept as.
 fn tag_values(tag: Option<&UploadTag>) -> [Value; 2] {
-    let (ctag, etag) = match tag {
-        Some(UploadTag::CTag(ctag)) => (Some(ctag.clone()), None),
-        Some(UploadTag::ETag(etag)) => (None, Some(etag.clone())),
+    let (content_tag, item_tag) = match tag {
+        Some(UploadTag::ContentTag(tag)) => (Some(tag.as_str().to_owned()), None),
+        Some(UploadTag::ItemTag(tag)) => (None, Some(tag.as_str().to_owned())),
         Some(UploadTag::NotGiven) | None => (None, None),
     };
-    [optional(ctag), optional(etag)]
+    [optional(content_tag), optional(item_tag)]
 }
 
 fn content_values(content: Option<&ContentVersion>) -> [Value; 6] {
     match content {
         None => [Value::Null, Value::Null, Value::Null, Value::Null, Value::Null, Value::Null],
-        Some(ContentVersion::Hashed { size, mtime, mtime_nsec, hash, ctag }) => {
-            [(*size as i64).into(), (*mtime).into(), i64::from(*mtime_nsec).into(), hash.clone().into(), ctag.clone().into(), Value::Null]
+        Some(ContentVersion::Hashed { size, mtime, mtime_nsec, hash, content_tag }) => {
+            let (hash, content_tag) = (hash.as_ref().map(|hash| hash.as_str().to_owned()), content_tag.as_ref().map(|tag| tag.as_str().to_owned()));
+            [(*size as i64).into(), (*mtime).into(), i64::from(*mtime_nsec).into(), hash.into(), content_tag.into(), Value::Null]
         }
         Some(ContentVersion::ChangedHere { size, mtime, mtime_nsec, change_count }) => {
             [(*size as i64).into(), (*mtime).into(), i64::from(*mtime_nsec).into(), Value::Null, Value::Null, (*change_count as i64).into()]

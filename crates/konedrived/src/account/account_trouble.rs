@@ -27,7 +27,7 @@ pub enum SignInFailure {
     CodeNotExchanged { detail: String },
     /// The token response carries no refresh token.
     NoRefreshToken,
-    /// Graph did not say which drive the token is for: why.
+    /// The service did not say which drive the token is for: why.
     Unidentified { detail: String },
     /// Microsoft gave no device code: why.
     DeviceCodeNotIssued { detail: String },
@@ -79,7 +79,7 @@ pub enum ReadWriteFailure {
     Unidentified { detail: String },
     /// The account was removed meanwhile.
     Removed,
-    /// `config.toml` records no drive for the account, and Graph does not say which it is.
+    /// `config.toml` records no drive for the account, and the service does not say which it is.
     DriveNotKnown,
     /// The account is `who`, and the browser signed in as another Microsoft account.
     OtherMicrosoftAccount { who: String },
@@ -107,8 +107,8 @@ pub enum AppRegistrationFailure {
     Removed,
     /// `config.toml` records no drive for the account.
     DriveNotKnown,
-    /// The browser signed in to another OneDrive than the account's, `who`'s.
-    OtherOneDrive { who: String },
+    /// The browser signed in to another cloud than the account's, `who`'s.
+    OtherCloud { who: String },
     /// `config.toml` cannot be read now.
     ConfigUnreadable,
     /// The wallet did not take the refresh token.

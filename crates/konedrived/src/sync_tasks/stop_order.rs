@@ -80,7 +80,7 @@ impl SyncTasks {
 
     /// A refresh the user asked for: the plan's task is woken with
     /// `WakeCause::RefreshAsked` — on which the task itself reads the quota, once,
-    /// forgets what OneDrive refused as not allowed
+    /// forgets what the cloud refused as not allowed
     /// (`StepMemory::forget_refusals_for(&Reason::Forbidden)`) and makes every next try
     /// due (`StepMemory::clear_next_tries` and its own tries; this function reads and
     /// clears nothing) —
@@ -93,7 +93,7 @@ impl SyncTasks {
 
 }
 
-/// The account signed in: what OneDrive refused as not allowed may be allowed now
+/// The account signed in: what the cloud refused as not allowed may be allowed now
 /// (`StepMemory::forget_refusals_for(&Reason::Forbidden)`), every next try is due
 /// (`StepMemory::clear_next_tries`) — both through `store`, a failure of either a warning
 /// —, then the hold ends (`SendingHolds::set_signed_out(false)`, which wakes the plan) and
@@ -106,7 +106,7 @@ impl SyncTasks {
 /// in their order, no hold set from an older snapshot outlives a newer one.
 pub(crate) async fn release_after_sign_in(store: &Store, sending_holds: &SendingHolds, poll: &ListingPollHandle) {
     if let Err(error) = store.call(|store| store.step_memory().forget_refusals_for(&Reason::Forbidden)).await {
-        tracing::warn!("cannot forget what OneDrive refused as not allowed: {error}");
+        tracing::warn!("cannot forget what the cloud refused as not allowed: {error}");
     }
     if let Err(error) = store.call(|store| store.step_memory().clear_next_tries()).await {
         tracing::warn!("cannot make the next tries due: {error}");
@@ -122,7 +122,7 @@ pub(crate) async fn release_after_sign_in(store: &Store, sending_holds: &Sending
 /// token and took the folder's write lock; what it answers is started again, taken down
 /// or forgotten.
 pub(crate) async fn stop_folder_sync(started: StartedFolder) -> KeptFolderParts {
-    let StartedFolder { store, mount, tasks, sync_plan_wake, running_steps, published_plan, onedrive_space: _, drive_id, store_origin: _ } = started;
+    let StartedFolder { store, mount, tasks, sync_plan_wake, running_steps, published_plan, cloud_space: _, drive_id, store_origin: _ } = started;
     tasks.stop().await;
     KeptFolderParts { store, mount, sync_plan_wake, running_steps, published_plan, drive_id }
 }

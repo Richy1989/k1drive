@@ -7,7 +7,7 @@
 //! cells.
 //!
 //! The item of every cell is `report` in the directory `docs`, which is in the directory
-//! `above`, both directories of OneDrive the folder shows. It is a file or a directory, in
+//! `above`, both directories of the cloud the folder shows. It is a file or a directory, in
 //! one of five shapes ([`Shape`]). The fact is written by its own operation, with the stamp
 //! of the row it is learnt under; a fact of an unsent change is not learnt of a row with
 //! nothing unsent, and such a cell is no cell. Then the operation is done, and then the
@@ -21,23 +21,23 @@ use konedrive_reason::Reason;
 use super::*;
 use crate::item_store::tests::listed_drive::{listed_directory, listed_file, listed_gone, reference, store_with_listed_root, write_listing_of_changes};
 use crate::item_store::{ConfirmedItem, StepCommitOutcome};
-use crate::model::{Change, Item, ItemKind, OneDriveItemId, OneDriveItemReference};
+use crate::model::{CloudChange, Item, ItemKind, CloudItemId, CloudItemReference};
 use crate::sync_plan::ItemVersions;
 
 /// What the item of a cell is when the fact is learnt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Shape {
-    /// Made here; OneDrive does not have it.
+    /// Made here; the cloud does not have it.
     New,
-    /// An item of OneDrive the folder shows, the two sides agreeing on it: nothing unsent.
+    /// An item of the cloud the folder shows, the two sides agreeing on it: nothing unsent.
     Agreeing,
-    /// A file of OneDrive whose content was changed here.
+    /// A file of the cloud whose content was changed here.
     Edited,
-    /// An item of OneDrive renamed here, to `moved`.
+    /// An item of the cloud renamed here, to `moved`.
     Moved,
-    /// An item of OneDrive removed here, its removal not sent.
+    /// An item of the cloud removed here, its removal not sent.
     Removed,
-    /// A file of OneDrive whose content was changed here and that was renamed here, to
+    /// A file of the cloud whose content was changed here and that was renamed here, to
     /// `moved`: a commit of one of the two leaves it unsent by the other.
     EditedAndMoved,
 }
@@ -79,7 +79,7 @@ enum Fate {
     Gone,
     /// Kept for the row that has the binding now, or for the directory that has it.
     Moved,
-    /// Not answered, and what is left to do in OneDrive is queued: the cancel of an upload
+    /// Not answered, and what is left to do in the cloud is queued: the cancel of an upload
     /// session, the removal of the item an upload left.
     Queued,
     /// Not answered, and still in the item's row after the next write for it. Never right.
@@ -95,17 +95,17 @@ struct Happening {
     is_item_binding_changed: bool,
     /// The directory the item was in when the fact was learnt gave its binding up.
     is_directory_binding_changed: bool,
-    /// A commit wrote that OneDrive confirmed a request of the item.
+    /// A commit wrote that the cloud confirmed a request of the item.
     is_request_confirmed: bool,
     /// A commit was told that the item's upload session ended.
     is_session_ended: bool,
-    /// A commit wrote that OneDrive moved the item to this place.
+    /// A commit wrote that the cloud moved the item to this place.
     confirmed_move: Option<ItemPlace>,
-    /// A commit wrote that OneDrive removed the item.
+    /// A commit wrote that the cloud removed the item.
     is_removal_confirmed: bool,
     /// A commit wrote the hash of the same bytes.
     is_hash_computed: bool,
-    /// A listing wrote where OneDrive has the item: at this place, or nowhere.
+    /// A listing wrote where the cloud has the item: at this place, or nowhere.
     listed_place: Option<Option<ItemPlace>>,
     /// A listing ended since the fact was learnt.
     is_listing_ended: bool,
@@ -128,10 +128,10 @@ struct RowsAfter {
     /// A row is bound to the item an upload left, and the folder shows it or the two sides
     /// agreed on a place of it.
     is_mismatched_item_of_the_folder: bool,
-    /// A row other than the item's says that OneDrive has an item under the holder's name
-    /// of the taken name, as OneDrive compares names, in the directory the item was sent
+    /// A row other than the item's says that the cloud has an item under the holder's name
+    /// of the taken name, as the cloud compares names, in the directory the item was sent
     /// into.
-    is_taken_name_held_in_onedrive: bool,
+    is_taken_name_held_in_cloud: bool,
 }
 
 /// The rules, as one function: what becomes of `fact`, learnt of an item whose row was
@@ -142,20 +142,20 @@ struct RowsAfter {
 ///    was learnt under, and no operation was done on the item's binding. Beside the stamp:
 ///    an upload session and a refusal for lack of space while the bytes are the file's; a
 ///    refusal of a shown version while the item is at that place with those bytes; a taken
-///    name while the item is at that place; and what OneDrive answered about sending into a
+///    name while the item is at that place; and what the cloud answered about sending into a
 ///    directory, while that directory has the binding it had. The failed tries end with a
-///    request OneDrive confirmed. An upload session that is not answered is queued to be
+///    request the cloud confirmed. An upload session that is not answered is queued to be
 ///    cancelled, unless a commit was told it ended.
-///    A taken name ends with a commit that wrote that OneDrive has the item at that place.
-///    It says too that OneDrive has an item under the name, which is of what OneDrive has:
-///    it ends when a listing ended and no other row says OneDrive has an item under that
+///    A taken name ends with a commit that wrote that the cloud has the item at that place.
+///    It says too that the cloud has an item under the name, which is of what the cloud has:
+///    it ends when a listing ended and no other row says the cloud has an item under that
 ///    name there — a function of the rows —, and when a listing put another item under a
 ///    name a row already had. The confirmation of a directory's removal ends when a
 ///    listing puts an item into the directory that the rows did not say it had.
-/// 2. A fact of what OneDrive has: the temporary name is with the row that has the
-///    binding, until a commit or a listing wrote that OneDrive has the item at another
+/// 2. A fact of what the cloud has: the temporary name is with the row that has the
+///    binding, until a commit or a listing wrote that the cloud has the item at another
 ///    place than the temporary name, or does not have it — for a new item, which had no
-///    binding, while its row says no place in OneDrive, or the temporary name's; the item
+///    binding, while its row says no place in the cloud, or the temporary name's; the item
 ///    an upload left is void once a row the folder has is bound to it, or a listing said
 ///    it has another content or is gone, and is queued for removal when its file cannot
 ///    remove it any more: its row goes, it gets a binding, or it comes to be left here;
@@ -169,18 +169,18 @@ fn decide_fate_by_rule(fact: Fact, kind: ItemKind, learnt: &Item, after: &RowsAf
                 (true, _) => Fate::Gone,
                 (false, None) => Fate::Queued,
                 // The file cannot remove it any more: it got a binding, or came to be left here.
-                (false, Some(now)) if (happening.is_item_binding_changed && learnt.onedrive_item.is_none()) || (now.onedrive_item.is_some() && now.onedrive_item != learnt.onedrive_item) => Fate::Queued,
-                (false, Some(now)) if now.onedrive_item.is_none() && now.is_name_ignored && !(learnt.onedrive_item.is_none() && learnt.is_name_ignored) => Fate::Queued,
+                (false, Some(now)) if (happening.is_item_binding_changed && learnt.cloud_item.is_none()) || (now.cloud_item.is_some() && now.cloud_item != learnt.cloud_item) => Fate::Queued,
+                (false, Some(now)) if now.cloud_item.is_none() && now.is_name_ignored && !(learnt.cloud_item.is_none() && learnt.is_name_ignored) => Fate::Queued,
                 (false, Some(_)) => Fate::Answered,
             }
         }
         Fact::TemporaryName => {
             let temporary = temporary_toward_place(learnt.local.as_ref().and_then(|local| local.place.clone()).expect("learnt of a shown item"), learnt.local_item_id);
             let temporary_place = ItemPlace { parent_local_item_id: temporary.toward.parent_local_item_id, name: temporary.name };
-            return match (learnt.onedrive_item.is_some(), after.holder_of_learnt_binding) {
-                // It was of no item of OneDrive: it says where OneDrive has the item the row
-                // is bound to since, while the row says no place in OneDrive or that one.
-                (false, _) => match now.map(|now| (now.onedrive_item.is_some(), now.onedrive.as_ref().and_then(|onedrive| onedrive.place.as_ref()))) {
+            return match (learnt.cloud_item.is_some(), after.holder_of_learnt_binding) {
+                // It was of no item of the cloud: it says where the cloud has the item the row
+                // is bound to since, while the row says no place in the cloud or that one.
+                (false, _) => match now.map(|now| (now.cloud_item.is_some(), now.cloud.as_ref().and_then(|cloud| cloud.place.as_ref()))) {
                     None => Fate::Gone,
                     Some(_) if !happening.is_item_binding_changed => Fate::Answered,
                     Some((true, None)) => Fate::Answered,
@@ -192,7 +192,7 @@ fn decide_fate_by_rule(fact: Fact, kind: ItemKind, learnt: &Item, after: &RowsAf
                 _ if now.is_none() => Fate::Gone,
                 _ if happening.is_removal_confirmed => Fate::Gone,
                 _ if happening.confirmed_move.as_ref().is_some_and(|to| *to != temporary_place) => Fate::Gone,
-                _ if happening.listed_place.as_ref().is_some_and(|listed| listed.as_ref().is_none_or(|to| *to != temporary_place && Some(to) != learnt.onedrive.as_ref().and_then(|onedrive| onedrive.place.as_ref()))) => Fate::Gone,
+                _ if happening.listed_place.as_ref().is_some_and(|listed| listed.as_ref().is_none_or(|to| *to != temporary_place && Some(to) != learnt.cloud.as_ref().and_then(|cloud| cloud.place.as_ref()))) => Fate::Gone,
                 _ => Fate::Answered,
             };
         }
@@ -209,15 +209,15 @@ fn decide_fate_by_rule(fact: Fact, kind: ItemKind, learnt: &Item, after: &RowsAf
     let learnt_content = learnt_local.and_then(|local| local.content.as_ref());
     let has_same_bytes = happening.is_hash_computed
         || learnt_content.is_some_and(|content| now_local.is_some_and(|local| local.content.as_ref() == Some(content)) || (now_local.is_some() && now.content_before_write.as_ref() == Some(content)));
-    let is_in_same_directory_of_onedrive = !happening.is_directory_binding_changed;
+    let is_in_same_directory_of_cloud = !happening.is_directory_binding_changed;
     let is_answered = match fact {
-        Fact::UploadSession => !happening.is_session_ended && has_same_bytes && (learnt.onedrive_item.is_some() || is_in_same_directory_of_onedrive),
+        Fact::UploadSession => !happening.is_session_ended && has_same_bytes && (learnt.cloud_item.is_some() || is_in_same_directory_of_cloud),
         Fact::SpaceRefusal => has_same_bytes,
-        Fact::Refusal => is_at_same_place && (kind == ItemKind::Directory || has_same_bytes) && is_in_same_directory_of_onedrive,
+        Fact::Refusal => is_at_same_place && (kind == ItemKind::Directory || has_same_bytes) && is_in_same_directory_of_cloud,
         Fact::TakenName => {
-            let is_said_by_the_item = is_at_same_place && is_in_same_directory_of_onedrive && happening.confirmed_move.as_ref() != learnt_local.and_then(|local| local.place.as_ref());
-            let is_said_by_onedrive = (after.is_taken_name_held_in_onedrive || !happening.is_listing_ended) && !happening.is_other_item_listed_under_taken_name;
-            is_said_by_the_item && is_said_by_onedrive
+            let is_said_by_the_item = is_at_same_place && is_in_same_directory_of_cloud && happening.confirmed_move.as_ref() != learnt_local.and_then(|local| local.place.as_ref());
+            let is_said_by_cloud = (after.is_taken_name_held_in_cloud || !happening.is_listing_ended) && !happening.is_other_item_listed_under_taken_name;
+            is_said_by_the_item && is_said_by_cloud
         }
         Fact::FailedTries => !happening.is_request_confirmed,
         Fact::RemovalRefusal => true,
@@ -257,7 +257,7 @@ enum Operation {
     DirectoryAboveGaveUpBinding,
     MergedAndGaveUpBinding,
     MergedWithTheMismatchedItemAndSavedOver,
-    // The commits of the steps towards OneDrive.
+    // The commits of the steps towards the cloud.
     CommitSendNewItem,
     CommitSendNewItemAndMerged,
     CommitSendNewFileThatIsTheMismatchedItem,
@@ -273,7 +273,7 @@ enum Operation {
     // The commits of the steps towards the folder and of the rows.
     CommitMoveItem,
     CommitTakeMoveBack,
-    CommitTakeOneDriveContent,
+    CommitTakeCloudContent,
     CommitAgreeOnContent,
     CommitRemoveItem,
     CommitDownloadContent,
@@ -286,7 +286,7 @@ enum Operation {
     // The rest.
     CeasedToBeShown,
     RowDeleted,
-    // A listing changes the OneDrive version, and no step is committed.
+    // A listing changes the cloud version, and no step is committed.
     ListedAtAnotherPlace,
     ListedAtItsTemporaryName,
     ListedWithAnotherContent,
@@ -360,7 +360,7 @@ const OPERATIONS: [Operation; 77] = [
     CommitSendMoveAfterAnotherRename,
     CommitMoveItem,
     CommitTakeMoveBack,
-    CommitTakeOneDriveContent,
+    CommitTakeCloudContent,
     CommitAgreeOnContent,
     CommitRemoveItem,
     CommitDownloadContent,
@@ -422,7 +422,7 @@ fn shapes_for(operation: Operation, kind: ItemKind) -> &'static [Shape] {
         {
             SHOWN
         }
-        RemovedAndMadeAgain | CommitTakeOneDriveContent | CommitAgreeOnContent if is_file => BOUND_AND_SHOWN,
+        RemovedAndMadeAgain | CommitTakeCloudContent | CommitAgreeOnContent if is_file => BOUND_AND_SHOWN,
         Merged | BoundFirst | BoundAndMerged | MergedAndGaveUpBinding | CommitSendNewItem | CommitSendNewItemAndMerged | CommitMergeItems | ListedAnotherItemAtItsName
         | ListedTheItemUnderItsTemporaryNameAndMerged => &[New],
         // The holder of a name is another item than the one sent under it: a new item, or
@@ -472,7 +472,7 @@ struct Scene {
     /// The item's row when the fact was learnt.
     learnt: Option<Item>,
     /// The bindings of the item and of its directory as last seen.
-    seen_bindings: (Option<OneDriveItemReference>, Option<OneDriveItemReference>),
+    seen_bindings: (Option<CloudItemReference>, Option<CloudItemReference>),
     happening: Happening,
 }
 
@@ -488,7 +488,7 @@ fn bound_row(store: &mut TreeStore, item_id: &str) -> LocalItemId {
     store.item_store().find_bound_item(&reference(item_id)).unwrap().expect("listed").local_item_id
 }
 
-/// The folder shows the item of OneDrive `item_id`, which a listing brought.
+/// The folder shows the item of the cloud `item_id`, which a listing brought.
 fn show(store: &mut TreeStore, item_id: &str) -> LocalItemId {
     let id = bound_row(store, item_id);
     let planned_from = versions(store, id);
@@ -497,19 +497,19 @@ fn show(store: &mut TreeStore, item_id: &str) -> LocalItemId {
 }
 
 fn listed_content(size: u64, hash: &str) -> ContentVersion {
-    ContentVersion::Hashed { size, mtime: 1000, mtime_nsec: 0, hash: Some(hash.to_owned()), ctag: Some(format!("c-{hash}")) }
+    ContentVersion::Hashed { size, mtime: 1000, mtime_nsec: 0, hash: Some(hash.into()), content_tag: Some(format!("c-{hash}").into()) }
 }
 
 /// An item of the cell's kind as a listing gives it: a file with the hash `h-<id>`.
-fn listed(kind: ItemKind, id: &str, name: &str, etag: &str) -> Change {
+fn listed(kind: ItemKind, id: &str, name: &str, item_tag: &str) -> CloudChange {
     match kind {
-        ItemKind::File => listed_file(id, "D", name, (3, &format!("h-{id}")), etag),
-        ItemKind::Directory => listed_directory(id, "D", name, etag),
+        ItemKind::File => listed_file(id, "D", name, (3, &format!("h-{id}")), item_tag),
+        ItemKind::Directory => listed_directory(id, "D", name, item_tag),
     }
 }
 
 fn confirmed(kind: ItemKind, item_id: &str, name: &str, content: ContentVersion) -> ConfirmedItem {
-    ConfirmedItem { item: reference(item_id), parent: reference("D"), name: name.into(), content: (kind == ItemKind::File).then_some(content), etag: format!("e-{item_id}-confirmed") }
+    ConfirmedItem { item: reference(item_id), parent: reference("D"), name: name.into(), content: (kind == ItemKind::File).then_some(content), item_tag: format!("e-{item_id}-confirmed").into() }
 }
 
 fn apply(store: &mut TreeStore, change: LocalVersionChange) -> LocalItemId {
@@ -564,9 +564,9 @@ impl Scene {
         self.store.item_store().find_item(self.item).unwrap()
     }
 
-    fn bindings(&mut self) -> (Option<OneDriveItemReference>, Option<OneDriveItemReference>) {
-        let directory = self.store.item_store().find_item(self.directory).unwrap().and_then(|row| row.onedrive_item);
-        (self.row().and_then(|row| row.onedrive_item), directory)
+    fn bindings(&mut self) -> (Option<CloudItemReference>, Option<CloudItemReference>) {
+        let directory = self.store.item_store().find_item(self.directory).unwrap().and_then(|row| row.cloud_item);
+        (self.row().and_then(|row| row.cloud_item), directory)
     }
 
     /// One step of the operation: `work` is done, and what became of the two bindings is
@@ -587,7 +587,7 @@ impl Scene {
     fn learn(&mut self, fact: Fact) -> Option<()> {
         let (id, is_file) = (self.item, self.kind == ItemKind::File);
         let row = self.row().expect("the item has a row when a fact is learnt of it");
-        let (is_shown, is_bound, unsent_since) = (row.local.is_some(), row.onedrive_item.is_some(), row.unsent_since);
+        let (is_shown, is_bound, unsent_since) = (row.local.is_some(), row.cloud_item.is_some(), row.unsent_since);
         let at = row.local.as_ref().and_then(|local| local.place.clone());
         let store = &mut self.store;
         match fact {
@@ -625,7 +625,7 @@ impl Scene {
             }
             Fact::RemovalRefusal => {
                 // Of a removal made here that is not sent.
-                let _ = (row.onedrive_item.is_some() && row.local.is_none() && row.synced_place.is_some() && unsent_since.is_some()).then_some(())?;
+                let _ = (row.cloud_item.is_some() && row.local.is_none() && row.synced_place.is_some() && unsent_since.is_some()).then_some(())?;
                 assert_eq!(remember_refused(store, id, unsent_since, &removal_refusal()), StillSaid);
             }
         }
@@ -639,7 +639,7 @@ impl Scene {
 // What follows is how the enumeration gives a fact to the store.
 
 fn mismatched_item() -> MismatchedItem {
-    MismatchedItem::of_answer(reference(MISMATCHED), Some("c-h-BAD"), None)
+    MismatchedItem::of_answer(reference(MISMATCHED), Some(&"c-h-BAD".into()), None)
 }
 
 fn remember_session(store: &mut TreeStore, id: LocalItemId, unsent_since: u64, session: &UploadSession) -> UploadSessionStanding {
@@ -650,8 +650,8 @@ fn remember_try(store: &mut TreeStore, id: LocalItemId, unsent_since: u64) -> Fa
     store.step_memory().remember_failed_try(id, Some(unsent_since), &Reason::Network, Some(60)).unwrap()
 }
 
-/// The name of the item OneDrive answered has the name an item at `at` was sent under: the
-/// same name in other letters, which is one name to OneDrive.
+/// The name of the item the cloud answered has the name an item at `at` was sent under: the
+/// same name in other letters, which is one name to the cloud.
 fn holder_name(at: &ItemPlace) -> String {
     at.name.to_str().expect("the cells' names are UTF-8").to_uppercase()
 }
@@ -677,14 +677,14 @@ fn is_removal_refusal(refusal: &Refusal) -> bool {
 }
 
 /// The ids of the items uploads left that are queued for removal.
-fn list_queued_mismatched_items(store: &mut TreeStore) -> Vec<OneDriveItemId> {
+fn list_queued_mismatched_items(store: &mut TreeStore) -> Vec<CloudItemId> {
     store.step_memory().list_mismatched_item_removals(100).unwrap().into_iter().map(|left| left.item.item_id).collect()
 }
 
 /// The commit of the step that sent a new file or the content of a file, told the session
 /// that ended with it, when one did.
 fn commit_upload(store: &mut TreeStore, planned_from: &ItemVersions, kind: ItemKind, name: &str, sent: &ConfirmedItem, ended_session: Option<&UploadSessionAddress>) {
-    let is_new = planned_from.onedrive_item.is_none();
+    let is_new = planned_from.cloud_item.is_none();
     is_written(match (is_new, kind) {
         (true, ItemKind::File) => store.item_store().commit_send_new_file(planned_from, &reference("D"), OsStr::new(name), sent, ended_session),
         (true, ItemKind::Directory) => store.item_store().commit_make_directory(planned_from, &reference("D"), OsStr::new(name), sent),
@@ -706,7 +706,7 @@ fn prepare(scene: &mut Scene, operation: Operation) {
             write_listing_of_changes(store, &[listed(kind, "N", "report", "e-N")]);
         }
         CommitMoveItem => write_listing_of_changes(store, &[listed(kind, "X", "elsewhere", "e-X2")]),
-        CommitTakeOneDriveContent | CommitAgreeOnContent => write_listing_of_changes(store, &[listed_file("X", "D", "report", (9, "h-X2"), "e-X2")]),
+        CommitTakeCloudContent | CommitAgreeOnContent => write_listing_of_changes(store, &[listed_file("X", "D", "report", (9, "h-X2"), "e-X2")]),
         CommitRemoveItem | CommitAgreeOnRemoval => write_listing_of_changes(store, &[listed_gone("X")]),
         CommitAgreeOnPlace => write_listing_of_changes(store, &[listed(kind, "X", "moved", "e-X2")]),
         CommitSendRemovalOfTheDirectory => remove(store, directory),
@@ -735,7 +735,7 @@ fn act(scene: &mut Scene, operation: Operation) {
         let content = Some(ContentVersion::ChangedHere { size: 4, mtime: 400, mtime_nsec: 0, change_count: 1 });
         apply(store, LocalVersionChange::Made { kind: ItemKind::File, place: place(directory, "report"), content, is_name_ignored: false, replaced: Some(id) })
     };
-    let made_content = ContentVersion::Hashed { size: 0, mtime: 200, mtime_nsec: 0, hash: Some("h-new".to_owned()), ctag: Some("c-new".to_owned()) };
+    let made_content = ContentVersion::Hashed { size: 0, mtime: 200, mtime_nsec: 0, hash: Some("h-new".into()), content_tag: Some("c-new".into()) };
     let session = address(SESSION);
     match operation {
         Renamed => scene.step(|store| move_to(store, id, place(directory, "renamed"))),
@@ -852,7 +852,7 @@ fn act(scene: &mut Scene, operation: Operation) {
         }
         CommitMoveItem => scene.step(|store| is_written(store.item_store().commit_move_item(&planned_from, false, None))),
         CommitTakeMoveBack => scene.step(|store| is_written(store.item_store().commit_take_move_back(&planned_from, false, None))),
-        CommitTakeOneDriveContent => scene.step(|store| is_written(store.item_store().commit_take_onedrive_content(&planned_from, None))),
+        CommitTakeCloudContent => scene.step(|store| is_written(store.item_store().commit_take_cloud_content(&planned_from, None))),
         CommitAgreeOnContent => scene.step(|store| is_written(store.item_store().commit_agree_on_content(&planned_from))),
         CommitRemoveItem => scene.step(|store| is_written(store.item_store().commit_remove_item(&planned_from, None))),
         CommitDownloadContent => scene.step(|store| is_written(store.item_store().commit_download_content(&planned_from, None))),
@@ -860,12 +860,12 @@ fn act(scene: &mut Scene, operation: Operation) {
         CommitMoveToTemporaryName => scene.step(|store| is_written(store.item_store().commit_move_to_temporary_name(&planned_from, &place(directory, ".report.swap"), false, None))),
         CommitGiveUpBinding => scene.step(|store| is_written(store.item_store().commit_give_up_binding(&planned_from, false))),
         CommitMergeItems => scene.step(|store| {
-            let onedrive = bound_row(store, "N");
-            let onedrive = versions(store, onedrive);
-            is_written(store.item_store().commit_merge_items(&planned_from, &onedrive));
+            let cloud = bound_row(store, "N");
+            let cloud = versions(store, cloud);
+            is_written(store.item_store().commit_merge_items(&planned_from, &cloud));
         }),
         CommitHashLocalContent => {
-            scene.step(|store| is_written(store.item_store().commit_hash_local_content(&planned_from, "h-local")));
+            scene.step(|store| is_written(store.item_store().commit_hash_local_content(&planned_from, &"h-local".into())));
             scene.happening.is_hash_computed = true;
         }
         CommitAgreeOnPlace => scene.step(|store| is_written(store.item_store().commit_agree_on_place(&planned_from))),
@@ -999,7 +999,7 @@ fn act(scene: &mut Scene, operation: Operation) {
             | MergedWithTheMismatchedItemAndSavedOver
             | ListedAnItemIntoIt
     );
-    // The folder took OneDrive's removal of the item: OneDrive has it nowhere.
+    // The folder took the cloud's removal of the item: the cloud has it nowhere.
     if operation == CommitRemoveItem {
         scene.happening.listed_place = Some(None);
     }
@@ -1020,12 +1020,12 @@ fn holds(memory: &ItemMemory, fact: Fact) -> bool {
     }
 }
 
-/// Whether what the fact leaves to do in OneDrive is queued: the cancel of the session, the
+/// Whether what the fact leaves to do in the cloud is queued: the cancel of the session, the
 /// removal of the item an upload left.
 fn is_queued(store: &mut TreeStore, fact: Fact) -> bool {
     match fact {
         Fact::UploadSession => abandoned(store).contains(&address(SESSION)),
-        Fact::MismatchedItem => list_queued_mismatched_items(store).contains(&OneDriveItemId::new(MISMATCHED)),
+        Fact::MismatchedItem => list_queued_mismatched_items(store).contains(&CloudItemId::new(MISMATCHED)),
         _ => false,
     }
 }
@@ -1072,7 +1072,7 @@ fn find_fate(scene: &mut Scene, fact: Fact) -> (Fate, Vec<String>) {
     let mut wrong = Vec::new();
     // Whatever the fact: no item is queued for removal while the folder has it.
     for queued in list_queued_mismatched_items(store) {
-        let holder = store.item_store().find_bound_item(&OneDriveItemReference { drive_id: reference("X").drive_id, item_id: queued }).unwrap();
+        let holder = store.item_store().find_bound_item(&CloudItemReference { drive_id: reference("X").drive_id, item_id: queued }).unwrap();
         if holder.is_some_and(|holder| holder.local.is_some() || holder.synced_place.is_some()) {
             wrong.push("an item the folder has is queued to be removed in OneDrive".to_owned());
         }
@@ -1123,18 +1123,18 @@ fn find_fate(scene: &mut Scene, fact: Fact) -> (Fate, Vec<String>) {
 
 /// What the rows say when the cell is over.
 fn read_rows_after(scene: &mut Scene) -> RowsAfter {
-    let learnt_binding = scene.learnt.as_ref().and_then(|learnt| learnt.onedrive_item.clone());
+    let learnt_binding = scene.learnt.as_ref().and_then(|learnt| learnt.cloud_item.clone());
     let row = scene.row();
     let store = &mut scene.store;
     let holder_of_learnt_binding = learnt_binding.and_then(|binding| store.item_store().find_bound_item(&binding).unwrap()).map(|holder| holder.local_item_id);
     let mismatched = store.item_store().find_bound_item(&reference(MISMATCHED)).unwrap();
     let item = scene.item;
     let sent_at = scene.learnt.as_ref().and_then(|learnt| learnt.local.as_ref()).and_then(|local| local.place.clone());
-    let is_taken_name_held_in_onedrive = sent_at.is_some_and(|at| {
-        let holders = store.item_store().list_children_in_onedrive_with_folded_name(at.parent_local_item_id, &crate::FoldedName::of(OsStr::new(&holder_name(&at)))).unwrap();
+    let is_taken_name_held_in_cloud = sent_at.is_some_and(|at| {
+        let holders = store.item_store().list_children_in_cloud_with_folded_name(at.parent_local_item_id, &crate::FoldedName::of(OsStr::new(&holder_name(&at)))).unwrap();
         holders.iter().any(|holder| holder.local_item_id != item)
     });
-    RowsAfter { row, holder_of_learnt_binding, is_mismatched_item_of_the_folder: mismatched.is_some_and(|holder| holder.local.is_some() || holder.synced_place.is_some()), is_taken_name_held_in_onedrive }
+    RowsAfter { row, holder_of_learnt_binding, is_mismatched_item_of_the_folder: mismatched.is_some_and(|holder| holder.local.is_some() || holder.synced_place.is_some()), is_taken_name_held_in_cloud }
 }
 
 /// One cell: the fate the rule gives and the fate found, with what is wrong of it; `None`

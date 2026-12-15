@@ -21,7 +21,7 @@ use crate::config::{Mode, WriteStanding};
 use crate::sync_parts::sending_holds::SendingHold;
 use crate::sync_parts::sync_plan_wake::WakeCause;
 use crate::sync_parts::running_steps::StepClass;
-use crate::sync_tasks::access_mode_change::{self, StepsTowardsOneDrive};
+use crate::sync_tasks::access_mode_change::{self, StepsTowardsCloud};
 
 impl SyncService {
     /// The mode the folder follows now, as last published.
@@ -61,7 +61,7 @@ impl SyncService {
         let sending_holds = started.tasks.sending_holds();
         let switched = match mode {
             // An account that turned read-only for a cause of its own holds no token that can write any more:
-            // whether a step towards OneDrive still runs changes nothing here.
+            // whether a step towards the cloud still runs changes nothing here.
             Mode::ReadOnly => {
                 access_mode_change::switch_to_read_only(&started.mount, sending_holds, &started.running_steps, &self.restore_requests).await.map(drop)
             }
@@ -99,7 +99,7 @@ async fn switch_kept_mount(mount: &crate::mount::ItemMount, mode: Mode) {
 pub(crate) struct AccountHolds {
     /// Nobody is signed in.
     pub(crate) is_signed_out: bool,
-    /// Why the account may not write to OneDrive now; `None` when it may, and when it is
+    /// Why the account may not write to the cloud now; `None` when it may, and when it is
     /// read-only by the user's choice (that is the folder's own hold,
     /// `SendingHold::FolderReadOnly`).
     pub(crate) writes_refusal: Option<WritesRefusal>,
@@ -185,22 +185,23 @@ impl SyncService {
 
 #[async_trait::async_trait]
 impl AccountFolder for SyncService {
-    /// `RefreshInfo` read the quota: applied to the running sync's `OneDriveSpace`
+    /// `RefreshInfo` read the quota: applied to the running sync's `CloudSpace`
     /// (`apply_quota(quota, now)`: who reads the quota applies it), and then the plan's
-    /// task woken (`WakeCause::QuotaRead`), which takes what is free from `OneDriveSpace`
+    /// task woken (`WakeCause::QuotaRead`), which takes what is free from `CloudSpace`
     /// and forgets the refusals that fit. Nothing with no running sync: its start reads
     /// the quota itself.
-    fn quota_read(&self, quota: &konedrive_graph::drive::DriveQuota) {
+    fn quota_read(&self, quota: &konedrive_cloud::Quota) {
         let view = self.view();
         // Of a running sync alone: a start reads the quota itself.
-        let (Some(onedrive_space), Some(parts)) = (view.onedrive_space, view.parts) else { return };
-        onedrive_space.apply_quota(quota, self.clock.now());
+        let (Some(cloud_space), Some(parts)) = (view.cloud_space, view.parts) else { return };
+        cloud_space.apply_quota(quota, self.clock.now());
         parts.sync_plan_wake.wake(WakeCause::QuotaRead);
     }
 
-    /// Whether a step towards OneDrive runs now (`RunningSteps::list_steps` of the view's parts: one that sends
-    /// content or metadata), or a restore's request is in flight (the service's `RestoreRequests`, which a
-    /// take-down of the folder's mount leaves as it is). It takes no lock of the folder and waits for nothing.
+    /// Whether a step towards the cloud runs now (`RunningSteps::list_steps` of the view's parts:
+    /// one that sends content or metadata), or a restore's request is in flight (the service's
+    /// `RestoreRequests`, which a take-down of the folder's mount leaves as it is). It takes no
+    /// lock of the folder and waits for nothing.
     fn has_request_in_flight(&self) -> bool {
         self.restore_requests.has_request_in_flight()
             || self.view().parts.is_some_and(|parts| parts.running_steps.list_steps().iter().any(|step| matches!(step.class, StepClass::Content | StepClass::Metadata)))
@@ -231,13 +232,13 @@ impl AccountFolder for SyncService {
     /// account ([`SyncService::follow_mode`], which then finds it turned) —
     /// inside [`hold_folder`](SyncService::hold_folder), `sync_tasks::access_mode_change::switch_to_read_only` over the parts of the running
     /// sync, which answers only when the folder takes no change, sends nothing and no
-    /// step towards OneDrive runs; `wanted` set to read-only in the same change of the
+    /// step towards the cloud runs; `wanted` set to read-only in the same change of the
     /// folder's state. The account gives its token up after this returned. Nothing is
     /// dropped: what is unsent stays in the rows and is sent when the folder is
     /// read-write again. Answers how many changes stay unsent
     /// (`ItemReader::count_unsent`, read after the switch), and whether a step towards
-    /// OneDrive still ran when the switch's bounded wait for them ended
-    /// (`StepsTowardsOneDrive::StillRunning`): the account then keeps its token and asks
+    /// the cloud still ran when the switch's bounded wait for them ended
+    /// (`StepsTowardsCloud::StillRunning`): the account then keeps its token and asks
     /// again — the switch made once more changes nothing and waits anew. For a folder
     /// whose sync does not run there is nothing to hold and no step in flight: only
     /// `wanted` changes, and the next start applies it before its first plan; a restore's
@@ -249,7 +250,7 @@ impl AccountFolder for SyncService {
             // For a folder whose sync does not run there is nothing to hold: its next start applies the mode.
             let is_request_in_flight = match held.folder().running() {
                 Some(started) => match access_mode_change::switch_to_read_only(&started.mount, started.tasks.sending_holds(), &started.running_steps, &self.restore_requests).await {
-                    Ok(steps) => steps == StepsTowardsOneDrive::StillRunning,
+                    Ok(steps) => steps == StepsTowardsCloud::StillRunning,
                     Err(why) => {
                         tracing::warn!("the folder of the account {:?} holds what is unsent, but its mount could not be switched to read-only: {why}", self.id());
                         // The answer does not say whether a step still runs: the running steps are asked, and the restores.

@@ -74,7 +74,7 @@ pub(super) fn publish(folder: &Folder) -> Published {
         // Of a running sync alone: with none the queue's answers say them as not known.
         poll: running.map(|started| started.tasks.poll()),
         sending_holds: running.map(|started| Arc::clone(started.tasks.sending_holds())),
-        onedrive_space: running.map(|started| Arc::clone(&started.onedrive_space)),
+        cloud_space: running.map(|started| Arc::clone(&started.cloud_space)),
         sync: sync.clone(),
     };
     let (state, error, down) = match &folder.is {

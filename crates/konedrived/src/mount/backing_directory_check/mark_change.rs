@@ -3,7 +3,7 @@
 //! names and of how many names its file has, with no disk in it.
 //!
 //! The check writes marks for two things only. An entry it takes as the own entry of an
-//! item OneDrive has carries that item's id afterwards; and a mark on an entry that becomes
+//! item the cloud has carries that item's id afterwards; and a mark on an entry that becomes
 //! a new item of the user's own is taken off. A mark is the file's, not the name's: where a
 //! file has several names, a mark written or taken off through one of them is written or
 //! taken off for the others, which may be other items' entries. Such a file's marks are
@@ -16,9 +16,9 @@ use super::disk_finding::EntryMark;
 /// Whose entry the check took an entry as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum EntryOwner {
-    /// The row at its place, an item OneDrive has.
+    /// The row at its place, an item the cloud has.
     BoundRow,
-    /// The row at its place, an item OneDrive never had.
+    /// The row at its place, an item the cloud never had.
     UnboundRow,
     /// A new item of the user's own.
     NewItem,

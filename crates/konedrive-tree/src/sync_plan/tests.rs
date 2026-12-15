@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use konedrive_reason::Reason;
 
 use super::*;
-use crate::model::{ContentPresence, ContentVersion, DriveId, ItemKind, ItemPlace, ItemVersion, OneDriveItemId, OneDriveItemReference, Placement};
+use crate::model::{ContentPresence, ContentVersion, DriveId, ItemKind, ItemPlace, ItemVersion, CloudItemId, CloudItemReference, Placement};
 
 mod content;
 mod existence;
@@ -27,17 +27,17 @@ pub(crate) fn id(number: i64) -> LocalItemId {
     LocalItemId::new(number)
 }
 
-pub(crate) fn reference(item_id: &str) -> OneDriveItemReference {
-    OneDriveItemReference { drive_id: DriveId::new("d1").unwrap(), item_id: OneDriveItemId::new(item_id) }
+pub(crate) fn reference(item_id: &str) -> CloudItemReference {
+    CloudItemReference { drive_id: DriveId::new("d1").unwrap(), item_id: CloudItemId::new(item_id) }
 }
 
 pub(crate) fn place(parent: LocalItemId, name: &str) -> ItemPlace {
     ItemPlace { parent_local_item_id: parent, name: name.into() }
 }
 
-/// A content OneDrive has, told by `hash`.
+/// A content the cloud has, told by `hash`.
 pub(crate) fn hashed(hash: &str) -> ContentVersion {
-    ContentVersion::Hashed { size: 3, mtime: 100, mtime_nsec: 0, hash: Some(hash.to_owned()), ctag: Some(format!("c-{hash}")) }
+    ContentVersion::Hashed { size: 3, mtime: 100, mtime_nsec: 0, hash: Some(hash.into()), content_tag: Some(format!("c-{hash}").into()) }
 }
 
 /// A content a program wrote here, of the size of [`hashed`], with no hash known.
@@ -47,19 +47,19 @@ pub(crate) fn written_here() -> ContentVersion {
 
 /// The content [`written_here`] once it was hashed, as `hash`.
 pub(crate) fn hashed_here(hash: &str) -> ContentVersion {
-    ContentVersion::Hashed { size: 3, mtime: 200, mtime_nsec: 7, hash: Some(hash.to_owned()), ctag: None }
+    ContentVersion::Hashed { size: 3, mtime: 200, mtime_nsec: 7, hash: Some(hash.into()), content_tag: None }
 }
 
 /// A row of `kind` with nothing on either side and nothing agreed on.
 pub(crate) fn blank(number: i64, kind: ItemKind) -> Item {
     Item {
         local_item_id: id(number),
-        onedrive_item: None,
+        cloud_item: None,
         kind,
         local: None,
-        onedrive: None,
-        onedrive_etag: None,
-        onedrive_mime: None,
+        cloud: None,
+        cloud_item_tag: None,
+        cloud_mime: None,
         synced_place: None,
         synced_content: None,
         content_presence: ContentPresence::NotOnDisk,
@@ -75,22 +75,22 @@ pub(crate) fn blank(number: i64, kind: ItemKind) -> Item {
 /// The root of the folder, bound to the root of the drive.
 pub(crate) fn root() -> Item {
     let mut root = blank(1, ItemKind::Directory);
-    root.onedrive_item = Some(reference("root"));
+    root.cloud_item = Some(reference("root"));
     root.local = Some(ItemVersion { place: None, content: None });
-    root.onedrive = Some(ItemVersion { place: None, content: None });
+    root.cloud = Some(ItemVersion { place: None, content: None });
     root
 }
 
 /// An item both sides have at `parent`/`name` and agree on, bound to the item `I<number>`
-/// of OneDrive with the eTag `e<number>`; a file with the content `h<number>`, not on disk.
+/// of the cloud with the item tag `e<number>`; a file with the content `h<number>`, not on disk.
 fn synced(number: i64, kind: ItemKind, parent: LocalItemId, name: &str) -> Item {
     let content = (kind == ItemKind::File).then(|| hashed(&format!("h{number}")));
     let version = ItemVersion { place: Some(place(parent, name)), content: content.clone() };
     let mut item = blank(number, kind);
-    item.onedrive_item = Some(reference(&format!("I{number}")));
+    item.cloud_item = Some(reference(&format!("I{number}")));
     item.local = Some(version.clone());
-    item.onedrive = Some(version);
-    item.onedrive_etag = Some(format!("e{number}"));
+    item.cloud = Some(version);
+    item.cloud_item_tag = Some(format!("e{number}").into());
     item.synced_place = Some(place(parent, name));
     item.synced_content = content;
     item
@@ -104,7 +104,7 @@ pub(crate) fn synced_directory(number: i64, parent: LocalItemId, name: &str) -> 
     synced(number, ItemKind::Directory, parent, name)
 }
 
-/// An item a program made here, which OneDrive does not have: a file with content on disk.
+/// An item a program made here, which the cloud does not have: a file with content on disk.
 fn made(number: i64, kind: ItemKind, parent: LocalItemId, name: &str) -> Item {
     let mut item = blank(number, kind);
     item.local = Some(ItemVersion { place: Some(place(parent, name)), content: (kind == ItemKind::File).then(written_here) });
@@ -130,10 +130,10 @@ pub(crate) fn listed(number: i64, kind: ItemKind, parent: LocalItemId, name: &st
     item
 }
 
-/// `item`, removed in OneDrive, as a listing leaves its row.
-pub(crate) fn removed_in_onedrive(mut item: Item) -> Item {
-    item.onedrive = None;
-    item.onedrive_etag = None;
+/// `item`, removed in the cloud, as a listing leaves its row.
+pub(crate) fn removed_in_cloud(mut item: Item) -> Item {
+    item.cloud = None;
+    item.cloud_item_tag = None;
     item
 }
 
@@ -152,10 +152,10 @@ pub(crate) fn moved_here(mut item: Item, parent: LocalItemId, name: &str) -> Ite
     item
 }
 
-/// `item`, moved in OneDrive to `parent`/`name`, with another eTag.
-pub(crate) fn moved_in_onedrive(mut item: Item, parent: LocalItemId, name: &str) -> Item {
-    item.onedrive.as_mut().unwrap().place = Some(place(parent, name));
-    item.onedrive_etag = Some("e-moved".to_owned());
+/// `item`, moved in the cloud to `parent`/`name`, with another item tag.
+pub(crate) fn moved_in_cloud(mut item: Item, parent: LocalItemId, name: &str) -> Item {
+    item.cloud.as_mut().unwrap().place = Some(place(parent, name));
+    item.cloud_item_tag = Some("e-moved".into());
     item
 }
 
@@ -172,19 +172,19 @@ pub(crate) fn with_content_here(mut item: Item, content: ContentVersion) -> Item
     on_disk(item)
 }
 
-/// The file `item`, its content `content` in OneDrive, with another eTag.
-pub(crate) fn with_content_in_onedrive(mut item: Item, content: ContentVersion) -> Item {
-    item.onedrive.as_mut().unwrap().content = Some(content);
-    item.onedrive_etag = Some("e-changed".to_owned());
+/// The file `item`, its content `content` in the cloud, with another item tag.
+pub(crate) fn with_content_in_cloud(mut item: Item, content: ContentVersion) -> Item {
+    item.cloud.as_mut().unwrap().content = Some(content);
+    item.cloud_item_tag = Some("e-changed".into());
     item
 }
 
 /// What a plan is given for `items` and the root, in a read-write folder with no listing
-/// under way: the folder can show every item OneDrive has, and nothing else is said of any.
+/// under way: the folder can show every item the cloud has, and nothing else is said of any.
 pub(crate) fn input(items: Vec<Item>) -> SyncPlanInput {
     let items: Vec<Item> = std::iter::once(root()).chain(items).collect();
-    let (onedrive_item_count_below, shown_item_count_in) = count_items_in_directories(&items);
-    let folder_visibility = items.iter().filter(|item| item.onedrive.is_some()).map(|item| (item.local_item_id, FolderVisibility::CanBeShown)).collect();
+    let (cloud_item_count_below, shown_item_count_in) = count_items_in_directories(&items);
+    let folder_visibility = items.iter().filter(|item| item.cloud.is_some()).map(|item| (item.local_item_id, FolderVisibility::CanBeShown)).collect();
     SyncPlanInput {
         items,
         folder_visibility,
@@ -196,9 +196,9 @@ pub(crate) fn input(items: Vec<Item>) -> SyncPlanInput {
         pinned_items: BTreeSet::new(),
         destinations_of_running_steps: BTreeSet::new(),
         is_listing_under_way: false,
-        is_onedrive_full: false,
+        is_cloud_full: false,
         computer_name: "pc".to_owned(),
-        places_taken_in_onedrive: BTreeMap::new(),
+        places_taken_in_cloud: BTreeMap::new(),
         items_left_by_uploads: BTreeMap::new(),
         temporary_names: BTreeMap::new(),
         own_upload_contents: BTreeMap::new(),
@@ -206,17 +206,17 @@ pub(crate) fn input(items: Vec<Item>) -> SyncPlanInput {
         next_tries: BTreeMap::new(),
         sending_refusals: BTreeMap::new(),
         items_left_by_start_up_check: BTreeSet::new(),
-        onedrive_item_count_below,
+        cloud_item_count_below,
         shown_item_count_in,
     }
 }
 
-/// For every directory of `items`: how many of `items` OneDrive has in it and below it, and
+/// For every directory of `items`: how many of `items` the cloud has in it and below it, and
 /// how many the folder shows in it. What a caller that gave all of them says.
 pub(crate) fn count_items_in_directories(items: &[Item]) -> (BTreeMap<LocalItemId, u64>, BTreeMap<LocalItemId, u64>) {
     let rows = plan_items::PlanItems::of(items);
     let directories = || items.iter().filter(|item| item.kind == ItemKind::Directory).map(|item| item.local_item_id);
-    (directories().map(|directory| (directory, rows.list_below_in_onedrive(directory).len() as u64)).collect(), directories().map(|directory| (directory, rows.list_shown_in(directory).len() as u64)).collect())
+    (directories().map(|directory| (directory, rows.list_below_in_cloud(directory).len() as u64)).collect(), directories().map(|directory| (directory, rows.list_shown_in(directory).len() as u64)).collect())
 }
 
 /// What a plan answers for one item.
@@ -252,8 +252,8 @@ pub(crate) fn versions(input: &SyncPlanInput, number: i64) -> ItemVersions {
     ItemVersions::of(input.items.iter().find(|item| item.local_item_id == id(number)).expect("the item is given"))
 }
 
-pub(crate) fn onedrive_step(step: OneDriveStep) -> Answer {
-    Answer::Step(SyncStep::OneDrive(step))
+pub(crate) fn cloud_step(step: CloudStep) -> Answer {
+    Answer::Step(SyncStep::Cloud(step))
 }
 
 pub(crate) fn folder_step(step: FolderStep) -> Answer {
@@ -269,8 +269,8 @@ fn the_root_of_the_folder_is_never_planned() {
     // Also a root no listing bound yet, and one a program is said to write.
     let mut given = input(vec![]);
     assert_eq!(make_sync_plan(&given), SyncPlan::default());
-    given.items[0].onedrive_item = None;
-    given.items[0].onedrive = None;
+    given.items[0].cloud_item = None;
+    given.items[0].cloud = None;
     given.items_with_running_step.insert(ROOT);
     assert_eq!(make_sync_plan(&given), SyncPlan::default());
 }
@@ -285,7 +285,7 @@ fn items_the_two_sides_agree_on_are_in_no_part_of_the_answer() {
 /// the rows say of the item, it waits for that step. One step per item at a time.
 #[test]
 fn an_item_with_a_step_running_waits_for_it() {
-    let mut given = input(vec![removed_in_onedrive(moved_here(synced_file(2, ROOT, "a.txt"), ROOT, "b.txt")), made_file(3, ROOT, "new.txt")]);
+    let mut given = input(vec![removed_in_cloud(moved_here(synced_file(2, ROOT, "a.txt"), ROOT, "b.txt")), made_file(3, ROOT, "new.txt")]);
     given.items_with_running_step = [id(2), id(3)].into();
     assert_eq!(answer(&given, 2), Answer::Wait(WaitReason::RunningStep));
     assert_eq!(answer(&given, 3), Answer::Wait(WaitReason::RunningStep));
@@ -304,7 +304,7 @@ fn a_file_a_program_holds_open_for_writing_is_not_planned() {
 #[test]
 fn an_item_has_one_step_and_its_place_goes_before_its_content() {
     let given = input(vec![with_content_here(moved_here(synced_file(2, ROOT, "a.txt"), ROOT, "b.txt"), written_here())]);
-    assert_eq!(answer(&given, 2), onedrive_step(OneDriveStep::SendMove { item: versions(&given, 2), parent: reference("root"), name: "b.txt".into() }));
+    assert_eq!(answer(&given, 2), cloud_step(CloudStep::SendMove { item: versions(&given, 2), parent: reference("root"), name: "b.txt".into() }));
 }
 
 /// What is not sent: an ignored item (`docs/design/sync.md` §6.6). The plan says it leaves
@@ -318,7 +318,7 @@ fn an_ignored_item_is_left_out_and_waits_for_nothing() {
 }
 
 #[test]
-fn a_name_onedrive_cannot_hold_waits_for_the_user() {
+fn a_name_cloud_cannot_hold_waits_for_the_user() {
     let mut given = input(vec![made_file(2, ROOT, "a:b"), made_directory(4, ROOT, "CON"), moved_here(synced_file(5, ROOT, "a.txt"), ROOT, " a.txt")]);
     given.name_refusals = [(id(2), Reason::NameCharacters), (id(4), Reason::NameReserved), (id(5), Reason::NameSpaces)].into();
     assert_eq!(answer(&given, 2), Answer::Wait(WaitReason::User(Reason::NameCharacters)));
@@ -332,11 +332,11 @@ fn content_changed_within_the_quiet_time_waits_until_it_ends() {
     given.quiet_until = [(id(2), 1002), (id(3), 1001), (id(4), 1003)].into();
     assert_eq!(answer(&given, 2), Answer::Wait(WaitReason::Time { until: 1002, reason: Reason::QuietTime }));
     assert_eq!(answer(&given, 3), Answer::Wait(WaitReason::Time { until: 1001, reason: Reason::QuietTime }));
-    assert_eq!(answer(&given, 4), onedrive_step(OneDriveStep::MakeDirectory { item: versions(&given, 4), parent: reference("root"), name: "d".into() }), "a directory has no content");
+    assert_eq!(answer(&given, 4), cloud_step(CloudStep::MakeDirectory { item: versions(&given, 4), parent: reference("root"), name: "d".into() }), "a directory has no content");
 }
 
 #[test]
-fn while_onedrive_is_full_no_content_is_sent_and_moves_and_removals_go_on() {
+fn while_cloud_is_full_no_content_is_sent_and_moves_and_removals_go_on() {
     let mut given = input(vec![
         made_file(2, ROOT, "new.txt"),
         with_content_here(synced_file(3, ROOT, "a.txt"), written_here()),
@@ -344,23 +344,23 @@ fn while_onedrive_is_full_no_content_is_sent_and_moves_and_removals_go_on() {
         removed_here(synced_file(5, ROOT, "d.txt")),
         made_directory(6, ROOT, "d"),
     ]);
-    given.is_onedrive_full = true;
+    given.is_cloud_full = true;
     assert_eq!(answer(&given, 2), Answer::Wait(WaitReason::User(Reason::WaitingForSpace)));
     assert_eq!(answer(&given, 3), Answer::Wait(WaitReason::User(Reason::WaitingForSpace)));
-    assert_eq!(answer(&given, 4), onedrive_step(OneDriveStep::SendMove { item: versions(&given, 4), parent: reference("root"), name: "c.txt".into() }));
-    assert_eq!(answer(&given, 5), onedrive_step(OneDriveStep::SendFileRemoval { item: versions(&given, 5) }));
-    assert_eq!(answer(&given, 6), onedrive_step(OneDriveStep::MakeDirectory { item: versions(&given, 6), parent: reference("root"), name: "d".into() }));
+    assert_eq!(answer(&given, 4), cloud_step(CloudStep::SendMove { item: versions(&given, 4), parent: reference("root"), name: "c.txt".into() }));
+    assert_eq!(answer(&given, 5), cloud_step(CloudStep::SendFileRemoval { item: versions(&given, 5) }));
+    assert_eq!(answer(&given, 6), cloud_step(CloudStep::MakeDirectory { item: versions(&given, 6), parent: reference("root"), name: "d".into() }));
 }
 
-/// A row the schema refuses (something of OneDrive's, or something agreed on, with no
+/// A row the schema refuses (something of the cloud's, or something agreed on, with no
 /// binding) is a fault of the rows, said by the plan.
 #[test]
 fn a_row_the_rules_of_the_rows_refuse_is_a_fault() {
-    let mut onedrive_version_with_no_binding = listed(2, ItemKind::File, ROOT, "a.txt");
-    onedrive_version_with_no_binding.onedrive_item = None;
+    let mut cloud_version_with_no_binding = listed(2, ItemKind::File, ROOT, "a.txt");
+    cloud_version_with_no_binding.cloud_item = None;
     let mut agreed_on_with_no_binding = made_file(3, ROOT, "b.txt");
     agreed_on_with_no_binding.synced_place = Some(place(ROOT, "b.txt"));
-    let given = input(vec![onedrive_version_with_no_binding, agreed_on_with_no_binding]);
+    let given = input(vec![cloud_version_with_no_binding, agreed_on_with_no_binding]);
     assert_eq!(answer(&given, 2), Answer::Fault);
     assert_eq!(answer(&given, 3), Answer::Fault);
 }

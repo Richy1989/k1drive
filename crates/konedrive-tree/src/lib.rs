@@ -1,13 +1,12 @@
 //! The store: one row per item, what the steps remember, the pins, the activity log, the
-//! conflicts, and the delta link. What the folder shows is written here alone; a store
-//! that is lost is rebuilt from OneDrive and the disk, which costs one listing and every
+//! conflicts, and the change cursor. What the folder shows is written here alone; a store
+//! that is lost is rebuilt from the cloud and the disk, which costs one listing and every
 //! unsent change that left nothing on disk.
 //!
-//! `items` has one row per item the folder shows or OneDrive has, keyed by a local item id
-//! that is never given twice: the item's binding to OneDrive, what the folder shows of it,
-//! what OneDrive has of it, and what the two sides last agreed on ([`ItemStore`]). What makes the two
-//! sides of the rows agree again is the sync plan ([`make_sync_plan`]), a function of rows
-//! given as values.
+//! `items` has one row per item the folder shows or the cloud has, keyed by a local item id that is
+//! never given twice: the item's binding to the cloud, what the folder shows of it, what the cloud
+//! has of it, and what the two sides last agreed on ([`ItemStore`]). What makes the two sides of
+//! the rows agree again is the sync plan ([`make_sync_plan`]), a function of rows given as values.
 
 use std::path::PathBuf;
 
@@ -32,7 +31,7 @@ mod sync_plan_reading;
 pub use activity::{ActivityKind, ActivityRow, ACTIVITY_KEPT};
 pub use conflicts::ConflictRow;
 pub use folded_name::FoldedName;
-pub use item_store::{ConfirmedItem, ConfirmedOneDriveVersion, ItemStore, ListedChangeOutcome, ListedChangeRefusal, ListedPageOutcome, ListingId, ListingKind, ListingLink, ListingUnderWay, StepCommitOutcome};
+pub use item_store::{ConfirmedItem, ConfirmedCloudVersion, ItemStore, ListedChangeOutcome, ListedChangeRefusal, ListedPageOutcome, ListingId, ListingKind, ListingUnderWay, StepCommitOutcome};
 pub use step_memory::{
     is_content_of, EmptyFileSession, FactStanding, FailedTries, FailedTryStanding, ItemMemory, ItemMemoryParts, ItemRefusalReason, ItemTakenName, MismatchedItem, MismatchedItemStanding, MismatchedItemUpload, OpeningTry, OpeningWindow, RecordedRequest, Refusal, RefusedVersion, RequestRecord,
     SpaceFit, SpaceRefusal, StepMemory, TakenName, TemporaryName, TimedWait, UploadSession, UploadSessionAddress, UploadSessionStanding, UploadTag,
@@ -42,8 +41,8 @@ pub use item_store::{OwnUploadContent, PinChange};
 pub use item_store::{MadeEntryOwner, PlaceChangeRecord, PlaceChangeRecordId, PlaceChangeRowWrite};
 pub use item_store::{CountsBelow, CountsBelowWatcher, FullListingCause, ItemCounts, ItemNotShown, ItemReader, ItemsNeverShown, PinnedDownloadTotal, PinnedTotal, ThumbnailCandidate, ThumbnailMark, UnsentTotal};
 pub use model::{
-    usable_id, Change, ContentPresence, ContentVersion, DriveId, FileSyncState, FolderVisibility, Item, ItemKind, ItemPlace, ItemVersion, Kind, LocalItemId,
-    LocalVersionChange, OneDriveItemId, OneDriveItemReference, Placement, Row, SkipReason,
+    usable_id, ChangeCursor, ChangePageEnd, CloudChange, CloudContent, CloudItemId, CloudItemKind, CloudItemReference, CloudItemState, ContentHash, ContentPresence, ContentTag, ContentVersion, DriveId,
+    FileSyncState, FolderVisibility, Item, ItemKind, ItemPlace, ItemTag, ItemVersion, LocalItemId, LocalVersionChange, Placement, SkipReason,
 };
 pub use konedrive_reason::WaitsFor;
 /// The reasons a change waits or is refused for: `konedrive-reason`'s, named here so that
@@ -56,7 +55,7 @@ pub use schema::SCHEMA_VERSION;
 pub use schema::{decide_old_store, find_stored_version, list_old_store_upload_sessions, OldStoreDecision, RebuildLoss, StoreOrigin, StoredVersion};
 pub use shared::{Store, QUEUE};
 pub use sync_plan::{
-    make_sync_plan, make_temporary_name, ExclusionReason, FolderStep, FolderStepKind, ItemExclusion, ItemVersions, ItemWait, NextTry, OneDriveStep, PlanFault, RowStep, RowStepKind, SyncPlan, SyncPlanInput, SyncStep, TriedStep, TEMPORARY_NAME_PREFIX,
+    make_sync_plan, make_temporary_name, ExclusionReason, FolderStep, FolderStepKind, ItemExclusion, ItemVersions, ItemWait, NextTry, CloudStep, PlanFault, RowStep, RowStepKind, SyncPlan, SyncPlanInput, SyncStep, TriedStep, TEMPORARY_NAME_PREFIX,
     WaitReason, READ_ONLY_FOLDER,
 };
 pub use sync_plan_reading::{find_wait_end, plan_next_steps, CallerFacts, ItemFacts, PinnedFilesReading, SyncPlanReading};

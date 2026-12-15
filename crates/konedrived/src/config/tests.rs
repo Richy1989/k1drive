@@ -103,7 +103,7 @@ fn a_signed_in_account_is_labelled_by_its_email() {
 #[test]
 fn the_transfer_ceiling_is_read_and_clamped() {
     let read = |text: &str| toml::from_str::<Config>(&format!("config_version = 2\n{text}")).unwrap().transfer_ceiling();
-    assert_eq!(read(""), konedrive_graph::pool::DEFAULT_CEILING);
+    assert_eq!(read(""), konedrive_cloud::transfer_pool::DEFAULT_CEILING);
     assert_eq!(read("[transfers]\nmax = 20"), 20);
     assert_eq!(read("[transfers]\nmax = 0"), 1);
     assert_eq!(read("[transfers]\nmax = 1000"), 256);

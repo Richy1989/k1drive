@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::status::snapshot::{UploadQueueStatus, PauseStatus, TransferStatus};
-use konedrive_graph::pool::{Direction, TransferPool, STILL_AFTER};
+use konedrive_cloud::transfer_pool::{Direction, TransferPool, STILL_AFTER};
 use konedrive_tree::PinnedDownloadTotal;
 
 const MIB: u64 = 1024 * 1024;
@@ -33,7 +33,7 @@ async fn uploads_left_done_and_time_left_follow_the_pool() {
     let up = counter.count(&s, &BTreeMap::new()).up;
     assert_eq!(up, Totals { left_count: 6, left_bytes: 16 * MIB, done_bytes: 4 * MIB, time_left: 16 });
 
-    // Paused, or during OneDrive's `Retry-After`: no time left, the rest as it was.
+    // Paused, or during the cloud's `Retry-After`: no time left, the rest as it was.
     let paused = SyncSnapshot { pause: PauseStatus { paused_until: Some(0), ..PauseStatus::default() }, ..s.clone() };
     assert_eq!(counter.count(&paused, &BTreeMap::new()).up, Totals { time_left: 0, ..up });
     let mut throttled = s.clone();
@@ -95,20 +95,20 @@ async fn the_totals_are_published_and_kept_up_to_date() {
         s.upload_queue.pending_count = 2;
         s.upload_queue.pending_bytes = MIB;
     });
-    tokio::time::sleep(konedrive_graph::pool::PUBLISH_EVERY * 2).await;
+    tokio::time::sleep(konedrive_cloud::transfer_pool::PUBLISH_EVERY * 2).await;
     assert_eq!((state.get().transfers.queue.up.left_count, state.get().transfers.queue.up.left_bytes), (2, MIB));
 
     // A directory was pinned: all of it is left before any download runs.
     state.update(|s| s.transfers.pinned_download = PinnedDownloadTotal { count: 2500, bytes: 5000 * MIB });
-    tokio::time::sleep(konedrive_graph::pool::PUBLISH_EVERY * 2).await;
+    tokio::time::sleep(konedrive_cloud::transfer_pool::PUBLISH_EVERY * 2).await;
     assert_eq!((state.get().transfers.queue.down.left_count, state.get().transfers.queue.down.left_bytes), (2500, 5000 * MIB));
     let entry = transfers.start("/r/f.bin".into(), 3 * MIB);
     entry.progress(MIB, 3 * MIB);
-    tokio::time::sleep(konedrive_graph::pool::PUBLISH_EVERY * 2).await;
+    tokio::time::sleep(konedrive_cloud::transfer_pool::PUBLISH_EVERY * 2).await;
     assert_eq!((state.get().transfers.queue.down.left_count, state.get().transfers.queue.down.left_bytes), (2500, 4999 * MIB), "a download under way is still left, less what it received");
     drop(entry);
     state.update(|s| s.transfers.pinned_download = PinnedDownloadTotal::default());
-    tokio::time::sleep(konedrive_graph::pool::PUBLISH_EVERY * 2).await;
+    tokio::time::sleep(konedrive_cloud::transfer_pool::PUBLISH_EVERY * 2).await;
     assert_eq!(state.get().transfers.queue.down, Totals::default());
     task.abort();
 }

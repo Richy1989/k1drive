@@ -23,11 +23,11 @@
 //! sent.
 //!
 //! **What is found by an index and what is not.** By an index, bounded by `limit` or by
-//! what one directory holds: what OneDrive changed (`items_changed_in_onedrive`), the
-//! shown items that cannot be shown (`items_shown_against_placement`), what OneDrive has
-//! in a directory and under a folded name there (`items_onedrive_place`,
-//! `items_onedrive_folded_place`), the confirmation count (a key of `meta`). Not bounded,
-//! and said with each: all OneDrive has below a directory, the pinned files to download.
+//! what one directory holds: what the cloud changed (`items_changed_in_cloud`), the
+//! shown items that cannot be shown (`items_shown_against_placement`), what the cloud has
+//! in a directory and under a folded name there (`items_cloud_place`,
+//! `items_cloud_folded_place`), the confirmation count (a key of `meta`). Not bounded,
+//! and said with each: all the cloud has below a directory, the pinned files to download.
 //!
 //! **Tested without the rest:**
 // test: each_plan_reader_answers_what_the_item_stores_reader_of_the_same_name_answers
@@ -36,18 +36,18 @@
 // test: a_row_differs_in_rust_where_an_index_of_what_differs_holds_it
 
 
-use super::onedrive_versions::read_confirmation_count;
+use super::cloud_versions::read_confirmation_count;
 use super::item_reader::PinnedDownloadTotal;
 use super::{item_row, ItemReader};
 use crate::model::{Item, LocalItemId};
 use crate::{FoldedName, TreeError};
 
 impl ItemReader<'_> {
-    /// As `ItemStore::list_changed_in_onedrive`: the items whose OneDrive version is not
+    /// As `ItemStore::list_changed_in_cloud`: the items whose cloud version is not
     /// the synced one, a content's time left out, by local item id, after `after`, at most
     /// `limit`. By the index of those rows.
-    pub fn list_changed_in_onedrive(&self, after: Option<LocalItemId>, limit: usize) -> Result<Vec<Item>, TreeError> {
-        item_row::list_changed_in_onedrive(self.conn(), after, limit)
+    pub fn list_changed_in_cloud(&self, after: Option<LocalItemId>, limit: usize) -> Result<Vec<Item>, TreeError> {
+        item_row::list_changed_in_cloud(self.conn(), after, limit)
     }
 
     /// As `ItemStore::list_pinned_files_to_download`. Reads every row below a pinned
@@ -76,25 +76,25 @@ impl ItemReader<'_> {
         item_row::list_shown_items_that_cannot_be_shown(self.conn(), after, limit)
     }
 
-    /// As `ItemStore::list_children_in_onedrive`: what OneDrive has in `directory`, by
-    /// name there. By the index of places in OneDrive; as many as the directory holds.
-    pub fn list_children_in_onedrive(&self, directory: LocalItemId) -> Result<Vec<Item>, TreeError> {
-        item_row::list_children_in_onedrive(self.conn(), directory)
+    /// As `ItemStore::list_children_in_cloud`: what the cloud has in `directory`, by
+    /// name there. By the index of places in the cloud; as many as the directory holds.
+    pub fn list_children_in_cloud(&self, directory: LocalItemId) -> Result<Vec<Item>, TreeError> {
+        item_row::list_children_in_cloud(self.conn(), directory)
     }
 
-    /// As `ItemStore::list_below_in_onedrive`: all OneDrive has in `directory` and below
-    /// it, in no order. A walk down by the index of places in OneDrive, as long as what is
+    /// As `ItemStore::list_below_in_cloud`: all the cloud has in `directory` and below
+    /// it, in no order. A walk down by the index of places in the cloud, as long as what is
     /// below the directory: a caller asks it of a directory that was removed here, whose
     /// removal is decided from all of it, and of no other — of the root it is every item
-    /// OneDrive has.
-    pub fn list_below_in_onedrive(&self, directory: LocalItemId) -> Result<Vec<Item>, TreeError> {
-        item_row::list_below_in_onedrive(self.conn(), directory)
+    /// the cloud has.
+    pub fn list_below_in_cloud(&self, directory: LocalItemId) -> Result<Vec<Item>, TreeError> {
+        item_row::list_below_in_cloud(self.conn(), directory)
     }
 
-    /// As `ItemStore::list_children_in_onedrive_with_folded_name`: by the index of folded
-    /// names in OneDrive.
-    pub fn list_children_in_onedrive_with_folded_name(&self, directory: LocalItemId, name: &FoldedName) -> Result<Vec<Item>, TreeError> {
-        item_row::list_children_in_onedrive_with_folded_name(self.conn(), directory, name)
+    /// As `ItemStore::list_children_in_cloud_with_folded_name`: by the index of folded
+    /// names in the cloud.
+    pub fn list_children_in_cloud_with_folded_name(&self, directory: LocalItemId, name: &FoldedName) -> Result<Vec<Item>, TreeError> {
+        item_row::list_children_in_cloud_with_folded_name(self.conn(), directory, name)
     }
 
     /// As `ItemStore::confirmation_count`: read by the listing before a page is fetched.

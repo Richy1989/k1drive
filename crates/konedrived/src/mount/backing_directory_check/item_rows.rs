@@ -1,9 +1,9 @@
 //! All the rows of `items`, read once ([`ItemRows`]): each by its local item id, the rows
-//! the folder shows by their place, and the OneDrive item ids that rows have.
+//! the folder shows by their place, and the cloud item ids that rows have.
 //!
-//! A row is found by its id or by its place. Of an item id of OneDrive only one thing is
+//! A row is found by its id or by its place. Of an item id of the cloud only one thing is
 //! answered: whether any row has it, shown by the folder or not, of whichever drive
-//! ([`ItemRows::has_onedrive_id`]). A mark on disk holds the item id alone, and nothing
+//! ([`ItemRows::has_cloud_id`]). A mark on disk holds the item id alone, and nothing
 //! here leads from an id to a row or to a place.
 //!
 //! They are the rows as they were before the check wrote anything. The check moves no row,
@@ -20,17 +20,17 @@ pub(super) struct ItemRows {
     items: HashMap<LocalItemId, Item>,
     /// What the folder shows in each directory, by name.
     shown_inside: HashMap<LocalItemId, HashMap<OsString, LocalItemId>>,
-    /// The OneDrive item ids of the rows that have a binding.
-    onedrive_ids: HashSet<String>,
+    /// The cloud item ids of the rows that have a binding.
+    cloud_ids: HashSet<String>,
 }
 
 impl ItemRows {
     pub(super) fn new(items: Vec<Item>) -> Self {
-        let mut rows = ItemRows { items: HashMap::with_capacity(items.len()), shown_inside: HashMap::new(), onedrive_ids: HashSet::new() };
+        let mut rows = ItemRows { items: HashMap::with_capacity(items.len()), shown_inside: HashMap::new(), cloud_ids: HashSet::new() };
         for item in items {
             let id = item.local_item_id;
-            if let Some(reference) = &item.onedrive_item {
-                rows.onedrive_ids.insert(reference.item_id.as_str().to_owned());
+            if let Some(reference) = &item.cloud_item {
+                rows.cloud_ids.insert(reference.item_id.as_str().to_owned());
             }
             if let Some(place) = item.local.as_ref().and_then(|local| local.place.as_ref()) {
                 rows.shown_inside.entry(place.parent_local_item_id).or_default().insert(place.name.clone(), id);
@@ -53,9 +53,9 @@ impl ItemRows {
         inside.into_iter().map(|(_, item)| item).collect()
     }
 
-    /// Whether any row has the item id `onedrive_id` in its binding: shown by the folder or
+    /// Whether any row has the item id `cloud_id` in its binding: shown by the folder or
     /// not, of whichever drive.
-    pub(super) fn has_onedrive_id(&self, onedrive_id: &str) -> bool {
-        self.onedrive_ids.contains(onedrive_id)
+    pub(super) fn has_cloud_id(&self, cloud_id: &str) -> bool {
+        self.cloud_ids.contains(cloud_id)
     }
 }

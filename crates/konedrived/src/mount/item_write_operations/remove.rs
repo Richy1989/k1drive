@@ -12,17 +12,17 @@
 //! name on disk and writes no record. The row takes the record
 //! (`settle_place_change_record` with the `Removed`); the removal for good comes after,
 //! with no record. A death between the set-aside and the row: the check at start puts the
-//! entry back under its name, and nothing is removed, here or in OneDrive. So the entries
+//! entry back under its name, and nothing is removed, here or in the cloud. So the entries
 //! that were set aside must still be there when the check runs
 //! (`PlaceChanges::remove_aside_entries` after it, never before).
 //!
 //! **Tested without the rest:**
 // test: each_case_of_a_removal_is_decided
 // test: a_file_removed_is_set_aside_then_gone_from_its_row_then_gone_from_disk
-// test: a_file_of_onedrive_removed_keeps_its_row_as_a_removal_to_send
+// test: a_file_of_cloud_removed_keeps_its_row_as_a_removal_to_send
 // test: a_file_not_on_disk_is_removed_with_no_disk_change
 // test: a_directory_the_folder_shows_something_in_is_not_removed
-// test: a_directory_of_onedrive_with_no_directory_on_disk_is_removed_in_its_row
+// test: a_directory_of_cloud_with_no_directory_on_disk_is_removed_in_its_row
 // test: a_row_refused_after_the_disk_puts_the_entry_back
 // test: an_entry_that_cannot_be_put_back_asks_for_the_take_down_and_keeps_its_record
 // test: a_directory_that_holds_what_no_row_says_stays_on_disk_unmarked_and_its_row_goes
@@ -31,7 +31,7 @@
 // test: a_directory_that_holds_what_cannot_be_shown_is_not_removed_and_the_user_is_told_once
 // test: a_directory_with_an_item_not_shown_yet_is_not_removed_and_nothing_is_told
 // test: an_item_an_upload_left_in_a_directory_does_not_keep_the_directory
-// test: the_last_rmdir_of_an_rm_r_of_what_onedrive_has_is_not_refused
+// test: the_last_rmdir_of_an_rm_r_of_what_cloud_has_is_not_refused
 
 use std::ffi::OsStr;
 use std::path::PathBuf;
@@ -56,14 +56,14 @@ pub(super) struct RemoveCase {
     pub(super) asked_kind: ItemKind,
     /// Whether the folder shows something in the directory to be removed.
     pub(super) is_empty: bool,
-    /// What OneDrive has in the directory to be removed, at any depth, that the folder
-    /// never showed (`ItemReader::find_onedrive_items_never_shown_below`): items it
+    /// What the cloud has in the directory to be removed, at any depth, that the folder
+    /// never showed (`ItemReader::find_cloud_items_never_shown_below`): items it
     /// cannot show (a name too long, a OneNote notebook…), or items a listing brought
     /// that no step has shown yet. Either way the directory is not removed here: `rmdir`
     /// answers `ENOTEMPTY`, as for one the folder shows something in — the shown files
     /// in it were removed as asked, each by its own unlink, and those removals are none
     /// of this. `Nothing` for a file.
-    pub(super) onedrive_items_never_shown: ItemsNeverShown,
+    pub(super) cloud_items_never_shown: ItemsNeverShown,
 }
 
 /// What a removal that goes ahead does on disk before the row.
@@ -79,8 +79,8 @@ pub(super) enum RemoveDecision {
 
 /// Whether the removal goes ahead and how; the errno otherwise, in this order: `ENOENT`,
 /// `EISDIR`, `ENOTDIR`, `ENOTEMPTY`.
-/// `ENOTEMPTY` also for a directory the folder shows nothing in while OneDrive has in it
-/// what the folder never showed (`RemoveCase::onedrive_items_never_shown` is not
+/// `ENOTEMPTY` also for a directory the folder shows nothing in while the cloud has in it
+/// what the folder never showed (`RemoveCase::cloud_items_never_shown` is not
 /// `Nothing`). For `CannotBeShown`, and for it alone, the caller then tells the user why
 /// (`ItemWriteOperations::tell_directory_not_removable`): of items that are only not
 /// shown yet, "cannot be shown here" would be false, and they appear by themselves. Pure.
@@ -93,8 +93,8 @@ pub(super) fn decide_remove(case: &RemoveCase) -> Result<RemoveDecision, Errno> 
         (ItemKind::Directory, ItemKind::File) => Err(Errno::EISDIR),
         (ItemKind::File, ItemKind::Directory) => Err(Errno::ENOTDIR),
         (ItemKind::Directory, ItemKind::Directory) if !case.is_empty => Err(Errno::ENOTEMPTY),
-        // OneDrive has in it what the folder never showed: not removed here either.
-        (ItemKind::Directory, ItemKind::Directory) if case.onedrive_items_never_shown != ItemsNeverShown::Nothing => Err(Errno::ENOTEMPTY),
+        // The cloud has in it what the folder never showed: not removed here either.
+        (ItemKind::Directory, ItemKind::Directory) if case.cloud_items_never_shown != ItemsNeverShown::Nothing => Err(Errno::ENOTEMPTY),
         (ItemKind::File, ItemKind::File) if item.content_presence == ContentPresence::NotOnDisk => Ok(RemoveDecision::RowAlone { item: item.local_item_id }),
         (ItemKind::File, ItemKind::File) | (ItemKind::Directory, ItemKind::Directory) => Ok(RemoveDecision::SetAsideOnDisk { item: item.local_item_id }),
     }
@@ -102,8 +102,8 @@ pub(super) fn decide_remove(case: &RemoveCase) -> Result<RemoveDecision, Errno> 
 
 impl ItemWriteOperations {
     /// Tells the user that the directory `directory` cannot be removed here because it
-    /// holds in OneDrive items that cannot be shown here, and that it is to be removed in
-    /// OneDrive: `rmdir` itself carries only the errno. One event of the activity log
+    /// holds in the cloud items that cannot be shown here, and that it is to be removed in
+    /// the cloud: `rmdir` itself carries only the errno. One event of the activity log
     /// (`ActivityKind::NotRemovedHere`, the directory's full path), recorded and announced
     /// through the mount's report (`Activity::record_blocking`: `ActivityLog.Added`,
     /// which the tray shows as a notification) — at most once per directory while the
@@ -138,19 +138,19 @@ impl ItemWriteOperations {
             let items = store.item_store();
             let reader = items.reader();
             let Some(shown) = reader.find_item(directory)?.filter(|row| row.kind == ItemKind::Directory && row.local.is_some()) else {
-                return Ok(RemoveCase { directory: None, item: None, path: None, asked_kind, is_empty: true, onedrive_items_never_shown: ItemsNeverShown::Nothing });
+                return Ok(RemoveCase { directory: None, item: None, path: None, asked_kind, is_empty: true, cloud_items_never_shown: ItemsNeverShown::Nothing });
             };
             let item = reader.find_item_at(directory, &name)?;
             let (path, is_empty) = match &item {
                 Some(item) => (reader.find_path(item.local_item_id)?, item.kind == ItemKind::File || reader.list_children(item.local_item_id)?.is_empty()),
                 None => (None, true),
             };
-            // Only a directory the folder shows nothing in is asked what OneDrive has in it that was never shown.
-            let onedrive_items_never_shown = match &item {
-                Some(item) if item.kind == ItemKind::Directory && is_empty => reader.find_onedrive_items_never_shown_below(item.local_item_id)?,
+            // Only a directory the folder shows nothing in is asked what the cloud has in it that was never shown.
+            let cloud_items_never_shown = match &item {
+                Some(item) if item.kind == ItemKind::Directory && is_empty => reader.find_cloud_items_never_shown_below(item.local_item_id)?,
                 _ => ItemsNeverShown::Nothing,
             };
-            Ok(RemoveCase { directory: Some(shown), item, path, asked_kind, is_empty, onedrive_items_never_shown })
+            Ok(RemoveCase { directory: Some(shown), item, path, asked_kind, is_empty, cloud_items_never_shown })
         })
     }
 
@@ -166,7 +166,7 @@ impl ItemWriteOperations {
     /// the file keeps its descriptor; its last close finds no shown row and writes
     /// nothing. What the download states keep of the item is forgotten.
     ///
-    /// A `rmdir` refused because OneDrive has in the directory what the folder cannot
+    /// A `rmdir` refused because the cloud has in the directory what the folder cannot
     /// show (`ItemsNeverShown::CannotBeShown`) tells the user why before it answers `ENOTEMPTY`
     /// ([`tell_directory_not_removable`](Self::tell_directory_not_removable)).
     ///
@@ -177,7 +177,7 @@ impl ItemWriteOperations {
         let decision = decide_remove(&case);
         // An errno says nothing of why: a directory that holds what cannot be shown here is said to the user.
         // Of an `rmdir` alone: an `unlink` of such a directory is refused as any directory's (`EISDIR`), and that says why.
-        if let (Err(_), ItemKind::Directory, true, ItemsNeverShown::CannotBeShown, Some(directory)) = (&decision, case.asked_kind, case.is_empty, case.onedrive_items_never_shown, &case.item) {
+        if let (Err(_), ItemKind::Directory, true, ItemsNeverShown::CannotBeShown, Some(directory)) = (&decision, case.asked_kind, case.is_empty, case.cloud_items_never_shown, &case.item) {
             self.tell_directory_not_removable(directory.local_item_id);
         }
         let removed = match decision? {

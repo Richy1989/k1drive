@@ -11,26 +11,24 @@
 use std::time::Duration;
 
 use konedrive_dbus::ANSWER_LIMIT;
-use konedrive_graph::device_code::{DeviceAuthorization, DeviceCodeError};
-use konedrive_graph::drive::DriveClient;
-use konedrive_graph::loopback::{Answer, Callback, LoopbackError, LoopbackListener};
-use konedrive_graph::oauth::{Endpoints, OAuthClient, TokenResponse};
-use konedrive_graph::pkce::{random_token, Pkce};
-use konedrive_graph::token::StaticToken;
+use konedrive_oauth::device_code::{DeviceAuthorization, DeviceCodeError};
+use konedrive_oauth::loopback::{Answer, Callback, LoopbackError, LoopbackListener};
+use konedrive_onedrive::sign_in::Endpoints;
+use konedrive_oauth::oauth_client::{OAuthClient, TokenResponse};
+use konedrive_oauth::pkce::{random_token, Pkce};
+use konedrive_oauth::token::StaticToken;
 use konedrive_proxy::http_client::HttpClient;
+use std::sync::Arc;
 use tokio::sync::oneshot;
 
 use crate::account::account_trouble::SignInFailure;
+use crate::cloud_service::CloudService;
 use crate::config::{AppRegistration, DriveId};
-
-/// What a sign-in is refused with when Graph names no drive.
-pub(crate) const NO_DRIVE: &str = "Microsoft Graph did not say which drive this is";
 
 /// A client of `registration` at its tenant, asking for `scope`, for the authorization, the
 /// code exchange or a refresh.
 pub fn oauth_client(http: HttpClient, endpoints: &Endpoints, registration: &AppRegistration, scope: &'static str) -> OAuthClient {
-    let authority = endpoints.authority(registration.tenant().as_segment());
-    OAuthClient::new(http, authority, registration.client_id().to_owned()).with_scope(scope)
+    OAuthClient::new(http, endpoints.oauth_endpoints(registration.tenant().as_segment()), registration.client_id().to_owned(), scope)
 }
 
 /// An attempt that has started, in either way: what waits for its tokens.
@@ -148,7 +146,7 @@ impl BrowserAttempt {
     /// Binds the loopback listener the browser answers on. `Err` says why it cannot be.
     pub(crate) async fn bind(oauth: OAuthClient) -> Result<Self, SignInFailure> {
         let listener = LoopbackListener::bind().await.map_err(|e| SignInFailure::CannotListen { detail: e.to_string() })?;
-        let redirect_uri = listener.redirect_uri();
+        let redirect_uri = listener.redirect_uri(konedrive_onedrive::sign_in::REDIRECT_HOST);
         Ok(Self { oauth, listener, redirect_uri, pkce: Pkce::new(), csrf: random_token() })
     }
 
@@ -210,22 +208,16 @@ pub(crate) struct SignedIn {
     pub(crate) identity: Identity,
 }
 
-/// A token response as a sign-in: its refresh token, and whose it is, asked of `graph`
-/// with the new access token. Only the drive is needed: it is the check (§6.2). The email
-/// names the account and its wallet item.
-pub(crate) async fn confirm(tokens: TokenResponse, graph: &DriveClient) -> Result<SignedIn, SignInFailure> {
+/// A token response as a sign-in: its refresh token, and whose it is, asked of `service`
+/// at `endpoints` through `http`, on a drive made with the new access token. Only the drive
+/// is needed: it is the check (§6.2). The email names the account and its wallet item.
+pub(crate) async fn confirm(tokens: TokenResponse, service: CloudService, endpoints: &Endpoints, http: &HttpClient) -> Result<SignedIn, SignInFailure> {
     let Some(refresh_token) = tokens.refresh_token.clone() else { return Err(SignInFailure::NoRefreshToken) };
-    let (drive, profile) = tokio::join!(graph.drive(&tokens.access_token), graph.profile(&tokens.access_token));
-    let drive = drive.map_err(|e| e.to_string()).and_then(|drive| DriveId::new(drive.id).ok_or_else(|| NO_DRIVE.to_owned()));
-    let drive = drive.map_err(|detail| SignInFailure::Unidentified { detail })?;
-    let identity = Identity { drive, email: profile.ok().map(|p| p.email).filter(|e| !e.is_empty()) };
+    let drive = service.connect(endpoints, Arc::new(StaticToken::new(tokens.access_token.clone())), http).open_alone();
+    let (drive_id, identity) = tokio::join!(drive.read_drive_id(), drive.read_identity());
+    let drive = drive_id.map_err(|e| SignInFailure::Unidentified { detail: e.to_string() })?;
+    let identity = Identity { drive, email: identity.ok().map(|identity| identity.address).filter(|e| !e.is_empty()) };
     Ok(SignedIn { tokens, refresh_token, identity })
-}
-
-/// A Graph client for an attempt that belongs to no account, through the service's `http`:
-/// every question [`confirm`] asks carries the token it is asked with.
-pub(crate) fn graph(endpoints: &Endpoints, http: &HttpClient) -> DriveClient {
-    DriveClient::new(endpoints.graph.clone(), std::sync::Arc::new(StaticToken::new(String::new())), http)
 }
 
 #[cfg(test)]

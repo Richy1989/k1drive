@@ -21,11 +21,12 @@ pub(crate) struct Transfer {
     pub(crate) open: bool,
 }
 
-/// `Transfers.LargeFiles`: the large files ([`LARGE_FROM`](konedrive_graph::pool::LARGE_FROM)
-/// and up) the sync moves now, each once however many streams it runs — the downloads of that
-/// size but the files being opened, and the uploads of that size.
+/// `Transfers.LargeFiles`: the large files
+/// ([`LARGE_FROM`](konedrive_cloud::transfer_pool::LARGE_FROM) and up) the sync moves now, each
+/// once however many streams it runs — the downloads of that size but the files being opened, and
+/// the uploads of that size.
 pub(crate) fn large_files(downloads: &BTreeMap<u64, Transfer>, uploads: &[rows::Transfer]) -> u32 {
-    let large = |total: u64| total >= konedrive_graph::pool::LARGE_FROM;
+    let large = |total: u64| total >= konedrive_cloud::transfer_pool::LARGE_FROM;
     let down = downloads.values().filter(|t| !t.open && large(t.total)).count();
     let up = uploads.iter().filter(|upload| large(upload.total)).count();
     u32::try_from(down + up).unwrap_or(u32::MAX)
@@ -35,7 +36,7 @@ pub(crate) fn large_files(downloads: &BTreeMap<u64, Transfer>, uploads: &[rows::
 /// `Hydrate`, and pinned files — not thumbnails.
 ///
 /// A download is under way for as long as it holds its slot of the account's pool: from
-/// the slot, before OneDrive has answered anything, through its bytes, the check of the
+/// the slot, before the cloud has answered anything, through its bytes, the check of the
 /// content and the landing of its file, to the row written or the failure
 /// (`mount::item_downloader`). One that waits for a slot is not under way.
 ///

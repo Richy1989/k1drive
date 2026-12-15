@@ -1,5 +1,5 @@
 //! The task that runs a listing cycle into the rows on a schedule, on a refresh and when
-//! the live socket says so (`docs/design/sync.md` §5.2).
+//! the push channel says so (`docs/design/sync.md` §5.2).
 //!
 //! **State owned:** the task, its handle's signals, and the live task beside it. Stopped
 //! by its owner alone ([`ListingPoller::stop`]); anyone with a [`ListingPollHandle`] may
@@ -30,6 +30,7 @@
 use std::time::Duration;
 use std::sync::Arc;
 
+use konedrive_proxy::proxy_setting::ProxySetting;
 use tokio::sync::{watch, Notify};
 use tokio_util::sync::CancellationToken;
 
@@ -42,7 +43,7 @@ use crate::status::snapshot::LiveChanges;
 /// How long the poller waits after a cycle and through a pause.
 mod poll_wait;
 
-use poll_wait::{decide_cycle_wait, decide_pause_wait, LastCycle, NotificationSocket, PauseWait};
+use poll_wait::{decide_cycle_wait, decide_live_timing, decide_pause_wait, LastCycle, PushChannelState, PauseWait};
 
 /// What may be asked of a running poller by whoever does not own it. Asking a stopped
 /// poller does nothing.
@@ -70,7 +71,7 @@ impl ListingPollHandle {
         (handle, asked_cycle_count)
     }
 
-    /// A cycle now: the changes since the delta link. Called by the plan's task after a
+    /// A cycle now: the changes since the change cursor. Called by the plan's task after a
     /// refusal that asks for a cycle, by `Refresh()`, by the sign-in, and when Microsoft
     /// stops answering the account's requests (`SendingHolds::follow_reachability`): the
     /// listing is then what asks again, on the retry schedule. In a test build
@@ -92,7 +93,7 @@ impl ListingPollHandle {
         self.refresh();
     }
 
-    /// The live socket is to be looked at again: the network is back.
+    /// The push channel is to be looked at again: the network is back.
     pub(crate) fn wake_live(&self) {
         if let Some(live) = &self.live {
             live.notify_one();
@@ -112,13 +113,14 @@ pub(crate) struct ListingPoller {
 impl ListingPoller {
     /// Starts the task: a first cycle at once. Called by the folder's start, before the
     /// plan's task.
-    pub fn start(cycle: Arc<ListingCycle>, schedule: Schedule, running: Arc<Running>) -> Self {
+    /// `proxy`: the proxy the drive goes through, for the live task.
+    pub fn start(cycle: Arc<ListingCycle>, schedule: Schedule, running: Arc<Running>, proxy: watch::Receiver<ProxySetting>) -> Self {
         let refresh = Arc::new(Notify::new());
         let cancel = CancellationToken::new();
-        // Whether the notification socket is up: the live task says, the poller's task reads.
+        // Whether the push channel is up: the live task says, the poller's task reads.
         let up = Arc::new(watch::channel(false).0);
-        let live = schedule.live.clone().map(|timing| {
-            let context = LiveContext { drive: cycle.drive().clone(), running: Arc::clone(&running), state: cycle.state().clone(), refresh: Arc::clone(&refresh), up: Arc::clone(&up) };
+        let live = decide_live_timing(schedule.live.as_ref(), cycle.drive().capabilities().push_channel).map(|timing| {
+            let context = LiveContext { drive: Arc::clone(cycle.drive()), proxy, running: Arc::clone(&running), state: cycle.state().clone(), refresh: Arc::clone(&refresh), up: Arc::clone(&up) };
             Live::start(context, timing, cancel.clone())
         });
         let task = tokio::spawn(run_cycles(Arc::clone(&cycle), schedule, running, Arc::clone(&refresh), cancel.clone(), up.subscribe()));
@@ -170,7 +172,7 @@ async fn run_cycles(cycle: Arc<ListingCycle>, schedule: Schedule, running: Arc<R
     // False once the sender is gone: `changed` would then answer at once, for good.
     let mut is_up_open = true;
     loop {
-        // Paused, or held: OneDrive is not asked until that ends or a refresh nudges.
+        // Paused, or held: the cloud is not asked until that ends or a refresh nudges.
         if let Some(stop) = running.stop() {
             let clock = running.clock();
             let pause_wait = decide_pause_wait(stop, clock.now());
@@ -195,17 +197,17 @@ async fn run_cycles(cycle: Arc<ListingCycle>, schedule: Schedule, running: Arc<R
             }
             Err(CycleError::Cancelled) => return,
             Err(error) => {
-                tracing::warn!("the listing of OneDrive failed: {error}");
+                tracing::warn!("the listing of the cloud failed: {error}");
                 failure_count += 1;
                 LastCycle::Failed { failures_before: failure_count - 1 }
             }
         };
-        // Counted from the end of the cycle: a socket that goes down makes the next cycle
+        // Counted from the end of the cycle: a channel that goes down makes the next cycle
         // due at most `interval` after it, and one that comes up puts it off.
         let cycle_ended_at = tokio::time::Instant::now();
         loop {
-            let socket = if *up.borrow_and_update() { NotificationSocket::Up } else { NotificationSocket::Down };
-            let wait = decide_cycle_wait(&schedule, last_cycle, socket);
+            let channel = if *up.borrow_and_update() { PushChannelState::Up } else { PushChannelState::Down };
+            let wait = decide_cycle_wait(&schedule, last_cycle, channel);
             tokio::select! {
                 () = tokio::time::sleep_until(cycle_ended_at + wait) => break,
                 () = refresh.notified() => break,
@@ -223,8 +225,8 @@ pub(crate) struct Schedule {
     /// The waits after the first, second, … failure in a row; after the last,
     /// the ordinary interval.
     pub(crate) retry: Vec<Duration>,
-    /// The interval while the notification socket is up (`live`): the poll is only the safety
-    /// net for an event OneDrive never sent.
+    /// The interval while the push channel is up (`live`): the poll is only the safety
+    /// net for an event the cloud never sent.
     pub(crate) live_interval: Duration,
     /// The live task's waits; `None` runs none, and the poll alone brings changes (the tests
     /// that do not ask for it).

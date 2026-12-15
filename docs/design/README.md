@@ -24,7 +24,7 @@ holds between them, and why. How one function works is in its module doc.
 
 ```mermaid
 flowchart LR
-    daemon["konedrived<br/>konedrived, konedrive-tree,<br/>konedrive-graph, konedrive-fs,<br/>konedrive-proxy"]
+    daemon["konedrived<br/>konedrived, konedrive-tree,<br/>konedrive-cloud, konedrive-onedrive,<br/>konedrive-oauth, konedrive-fs,<br/>konedrive-proxy"]
     program["Any program"] -- "open, read, write" --> kernel["Linux kernel<br/>FUSE"]
     dolphin["Dolphin plugins<br/>dolphin/, C++"] -- "lstat, getxattr" --> kernel
     kernel -- "FUSE requests" --> daemon
@@ -99,7 +99,7 @@ flowchart TB
 - **The write-operation thread** makes every change of the backing directory and its row, one job
   at a time: a program's changes, the steps towards the folder, landings, free-ups.
 - **The store thread** owns the one connection that writes.
-- **The listing poller** writes OneDrive's changes into the rows. It takes no tree lock.
+- **The listing poller** writes the cloud's changes into the rows. It takes no tree lock.
 - **The inotify bridge** tells file managers of changes that did not come through the mount.
 
 The details are in [mount.md](mount.md) §2 and [sync.md](sync.md) §8–§9.
@@ -201,17 +201,17 @@ schema in `crates/konedrive-tree/src/schema.rs`.
 |---|---|
 | `items` | One row per item: three versions, binding, on disk or not, `unsent_since` |
 | `step_memory` | What a step keeps of an item between tries and across a stop |
-| `request_records` | Each request that changes OneDrive, until it is settled |
+| `request_records` | Each request that changes the cloud, until it is settled |
 | `upload_session_openings` | Upload sessions about to open for new files |
 | `upload_session_cancellations` | Upload sessions left to cancel |
-| `mismatched_item_removals` | Items an upload left in OneDrive with the wrong content, to remove |
-| `own_upload_contents` | Content an upload left in OneDrive in place of what it sent |
+| `mismatched_item_removals` | Items an upload left in the cloud with the wrong content, to remove |
+| `own_upload_contents` | Content an upload left in the cloud in place of what it sent |
 | `place_change_records` | Backing-directory name changes, from before the disk is touched |
 | `thumbnail_marks` | Which content and path a thumbnail was last made for |
-| `pins` | Pins and exceptions from a folder's pin, by OneDrive item id |
+| `pins` | Pins and exceptions from a folder's pin, by cloud item id |
 | `activity` | The activity log |
 | `conflicts` | Conflict copies and the files they came from |
-| `meta` | Schema version, drive, the listing under way and its delta link, counters |
+| `meta` | Schema version, drive, the listing under way and its change cursor, counters |
 
 Triggers keep `unsent_since` and the per-folder counts for emblems, so no writer can forget them.
 
@@ -224,6 +224,7 @@ Triggers keep `unsent_since` and the per-folder counts for emblems, so no writer
 | [writes.md](writes.md) | Uploads: the access mode, what is sent, guards, conflicts, holds |
 | [pinning.md](pinning.md) | "Always keep on this device" and freeing up around pins |
 | [accounts.md](accounts.md) | Several accounts, the configuration and files, adding and removing |
+| [cloud-services.md](cloud-services.md) | The interface to a cloud drive service, OneDrive's implementation, the capabilities |
 | [desktop.md](desktop.md) | The D-Bus API, window, tray, notifications, thumbnails, Dolphin |
 | [packaging.md](packaging.md) | The deb and rpm packages, upgrades, the developer install |
 | [`../limitations/`](../limitations/README.md) | Limits we cannot simply remove (K1, F296, …) |
@@ -236,23 +237,26 @@ One word per thing, in these documents, in the code and in the window.
 |---|---|
 | sync folder, folder | Where an account's OneDrive is shown: a FUSE mount the daemon serves |
 | backing directory | The directory on disk under the mount: downloaded copies and the user's own |
-| item | One file or directory the folder shows or OneDrive has, until it is gone from both sides |
+| item | One file or directory the folder shows or the cloud has, until it is gone from both sides |
 | local item id | The store's number for an item, never reused; also the kernel's node id |
-| OneDrive item reference | A drive id and a OneDrive item id: the name of one item in OneDrive |
-| binding | Which item a OneDrive item reference belongs to; it can move to another item |
+| the cloud | The service an account's drive is at, OneDrive, as the code and these documents name its side |
+| cloud item reference | A drive id and a cloud item id: the name of one item in the cloud |
+| binding | Which item a cloud item reference belongs to; it can move to another item |
 | place | The directory an item is in, and its name there |
-| content version | OneDrive's hash and cTag, or a count of local changes before a hash is known |
+| content version | The cloud's hash and content tag, or a count of local changes before a hash is known |
+| item tag | The cloud's tag of a whole item, which any change of it moves: OneDrive's eTag |
+| content tag | The cloud's tag of a content alone: OneDrive's cTag |
 | version | What an item is on one side: its place and, for a file, its content |
 | local version | What the folder shows |
-| OneDrive version | What OneDrive had when last asked |
+| cloud version | What the cloud had when last asked |
 | synced version | What the two sides last agreed on |
 | on disk, not on disk | Whether the backing directory holds a file's whole content |
 | unsent | An item whose local version differs from the synced one; `unsent_since` orders them |
-| listing | OneDrive's delta listing, written into the rows page by page |
-| sync plan | The steps that make the local and OneDrive versions agree; a pure function of rows |
-| step | One thing the plan does: a request to Graph, a change of the folder, or of rows only |
+| listing | The cloud's change feed (OneDrive's delta), written into the rows page by page; it goes on from a change cursor |
+| sync plan | The steps that make the local and cloud versions agree; a pure function of rows |
+| step | One thing the plan does: a request to the cloud, a change of the folder, or of rows only |
 | step memory | What a step keeps of an item between tries and across a stop; no source of truth |
-| tree lock | The folder's lock: each write-operation job and each commit towards OneDrive take it |
+| tree lock | The folder's lock: each write-operation job and each commit towards the cloud take it |
 | start-up check | The walk of the backing directory before the mount goes over it |
 | download | Fetch a file's whole content into a file with no name |
 | land | Give a downloaded file its name, then mark the row "on disk" |

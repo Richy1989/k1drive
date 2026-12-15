@@ -14,7 +14,7 @@ fn what_is_in_or_below_an_item_the_check_at_start_left_is_held_with_it() {
         removed_here(synced_file(3, id(2), "removed.txt")),
         with_content_here(synced_file(4, id(2), "changed.txt"), written_here()),
         synced_directory(5, id(2), "e"),
-        with_content_in_onedrive(synced_file(6, id(5), "theirs.txt"), hashed("theirs")),
+        with_content_in_cloud(synced_file(6, id(5), "theirs.txt"), hashed("theirs")),
         made_file(7, id(5), "new.txt"),
         removed_here(synced_file(8, ROOT, "beside.txt")),
     ]);
@@ -22,5 +22,5 @@ fn what_is_in_or_below_an_item_the_check_at_start_left_is_held_with_it() {
     for held in [3, 4, 6, 7] {
         assert_eq!(answer(&given, held), Answer::Wait(WaitReason::StartUpCheck), "item {held}");
     }
-    assert_eq!(answer(&given, 8), onedrive_step(OneDriveStep::SendFileRemoval { item: versions(&given, 8) }), "what is beside it is planned");
+    assert_eq!(answer(&given, 8), cloud_step(CloudStep::SendFileRemoval { item: versions(&given, 8) }), "what is beside it is planned");
 }

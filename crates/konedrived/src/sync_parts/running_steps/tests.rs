@@ -1,4 +1,4 @@
-use konedrive_tree::{DriveId, OneDriveItemId};
+use konedrive_tree::{DriveId, CloudItemId};
 
 use super::*;
 
@@ -10,8 +10,8 @@ fn step(class: StepClass, number: i64, other_items: &[i64]) -> RunningStep {
     RunningStep { id: 0, class, item: item(number), other_items: other_items.iter().copied().map(item).collect(), destination: None, sent: 0, total: 0 }
 }
 
-fn directory(id: &str) -> OneDriveItemReference {
-    OneDriveItemReference { drive_id: DriveId::new("drive").unwrap(), item_id: OneDriveItemId::new(id) }
+fn directory(id: &str) -> CloudItemReference {
+    CloudItemReference { drive_id: DriveId::new("drive").unwrap(), item_id: CloudItemId::new(id) }
 }
 
 fn items(numbers: &[i64]) -> BTreeSet<LocalItemId> {

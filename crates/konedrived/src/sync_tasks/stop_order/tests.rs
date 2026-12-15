@@ -33,8 +33,8 @@ fn make_kept_parts_with_own_store(fixture: &ItemFixture, directory: &tempfile::T
 #[test]
 fn a_step_that_waits_for_the_lease_under_the_stoppers_write_lock_does_not_hold_the_stop() {
     let fixture = ItemFixture::new();
-    // OneDrive has a file the folder does not show yet: the first plan shows it, a step towards the folder.
-    let listed = fixture.list_onedrive_file("new.txt", b"new");
+    // The cloud has a file the folder does not show yet: the first plan shows it, a step towards the folder.
+    let listed = fixture.list_cloud_file("new.txt", b"new");
     fixture.runtime().block_on(async {
         let graph = fixture.start_fake_onedrive().await;
         let folder_lock = Arc::new(tokio::sync::RwLock::new(()));

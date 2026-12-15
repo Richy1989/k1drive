@@ -20,9 +20,9 @@ fn the_directories_of_a_folder_begin_with_the_folder_and_hold_no_file() {
     assert_eq!(rest, [folder.join("a"), folder.join("a/b")]);
 }
 
-/// Only an account whose root shows OneDrive is served by a mount.
+/// Only an account whose root shows the cloud is served by a mount.
 #[test]
-fn the_served_folders_are_the_roots_that_show_onedrive() {
+fn the_served_folders_are_the_roots_that_show_cloud() {
     let dir = tempfile::tempdir().unwrap();
     let config_file = dir.path().join("config.toml");
     fs::write(&config_file, "[[accounts]]\nroot = { path = \"/a\", source = \"onedrive\" }\n[[accounts]]\nroot = { path = \"/b\", source = \"other\" }\n[[accounts]]\nlabel = \"no root\"\n").unwrap();
@@ -57,7 +57,7 @@ fn a_folder_given_back_has_its_write_bits_unless_one_cannot_be_set() {
     }
 }
 
-/// Every folder the configuration records as showing OneDrive is tidied, and no other.
+/// Every folder the configuration records as showing the cloud is tidied, and no other.
 #[test]
 fn the_served_folders_of_a_configuration_are_tidied() {
     let dir = tempfile::tempdir().unwrap();

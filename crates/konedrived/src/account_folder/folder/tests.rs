@@ -194,7 +194,7 @@ fn a_change_of_the_mounts_access_mode_tells_the_desktop_on_the_bus_the_service_w
 
     let bus = konedrive_dbus::testing::TestBus::start();
     let fixture = ItemFixture::new();
-    fixture.show_onedrive_directory("docs");
+    fixture.show_cloud_directory("docs");
     fixture.runtime().block_on(async {
         let listener = bus.connect().await;
         let rule = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).interface("org.kde.KDirNotify").unwrap().member("FilesAdded").unwrap().build();

@@ -37,7 +37,7 @@ is never taken for an id. The rule of the label itself is `konedrive_dbus::accou
 another account has it is the configuration's to say (`config::check_label`). The daemon, the
 window and `konedrivectl` each put what is wrong into their own words. Nothing on disk is named
 after it. The drive is recorded at the first
-sign-in or the first `GET /me/drive`, and never changes.
+sign-in or the first read of the drive's id, and never changes.
 
 Accounts keep the order in which they were added, in every list.
 
@@ -105,6 +105,7 @@ config_version = 2
 [[accounts]]
 id = "3f9a1c0e5b7d"
 label = "ann@contoso.com"
+service = "onedrive"
 mode = "read-only"
 origin = "added"
 drive_id = "D1A2B3C4"
@@ -119,7 +120,10 @@ source = "onedrive"
 baloo_excluded = true
 ```
 
-The other keys are absent until set (`config/model.rs`), and each is described where it is used:
+`service` is the cloud service the account is at: `onedrive`, the only one built
+([cloud-services.md](cloud-services.md) §8.1). An account written without it reads as `onedrive`,
+and has it from the next write on. The other keys are absent until set (`config/model.rs`), and each
+is described where it is used:
 
 - at the top: the automatic hold, `pause_on_metered` and `on_battery` ([writes.md](writes.md)
   §6.3); the proxy, `proxy`, `proxy_address` and `proxy_user_name` (§12); `[transfers]` ([mount.md](mount.md) §5);
@@ -220,12 +224,13 @@ Three checks, each where the wrong account could otherwise act.
 
 ### 6.1 Every listing cycle: the folder's drive is still the account's
 
-Each listing cycle begins with `GET /me/drive` on the account's token (`listing/listing_cycle.rs`).
-It compares the drive with the one the store records, or, when the store has none, with `drive_id`
-in `config.toml`. On a mismatch nothing is listed, the folder stops, and the account records the
-drive its token reaches, so a read-write account turns read-only.
+Each listing cycle begins with the drive's id, `CloudDrive::read_drive_id` (OneDrive's
+`GET /me/drive`), on the account's token (`listing/listing_cycle.rs`). It compares the drive with
+the one the store records, or, when the store has none, with `drive_id` in `config.toml`. On a
+mismatch nothing is listed, the folder stops, and the account records the drive its token reaches,
+so a read-write account turns read-only.
 
-An account with no drive recorded records it from its first `GET /me/drive`: first in the
+An account with no drive recorded records it from its first read of the drive's id: first in the
 folder's store, then in `config.toml`. A drive another account has is never recorded twice: the
 cycle stops the folder instead, naming that account. Which of the three it is (the same drive,
 another account's drive, a drive another account has taken) is decided by
@@ -235,10 +240,11 @@ cycle, `ConfigStore::record_drive` and the sign-in's guard (§6.2) take.
 
 ### 6.2 At sign-in: an account is one drive, and a drive is one account
 
-After the code exchange, and before the refresh token is stored, the daemon asks `GET /me/drive`,
-and `GET /me` for the email (`account/attempt.rs`). Every other account that may be signed in but
-has no drive recorded is asked for its own first. Then one `ConfigStore::update` checks and records
-(`account/sign_in.rs`):
+After the code exchange, and before the refresh token is stored, the daemon asks a drive opened
+alone on the new token (`DriveConnection::open_alone`) for its id and who signed in, `read_drive_id`
+and `read_identity` (OneDrive's `GET /me/drive` and `GET /me`, for the email; `account/attempt.rs`).
+Every other account that may be signed in but has no drive recorded is asked for its own first. Then
+one `ConfigStore::update` checks and records (`account/sign_in.rs`):
 
 - this account has another drive: refused, "You signed in as a different Microsoft account; to
   connect that one, add a new account.";
@@ -248,7 +254,8 @@ has no drive recorded is asked for its own first. Then one `ConfigStore::update`
   the Secret Service does not take fails the sign-in, and the drive recorded is taken back.
 
 A refused sign-in stores nothing, and `LastError` and the browser's page say why. The check fails
-closed: a failed `GET /me/drive` refuses the sign-in. A failed `GET /me` does not.
+closed: a failed read of the drive's id refuses the sign-in. A failed read of who signed in does
+not.
 
 ### 6.3 At registration: a folder belongs to one account
 
@@ -306,10 +313,13 @@ registration that fails leaves nothing recorded.
 ### 8.1 The app registration
 
 Each account signs in with an app registration in Microsoft Entra, at
-`https://login.microsoftonline.com/<tenant>/oauth2/v2.0/`. konedrive ships its own
-(`DEFAULT_CLIENT_ID`) at `common`, so signing in needs nothing from the user. An account added with
-a registration of its own keeps it as `client_id` and `tenant` (absent: `common`), and every sign-in
-and refresh uses it. A refresh token is bound to the client ID it was made for.
+`https://login.microsoftonline.com/<tenant>/oauth2/v2.0/`. The flow is `konedrive-oauth`'s (PKCE,
+the loopback listener, the token endpoint, device codes, the token manager); Microsoft's values, the
+authority, the scopes and what a granted scope says, are `konedrive-onedrive`'s `sign_in`
+([cloud-services.md](cloud-services.md) §3.3). konedrive ships its own (`DEFAULT_CLIENT_ID`) at
+`common`, so signing in needs nothing from the user. An account added with a registration of its own
+keeps it as `client_id` and `tenant` (absent: `common`), and every sign-in and refresh uses it. A
+refresh token is bound to the client ID it was made for.
 
 A client ID is a GUID. A tenant is letters, digits, `.` and `-`: a tenant ID, a domain,
 `organizations` or `consumers`; empty, or `common` in any case, is `common`. A tenant needs a client
@@ -395,7 +405,7 @@ seconds the code works; where no sign-in is needed, empty strings and 0.
 
 The daemon asks `<authority>/devicecode` for the code with the scopes the sign-in in the browser
 would ask, then polls `<authority>/token` at the interval Microsoft gives
-(`konedrive_graph::device_code`): slower when asked to slow down, and up to a minute apart while
+(`konedrive_oauth::device_code`): slower when asked to slow down, and up to a minute apart while
 Microsoft cannot be reached. The tokens it ends with go where the browser's go: the drive checks
 (§6.2), then the account made (§8.2), the mode (§10) or the registration (§8.1). A code that
 expires, a sign-in the person declined, or any other refusal ends the sign-in with `LastError`, or

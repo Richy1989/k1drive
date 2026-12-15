@@ -9,11 +9,11 @@ use konedrived::account::{AccountError, AccountService};
 use konedrived::account::cache::AccountInfo;
 use konedrived::account::quota::QuotaFigures;
 use konedrived::config::{ConfigStore, DriveId, Paths, DEFAULT_CLIENT_ID};
-use konedrive_graph::oauth::TokenResponse;
-use konedrive_graph::secret::MemoryStore;
+use konedrive_oauth::oauth_client::TokenResponse;
+use konedrive_oauth::secret::MemoryStore;
 use konedrived::account::secret::SecretStore;
 use konedrived::account::state::SignInState;
-use konedrive_graph::token::SESSION_EXPIRED;
+use konedrive_oauth::token::SESSION_EXPIRED;
 use konedrive_proxy::http_client::HttpClient;
 use wiremock::matchers::{body_string_contains, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -241,13 +241,14 @@ async fn graph_401_invalidates_the_cached_token_and_retries_once() {
         .expect(1)
         .mount(&server)
         .await;
+    // The drive's id and its quota: a read each.
     Mock::given(method("GET"))
         .and(path("/me/drive"))
         .and(header("authorization", "Bearer AT-FRESH"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "quota": {"used": 1u64, "total": 2u64}
+            "id": "D1", "quota": {"used": 1u64, "total": 2u64}
         })))
-        .expect(1)
+        .expect(2)
         .mount(&server)
         .await;
     let dir = tempfile::tempdir().unwrap();
@@ -295,7 +296,7 @@ async fn refresh_on_konedrives_registration_uses_the_built_in_client_id() {
         .and(path("/me/drive"))
         .and(header("authorization", "Bearer AT1"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "quota": {"used": 1u64, "total": 2u64}
+            "id": "D1", "quota": {"used": 1u64, "total": 2u64}
         })))
         .mount(&server)
         .await;
@@ -331,6 +332,62 @@ async fn refresh_with_missing_wallet_item_signs_out_and_explains_why() {
     let s = svc.state().get();
     assert_eq!(s.state, SignInState::SignedOut);
     assert_eq!(s.published_error(), "The stored sign-in was lost. Sign in again.");
+}
+
+/// The same with a cached token that still looks fresh: the cloud rejects it, the drive's
+/// renewal finds no refresh token, and the account signs out as it would at the start.
+#[tokio::test]
+async fn refresh_whose_token_is_rejected_with_the_wallet_item_lost_signs_out() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET")).respond_with(ResponseTemplate::new(401)).mount(&server).await;
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(MemoryStore::default());
+    let svc = single_account(dir.path(), endpoints(&server), store.clone(), Duration::from_secs(10)).await
+        .unwrap();
+    svc.state().update(|s| s.state = SignInState::SignedIn);
+    svc.tokens()
+        .seed(&TokenResponse { access_token: "AT-STALE".into(), expires_in: 3600, refresh_token: None, scope: None })
+        .await;
+
+    svc.refresh_account_info().await;
+
+    let s = svc.state().get();
+    assert_eq!(s.state, SignInState::SignedOut);
+    assert_eq!(s.published_error(), "The stored sign-in was lost. Sign in again.");
+}
+
+/// A cached token the cloud rejects, whose renewal is refused for good: the token manager
+/// signs out with `SESSION_EXPIRED`, and the refresh asks no token again, which would find
+/// the wallet locked by then and say that instead.
+#[tokio::test]
+async fn refresh_whose_rejected_token_cannot_be_renewed_keeps_the_session_expired_message() {
+    let server = MockServer::start().await;
+    let store = Arc::new(MemoryStore::with_token("RT0"));
+    let locking = store.clone();
+    Mock::given(method("POST"))
+        .and(path(TOKEN_PATH))
+        .and(body_string_contains("grant_type=refresh_token"))
+        .respond_with(move |_: &wiremock::Request| {
+            locking.set_locked(true);
+            ResponseTemplate::new(400).set_body_json(serde_json::json!({ "error": "invalid_grant", "error_description": "expired" }))
+        })
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET")).respond_with(ResponseTemplate::new(401)).mount(&server).await;
+    let dir = tempfile::tempdir().unwrap();
+    let svc = single_account(dir.path(), endpoints(&server), store.clone(), Duration::from_secs(10)).await
+        .unwrap();
+    svc.state().update(|s| s.state = SignInState::SignedIn);
+    svc.tokens()
+        .seed(&TokenResponse { access_token: "AT-STALE".into(), expires_in: 3600, refresh_token: None, scope: None })
+        .await;
+
+    svc.refresh_account_info().await;
+
+    let s = svc.state().get();
+    assert_eq!(s.state, SignInState::SignedOut);
+    assert_eq!(s.published_error(), SESSION_EXPIRED);
 }
 
 /// `refresh_account_info` must not overwrite the token manager's own `SESSION_EXPIRED`
@@ -825,7 +882,7 @@ async fn a_sign_in_that_answered_a_url_is_shown_as_signing_in() {
 /// refresh that found the stored token dead ends it, which bumps no generation.
 #[tokio::test]
 async fn a_sign_in_commits_only_while_the_account_is_signing_in() {
-    use konedrive_graph::token::RefreshReport;
+    use konedrive_oauth::token::RefreshReport;
     let f = Fixture::new(Duration::from_secs(5)).await;
     let url = f.svc.begin_sign_in().await.unwrap();
     f.svc.state().signed_out(SESSION_EXPIRED);

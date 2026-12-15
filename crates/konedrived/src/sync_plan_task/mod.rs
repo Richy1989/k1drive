@@ -4,12 +4,12 @@
 //!
 //! **State owned:** the loop, with the steps of the last plan that are not started yet,
 //! the count of events logged since the last listing ended, and the failed tries of the
-//! steps the store keeps no try of — towards the folder, of the rows, towards OneDrive
+//! steps the store keeps no try of — towards the folder, of the rows, towards the cloud
 //! from a row that is not unsent, and a try the store could not be written
 //! ([`LocalStepTries`], which says why they are kept here and not in the store); nothing
 //! a restart must find again: after one, such a step is tried again at once. Everything else has an owner of its own: the steps running
-//! (`RunningSteps`), what holds all sending (`SendingHolds`), whether OneDrive is full
-//! (`OneDriveSpace`), the last plan's answers (`PublishedPlan`) — and the rows and the
+//! (`RunningSteps`), what holds all sending (`SendingHolds`), whether the cloud is full
+//! (`CloudSpace`), the last plan's answers (`PublishedPlan`) — and the rows and the
 //! step memory, read at each plan.
 //!
 //! **One round** ([`decide_round`] says which of the three it is):
@@ -45,12 +45,12 @@
 //! left the pinned files out would drop the downloads the last one planned — and not at
 //! all once a reading found none ([`MissingPinnedFiles`]).
 //!
-//! **How many steps run at once** (one per item): of the rows, all at once, in the plan's
-//! order; towards the folder, as they come — each is one job of the write-operation
-//! thread, which runs one at a time; downloads of pinned files, as many as the pool has
-//! slots and a few more, which wait at the pool (`step_choice::STEPS_BEYOND_SLOTS`);
-//! towards OneDrive, content likewise and the rest one at a time. What holds all sending holds the last two, and a pause and a sign-out
-//! the downloads; while OneDrive is full no content is started.
+//! **How many steps run at once** (one per item): of the rows, all at once, in the plan's order;
+//! towards the folder, as they come — each is one job of the write-operation thread, which runs one
+//! at a time; downloads of pinned files, as many as the pool has slots and a few more, which wait
+//! at the pool (`step_choice::STEPS_BEYOND_SLOTS`); towards the cloud, content likewise and the
+//! rest one at a time. What holds all sending holds the last two, and a pause and a sign-out the
+//! downloads; while the cloud is full no content is started.
 //!
 //! **What wakes it** (`WakeCause`): a local version written by the mount; a listing's
 //! page written, a listing ended; a step finished; the user's answer; a refresh asked
@@ -98,8 +98,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use konedrive_dbus::TransferOutcome;
-use konedrive_graph::drive::DriveQuota;
-use konedrive_graph::pool::TransferPool;
+use konedrive_cloud::CloudDrive;
+use konedrive_cloud::Quota as CloudQuota;
+use konedrive_cloud::transfer_pool::TransferPool;
 use konedrive_tree::{FolderStep, FullListingCause, LocalItemId, PlanFault, Reason, Store, SyncPlan, SyncStep, WaitReason};
 use tokio_util::sync::CancellationToken;
 
@@ -112,8 +113,8 @@ use crate::listing::listing_poller::ListingPollHandle;
 use crate::status::activity::Activity;
 use crate::status::snapshot::{UploadQueueNote, SyncStateHandle};
 use crate::status::transfer_ends::{Direction, TransferEnd, TransferEnds};
-use crate::sync_parts::onedrive_space::{OneDriveSpace, SpaceChange};
-use crate::onedrive_steps::session_cancellations::SessionCancellations;
+use crate::sync_parts::cloud_space::{CloudSpace, SpaceChange};
+use crate::cloud_steps::session_cancellations::SessionCancellations;
 use crate::sync_parts::sending_holds::{SendingHold, SendingHolds};
 
 /// The first filling of a folder: no event per item shown, one at its start and its end.
@@ -154,7 +155,7 @@ pub(crate) struct SyncPlanTaskParts {
     pub(crate) session_cancellations: SessionCancellations,
     pub(crate) running_steps: Arc<RunningSteps>,
     pub(crate) sending_holds: Arc<SendingHolds>,
-    pub(crate) onedrive_space: Arc<OneDriveSpace>,
+    pub(crate) cloud_space: Arc<CloudSpace>,
     pub(crate) published_plan: Arc<PublishedPlan>,
     /// Asks the listing for a cycle.
     pub(crate) poll: ListingPollHandle,
@@ -169,13 +170,16 @@ pub(crate) struct SyncPlanTaskParts {
     pub(crate) folder: std::path::PathBuf,
     /// Unix seconds: the account's clock.
     pub(crate) clock: Arc<dyn Fn() -> i64 + Send + Sync>,
-    /// Reads the account's quota from OneDrive (`DriveClient::quota`); `None` when it
+    /// Reads the account's quota from the cloud (`CloudDrive::read_quota`); `None` when it
     /// could not be read. Asked when the quota's next read is due
-    /// (`OneDriveSpace::find_next_read`) and for a refresh the user asked for
+    /// (`CloudSpace::find_next_read`) and for a refresh the user asked for
     /// (`WakeCause::RefreshAsked`: the ONE read of a refresh, nobody else reads for it),
-    /// and what it answers is applied by the task (`OneDriveSpace::apply_quota`). On
+    /// and what it answers is applied by the task (`CloudSpace::apply_quota`). On
     /// `WakeCause::QuotaRead` it is NOT asked: another read the quota and applied it.
-    pub(crate) quota_reader: Arc<dyn Fn() -> RunningFuture<Option<DriveQuota>> + Send + Sync>,
+    pub(crate) quota_reader: Arc<dyn Fn() -> RunningFuture<Option<CloudQuota>> + Send + Sync>,
+    /// The folder's drive, asked by each plan which names it refuses
+    /// (`plan_input::find_name_refusal`).
+    pub(crate) drive: Arc<dyn CloudDrive>,
     /// The folder's activity log: every event the settlement of a step wrote into the
     /// store is announced through it (`Activity::announce`: `ActivityLog.Added`), and
     /// `Conflicts.Count` read again after a conflict (`Activity::prune`). The task is the
@@ -197,7 +201,7 @@ pub(crate) struct SyncPlanTaskParts {
     pub(crate) after_folder_steps: Option<Arc<tokio::sync::Notify>>,
     /// Called after every published plan with how many changes are unsent and will be
     /// sent without the user doing anything (`PlannedRound::unsent_to_send_count`, of the
-    /// plan's own reading): every unsent change but those OneDrive refuses for good, those
+    /// plan's own reading): every unsent change but those the cloud refuses for good, those
     /// the check at start left, and what waits for one of them. Who shows the count and
     /// waits for "nothing is left to send" — the account that keeps a wish for read-only
     /// (`FolderAccount::tell_unsent_count`): a switch waits for what will be sent, and
@@ -237,7 +241,7 @@ const READ_RETRY_WAIT: i64 = 60;
 /// does is the part's.
 pub(crate) struct SyncPlanTask {
     parts: SyncPlanTaskParts,
-    /// How many events of what OneDrive changed were logged since the last listing ended:
+    /// How many events of what the cloud changed were logged since the last listing ended:
     /// what `step_settlement::decide_events_to_log` caps by. Set to 0 at
     /// `WakeCause::ListingEnded`.
     logged_since_listing_ended: AtomicUsize,
@@ -362,7 +366,7 @@ pub(crate) fn decide_progress_tick(running: &[RunningStep], now: i64) -> Option<
 /// When the task wakes by itself next, Unix seconds: the soonest of the plan's waits
 /// until a time, the end of what holds all sending when it has one
 /// (`SendingHolds::find_end`), the quota's next read, and the next try of what is left to
-/// clean in OneDrive (`next_cleaning_try`: a cancel, a removal, a request record that
+/// clean in the cloud (`next_cleaning_try`: a cancel, a removal, a request record that
 /// could not be read) while it is still to come — one that is due is asked by the round
 /// that is being made; `None` when nothing is due.
 /// Never sooner than a second from `now`. Pure.
@@ -429,7 +433,7 @@ impl SyncPlanTask {
                             self.publish_queue_status(true).await;
                             // A read of the quota that was due and failed is tried again after a wait, not at once.
                             // The steps the last plan left are replaced by this plan's.
-                            let next_quota_read = parts.onedrive_space.find_next_read().map(|at| if at > now { at } else { now.saturating_add(READ_RETRY_WAIT) });
+                            let next_quota_read = parts.cloud_space.find_next_read().map(|at| if at > now { at } else { now.saturating_add(READ_RETRY_WAIT) });
                             let next_cleaning_try = *crate::panic::lock(&self.next_cleaning_try);
                             next_wake = decide_next_wake(&round.plan, parts.sending_holds.find_end(now), next_quota_read, next_cleaning_try, now);
                             steps_left_to_start = self.start_steps(round.plan.steps, now);
@@ -525,11 +529,11 @@ impl SyncPlanTask {
     }
 
     /// Applies what a wake's causes ask before the plan is made: a read of the quota that
-    /// is due, or that a refresh asks for (`onedrive_space::decide_is_quota_read`;
-    /// `quota_reader`, `OneDriveSpace::apply_quota`, then
+    /// is due, or that a refresh asks for (`cloud_space::decide_is_quota_read`;
+    /// `quota_reader`, `CloudSpace::apply_quota`, then
     /// `StepMemory::forget_fitting_space_refusals`; a due one that failed, or said nothing of
     /// the space, is not asked again before `READ_RETRY_WAIT` passed); a refresh (`WakeCause::RefreshAsked`:
-    /// what OneDrive refused as not allowed may be allowed now,
+    /// what the cloud refused as not allowed may be allowed now,
     /// `StepMemory::forget_refusals_for(&Reason::Forbidden)`, then
     /// `StepMemory::clear_next_tries`, and `LocalStepTries::clear_next_tries` of the
     /// task's own); a listing ended (`SendingHolds::set_listing_ended`, the count of
@@ -540,9 +544,9 @@ impl SyncPlanTask {
     async fn apply_wake_causes(self: &Arc<Self>, causes: &BTreeSet<WakeCause>, stop: &CancellationToken) {
         let parts = &self.parts;
         let now = (parts.clock)();
-        // On `WakeCause::QuotaRead` nothing is asked of OneDrive: whoever read the quota applied it (`OneDriveSpace::apply_quota`) before it woke the task, which takes what is free from there.
+        // On `WakeCause::QuotaRead` nothing is asked of the cloud: whoever read the quota applied it (`CloudSpace::apply_quota`) before it woke the task, which takes what is free from there.
         if causes.contains(&WakeCause::QuotaRead) {
-            if let Some(free_space) = parts.onedrive_space.find_free_space() {
+            if let Some(free_space) = parts.cloud_space.find_free_space() {
                 if let Err(error) = parts.store.call(move |store| store.step_memory().forget_fitting_space_refusals(free_space)).await {
                     tracing::warn!("cannot forget the refusals for lack of space that fit now: {error}");
                 }
@@ -550,8 +554,8 @@ impl SyncPlanTask {
         }
         let is_refresh_asked = causes.contains(&WakeCause::RefreshAsked);
         let last_failed_read_at = *crate::panic::lock(&self.quota_read_failed_at);
-        if crate::sync_parts::onedrive_space::decide_is_quota_read(is_refresh_asked, parts.onedrive_space.find_next_read(), last_failed_read_at, READ_RETRY_WAIT, now) {
-            let change = (parts.quota_reader)().await.map(|quota| parts.onedrive_space.apply_quota(&quota, now));
+        if crate::sync_parts::cloud_space::decide_is_quota_read(is_refresh_asked, parts.cloud_space.find_next_read(), last_failed_read_at, READ_RETRY_WAIT, now) {
+            let change = (parts.quota_reader)().await.map(|quota| parts.cloud_space.apply_quota(&quota, now));
             // A read that says nothing of the space leaves the read due, as one that failed: neither is asked again at once.
             let is_space_known = change.is_some_and(|change| change != SpaceChange::NotKnown);
             *crate::panic::lock(&self.quota_read_failed_at) = (!is_space_known).then_some(now);
@@ -563,7 +567,7 @@ impl SyncPlanTask {
         }
         if is_refresh_asked {
             if let Err(error) = parts.store.call(|store| store.step_memory().forget_refusals_for(&Reason::Forbidden)).await {
-                tracing::warn!("cannot forget what OneDrive refused as not allowed: {error}");
+                tracing::warn!("cannot forget what the cloud refused as not allowed: {error}");
             }
             if let Err(error) = parts.store.call(|store| store.step_memory().clear_next_tries()).await {
                 tracing::warn!("cannot make the next tries due: {error}");
@@ -668,7 +672,7 @@ impl SyncPlanTask {
                         _ => cancellations.settle_request_records(1).await,
                     };
                     next_tries[kind] = round.next_try_at;
-                    // A record OneDrive refuses to be read for: the listing brings what became of its request.
+                    // A record the cloud refuses to be read for: the listing brings what became of its request.
                     if round.left_to_listing_count > 0 {
                         task.parts.poll.refresh();
                     }
@@ -676,7 +680,7 @@ impl SyncPlanTask {
                 };
                 let is_cancelled = ask(has_cancellation, 0).await;
                 let is_removed = ask(has_removal, 1).await;
-                // A request whose answer was never committed is settled by reading OneDrive: its item and its destination are busy to the plan until then, so the plan is made again once one is.
+                // A request whose answer was never committed is settled by reading the cloud: its item and its destination are busy to the plan until then, so the plan is made again once one is.
                 let is_settled = ask(has_request_record, 2).await;
                 if is_settled {
                     task.parts.sync_plan_wake.wake(WakeCause::RequestRecordSettled);
@@ -718,7 +722,7 @@ impl SyncPlanTask {
     /// and publishes nothing.
     async fn publish_queue_status(&self, is_counts_read: bool) {
         let parts = &self.parts;
-        let conditions = crate::upload_queue::read_queue_conditions(&parts.sending_holds, &parts.onedrive_space, (parts.clock)());
+        let conditions = crate::upload_queue::read_queue_conditions(&parts.sending_holds, &parts.cloud_space, (parts.clock)());
         let answers = parts.published_plan.list_answers();
         let running = parts.running_steps.list_steps();
         let read = {
@@ -745,13 +749,13 @@ impl SyncPlanTask {
         // The bytes are those the steps said before the read: a step that began since is published with the next round.
         let uploads = crate::upload_queue::describe_running_uploads(&running, &upload_paths, &parts.folder);
         crate::panic::lock(&self.listed_uploads).note(&uploads, &running);
-        crate::upload_queue::publish_queue_status(&parts.state, counts, uploads, conditions.is_onedrive_full);
+        crate::upload_queue::publish_queue_status(&parts.state, counts, uploads, conditions.is_cloud_full);
     }
 
     /// Announces what a round's settlement wrote and changed: each event written
     /// (`Activity::announce`, in the order written; `Activity::prune` once when one of
     /// them is a conflict, so that `Conflicts.Count` says it); the sync marks of the
-    /// items of the steps towards OneDrive that were settled (`marks_announcer`); the
+    /// items of the steps towards the cloud that were settled (`marks_announcer`); the
     /// thumbnail filler nudged when a step towards the folder was written
     /// (`after_folder_steps`). Called by [`settle_steps`](Self::settle_steps) after the
     /// job of the store, with the rows that job wrote, and after each of the steps was
@@ -773,7 +777,7 @@ impl SyncPlanTask {
         let sent_items: Vec<LocalItemId> = settled
             .iter()
             .filter(|(step, _)| match step {
-                SyncStep::OneDrive(_) => true,
+                SyncStep::Cloud(_) => true,
                 SyncStep::Folder(_) | SyncStep::Row(_) => false,
             })
             .flat_map(|(step, _)| {
@@ -787,7 +791,7 @@ impl SyncPlanTask {
         // A step that was written is the one whose tries are forgotten (`decide_step_settlement`): the settlement keeps no outcome.
         let is_folder_step_written = settled.iter().any(|(step, settlement)| match step {
             SyncStep::Folder(_) => settlement.local_step_tries == step_settlement::LocalStepTriesChange::Forgotten,
-            SyncStep::OneDrive(_) | SyncStep::Row(_) => false,
+            SyncStep::Cloud(_) | SyncStep::Row(_) => false,
         });
         if let (true, Some(after_folder_steps)) = (is_folder_step_written, &parts.after_folder_steps) {
             after_folder_steps.notify_one();
@@ -795,7 +799,7 @@ impl SyncPlanTask {
     }
 
     /// What the daemon knows beside the rows, as values, read now: the items with a
-    /// running step (`RunningSteps::list_items`), whether OneDrive is full, the time, the
+    /// running step (`RunningSteps::list_items`), whether the cloud is full, the time, the
     /// destinations of the running steps, the rows the check at start left, and a copy of
     /// the task's tries of the steps towards the folder and of the rows. What is open for
     /// writing is NOT gathered here: it is read from the rows of the plan's own moment.
@@ -805,7 +809,7 @@ impl SyncPlanTask {
         DaemonFacts {
             items_with_running_step: parts.running_steps.list_items(),
             destinations_of_running_steps: parts.running_steps.list_destinations(),
-            is_onedrive_full: parts.onedrive_space.is_full(),
+            is_cloud_full: parts.cloud_space.is_full(),
             now: (parts.clock)(),
             left_by_start_up_check: parts.start_check.held_items.clone(),
             local_step_tries: crate::panic::lock(&self.local_step_tries).clone(),
@@ -819,7 +823,8 @@ impl SyncPlanTask {
     /// those the round answers (`PlannedRound::local_step_tries`): the ones the rows of
     /// that reading still say.
     async fn make_plan(&self, facts: DaemonFacts) -> Result<PlannedRound, konedrive_tree::TreeError> {
-        let round = self.parts.store.read_items(move |items| plan_input::plan_round(items, &facts)).await?;
+        let drive = Arc::clone(&self.parts.drive);
+        let round = self.parts.store.read_items(move |items| plan_input::plan_round(items, &facts, drive.as_ref())).await?;
         *crate::panic::lock(&self.local_step_tries) = round.local_step_tries.clone();
         missing_pinned_files::log_download_news(self.missing_pinned_files.note_reading(round.pinned_files_reading), &self.parts.folder);
         Ok(round)
@@ -852,16 +857,16 @@ impl SyncPlanTask {
 
     /// Starts the steps of `planned` that can start at `now`
     /// (`step_choice::decide_steps_to_start`): the `ShowItem` steps as one task, every
-    /// other as its own. For each step towards OneDrive it starts, the sync mark of its
+    /// other as its own. For each step towards the cloud it starts, the sync mark of its
     /// items is announced (`marks_announcer`: the emblem turns to "uploading"). Answers the steps that stay for a later round of this plan. While
-    /// OneDrive is full no content is sent: the steps of the last plan that send content
+    /// the cloud is full no content is sent: the steps of the last plan that send content
     /// stay, each would be refused in its turn. And no download of a pinned file that
     /// would not leave the free space the account keeps
     /// ([`hold_downloads_for_space`](Self::hold_downloads_for_space)): it stays too.
     fn start_steps(self: &Arc<Self>, planned: Vec<SyncStep>, now: i64) -> Vec<SyncStep> {
         let parts = &self.parts;
         let mut held_classes = parts.sending_holds.list_held_classes(now);
-        if parts.onedrive_space.is_full() {
+        if parts.cloud_space.is_full() {
             held_classes.insert(StepClass::Content);
         }
         let running = parts.running_steps.list_steps();
@@ -908,8 +913,8 @@ impl SyncPlanTask {
             return;
         }
         tracing::debug!("a step starts: {} of item {item}", step_choice::find_step_name(&step));
-        // A step towards OneDrive runs for these rows from here on: their sync mark says so.
-        if matches!(step, SyncStep::OneDrive(_)) {
+        // A step towards the cloud runs for these rows from here on: their sync mark says so.
+        if matches!(step, SyncStep::Cloud(_)) {
             (self.parts.marks_announcer)(rows);
         }
         let running = tokio::spawn((self.parts.step_runners.run_step)(step.clone()));
@@ -929,7 +934,7 @@ impl SyncPlanTask {
     /// `StepRunners::run_show_steps`, each outcome handed to the loop. (Whose a listed
     /// file at a place of this folder's own opening is, is not asked here: no layer asks:
     /// a file uploaded and then removed here whose
-    /// confirmation was lost is shown again as any item of OneDrive's.)
+    /// confirmation was lost is shown again as any item of the cloud's.)
     fn start_show_steps(self: &Arc<Self>, steps: Vec<SyncStep>) {
         let mut started = Vec::new();
         let mut items = Vec::new();
@@ -970,7 +975,7 @@ impl SyncPlanTask {
     /// Settles the steps that ended, all that are ready together: for each
     /// `step_settlement::decide_step_settlement`, with the count of tries
     /// (`step_settlement::count_failed_tries`: the task's own, and for a step towards
-    /// OneDrive planned from an unsent row what the store keeps under that stamp, read
+    /// the cloud planned from an unsent row what the store keeps under that stamp, read
     /// here for the settlement — `step_settlement::read_failed_try_counts` — so that a
     /// step whose item the last plan was not given counts on all the same);
     /// the task's own tries changed (`step_settlement::change_local_step_tries`); all
@@ -999,8 +1004,8 @@ impl SyncPlanTask {
         let kept_by_store: Vec<(LocalItemId, Option<u64>)> = ended
             .iter()
             .filter_map(|(step, _)| match step {
-                SyncStep::OneDrive(sent) if LocalStep::of(step).is_none() => Some((step.local_item_id(), sent.item().unsent_since)),
-                SyncStep::OneDrive(_) | SyncStep::Folder(_) | SyncStep::Row(_) => None,
+                SyncStep::Cloud(sent) if LocalStep::of(step).is_none() => Some((step.local_item_id(), sent.item().unsent_since)),
+                SyncStep::Cloud(_) | SyncStep::Folder(_) | SyncStep::Row(_) => None,
             })
             .collect();
         let store_counts = if kept_by_store.is_empty() {
@@ -1124,7 +1129,7 @@ impl SyncPlanTask {
         parts.state.update_if_changed(|state| {
             // A reading that did not ask the reader of pinned files knows nothing anew: the count stays.
             state.transfers.pinned_download = round.pinned_files_reading.find_total().unwrap_or(state.transfers.pinned_download);
-            state.cycle.items_listed = counts.in_onedrive;
+            state.cycle.items_listed = counts.in_cloud;
             state.cycle.items_placed = counts.shown;
             state.cycle.skipped_count = counts.cannot_be_shown;
             state.local.pinned_count = u32::try_from(counts.pinned.count).unwrap_or(u32::MAX);

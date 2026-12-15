@@ -165,7 +165,7 @@ fn the_marks_of_a_path_are_one_for_each_name_the_outermost_first() {
     let never_shown = bound(&mut store, "N").local_item_id;
     let store = store.item_store();
     let reader = store.reader();
-    let mark = |id: &str| Some(OneDriveItemId::new(id));
+    let mark = |id: &str| Some(CloudItemId::new(id));
 
     assert_eq!(reader.find_path_with_marks(ROOT).unwrap(), Some((PathBuf::new(), vec![])));
     assert_eq!(reader.find_path_with_marks(a).unwrap(), Some((PathBuf::from("a"), vec![mark("A")])));
@@ -203,11 +203,11 @@ fn a_removed_file_is_found_by_the_place_the_two_sides_agreed_on() {
 
     // What it finds is what the store lets a made file replace.
     let replacing = store.item_store().apply(&LocalVersionChange::Made { kind: ItemKind::File, place: place(a, "f"), content: Some(ContentVersion::ChangedHere { size: 0, mtime: 1, mtime_nsec: 0, change_count: 1 }), is_name_ignored: false, replaced: Some(file) }).unwrap();
-    assert_eq!(row(&mut store, replacing).onedrive_item, Some(reference("F")));
+    assert_eq!(row(&mut store, replacing).cloud_item, Some(reference("F")));
     assert_eq!(find(&mut store, "f"), None, "the made file took the binding, and the removed file's row went");
 
-    // A file removed here that a listing then says is gone from OneDrive too: no binding
-    // of an item OneDrive does not have is taken over.
+    // A file removed here that a listing then says is gone from the cloud too: no binding
+    // of an item the cloud does not have is taken over.
     let gone = show_listed_file(&mut store, "G", "A", "g", "h3");
     remove(&mut store, gone);
     assert_eq!(find(&mut store, "g"), Some(gone));
@@ -275,11 +275,11 @@ fn store_with_parts_not_shown() -> TreeStore {
 }
 
 #[test]
-fn the_counts_tell_what_onedrive_has_what_is_shown_and_what_cannot_be_shown() {
+fn the_counts_tell_what_cloud_has_what_is_shown_and_what_cannot_be_shown() {
     let mut store = store_with_parts_not_shown();
     make_file(&mut store, ROOT, "made-here");
     let counts = store.item_store().reader().count_items().unwrap();
-    assert_eq!(counts, ItemCounts { in_onedrive: 8, shown: 3, cannot_be_shown: 5, pinned: counts.pinned }, "the vault with the three below it, and the file; an item below two parts once");
+    assert_eq!(counts, ItemCounts { in_cloud: 8, shown: 3, cannot_be_shown: 5, pinned: counts.pinned }, "the vault with the three below it, and the file; an item below two parts once");
     assert_eq!(TreeStore::in_memory().unwrap().item_store().reader().count_items().unwrap(), ItemCounts::default());
 }
 
@@ -294,8 +294,8 @@ fn of_what_cannot_be_shown_the_top_item_of_each_part_is_listed_with_its_reason()
     assert_eq!(
         listed,
         [
-            ItemNotShown { item: vault.clone(), onedrive_path: PathBuf::from("a/vault"), reason: SkipReason::Unsupported },
-            ItemNotShown { item: notes.clone(), onedrive_path: PathBuf::from("notes.one"), reason: SkipReason::Unsupported },
+            ItemNotShown { item: vault.clone(), cloud_path: PathBuf::from("a/vault"), reason: SkipReason::Unsupported },
+            ItemNotShown { item: notes.clone(), cloud_path: PathBuf::from("notes.one"), reason: SkipReason::Unsupported },
         ],
         "not what is below the vault, also what cannot be shown by itself there"
     );
@@ -355,11 +355,11 @@ fn the_path_of_an_item_the_folder_does_not_show_is_that_of_its_synced_place() {
 }
 
 fn never_shown_below(store: &mut TreeStore, directory: LocalItemId) -> ItemsNeverShown {
-    store.item_store().reader().find_onedrive_items_never_shown_below(directory).unwrap()
+    store.item_store().reader().find_cloud_items_never_shown_below(directory).unwrap()
 }
 
 #[test]
-fn what_onedrive_has_below_a_directory_that_was_never_shown_is_told_from_what_was_removed_here() {
+fn what_cloud_has_below_a_directory_that_was_never_shown_is_told_from_what_was_removed_here() {
     let mut store = store_with_listed_root();
     let a = show_listed_directory(&mut store, "A", "R", "a");
     let sub = show_listed_directory(&mut store, "S", "A", "sub");
@@ -400,7 +400,7 @@ fn an_item_an_upload_left_below_a_directory_is_none_the_folder_never_showed() {
     // A listing brings the item an upload of `f` left with other content: no step shows it.
     write_listing_of_changes(&mut store, &[listed_file("BAD", "A", "f 1", (4, "h9"), "e-BAD")]);
     assert_eq!(never_shown_below(&mut store, a), ItemsNeverShown::NotShownYet, "before the step memory says whose it is");
-    let left = MismatchedItem::of_answer(reference("BAD"), Some("c-h9"), None);
+    let left = MismatchedItem::of_answer(reference("BAD"), Some(&"c-h9".into()), None);
     assert_eq!(store.step_memory().remember_mismatched_item(f, &left).unwrap(), MismatchedItemStanding::LeftToRemove);
     assert_eq!(never_shown_below(&mut store, a), ItemsNeverShown::Nothing, "the folder's own leftover goes with the directory");
 
@@ -412,7 +412,7 @@ fn an_item_an_upload_left_below_a_directory_is_none_the_folder_never_showed() {
 }
 
 #[test]
-fn an_item_not_shown_is_found_at_its_name_as_onedrive_compares_names() {
+fn an_item_not_shown_is_found_at_its_name_as_cloud_compares_names() {
     let mut store = store_with_listed_root();
     let a = show_listed_directory(&mut store, "A", "R", "a");
     let other = show_listed_directory(&mut store, "O", "R", "other");

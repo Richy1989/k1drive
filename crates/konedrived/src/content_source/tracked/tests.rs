@@ -32,6 +32,14 @@ impl ContentSource for QueuedAnswers {
     fn reject_written(&self) {
         self.rejections.fetch_add(1, Ordering::SeqCst);
     }
+
+    fn content_hasher(&self) -> Box<dyn konedrive_cloud::ContentHasher> {
+        Box::new(konedrive_onedrive::quickxor::QuickXor::new())
+    }
+
+    fn content_hasher_at(&self, offset: u64) -> Option<Box<dyn konedrive_cloud::ContentHasher>> {
+        Some(Box::new(konedrive_onedrive::quickxor::QuickXor::at(offset)))
+    }
 }
 
 async fn read_whole(fetched: Fetched) {

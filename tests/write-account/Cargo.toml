@@ -15,7 +15,8 @@ http-body-util.workspace = true
 hyper = { workspace = true, features = ["server", "http1"] }
 hyper-util = { workspace = true, features = ["tokio"] }
 konedrived = { path = "../../crates/konedrived" }
-konedrive-graph = { path = "../../crates/konedrive-graph" }
+konedrive-onedrive = { path = "../../crates/konedrive-onedrive" }
+konedrive-oauth = { path = "../../crates/konedrive-oauth" }
 konedrive-proxy = { path = "../../crates/konedrive-proxy" }
 libc.workspace = true
 percent-encoding.workspace = true

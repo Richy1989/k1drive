@@ -81,10 +81,10 @@ fn place_in(directory: LocalItemId, name: &str) -> Place {
 #[test]
 fn an_appearing_is_a_name_created_and_a_vanishing_a_name_removed_by_path() {
     let fixture = ItemFixture::new();
-    let docs = fixture.show_onedrive_directory("docs").local_item_id;
-    let file = fixture.show_onedrive_file("docs/a.txt", b"hello").local_item_id;
-    let sub = fixture.show_onedrive_directory("docs/sub").local_item_id;
-    let top = fixture.show_onedrive_file("top.txt", b"hello").local_item_id;
+    let docs = fixture.show_cloud_directory("docs").local_item_id;
+    let file = fixture.show_cloud_file("docs/a.txt", b"hello").local_item_id;
+    let sub = fixture.show_cloud_directory("docs/sub").local_item_id;
+    let top = fixture.show_cloud_file("top.txt", b"hello").local_item_id;
     let (bridge, watched) = start_bridge(&fixture);
     let at = |path: &str| watched.path().join(path);
     fs::create_dir(at("docs")).unwrap();
@@ -113,7 +113,7 @@ fn an_appearing_is_a_name_created_and_a_vanishing_a_name_removed_by_path() {
 #[test]
 fn the_thread_is_started_once_told_by_its_id_and_ended_by_the_stop() {
     let fixture = ItemFixture::new();
-    let top = fixture.show_onedrive_file("top.txt", b"hello").local_item_id;
+    let top = fixture.show_cloud_file("top.txt", b"hello").local_item_id;
     let (bridge, watched) = start_bridge(&fixture);
     // SAFETY: a system call that takes nothing and cannot fail.
     let own_id = unsafe { libc::gettid() } as u32;
@@ -188,8 +188,8 @@ impl DirectoryWatch {
 #[test]
 fn an_announcement_is_performed_once() {
     let fixture = ItemFixture::new();
-    let first = fixture.show_onedrive_file("first.txt", b"hello").local_item_id;
-    let second = fixture.show_onedrive_file("second.txt", b"hello").local_item_id;
+    let first = fixture.show_cloud_file("first.txt", b"hello").local_item_id;
+    let second = fixture.show_cloud_file("second.txt", b"hello").local_item_id;
     let (bridge, watched) = start_bridge(&fixture);
     let watch = DirectoryWatch::of(watched.path());
     let in_root = |name: &str| place_in(LocalItemId::ROOT, name);
@@ -216,8 +216,8 @@ fn an_announcement_is_performed_once() {
 #[test]
 fn a_changed_content_is_a_touch_of_the_file_by_path() {
     let fixture = ItemFixture::new();
-    let docs = fixture.show_onedrive_directory("docs").local_item_id;
-    let file = fixture.show_onedrive_file("docs/a.txt", b"hello").local_item_id;
+    let docs = fixture.show_cloud_directory("docs").local_item_id;
+    let file = fixture.show_cloud_file("docs/a.txt", b"hello").local_item_id;
     let (bridge, watched) = start_bridge(&fixture);
     let path = watched.path().join("docs/a.txt");
     fs::create_dir(watched.path().join("docs")).unwrap();
@@ -251,13 +251,13 @@ impl KernelPageCache for RecordedPageCache {
     }
 }
 
-/// After a step took OneDrive's content, no read through the mount may
+/// After a step took the cloud's content, no read through the mount may
 /// be answered pages of the old one.
 #[test]
 fn the_kernels_pages_of_a_changed_content_are_dropped_before_the_file_is_touched() {
     let fixture = ItemFixture::new();
-    let docs = fixture.show_onedrive_directory("docs").local_item_id;
-    let file = fixture.show_onedrive_file("docs/a.txt", b"hello").local_item_id;
+    let docs = fixture.show_cloud_directory("docs").local_item_id;
+    let file = fixture.show_cloud_file("docs/a.txt", b"hello").local_item_id;
     let watched = tempfile::tempdir().unwrap();
     let path = watched.path().join("docs/a.txt");
     fs::create_dir(watched.path().join("docs")).unwrap();
@@ -284,8 +284,8 @@ fn the_kernels_pages_of_a_changed_content_are_dropped_before_the_file_is_touched
 #[test]
 fn a_change_of_the_marks_touches_a_file_and_a_directory_and_drops_no_cached_page() {
     let fixture = ItemFixture::new();
-    let docs = fixture.show_onedrive_directory("docs").local_item_id;
-    let file = fixture.show_onedrive_file("docs/a.txt", b"hello").local_item_id;
+    let docs = fixture.show_cloud_directory("docs").local_item_id;
+    let file = fixture.show_cloud_file("docs/a.txt", b"hello").local_item_id;
     let watched = tempfile::tempdir().unwrap();
     let (directory_path, path) = (watched.path().join("docs"), watched.path().join("docs/a.txt"));
     fs::create_dir(&directory_path).unwrap();
@@ -306,8 +306,8 @@ fn a_change_of_the_marks_touches_a_file_and_a_directory_and_drops_no_cached_page
 #[test]
 fn an_announcement_in_a_directory_the_folder_no_longer_shows_is_skipped_and_the_next_performed() {
     let fixture = ItemFixture::new();
-    let shown = fixture.show_onedrive_file("shown.txt", b"hello").local_item_id;
-    let listed = fixture.list_onedrive_file("listed.txt", b"not shown").local_item_id;
+    let shown = fixture.show_cloud_file("shown.txt", b"hello").local_item_id;
+    let listed = fixture.list_cloud_file("listed.txt", b"not shown").local_item_id;
     let (bridge, watched) = start_bridge(&fixture);
     let gone = LocalItemId::new(987_654);
     bridge.announce(vec![

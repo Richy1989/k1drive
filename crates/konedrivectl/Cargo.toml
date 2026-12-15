@@ -27,7 +27,9 @@ zbus.workspace = true
 konedrive-dbus = { path = "../konedrive-dbus", features = ["testing"] }
 # Tests only: the daemon in the test's process, with the wallet in memory (`account::testing`).
 konedrived = { path = "../konedrived", features = ["testing"] }
-konedrive-graph = { path = "../konedrive-graph" }
+konedrive-onedrive = { path = "../konedrive-onedrive" }
+# Tests only: a token seeded without a sign-in, and the client of a sign-in.
+konedrive-oauth = { path = "../konedrive-oauth", features = ["testing"] }
 # Tests only: the drive the tests' folder shows goes direct.
 konedrive-proxy = { path = "../konedrive-proxy" }
 # Tests only: the store in memory (`TreeStore::in_memory`).

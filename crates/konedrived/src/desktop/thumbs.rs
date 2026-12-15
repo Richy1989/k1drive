@@ -1,20 +1,20 @@
-//! Thumbnails from OneDrive: Graph's own thumbnail of every file of a type a thumbnail is
-//! made for — images, videos and documents (the store's `HAS_THUMBNAIL_TYPE`) — written
+//! Thumbnails from the cloud: the cloud's own thumbnail of every file of a type a thumbnail
+//! is made for — images, videos and documents (the store's `HAS_THUMBNAIL_TYPE`) — written
 //! into the freedesktop thumbnail cache under the name KIO looks for
 //! (`docs/design/desktop.md` §8), so that Dolphin draws it without opening — and so
 //! downloading — the file. In the background, a few requests at once and none while
-//! anything else has work for OneDrive ([`request_start`]): a thumbnail is a request to the
-//! Graph API, and takes no slot of the account's transfer pool.
+//! anything else has work for the cloud ([`request_start`]): a thumbnail is a request to the
+//! cloud, and takes no slot of the account's transfer pool.
 //!
-//! Only `normal`, `large` and `x-large` (up to 512 px) are filled: one Graph
-//! request per file (`c512x512`), scaled down locally to the smaller sizes.
-//! `xx-large` (1024 px) is not filled (`docs/design/desktop.md` §8).
+//! Only `normal`, `large` and `x-large` (up to 512 px) are filled: one thumbnail asked per
+//! file (`CloudDrive::read_thumbnail` at [`ASKED_SIZE`]), scaled down locally to the smaller
+//! sizes. `xx-large` (1024 px) is not filled (`docs/design/desktop.md` §8).
 //!
 //! Every answer that settles whether an item has a usable thumbnail is
 //! recorded (the store's thumbnail marks), so the item is asked for again only once it
-//! changes; only a passing trouble — no answer, `401`, `408`, `429`, 5xx — is
-//! tried again at the next drain. A `406` at `c512x512` is asked
-//! once more at Graph's named size `large` before it counts as a refusal. A thumbnail
+//! changes; only a passing trouble — no answer, a token rejected, a timeout, a throttle, a
+//! fault of the service — is tried again at the next drain. A size the service will not
+//! make is the drive's to ask again at another before it counts as a refusal. A thumbnail
 //! that cannot be written into the cache records nothing and ends the drain: the next
 //! one asks again.
 //!
@@ -40,9 +40,10 @@ pub(crate) mod request_start;
 use crate::folder::root::SyncRoot;
 use crate::conditions::running::Running;
 use crate::status::snapshot::SyncStateHandle;
-use konedrive_graph::pool::Class;
+use konedrive_cloud::reachability::Reachability;
+use konedrive_cloud::transfer_pool::{Class, TransferPool};
+use konedrive_cloud::{CloudDrive, Thumbnail, ThumbnailSize};
 use request_start::{decide_request_start, ListingProgress, RequestFacts, RequestStart, RequestWait, ASKED_AGAIN_AFTER};
-use konedrive_graph::drive::{DriveClient, Thumbnail};
 use konedrive_tree::{LocalItemId, Store, ThumbnailCandidate as Wanted};
 
 /// How often the timer starts a drain, however often the nudges come: in case one was
@@ -53,17 +54,13 @@ const TIMER_PERIOD: Duration = Duration::from_secs(600);
 /// (`docs/design/desktop.md` §8). `xx-large` is deliberately absent: it would be a second
 /// request per file (`docs/design/desktop.md` §8).
 pub(crate) const SIZES: &[(&str, u32)] = &[("normal", 128), ("large", 256), ("x-large", 512)];
-/// The one size asked of Graph; the smaller ones are scaled from it.
-const GRAPH_SIZE: &str = "c512x512";
-/// Asked instead when Graph answers [`GRAPH_SIZE`] with `406 Not Acceptable`,
-/// as it does for some items: Graph's named size, up to 800 px, scaled down
-/// the same way.
-const FALLBACK_SIZE: &str = "large";
+/// The one size asked of the cloud; the smaller ones are scaled from it.
+const ASKED_SIZE: ThumbnailSize = ThumbnailSize { pixels: 512 };
 /// The decode limits a thumbnail's bytes are read under:
-/// `DriveClient::thumbnail` already caps the body at 8 MiB, but a small body
+/// the drive already caps the body at 8 MiB, but a small body
 /// can still decompress into a huge image (a decompression bomb), so the
-/// decoder itself is capped too — comfortably above any real `c512x512`
-/// thumbnail, far below what would hurt.
+/// decoder itself is capped too — comfortably above any real thumbnail of
+/// [`ASKED_SIZE`], far below what would hurt.
 const MAX_DECODE_EDGE: u32 = 4096;
 const MAX_DECODE_ALLOC: u64 = 64 * 1024 * 1024;
 
@@ -83,7 +80,12 @@ pub(crate) fn file_uri(path: &Path) -> String {
 }
 
 pub(crate) struct ThumbnailFiller {
-    drive: DriveClient,
+    drive: Arc<dyn CloudDrive>,
+    /// The account's transfer pool, read and never taken: whether anything else has work
+    /// for the cloud.
+    pool: Arc<TransferPool>,
+    /// Whether the service answers the account's requests.
+    reachability: Arc<Reachability>,
     store: Store,
     root: SyncRoot,
     cache: PathBuf,
@@ -121,7 +123,7 @@ enum DrainCause {
 enum CandidateOutcome {
     /// The thumbnail was written into the cache, and recorded so.
     Written,
-    /// OneDrive has no usable thumbnail of the content: none, a refusal, or bytes that are
+    /// The cloud has no usable thumbnail of the content: none, a refusal, or bytes that are
     /// no image. Recorded, so that it is not asked again until the content or the path
     /// changes.
     NoThumbnail,
@@ -143,12 +145,12 @@ enum CachedThumbnail {
     Missing,
 }
 
-/// What making a thumbnail from the bytes Graph gave back can fail at, once
+/// What making a thumbnail from the bytes the cloud gave back can fail at, once
 /// there are bytes to work with at all.
 enum FillError {
     /// The bytes are not a usable image: corrupt, an unsupported format, or
     /// over the decode limits ([`MAX_DECODE_EDGE`]/[`MAX_DECODE_ALLOC`]).
-    /// Recorded like a 404 — asking Graph again would only get the same
+    /// Recorded like a thumbnail there is none of — asking again would only get the same
     /// bytes back.
     Undecodable(String),
     /// A local problem: disk, permissions, a vanished cache directory. Not recorded: the
@@ -157,15 +159,16 @@ enum FillError {
 }
 
 impl ThumbnailFiller {
-    pub fn new(drive: DriveClient, store: Store, root: SyncRoot, cache: PathBuf, running: Arc<Running>, state: SyncStateHandle) -> Self {
-        Self { drive, store, root, cache, running, state }
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(drive: Arc<dyn CloudDrive>, pool: Arc<TransferPool>, reachability: Arc<Reachability>, store: Store, root: SyncRoot, cache: PathBuf, running: Arc<Running>, state: SyncStateHandle) -> Self {
+        Self { drive, pool, reachability, store, root, cache, running, state }
     }
 
     /// What [`decide_request_start`] is asked with, read now: the listing from the store,
     /// the throttle, the opens and what waits from the account's transfer pool. A store
     /// that cannot be read says the listing has not ended: no request starts.
     async fn read_request_facts(&self, requests_under_way: usize) -> RequestFacts {
-        let read = self.store.call(|store| Ok((store.delta_link()?.is_some(), store.item_store().find_listing_under_way()?.is_some()))).await;
+        let read = self.store.call(|store| Ok((store.change_cursor()?.is_some(), store.item_store().find_listing_under_way()?.is_some()))).await;
         let listing = match read {
             Ok((true, false)) => ListingProgress::Ended,
             Ok((true, true)) => ListingProgress::UnderWay,
@@ -175,14 +178,14 @@ impl ThumbnailFiller {
                 ListingProgress::FullNotEnded
             }
         };
-        let pool = self.drive.pool();
+        let pool = &self.pool;
         RequestFacts {
             listing,
             throttle_left: Duration::from_secs(u64::from(pool.throughput().retry_after)),
             is_file_being_opened: pool.held(Class::Open) > 0,
             is_transfer_waiting: pool.waiting(),
             requests_under_way,
-            is_unreachable: self.drive.reachability().is_unreachable(),
+            is_unreachable: self.reachability.is_unreachable(),
         }
     }
 
@@ -228,8 +231,8 @@ impl ThumbnailFiller {
             if !self.running.thumbnails_go() {
                 break;
             }
-            // The wait for its turn, and the request — which can wait out Graph's
-            // `Retry-After`, up to 300 s, four times — give way to a stop: the stop of the
+            // The wait for its turn, and the request — which can wait out the cloud's
+            // asked wait, up to 300 s, four times — give way to a stop: the stop of the
             // folder's sync waits for this task.
             let is_started = loop {
                 // What ended meanwhile is counted first: once the cache could not be
@@ -267,7 +270,7 @@ impl ThumbnailFiller {
                 next = None;
                 break;
             }
-            let one = One { drive: self.drive.clone(), store: self.store.clone(), cache: self.cache.clone(), folder: self.root.path.clone() };
+            let one = One { drive: Arc::clone(&self.drive), store: self.store.clone(), cache: self.cache.clone(), folder: self.root.path.clone() };
             let cancel = cancel.clone();
             running.spawn(async move {
                 tokio::select! {
@@ -401,28 +404,25 @@ impl ThumbnailFiller {
 
 /// What one thumbnail needs, for a task of its own.
 struct One {
-    drive: DriveClient,
+    drive: Arc<dyn CloudDrive>,
     store: Store,
     cache: PathBuf,
     folder: PathBuf,
 }
 
 impl One {
-    /// Asks Graph for the thumbnail of `wanted`, caches it and records what settled.
+    /// Asks the cloud for the thumbnail of `wanted`, caches it and records what settled.
     async fn make(self, wanted: Wanted) -> CandidateOutcome {
-        // A candidate is a file OneDrive has: its binding is what Graph is asked by, and the content OneDrive has
-        // is what the thumbnail is of.
-        let (Some(reference), Some(content)) = (wanted.item.onedrive_item.clone(), wanted.item.onedrive.as_ref().and_then(|version| version.content.clone())) else {
+        // A candidate is a file the cloud has: its binding is what the cloud is asked by, and the
+        // content the cloud has is what the thumbnail is of.
+        let (Some(reference), Some(content)) = (wanted.item.cloud_item.clone(), wanted.item.cloud.as_ref().and_then(|version| version.content.clone())) else {
             return CandidateOutcome::NotSettled;
         };
-        let (id, rel) = (reference.item_id.as_str(), &wanted.path);
-        let mut fetched = self.drive.thumbnail(id, GRAPH_SIZE).await;
-        if matches!(fetched, Ok(Thumbnail::Refused(konedrive_graph::drive::Status::NOT_ACCEPTABLE))) {
-            fetched = self.drive.thumbnail(id, FALLBACK_SIZE).await;
-        }
+        let rel = &wanted.path;
+        let fetched = self.drive.read_thumbnail(&reference.item_id, ASKED_SIZE).await;
         // What settles the question of whether the item has a usable thumbnail is
-        // recorded: a write, a 404, a refusal, an oversized body, bytes that will not
-        // decode. A passing trouble (`DriveClient::thumbnail`'s `Err`) and a cache that
+        // recorded: a write, none there, a refusal, an oversized body, bytes that will not
+        // decode. A passing trouble (`CloudDrive::read_thumbnail`'s `Err`) and a cache that
         // cannot be written are not, and are asked again at the next drain.
         let outcome = match fetched {
             Ok(Thumbnail::Image(bytes)) => {
@@ -447,7 +447,7 @@ impl One {
             Ok(Thumbnail::Refused(status)) => {
                 // Once per version of the item: recorded, so not asked again
                 // until it changes.
-                tracing::info!("OneDrive refuses a thumbnail of {}: {status}", rel.display());
+                tracing::info!("the cloud refuses a thumbnail of {}: {status}", rel.display());
                 CandidateOutcome::NoThumbnail
             }
             Err(e) => {

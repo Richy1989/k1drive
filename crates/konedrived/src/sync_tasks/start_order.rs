@@ -15,7 +15,7 @@
 //! `StartedFolder::store_origin` is then `StoreOrigin::Kept`.
 //!
 //! 0. `cancel_upload_sessions_of_old_store`: the upload sessions a store of an older
-//!    version holds are cancelled in OneDrive before stage 1 removes that store;
+//!    version holds are cancelled in the cloud before stage 1 removes that store;
 //! 1. `open_folder_store`: the store opened, and how it came to be. Then the activity
 //!    log is attached to it (`Report::activity`, `Activity::attach`, off the runtime's
 //!    threads) and the store's `last_checked` put into `state`: the listing's cycle
@@ -34,7 +34,7 @@
 //! 5. `SendingHolds::new(wake)` with `input.standing_holds` set on it, then
 //!    `apply_wanted_access_mode`:
 //!    the mount's access mode and the hold of a read-only folder, BEFORE any task plans;
-//! 6. `OneDriveSpace::new(input.quota)`, then `read_quota_before_first_plan`;
+//! 6. `CloudSpace::new(input.quota)`, then `read_quota_before_first_plan`;
 //! 7. `start_sync_tasks`: the runner of the steps towards the folder made of the mount's
 //!    parts (`make_folder_steps`), then the listing's poller — whose handle the holds are
 //!    given to follow the account's reachability (`SendingHolds::follow_reachability`) —,
@@ -69,9 +69,9 @@
 // test: the_check_at_start_is_said_as_a_scan_that_runs_and_then_as_one_that_finished
 // test: the_folders_store_is_made_where_there_is_none_kept_where_there_is_one_and_refused_where_it_cannot_be_opened
 // test: entries_bound_by_their_marks_ask_the_store_for_a_full_listing_and_nothing_else_does
-// test: a_quota_read_at_the_start_says_whether_onedrive_is_full_before_the_first_plan
+// test: a_quota_read_at_the_start_says_whether_cloud_is_full_before_the_first_plan
 // test: the_sessions_of_a_store_of_todays_version_and_of_no_store_are_not_cancelled
-// test: a_onedrive_that_does_not_answer_holds_the_start_for_the_one_bound_and_no_longer
+// test: a_cloud_that_does_not_answer_holds_the_start_for_the_one_bound_and_no_longer
 // test: the_plans_task_is_started_in_a_read_only_folder_too_and_the_access_mode_is_applied_before_its_first_plan
 // test: a_start_over_parts_answers_them_with_its_tasks_and_the_origin_it_was_given
 // test: a_start_whose_store_cannot_be_opened_is_refused_with_nothing_left
@@ -79,8 +79,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use konedrive_graph::drive::{DriveClient, DriveQuota};
-use konedrive_graph::pool::TransferPool;
+use konedrive_cloud::reachability::Reachability;
+use konedrive_cloud::transfer_pool::TransferPool;
+use konedrive_cloud::{CloudDrive, Quota as CloudQuota, UploadSession};
+use konedrive_proxy::proxy_setting::ProxySetting;
+use tokio::sync::watch;
 use konedrive_tree::{DriveId, FullListingCause, RebuildLoss, Store, StoreOrigin};
 
 use tokio_util::sync::CancellationToken;
@@ -91,14 +94,14 @@ use crate::desktop::thumbs::ThumbnailFiller;
 use crate::listing::listing_cycle::{ListingCycle, ListingCycleSetup};
 use crate::listing::listing_poller::ListingPoller;
 use crate::mount::{ItemMountError, ItemMountSetup};
-use crate::onedrive_steps::content_upload::ContentUpload;
-use crate::onedrive_steps::lost_answers::LostAnswers;
-use crate::onedrive_steps::made_items::MadeItems;
-use crate::onedrive_steps::name_holders::NameHolders;
-use crate::onedrive_steps::session_cancellations::SessionCancellations;
-use crate::onedrive_steps::{GraphAccess, OneDriveSteps};
+use crate::cloud_steps::content_upload::ContentUpload;
+use crate::cloud_steps::lost_answers::LostAnswers;
+use crate::cloud_steps::made_items::MadeItems;
+use crate::cloud_steps::name_holders::NameHolders;
+use crate::cloud_steps::session_cancellations::SessionCancellations;
+use crate::cloud_steps::{CloudAccess, CloudSteps};
 use crate::status::snapshot::{LocalScan, ScanState};
-use crate::sync_parts::onedrive_space::SpaceChange;
+use crate::sync_parts::cloud_space::SpaceChange;
 use crate::sync_parts::sending_holds::SendingHolds;
 use crate::sync_plan_task::row_steps::RowSteps;
 use crate::sync_plan_task::step_runners::{RunningFuture, StepRunners};
@@ -121,8 +124,8 @@ use crate::listing::listing_poller::Schedule;
 use crate::status::report::Report;
 use crate::status::snapshot::SyncStateHandle;
 use crate::sync_plan_task::plan_input::PlanSettings;
-use crate::sync_parts::onedrive_space::OneDriveSpace;
-use crate::onedrive_steps::content_upload::Limits;
+use crate::sync_parts::cloud_space::CloudSpace;
+use crate::cloud_steps::content_upload::Limits;
 
 /// What a folder keeps from an earlier sync of this run of the daemon: a mount outlives
 /// a sync, and so does its store and what the mount was made with. Answered by
@@ -163,7 +166,7 @@ pub(crate) struct StandingSendingHolds {
     /// (`show_pause`), by no time. Both read `SendingHold::Paused`.
     pub(crate) paused_until: Option<Option<i64>>,
     pub(crate) is_signed_out: bool,
-    /// Why the account may not write to OneDrive now, as the account says it; `None` when
+    /// Why the account may not write to the cloud now, as the account says it; `None` when
     /// it may. As `SendingHolds::set_writes_refusal` takes it. Computed by the owner with
     /// the same function its watcher of the account sets it by afterwards
     /// (`account_folder::mode::decide_account_holds`), from the account's snapshot read
@@ -176,10 +179,16 @@ pub(crate) struct FolderStartInput {
     pub(crate) root: SyncRoot,
     /// The store's file.
     pub(crate) tree_db: PathBuf,
-    pub(crate) drive: DriveClient,
+    /// The folder's drive, reporting into `pool` and `reachability`.
+    pub(crate) drive: Arc<dyn CloudDrive>,
+    /// Whether the service answers the account's requests: the holds follow it.
+    pub(crate) reachability: Arc<Reachability>,
+    /// The changes of the proxy the drive's requests go through: a wait of the push
+    /// channel's for its next try ends at one.
+    pub(crate) proxy: watch::Receiver<ProxySetting>,
     /// The drive `config.toml` recorded for the account, and the one the account's token
-    /// was last seen to reach (`AccountSnapshot::live_drive`, read from `GET /me/drive` at
-    /// a sign-in; none before the first): for the check at start.
+    /// was last seen to reach (`AccountSnapshot::live_drive`, read from the cloud at a
+    /// sign-in; none before the first): for the check at start.
     pub(crate) recorded_drive: Option<DriveId>,
     pub(crate) account_drive: Option<DriveId>,
     pub(crate) drive_record: Option<DriveRecord>,
@@ -241,7 +250,7 @@ pub(crate) struct StartedFolder {
     pub(crate) sync_plan_wake: Arc<SyncPlanWake>,
     pub(crate) running_steps: Arc<RunningSteps>,
     pub(crate) published_plan: Arc<PublishedPlan>,
-    pub(crate) onedrive_space: Arc<OneDriveSpace>,
+    pub(crate) cloud_space: Arc<CloudSpace>,
     /// The folder's drive, as [`KeptFolderParts::drive_id`]: `stop_order::stop_folder_sync`
     /// passes it on.
     pub(crate) drive_id: DriveId,
@@ -308,7 +317,7 @@ pub(crate) struct RefusedStart {
 ///   off again by itself; a mount that was built and not served is stopped.
 /// - 4: `request_first_listing` — `Store`.
 /// - 5: `apply_wanted_access_mode`'s `Err` — `Mount` (the mount's thread is gone).
-/// - 6 fails nothing: a quota that cannot be read leaves OneDrive as not full.
+/// - 6 fails nothing: a quota that cannot be read leaves the cloud as not full.
 /// - 7 cannot fail.
 ///
 /// What is undone after 3: a mount built in THIS start is stopped (`ItemMount::stop`, off
@@ -324,7 +333,7 @@ pub(crate) async fn start_folder_sync(input: FolderStartInput) -> Result<Started
             Err((refusal, kept)) => Err(RefusedStart { refusal, rebuild_loss: None, kept: Some(kept) }),
         };
     }
-    cancel_upload_sessions_of_old_store(&input.tree_db, &input.drive).await;
+    cancel_upload_sessions_of_old_store(&input.tree_db, input.drive.as_ref()).await;
     let (store, store_origin) = match open_folder_store(&input.tree_db).await {
         Ok(opened) => opened,
         Err(refusal) => return Err(RefusedStart { refusal, rebuild_loss: None, kept: None }),
@@ -474,7 +483,7 @@ async fn stop_built_mount(mount: Arc<ItemMount>) {
 
 /// Stages 5 to 7 over the parts of a folder: the holds made and the access mode applied
 /// (`SendingHolds::new`, `input.standing_holds`, `apply_wanted_access_mode`),
-/// `OneDriveSpace::new(input.quota)` and
+/// `CloudSpace::new(input.quota)` and
 /// [`read_quota_before_first_plan`], then [`start_sync_tasks`] with `parts.drive_id`. The
 /// answer holds the parts, the tasks, the space and `store_origin` as given.
 ///
@@ -493,14 +502,14 @@ async fn start_sync_over_parts(input: &FolderStartInput, parts: KeptFolderParts,
     if let Err(error) = apply_wanted_access_mode(&parts.mount, &sending_holds, input.wanted).await {
         return Err((StartRefusal::Mount(error), parts));
     }
-    let onedrive_space = Arc::new(OneDriveSpace::new(input.quota.clone()));
-    read_quota_before_first_plan(&input.drive, &onedrive_space, &parts.store, (input.clock)()).await;
-    let tasks = start_sync_tasks(input, &parts.store, &parts.mount, &parts.sync_plan_wake, &parts.running_steps, &parts.published_plan, &sending_holds, &onedrive_space, &parts.drive_id);
+    let cloud_space = Arc::new(CloudSpace::new(input.quota.clone()));
+    read_quota_before_first_plan(input.drive.as_ref(), &cloud_space, &parts.store, (input.clock)()).await;
+    let tasks = start_sync_tasks(input, &parts.store, &parts.mount, &parts.sync_plan_wake, &parts.running_steps, &parts.published_plan, &sending_holds, &cloud_space, &parts.drive_id);
     let KeptFolderParts { store, mount, sync_plan_wake, running_steps, published_plan, drive_id } = parts;
-    Ok(StartedFolder { store, mount, tasks, sync_plan_wake, running_steps, published_plan, onedrive_space, drive_id, store_origin })
+    Ok(StartedFolder { store, mount, tasks, sync_plan_wake, running_steps, published_plan, cloud_space, drive_id, store_origin })
 }
 
-/// How long the start waits for OneDrive to cancel the upload sessions of a store of an
+/// How long the start waits for the cloud to cancel the upload sessions of a store of an
 /// older version, all together. A guess.
 const OLD_SESSIONS_CANCELLED_WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -511,38 +520,39 @@ pub(crate) enum CheckDrive {
     NotKnownYet,
 }
 
-/// Cancels in OneDrive the upload sessions a store of an older version holds
+/// Cancels in the cloud the upload sessions a store of an older version holds
 /// (`konedrive_tree::list_old_store_upload_sessions`, off the runtime's threads; then
-/// `DriveClient::cancel_upload` for each), so that their empty files do not hold names
+/// `CloudDrive::cancel_upload` for each), so that their empty files do not hold names
 /// there once the store that knew them is removed (`docs/design/sync.md` §9.2, stage 0).
 /// Before [`open_folder_store`], which removes that store. Nothing for a store of this build's
 /// version, for no store, and for one whose sessions cannot be read. A session that
 /// cannot be cancelled now — no network, signed out — is logged and left to expire in
-/// OneDrive, and the start is not refused for it. All are asked at once and awaited
+/// the cloud, and the start is not refused for it. All are asked at once and awaited
 /// together under ONE bound ([`OLD_SESSIONS_CANCELLED_WITHIN`]): what has not answered by
 /// then is dropped with its request, logged as not cancelled, and left to expire. No
 /// task outlives this function.
-async fn cancel_upload_sessions_of_old_store(tree_db: &Path, drive: &DriveClient) {
+async fn cancel_upload_sessions_of_old_store(tree_db: &Path, drive: &dyn CloudDrive) {
     let store_path = tree_db.to_path_buf();
     let sessions = match tokio::task::spawn_blocking(move || konedrive_tree::list_old_store_upload_sessions(&store_path)).await {
         Ok(Ok(sessions)) => sessions,
-        Ok(Err(error)) => return tracing::warn!("the upload sessions of the tree store at {} cannot be read, and are left to expire in OneDrive: {error}", tree_db.display()),
+        Ok(Err(error)) => return tracing::warn!("the upload sessions of the tree store at {} cannot be read, and are left to expire in the cloud: {error}", tree_db.display()),
         Err(error) => return tracing::warn!("the task reading the upload sessions of the tree store at {} failed: {error}", tree_db.display()),
     };
     if sessions.is_empty() {
         return;
     }
     // All at once, and dropped together at the bound: no request outlives this function.
+    let sessions: Vec<UploadSession> = sessions.into_iter().map(|address| UploadSession { address, expires_at: None }).collect();
     let cancels = futures_util::future::join_all(sessions.iter().map(|session| drive.cancel_upload(session)));
     match tokio::time::timeout(OLD_SESSIONS_CANCELLED_WITHIN, cancels).await {
         Ok(cancelled) => {
             // An address of a session lets whoever has it write: none is put into the journal.
             for error in cancelled.iter().filter_map(|cancelled| cancelled.as_ref().err()) {
-                tracing::warn!("an upload session of the tree store of an older version could not be cancelled, and is left to expire in OneDrive: {error}");
+                tracing::warn!("an upload session of the tree store of an older version could not be cancelled, and is left to expire in the cloud: {error}");
             }
-            tracing::info!("{} of {} upload sessions of the tree store of an older version are cancelled in OneDrive", cancelled.iter().filter(|cancelled| cancelled.is_ok()).count(), sessions.len());
+            tracing::info!("{} of {} upload sessions of the tree store of an older version are cancelled in the cloud", cancelled.iter().filter(|cancelled| cancelled.is_ok()).count(), sessions.len());
         }
-        Err(_) => tracing::warn!("OneDrive did not answer the cancelling of {} upload sessions of the tree store of an older version within {} s: those not cancelled are left to expire", sessions.len(), OLD_SESSIONS_CANCELLED_WITHIN.as_secs()),
+        Err(_) => tracing::warn!("the cloud did not answer the cancelling of {} upload sessions of the tree store of an older version within {} s: those not cancelled are left to expire", sessions.len(), OLD_SESSIONS_CANCELLED_WITHIN.as_secs()),
     }
 }
 
@@ -570,7 +580,7 @@ pub fn decide_check_drive(store_drive: Option<DriveId>, recorded_drive: Option<D
 
 /// Whether a full listing is asked for at this start, and why: a store that was kept, in
 /// which the check bound entries by marks no row had. A store that was made empty has no
-/// delta link and lists in full by itself. Pure. Not asked for a folder that was started
+/// change cursor and lists in full by itself. Pure. Not asked for a folder that was started
 /// with the parts it kept: its check ran at an earlier start, which asked already.
 pub(crate) fn decide_first_listing(origin: &StoreOrigin, findings: &StartCheckFindings) -> Option<FullListingCause> {
     match origin {
@@ -587,17 +597,16 @@ async fn request_first_listing(store: &Store, origin: &StoreOrigin, findings: &S
     store.call(move |store| store.item_store().request_full_listing(cause)).await.map_err(|error| StartRefusal::Store(format!("the full listing the check at start needs cannot be asked for: {error}")))
 }
 
-/// Reads the account's quota once, so that the first plan knows whether OneDrive is full
-/// (`OneDriveSpace::apply_quota`); a read that fails leaves it as not full, and the first
-/// 507 says otherwise. On `SpaceChange::HasSpace` the refusals for lack of space that fit
-/// now are forgotten (`StepMemory::forget_fitting_space_refusals(free_space)`, through
-/// `store`): the step memory keeps them across a restart, and after a start that finds
-/// OneDrive not full no later read of the quota is due that would. A forgetting that
-/// fails is a warning.
-async fn read_quota_before_first_plan(drive: &DriveClient, space: &OneDriveSpace, store: &Store, now: i64) {
-    let quota = match drive.quota().await {
+/// Reads the account's quota once, so that the first plan knows whether the cloud is full
+/// (`CloudSpace::apply_quota`); a read that fails leaves it as not full, and the first refusal for
+/// lack of space says otherwise. On `SpaceChange::HasSpace` the refusals for lack of space that fit
+/// now are forgotten (`StepMemory::forget_fitting_space_refusals(free_space)`, through `store`):
+/// the step memory keeps them across a restart, and after a start that finds the cloud not full no
+/// later read of the quota is due that would. A forgetting that fails is a warning.
+async fn read_quota_before_first_plan(drive: &dyn CloudDrive, space: &CloudSpace, store: &Store, now: i64) {
+    let quota = match drive.read_quota().await {
         Ok(quota) => quota,
-        Err(error) => return tracing::warn!("cannot read the OneDrive quota before the first plan: {error}"),
+        Err(error) => return tracing::warn!("cannot read the cloud's quota before the first plan: {error}"),
     };
     if let SpaceChange::HasSpace { free_space, .. } = space.apply_quota(&quota, now) {
         if let Err(error) = store.call(move |store| store.step_memory().forget_fitting_space_refusals(free_space)).await {
@@ -613,10 +622,10 @@ async fn read_quota_before_first_plan(drive: &DriveClient, space: &OneDriveSpace
 /// `SyncTasks::stop_handle` hands it out. `sending_holds` is given: stage 5 made it and
 /// set on it what stands (`input.standing_holds`: `set_paused`, `set_signed_out`,
 /// `set_writes_refusal`; a read-only folder's hold) — BEFORE the plan's loop is spawned;
-/// `OneDriveSpace` (given, read before); `GraphAccess`;
+/// `CloudSpace` (given, read before); `CloudAccess`;
 /// `LostAnswers::new` (with the tree lock), `SessionCancellations::new` (with it and the
 /// running steps), `MadeItems::new`, `NameHolders::new`,
-/// `ContentUpload::new`; `OneDriveSteps::new` (with the tree lock and the mount's
+/// `ContentUpload::new`; `CloudSteps::new` (with the tree lock and the mount's
 /// `item_content_files`); `RowSteps::new`; the runner of the steps towards the folder
 /// ([`make_folder_steps`] over `mount.folder_step_parts()`: the mount holds the parts and
 /// not the runner, so every start makes one, which owns no state); `StepRunners::of_runners`
@@ -628,7 +637,7 @@ async fn read_quota_before_first_plan(drive: &DriveClient, space: &OneDriveSpace
 /// a full listing found under way goes on from its link); the thumbnail filler where
 /// `input.thumbnail_cache` names a cache (`ThumbnailFiller::new(..).spawn(nudge, stop)`);
 /// `SyncPlanTask::new` with the runners, the mount's `start_check_findings`, a
-/// `quota_reader` that asks `input.drive` for the quota (`DriveClient::quota`, `None`
+/// `quota_reader` that asks `input.drive` for the quota (`CloudDrive::read_quota`, `None`
 /// when it could not be read), the activity log (`input.report.activity`), the
 /// announcer of sync marks (`FolderSteps::announce_marks_changed` of the folder steps
 /// made above), the thumbnail filler's nudge as `after_folder_steps` (the same
@@ -638,26 +647,26 @@ async fn read_quota_before_first_plan(drive: &DriveClient, space: &OneDriveSpace
 /// with the stop's token. No task watches the account: what its state holds is set and
 /// ended by the owner's watcher. The poller's handle is cloned for the plan's task and
 /// `SyncTasks::poll`. The plan's
-/// task sends nothing to OneDrive until the first listing of this start ended
+/// task sends nothing to the cloud until the first listing of this start ended
 /// (`SendingHold::FirstListingNotEnded`).
 #[allow(clippy::too_many_arguments)]
-fn start_sync_tasks(input: &FolderStartInput, store: &Store, mount: &Arc<ItemMount>, sync_plan_wake: &Arc<SyncPlanWake>, running_steps: &Arc<RunningSteps>, published_plan: &Arc<PublishedPlan>, sending_holds: &Arc<crate::sync_parts::sending_holds::SendingHolds>, onedrive_space: &Arc<OneDriveSpace>, drive_id: &DriveId) -> SyncTasks {
+fn start_sync_tasks(input: &FolderStartInput, store: &Store, mount: &Arc<ItemMount>, sync_plan_wake: &Arc<SyncPlanWake>, running_steps: &Arc<RunningSteps>, published_plan: &Arc<PublishedPlan>, sending_holds: &Arc<crate::sync_parts::sending_holds::SendingHolds>, cloud_space: &Arc<CloudSpace>, drive_id: &DriveId) -> SyncTasks {
     let stop = CancellationToken::new();
-    let graph = GraphAccess { drive: input.drive.clone(), drive_id: drive_id.clone(), store: store.clone(), clock: Arc::clone(&input.clock) };
-    let lost_answers = LostAnswers::new(graph.clone(), Arc::clone(&input.tree_lock));
-    let session_cancellations = SessionCancellations::new(graph.clone(), lost_answers.clone(), Arc::clone(running_steps));
-    let made_items = MadeItems::new(graph.clone());
-    let name_holders = NameHolders::new(graph.clone(), session_cancellations.clone());
-    let content_upload = ContentUpload::new(graph.clone(), lost_answers.clone(), Arc::clone(sending_holds), Arc::clone(onedrive_space), Arc::clone(running_steps), input.limits.clone());
-    let onedrive_steps = Arc::new(OneDriveSteps::new(graph, Arc::clone(&input.tree_lock), Arc::clone(mount.item_content_files()), content_upload, name_holders, lost_answers, made_items, Arc::clone(running_steps), Arc::clone(onedrive_space)));
-    let row_steps = Arc::new(RowSteps::new(store.clone(), Arc::clone(&input.tree_lock), Arc::clone(mount.item_content_files()), Arc::clone(&input.ignore), Arc::clone(running_steps)));
+    let cloud = CloudAccess { drive: Arc::clone(&input.drive), pool: Arc::clone(&input.pool), drive_id: drive_id.clone(), store: store.clone(), clock: Arc::clone(&input.clock) };
+    let lost_answers = LostAnswers::new(cloud.clone(), Arc::clone(&input.tree_lock));
+    let session_cancellations = SessionCancellations::new(cloud.clone(), lost_answers.clone(), Arc::clone(running_steps));
+    let made_items = MadeItems::new(cloud.clone());
+    let name_holders = NameHolders::new(cloud.clone(), session_cancellations.clone());
+    let content_upload = ContentUpload::new(cloud.clone(), lost_answers.clone(), Arc::clone(sending_holds), Arc::clone(cloud_space), Arc::clone(running_steps), input.limits.clone());
+    let cloud_steps = Arc::new(CloudSteps::new(cloud, Arc::clone(&input.tree_lock), Arc::clone(mount.item_content_files()), content_upload, name_holders, lost_answers, made_items, Arc::clone(running_steps), Arc::clone(cloud_space)));
+    let row_steps = Arc::new(RowSteps::new(store.clone(), Arc::clone(&input.tree_lock), Arc::clone(mount.item_content_files()), Arc::clone(&input.ignore), Arc::clone(running_steps), Arc::clone(&input.drive)));
     let folder_steps = make_folder_steps(mount.folder_step_parts());
-    let step_runners = StepRunners::of_runners(Arc::clone(&folder_steps), onedrive_steps, row_steps, input.lease.clone(), stop.clone());
+    let step_runners = StepRunners::of_runners(Arc::clone(&folder_steps), cloud_steps, row_steps, input.lease.clone(), stop.clone());
 
     // The thumbnail filler's nudge: the cycle's at a listing's end, the plan's task's after a round that changed the folder.
     let thumbnail_nudge = Arc::new(tokio::sync::Notify::new());
     let listing_cycle = ListingCycle::new(ListingCycleSetup {
-        drive: input.drive.clone(),
+        drive: Arc::clone(&input.drive),
         store: store.clone(),
         sync_plan_wake: Arc::clone(sync_plan_wake),
         state: input.state.clone(),
@@ -666,23 +675,23 @@ fn start_sync_tasks(input: &FolderStartInput, store: &Store, mount: &Arc<ItemMou
         report: input.report.clone(),
         after_listing: Some(Arc::clone(&thumbnail_nudge)),
     });
-    let listing_poller = ListingPoller::start(listing_cycle, input.schedule.clone(), Arc::clone(&input.running));
+    let listing_poller = ListingPoller::start(listing_cycle, input.schedule.clone(), Arc::clone(&input.running), input.proxy.clone());
     let poll = listing_poller.handle();
-    // While Microsoft does not answer, nothing that can wait is tried; the listing asks again on its own schedule.
-    sending_holds.follow_reachability(input.drive.reachability(), {
+    // While the service does not answer, nothing that can wait is tried; the listing asks again on its own schedule.
+    sending_holds.follow_reachability(&input.reachability, {
         let poll = poll.clone();
         move || poll.refresh()
     });
-    let thumbnail_filler = input.thumbnail_cache.clone().map(|cache| ThumbnailFiller::new(input.drive.clone(), store.clone(), input.root.clone(), cache, Arc::clone(&input.running), input.state.clone()).spawn(Arc::clone(&thumbnail_nudge), stop.clone()));
+    let thumbnail_filler = input.thumbnail_cache.clone().map(|cache| ThumbnailFiller::new(Arc::clone(&input.drive), Arc::clone(&input.pool), Arc::clone(&input.reachability), store.clone(), input.root.clone(), cache, Arc::clone(&input.running), input.state.clone()).spawn(Arc::clone(&thumbnail_nudge), stop.clone()));
 
-    let quota_drive = input.drive.clone();
-    let quota_reader: Arc<dyn Fn() -> RunningFuture<Option<DriveQuota>> + Send + Sync> = Arc::new(move || {
-        let drive = quota_drive.clone();
+    let quota_drive = Arc::clone(&input.drive);
+    let quota_reader: Arc<dyn Fn() -> RunningFuture<Option<CloudQuota>> + Send + Sync> = Arc::new(move || {
+        let drive = Arc::clone(&quota_drive);
         Box::pin(async move {
-            match drive.quota().await {
+            match drive.read_quota().await {
                 Ok(quota) => Some(quota),
                 Err(error) => {
-                    tracing::warn!("cannot read the OneDrive quota: {error}");
+                    tracing::warn!("cannot read the cloud's quota: {error}");
                     None
                 }
             }
@@ -695,7 +704,7 @@ fn start_sync_tasks(input: &FolderStartInput, store: &Store, mount: &Arc<ItemMou
         session_cancellations,
         running_steps: Arc::clone(running_steps),
         sending_holds: Arc::clone(sending_holds),
-        onedrive_space: Arc::clone(onedrive_space),
+        cloud_space: Arc::clone(cloud_space),
         published_plan: Arc::clone(published_plan),
         poll: poll.clone(),
         pool: Arc::clone(&input.pool),
@@ -705,6 +714,7 @@ fn start_sync_tasks(input: &FolderStartInput, store: &Store, mount: &Arc<ItemMou
         folder: input.root.path.clone(),
         clock: Arc::clone(&input.clock),
         quota_reader,
+        drive: Arc::clone(&input.drive),
         activity: Arc::clone(&input.report.activity),
         transfer_ends: input.report.transfer_ends.clone(),
         marks_announcer: Arc::new(move |items| folder_steps.announce_marks_changed(items)),

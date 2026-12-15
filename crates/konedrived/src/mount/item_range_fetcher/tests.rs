@@ -1,19 +1,19 @@
 
-use konedrive_tree::{ContentVersion, DriveId, OneDriveItemId, OneDriveItemReference};
+use konedrive_tree::{ContentVersion, DriveId, CloudItemId, CloudItemReference};
 
 use super::*;
 use crate::mount::range_readers::tests::range_readers;
 use crate::content_source::source::{Fetched, SourceError};
 
-/// The wait of an account OneDrive asked nothing of.
+/// The wait of an account the cloud asked nothing of.
 fn no_throttle_wait() -> ThrottleWait {
     ThrottleWait::new(crate::status::snapshot::SyncStateHandle::new(Default::default()))
 }
 
 fn range_source(item_id: &str) -> RangeSource {
     RangeSource {
-        onedrive_item: OneDriveItemReference { drive_id: DriveId::new("drive").unwrap(), item_id: OneDriveItemId::new(item_id) },
-        content: ContentVersion::Hashed { size: 10, mtime: 1_700_000_000, mtime_nsec: 0, hash: None, ctag: Some("c1".into()) },
+        cloud_item: CloudItemReference { drive_id: DriveId::new("drive").unwrap(), item_id: CloudItemId::new(item_id) },
+        content: ContentVersion::Hashed { size: 10, mtime: 1_700_000_000, mtime_nsec: 0, hash: None, content_tag: Some("c1".into()) },
     }
 }
 
@@ -34,13 +34,13 @@ fn fetcher(source: Arc<dyn ContentSource>) -> ItemRangeFetcher {
     ItemRangeFetcher::new(range_readers, source, no_throttle_wait())
 }
 
-/// The content a reader opened: ten bytes, with the cTag `c1`.
+/// The content a reader opened: ten bytes, with the content tag `c1`.
 fn opened() -> RangeSource {
     range_source("A1")
 }
 
-fn version(ctag: &str) -> Option<Version> {
-    Some(Version { ctag: ctag.into(), quick_xor: None })
+fn version(content_tag: &str) -> Option<Version> {
+    Some(Version { content_tag: content_tag.into(), hash: None })
 }
 
 /// A source that restarts the body at 0 whatever was asked, as a server that answers
@@ -51,6 +51,14 @@ struct RestartingSource;
 impl ContentSource for RestartingSource {
     async fn fetch(&self, _item_id: &str, _from: u64, _end: Option<u64>) -> Result<Fetched, SourceError> {
         Ok(Fetched { served_from: 0, size: Some(10), mtime: UNIX_EPOCH + Duration::from_secs(MTIME as u64), version: None, stream: Box::new(std::io::Cursor::new(b"0123456789".to_vec())) })
+    }
+
+    fn content_hasher(&self) -> Box<dyn konedrive_cloud::ContentHasher> {
+        Box::new(konedrive_onedrive::quickxor::QuickXor::new())
+    }
+
+    fn content_hasher_at(&self, offset: u64) -> Option<Box<dyn konedrive_cloud::ContentHasher>> {
+        Some(Box::new(konedrive_onedrive::quickxor::QuickXor::at(offset)))
     }
 }
 
@@ -72,6 +80,14 @@ impl ContentSource for CutSource {
         let served: Vec<u8> = b"0123456789".iter().copied().skip(from as usize).take(2).collect();
         Ok(Fetched { served_from: from, size: None, mtime: UNIX_EPOCH + Duration::from_secs(MTIME as u64), version: None, stream: Box::new(std::io::Cursor::new(served)) })
     }
+
+    fn content_hasher(&self) -> Box<dyn konedrive_cloud::ContentHasher> {
+        Box::new(konedrive_onedrive::quickxor::QuickXor::new())
+    }
+
+    fn content_hasher_at(&self, offset: u64) -> Option<Box<dyn konedrive_cloud::ContentHasher>> {
+        Some(Box::new(konedrive_onedrive::quickxor::QuickXor::at(offset)))
+    }
 }
 
 #[tokio::test]
@@ -91,36 +107,36 @@ async fn a_source_that_fails_is_an_error_of_the_read() {
 }
 
 #[test]
-fn an_answer_tells_another_content_by_its_ctag_else_by_its_size_and_time_and_one_that_says_nothing_tells_none() {
+fn an_answer_tells_another_content_by_its_content_tag_else_by_its_size_and_time_and_one_that_says_nothing_tells_none() {
     let opened = opened().content;
-    let answer = |size: Option<u64>, mtime, ctag: Option<&str>| RangeAnswerFacts { size, mtime, ctag: ctag.map(str::to_owned) };
-    // The cTags decide when both sides have one, whatever the size and the time say.
+    let answer = |size: Option<u64>, mtime, content_tag: Option<&str>| RangeAnswerFacts { size, mtime, content_tag: content_tag.map(Into::into) };
+    // The content tags decide when both sides have one, whatever the size and the time say.
     assert!(!decide_is_another_content(&answer(Some(10), MTIME, Some("c1")), &opened));
     assert!(!decide_is_another_content(&answer(None, 0, Some("c1")), &opened));
     assert!(!decide_is_another_content(&answer(Some(0), 0, Some("c1")), &opened));
-    assert!(!decide_is_another_content(&answer(Some(10), MTIME + 60, Some("c1")), &opened), "the time of a content can be set; its cTag is the content's");
+    assert!(!decide_is_another_content(&answer(Some(10), MTIME + 60, Some("c1")), &opened), "the time of a content can be set; its content tag is the content's");
     assert!(decide_is_another_content(&answer(Some(10), MTIME, Some("c2")), &opened));
-    // No cTag on one side: the size and the time in whole seconds.
+    // No content tag on one side: the size and the time in whole seconds.
     assert!(!decide_is_another_content(&answer(Some(10), MTIME, None), &opened));
     assert!(decide_is_another_content(&answer(Some(11), MTIME, None), &opened));
     assert!(decide_is_another_content(&answer(Some(10), MTIME + 1, None), &opened));
-    let without_ctag = ContentVersion::Hashed { size: 10, mtime: MTIME, mtime_nsec: 0, hash: None, ctag: None };
-    assert!(!decide_is_another_content(&answer(Some(10), MTIME, Some("c2")), &without_ctag), "the limit: the same size and time read as the same content");
-    assert!(decide_is_another_content(&answer(Some(11), MTIME, Some("c2")), &without_ctag));
+    let without_content_tag = ContentVersion::Hashed { size: 10, mtime: MTIME, mtime_nsec: 0, hash: None, content_tag: None };
+    assert!(!decide_is_another_content(&answer(Some(10), MTIME, Some("c2")), &without_content_tag), "the limit: the same size and time read as the same content");
+    assert!(decide_is_another_content(&answer(Some(11), MTIME, Some("c2")), &without_content_tag));
     // Only what was said is held against the content: a size that was not said is not a
     // size of 0, and a time that was not said is no time.
     assert!(!decide_is_another_content(&answer(None, MTIME, None), &opened), "no size said: the time alone");
     assert!(decide_is_another_content(&answer(None, MTIME + 1, None), &opened));
     assert!(!decide_is_another_content(&answer(Some(10), 0, None), &opened), "no time said: the size alone");
-    // A size of 0 that was said is a size: the file was emptied in OneDrive.
+    // A size of 0 that was said is a size: the file was emptied in the cloud.
     assert!(decide_is_another_content(&answer(Some(0), 0, None), &opened), "0 said against a content that has bytes");
-    let empty = ContentVersion::Hashed { size: 0, mtime: MTIME, mtime_nsec: 0, hash: None, ctag: None };
+    let empty = ContentVersion::Hashed { size: 0, mtime: MTIME, mtime_nsec: 0, hash: None, content_tag: None };
     assert!(!decide_is_another_content(&answer(Some(0), MTIME, None), &empty), "an empty file is 0 bytes long");
     assert!(decide_is_another_content(&answer(Some(5), MTIME, None), &empty));
     // An answer that says nothing of the item, as the source over Graph's: no other
     // content is told by it.
     assert!(!decide_is_another_content(&answer(None, 0, None), &opened));
-    assert!(!decide_is_another_content(&answer(None, 0, None), &without_ctag));
+    assert!(!decide_is_another_content(&answer(None, 0, None), &without_content_tag));
 }
 
 /// A fetcher over `source` with a wait of its own, and the state the wait is published in.
@@ -131,7 +147,7 @@ fn fetcher_with_wait(source: Arc<dyn ContentSource>) -> (ItemRangeFetcher, crate
 }
 
 fn publish_wait(state: &crate::status::snapshot::SyncStateHandle, seconds_left: u32) {
-    state.set_throughput(konedrive_graph::pool::Throughput { retry_after: seconds_left, ..Default::default() });
+    state.set_throughput(konedrive_cloud::transfer_pool::Throughput { retry_after: seconds_left, ..Default::default() });
 }
 
 /// A source that never answers, as a request that waits out a throttle does; and one
@@ -143,6 +159,14 @@ impl ContentSource for SilentSource {
     async fn fetch(&self, _item_id: &str, _from: u64, _end: Option<u64>) -> Result<Fetched, SourceError> {
         std::future::pending().await
     }
+
+    fn content_hasher(&self) -> Box<dyn konedrive_cloud::ContentHasher> {
+        Box::new(konedrive_onedrive::quickxor::QuickXor::new())
+    }
+
+    fn content_hasher_at(&self, offset: u64) -> Option<Box<dyn konedrive_cloud::ContentHasher>> {
+        Some(Box::new(konedrive_onedrive::quickxor::QuickXor::at(offset)))
+    }
 }
 
 struct ThrottledSource;
@@ -151,6 +175,14 @@ struct ThrottledSource;
 impl ContentSource for ThrottledSource {
     async fn fetch(&self, _item_id: &str, _from: u64, _end: Option<u64>) -> Result<Fetched, SourceError> {
         Err(SourceError::Throttled { detail: "429".into(), retry_after: None })
+    }
+
+    fn content_hasher(&self) -> Box<dyn konedrive_cloud::ContentHasher> {
+        Box::new(konedrive_onedrive::quickxor::QuickXor::new())
+    }
+
+    fn content_hasher_at(&self, offset: u64) -> Option<Box<dyn konedrive_cloud::ContentHasher>> {
+        Some(Box::new(konedrive_onedrive::quickxor::QuickXor::at(offset)))
     }
 }
 

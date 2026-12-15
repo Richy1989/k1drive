@@ -34,7 +34,7 @@ impl SyncService {
 
     /// `SetThumbnails`, `SetFreeSpaceReserve`, `Pause`, `Resume`: `change` is written to the account's section of
     /// `config.toml`, and taken at once. Refused `Unsupported` for a folder not connected to
-    /// OneDrive. Nothing here needs the account's sync to be running.
+    /// the cloud. Nothing here needs the account's sync to be running.
     pub(crate) async fn change_run_settings(&self, change: impl FnOnce(&mut Settings) + Send + 'static) -> Result<(), SyncError> {
         self.require_record()?;
         // `config.toml` first, and the settings in memory only once it is written: a change
@@ -135,9 +135,9 @@ impl SyncService {
         let persist = &self.wiring.persist;
         let configured = persist.store.account(&persist.account).map(|a| a.machine_name).unwrap_or_default();
         if configured.is_empty() {
-            crate::local::names::default_machine_name()
+            crate::local::machine_name::default_machine_name()
         } else {
-            crate::local::names::machine_name(&configured)
+            crate::local::machine_name::machine_name(&configured)
         }
     }
 }

@@ -21,9 +21,9 @@
 //! `DownloadRefusal::AnotherContent`, where the source's own "no such item" is
 //! `DownloadRefusal::ItemGone` ([`decide_refusal`]).
 //!
-//! **An answer that is let through voids what was remembered of the key.** That OneDrive
+//! **An answer that is let through voids what was remembered of the key.** That the cloud
 //! stated another content in its answer to the download before this one stays remembered
-//! while this one asks; the first answer accepted here is OneDrive's word since, and the
+//! while this one asks; the first answer accepted here is the cloud's word since, and the
 //! download states are told at that answer (`ItemDownloadStates::forget_another_content`),
 //! not when the download is started and not when it ends.
 //!
@@ -32,20 +32,20 @@
 //! either it states no other content. The download then refuses it, having no size to go
 //! by (`guards::check_answer`): a failure of that one asking. A size of 0 that was told
 //! is a size: against a content that has bytes it is another content, with or without a
-//! version — the file was emptied in OneDrive.
+//! version — the file was emptied in the cloud.
 //!
 //! **The mark is taken back to 0** the moment the download does not trust what is on
 //! disk any more — a hash that does not match, a version that changed between two
 //! answers, a checkpoint it cannot go on from (`ContentSource::reject_written`, told by
 //! `guards::StartOver`) — and not at the answer to its next fetch.
 //!
-//! **While OneDrive asks the account to wait** a fetch of a download a program waits for
-//! is not asked, and one OneDrive has not answered is given up the moment the wait
+//! **While the cloud asks the account to wait** a fetch of a download a program waits for
+//! is not asked, and one cloud has not answered is given up the moment the wait
 //! starts ([`wait_for_throttle_refusal`]): refused as a throttle, with the seconds left,
 //! which ends the download at once (`guards::open`). A stream that was handed on is read
 //! to its end.
 //!
-//! **What is not proven here:** a content the row tells by neither hash nor cTag, and a
+//! **What is not proven here:** a content the row tells by neither hash nor content tag, and a
 //! source that says no version, are told by the size alone; and the bytes below the mark
 //! are not yet held against the hash — the download does that at its end.
 
@@ -61,7 +61,7 @@ use crate::mount::item_download_states::{DownloadRun, ItemDownloadStates};
 use crate::content_source::source::{ContentSource, Fetched, SourceError, Version};
 use crate::status::throttle_wait::{ContentAsker, ThrottleWait};
 
-/// Waits until the download `run` is refused because OneDrive asked the account to wait:
+/// Waits until the download `run` is refused because the cloud asked the account to wait:
 /// a program waits for it (`ItemDownloadStates::wait_for_asker_beyond_plan`) and a wait
 /// runs (`ThrottleWait::wait_for_refusal`), in whichever order the two come: the time
 /// left of the wait. For ever for a download the plan's pin alone asked for.
@@ -109,7 +109,7 @@ pub(super) fn decide_answer_use(asked: &ContentVersion, size: Option<u64>, versi
 }
 
 /// Which of `refusals` a download that failed is answered by: what was stated of the
-/// content before what ends every download — an item OneDrive does not have, a
+/// content before what ends every download — an item the cloud does not have, a
 /// sign-out — before what holds them back, before what passes. Pure.
 pub(super) fn find_gravest_refusal(refusals: impl IntoIterator<Item = DownloadRefusal>) -> Option<DownloadRefusal> {
     refusals.into_iter().min_by_key(|refusal| match refusal {
@@ -129,11 +129,11 @@ pub(super) struct DownloadSource<'a> {
     /// How far the file is written in order. A download in parts (`end` given) writes out
     /// of order and tells nothing.
     written_up_to: Arc<AtomicU64>,
-    /// The download this is the source of, and the states that are told when OneDrive
+    /// The download this is the source of, and the states that are told when the cloud
     /// answered it with the asked content.
     download_states: &'a ItemDownloadStates,
     run: &'a DownloadRun,
-    /// The wait OneDrive asked the account for: no fetch a program waits for is asked
+    /// The wait the cloud asked the account for: no fetch a program waits for is asked
     /// or awaited while it runs.
     throttle_wait: ThrottleWait,
     /// What the source last refused, by the end of the range that was asked for: a
@@ -182,7 +182,7 @@ impl ContentSource for DownloadSource<'_> {
             biased;
             left = wait_for_throttle_refusal(self.download_states, self.run, &self.throttle_wait) => {
                 crate::panic::lock(&self.refusals).insert(end, DownloadRefusal::Throttled { retry_after: Some(left) });
-                return Err(SourceError::Throttled { detail: format!("OneDrive asked to wait: {} s are left", left.as_secs()), retry_after: Some(left) });
+                return Err(SourceError::Throttled { detail: format!("the cloud asked to wait: {} s are left", left.as_secs()), retry_after: Some(left) });
             }
             answered = self.inner.fetch(item_id, from, end) => answered,
         };
@@ -197,7 +197,7 @@ impl ContentSource for DownloadSource<'_> {
         match decide_answer_use(&self.asked, fetched.size, fetched.version.as_ref(), fetched.served_from, from, end) {
             AnswerUse::AnotherContent => {
                 // The download ends at once.
-                let error = SourceError::AnotherContent(format!("{item_id} is of another content in OneDrive than the one that was asked for"));
+                let error = SourceError::AnotherContent(format!("{item_id} is of another content in the cloud than the one that was asked for"));
                 crate::panic::lock(&self.refusals).insert(end, decide_refusal(&error));
                 return Err(error);
             }
@@ -208,7 +208,7 @@ impl ContentSource for DownloadSource<'_> {
             AnswerUse::NotCounted => {}
         }
         crate::panic::lock(&self.refusals).remove(&end);
-        // OneDrive has answered, with the asked content: what its answer to the download
+        // The cloud has answered, with the asked content: what its answer to the download
         // before this one stated is void from here on.
         self.download_states.forget_another_content(self.run);
         Ok(fetched)
@@ -223,5 +223,13 @@ impl ContentSource for DownloadSource<'_> {
         // nothing of what the download does not trust.
         self.written_up_to.store(0, Ordering::SeqCst);
         self.inner.reject_written();
+    }
+
+    fn content_hasher(&self) -> Box<dyn konedrive_cloud::ContentHasher> {
+        self.inner.content_hasher()
+    }
+
+    fn content_hasher_at(&self, offset: u64) -> Option<Box<dyn konedrive_cloud::ContentHasher>> {
+        self.inner.content_hasher_at(offset)
     }
 }

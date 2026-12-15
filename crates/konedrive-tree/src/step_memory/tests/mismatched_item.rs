@@ -1,14 +1,14 @@
-//! The item an upload left in OneDrive with other content than was sent: found by its own
+//! The item an upload left in the cloud with other content than was sent: found by its own
 //! reference, kept with its drive, and void once the folder has that item.
 
 use super::*;
 use crate::item_store::tests::listed_drive::{listed_file, reference, store_with_listed_root, write_listing_of_changes};
 use crate::item_store::StepCommitOutcome;
-use crate::model::{DriveId, OneDriveItemId, OneDriveItemReference};
+use crate::model::{DriveId, CloudItemId, CloudItemReference};
 use crate::sync_plan::ItemVersions;
 
-fn left(item: OneDriveItemReference) -> MismatchedItem {
-    MismatchedItem::of_answer(item, Some("c-h-BAD"), None)
+fn left(item: CloudItemReference) -> MismatchedItem {
+    MismatchedItem::of_answer(item, Some(&"c-h-BAD".into()), None)
 }
 
 /// A plan asks of an item a listing brought whether an upload of this folder left it: it is
@@ -19,10 +19,10 @@ fn left(item: OneDriveItemReference) -> MismatchedItem {
 fn the_item_an_upload_left_is_found_by_its_reference_with_its_file() {
     let mut store = store_with_listed_root();
     let (file, other) = (make_file(&mut store, ROOT, "report"), make_file(&mut store, ROOT, "other"));
-    let in_another_drive = OneDriveItemReference { drive_id: DriveId::new("d2").unwrap(), item_id: OneDriveItemId::new("BAD") };
+    let in_another_drive = CloudItemReference { drive_id: DriveId::new("d2").unwrap(), item_id: CloudItemId::new("BAD") };
     assert_eq!(store.step_memory().remember_mismatched_item(file, &left(reference("BAD"))).unwrap(), LeftToRemove);
     assert_eq!(store.step_memory().remember_mismatched_item(other, &left(in_another_drive.clone())).unwrap(), LeftToRemove);
-    let found = |store: &mut TreeStore, item: &OneDriveItemReference| store.step_memory().find_mismatched_item(item).unwrap();
+    let found = |store: &mut TreeStore, item: &CloudItemReference| store.step_memory().find_mismatched_item(item).unwrap();
     assert_eq!(found(&mut store, &reference("BAD")), Some(MismatchedItemUpload { mismatched_item: left(reference("BAD")), file: Some(file) }));
     assert_eq!(found(&mut store, &in_another_drive).map(|upload| upload.file), Some(Some(other)), "the same id in another drive is another item");
     assert_eq!(found(&mut store, &reference("X")), None);
@@ -68,7 +68,7 @@ fn an_item_the_folder_has_is_never_left_to_be_removed() {
 }
 
 /// A second upload of the same file leaves another item with other content: the first is
-/// in OneDrive still, and is left to remove by itself; it is not lost with the memory of
+/// in the cloud still, and is left to remove by itself; it is not lost with the memory of
 /// the file, which holds the later one.
 #[test]
 fn an_item_an_earlier_upload_of_the_file_left_is_left_to_remove_when_another_is_kept() {
@@ -82,30 +82,30 @@ fn an_item_an_earlier_upload_of_the_file_left_is_left_to_remove_when_another_is_
     assert_eq!(store.step_memory().find_mismatched_item(&reference("BAD")).unwrap(), Some(MismatchedItemUpload { mismatched_item: left(reference("BAD")), file: None }));
 }
 
-/// The removal of the item an upload left is confirmed — OneDrive removed it, or does not
-/// have it —: it is forgotten, and the row a listing made of it loses its OneDrive
+/// The removal of the item an upload left is confirmed — the cloud removed it, or does not
+/// have it —: it is forgotten, and the row a listing made of it loses its cloud
 /// version in the same transaction, stamped as a removal a step sent. A forgetting for
 /// another cause leaves that row as the listing wrote it.
 #[test]
-fn a_leftover_whose_removal_is_confirmed_takes_the_onedrive_version_of_its_listed_row() {
+fn a_leftover_whose_removal_is_confirmed_takes_the_cloud_version_of_its_listed_row() {
     let mut store = store_with_listed_root();
     let (file, other) = (make_file(&mut store, ROOT, "report"), make_file(&mut store, ROOT, "other"));
     assert_eq!(store.step_memory().remember_mismatched_item(file, &left(reference("BAD"))).unwrap(), LeftToRemove);
     assert_eq!(store.step_memory().remember_mismatched_item(other, &left(reference("WORSE"))).unwrap(), LeftToRemove);
     write_listing_of_changes(&mut store, &[listed_file("BAD", "R", "report", (0, "h-BAD"), "e-BAD"), listed_file("WORSE", "R", "other", (0, "h-W"), "e-W")]);
     let listed = |store: &mut TreeStore, id: &str| store.item_store().find_bound_item(&reference(id)).unwrap().unwrap();
-    assert!(listed(&mut store, "BAD").onedrive.is_some() && listed(&mut store, "WORSE").onedrive.is_some());
+    assert!(listed(&mut store, "BAD").cloud.is_some() && listed(&mut store, "WORSE").cloud.is_some());
     let stamp_before = listed(&mut store, "BAD").confirmed_at_count;
 
     store.step_memory().forget_removed_mismatched_item(&reference("BAD")).unwrap();
     let row = listed(&mut store, "BAD");
-    assert_eq!((row.onedrive, row.onedrive_etag, row.local, row.synced_place), (None, None, None, None), "the binding alone is left");
+    assert_eq!((row.cloud, row.cloud_item_tag, row.local, row.synced_place), (None, None, None, None), "the binding alone is left");
     assert!(row.confirmed_at_count > stamp_before, "stamped: a page fetched before the removal does not bring it back");
     assert_eq!((kept(&store, file), store.step_memory().find_mismatched_item(&reference("BAD")).unwrap()), (ItemMemory::default(), None));
 
-    // Found changed by another: forgotten, and OneDrive has it still.
+    // Found changed by another: forgotten, and the cloud has it still.
     store.step_memory().forget_mismatched_item(&reference("WORSE")).unwrap();
-    assert!(listed(&mut store, "WORSE").onedrive.is_some());
+    assert!(listed(&mut store, "WORSE").cloud.is_some());
     assert_eq!(kept(&store, other), ItemMemory::default());
 
     // Of an item no row is bound to, the forgetting is all there is.

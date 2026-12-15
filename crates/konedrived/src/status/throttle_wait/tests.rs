@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use konedrive_graph::pool::Throughput;
+use konedrive_cloud::transfer_pool::Throughput;
 
 use super::*;
 use crate::status::snapshot::SyncSnapshot;

@@ -21,9 +21,9 @@
 //! place change can run (through the `BackingDirectory` the write operations hold for
 //! it: `PlaceChanges::open_at_row_path` is for the other threads).
 //!
-//! **What the made file carries.** The empty backing file of an empty file of OneDrive
+//! **What the made file carries.** The empty backing file of an empty file of the cloud
 //! that a writer opened IS that content whole: it gets the marks of a downloaded copy
-//! (the item id, whole, the cTag) and the content's time, so that a close with nothing
+//! (the item id, whole, the content tag) and the content's time, so that a close with nothing
 //! written leaves a clean copy the row and the check at start agree on. The file made
 //! for an overwrite or a truncation holds the user's own content from its making: it
 //! gets the item id alone.
@@ -41,7 +41,7 @@
 //!
 //! **The row's time and the file's are kept the same**: whatever writes a time into the
 //! row (a truncation, a time set) gives the backing file that very time after it changed
-//! the file, so that a step towards OneDrive finds the content it was planned from by its
+//! the file, so that a step towards the cloud finds the content it was planned from by its
 //! size and time.
 //!
 //! **Tested without the rest:**
@@ -145,9 +145,9 @@ pub(super) fn decide_file_to_fill(row: &Item, new_size: Option<u64>) -> Result<F
     if row.content_presence == ContentPresence::OnDisk || content.size() == 0 || new_size == Some(0) {
         return Ok(FileToFill::Nothing);
     }
-    // A file that is not on disk is one of OneDrive's: its content has nowhere else to be.
-    let onedrive_item = row.onedrive_item.clone().ok_or(Errno::EIO)?;
-    Ok(FileToFill::Download(ItemToDownload { item: row.local_item_id, onedrive_item, content: content.clone() }))
+    // A file that is not on disk is one of the cloud's: its content has nowhere else to be.
+    let cloud_item = row.cloud_item.clone().ok_or(Errno::EIO)?;
+    Ok(FileToFill::Download(ItemToDownload { item: row.local_item_id, cloud_item, content: content.clone() }))
 }
 
 /// A file the folder shows, as an operation on its content read it in one job of the
@@ -164,7 +164,7 @@ struct ShownFile {
 /// What a backing file made for a row is made as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MadeFileContent {
-    /// The whole content of an empty file of OneDrive: the marks of a downloaded copy and
+    /// The whole content of an empty file of the cloud: the marks of a downloaded copy and
     /// the content's time.
     EmptyCopy,
     /// The user's own from its making (an overwrite, a truncation): the item id alone.
@@ -253,14 +253,14 @@ impl ItemWriteOperations {
     /// The marks `made`, the backing file made for `file`, carries as `made_as` says.
     /// Nothing for a file with no binding.
     fn mark_made_file(&self, made: &File, file: &ShownFile, made_as: MadeFileContent) -> std::io::Result<()> {
-        let Some(binding) = &file.row.onedrive_item else { return Ok(()) };
+        let Some(binding) = &file.row.cloud_item else { return Ok(()) };
         placeholder::write_item_id(made, binding.item_id.as_str())?;
         if made_as == MadeFileContent::ChangedHere {
             return Ok(());
         }
         placeholder::write_state(made, State::Hydrated)?;
-        if let ContentVersion::Hashed { ctag: Some(ctag), .. } = &file.content {
-            placeholder::write_ctag(made, ctag)?;
+        if let ContentVersion::Hashed { content_tag: Some(tag), .. } = &file.content {
+            placeholder::write_content_tag(made, tag.as_str())?;
         }
         let (mtime, mtime_nsec) = file.content.mtime();
         placeholder::set_mtime(made, to_system_time(mtime, mtime_nsec))

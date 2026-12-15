@@ -1,11 +1,11 @@
 //! The upload sessions the folder was about to open for new files, by place and time, until
 //! their address is known: the table `upload_session_openings`. A request that opens a
-//! session makes an empty file at the place in OneDrive at once; when the daemon stops
+//! session makes an empty file at the place in the cloud at once; when the daemon stops
 //! before the address is kept, the record of the opening is all that says that an empty
 //! file found there later, made within the record's times, is this folder's own.
 //!
 //! A record is of a place: a directory, named by its local item id, and a name in it,
-//! compared folded as OneDrive compares names. It names the item whose step asked while
+//! compared folded as the cloud compares names. It names the item whose step asked while
 //! that item has no other record; an item has one record at most. A record outlives the
 //! file that asked — its row gone, or its step asking at another place since — and then
 //! names no file: the empty file may still hold the name for the next one. It does not
@@ -16,7 +16,7 @@
 //! the empty file from then on ([`forget_opening_of`]); the step that read what holds the
 //! place and resolved it ([`forget_openings_at`]); and its time
 //! ([`forget_openings_before`], [`UPLOAD_SESSION_OPENING_KEPT`] after its latest try). A
-//! record says what this folder asked, not what OneDrive has, so no listing voids it.
+//! record says what this folder asked, not what the cloud has, so no listing voids it.
 
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -26,7 +26,7 @@ use crate::TreeError;
 
 /// How long a record that names no file is kept after its latest try whose outcome is not
 /// known, in seconds: longer than an abandoned empty file of an upload session was seen to
-/// live in OneDrive (a day).
+/// live in the cloud (a day).
 pub const UPLOAD_SESSION_OPENING_KEPT: i64 = 7 * 24 * 3600;
 
 /// A try of an item's step to open an upload session at a place, as it stands among the
@@ -69,7 +69,7 @@ pub struct OpeningWindow {
 }
 
 /// The step of `item` is about to open the session of a new file at `place`: written before
-/// the request. A record of the item at the same place, as OneDrive compares names, keeps
+/// the request. A record of the item at the same place, as the cloud compares names, keeps
 /// its first time; one at another place names no file from now on, and a new one is made.
 pub(super) fn remember_opening(conn: &Connection, item: LocalItemId, place: &ItemPlace, now: i64) -> Result<OpeningTry, TreeError> {
     let (directory, folded_name) = (place.parent_local_item_id.as_i64(), folded_name_value(&place.name));
@@ -135,7 +135,7 @@ pub(crate) fn list_opening_windows(conn: &Connection, place: &ItemPlace) -> Resu
 }
 
 /// The records in the directory `from` are in `to`: the binding of `from` is `to`'s now, and
-/// the empty files are where OneDrive has that directory.
+/// the empty files are where the cloud has that directory.
 pub(super) fn move_openings(conn: &Connection, from: LocalItemId, to: LocalItemId) -> Result<(), TreeError> {
     conn.prepare_cached("UPDATE upload_session_openings SET directory_local_item_id = ?2 WHERE directory_local_item_id = ?1")?.execute(params![from.as_i64(), to.as_i64()])?;
     Ok(())

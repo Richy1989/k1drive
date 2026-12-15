@@ -7,9 +7,9 @@
 //!
 //! **Answers for:** a store of any other version than
 //! this build's is rebuilt, as one that was lost is, but for the versions just before,
-//! which are brought to this build's in place where the change between them only adds or
-//! makes an index anew — a rebuild loses the pins and the activity log, which an added
-//! column or an index made from the rows is no reason for.
+//! which are brought to this build's in place where the change between them adds, renames
+//! or makes an index anew — a rebuild loses the pins and the activity log, which an added
+//! column, a renamed one or an index made from the rows is no reason for.
 //! The cases, by what the file says of itself:
 //!
 //! - *this build's version*: used as it is.
@@ -26,18 +26,28 @@
 //! The upload sessions the old tables hold are not this module's to cancel: the folder's
 //! start cancels the ones it can read before the tables go
 //! (`sync_tasks::start_order::cancel_upload_sessions_of_old_store`), so that their empty
-//! files do not hold names in OneDrive. Here they are only counted.
+//! files do not hold names in the cloud. Here they are only counted.
 //!
-//! **The migration step**: version 33 adds the columns `files_below`, `online_only_below`
-//! and `unsent_below` of `items`, counted from the rows, and the triggers that keep them, to a
-//! store of version 31. Version 32, of development builds only, had the last two and triggers
-//! that kept them: it gets the first, every count anew and the triggers of this version. A
-//! store of any older version is rebuilt.
+//! **The migration steps**, in one transaction:
+//!
+//! - version 34 renames what said OneDrive for the cloud's side: the columns
+//!   ([`decide_column_name_of_34`](crate::schema::old_store::decide_column_name_of_34)),
+//!   the indexes of `items` that named it (made anew under today's names) and the keys of
+//!   `meta` of the change feed (`delta_link`, `listing_next_link`), in a store of version
+//!   31, 32 or 33;
+//! - version 33 adds the columns `files_below`, `online_only_below` and `unsent_below` of
+//!   `items`, counted from the rows, and the triggers that keep them, to a store of version
+//!   31. Version 32, of development builds only, had the last two and triggers that kept
+//!   them: it gets the first. Every count is counted anew and the triggers are this
+//!   version's, for a store of 33 too.
+//!
+//! A store of any older version is rebuilt.
 //!
 //! **Tested without the rest:**
 // test: a_store_of_todays_version_is_used
 // test: a_store_of_an_older_version_is_rebuilt_and_never_migrated
 // test: a_store_of_a_version_before_is_migrated_in_place_and_keeps_what_it_held
+// test: a_column_of_a_store_before_34_is_named_as_the_clouds_and_any_other_keeps_its_name
 // test: a_store_of_an_unknown_version_is_rebuilt
 // test: a_file_that_is_no_database_is_rebuilt
 // test: a_store_that_cannot_be_read_for_another_reason_is_left_alone
@@ -52,12 +62,40 @@ use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension};
 
-use super::{at_version, SCHEMA_VERSION};
+use super::{at_version, cloud_indexes, SCHEMA_VERSION};
 use crate::item_store::{count_below_anew, counts_below_schema, COUNTS_BELOW_COLUMNS, COUNTS_BELOW_TRIGGERS};
 use crate::{meta, TreeError};
 
 /// The versions before this build's: those a store is brought from in place ([`migrate`]).
-const MIGRATED_VERSIONS: [&str; 2] = ["31", "32"];
+const MIGRATED_VERSIONS: [&str; 3] = ["31", "32", "33"];
+
+/// The indexes of `items` whose names said `onedrive` before version 34, dropped by
+/// [`migrate`] and made anew under today's names (`schema::cloud_indexes`).
+const INDEXES_BEFORE_34: [&str; 4] = ["items_onedrive_item", "items_onedrive_place", "items_onedrive_folded_place", "items_changed_in_onedrive"];
+
+/// The keys of `meta` version 34 renamed: (before, from 34 on).
+const META_KEYS_BEFORE_34: [(&str, &str); 2] = [("delta_link", meta::CHANGE_CURSOR), ("listing_next_link", meta::LISTING_NEXT_PAGE)];
+
+/// What a column of a store before version 34 is named from 34 on, or `None` where its name
+/// stays: OneDrive's words for the cloud's side become the cloud's — `onedrive_*` is
+/// `cloud_*`, a content's cTag (`ctag`, `*_ctag`) its content tag, an eTag (`etag`,
+/// `onedrive_etag`, `mismatched_etag`) the item's tag. Pure.
+pub(super) fn decide_column_name_of_34(column: &str) -> Option<String> {
+    let renamed = match column {
+        "onedrive_etag" => "cloud_item_tag".to_owned(),
+        "mismatched_etag" => "mismatched_item_tag".to_owned(),
+        "etag" => "item_tag".to_owned(),
+        "ctag" => "content_tag".to_owned(),
+        _ => {
+            let renamed = column.replace("onedrive_", "cloud_");
+            match renamed.strip_suffix("_ctag") {
+                Some(of) => format!("{of}_content_tag"),
+                None => renamed,
+            }
+        }
+    };
+    (renamed != column).then_some(renamed)
+}
 
 /// What the file at the store's path says of itself, before anything is changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -129,11 +167,13 @@ pub fn decide_old_store(stored: &StoredVersion) -> OldStoreDecision {
 }
 
 /// Brings the store behind `conn`, which is of one of [`MIGRATED_VERSIONS`], to this build's
-/// version: the columns of what each directory counts below it that it lacks, every count
-/// counted from the rows, and then the triggers that keep them, made anew. One transaction
-/// with the version's number: a crash or an error leaves the store at the version it had.
+/// version: version 34's renames ([`rename_for_34`]), then the columns of what each directory
+/// counts below it that it lacks, every count counted from the rows, and the triggers that
+/// keep them, made anew. One transaction with the version's number: a crash or an error
+/// leaves the store at the version it had.
 fn migrate(conn: &Connection) -> Result<(), TreeError> {
     at_version(conn, SCHEMA_VERSION, |tx| {
+        rename_for_34(tx)?;
         let has: Vec<String> = tx.prepare("SELECT name FROM pragma_table_info('items')")?.query_map([], |row| row.get(0))?.collect::<Result<_, _>>()?;
         let columns: String = COUNTS_BELOW_COLUMNS
             .iter()
@@ -145,9 +185,35 @@ fn migrate(conn: &Connection) -> Result<(), TreeError> {
     })
 }
 
+/// Version 34's renames in the store behind `tx`: every column of every table that
+/// [`decide_column_name_of_34`] names anew, the indexes [`INDEXES_BEFORE_34`] made anew
+/// under today's names, and the keys [`META_KEYS_BEFORE_34`]. SQLite rewrites the indexes,
+/// triggers and checks that name a renamed column.
+fn rename_for_34(tx: &Connection) -> Result<(), TreeError> {
+    let tables: Vec<String> = tx.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")?.query_map([], |row| row.get(0))?.collect::<Result<_, _>>()?;
+    let mut batch: String = INDEXES_BEFORE_34.iter().map(|index| format!("DROP INDEX IF EXISTS {index};")).collect();
+    for table in &tables {
+        let columns: Vec<String> = tx.prepare("SELECT name FROM pragma_table_info(?1)")?.query_map([table], |row| row.get(0))?.collect::<Result<_, _>>()?;
+        for column in &columns {
+            if let Some(renamed) = decide_column_name_of_34(column) {
+                batch.push_str(&format!("ALTER TABLE {table} RENAME COLUMN {column} TO {renamed};"));
+            }
+        }
+    }
+    batch.push_str(&cloud_indexes());
+    for (before, now) in META_KEYS_BEFORE_34 {
+        batch.push_str(&format!("UPDATE meta SET key = '{now}' WHERE key = '{before}';"));
+    }
+    Ok(tx.execute_batch(&batch)?)
+}
+
 /// Whether SQLite says of the file that it is no database, or is corrupt.
 fn is_no_database(error: &rusqlite::Error) -> bool {
     matches!(error, rusqlite::Error::SqliteFailure(failure, _) if matches!(failure.code, rusqlite::ErrorCode::NotADatabase | rusqlite::ErrorCode::DatabaseCorrupt))
+}
+
+fn has_column(conn: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
+    conn.query_row("SELECT count(*) FROM pragma_table_info(?1) WHERE name = ?2", [table, column], |row| row.get::<_, i64>(0)).map(|count| count > 0)
 }
 
 fn has_table(conn: &Connection, table: &str) -> rusqlite::Result<bool> {
@@ -190,12 +256,16 @@ pub(super) fn count_rebuild_loss(conn: &Connection) -> Option<RebuildLoss> {
     let count_all = || -> rusqlite::Result<RebuildLoss> {
         // A removal has nothing on disk; a move of what has no local object neither.
         let unsent_in_outbox = count("outbox", "WHERE kind = 'delete' OR (kind = 'move' AND handle IS NULL)")?;
+        // The binding's column: `cloud_item_id` from version 34 on, `onedrive_item_id` before.
+        let binding = if has_column(conn, "items", "cloud_item_id")? { "cloud_item_id" } else { "onedrive_item_id" };
         let unsent_in_items = count(
             "items",
-            "WHERE unsent_since IS NOT NULL AND onedrive_item_id IS NOT NULL
-               AND (local_parent_id IS NULL
-                    OR (kind = 'file' AND content_presence != 'on-disk' AND synced_parent_id IS NOT NULL
-                        AND (local_parent_id IS NOT synced_parent_id OR local_name IS NOT synced_name)))",
+            &format!(
+                "WHERE unsent_since IS NOT NULL AND {binding} IS NOT NULL
+                   AND (local_parent_id IS NULL
+                        OR (kind = 'file' AND content_presence != 'on-disk' AND synced_parent_id IS NOT NULL
+                            AND (local_parent_id IS NOT synced_parent_id OR local_name IS NOT synced_name)))"
+            ),
         )?;
         Ok(RebuildLoss {
             pins: count("pins", "")?,
@@ -239,7 +309,7 @@ pub fn find_stored_version(path: &Path) -> Result<StoredVersion, TreeError> {
 /// closed before the answer: the file is not changed, and no journal is left beside it.
 /// Empty for no file, for a store of this build's version (its sessions are gone on with, not
 /// cancelled), for a file that is no database and for tables of a shape that cannot be
-/// read: what cannot be read cannot be cancelled, and expires in OneDrive.
+/// read: what cannot be read cannot be cancelled, and expires in the cloud.
 ///
 /// Blocking. Called by the folder's start
 /// (`sync_tasks::start_order::cancel_upload_sessions_of_old_store`) BEFORE

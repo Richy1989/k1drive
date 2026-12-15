@@ -1,9 +1,9 @@
-//! What of the folder is uploaded to OneDrive at all.
+//! What of the folder is uploaded to the cloud at all.
 //!
 //! [`UploadRules`] owns the account's ignore list, as its settings share it. It touches
-//! nothing: not the disk, not the store, not the mount. The names OneDrive itself refuses are
-//! not here: they are a reason on a row ([`crate::local::names::refused`]), said where the
-//! row is decided.
+//! nothing: not the disk, not the store, not the mount. The names the cloud itself refuses are
+//! not here: they are a reason on a row (`CloudDrive::refuse_name`), said where the row is
+//! decided.
 //!
 //! What it answers:
 //!
@@ -35,7 +35,7 @@ impl UploadRules {
     }
 
     /// Whether `name`, in the folder itself, is a file manager's trash directory. None is
-    /// made: what is removed here goes to OneDrive's recycle bin, and a trash inside the
+    /// made: what is removed here goes to the cloud's recycle bin, and a trash inside the
     /// folder would be uploaded.
     pub(super) fn is_trash(&self, name: &str) -> bool {
         name.starts_with(".Trash")

@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use konedrive_graph::oauth::Endpoints;
+use konedrive_onedrive::sign_in::Endpoints;
 use konedrive_proxy::http_client::HttpClient;
 
 #[cfg(test)]

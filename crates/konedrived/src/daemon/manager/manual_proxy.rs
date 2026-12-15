@@ -61,7 +61,7 @@ impl AccountManager {
     /// `Accounts.SetProxy`: `system`, `none`, or `manual` for the manual proxy kept; refused
     /// `InvalidArgs` with the reason otherwise ([`ProxySetting::parse`]). Written to
     /// `config.toml`, then taken by the next request of every account at once, and by its
-    /// notification socket. `none` forgets the manual proxy's login, its user name and its
+    /// push channel. `none` forgets the manual proxy's login, its user name and its
     /// password, and keeps its address; `system` keeps both.
     pub(crate) async fn set_proxy(&self, asked: &str) -> Result<(), ManagerError> {
         let _changing = self.changing.lock().await;

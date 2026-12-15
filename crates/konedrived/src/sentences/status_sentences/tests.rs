@@ -76,7 +76,7 @@ fn a_take_down_names_the_folder_the_cause_and_what_the_user_can_do() {
     }
 }
 
-/// Each way a cycle with OneDrive fails, and the sync's trouble says the same of it as the
+/// Each way a cycle with the cloud fails, and the sync's trouble says the same of it as the
 /// case it holds.
 #[test]
 fn each_failure_of_a_cycle_says_what_happened() {

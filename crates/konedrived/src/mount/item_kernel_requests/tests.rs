@@ -14,7 +14,7 @@ use super::*;
 use crate::folder::disk::HOLDING;
 use crate::mount::item_attributes::to_node_id;
 use crate::mount::item_download_landing::ItemDownloadLanding;
-use crate::mount::item_fixture::{onedrive_id_of, ContentRefusal, ItemFixture, DOWNLOAD_AFTER, START_TIME};
+use crate::mount::item_fixture::{cloud_id_of, ContentRefusal, ItemFixture, DOWNLOAD_AFTER, START_TIME};
 use crate::mount::mount_take_down::TakeDownCause;
 
 const ROOT: LocalItemId = LocalItemId::ROOT;
@@ -299,14 +299,14 @@ fn a_range_of_a_file_not_on_disk_per_case() {
     assert_eq!(decide_range_origin(0, ContentDownload::None, 0, 4), RangeOrigin::Nothing);
     assert_eq!(decide_range_origin(10, ContentDownload::AnotherContent, 10, 4), RangeOrigin::Nothing, "and nothing is asked of OneDrive for it");
     // The read ends at the content's end.
-    assert_eq!(decide_range_origin(10, ContentDownload::None, 4, 100), RangeOrigin::OneDrive { from: 4, end: 10 });
-    assert_eq!(decide_range_origin(10, ContentDownload::None, 0, 4), RangeOrigin::OneDrive { from: 0, end: 4 });
+    assert_eq!(decide_range_origin(10, ContentDownload::None, 4, 100), RangeOrigin::Cloud { from: 4, end: 10 });
+    assert_eq!(decide_range_origin(10, ContentDownload::None, 0, 4), RangeOrigin::Cloud { from: 0, end: 4 });
     // A running download: only what it has surely written.
     let size = 8 * WRITTEN_BEHIND;
     assert_eq!(decide_range_origin(size, ContentDownload::WrittenUpTo(4096 + WRITTEN_BEHIND), 0, 4096), RangeOrigin::RunningDownload { from: 0, end: 4096 });
-    assert_eq!(decide_range_origin(size, ContentDownload::WrittenUpTo(4095 + WRITTEN_BEHIND), 0, 4096), RangeOrigin::OneDrive { from: 0, end: 4096 });
-    assert_eq!(decide_range_origin(size, ContentDownload::WrittenUpTo(0), 0, 4096), RangeOrigin::OneDrive { from: 0, end: 4096 }, "a download in parts says nothing of its file, and neither does one whose bytes failed the hash");
-    // A content OneDrive stated another one for: no range before the whole download was asked for anew.
+    assert_eq!(decide_range_origin(size, ContentDownload::WrittenUpTo(4095 + WRITTEN_BEHIND), 0, 4096), RangeOrigin::Cloud { from: 0, end: 4096 });
+    assert_eq!(decide_range_origin(size, ContentDownload::WrittenUpTo(0), 0, 4096), RangeOrigin::Cloud { from: 0, end: 4096 }, "a download in parts says nothing of its file, and neither does one whose bytes failed the hash");
+    // A content the cloud stated another one for: no range before the whole download was asked for anew.
     assert_eq!(decide_range_origin(10, ContentDownload::AnotherContent, 4, 100), RangeOrigin::WholeDownload { from: 4, end: 10 });
 }
 
@@ -330,8 +330,8 @@ fn a_removal_the_bridge_announces_per_case() {
 #[test]
 fn the_reading_requests_answer_what_the_rows_show() {
     let mount = Requests::new();
-    let docs = mount.fixture.show_onedrive_directory("docs").local_item_id;
-    let file = mount.fixture.show_onedrive_file("docs/a.txt", b"hello").local_item_id;
+    let docs = mount.fixture.show_cloud_directory("docs").local_item_id;
+    let file = mount.fixture.show_cloud_file("docs/a.txt", b"hello").local_item_id;
     mount.fixture.land_copy(file, b"hello");
 
     let found = mount.lookup(ROOT, "docs").unwrap();
@@ -359,7 +359,7 @@ fn the_reading_requests_answer_what_the_rows_show() {
     assert!(mount.fixture.item_handles.find_listed_items(fh).is_none(), "the directory is closed");
 
     let item_id = mount.ask(move |requests| requests.answer_getxattr(file, OsStr::new(XATTR_ITEM_ID))).unwrap();
-    assert_eq!(String::from_utf8(item_id).unwrap(), onedrive_id_of("docs/a.txt"));
+    assert_eq!(String::from_utf8(item_id).unwrap(), cloud_id_of("docs/a.txt"));
     assert!(mount.ask(move |requests| requests.answer_listxattr(file)).unwrap().is_empty(), "read by its name, and named in no list");
     assert_eq!(mount.ask(move |requests| requests.answer_getxattr(file, OsStr::new("user.other"))).err(), Some(Errno::ENODATA));
 }
@@ -383,8 +383,8 @@ fn a_request_by_a_node_whose_row_is_gone_is_stale() {
     assert_eq!(mount.queue(|requests, reply| requests.queue_truncate(LocalItemId::new(NO_ITEM_ID), None, 0, reply)).err(), stale);
     assert_eq!(mount.set_time_as(LocalItemId::new(NO_ITEM_ID), None, 5, A_PROGRAM).err(), stale);
 
-    // An item of OneDrive that was removed here keeps its row, which shows nothing.
-    let removed = mount.fixture.show_onedrive_file("gone.txt", b"gone").local_item_id;
+    // An item of the cloud that was removed here keeps its row, which shows nothing.
+    let removed = mount.fixture.show_cloud_file("gone.txt", b"gone").local_item_id;
     mount.remove("gone.txt", ItemKind::File).unwrap();
     assert!(mount.fixture.find_item(removed).is_some(), "the removal is still to be sent");
     assert_eq!(mount.getattr(removed, None).err(), stale);
@@ -438,7 +438,7 @@ fn assert_every_change_is_refused(mount: &Requests, file: LocalItemId, not_on_di
 fn a_changing_request_in_a_read_only_folder_is_refused_before_it_is_queued() {
     let mount = Requests::new();
     let file = mount.fixture.make_own_file("a.txt", b"a").local_item_id;
-    let not_on_disk = mount.fixture.show_onedrive_file("far.txt", b"far away").local_item_id;
+    let not_on_disk = mount.fixture.show_cloud_file("far.txt", b"far away").local_item_id;
     mount.fixture.access_mode_switch.switch_to_read_only();
     // A cycle holds the tree lock: a job of the write-operation thread would wait for it,
     // and its request with it.
@@ -452,14 +452,14 @@ fn a_changing_request_in_a_read_only_folder_is_refused_before_it_is_queued() {
 fn after_the_take_down_was_asked_every_change_is_refused_and_reading_goes_on() {
     let mount = Requests::new();
     let file = mount.fixture.make_own_file("a.txt", b"a").local_item_id;
-    let not_on_disk = mount.fixture.show_onedrive_file("far.txt", b"far away").local_item_id;
+    let not_on_disk = mount.fixture.show_cloud_file("far.txt", b"far away").local_item_id;
     let open = mount.fixture.make_own_file("open.txt", b"open").local_item_id;
     let writer = mount.open_to_write(open).unwrap().fh;
 
     mount.fixture.mount_take_down.ask(TakeDownCause::UndoFailed { path: "somewhere".into() });
     assert_every_change_is_refused(&mount, file, not_on_disk);
 
-    // Reading goes on, from the disk and from OneDrive.
+    // Reading goes on, from the disk and from the cloud.
     assert_eq!(mount.lookup(ROOT, "a.txt").unwrap().attributes().size, 1);
     let reader = mount.open_to_read(file).unwrap().fh;
     assert_eq!(mount.read(reader, 0, 10).unwrap(), b"a");
@@ -476,7 +476,7 @@ fn after_the_take_down_was_asked_every_change_is_refused_and_reading_goes_on() {
 #[test]
 fn a_read_of_a_backing_file_is_answered_on_the_mounts_thread() {
     let mount = Requests::new();
-    let file = mount.fixture.show_onedrive_file("a.txt", b"hello world").local_item_id;
+    let file = mount.fixture.show_cloud_file("a.txt", b"hello world").local_item_id;
     mount.fixture.land_copy(file, b"hello world");
     let opened = mount.open_to_read(file).unwrap();
     assert!(opened.keeps_cache);
@@ -492,7 +492,7 @@ fn a_read_of_a_backing_file_is_answered_on_the_mounts_thread() {
 fn a_read_of_a_file_not_on_disk_reads_its_rows_on_the_mounts_thread_and_fetches_on_the_runtime() {
     let mount = Requests::new();
     let content: Vec<u8> = (0..DOWNLOAD_AFTER as usize + (DOWNLOAD_AFTER as usize / 2)).map(|at| (at % 251) as u8).collect();
-    let row = mount.fixture.show_onedrive_file("big.bin", &content);
+    let row = mount.fixture.show_cloud_file("big.bin", &content);
     let file = row.local_item_id;
     let opened = mount.open_to_read(file).unwrap();
     assert!(matches!(mount.fixture.item_handles.find_file(opened.fh), Some(OpenItemFile::ReadingNotOnDisk { item, .. }) if item == file));
@@ -501,9 +501,9 @@ fn a_read_of_a_file_not_on_disk_reads_its_rows_on_the_mounts_thread_and_fetches_
     // Decided on the mount's thread: the range, as values.
     let Ok(ReadAnswer::Range(range)) = mount.decide_read(opened.fh, 0, 4096) else { panic!("a range to fetch") };
     assert_eq!((range.item, range.from, range.end), (file, 0, 4096));
-    assert_eq!(Some(&range.source.onedrive_item), row.onedrive_item.as_ref());
+    assert_eq!(Some(&range.source.cloud_item), row.cloud_item.as_ref());
     assert_eq!(range.source.content, local_content(&row));
-    assert_eq!(range.download_when_due, ItemToDownload { item: file, onedrive_item: row.onedrive_item.clone().unwrap(), content: local_content(&row) });
+    assert_eq!(range.download_when_due, ItemToDownload { item: file, cloud_item: row.cloud_item.clone().unwrap(), content: local_content(&row) });
     assert!(mount.list_fetched_ranges().is_empty(), "the mount's thread fetches nothing");
 
     // Fetched on the runtime. Below `download_after` no download is due.
@@ -528,7 +528,7 @@ fn a_read_of_a_file_not_on_disk_reads_its_rows_on_the_mounts_thread_and_fetches_
 #[test]
 fn a_read_of_a_small_file_not_on_disk_downloads_it_once_all_of_it_was_read() {
     let mount = Requests::new();
-    let file = mount.fixture.show_onedrive_file("small.txt", b"0123456789").local_item_id;
+    let file = mount.fixture.show_cloud_file("small.txt", b"0123456789").local_item_id;
     let fh = mount.open_to_read(file).unwrap().fh;
     assert_eq!(mount.read(fh, 0, 4).unwrap(), b"0123");
     assert!(matches!(mount.decide_read(fh, 10, 4), Ok(ReadAnswer::Bytes(bytes)) if bytes.is_empty()), "nothing past the end, and nothing fetched for it");
@@ -544,7 +544,7 @@ fn a_read_of_a_small_file_not_on_disk_downloads_it_once_all_of_it_was_read() {
 #[test]
 fn an_open_of_an_empty_file_not_on_disk_downloads_it() {
     let mount = Requests::new();
-    let file = mount.fixture.show_onedrive_file("empty.txt", b"").local_item_id;
+    let file = mount.fixture.show_cloud_file("empty.txt", b"").local_item_id;
     assert_eq!(mount.row(file).content_presence, ContentPresence::NotOnDisk);
     let fh = mount.open_to_read(file).unwrap().fh;
     mount.wait_until_on_disk(file);
@@ -554,28 +554,28 @@ fn an_open_of_an_empty_file_not_on_disk_downloads_it() {
 }
 
 #[test]
-fn a_read_through_a_handle_whose_content_onedrive_changed_is_stale() {
+fn a_read_through_a_handle_whose_content_cloud_changed_is_stale() {
     let mount = Requests::new();
-    let file = mount.fixture.show_onedrive_file("a.txt", b"the first content").local_item_id;
+    let file = mount.fixture.show_cloud_file("a.txt", b"the first content").local_item_id;
     let fh = mount.open_to_read(file).unwrap().fh;
     assert_eq!(mount.read(fh, 0, 3).unwrap(), b"the");
 
-    // OneDrive has another content, and the rows do not say so yet: the range's answer does.
+    // The cloud has another content, and the rows do not say so yet: the range's answer does.
     mount.fixture.serve_content(file, b"another content, longer");
     assert_eq!(mount.read(fh, 0, 3).err(), Some(Errno::ESTALE));
     assert!(!mount.fixture.download_states.is_downloading(file), "nothing of the other content is counted or downloaded");
 
     // The row shows nothing any more: the handle has no file to be answered from.
-    let other = mount.fixture.show_onedrive_file("b.txt", b"second").local_item_id;
+    let other = mount.fixture.show_cloud_file("b.txt", b"second").local_item_id;
     let fh = mount.open_to_read(other).unwrap().fh;
     mount.remove("b.txt", ItemKind::File).unwrap();
     assert_eq!(mount.decide_read(fh, 0, 3).err(), Some(Errno::ESTALE));
 }
 
 #[test]
-fn an_open_of_a_row_that_says_on_disk_over_no_file_mends_a_clean_row_and_reads_from_onedrive() {
+fn an_open_of_a_row_that_says_on_disk_over_no_file_mends_a_clean_row_and_reads_from_cloud() {
     let mount = Requests::new();
-    let clean = mount.fixture.show_onedrive_file("clean.txt", b"a clean copy").local_item_id;
+    let clean = mount.fixture.show_cloud_file("clean.txt", b"a clean copy").local_item_id;
     mount.fixture.land_copy(clean, b"a clean copy");
     std::fs::remove_file(mount.fixture.disk_path("clean.txt")).unwrap();
     let opened = mount.open_to_read(clean).unwrap();
@@ -593,9 +593,9 @@ fn an_open_of_a_row_that_says_on_disk_over_no_file_mends_a_clean_row_and_reads_f
 #[test]
 fn a_file_not_on_disk_is_downloaded_before_it_is_opened_for_writing() {
     let mount = Requests::new();
-    let row = mount.fixture.show_onedrive_file("w.txt", b"0123456789");
+    let row = mount.fixture.show_cloud_file("w.txt", b"0123456789");
     let file = row.local_item_id;
-    assert_eq!(mount.ask(move |requests| requests.decide_open_to_write(file)), Ok(FileToFill::Download(ItemToDownload { item: file, onedrive_item: row.onedrive_item.clone().unwrap(), content: local_content(&row) })));
+    assert_eq!(mount.ask(move |requests| requests.decide_open_to_write(file)), Ok(FileToFill::Download(ItemToDownload { item: file, cloud_item: row.cloud_item.clone().unwrap(), content: local_content(&row) })));
 
     let opened = mount.open_to_write(file).unwrap();
     assert!(!opened.keeps_cache);
@@ -613,8 +613,8 @@ fn a_file_not_on_disk_is_downloaded_before_it_is_opened_for_writing() {
 #[test]
 fn a_download_that_fails_refuses_the_open_for_writing_and_the_truncation_with_its_errno() {
     let mount = Requests::new();
-    let file = mount.fixture.show_onedrive_file("w.txt", b"0123456789").local_item_id;
-    // OneDrive does not have the content any more: stale, as the waiters of a download hear it.
+    let file = mount.fixture.show_cloud_file("w.txt", b"0123456789").local_item_id;
+    // The cloud does not have the content any more: stale, as the waiters of a download hear it.
     mount.fixture.refuse_content(file, Some(ContentRefusal::NotFound));
     assert_eq!(mount.open_to_write(file).err(), Some(Errno::ESTALE));
     assert_eq!(mount.truncate(file, None, 3).err(), Some(Errno::ESTALE));
@@ -631,7 +631,7 @@ fn a_download_that_fails_refuses_the_open_for_writing_and_the_truncation_with_it
 #[test]
 fn an_append_is_put_at_the_size_the_writers_file_has() {
     let mount = Requests::new();
-    let file = mount.fixture.show_onedrive_file("log.txt", b"line one\n").local_item_id;
+    let file = mount.fixture.show_cloud_file("log.txt", b"line one\n").local_item_id;
     mount.fixture.land_copy(file, b"line one\n");
     let fh = mount.open_to_write(file).unwrap().fh;
     // The kernel puts an append at the size getattr answered: the writer's file's, while
@@ -653,7 +653,7 @@ fn an_append_is_put_at_the_size_the_writers_file_has() {
 #[test]
 fn a_truncation_to_nothing_of_a_file_not_on_disk_downloads_nothing() {
     let mount = Requests::new();
-    let file = mount.fixture.show_onedrive_file("t.txt", b"content").local_item_id;
+    let file = mount.fixture.show_cloud_file("t.txt", b"content").local_item_id;
     assert_eq!(mount.ask(move |requests| requests.decide_truncate(file, 0)), Ok(FileToFill::Nothing));
     assert_eq!(mount.truncate(file, None, 0).unwrap().size, 0);
     assert!(mount.list_fetched_ranges().is_empty());
@@ -667,7 +667,7 @@ fn a_truncation_to_nothing_of_a_file_not_on_disk_downloads_nothing() {
 #[test]
 fn a_truncation_of_a_file_not_on_disk_downloads_it_first() {
     let mount = Requests::new();
-    let file = mount.fixture.show_onedrive_file("t.txt", b"content").local_item_id;
+    let file = mount.fixture.show_cloud_file("t.txt", b"content").local_item_id;
     assert!(matches!(mount.ask(move |requests| requests.decide_truncate(file, 3)), Ok(FileToFill::Download(to_download)) if to_download.item == file));
     assert_eq!(mount.truncate(file, None, 3).unwrap().size, 3);
     assert_eq!(mount.fixture.read_disk_file("t.txt").as_deref(), Some(&b"con"[..]));
@@ -678,7 +678,7 @@ fn a_truncation_of_a_file_not_on_disk_downloads_it_first() {
 #[test]
 fn a_file_opened_to_be_overwritten_is_cut_and_nothing_is_downloaded() {
     let mount = Requests::new();
-    let file = mount.fixture.show_onedrive_file("o.txt", b"the old content").local_item_id;
+    let file = mount.fixture.show_cloud_file("o.txt", b"the old content").local_item_id;
     let opened = mount.queue(move |requests, reply| requests.queue_open_to_overwrite(file, reply)).unwrap();
     assert!(!opened.keeps_cache);
     assert!(mount.list_fetched_ranges().is_empty());
@@ -708,7 +708,7 @@ fn a_created_file_written_and_closed_is_one_unsent_item_with_its_bytes() {
 
     let unsent: Vec<Item> = mount.fixture.list_items().into_iter().filter(|row| row.unsent_since.is_some()).collect();
     assert_eq!(unsent.iter().map(|row| row.local_item_id).collect::<Vec<_>>(), [node], "one unsent item");
-    assert!(matches!(local_content(&unsent[0]), ContentVersion::ChangedHere { size: 5, .. }) && unsent[0].onedrive_item.is_none() && unsent[0].content_before_write.is_none(), "{:?}", unsent[0]);
+    assert!(matches!(local_content(&unsent[0]), ContentVersion::ChangedHere { size: 5, .. }) && unsent[0].cloud_item.is_none() && unsent[0].content_before_write.is_none(), "{:?}", unsent[0]);
     assert_eq!(mount.fixture.read_disk_file("new.txt").as_deref(), Some(&b"hello"[..]));
     assert_eq!(mount.getattr(node, None).unwrap().size, 5);
     mount.fixture.assert_rows_and_disk_agree();
@@ -889,7 +889,7 @@ fn a_directory_is_synced_and_one_the_folder_does_not_show_has_nothing_to_sync() 
     let directory = mount.make("d", MadeKind::Directory).unwrap().entry.local_item_id();
     assert_eq!(mount.ask(move |requests| requests.answer_fsyncdir(directory)), Ok(()));
     assert_eq!(mount.ask(|requests| requests.answer_fsyncdir(ROOT)), Ok(()), "the folder itself");
-    let not_on_disk = mount.fixture.show_onedrive_directory("in-onedrive").local_item_id;
+    let not_on_disk = mount.fixture.show_cloud_directory("in-onedrive").local_item_id;
     assert_eq!(mount.ask(move |requests| requests.answer_fsyncdir(not_on_disk)), Ok(()), "a directory of OneDrive none of whose content is on disk");
     mount.remove("d", ItemKind::Directory).unwrap();
     assert_eq!(mount.ask(move |requests| requests.answer_fsyncdir(directory)), Ok(()), "a directory that is gone");
@@ -1044,7 +1044,7 @@ fn a_row_the_store_refuses_reaches_the_reply_with_the_errno_of_its_rule() {
     assert_eq!(mount.fixture.write_rows(|store| store.item_store().list_place_change_records()), [], "the record went with the undo");
 }
 
-/// A content source for a download whose item OneDrive has another content of by now:
+/// A content source for a download whose item the cloud has another content of by now:
 /// a whole fetch is answered with `size` bytes of `b'b'` under a version of their own,
 /// `served` of which come before the stream waits for ever.
 struct AnotherContentSource {
@@ -1085,12 +1085,20 @@ impl tokio::io::AsyncRead for HeldStream {
 impl crate::content_source::source::ContentSource for AnotherContentSource {
     async fn fetch(&self, _item_id: &str, from: u64, _end: Option<u64>) -> Result<crate::content_source::source::Fetched, crate::content_source::source::SourceError> {
         self.fetches.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let version = crate::content_source::source::Version { ctag: "c-new".into(), quick_xor: Some([7; konedrive_graph::quickxor::LEN]) };
+        let version = crate::content_source::source::Version { content_tag: "c-new".into(), hash: Some("h-new".into()) };
         Ok(crate::content_source::source::Fetched { served_from: from, size: Some(self.size), mtime: std::time::UNIX_EPOCH, version: Some(version), stream: Box::new(HeldStream { left: self.served }) })
+    }
+
+    fn content_hasher(&self) -> Box<dyn konedrive_cloud::ContentHasher> {
+        Box::new(konedrive_onedrive::quickxor::QuickXor::new())
+    }
+
+    fn content_hasher_at(&self, offset: u64) -> Option<Box<dyn konedrive_cloud::ContentHasher>> {
+        Some(Box::new(konedrive_onedrive::quickxor::QuickXor::at(offset)))
     }
 }
 
-/// A handle opened as one content, OneDrive with another content
+/// A handle opened as one content, the cloud with another content
 /// of the same size by now, which no listing said, and the download a read started.
 #[test]
 fn a_read_through_a_handle_is_never_answered_from_a_download_of_another_content() {
@@ -1099,12 +1107,12 @@ fn a_read_through_a_handle_is_never_answered_from_a_download_of_another_content(
     let fixture = ItemFixture::new();
     let bridge = Arc::clone(&fixture.inotify_bridge);
     let mount = Requests::downloading_from(fixture, bridge, AnotherContentSource::new(SIZE, SERVED));
-    let row = mount.fixture.show_onedrive_file("big.bin", &vec![b'a'; SIZE]);
+    let row = mount.fixture.show_cloud_file("big.bin", &vec![b'a'; SIZE]);
     let file = row.local_item_id;
     let fh = mount.open_to_read(file).unwrap().fh;
 
     // The program reads the first MiB as ranges, which makes the whole download due: the
-    // whole file is downloaded, and what OneDrive answers that download is the other content.
+    // whole file is downloaded, and what the cloud answers that download is the other content.
     assert!(mount.read(fh, 0, DOWNLOAD_AFTER as u32).unwrap().iter().all(|byte| *byte == b'a'));
     let key = DownloadKey { item: file, content: local_content(&row) };
     let deadline = Instant::now() + Duration::from_secs(20);
@@ -1136,7 +1144,7 @@ fn a_read_through_a_handle_is_never_answered_from_a_download_of_another_content(
 fn a_due_whole_download_is_not_started_again_while_downloads_end_without_landing() {
     let mount = Requests::new();
     let content = vec![b'a'; 2 << 20];
-    let file = mount.fixture.show_onedrive_file("big.bin", &content).local_item_id;
+    let file = mount.fixture.show_cloud_file("big.bin", &content).local_item_id;
     let fh = mount.open_to_read(file).unwrap().fh;
     // Its place is held on disk by what no row says: every download ends at its landing.
     mount.fixture.write_disk_file("big.bin", b"nobody's");
@@ -1159,7 +1167,7 @@ fn a_due_whole_download_is_not_started_again_while_downloads_end_without_landing
 #[test]
 fn the_reads_of_separate_opens_of_a_file_do_not_add_up() {
     let mount = Requests::new();
-    let file = mount.fixture.show_onedrive_file("big.bin", &vec![b'a'; 2 << 20]).local_item_id;
+    let file = mount.fixture.show_cloud_file("big.bin", &vec![b'a'; 2 << 20]).local_item_id;
     let count_whole_fetches = || mount.list_fetched_ranges().into_iter().filter(|fetch| fetch.1.is_none()).count();
     // More than half of `download_after` through each: two of them would reach it.
     let more_than_half = DOWNLOAD_AFTER as u32 / 2 + 1;
@@ -1184,16 +1192,16 @@ fn the_reads_of_separate_opens_of_a_file_do_not_add_up() {
 #[test]
 fn an_open_counts_toward_the_content_it_was_opened_as_alone() {
     let mount = Requests::new();
-    let file = mount.fixture.show_onedrive_file("big.bin", &vec![b'a'; 2 << 20]).local_item_id;
+    let file = mount.fixture.show_cloud_file("big.bin", &vec![b'a'; 2 << 20]).local_item_id;
     let count_whole_fetches = || mount.list_fetched_ranges().into_iter().filter(|fetch| fetch.1.is_none()).count();
     let old = mount.open_to_read(file).unwrap().fh;
     let Ok(ReadAnswer::Range(range)) = mount.decide_read(old, 0, 4096) else { panic!("a range to fetch") };
     assert_eq!(range.download_when_due.content, local_content(&mount.row(file)), "its whole download is of the content opened");
     assert_eq!(mount.read(old, 0, DOWNLOAD_AFTER as u32 - 1).unwrap().len(), DOWNLOAD_AFTER as usize - 1);
 
-    // A listing's step takes OneDrive's new content.
-    let versions = ItemVersions::of(&mount.fixture.list_onedrive_file("big.bin", &vec![b'b'; 2 << 20]));
-    assert_eq!(mount.fixture.write_rows(move |store| store.item_store().commit_take_onedrive_content(&versions, None)), StepCommitOutcome::Written);
+    // A listing's step takes the cloud's new content.
+    let versions = ItemVersions::of(&mount.fixture.list_cloud_file("big.bin", &vec![b'b'; 2 << 20]));
+    assert_eq!(mount.fixture.write_rows(move |store| store.item_store().commit_take_cloud_content(&versions, None)), StepCommitOutcome::Written);
     assert_eq!(mount.read(old, DOWNLOAD_AFTER - 1, 4096).err(), Some(Errno::ESTALE));
     let new = mount.open_to_read(file).unwrap().fh;
     assert_eq!(mount.read(new, 0, 4096).unwrap(), vec![b'b'; 4096]);
@@ -1204,7 +1212,7 @@ fn an_open_counts_toward_the_content_it_was_opened_as_alone() {
 #[test]
 fn a_reader_whose_content_landed_reads_the_backing_file_beside_a_writer_that_opened_since() {
     let mount = Requests::new();
-    let file = mount.fixture.show_onedrive_file("a.txt", b"0123456789").local_item_id;
+    let file = mount.fixture.show_cloud_file("a.txt", b"0123456789").local_item_id;
     let reader = mount.open_to_read(file).unwrap().fh;
     assert!(matches!(mount.fixture.item_handles.find_file(reader), Some(OpenItemFile::ReadingNotOnDisk { .. })));
 
@@ -1221,7 +1229,7 @@ fn a_reader_whose_content_landed_reads_the_backing_file_beside_a_writer_that_ope
 /// What a [`ScriptedDownloadSource`] answers a fetch with, where the test says so.
 #[derive(Clone, Copy)]
 enum ScriptedAnswer {
-    /// `SourceError::NotFound`: OneDrive says it has no such item.
+    /// `SourceError::NotFound`: the cloud says it has no such item.
     NoSuchItem,
     /// The true bytes, said to be of another version.
     AnotherVersion,
@@ -1279,7 +1287,7 @@ impl crate::content_source::source::ContentSource for ScriptedDownloadSource {
             Some(ScriptedAnswer::NoSuchItem) => Err(SourceError::NotFound(format!("the test said {item_id} is gone, once"))),
             Some(ScriptedAnswer::AnotherVersion) => {
                 let fetched = self.inner.fetch(item_id, from, end).await?;
-                Ok(Fetched { version: Some(Version { ctag: "c-new".into(), quick_xor: Some([7; konedrive_graph::quickxor::LEN]) }), ..fetched })
+                Ok(Fetched { version: Some(Version { content_tag: "c-new".into(), hash: Some("h-new".into()) }), ..fetched })
             }
             Some(ScriptedAnswer::OtherBytesOfSameVersion) => {
                 let fetched = self.inner.fetch(item_id, from, end).await?;
@@ -1289,19 +1297,27 @@ impl crate::content_source::source::ContentSource for ScriptedDownloadSource {
             None => self.inner.fetch(item_id, from, end).await,
         }
     }
+
+    fn content_hasher(&self) -> Box<dyn konedrive_cloud::ContentHasher> {
+        Box::new(konedrive_onedrive::quickxor::QuickXor::new())
+    }
+
+    fn content_hasher_at(&self, offset: u64) -> Option<Box<dyn konedrive_cloud::ContentHasher>> {
+        Some(Box::new(konedrive_onedrive::quickxor::QuickXor::at(offset)))
+    }
 }
 
 /// With an answer that states another version: one answer
-/// of OneDrive disagrees with the row, every later one agrees, and no listing changes
+/// of the cloud disagrees with the row, every later one agrees, and no listing changes
 /// the row.
 #[test]
-fn a_read_of_a_content_onedrive_answered_with_another_once_asks_anew_and_succeeds() {
+fn a_read_of_a_content_cloud_answered_with_another_once_asks_anew_and_succeeds() {
     const SIZE: usize = 2 << 20;
     let fixture = ItemFixture::new();
     let source = ScriptedDownloadSource::new(&fixture, ScriptedAnswer::AnotherVersion, false);
     let bridge = Arc::clone(&fixture.inotify_bridge);
     let mount = Requests::downloading_from(fixture, bridge, Arc::clone(&source) as Arc<dyn crate::content_source::source::ContentSource>);
-    let row = mount.fixture.show_onedrive_file("big.bin", &vec![b'a'; SIZE]);
+    let row = mount.fixture.show_cloud_file("big.bin", &vec![b'a'; SIZE]);
     let file = row.local_item_id;
     let key = DownloadKey { item: file, content: local_content(&row) };
     let fh = mount.open_to_read(file).unwrap().fh;
@@ -1313,7 +1329,7 @@ fn a_read_of_a_content_onedrive_answered_with_another_once_asks_anew_and_succeed
     assert!(mount.fixture.download_states.is_another_content(&key), "what that one answer stated is remembered");
     assert_eq!(source.count_fetches(), 1);
 
-    // Through the same handle: the read asks OneDrive anew, which states the asked
+    // Through the same handle: the read asks the cloud anew, which states the asked
     // content now.
     let all_a = |read: Result<Vec<u8>, Errno>| read.map(|bytes| bytes.len() == 16 && bytes.iter().all(|byte| *byte == b'a'));
     let ranges = mount.list_fetched_ranges().len();
@@ -1337,15 +1353,15 @@ fn a_read_of_a_content_onedrive_answered_with_another_once_asks_anew_and_succeed
     assert_eq!(mount.fixture.read_disk_file("big.bin").map(|bytes| bytes.len()), Some(SIZE));
 }
 
-/// The opposite: OneDrive keeps stating another content, and no listing says so.
+/// The opposite: the cloud keeps stating another content, and no listing says so.
 #[test]
-fn every_read_is_stale_and_costs_one_asking_while_onedrive_states_another_content() {
+fn every_read_is_stale_and_costs_one_asking_while_cloud_states_another_content() {
     const SIZE: usize = 2 << 20;
     let fixture = ItemFixture::new();
     let bridge = Arc::clone(&fixture.inotify_bridge);
     let source = AnotherContentSource::new(SIZE, SIZE);
     let mount = Requests::downloading_from(fixture, bridge, Arc::clone(&source) as Arc<dyn crate::content_source::source::ContentSource>);
-    let row = mount.fixture.show_onedrive_file("big.bin", &vec![b'a'; SIZE]);
+    let row = mount.fixture.show_cloud_file("big.bin", &vec![b'a'; SIZE]);
     let file = row.local_item_id;
     let key = DownloadKey { item: file, content: local_content(&row) };
     let fh = mount.open_to_read(file).unwrap().fh;
@@ -1374,13 +1390,13 @@ fn every_read_is_stale_and_costs_one_asking_while_onedrive_states_another_conten
 /// One "no such item" to the download a read started,
 /// everything after it answered truly.
 #[test]
-fn a_read_of_an_item_onedrive_did_not_have_once_goes_on_as_ranges() {
+fn a_read_of_an_item_cloud_did_not_have_once_goes_on_as_ranges() {
     const SIZE: usize = 2 << 20;
     let fixture = ItemFixture::new();
     let source = ScriptedDownloadSource::new(&fixture, ScriptedAnswer::NoSuchItem, false);
     let bridge = Arc::clone(&fixture.inotify_bridge);
     let mount = Requests::downloading_from(fixture, bridge, Arc::clone(&source) as Arc<dyn crate::content_source::source::ContentSource>);
-    let row = mount.fixture.show_onedrive_file("big.bin", &vec![b'a'; SIZE]);
+    let row = mount.fixture.show_cloud_file("big.bin", &vec![b'a'; SIZE]);
     let file = row.local_item_id;
     let fh = mount.open_to_read(file).unwrap().fh;
     assert_eq!(mount.read(fh, 0, DOWNLOAD_AFTER as u32).map(|bytes| bytes.len()), Ok(DOWNLOAD_AFTER as usize));
@@ -1406,7 +1422,7 @@ fn a_read_is_not_answered_from_a_downloads_file_once_its_bytes_failed_the_hash()
     let source = ScriptedDownloadSource::new(&fixture, ScriptedAnswer::OtherBytesOfSameVersion, true);
     let bridge = Arc::clone(&fixture.inotify_bridge);
     let mount = Requests::downloading_from(fixture, bridge, Arc::clone(&source) as Arc<dyn crate::content_source::source::ContentSource>);
-    let row = mount.fixture.show_onedrive_file("big.bin", &vec![b'a'; SIZE]);
+    let row = mount.fixture.show_cloud_file("big.bin", &vec![b'a'; SIZE]);
     let file = row.local_item_id;
     let key = DownloadKey { item: file, content: local_content(&row) };
     let fh = mount.open_to_read(file).unwrap().fh;
@@ -1431,14 +1447,14 @@ fn a_read_is_not_answered_from_a_downloads_file_once_its_bytes_failed_the_hash()
 }
 
 /// A content is remembered as another one, read A asks for
-/// the whole download, and OneDrive has not answered it when reads B and C come.
+/// the whole download, and the cloud has not answered it when reads B and C come.
 fn read_a_remembered_content_while_its_download_has_no_answer(agrees: bool) {
     const SIZE: usize = 2 << 20;
     let fixture = ItemFixture::new();
     let source = ScriptedDownloadSource::new(&fixture, ScriptedAnswer::AnotherVersion, true);
     let bridge = Arc::clone(&fixture.inotify_bridge);
     let mount = Requests::downloading_from(fixture, bridge, Arc::clone(&source) as Arc<dyn crate::content_source::source::ContentSource>);
-    let row = mount.fixture.show_onedrive_file("big.bin", &vec![b'a'; SIZE]);
+    let row = mount.fixture.show_cloud_file("big.bin", &vec![b'a'; SIZE]);
     let file = row.local_item_id;
     let key = DownloadKey { item: file, content: local_content(&row) };
     let fh = mount.open_to_read(file).unwrap().fh;
@@ -1495,19 +1511,19 @@ fn read_a_remembered_content_while_its_download_has_no_answer(agrees: bool) {
 }
 
 #[test]
-fn reads_of_a_remembered_content_join_its_download_until_onedrive_has_answered() {
+fn reads_of_a_remembered_content_join_its_download_until_cloud_has_answered() {
     read_a_remembered_content_while_its_download_has_no_answer(true);
     read_a_remembered_content_while_its_download_has_no_answer(false);
 }
 
 #[test]
-fn while_onedrive_asks_to_wait_what_needs_its_content_fails_at_once_and_the_rest_is_answered() {
+fn while_cloud_asks_to_wait_what_needs_its_content_fails_at_once_and_the_rest_is_answered() {
     let mount = Requests::new();
-    let on_disk = mount.fixture.show_onedrive_file("here.txt", b"0123456789").local_item_id;
+    let on_disk = mount.fixture.show_cloud_file("here.txt", b"0123456789").local_item_id;
     let fh_on_disk = mount.open_to_read(on_disk).unwrap().fh;
     assert_eq!(mount.read(fh_on_disk, 0, 100).unwrap(), b"0123456789");
     mount.wait_until_on_disk(on_disk);
-    let file = mount.fixture.show_onedrive_file("away.xlsx", b"abcdefghij").local_item_id;
+    let file = mount.fixture.show_cloud_file("away.xlsx", b"abcdefghij").local_item_id;
     let fetched = mount.list_fetched_ranges().len();
 
     let fh = mount.open_to_read(file).unwrap().fh;
@@ -1529,7 +1545,7 @@ fn while_onedrive_asks_to_wait_what_needs_its_content_fails_at_once_and_the_rest
 
     // After the wait the same read is answered.
     mount.fixture.start_throttle_wait(0);
-    let other = mount.fixture.show_onedrive_file("later.txt", b"klmnopqrst").local_item_id;
+    let other = mount.fixture.show_cloud_file("later.txt", b"klmnopqrst").local_item_id;
     let fh = mount.open_to_read(other).unwrap().fh;
     assert_eq!(mount.read(fh, 0, 4).unwrap(), b"klmn");
 }

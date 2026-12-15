@@ -9,14 +9,14 @@
 //!
 //! **Tested without the rest**, over a store in memory and a temporary backing directory:
 // test: a_path_outside_the_folder_and_a_path_the_folder_does_not_show_are_refused
-// test: an_item_with_no_binding_is_not_in_onedrive
+// test: an_item_with_no_binding_is_not_in_cloud
 // test: a_download_asked_by_path_is_the_items_download_and_is_awaited
 // test: a_directory_is_freed_file_by_file_each_by_its_own_decision
 // test: a_pin_is_set_by_the_stores_job_and_the_plan_woken
 // test: the_status_of_a_path_is_the_rows_sync_state_its_pin_and_what_runs_for_it
 // test: a_directory_is_downloaded_file_by_file_and_a_failure_is_said_after_the_rest
 // test: a_free_up_after_the_thread_stopped_is_refused
-// test: a_download_asked_by_path_while_onedrive_asks_to_wait_is_refused_with_the_time_left
+// test: a_download_asked_by_path_while_cloud_asks_to_wait_is_refused_with_the_time_left
 // test: the_nearest_mark_at_a_path_or_above_it_says_whether_a_pin_holds_for_it
 // test: what_a_free_up_would_decide_is_what_the_free_up_then_does
 // test: the_unfinished_downloads_are_listed_by_path_with_their_size_and_checkpoint
@@ -24,7 +24,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use konedrive_tree::{ContentPresence, FileSyncState, Item, ItemKind, LocalItemId, OneDriveItemReference, PinChange, PinnedTotal, Store, TreeError};
+use konedrive_tree::{ContentPresence, FileSyncState, Item, ItemKind, LocalItemId, CloudItemReference, PinChange, PinnedTotal, Store, TreeError};
 use tokio::sync::oneshot;
 
 use super::item_free_up::FreeUpDecision;
@@ -47,8 +47,8 @@ const FILES_AT_ONCE: usize = 500;
 pub(crate) struct ItemPathStatus {
     pub(crate) item: LocalItemId,
     pub(crate) kind: ItemKind,
-    /// The binding: what `WebUrl` asks OneDrive by.
-    pub(crate) onedrive_item: OneDriveItemReference,
+    /// The binding: what `WebUrl` asks the cloud by.
+    pub(crate) cloud_item: CloudItemReference,
     /// `None` for a directory.
     pub(crate) sync_state: Option<FileSyncState>,
     /// Whether a pin holds for the item: the nearest mark at it or above it is a pin.
@@ -60,7 +60,7 @@ pub(crate) struct ItemPathStatus {
 impl ItemPathStatus {
     /// What `user.konedrive.state` says of the item (`item_lookup::decide_state_attribute`
     /// of `sync_state` and `is_downloading`): what `Files.Menu` shows a file as. `None`
-    /// for a directory and for a file that is no file of OneDrive's.
+    /// for a directory and for a file that is no file of the cloud's.
     pub(crate) fn find_state_attribute(&self) -> Option<konedrive_fs::placeholder::State> {
         super::item_lookup::decide_state_attribute(self.sync_state, self.is_downloading)
     }
@@ -77,11 +77,11 @@ pub(super) fn count_freed_copy(freed: FreedSpace, copy: FreedCopy) -> FreedSpace
 }
 
 /// The file `item` as a download is asked for: `None` for what has nothing to download —
-/// a directory, a file whose content is on disk, an item OneDrive does not have. Pure.
+/// a directory, a file whose content is on disk, an item the cloud does not have. Pure.
 pub(super) fn find_file_to_download(item: &Item) -> Option<ItemToDownload> {
     let content = item.local.as_ref()?.content.clone()?;
     let is_not_on_disk = item.kind == ItemKind::File && item.content_presence == ContentPresence::NotOnDisk;
-    Some(ItemToDownload { item: item.local_item_id, onedrive_item: item.onedrive_item.clone().filter(|_| is_not_on_disk)?, content })
+    Some(ItemToDownload { item: item.local_item_id, cloud_item: item.cloud_item.clone().filter(|_| is_not_on_disk)?, content })
 }
 
 fn to_refusal(error: TreeError) -> FilesRefusal {
@@ -124,16 +124,16 @@ impl ItemFilesInterface {
         Self { folder, store, download_states, downloader, free_up, item_handles, write_operation_thread, sync_plan_wake, inotify_bridge, running_steps }
     }
 
-    /// The item of OneDrive the folder shows at `path`, a full path, with whether a pin
+    /// The item of the cloud the folder shows at `path`, a full path, with whether a pin
     /// holds for it: by `ItemReader::find_item_by_path`, the one reader that turns a path
     /// into an item, on the store's reading connection.
-    async fn find_onedrive_item(&self, path: &Path) -> Result<(Item, bool), FilesRefusal> {
+    async fn find_cloud_item(&self, path: &Path) -> Result<(Item, bool), FilesRefusal> {
         let relative = path.strip_prefix(&self.folder).map(Path::to_owned).map_err(|_| FilesRefusal::OutsideFolder(path.to_owned()))?;
         let read = self.store.read_items(move |reader| {
-            let Some(item) = reader.find_item_by_path(&relative)?.filter(|item| item.onedrive_item.is_some()) else { return Ok(None) };
+            let Some(item) = reader.find_item_by_path(&relative)?.filter(|item| item.cloud_item.is_some()) else { return Ok(None) };
             Ok(Some((reader.is_pinned(item.local_item_id)?, item)))
         });
-        let (is_pinned, item) = read.await.map_err(to_refusal)?.ok_or(FilesRefusal::NotInOneDrive)?;
+        let (is_pinned, item) = read.await.map_err(to_refusal)?.ok_or(FilesRefusal::NotInCloud)?;
         Ok((item, is_pinned))
     }
 
@@ -145,17 +145,17 @@ impl ItemFilesInterface {
 
     /// The status of `path`, a full path: the item by `ItemReader::find_item_by_path` on
     /// the store's reading connection, its pin (`is_pinned`), and what runs for it.
-    /// `OutsideFolder` for a path that is not below the folder, `NotInOneDrive` for a name
+    /// `OutsideFolder` for a path that is not below the folder, `NotInCloud` for a name
     /// the folder does not show and for an item with no binding.
     pub(crate) async fn find_path_status(&self, path: &Path) -> Result<ItemPathStatus, FilesRefusal> {
-        let (item, is_pinned) = self.find_onedrive_item(path).await?;
-        let Some(onedrive_item) = item.onedrive_item.clone() else { return Err(FilesRefusal::NotInOneDrive) };
+        let (item, is_pinned) = self.find_cloud_item(path).await?;
+        let Some(cloud_item) = item.cloud_item.clone() else { return Err(FilesRefusal::NotInCloud) };
         let id = item.local_item_id;
-        Ok(ItemPathStatus { item: id, kind: item.kind, onedrive_item, sync_state: item.file_sync_state(), is_pinned, is_downloading: self.download_states.is_downloading(id), is_open_for_writing: self.item_handles.is_open_for_writing(id) })
+        Ok(ItemPathStatus { item: id, kind: item.kind, cloud_item, sync_state: item.file_sync_state(), is_pinned, is_downloading: self.download_states.is_downloading(id), is_open_for_writing: self.item_handles.is_open_for_writing(id) })
     }
 
     /// Asks for the download of each of `files` and waits for them all: the first
-    /// failure, when there is one, after the rest was waited for. While OneDrive asks the
+    /// failure, when there is one, after the rest was waited for. While the cloud asks the
     /// account to wait no download is started, and one that runs is given up
     /// (`ItemDownloader::download`): [`FilesRefusal::ThrottleWait`].
     async fn download_files(&self, files: Vec<ItemToDownload>) -> Result<(), FilesRefusal> {
@@ -171,7 +171,7 @@ impl ItemFilesInterface {
         for heard in asked {
             let downloaded = match heard.await {
                 Ok(Ok(())) => Ok(()),
-                // Not started, or given up: OneDrive asked the account to wait.
+                // Not started, or given up: the cloud asked the account to wait.
                 Ok(Err(THROTTLE_WAIT_ERRNO)) => Err(FilesRefusal::ThrottleWait { seconds_left: self.downloader.throttle_wait().seconds_left() }),
                 Ok(Err(errno)) => Err(FilesRefusal::Io(format!("the download failed: {}", std::io::Error::from_raw_os_error(errno)))),
                 Err(_) => Err(FilesRefusal::Io("the download was given up".into())),
@@ -186,7 +186,7 @@ impl ItemFilesInterface {
     /// (`ItemReader::list_shown_files_below`), a part of them at a time. A file whose
     /// content is on disk has nothing to download.
     pub(crate) async fn download(&self, path: &Path) -> Result<(), FilesRefusal> {
-        let (item, _) = self.find_onedrive_item(path).await?;
+        let (item, _) = self.find_cloud_item(path).await?;
         if item.kind == ItemKind::File {
             return self.download_files(find_file_to_download(&item).into_iter().collect()).await;
         }
@@ -230,7 +230,7 @@ impl ItemFilesInterface {
     /// directory, each as one job of the write-operation thread
     /// (`ItemFreeUp::free_downloaded_copy`); what was freed and what was left.
     pub(crate) async fn free_up(&self, path: &Path) -> Result<FreedSpace, FilesRefusal> {
-        let (item, _) = self.find_onedrive_item(path).await?;
+        let (item, _) = self.find_cloud_item(path).await?;
         self.free_up_below(&item).await
     }
 
@@ -251,7 +251,7 @@ impl ItemFilesInterface {
     /// whether an exception is below it). Answers whether a mark changed: `false` where a
     /// pin held for the item already, or held not, and there was no mark below it.
     pub(crate) async fn set_pin(&self, path: &Path, is_pinned: bool) -> Result<bool, FilesRefusal> {
-        let (item, _) = self.find_onedrive_item(path).await?;
+        let (item, _) = self.find_cloud_item(path).await?;
         let id = item.local_item_id;
         match self.store.call(move |store| store.item_store().set_item_pin(id, is_pinned)).await.map_err(to_refusal)? {
             PinChange::Written => {
@@ -268,7 +268,7 @@ impl ItemFilesInterface {
                 Ok(true)
             }
             PinChange::AlreadySo => Ok(false),
-            PinChange::NoBinding | PinChange::NoItem => Err(FilesRefusal::NotInOneDrive),
+            PinChange::NoBinding | PinChange::NoItem => Err(FilesRefusal::NotInCloud),
         }
     }
 
@@ -283,7 +283,7 @@ impl ItemFilesInterface {
     /// `NothingToFree`, whatever keeps it, as the free-up answers it
     /// (`item_free_up::find_copy_on_disk`).
     pub(crate) async fn decide_free_up(&self, path: &Path, is_pin_taken_off: bool) -> Result<FreeUpDecision, FilesRefusal> {
-        let (item, is_pinned) = self.find_onedrive_item(path).await?;
+        let (item, is_pinned) = self.find_cloud_item(path).await?;
         let id = item.local_item_id;
         let is_pinned = is_pinned && !is_pin_taken_off;
         Ok(match (item.kind, super::item_free_up::find_copy_on_disk(&item)) {
@@ -352,12 +352,12 @@ pub(crate) enum FilesRefusal {
     /// through a link to its folder is not below it either.
     #[error("not inside this folder")]
     OutsideFolder(PathBuf),
-    /// A file or directory that is not in OneDrive yet, or a name the folder does not have.
+    /// A file or directory that is not in the cloud yet, or a name the folder does not have.
     #[error("not in OneDrive")]
-    NotInOneDrive,
+    NotInCloud,
     #[error("{0}")]
     Io(String),
-    /// A download was asked for while OneDrive asks the account to wait: nothing is
+    /// A download was asked for while the cloud asks the account to wait: nothing is
     /// downloaded until the wait, of which this many seconds are left, is over.
     #[error("OneDrive asked to wait: {seconds_left} s left, and nothing is downloaded until then")]
     ThrottleWait { seconds_left: u32 },

@@ -1,10 +1,10 @@
 //! Convergence: rows and a directory that agree; then what can happen while no daemon runs,
 //! at random; the check; and then the promise of the check, asked each time:
 //!
-//! - no row is removed whose item OneDrive has, and none is moved
-//!   ([`assert_no_item_of_onedrive_is_removed_or_moved`]);
-//! - the plan made from the rows the check left, with what OneDrive has in them, has no
-//!   step towards OneDrive that is a removal or a move: nobody removed or moved anything
+//! - no row is removed whose item the cloud has, and none is moved
+//!   ([`assert_no_item_of_cloud_is_removed_or_moved`]);
+//! - the plan made from the rows the check left, with what the cloud has in them, has no
+//!   step towards the cloud that is a removal or a move: nobody removed or moved anything
 //!   through the mount ([`Folder::assert_plan_sends_no_removal_or_move`]);
 //! - a file its row says is a clean copy holds the bytes that were agreed on;
 //! - every entry on disk has a row at its path, of its kind, size and time;
@@ -19,19 +19,19 @@
 //!   change is undone or finished exactly: the rows and the names on disk are as before it,
 //!   or have the one row the operation would have written;
 //! - *a rebuilt store*: the rows are lost, the check makes them from the disk, and a
-//!   listing then says what OneDrive has. Before it the edits are copies with their marks,
+//!   listing then says what the cloud has. Before it the edits are copies with their marks,
 //!   second names and writes, which leave ids that several entries carry;
 //! - nothing.
 //!
 //! The edits by hand are what a person does with a file manager and a shell: make, write,
 //! move (also over a file), remove, copy with the marks (`cp -a`, of a file and of a
-//! directory), a second name of a file (`ln`), a copy of a file of OneDrive put back with
+//! directory), a second name of a file (`ln`), a copy of a file of the cloud put back with
 //! its marks — the content agreed on, or an older one of the same size and time, which
-//! only its cTag mark tells —, a file or a directory at the name of a file that is not
+//! only its content tag mark tells —, a file or a directory at the name of a file that is not
 //! downloaded. One round in four begins with a check that cannot read a directory chosen
 //! at random: the rows in it and below it are as they were. Between the rounds the rows are
 //! changed as a daemon would: an item of the user's own is sent and agreed on, and a file
-//! of OneDrive that is not downloaded appears.
+//! of the cloud that is not downloaded appears.
 
 use std::collections::HashMap;
 use std::fs;
@@ -41,7 +41,7 @@ use std::path::{Path, PathBuf};
 use konedrive_tree::{ContentPresence, Item, ItemKind, LocalItemId, MadeEntryOwner, PlaceChangeRecord};
 
 use super::unread_parts::is_root;
-use super::{assert_no_item_of_onedrive_is_removed_or_moved, bindings, content, folder, left, set_mtime, Folder, MTIME};
+use super::{assert_no_item_of_cloud_is_removed_or_moved, bindings, content, folder, left, set_mtime, Folder, MTIME};
 use crate::folder::disk::make_aside_entry_name;
 
 /// Numbers that are the same at every run: xorshift, from a seed.
@@ -70,13 +70,13 @@ const NAMES: [&str; 8] = ["a.txt", "b.txt", "c.bin", "notes", "box", "x.tmp", "r
 /// How deep the edits build.
 const DEPTH: usize = 4;
 
-/// What the test knows beside the folder: the bytes each file of OneDrive was agreed on
+/// What the test knows beside the folder: the bytes each file of the cloud was agreed on
 /// with, and a time no file was written at yet.
 struct World {
     f: Folder,
     numbers: Numbers,
     agreed_bytes: HashMap<String, Vec<u8>>,
-    next_onedrive_id: usize,
+    next_cloud_id: usize,
     next_mtime: i64,
 }
 
@@ -111,7 +111,7 @@ fn copy_directory_with_marks(f: &Folder, from: &Path, to: &Path) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Edits {
     Any,
-    /// Before a rebuilt store: what leaves an item where OneDrive has it — copies with the
+    /// Before a rebuilt store: what leaves an item where the cloud has it — copies with the
     /// marks, second names, writes, new files. A move by hand of the one entry that carries
     /// an id is the plan's to answer once the rows are made from the marks, not the check's.
     KeepingPlaces,
@@ -120,14 +120,14 @@ enum Edits {
 impl World {
     fn new(seed: u64) -> Self {
         let mut f = folder();
-        f.onedrive_directory("docs", "D");
+        f.cloud_directory("docs", "D");
         f.copy("docs/a.txt", b"aaa", "A");
         f.not_downloaded("docs/remote.bin", 9, "R");
         f.own_directory("mine");
         f.own_file("mine/own.txt", b"own!");
         f.own_file("top.txt", b"top-5");
         let agreed_bytes = HashMap::from([("A".to_owned(), b"aaa".to_vec()), ("R".to_owned(), b"remote-9!".to_vec())]);
-        World { f, numbers: Numbers(seed), agreed_bytes, next_onedrive_id: 0, next_mtime: MTIME + 1000 }
+        World { f, numbers: Numbers(seed), agreed_bytes, next_cloud_id: 0, next_mtime: MTIME + 1000 }
     }
 
     /// A time no file was written at yet: an edit is told by it, as a real one is.
@@ -207,12 +207,12 @@ impl World {
                 let Some(from) = self.numbers.pick(&files) else { return };
                 self.f.link(from, &new_path);
             }
-            // A copy of a file of OneDrive put back with its marks, where its row is or
+            // A copy of a file of the cloud put back with its marks, where its row is or
             // anywhere: the content agreed on, or an older one of the same size and time.
             8 | 10 => {
-                let bound: Vec<Item> = self.f.rows().into_iter().filter(|row| row.kind == ItemKind::File && row.onedrive_item.is_some()).collect();
+                let bound: Vec<Item> = self.f.rows().into_iter().filter(|row| row.kind == ItemKind::File && row.cloud_item.is_some()).collect();
                 let Some(row) = self.numbers.pick(&bound).cloned() else { return };
-                let id = row.onedrive_item.as_ref().unwrap().item_id.as_str().to_owned();
+                let id = row.cloud_item.as_ref().unwrap().item_id.as_str().to_owned();
                 let Some(agreed) = self.agreed_bytes.get(&id).cloned() else { return };
                 let own_path = self.f.store.item_store().find_path(row.local_item_id).unwrap();
                 let at = match (own_path, self.numbers.below(4)) {
@@ -226,7 +226,7 @@ impl World {
                 self.f.write(&at, &bytes);
                 self.f.mark_copy(&at, &id);
                 if is_older {
-                    xattr::set(self.f.disk(&at), konedrive_fs::placeholder::XATTR_CTAG, b"c-older").unwrap();
+                    xattr::set(self.f.disk(&at), konedrive_fs::placeholder::XATTR_CONTENT_TAG, b"c-older").unwrap();
                 }
                 // The time of the copy it was: a row that knows a content knows this time.
                 let mtime = content(&row).map(|content| content.mtime().0);
@@ -251,21 +251,21 @@ impl World {
     }
 
     /// What a daemon does to the rows between two stops: some items of the user's own are
-    /// sent and agreed on, and some files of OneDrive that are not downloaded appear.
+    /// sent and agreed on, and some files of the cloud that are not downloaded appear.
     fn change_rows_as_a_daemon(&mut self) {
         for row in self.f.rows() {
             let Some(place) = row.local.as_ref().and_then(|local| local.place.as_ref()) else { continue };
-            // Where OneDrive has the directory it is in: an item is sent into nothing else.
+            // Where the cloud has the directory it is in: an item is sent into nothing else.
             let directory = self.f.item(place.parent_local_item_id);
-            let is_directory_where_onedrive_has_it = directory.onedrive.is_some() && directory.local.as_ref().map(|local| &local.place) == directory.onedrive.as_ref().map(|onedrive| &onedrive.place);
-            if !is_directory_where_onedrive_has_it {
+            let is_directory_where_cloud_has_it = directory.cloud.is_some() && directory.local.as_ref().map(|local| &local.place) == directory.cloud.as_ref().map(|cloud| &cloud.place);
+            if !is_directory_where_cloud_has_it {
                 continue;
             }
             let path = self.f.store.item_store().find_path(row.local_item_id).unwrap().unwrap();
             // Sent and agreed on: a file with one name, or a directory.
-            if row.onedrive_item.is_none() && self.numbers.below(3) == 0 {
-                self.next_onedrive_id += 1;
-                let id = format!("N{}", self.next_onedrive_id);
+            if row.cloud_item.is_none() && self.numbers.below(3) == 0 {
+                self.next_cloud_id += 1;
+                let id = format!("N{}", self.next_cloud_id);
                 match row.kind {
                     ItemKind::File if fs::metadata(self.f.disk(&path)).unwrap().nlink() == 1 => {
                         self.f.agree(row.local_item_id, &id);
@@ -279,10 +279,10 @@ impl World {
                     }
                 }
             }
-            // A file of OneDrive appears in a directory of OneDrive, not downloaded.
-            if row.kind == ItemKind::Directory && row.onedrive.is_some() && self.numbers.below(4) == 0 && path.components().count() < DEPTH {
-                self.next_onedrive_id += 1;
-                let id = format!("N{}", self.next_onedrive_id);
+            // A file of the cloud appears in a directory of the cloud, not downloaded.
+            if row.kind == ItemKind::Directory && row.cloud.is_some() && self.numbers.below(4) == 0 && path.components().count() < DEPTH {
+                self.next_cloud_id += 1;
+                let id = format!("N{}", self.next_cloud_id);
                 let rel = path.join(format!("remote-{id}.bin"));
                 if self.f.row(&rel).is_none() && !is_there(&self.f, &rel) {
                     self.f.not_downloaded(rel.to_str().unwrap(), 9, &id);
@@ -365,7 +365,7 @@ impl World {
                 let not_downloaded: Vec<Item> = self.f.rows().into_iter().filter(|row| row.kind == ItemKind::File && row.local.is_some() && row.content_presence == ContentPresence::NotOnDisk && row.unsent_since.is_none()).collect();
                 let Some(row) = self.numbers.pick(&not_downloaded).cloned() else { return AfterDeath::AsBefore };
                 let path = self.f.store.item_store().find_path(row.local_item_id).unwrap().unwrap();
-                let (Some(downloaded), Some(reference)) = (content(&row), row.onedrive_item.clone()) else { return AfterDeath::AsBefore };
+                let (Some(downloaded), Some(reference)) = (content(&row), row.cloud_item.clone()) else { return AfterDeath::AsBefore };
                 let Some(bytes) = self.agreed_bytes.get(reference.item_id.as_str()).cloned() else { return AfterDeath::AsBefore };
                 if is_there(&self.f, &path) || !is_directory(&self.f, path.parent().unwrap()) || bytes.len() as u64 != downloaded.size() {
                     return AfterDeath::AsBefore;
@@ -388,7 +388,7 @@ impl World {
     fn assert_clean_copies_hold_what_was_agreed_on(&mut self, said: &str) {
         for row in self.f.rows() {
             let is_said_clean = row.kind == ItemKind::File && row.content_presence == ContentPresence::OnDisk && row.synced_content.is_some() && content(&row) == row.synced_content;
-            let (true, Some(reference), Some(path)) = (is_said_clean, &row.onedrive_item, self.f.store.item_store().find_path(row.local_item_id).unwrap()) else { continue };
+            let (true, Some(reference), Some(path)) = (is_said_clean, &row.cloud_item, self.f.store.item_store().find_path(row.local_item_id).unwrap()) else { continue };
             let (Some(agreed), true) = (self.agreed_bytes.get(reference.item_id.as_str()), fs::metadata(self.f.disk(&path)).unwrap().nlink() == 1) else { continue };
             assert_eq!(&fs::read(self.f.disk(&path)).unwrap(), agreed, "{said}: {path:?} is said to be a clean copy and holds other bytes");
         }
@@ -446,7 +446,7 @@ fn run_rounds(seed: u64, rounds: usize) {
             let findings = f.check();
             fs::set_permissions(f.disk(&locked), fs::Permissions::from_mode(0o755)).unwrap();
             let after = f.rows();
-            assert_no_item_of_onedrive_is_removed_or_moved(&before, &after);
+            assert_no_item_of_cloud_is_removed_or_moved(&before, &after);
             assert!(findings.has_unread_part() && left(&findings).contains(&locked), "{}", said("the directory that was not read is said"));
             for row in &after {
                 if let Some(was) = below.get(&row.local_item_id) {
@@ -460,15 +460,15 @@ fn run_rounds(seed: u64, rounds: usize) {
             f.assert_plan_sends_no_removal_or_move(&said("after a check that could not read a directory"));
         }
 
-        let onedrive = is_store_rebuilt.then(|| world.f.rebuild_store());
+        let cloud = is_store_rebuilt.then(|| world.f.rebuild_store());
         let before = world.f.rows();
         let findings = world.f.check();
         let after = world.f.rows();
-        match onedrive {
-            // What OneDrive has comes with the listing that follows a rebuilt store.
-            Some(onedrive) => world.f.write_listing(&onedrive),
+        match cloud {
+            // What the cloud has comes with the listing that follows a rebuilt store.
+            Some(cloud) => world.f.write_listing(&cloud),
             None => {
-                assert_no_item_of_onedrive_is_removed_or_moved(&before, &after);
+                assert_no_item_of_cloud_is_removed_or_moved(&before, &after);
                 assert!(bindings(&after).len() >= bindings(&before).len(), "{}", said("the items OneDrive has are fewer"));
             }
         }
@@ -502,7 +502,7 @@ fn run_rounds(seed: u64, rounds: usize) {
 }
 
 #[test]
-fn rows_and_disk_converge_after_deaths_rebuilt_stores_and_edits_by_hand_and_nothing_is_removed_or_moved_in_onedrive() {
+fn rows_and_disk_converge_after_deaths_rebuilt_stores_and_edits_by_hand_and_nothing_is_removed_or_moved_in_cloud() {
     for seed in [0x9e37_79b9_7f4a_7c15, 0xdaa6_6d2c_7ddf_743f, 0x0123_4567_89ab_cdef, 0xfeed_face_cafe_beef, 0x5151_5151_a1a1_a1a1, 0x0bad_c0de_dead_10cc] {
         run_rounds(seed, 40);
     }

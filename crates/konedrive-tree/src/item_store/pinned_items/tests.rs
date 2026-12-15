@@ -5,7 +5,7 @@ use crate::{StepCommitOutcome, TreeStore};
 
 const ROOT: LocalItemId = LocalItemId::ROOT;
 
-/// The item `item_id` of OneDrive, listed already, is shown by the folder: its local item id.
+/// The item `item_id` of the cloud, listed already, is shown by the folder: its local item id.
 fn show(store: &mut TreeStore, item_id: &str) -> LocalItemId {
     let row = store.item_store().find_bound_item(&crate::item_store::tests::listed_drive::reference(item_id)).unwrap().unwrap();
     assert_eq!(store.item_store().commit_show_item(&ItemVersions::of(&row), false).unwrap(), StepCommitOutcome::Written);
@@ -37,7 +37,7 @@ fn a_pin_holds_for_the_item_it_is_on_and_for_all_the_folder_shows_below_it() {
     assert!(!store.item_store().is_pinned(ROOT).unwrap());
     assert!(!store.item_store().is_pinned(LocalItemId::new(99)).unwrap(), "no row");
 
-    // A file the user made in the pinned directory, which OneDrive does not have yet.
+    // A file the user made in the pinned directory, which the cloud does not have yet.
     let content = Some(ContentVersion::ChangedHere { size: 1, mtime: 1, mtime_nsec: 0, change_count: 1 });
     let made = store.item_store().apply(&LocalVersionChange::Made { kind: ItemKind::File, place: ItemPlace { parent_local_item_id: inner, name: "new".into() }, content, is_name_ignored: false, replaced: None }).unwrap();
     assert!(store.item_store().is_pinned(made).unwrap());
@@ -59,7 +59,7 @@ fn the_pinned_files_to_download_are_those_not_on_disk_that_agree_on_everything()
     assert_eq!(ids(&mut store, None, 1), vec![in_directory]);
     assert_eq!(ids(&mut store, Some(in_directory), 10), vec![in_inner]);
 
-    // On disk already; changed in OneDrive; moved here: none of them is only to download.
+    // On disk already; changed in the cloud; moved here: none of them is only to download.
     store.item_store().set_content_presence(in_directory, ContentPresence::OnDisk).unwrap();
     assert_eq!(ids(&mut store, None, 10), vec![in_inner]);
     write_listing_of_changes(&mut store, &[listed_file("B", "E", "b.txt", (4, "h-B2"), "e-B2")]);

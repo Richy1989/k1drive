@@ -2,7 +2,7 @@
 //!
 //! **State owned:** per (item, content version): a running download with who waits for
 //! it, how far it was written, its file and whether that file is whole; or a failed one
-//! with its unfinished file kept to go on from; or the word that OneDrive stated another
+//! with its unfinished file kept to go on from; or the word that the cloud stated another
 //! content in its last answer to a download of it, which the next download of it carries
 //! until it is answered; the handle each running download's task is aborted by, which
 //! download of its key it is, whether anything but the plan asked for it, whether the
@@ -19,8 +19,8 @@
 //! another content of the same item is another download: the older one's landing finds
 //! the row changed and drops its file.
 //!
-//! **Another content, remembered.** That OneDrive stated another content than the key's
-//! is a fact from one answer, and is void when OneDrive has answered again, not when it
+//! **Another content, remembered.** That the cloud stated another content than the key's
+//! is a fact from one answer, and is void when the cloud has answered again, not when it
 //! is asked: the next download of the key carries it while it runs, until its source
 //! accepts an answer as of the key's content
 //! ([`forget_another_content`](ItemDownloadStates::forget_another_content)); a download
@@ -29,9 +29,9 @@
 //! for the key, which whoever tells of downloads tells once; and `forget_item` forgets
 //! it. It
 //! answers no request by itself: a read of a remembered key asks for the whole download,
-//! or joins the one that runs and has no answer yet, which asks OneDrive anew
+//! or joins the one that runs and has no answer yet, which asks the cloud anew
 //! (`item_kernel_requests`). Only an answer that states a version or a size
-//! that disagrees is remembered so; a file OneDrive does not have and a size it did not
+//! that disagrees is remembered so; a file the cloud does not have and a size it did not
 //! say are failures like any other ([`finish`](ItemDownloadStates::finish)). The latest
 //! [`ANOTHER_CONTENTS_REMEMBERED`] are kept.
 //!
@@ -60,11 +60,11 @@
 // test: an_unfinished_file_the_plan_alone_left_is_let_go_by_itself_and_one_a_program_left_is_kept
 // test: an_end_told_by_an_older_download_of_the_key_changes_nothing_of_the_newer
 // test: a_download_whose_file_is_whole_keeps_no_unfinished_file_however_it_ends
-// test: a_download_onedrive_answered_with_another_content_is_remembered_until_the_next_download_of_the_key_is_answered
+// test: a_download_cloud_answered_with_another_content_is_remembered_until_the_next_download_of_the_key_is_answered
 // test: a_download_of_the_plans_is_told_when_anything_else_asks_for_it
 // test: the_whole_download_is_due_by_the_bytes_read_at_a_read_and_by_the_whole_file_at_an_open
-// test: no_more_than_the_latest_contents_onedrive_answered_with_another_are_remembered
-// test: the_failure_of_a_download_onedrive_did_not_answer_is_kept_with_what_is_remembered_of_its_key
+// test: no_more_than_the_latest_contents_cloud_answered_with_another_are_remembered
+// test: the_failure_of_a_download_cloud_did_not_answer_is_kept_with_what_is_remembered_of_its_key
 // test: a_handle_kept_after_the_abort_aborts_its_own_task_and_leaves_the_next_download_of_the_key
 // test: the_unfinished_files_are_those_of_the_running_downloads_that_are_not_whole_and_of_the_failed_ones
 
@@ -84,7 +84,7 @@ use super::item_download_landing::LandingCondition;
 /// latest ones.
 const UNFINISHED_FILES_KEPT: usize = 16;
 
-/// How many contents OneDrive stated another one for are remembered: the latest ones. One
+/// How many contents the cloud stated another one for are remembered: the latest ones. One
 /// goes with the first answer the next download of its key accepts and with its item;
 /// what stays is of handles nobody reads through any more, and of rows a program wrote
 /// since. A read of a content that is remembered no more fetches ranges, as of any
@@ -103,7 +103,7 @@ pub(crate) struct DownloadKey {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum DownloadAsker {
     /// A read: when the whole download is due, at a read as ranges or at an open
-    /// ([`is_whole_download_due`]), with no waiter; and of a content OneDrive stated
+    /// ([`is_whole_download_due`]), with no waiter; and of a content the cloud stated
     /// another one for in its answer to the last download, with one.
     Read,
     /// An open for writing, or a truncation, of a file that is not on disk.
@@ -172,7 +172,7 @@ enum State {
         is_landing_begun: bool,
         /// What was remembered of the key when this download started, while its source
         /// has accepted no answer yet: the key is remembered as before
-        /// (`State::AnotherContent`) until OneDrive has answered again.
+        /// (`State::AnotherContent`) until the cloud has answered again.
         another_content: Option<AnotherContentFact>,
     },
     Failed {
@@ -182,23 +182,23 @@ enum State {
         /// pin holds for the file ([`ItemDownloadStates::forget_plan_unfinished_files`]).
         is_left_by_plan: bool,
     },
-    /// OneDrive stated another content than the key's in the last answer it gave to a
+    /// The cloud stated another content than the key's in the last answer it gave to a
     /// download of the key: a read through a handle opened as this content asks for the
     /// whole download, until the next download of the key accepts an answer or the item
     /// is forgotten.
     AnotherContent { fact: AnotherContentFact },
 }
 
-/// The fact that OneDrive stated another content than a key's, as it is remembered of
+/// The fact that the cloud stated another content than a key's, as it is remembered of
 /// the key: from which answer, and what became of the askings since.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct AnotherContentFact {
-    /// The download of the key OneDrive answered so, the last it gave an answer about
+    /// The download of the key the cloud answered so, the last it gave an answer about
     /// the content to: the latest [`ANOTHER_CONTENTS_REMEMBERED`] are kept by it.
     number: u64,
     /// The errno the last download of the key since then ended with, having got no
-    /// answer of OneDrive about the content (it was offline, signed out, held back; the
-    /// item was not there): the failure that stands for the key. `None` when OneDrive
+    /// answer of the cloud about the content (it was offline, signed out, held back; the
+    /// item was not there): the failure that stands for the key. `None` when the cloud
     /// answered the last download of the key, with another content.
     pub(super) failed_asking: Option<i32>,
 }
@@ -218,7 +218,7 @@ struct TakenDownload {
     /// The file it wrote into, when that file is not whole: what may be gone on from.
     unfinished_file: Option<Arc<File>>,
     abort: Option<tokio::task::AbortHandle>,
-    /// The number of the download OneDrive answered with another content of the key,
+    /// The number of the download the cloud answered with another content of the key,
     /// when this one carried that word to its end: no answer of its own was accepted.
     another_content: Option<AnotherContentFact>,
     /// Whether nothing but the plan asked for it.
@@ -272,7 +272,7 @@ fn keep_unfinished_file(states: &mut HashMap<DownloadKey, State>, key: &Download
 }
 
 /// A download of `key` failed with `failed_asking`, or was given up (`None`), and `taken`
-/// is what it left: the word that OneDrive stated another content, when the download
+/// is what it left: the word that the cloud stated another content, when the download
 /// carried it to its end — no answer was accepted, so its file holds nothing to go on
 /// from —, is remembered as before, with the errno of this failure where it failed;
 /// else its unfinished file is kept.
@@ -293,7 +293,7 @@ fn list_failure_numbers(states: &HashMap<DownloadKey, State>) -> impl Iterator<I
     })
 }
 
-/// OneDrive stated another content than `key`'s, as `fact` says: remembered, and
+/// The cloud stated another content than `key`'s, as `fact` says: remembered, and
 /// the oldest such word beyond [`ANOTHER_CONTENTS_REMEMBERED`] is forgotten.
 fn remember_another_content(states: &mut HashMap<DownloadKey, State>, key: &DownloadKey, fact: AnotherContentFact) {
     states.insert(key.clone(), State::AnotherContent { fact });
@@ -345,7 +345,7 @@ impl ItemDownloadStates {
     /// plan's asking, until it is given up ([`withdraw_plan`](Self::withdraw_plan)), and
     /// where the plan starts the download, the versions its landing commits as. After
     /// the stop nothing is started: `waiter` is answered `EIO`. A download that is started
-    /// asks OneDrive anew: what was remembered of the key from the answer to its last
+    /// asks the cloud anew: what was remembered of the key from the answer to its last
     /// download ([`is_another_content`](Self::is_another_content)) stays remembered
     /// while this one runs, until an answer to it is accepted
     /// ([`forget_another_content`](Self::forget_another_content)).
@@ -589,7 +589,7 @@ impl ItemDownloadStates {
     /// `outcome` (the errno of a failure) — answered by the caller once it told the end
     /// to whoever watches the folder ([`WaitersToAnswer::answer`]). A failure keeps the
     /// unfinished file, unless it is whole ([`end_writing`](Self::end_writing)) — or,
-    /// where the download accepted no answer of OneDrive, what was remembered of the key
+    /// where the download accepted no answer of the cloud, what was remembered of the key
     /// before it ([`is_another_content`](Self::is_another_content)), with this failure's
     /// errno as the failure that stands for the key
     /// ([`find_another_content`](Self::find_another_content)). Nothing for a download
@@ -611,13 +611,13 @@ impl ItemDownloadStates {
         WaitersToAnswer { waiters, outcome }
     }
 
-    /// The download `run` ended because OneDrive stated another content of the item than
+    /// The download `run` ended because the cloud stated another content of the item than
     /// the key's in an answer to it: from here on it runs no more, its waiters are to
     /// hear `ESTALE` ([`WaitersToAnswer::answer`], as for [`finish`](Self::finish)),
     /// nothing of its file is kept, and the key is remembered as such
     /// ([`is_another_content`](Self::is_another_content)), among the latest
     /// [`ANOTHER_CONTENTS_REMEMBERED`]. Nothing for a download that runs no more. A
-    /// download OneDrive answered with no such file, or with nothing to tell the content
+    /// download the cloud answered with no such file, or with nothing to tell the content
     /// by, did not end so: it failed ([`finish`](Self::finish)).
     pub(super) fn finish_as_another_content(&self, run: &DownloadRun) -> WaitersToAnswer {
         let nobody = WaitersToAnswer { waiters: Vec::new(), outcome: Err(libc::ESTALE) };
@@ -630,11 +630,11 @@ impl ItemDownloadStates {
         WaitersToAnswer { waiters: taken.waiters, ..nobody }
     }
 
-    /// Whether OneDrive stated another content than the key's in the last answer it
+    /// Whether the cloud stated another content than the key's in the last answer it
     /// gave to a download of `key`, and has given none since: also while the next
     /// download of the key runs and its source has accepted no answer. A read through a
     /// handle opened as that content asks for the whole download then, or joins the one
-    /// that runs, which asks OneDrive anew; what reads it decides what else is asked
+    /// that runs, which asks the cloud anew; what reads it decides what else is asked
     /// (`item_kernel_requests`). Forgotten when a download of the key accepts an answer
     /// ([`forget_another_content`](Self::forget_another_content)), and with the item
     /// ([`forget_item`](Self::forget_item)); a key beyond the latest
@@ -644,9 +644,9 @@ impl ItemDownloadStates {
         self.find_another_content(key).is_some()
     }
 
-    /// What is remembered of `key` when OneDrive stated another content for it
+    /// What is remembered of `key` when the cloud stated another content for it
     /// ([`is_another_content`](Self::is_another_content)): with the failure that stands
-    /// for the key since, when its last download got no answer of OneDrive. Called by
+    /// for the key since, when its last download got no answer of the cloud. Called by
     /// the downloader, before it tells the states of a download's end, for whether
     /// that end is news (`item_downloader::decide_end_news`).
     pub(super) fn find_another_content(&self, key: &DownloadKey) -> Option<AnotherContentFact> {
@@ -657,7 +657,7 @@ impl ItemDownloadStates {
         }
     }
 
-    /// OneDrive answered the download `run` with the content of its key: what was
+    /// The cloud answered the download `run` with the content of its key: what was
     /// remembered of the key from the answer to the download before it
     /// ([`is_another_content`](Self::is_another_content)) is void from here on. Called
     /// by the download's source for every answer it accepts
@@ -720,7 +720,7 @@ impl ItemDownloadStates {
     }
 
     /// Nothing is kept of `item` any more: its row is gone, or it shows another content.
-    /// Called by the steps towards the folder that remove an item or take OneDrive's
+    /// Called by the steps towards the folder that remove an item or take the cloud's
     /// content.
     pub(crate) fn forget_item(&self, item: LocalItemId) {
         // The unfinished files of every content of it, and what was remembered of each; a

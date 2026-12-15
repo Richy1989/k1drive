@@ -21,7 +21,7 @@ fn read_root_names(connections: &ReadConnections) -> Vec<String> {
 #[test]
 fn each_thread_reads_through_a_connection_of_its_own() {
     let fixture = ItemFixture::new();
-    fixture.show_onedrive_file("a.txt", b"a");
+    fixture.show_cloud_file("a.txt", b"a");
     let connections = &fixture.read_connections;
     assert_eq!(connections.count_connections(), 0, "none is opened before a thread asks");
     std::thread::scope(|scope| {
@@ -40,21 +40,21 @@ fn each_thread_reads_through_a_connection_of_its_own() {
 fn a_reader_sees_what_the_writer_committed_before_the_question() {
     let fixture = ItemFixture::new();
     assert_eq!(read_root_names(&fixture.read_connections), Vec::<String>::new());
-    fixture.show_onedrive_file("a.txt", b"a");
+    fixture.show_cloud_file("a.txt", b"a");
     assert_eq!(read_root_names(&fixture.read_connections), ["a.txt"], "the connection opened before the commit sees it");
 }
 
 #[test]
 fn a_closure_reads_one_moment_though_the_writer_commits_while_it_runs() {
     let fixture = ItemFixture::new();
-    fixture.show_onedrive_file("a.txt", b"a");
+    fixture.show_cloud_file("a.txt", b"a");
     let names = |reader: &konedrive_tree::ItemReader<'_>| reader.list_children(LocalItemId::ROOT).map(|items| items.len());
     let (before, after) = fixture
         .read_connections
         .read(|reader| {
             let before = names(reader)?;
             // The writer commits while the closure runs (a test may; a part must not).
-            fixture.show_onedrive_file("b.txt", b"b");
+            fixture.show_cloud_file("b.txt", b"b");
             Ok((before, names(reader)?))
         })
         .unwrap();

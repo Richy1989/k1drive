@@ -7,16 +7,16 @@ use crate::status::folder_trouble::FolderTrouble;
 use crate::status::sync_trouble::{SyncTrouble, TroubleKind};
 use crate::status::totals;
 
-/// `LiveChanges` on the bus: how changes made in OneDrive reach this computer now.
+/// `LiveChanges` on the bus: how changes made in the cloud reach this computer now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LiveChanges {
-    /// No socket: the account is stopped (pause or hold), or the folder is not a OneDrive
-    /// folder, or no sync runs.
+    /// No push channel: the account is stopped (pause or hold), or the folder is not a
+    /// cloud folder, or no sync runs, or the service offers none.
     #[default]
     Off,
     /// Trying to connect, or waiting before the next try: the poll runs at its normal interval.
     Connecting,
-    /// The socket is up: changes arrive at once.
+    /// The push channel is up: changes arrive at once.
     Connected,
 }
 
@@ -134,7 +134,7 @@ pub struct FolderStatus {
     pub(crate) writable: bool,
 }
 
-/// What the cycles with OneDrive say (`listing::listing_cycle`, `listing::live`).
+/// What the cycles with the cloud say (`listing::listing_cycle`, `listing::live`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CycleStatus {
     /// An initial or `410` listing of the drive is running.
@@ -147,8 +147,8 @@ pub struct CycleStatus {
     /// `LastChecked`: unix seconds of the last cycle that
     /// succeeded, 0 for never.
     pub last_checked: i64,
-    /// `LiveChanges`: whether changes made in OneDrive arrive at once, through the
-    /// notification socket (`listing::live`).
+    /// `LiveChanges`: whether changes made in the cloud arrive at once, through the
+    /// push channel (`listing::live`).
     pub live_changes: LiveChanges,
 }
 
@@ -175,7 +175,7 @@ pub struct LocalStatus {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UploadQueueStatus {
     /// What keeps the upload queue's changes from going: the account may not write
-    /// though its folder is read-write, or OneDrive throttles its uploads. `None`
+    /// though its folder is read-write, or the cloud throttles its uploads. `None`
     /// otherwise.
     pub note: Option<UploadQueueNote>,
     /// `PendingCount`, `PendingBytes`, `BlockedCount`.
@@ -185,7 +185,7 @@ pub struct UploadQueueStatus {
     /// `Transfers.Uploads`: the rows as the bus sends them, each the upload of a running
     /// step under that step's id (`RunningStep::id`).
     pub(crate) uploads: Vec<konedrive_dbus::rows::Transfer>,
-    /// `QuotaFull`: OneDrive is full and no content goes up.
+    /// `QuotaFull`: the cloud is full and no content goes up.
     pub(crate) quota_full: bool,
     /// `QuotaWaitingCount`, `QuotaWaitingBytes`: while full, the changes
     /// that send content; `TooBigCount`: files too big for the space left.
@@ -214,7 +214,7 @@ pub struct TransferStatus {
     /// `LargeStreamLimit`, `RetryAfter`: the account's transfer pool, once a second while
     /// anything moves or a `Retry-After` runs. `ActiveDownloads`, `ActiveUploads` and
     /// `LargeFiles` count the files of `Transfers.Downloads` and `Uploads` instead.
-    pub(crate) throughput: konedrive_graph::pool::Throughput,
+    pub(crate) throughput: konedrive_cloud::transfer_pool::Throughput,
     /// `RetryAfterRefusal`: the full path of the file a program was first refused the
     /// content of during the `Retry-After` that runs (`status::throttle_wait`); empty when
     /// none was, and when no wait runs. Written by `ThrottleWait::tell_refusal`, taken off
@@ -255,7 +255,7 @@ impl SyncSnapshot {
 pub enum UploadQueueNote {
     /// The account may not write though its folder is read-write: why.
     WritesNotAllowed(WritesRefusal),
-    /// OneDrive asked the account's uploads to wait: until when (Unix seconds).
+    /// The cloud asked the account's uploads to wait: until when (Unix seconds).
     Throttled(i64),
 }
 
@@ -275,7 +275,7 @@ pub struct DiskSpaceShortage {
 /// joined as it joins them: what the registration ran into, the sync's trouble, then the
 /// upload queue's note, then the pinned files that wait for disk space; `None` with none.
 ///
-/// With the sentence, its kind: [`TroubleKind::Unreachable`] only when OneDrive out of
+/// With the sentence, its kind: [`TroubleKind::Unreachable`] only when the cloud out of
 /// reach is all that is wrong — the kind the sync's trouble carries, and no other part
 /// saying anything.
 pub fn running_trouble(s: &SyncSnapshot) -> Option<(String, TroubleKind)> {
@@ -356,7 +356,7 @@ impl SyncStateHandle {
 
     /// The transfer pool's throughput, told only when it changed. With a `Retry-After`
     /// that is over, the file refused during it goes: the refusal is the wait's.
-    pub(crate) fn set_throughput(&self, throughput: konedrive_graph::pool::Throughput) {
+    pub(crate) fn set_throughput(&self, throughput: konedrive_cloud::transfer_pool::Throughput) {
         self.tx.send_if_modified(|s| {
             let is_refusal_over = throughput.retry_after == 0 && !s.transfers.retry_after_refusal.is_empty();
             if is_refusal_over {

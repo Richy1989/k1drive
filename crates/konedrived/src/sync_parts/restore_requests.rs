@@ -4,13 +4,13 @@
 //!
 //! **State owned:** how many such requests are in flight, each counted while its
 //! [`RestoreRequest`] is held: from the last check of the folder before the request is sent
-//! until OneDrive answers it. Nothing of it is stored. Kept by the account's folder service
+//! until the cloud answers it. Nothing of it is stored. Kept by the account's folder service
 //! for its whole life (`SyncService`), apart from the folder's parts: a restore begun under a
 //! sync that was replaced, a mount that was taken down, or a folder that was forgotten is
-//! still counted until OneDrive answers it.
+//! still counted until the cloud answers it.
 //!
 //! **Answers for:** the switch of the folder to read-only, which waits for them as it waits
-//! for the steps towards OneDrive and under the same bound
+//! for the steps towards the cloud and under the same bound
 //! (`sync_tasks::access_mode_change::switch_to_read_only`), and the account's question
 //! whether a request is in flight before it gives its token up
 //! (`AccountFolder::has_request_in_flight`). Nothing else reads it.

@@ -2,12 +2,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
-use konedrive_tree::{make_temporary_name, Change, Kind, ListingLink, OneDriveItemReference, Placement, Row};
+use konedrive_tree::{make_temporary_name, ChangeCursor, ChangePageEnd, CloudItemReference};
 
 use super::*;
 use crate::sync_parts::running_steps::{RunningStep, StepClass, WithdrawalCause};
 use crate::mount::{DownloadKey, ItemDownloadLanding};
-use crate::mount::item_fixture::{DiskMarksRead, ItemFixture, ONEDRIVE_MTIME, ROOT_ONEDRIVE_ID};
+use crate::mount::item_fixture::{listed_root_file, DiskMarksRead, ItemFixture};
 use crate::status::report::Report;
 
 /// The races' test (`docs/design/sync.md` §10): the steps against a program's writes and renames.
@@ -64,7 +64,7 @@ pub(super) fn read_disk(fixture: &ItemFixture) -> BTreeMap<String, (Option<Vec<u
         for entry in fs::read_dir(fixture.folder().join(directory)).expect("the directory is read") {
             let path = directory.join(entry.expect("an entry").file_name());
             let (name, on_disk) = (path.to_string_lossy().into_owned(), fixture.folder().join(&path));
-            let mark = fixture.read_disk_marks(&name).onedrive_item_id;
+            let mark = fixture.read_disk_marks(&name).cloud_item_id;
             if on_disk.is_dir() {
                 found.insert(name, (None, mark));
                 read_below(fixture, &path, found);
@@ -83,7 +83,7 @@ pub(super) fn count_records(fixture: &ItemFixture) -> usize {
 }
 
 fn make_clean_copy(fixture: &ItemFixture, path: &str, content: &[u8]) -> Item {
-    let shown = fixture.show_onedrive_file(path, content);
+    let shown = fixture.show_cloud_file(path, content);
     fixture.land_copy(shown.local_item_id, content);
     fixture.find_item(shown.local_item_id).expect("the row")
 }
@@ -96,15 +96,15 @@ enum Case {
     MoveToTemporaryName,
     RenameToConflictCopy,
     RemoveItem,
-    TakeOneDriveContent,
+    TakeCloudContent,
 }
 
-const CASES: [Case; 6] = [Case::MoveItem, Case::TakeMoveBack, Case::MoveToTemporaryName, Case::RenameToConflictCopy, Case::RemoveItem, Case::TakeOneDriveContent];
+const CASES: [Case; 6] = [Case::MoveItem, Case::TakeMoveBack, Case::MoveToTemporaryName, Case::RenameToConflictCopy, Case::RemoveItem, Case::TakeCloudContent];
 
 /// A folder in which the step of `case` is to run for the file at `a.txt`, whose content
 /// is on disk: the step, as a plan made now carries it.
 fn make_case(fixture: &ItemFixture, case: Case) -> FolderStep {
-    fixture.show_onedrive_directory("docs");
+    fixture.show_cloud_directory("docs");
     let file = match case {
         Case::RenameToConflictCopy => fixture.make_own_file("a.txt", b"the content"),
         _ => make_clean_copy(fixture, "a.txt", b"the content"),
@@ -112,7 +112,7 @@ fn make_case(fixture: &ItemFixture, case: Case) -> FolderStep {
     let id = file.local_item_id;
     match case {
         Case::MoveItem => {
-            fixture.list_onedrive_move("a.txt", "docs/b.txt");
+            fixture.list_cloud_move("a.txt", "docs/b.txt");
             FolderStep::MoveItem { item: fixture.versions_of(id) }
         }
         Case::TakeMoveBack => {
@@ -120,18 +120,18 @@ fn make_case(fixture: &ItemFixture, case: Case) -> FolderStep {
             FolderStep::TakeMoveBack { item: fixture.versions_of(id) }
         }
         Case::MoveToTemporaryName => {
-            fixture.list_onedrive_move("a.txt", "docs/b.txt");
+            fixture.list_cloud_move("a.txt", "docs/b.txt");
             let place = ItemPlace { parent_local_item_id: fixture.find_item_at("docs").unwrap().local_item_id, name: make_temporary_name(id, 1) };
             FolderStep::MoveToTemporaryName { item: fixture.versions_of(id), place }
         }
         Case::RenameToConflictCopy => FolderStep::RenameToConflictCopy { item: fixture.versions_of(id), name: "a (conflict).txt".into() },
         Case::RemoveItem => {
-            fixture.list_onedrive_removal("a.txt");
+            fixture.list_cloud_removal("a.txt");
             FolderStep::RemoveItem { item: fixture.versions_of(id) }
         }
-        Case::TakeOneDriveContent => {
-            fixture.list_onedrive_file("a.txt", b"OneDrive's new content");
-            FolderStep::TakeOneDriveContent { item: fixture.versions_of(id) }
+        Case::TakeCloudContent => {
+            fixture.list_cloud_file("a.txt", b"OneDrive's new content");
+            FolderStep::TakeCloudContent { item: fixture.versions_of(id) }
         }
     }
 }
@@ -144,7 +144,7 @@ fn path_after(case: Case, item: LocalItemId) -> Option<String> {
         Case::MoveToTemporaryName => Some(format!("docs/.konedrive-swap-{item}")),
         Case::RenameToConflictCopy => Some("a (conflict).txt".into()),
         Case::RemoveItem => None,
-        Case::TakeOneDriveContent => Some("a.txt".into()),
+        Case::TakeCloudContent => Some("a.txt".into()),
     }
 }
 
@@ -157,11 +157,11 @@ fn run_in_halves(fixture: &ItemFixture, steps: &Arc<FolderSteps>, step: &FolderS
         let item = step.item().clone();
         let upload_rules = Arc::clone(&steps.upload_rules);
         let prepared = match &step {
-            FolderStep::MoveItem { item } | FolderStep::TakeMoveBack { item } => steps.prepare_move(item, &item.onedrive.clone().unwrap().place.unwrap()),
+            FolderStep::MoveItem { item } | FolderStep::TakeMoveBack { item } => steps.prepare_move(item, &item.cloud.clone().unwrap().place.unwrap()),
             FolderStep::MoveToTemporaryName { item, place } => steps.prepare_move(item, place),
             FolderStep::RenameToConflictCopy { item, name } => steps.prepare_move(item, &ItemPlace { parent_local_item_id: item.local.clone().unwrap().place.unwrap().parent_local_item_id, name: name.clone() }),
             FolderStep::RemoveItem { item } => steps.prepare_set_aside(item, true),
-            FolderStep::TakeOneDriveContent { item } => steps.prepare_set_aside(item, false),
+            FolderStep::TakeCloudContent { item } => steps.prepare_set_aside(item, false),
             FolderStep::ShowItem { .. } | FolderStep::DownloadContent { .. } => panic!("a step that changes no name has no halves"),
         };
         let (disk_change, rows) = match prepared {
@@ -178,7 +178,7 @@ fn run_in_halves(fixture: &ItemFixture, steps: &Arc<FolderSteps>, step: &FolderS
                 Box::new(move |store, record| store.item_store().commit_rename_to_conflict_copy_on_record(&item, &name, upload_rules.is_name_ignored(&name), &conflict, record))
             }
             FolderStep::RemoveItem { .. } => Box::new(move |store, record| store.item_store().commit_remove_item(&item, record)),
-            FolderStep::TakeOneDriveContent { .. } => Box::new(move |store, record| store.item_store().commit_take_onedrive_content(&item, record)),
+            FolderStep::TakeCloudContent { .. } => Box::new(move |store, record| store.item_store().commit_take_cloud_content(&item, record)),
             FolderStep::ShowItem { .. } | FolderStep::DownloadContent { .. } => unreachable!(),
         };
         Some(match steps.commit_on_record(disk_change, rows, commit) {
@@ -189,23 +189,23 @@ fn run_in_halves(fixture: &ItemFixture, steps: &Arc<FolderSteps>, step: &FolderS
 }
 
 /// What a listing's page does to the row of `item` between a step's disk and its commit:
-/// OneDrive says the item again, with another eTag. Made here, to be written inside the
+/// The cloud says the item again, with another item tag. Made here, to be written inside the
 /// step's job.
 fn make_crossing_page(fixture: &ItemFixture, item: LocalItemId) -> impl FnOnce() -> Option<()> + Send + 'static {
     let row = fixture.find_item(item).expect("the row");
-    let binding = row.onedrive_item.clone().unwrap_or_else(|| OneDriveItemReference { drive_id: fixture.drive_id(), item_id: konedrive_tree::OneDriveItemId::new("never-listed") });
+    let binding = row.cloud_item.clone().unwrap_or_else(|| CloudItemReference { drive_id: fixture.drive_id(), item_id: konedrive_tree::CloudItemId::new("never-listed") });
     let store = fixture.store.clone();
-    let listed = Row { id: binding.item_id.as_str().into(), parent_id: Some(ROOT_ONEDRIVE_ID.into()), name: "listed again.txt".into(), kind: Kind::File, size: 3, mtime: ONEDRIVE_MTIME, etag: Some("e-crossing".into()), ctag: Some("c-crossing".into()), quickxor: None, mime: None, placement: Placement::Placed };
-    let is_bound = row.onedrive_item.is_some();
+    let listed = listed_root_file(binding.item_id.as_str(), "listed again.txt", 3, "c-crossing", "e-crossing");
+    let is_bound = row.cloud_item.is_some();
     move || {
         store
             .call_blocking(move |store| {
                 if !is_bound {
-                    // An item OneDrive does not have is crossed by a program's own change.
+                    // An item the cloud does not have is crossed by a program's own change.
                     return store.item_store().apply(&konedrive_tree::LocalVersionChange::OpenedForWriting { item }).map(|_| ());
                 }
                 let began = store.item_store().begin_delta_listing()?;
-                store.item_store().write_listed_changes(began.id, &[Change::Upsert(listed)], began.began_at_count, &ListingLink::DeltaLink("link-crossing".into())).map(|_| ())
+                store.item_store().write_listed_changes(began.id, &[listed], began.began_at_count, &ChangePageEnd::UpToDate(ChangeCursor::new("link-crossing"))).map(|_| ())
             })
             .expect("the rows are crossed");
         Some(())
@@ -221,7 +221,7 @@ fn the_obstacle_of_a_step_is_decided_from_the_row_and_its_writers() {
     assert_eq!(decide_folder_step_obstacle(&planned, Some(&row), false), None);
     assert_eq!(decide_folder_step_obstacle(&planned, Some(&row), true), Some(StepOutcome::NotRun(StepObstacle::OpenForWriting)));
     assert_eq!(decide_folder_step_obstacle(&planned, None, false), Some(rows_changed()), "the row went");
-    let listed_again = Item { onedrive_etag: Some("e-later".into()), ..row.clone() };
+    let listed_again = Item { cloud_item_tag: Some("e-later".into()), ..row.clone() };
     assert_eq!(decide_folder_step_obstacle(&planned, Some(&listed_again), false), Some(rows_changed()));
     assert_eq!(decide_folder_step_obstacle(&planned, Some(&listed_again), true), Some(rows_changed()), "other versions before a writer: the next plan decides");
 }
@@ -263,9 +263,9 @@ fn each_case_changes_the_disk_and_the_rows_as_its_line_of_the_table_says() {
                 assert!(!disk.contains_key("a.txt"), "{case:?}: its copy went with it");
                 assert_eq!(events[0], StepEvent { kind: ActivityKind::Removed, path: "a.txt".into(), former_path: None });
             }
-            Case::TakeOneDriveContent => {
+            Case::TakeCloudContent => {
                 assert_eq!(row.content_presence, ContentPresence::NotOnDisk);
-                assert_eq!(row.local.as_ref().unwrap().content, Some(ItemFixture::onedrive_content_of(b"OneDrive's new content")));
+                assert_eq!(row.local.as_ref().unwrap().content, Some(ItemFixture::cloud_content_of(b"OneDrive's new content")));
                 assert!(!disk.contains_key("a.txt"), "{case:?}: the copy of the old content is gone");
                 assert_eq!(fixture.fixture_content_source().list_forgotten(), ["a.txt"], "what the source remembered of the item is dropped");
             }
@@ -278,7 +278,7 @@ fn each_case_changes_the_disk_and_the_rows_as_its_line_of_the_table_says() {
             }
         }
         if case == Case::MoveItem || case == Case::MoveToTemporaryName {
-            assert_eq!(fixture.read_disk_marks("docs"), DiskMarksRead { onedrive_item_id: Some("docs".into()), is_whole: false, ctag: None }, "{case:?}: the directory above was made and marked");
+            assert_eq!(fixture.read_disk_marks("docs"), DiskMarksRead { cloud_item_id: Some("docs".into()), is_whole: false, content_tag: None }, "{case:?}: the directory above was made and marked");
         }
         assert!(disk.keys().all(|path| !path.starts_with(".konedrive-aside")), "{case:?}: nothing is left set aside: {disk:?}");
         assert_eq!(count_records(&fixture), 0, "{case:?}: the commit took the record");
@@ -305,14 +305,14 @@ fn a_step_planned_from_other_versions_than_the_rows_touches_nothing() {
     for case in CASES {
         let fixture = ItemFixture::new();
         let step = make_case(&fixture, case);
-        let outdated = |item: &ItemVersions| ItemVersions { onedrive_etag: Some("an eTag the row never had".into()), ..item.clone() };
+        let outdated = |item: &ItemVersions| ItemVersions { cloud_item_tag: Some("an item tag the row never had".into()), ..item.clone() };
         let step = match step {
             FolderStep::MoveItem { item } => FolderStep::MoveItem { item: outdated(&item) },
             FolderStep::TakeMoveBack { item } => FolderStep::TakeMoveBack { item: outdated(&item) },
             FolderStep::MoveToTemporaryName { item, place } => FolderStep::MoveToTemporaryName { item: outdated(&item), place },
             FolderStep::RenameToConflictCopy { item, name } => FolderStep::RenameToConflictCopy { item: outdated(&item), name },
             FolderStep::RemoveItem { item } => FolderStep::RemoveItem { item: outdated(&item) },
-            FolderStep::TakeOneDriveContent { item } => FolderStep::TakeOneDriveContent { item: outdated(&item) },
+            FolderStep::TakeCloudContent { item } => FolderStep::TakeCloudContent { item: outdated(&item) },
             step => step,
         };
         let (steps, disk_before, rows_before) = (make_steps(&fixture), read_disk(&fixture), fixture.list_items());
@@ -404,8 +404,8 @@ fn what_the_disk_or_the_commit_refused_is_the_steps_outcome_case_by_case() {
 fn a_step_after_a_take_down_was_asked_for_and_one_whose_thread_stopped_do_not_run() {
     let fixture = ItemFixture::new();
     let step = make_case(&fixture, Case::RemoveItem);
-    let listed = fixture.list_onedrive_file("new.txt", b"new");
-    let pinned = fixture.show_onedrive_file("pinned.txt", b"pinned");
+    let listed = fixture.list_cloud_file("new.txt", b"new");
+    let pinned = fixture.show_cloud_file("pinned.txt", b"pinned");
     let steps = make_steps(&fixture);
     let all = [step, FolderStep::ShowItem { item: ItemVersions::of(&listed) }, FolderStep::DownloadContent { item: ItemVersions::of(&pinned) }];
     let (disk_before, rows_before) = (read_disk(&fixture), fixture.list_items());
@@ -428,11 +428,11 @@ fn a_step_after_a_take_down_was_asked_for_and_one_whose_thread_stopped_do_not_ru
 #[test]
 fn an_item_with_nothing_on_disk_is_moved_in_its_row_alone() {
     let fixture = ItemFixture::new();
-    fixture.show_onedrive_directory("docs");
-    let file = fixture.show_onedrive_file("a.txt", b"the content");
-    let directory = fixture.show_onedrive_directory("photos");
-    fixture.list_onedrive_move("a.txt", "docs/b.txt");
-    fixture.list_onedrive_move("photos", "docs/pictures");
+    fixture.show_cloud_directory("docs");
+    let file = fixture.show_cloud_file("a.txt", b"the content");
+    let directory = fixture.show_cloud_directory("photos");
+    fixture.list_cloud_move("a.txt", "docs/b.txt");
+    fixture.list_cloud_move("photos", "docs/pictures");
     let steps = make_steps(&fixture);
     let (store, seen) = (fixture.store.clone(), Arc::new(std::sync::Mutex::new(None)));
     let seen_between = Arc::clone(&seen);
@@ -454,9 +454,9 @@ fn an_item_with_nothing_on_disk_is_moved_in_its_row_alone() {
 #[test]
 fn a_file_the_row_says_is_not_on_disk_leaves_what_no_row_says_at_its_path() {
     let fixture = ItemFixture::new();
-    let file = fixture.show_onedrive_file("a.txt", b"the content");
+    let file = fixture.show_cloud_file("a.txt", b"the content");
     fixture.write_disk_file("a.txt", b"what no row says");
-    fixture.list_onedrive_removal("a.txt");
+    fixture.list_cloud_removal("a.txt");
     let steps = make_steps(&fixture);
 
     assert!(matches!(run(&fixture, &steps, FolderStep::RemoveItem { item: fixture.versions_of(file.local_item_id) }), StepOutcome::Written { .. }));
@@ -468,11 +468,11 @@ fn a_file_the_row_says_is_not_on_disk_leaves_what_no_row_says_at_its_path() {
 #[test]
 fn a_moved_directory_gets_its_directories_above_made_and_marked() {
     let fixture = ItemFixture::new();
-    fixture.show_onedrive_directory("x");
-    fixture.show_onedrive_directory("x/y");
-    let directory = fixture.show_onedrive_directory("photos");
+    fixture.show_cloud_directory("x");
+    fixture.show_cloud_directory("x/y");
+    let directory = fixture.show_cloud_directory("photos");
     let inside = make_clean_copy(&fixture, "photos/one.jpg", b"a picture");
-    fixture.list_onedrive_move("photos", "x/y/pictures");
+    fixture.list_cloud_move("photos", "x/y/pictures");
     let steps = make_steps(&fixture);
 
     let outcome = run(&fixture, &steps, FolderStep::MoveItem { item: fixture.versions_of(directory.local_item_id) });
@@ -511,14 +511,14 @@ fn a_place_held_on_disk_by_what_no_row_says_stops_the_step_and_is_said() {
 #[test]
 fn a_directory_that_leaves_is_removed_on_disk_only_when_it_is_empty_there() {
     let fixture = ItemFixture::new();
-    let (empty, held, shown_in) = (fixture.show_onedrive_directory("empty"), fixture.show_onedrive_directory("held"), fixture.show_onedrive_directory("shown in"));
+    let (empty, held, shown_in) = (fixture.show_cloud_directory("empty"), fixture.show_cloud_directory("held"), fixture.show_cloud_directory("shown in"));
     for directory in [&empty, &held, &shown_in] {
         fixture.make_directory_on_disk(directory.local_item_id);
     }
     fixture.write_disk_file("held/what no row says.txt", b"the person's");
     make_clean_copy(&fixture, "shown in/a.txt", b"a");
     for path in ["empty", "held", "shown in"] {
-        fixture.list_onedrive_removal(path);
+        fixture.list_cloud_removal(path);
     }
     let steps = make_steps(&fixture);
     let remove = |directory: &Item| run(&fixture, &steps, FolderStep::RemoveItem { item: fixture.versions_of(directory.local_item_id) });
@@ -538,12 +538,12 @@ fn a_directory_that_leaves_is_removed_on_disk_only_when_it_is_empty_there() {
 #[test]
 fn the_items_of_several_show_steps_are_committed_in_one_job_each_by_its_own_versions() {
     let fixture = ItemFixture::new();
-    let directory = fixture.list_onedrive_directory("docs");
-    let inside = fixture.list_onedrive_file("docs/a.txt", b"a");
-    let deep = fixture.list_onedrive_directory("docs/deep");
-    let ignored = fixture.list_onedrive_file("notes.tmp", b"notes");
-    let outdated = fixture.list_onedrive_file("outdated.txt", b"outdated");
-    let outdated_versions = ItemVersions { onedrive_etag: Some("an eTag the row never had".into()), ..ItemVersions::of(&outdated) };
+    let directory = fixture.list_cloud_directory("docs");
+    let inside = fixture.list_cloud_file("docs/a.txt", b"a");
+    let deep = fixture.list_cloud_directory("docs/deep");
+    let ignored = fixture.list_cloud_file("notes.tmp", b"notes");
+    let outdated = fixture.list_cloud_file("outdated.txt", b"outdated");
+    let outdated_versions = ItemVersions { cloud_item_tag: Some("an item tag the row never had".into()), ..ItemVersions::of(&outdated) };
     let steps = make_steps(&fixture);
     // What is in a directory is given before the directory.
     let items = vec![ItemVersions::of(&inside), outdated_versions, ItemVersions::of(&deep), ItemVersions::of(&directory), ItemVersions::of(&ignored)];
@@ -559,7 +559,7 @@ fn the_items_of_several_show_steps_are_committed_in_one_job_each_by_its_own_vers
     assert_eq!(read_disk(&fixture), BTreeMap::new(), "nothing on disk");
 
     // One step alone goes the same way.
-    let single = fixture.list_onedrive_file("single.txt", b"single");
+    let single = fixture.list_cloud_file("single.txt", b"single");
     assert_eq!(run(&fixture, &steps, FolderStep::ShowItem { item: ItemVersions::of(&single) }), added("single.txt"));
     fixture.assert_rows_and_disk_agree();
 }
@@ -567,8 +567,8 @@ fn the_items_of_several_show_steps_are_committed_in_one_job_each_by_its_own_vers
 #[test]
 fn a_pinned_files_content_is_downloaded_as_the_plans_step() {
     let fixture = ItemFixture::new();
-    fixture.show_onedrive_directory("docs");
-    let pinned = fixture.show_onedrive_file("docs/pinned.txt", b"pinned");
+    fixture.show_cloud_directory("docs");
+    let pinned = fixture.show_cloud_file("docs/pinned.txt", b"pinned");
     let steps = make_steps(&fixture);
 
     let outcome = run(&fixture, &steps, FolderStep::DownloadContent { item: ItemVersions::of(&pinned) });
@@ -579,8 +579,8 @@ fn a_pinned_files_content_is_downloaded_as_the_plans_step() {
     fixture.assert_rows_and_disk_agree();
 
     // Planned from other versions: nothing lands.
-    let other = fixture.show_onedrive_file("other.txt", b"other");
-    let outdated = ItemVersions { onedrive_etag: Some("an eTag the row never had".into()), ..ItemVersions::of(&other) };
+    let other = fixture.show_cloud_file("other.txt", b"other");
+    let outdated = ItemVersions { cloud_item_tag: Some("an item tag the row never had".into()), ..ItemVersions::of(&other) };
     assert_eq!(run(&fixture, &steps, FolderStep::DownloadContent { item: outdated }), rows_changed());
     assert_eq!(fixture.read_disk_file("other.txt"), None);
 
@@ -594,10 +594,10 @@ fn a_pinned_files_content_is_downloaded_as_the_plans_step() {
 #[test]
 fn the_unfinished_file_of_a_download_the_plan_withdrew_is_let_go_once_no_pin_holds_for_the_file() {
     let fixture = ItemFixture::new();
-    let pinned = fixture.show_onedrive_file("pinned.bin", b"pinned");
-    let onedrive_id = pinned.onedrive_item.as_ref().expect("an item of OneDrive").item_id.as_str().to_owned();
+    let pinned = fixture.show_cloud_file("pinned.bin", b"pinned");
+    let cloud_id = pinned.cloud_item.as_ref().expect("an item of OneDrive").item_id.as_str().to_owned();
     let source = fixture.fixture_content_source();
-    source.hold(&onedrive_id);
+    source.hold(&cloud_id);
     let steps = make_steps(&fixture);
     let item = pinned.local_item_id;
     fixture.write_rows(move |store| store.item_store().set_item_pin(item, true));
@@ -622,15 +622,15 @@ fn the_unfinished_file_of_a_download_the_plan_withdrew_is_let_go_once_no_pin_hol
     fixture.write_rows(move |store| store.item_store().set_item_pin(item, false));
     fixture.runtime().block_on(steps.forget_unpinned_unfinished_files());
     assert!(fixture.download_states.list_plan_unfinished_items().is_empty(), "no pin holds for it: it is let go");
-    source.let_go(&onedrive_id);
+    source.let_go(&cloud_id);
 }
 
-/// What the plan's download leaves after OneDrive stated another content, or had no such
-/// item, and no listing changed the row: the same step, run again, asks OneDrive anew.
+/// What the plan's download leaves after the cloud stated another content, or had no such
+/// item, and no listing changed the row: the same step, run again, asks the cloud anew.
 #[test]
-fn a_pinned_files_download_that_onedrive_refused_once_lands_when_the_step_runs_again() {
+fn a_pinned_files_download_that_cloud_refused_once_lands_when_the_step_runs_again() {
     let fixture = ItemFixture::new();
-    let pinned = fixture.show_onedrive_file("pinned.txt", b"pinned");
+    let pinned = fixture.show_cloud_file("pinned.txt", b"pinned");
     let steps = make_steps(&fixture);
     let step = || FolderStep::DownloadContent { item: ItemVersions::of(&pinned) };
     let key = DownloadKey { item: pinned.local_item_id, content: pinned.local.as_ref().and_then(|local| local.content.clone()).unwrap() };
@@ -640,7 +640,7 @@ fn a_pinned_files_download_that_onedrive_refused_once_lands_when_the_step_runs_a
     fixture.serve_content(pinned.local_item_id, b"PINNED");
     assert_eq!(run(&fixture, &steps, step()), StepOutcome::Refused(StepRefusal::ItemChanged));
     assert!(fixture.download_states.is_another_content(&key));
-    // OneDrive states the row's content again; the row is as it was, so the plan's next
+    // The cloud states the row's content again; the row is as it was, so the plan's next
     // step is the same one.
     fixture.serve_content(pinned.local_item_id, b"pinned");
     assert_eq!(fixture.versions_of(pinned.local_item_id), ItemVersions::of(&pinned));
@@ -649,7 +649,7 @@ fn a_pinned_files_download_that_onedrive_refused_once_lands_when_the_step_runs_a
     assert_eq!(fixture.read_disk_file("pinned.txt").as_deref(), Some(&b"pinned"[..]));
 
     // "No such item", once: nothing is remembered, and the step run again lands.
-    let other = fixture.show_onedrive_file("other.txt", b"other");
+    let other = fixture.show_cloud_file("other.txt", b"other");
     let other_key = DownloadKey { item: other.local_item_id, content: other.local.as_ref().and_then(|local| local.content.clone()).unwrap() };
     fixture.refuse_content(other.local_item_id, Some(crate::mount::item_fixture::ContentRefusal::NotFound));
     assert_eq!(run(&fixture, &steps, FolderStep::DownloadContent { item: ItemVersions::of(&other) }), StepOutcome::Refused(StepRefusal::ItemGone));
@@ -705,10 +705,10 @@ fn a_death_after_the_record_and_before_the_disk_changes_nothing() {
         let place = fixture.find_item(id).unwrap().local.unwrap().place.unwrap();
         // The record alone, as each case writes it.
         let record = match &step {
-            FolderStep::RemoveItem { .. } | FolderStep::TakeOneDriveContent { .. } => PlaceChangeRecord::SetAside { item: id, place, aside_name: make_aside_entry_name(id) },
+            FolderStep::RemoveItem { .. } | FolderStep::TakeCloudContent { .. } => PlaceChangeRecord::SetAside { item: id, place, aside_name: make_aside_entry_name(id) },
             FolderStep::MoveToTemporaryName { place: to, .. } => PlaceChangeRecord::MoveEntry { item: id, from: place, to: to.clone() },
             FolderStep::RenameToConflictCopy { name, .. } => PlaceChangeRecord::MoveEntry { item: id, from: place.clone(), to: ItemPlace { name: name.clone(), ..place } },
-            step => PlaceChangeRecord::MoveEntry { item: id, from: place, to: step.item().onedrive.clone().unwrap().place.unwrap() },
+            step => PlaceChangeRecord::MoveEntry { item: id, from: place, to: step.item().cloud.clone().unwrap().place.unwrap() },
         };
         fixture.write_rows(move |store| store.item_store().record_place_change(&record));
 
@@ -720,31 +720,31 @@ fn a_death_after_the_record_and_before_the_disk_changes_nothing() {
 }
 
 #[test]
-fn a_death_after_the_copy_of_a_file_that_takes_onedrives_content_was_set_aside_is_not_read_as_an_edit() {
+fn a_death_after_the_copy_of_a_file_that_takes_clouds_content_was_set_aside_is_not_read_as_an_edit() {
     // Before the commit: the old row and the record. The old copy comes back under its
     // name, clean, and nothing is to send.
     let fixture = ItemFixture::new();
-    let step = make_case(&fixture, Case::TakeOneDriveContent);
+    let step = make_case(&fixture, Case::TakeCloudContent);
     let (steps, id) = (make_steps(&fixture), step.item().local_item_id);
     assert_eq!(run_in_halves(&fixture, &steps, &step, || None), None);
     assert_eq!(fixture.read_disk_file("a.txt"), None, "the copy is set aside");
     fixture.run_start_check();
     assert_eq!(fixture.read_disk_file("a.txt").as_deref(), Some(&b"the content"[..]));
     let row = fixture.find_item(id).unwrap();
-    assert_eq!((row.content_presence, row.local.as_ref().unwrap().content.clone()), (ContentPresence::OnDisk, Some(ItemFixture::onedrive_content_of(b"the content"))), "the old content, on disk");
+    assert_eq!((row.content_presence, row.local.as_ref().unwrap().content.clone()), (ContentPresence::OnDisk, Some(ItemFixture::cloud_content_of(b"the content"))), "the old content, on disk");
     assert_eq!(fixture.read_rows(|reader| reader.list_unsent(None, 10)), Vec::new(), "the old copy is no edit");
 
     // After the commit, before the copy is removed for good: the new row, which says not
     // on disk, and no record. The copy that was set aside is not put back.
     let fixture = ItemFixture::new();
-    let step = make_case(&fixture, Case::TakeOneDriveContent);
+    let step = make_case(&fixture, Case::TakeCloudContent);
     let (steps, id) = (make_steps(&fixture), step.item().local_item_id);
     let (store, versions) = (fixture.store.clone(), step.item().clone());
     let dying = Arc::clone(&steps);
     fixture.run_on_write_operation_thread(move || {
         let (set_aside, rows) = dying.prepare_set_aside(&versions, false).expect("the copy is set aside");
         let record = set_aside.record();
-        let committed = store.call_blocking(move |store| store.item_store().commit_take_onedrive_content(&versions, record)).expect("the commit");
+        let committed = store.call_blocking(move |store| store.item_store().commit_take_cloud_content(&versions, record)).expect("the commit");
         assert_eq!(committed, StepCommitOutcome::Written);
         // The death: before the change ended and before the discard.
         drop((set_aside, rows));
@@ -753,7 +753,7 @@ fn a_death_after_the_copy_of_a_file_that_takes_onedrives_content_was_set_aside_i
     fixture.run_start_check();
     fixture.place_changes.remove_aside_entries().expect("what is still set aside goes");
     let row = fixture.find_item(id).unwrap();
-    assert_eq!((row.content_presence, row.local.as_ref().unwrap().content.clone()), (ContentPresence::NotOnDisk, Some(ItemFixture::onedrive_content_of(b"OneDrive's new content"))));
+    assert_eq!((row.content_presence, row.local.as_ref().unwrap().content.clone()), (ContentPresence::NotOnDisk, Some(ItemFixture::cloud_content_of(b"OneDrive's new content"))));
     assert_eq!(fixture.read_disk_file("a.txt"), None, "the old copy is not read as the new content, nor as an edit of it");
     assert!(read_disk(&fixture).keys().all(|path| !path.starts_with(".konedrive-aside")));
     assert_eq!(fixture.read_rows(|reader| reader.list_unsent(None, 10)), Vec::new());
@@ -810,12 +810,12 @@ fn every_step_announces_the_former_name_and_the_new_one() {
         let appeared = |directory: &str, name: &str| ItemAnnouncement::Appeared { item: id, place: place_at(&fixture, directory, name) };
         let announced = match case {
             Case::MoveItem => vec![vanished, appeared("docs", "b.txt")],
-            // Moved here to `docs/moved.txt`, and taken back to where OneDrive has it.
+            // Moved here to `docs/moved.txt`, and taken back to where the cloud has it.
             Case::TakeMoveBack => vec![vanished, appeared("", "a.txt")],
             Case::MoveToTemporaryName => vec![vanished, ItemAnnouncement::Appeared { item: id, place: place_at(&fixture, "docs", &make_temporary_name(id, 1).to_string_lossy()) }],
             Case::RenameToConflictCopy => vec![vanished, appeared("", "a (conflict).txt")],
             Case::RemoveItem => vec![vanished],
-            Case::TakeOneDriveContent => vec![ItemAnnouncement::ContentChanged { item: id, place: former_place }],
+            Case::TakeCloudContent => vec![ItemAnnouncement::ContentChanged { item: id, place: former_place }],
         };
         assert_eq!(list_announced(&fixture), [announced], "{case:?}: one change, the former name first");
     }
@@ -823,7 +823,7 @@ fn every_step_announces_the_former_name_and_the_new_one() {
     // The items a plan shows are one change, each appearing at its place, a directory
     // before what is in it.
     let fixture = ItemFixture::new();
-    let (directory, inside) = (fixture.list_onedrive_directory("docs"), fixture.list_onedrive_file("docs/a.txt", b"a"));
+    let (directory, inside) = (fixture.list_cloud_directory("docs"), fixture.list_cloud_file("docs/a.txt", b"a"));
     let steps = make_steps(&fixture);
     fixture.runtime().block_on(steps.run_show_items(vec![ItemVersions::of(&inside), ItemVersions::of(&directory)]));
     let appeared = |item: &Item, directory: &str, name: &str| ItemAnnouncement::Appeared { item: item.local_item_id, place: place_at(&fixture, directory, name) };
@@ -833,7 +833,7 @@ fn every_step_announces_the_former_name_and_the_new_one() {
     // directory above it, which has a download below it until then. At the end the
     // directory turns first: the file is announced once the download states say its
     // download runs no more.
-    let pinned = fixture.show_onedrive_file("docs/pinned.txt", b"pinned");
+    let pinned = fixture.show_cloud_file("docs/pinned.txt", b"pinned");
     let before = list_announced(&fixture).len();
     assert!(matches!(run(&fixture, &steps, FolderStep::DownloadContent { item: ItemVersions::of(&pinned) }), StepOutcome::Written { .. }));
     let changed = vec![ItemAnnouncement::ContentChanged { item: pinned.local_item_id, place: place_at(&fixture, "docs", "pinned.txt") }];
@@ -862,17 +862,17 @@ fn a_step_that_writes_nothing_announces_nothing() {
 fn the_sync_marks_are_announced_for_each_item_the_folder_shows_at_its_place_now() {
     let fixture = ItemFixture::new();
     let steps = make_steps(&fixture);
-    let directory = fixture.show_onedrive_directory("docs").local_item_id;
-    let file = fixture.show_onedrive_file("docs/a.txt", b"a").local_item_id;
+    let directory = fixture.show_cloud_directory("docs").local_item_id;
+    let file = fixture.show_cloud_file("docs/a.txt", b"a").local_item_id;
     let own = fixture.make_own_file("own.txt", b"own").local_item_id;
-    let removed = fixture.show_onedrive_file("docs/removed.txt", b"gone").local_item_id;
+    let removed = fixture.show_cloud_file("docs/removed.txt", b"gone").local_item_id;
     fixture.remove_here(removed);
     let marks_changed = |item, directory: &str, name: &str| vec![ItemAnnouncement::MarksChanged { item, place: place_at(&fixture, directory, name) }];
 
     steps.announce_marks_changed(Vec::new());
     assert_eq!(list_announced(&fixture), Vec::<Vec<ItemAnnouncement>>::new());
 
-    // A file, a directory, a file OneDrive never had: each a change of its own, in the order given. The root, an item the folder does not show and an id with no row have no name to touch.
+    // A file, a directory, a file the cloud never had: each a change of its own, in the order given. The root, an item the folder does not show and an id with no row have no name to touch.
     steps.announce_marks_changed(vec![file, LocalItemId::ROOT, removed, directory, LocalItemId::new(999), own]);
     let announced = vec![marks_changed(file, "docs", "a.txt"), marks_changed(directory, "", "docs"), marks_changed(own, "", "own.txt")];
     assert_eq!(list_announced(&fixture), announced);

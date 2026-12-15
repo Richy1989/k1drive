@@ -1,5 +1,5 @@
 //! A directory that was removed here: its removal is sent on a positive condition — all the
-//! rows say OneDrive has below it was shown here and removed here by the user
+//! rows say the cloud has below it was shown here and removed here by the user
 //! (`docs/design/sync.md` §6.4). Otherwise the removal
 //! is of the folder alone. And a directory the folder cannot show, which is in the folder
 //! only because it holds the user's own: nothing of its place is sent.
@@ -21,31 +21,31 @@ fn cannot_be_shown(mut given: SyncPlanInput, numbers: &[i64]) -> SyncPlanInput {
     given
 }
 
-/// The cell as rewritten for the second fix round. OneDrive made a file in a directory that
+/// The cell as rewritten for the second fix round. The cloud made a file in a directory that
 /// was removed here, which the folder never showed: the removal is of the folder alone.
-/// What was agreed on of the directory is forgotten, so that it is an item OneDrive has that
+/// What was agreed on of the directory is forgotten, so that it is an item the cloud has that
 /// the folder does not show; the file the user did remove in it is a removal of its own;
 /// and the new file waits for the directory, with which it is shown by the plans after.
 #[test]
-fn the_removal_of_a_directory_is_of_the_folder_alone_when_onedrive_has_in_it_what_the_folder_never_showed() {
+fn the_removal_of_a_directory_is_of_the_folder_alone_when_cloud_has_in_it_what_the_folder_never_showed() {
     let given = input(vec![removed_here(synced_directory(2, ROOT, "d")), listed(3, ItemKind::File, id(2), "new.txt"), removed_here(synced_file(4, id(2), "a.txt"))]);
     assert_eq!(answer(&given, 2), forgets(&given, 2));
     assert_eq!(answer(&given, 3), waits_for(2), "it is shown once the directory is");
-    assert_eq!(answer(&given, 4), onedrive_step(OneDriveStep::SendFileRemoval { item: versions(&given, 4) }), "what the user removed in it is a removal of its own");
+    assert_eq!(answer(&given, 4), cloud_step(CloudStep::SendFileRemoval { item: versions(&given, 4) }), "what the user removed in it is a removal of its own");
 
-    // The plan after it: the directory is an item of OneDrive the folder never showed.
+    // The plan after it: the directory is an item of the cloud the folder never showed.
     let given = input(vec![listed(2, ItemKind::Directory, ROOT, "d"), listed(3, ItemKind::File, id(2), "new.txt"), removed_here(synced_file(4, id(2), "a.txt"))]);
     assert_eq!(answer(&given, 2), folder_step(FolderStep::ShowItem { item: versions(&given, 2) }));
-    assert_eq!(answer(&given, 4), onedrive_step(OneDriveStep::SendFileRemoval { item: versions(&given, 4) }));
+    assert_eq!(answer(&given, 4), cloud_step(CloudStep::SendFileRemoval { item: versions(&given, 4) }));
 }
 
 /// `d` cannot be shown and was kept in the folder for the
 /// user's own; the plan itself took `f` off the folder (its row is that of an item the
 /// folder never showed); the user removed their own and `d`. Nothing is removed from
-/// OneDrive: the directory forgets, and both are items OneDrive has that the folder cannot
+/// the cloud: the directory forgets, and both are items the cloud has that the folder cannot
 /// show.
 #[test]
-fn a_directory_the_folder_cannot_show_removed_here_is_not_removed_from_onedrive_with_what_the_plan_took_off_the_folder() {
+fn a_directory_the_folder_cannot_show_removed_here_is_not_removed_from_cloud_with_what_the_plan_took_off_the_folder() {
     let given = cannot_be_shown(input(vec![removed_here(synced_directory(4, ROOT, "d")), listed(8, ItemKind::File, id(4), "f")]), &[4, 8]);
     assert_eq!(answer(&given, 4), forgets(&given, 4));
     assert_eq!(answer(&given, 8), Answer::Exclusion(ExclusionReason::CannotBeShown));
@@ -53,7 +53,7 @@ fn a_directory_the_folder_cannot_show_removed_here_is_not_removed_from_onedrive_
     assert_eq!((answer(&given, 4), answer(&given, 8)), (Answer::Exclusion(ExclusionReason::CannotBeShown), Answer::Exclusion(ExclusionReason::CannotBeShown)));
 }
 
-/// Directories removed in one another, and OneDrive made a file in the inner one: neither
+/// Directories removed in one another, and the cloud made a file in the inner one: neither
 /// removal is sent. Both forget — the outer one first, the inner one in the plan after —,
 /// and each file the user removed is a removal of its own where no directory above it is
 /// still to be removed.
@@ -68,8 +68,8 @@ fn directories_removed_in_one_another_are_both_of_the_folder_alone_when_the_inne
     ]);
     assert_eq!(answer(&given, 2), forgets(&given, 2));
     assert_eq!(answer(&given, 3), forgets(&given, 3), "the inner one is decided by what is below it");
-    assert_eq!(answer(&given, 5), onedrive_step(OneDriveStep::SendFileRemoval { item: versions(&given, 5) }));
-    assert_eq!(answer(&given, 6), onedrive_step(OneDriveStep::SendFileRemoval { item: versions(&given, 6) }));
+    assert_eq!(answer(&given, 5), cloud_step(CloudStep::SendFileRemoval { item: versions(&given, 5) }));
+    assert_eq!(answer(&given, 6), cloud_step(CloudStep::SendFileRemoval { item: versions(&given, 6) }));
     assert_eq!(answer(&given, 4), waits_for(3));
 }
 
@@ -85,44 +85,44 @@ fn a_directory_removed_with_all_in_it_inside_one_that_is_of_the_folder_alone_is_
         removed_here(synced_file(5, id(4), "b.txt")),
     ]);
     assert_eq!(answer(&given, 2), forgets(&given, 2));
-    assert_eq!(answer(&given, 4), onedrive_step(OneDriveStep::SendDirectoryRemoval { item: versions(&given, 4), below: vec![versions(&given, 5)] }));
+    assert_eq!(answer(&given, 4), cloud_step(CloudStep::SendDirectoryRemoval { item: versions(&given, 4), below: vec![versions(&given, 5)] }));
     assert_eq!(answer(&given, 5), waits_for(4));
 }
 
-/// A directory removed here, something changed below it in OneDrive: the removal is sent
+/// A directory removed here, something changed below it in the cloud: the removal is sent
 /// and stands, beside the rule: what was shown here and
-/// removed here stays removed where OneDrive renamed it or moved it within the directory
+/// removed here stays removed where the cloud renamed it or moved it within the directory
 /// since. A file's own removal is sent then too.
 #[test]
-fn the_removal_of_a_directory_stands_for_what_was_shown_and_removed_here_and_onedrive_moved() {
+fn the_removal_of_a_directory_stands_for_what_was_shown_and_removed_here_and_cloud_moved() {
     let given = input(vec![
         removed_here(synced_directory(2, ROOT, "d")),
         removed_here(synced_file(3, id(2), "a.txt")),
-        moved_in_onedrive(removed_here(synced_file(4, id(2), "b.txt")), id(2), "b2.txt"),
-        moved_in_onedrive(removed_here(synced_file(5, ROOT, "g")), id(2), "g"),
+        moved_in_cloud(removed_here(synced_file(4, id(2), "b.txt")), id(2), "b2.txt"),
+        moved_in_cloud(removed_here(synced_file(5, ROOT, "g")), id(2), "g"),
     ]);
-    assert_eq!(answer(&given, 2), onedrive_step(OneDriveStep::SendDirectoryRemoval { item: versions(&given, 2), below: vec![versions(&given, 3), versions(&given, 4), versions(&given, 5)] }));
+    assert_eq!(answer(&given, 2), cloud_step(CloudStep::SendDirectoryRemoval { item: versions(&given, 2), below: vec![versions(&given, 3), versions(&given, 4), versions(&given, 5)] }));
     assert_eq!((answer(&given, 3), answer(&given, 4), answer(&given, 5)), (waits_for(2), waits_for(2), waits_for(2)), "none comes back, none has a removal of its own");
 }
 
-/// A content OneDrive changed is never removed with a directory. A
-/// file that was removed here and whose content OneDrive changed since comes back by the
-/// file's own cell; below a directory that was removed here — it was in it, or OneDrive
+/// A content the cloud changed is never removed with a directory. A
+/// file that was removed here and whose content the cloud changed since comes back by the
+/// file's own cell; below a directory that was removed here — it was in it, or the cloud
 /// moved it there — it makes that removal one of the folder alone, as what the folder
 /// never showed does. The directory forgets and is shown again by the plan after, the
-/// file with OneDrive's content in it; what else the user removed in it is a removal of
+/// file with the cloud's content in it; what else the user removed in it is a removal of
 /// its own.
 #[test]
-fn the_removal_of_a_directory_is_of_the_folder_alone_when_onedrive_changed_the_content_of_a_file_removed_here_below_it() {
-    let changed_in_it = || removed_here(with_content_in_onedrive(synced_file(3, id(2), "a.txt"), hashed("theirs")));
-    let moved_into_it = || moved_in_onedrive(removed_here(with_content_in_onedrive(synced_file(3, ROOT, "g"), hashed("theirs"))), id(2), "g");
+fn the_removal_of_a_directory_is_of_the_folder_alone_when_cloud_changed_the_content_of_a_file_removed_here_below_it() {
+    let changed_in_it = || removed_here(with_content_in_cloud(synced_file(3, id(2), "a.txt"), hashed("theirs")));
+    let moved_into_it = || moved_in_cloud(removed_here(with_content_in_cloud(synced_file(3, ROOT, "g"), hashed("theirs"))), id(2), "g");
     for changed in [changed_in_it, moved_into_it] {
         let given = input(vec![removed_here(synced_directory(2, ROOT, "d")), changed(), removed_here(synced_file(4, id(2), "b.txt"))]);
         assert_eq!(answer(&given, 2), forgets(&given, 2));
         assert_eq!(answer(&given, 3), waits_for(2), "it comes back once the directory is shown again");
-        assert_eq!(answer(&given, 4), onedrive_step(OneDriveStep::SendFileRemoval { item: versions(&given, 4) }));
+        assert_eq!(answer(&given, 4), cloud_step(CloudStep::SendFileRemoval { item: versions(&given, 4) }));
 
-        // The plans after it: the directory is an item of OneDrive the folder never showed,
+        // The plans after it: the directory is an item of the cloud the folder never showed,
         // and then one it shows.
         let given = input(vec![listed(2, ItemKind::Directory, ROOT, "d"), changed()]);
         assert_eq!((answer(&given, 2), answer(&given, 3)), (folder_step(FolderStep::ShowItem { item: versions(&given, 2) }), waits_for(2)));
@@ -130,7 +130,7 @@ fn the_removal_of_a_directory_is_of_the_folder_alone_when_onedrive_changed_the_c
         assert_eq!(answer(&given, 3), folder_step(FolderStep::ShowItem { item: versions(&given, 3) }));
     }
     // Inside a directory removed in the one that was removed: both are of the folder alone.
-    let given = input(vec![removed_here(synced_directory(2, ROOT, "d")), removed_here(synced_directory(5, id(2), "e")), removed_here(with_content_in_onedrive(synced_file(3, id(5), "a.txt"), hashed("theirs")))]);
+    let given = input(vec![removed_here(synced_directory(2, ROOT, "d")), removed_here(synced_directory(5, id(2), "e")), removed_here(with_content_in_cloud(synced_file(3, id(5), "a.txt"), hashed("theirs")))]);
     assert_eq!((answer(&given, 2), answer(&given, 5), answer(&given, 3)), (forgets(&given, 2), forgets(&given, 5), waits_for(5)));
 }
 
@@ -168,6 +168,6 @@ fn a_directory_the_folder_cannot_show_that_was_renamed_here_is_not_sent() {
     let given = cannot_be_shown(input(vec![moved_here(synced_directory(4, ROOT, "d"), ROOT, "d-mine")]), &[4]);
     assert_eq!(answer(&given, 4), folder_step(FolderStep::RemoveItem { item: versions(&given, 4) }));
     // Moved on both sides: the same.
-    let given = cannot_be_shown(input(vec![synced_directory(2, ROOT, "a"), moved_in_onedrive(moved_here(synced_directory(4, ROOT, "d"), ROOT, "d-mine"), id(2), "d")]), &[4]);
+    let given = cannot_be_shown(input(vec![synced_directory(2, ROOT, "a"), moved_in_cloud(moved_here(synced_directory(4, ROOT, "d"), ROOT, "d-mine"), id(2), "d")]), &[4]);
     assert_eq!(answer(&given, 4), folder_step(FolderStep::RemoveItem { item: versions(&given, 4) }));
 }

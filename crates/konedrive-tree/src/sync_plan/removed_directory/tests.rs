@@ -1,17 +1,17 @@
 use super::*;
-use crate::sync_plan::tests::{hashed, id, listed, moved_in_onedrive, removed_here, synced_directory, synced_file, with_content_in_onedrive};
+use crate::sync_plan::tests::{hashed, id, listed, moved_in_cloud, removed_here, synced_directory, synced_file, with_content_in_cloud};
 
 fn removed_with_the_directory(number: i64) -> ItemVersions {
     ItemVersions::of(&removed_here(synced_file(number, id(2), &format!("f{number}"))))
 }
 
 use DirectoryRemovalOutcome::{IsOfFolderAlone, IsSent, WaitsFor, WaitsForListing};
-use ItemBelowRemovedDirectory::{ContentChangedInOneDrive, IsHeldBack, LeftByUpload, NeverShownHere, RemovedHere, ShownHere};
+use ItemBelowRemovedDirectory::{ContentChangedInCloud, IsHeldBack, LeftByUpload, NeverShownHere, RemovedHere, ShownHere};
 
 /// A directory removed here with everything below it removed here too is one removal
 /// (`docs/design/sync.md` §6.4): the positive condition. An empty directory is the same.
 #[test]
-fn a_removal_is_sent_when_all_onedrive_has_below_the_directory_was_removed_here() {
+fn a_removal_is_sent_when_all_cloud_has_below_the_directory_was_removed_here() {
     assert_eq!(decide_directory_removal(false, &[]), IsSent { removed_with_it: Vec::new() });
     let below = [RemovedHere(removed_with_the_directory(3)), RemovedHere(removed_with_the_directory(5))];
     assert_eq!(decide_directory_removal(false, &below), IsSent { removed_with_it: vec![removed_with_the_directory(3), removed_with_the_directory(5)] });
@@ -20,26 +20,26 @@ fn a_removal_is_sent_when_all_onedrive_has_below_the_directory_was_removed_here(
 /// What the folder never showed is not removed with a directory. One such
 /// item anywhere below makes the removal one of the folder alone.
 #[test]
-fn a_removal_is_of_the_folder_alone_when_onedrive_has_below_the_directory_what_the_folder_never_showed() {
+fn a_removal_is_of_the_folder_alone_when_cloud_has_below_the_directory_what_the_folder_never_showed() {
     for below in [vec![NeverShownHere(id(4))], vec![RemovedHere(removed_with_the_directory(3)), NeverShownHere(id(4)), RemovedHere(removed_with_the_directory(5))]] {
         assert_eq!(decide_directory_removal(false, &below), IsOfFolderAlone);
     }
 }
 
-/// A file that was removed here and whose content OneDrive changed
+/// A file that was removed here and whose content the cloud changed
 /// since comes back by itself, and so it is not removed with a directory either. One such
 /// file anywhere below makes the removal one of the folder alone, as what was never shown
 /// does.
 #[test]
-fn a_removal_is_of_the_folder_alone_when_onedrive_changed_the_content_of_a_file_that_was_removed_here_below_the_directory() {
-    for below in [vec![ContentChangedInOneDrive(id(4))], vec![RemovedHere(removed_with_the_directory(3)), ContentChangedInOneDrive(id(4)), RemovedHere(removed_with_the_directory(5))]] {
+fn a_removal_is_of_the_folder_alone_when_cloud_changed_the_content_of_a_file_that_was_removed_here_below_the_directory() {
+    for below in [vec![ContentChangedInCloud(id(4))], vec![RemovedHere(removed_with_the_directory(3)), ContentChangedInCloud(id(4)), RemovedHere(removed_with_the_directory(5))]] {
         assert_eq!(decide_directory_removal(false, &below), IsOfFolderAlone);
     }
-    assert_eq!(decide_directory_removal(false, &[ContentChangedInOneDrive(id(3)), ShownHere(id(4))]), WaitsFor(id(4)), "what holds comes first");
-    assert_eq!(decide_directory_removal(true, &[ContentChangedInOneDrive(id(3))]), WaitsForListing);
+    assert_eq!(decide_directory_removal(false, &[ContentChangedInCloud(id(3)), ShownHere(id(4))]), WaitsFor(id(4)), "what holds comes first");
+    assert_eq!(decide_directory_removal(true, &[ContentChangedInCloud(id(3))]), WaitsForListing);
 }
 
-/// A directory's removal waits for every unsent change of what OneDrive has below it, so
+/// A directory's removal waits for every unsent change of what the cloud has below it, so
 /// that an item moved out of it is not removed with it; and one step per item, also when
 /// the item would go with another's removal. What holds comes
 /// before what makes the removal one of the folder alone.
@@ -58,21 +58,21 @@ fn a_removal_waits_for_a_listing_under_way_whatever_is_below_the_directory() {
     }
 }
 
-/// What a row OneDrive has below a removed directory is, a case each, the first that
-/// holds: shown, held back, a file removed here whose content OneDrive changed, removed
+/// What a row the cloud has below a removed directory is, a case each, the first that
+/// holds: shown, held back, a file removed here whose content the cloud changed, removed
 /// here (something is agreed on of it), never shown.
 #[test]
 fn an_item_below_a_removed_directory_is_told_by_its_row_and_by_whether_it_is_held_back() {
     let (shown, removed, never_shown) = (synced_file(3, id(2), "a"), removed_here(synced_file(3, id(2), "a")), listed(3, ItemKind::File, id(2), "a"));
     let content_alone = Item { synced_place: None, ..removed.clone() };
-    let changed = with_content_in_onedrive(removed.clone(), hashed("theirs"));
-    let retimed = with_content_in_onedrive(removed.clone(), crate::model::ContentVersion::Hashed { size: 3, mtime: 900, mtime_nsec: 0, hash: Some("h3".to_owned()), ctag: Some("c-h3".to_owned()) });
-    let moved_into_it = moved_in_onedrive(removed_here(synced_file(3, id(1), "a")), id(2), "a");
+    let changed = with_content_in_cloud(removed.clone(), hashed("theirs"));
+    let retimed = with_content_in_cloud(removed.clone(), crate::model::ContentVersion::Hashed { size: 3, mtime: 900, mtime_nsec: 0, hash: Some("h3".into()), content_tag: Some("c-h3".into()) });
+    let moved_into_it = moved_in_cloud(removed_here(synced_file(3, id(1), "a")), id(2), "a");
     let removed_directory = removed_here(synced_directory(3, id(2), "e"));
     for (what, row, is_held_back, is) in [
-        ("removed here, its content changed in OneDrive", &changed, false, ContentChangedInOneDrive(id(3))),
+        ("removed here, its content changed in OneDrive", &changed, false, ContentChangedInCloud(id(3))),
         ("removed here, its content changed in OneDrive, and held back", &changed, true, IsHeldBack(id(3))),
-        ("shown, its content changed in OneDrive", &with_content_in_onedrive(shown.clone(), hashed("theirs")), false, ShownHere(id(3))),
+        ("shown, its content changed in OneDrive", &with_content_in_cloud(shown.clone(), hashed("theirs")), false, ShownHere(id(3))),
         ("removed here, the time of its content changed in OneDrive", &retimed, false, RemovedHere(ItemVersions::of(&retimed))),
         ("removed here elsewhere, moved into the directory in OneDrive", &moved_into_it, false, RemovedHere(ItemVersions::of(&moved_into_it))),
         ("a directory removed here", &removed_directory, false, RemovedHere(ItemVersions::of(&removed_directory))),
@@ -102,12 +102,12 @@ fn a_removal_is_sent_with_what_an_upload_left_below_the_directory() {
 
 /// What the caller says of a row below a removed directory beside whether it is held back:
 /// that an upload left it, which is asked of a row the folder never showed and of no
-/// other; and that the content OneDrive has of it is the folder's own upload, which makes
+/// other; and that the content the cloud has of it is the folder's own upload, which makes
 /// a file removed here one that is removed with the directory.
 #[test]
 fn an_item_below_a_removed_directory_is_told_by_what_an_upload_left() {
     let (shown, removed, never_shown) = (synced_file(3, id(2), "a"), removed_here(synced_file(3, id(2), "a")), listed(3, ItemKind::File, id(2), "a"));
-    let changed = with_content_in_onedrive(removed.clone(), hashed("left"));
+    let changed = with_content_in_cloud(removed.clone(), hashed("left"));
     // (what, the row, held back, left by an upload, its content the own upload, what it is)
     for (what, row, is_held_back, is_left_by_upload, is_content_own_upload, is) in [
         ("never shown, left by an upload", &never_shown, false, true, false, LeftByUpload(id(3))),
@@ -115,7 +115,7 @@ fn an_item_below_a_removed_directory_is_told_by_what_an_upload_left() {
         ("removed here: an upload left no item the folder had", &removed, false, true, false, RemovedHere(ItemVersions::of(&removed))),
         ("shown", &shown, false, true, true, ShownHere(id(3))),
         ("removed here, its content in OneDrive the own upload", &changed, false, false, true, RemovedHere(ItemVersions::of(&changed))),
-        ("removed here, its content changed by OneDrive", &changed, false, false, false, ContentChangedInOneDrive(id(3))),
+        ("removed here, its content changed by OneDrive", &changed, false, false, false, ContentChangedInCloud(id(3))),
         ("removed here, its content the own upload, and held back", &changed, true, false, true, IsHeldBack(id(3))),
         ("never shown: the own upload is of a file the folder had", &never_shown, false, false, true, NeverShownHere(id(3))),
     ] {

@@ -1,18 +1,18 @@
-//! One cycle of OneDrive's delta listing written into the rows: the pages fetched from
-//! Graph and given to the store page by page (`docs/design/sync.md` §5.1).
+//! One cycle of the cloud's change feed written into the rows: the pages read from the
+//! drive and given to the store page by page (`docs/design/sync.md` §5.1).
 //!
-//! **State owned:** the turn (one cycle at a time). Which listing is under way, the link
-//! to its next page, the delta link and the count the guard against an outdated listing
-//! compares with are the store's (`item_store::onedrive_versions`); a full listing asked
+//! **State owned:** the turn (one cycle at a time). Which listing is under way, the cursor
+//! of its next page, the change cursor and the count the guard against an outdated listing
+//! compares with are the store's (`item_store::cloud_versions`); a full listing asked
 //! for is the store's too (`full_listing_request`). Nothing of a cycle is kept in memory
 //! between two cycles: a stop loses nothing.
 //!
-//! **Answers for:** the cycle writes OneDrive versions only, and takes no tree lock and
+//! **Answers for:** the cycle writes the cloud versions only, and takes no tree lock and
 //! no lease of the folder: a `mkdir` does not wait behind a listing
 //! (`docs/design/sync.md` §3) — and the guard against an outdated listing
 //! (`docs/design/sync.md` §5.3): a page is given with the count read when its fetch began; what the
-//! store answers is outdated is read again and given again with the same link, and no
-//! link is asked from before a call has written it. What the folder does about it is the
+//! store answers is outdated is read again and given again with the same cursor, and no
+//! cursor is asked from before a call has written it. What the folder does about it is the
 //! plan's, which is woken after every page.
 //!
 //! **One cycle:**
@@ -21,43 +21,43 @@
 //!    [`decide_drive_check`] decides for);
 //! 2. how to begin is decided ([`decide_listing_start`]) and said to the store
 //!    (`begin_full_listing`, `begin_delta_listing`, or the full listing found under way
-//!    with the next link it kept). One listing id names one enumeration of OneDrive:
-//!    what is asked from the start is always a listing begun anew;
-//! 3. per page: the count read (`ItemStore::confirmation_count`), the page fetched
-//!    (`DriveClient::delta`), classified (`folder::classify`), written
+//!    with the next page's cursor it kept). One listing id names one enumeration of the
+//!    cloud: what is asked from the beginning is always a listing begun anew;
+//! 3. per page: the count read (`ItemStore::confirmation_count`), the page read
+//!    (`CloudDrive::read_changes`), placed in the folder (`folder_placement`), written
 //!    (`write_listed_changes`); while the answer names items to read again, each is read
-//!    (`DriveClient::item`), given back under the id that was asked, and the call
-//!    repeated with the same link; the plan woken;
-//! 4. a refused link is decided ([`decide_page_refusal`]): 410 and a refused resume link
-//!    begin a full listing in the same cycle; a delta link refused otherwise fails the
-//!    cycle and is kept;
-//! 5. the page with the delta link ends the listing: the plan woken with `ListingEnded`,
+//!    (`CloudDrive::read_item`), given back under the id that was asked, and the call
+//!    repeated with the same cursor; the plan woken;
+//! 4. a refused cursor is decided ([`decide_page_refusal`]): an expired feed and a refused
+//!    resume cursor begin a full listing in the same cycle; a change cursor refused
+//!    otherwise fails the cycle and is kept;
+//! 5. the page that is up to date ends the listing: the plan woken with `ListingEnded`,
 //!    the thumbnail filler nudged, `last_checked` written. The folder's counts on the bus
 //!    are not the cycle's: the plan's task, woken after every page, is their one writer.
 //!
 //! A page the store refuses because its listing is not the one under way any more is
 //! dropped, and the cycle ends there with no fault ([`is_listing_given_up`]). A full
-//! listing is begun for a refused link once in a cycle ([`FullListingAllowance`]), and
+//! listing is begun for a refused cursor once in a cycle ([`FullListingAllowance`]), and
 //! the items of one page are read again [`READ_AGAIN_ROUNDS`] times at most: beyond
 //! either the cycle fails, and the next one decides anew from what the store kept — the
-//! next link of a full listing, or else a listing begun anew.
+//! next page's cursor of a full listing, or else a listing begun anew.
 //!
 //! **Tested without the rest**, against the fake OneDrive and the fixture's store
 //! (`mount/item_fixture.rs`), with no mount and nothing of the folder but its rows:
-// test: a_store_with_no_delta_link_begins_a_full_listing
-// test: a_store_with_a_delta_link_lists_the_changes_since_it
-// test: a_full_listing_that_was_stopped_goes_on_from_the_link_the_store_kept
-// test: a_listing_of_changes_that_was_stopped_is_asked_again_from_the_delta_link
-// test: a_full_listing_asked_for_is_begun_though_the_store_has_a_delta_link
+// test: a_store_with_no_change_cursor_begins_a_full_listing
+// test: a_store_with_a_change_cursor_lists_the_changes_since_it
+// test: a_full_listing_that_was_stopped_goes_on_from_the_cursor_the_store_kept
+// test: a_listing_of_changes_that_was_stopped_is_asked_again_from_the_change_cursor
+// test: a_full_listing_asked_for_is_begun_though_the_store_has_a_change_cursor
 // test: each_page_is_written_with_the_count_read_before_its_fetch
-// test: an_item_the_store_answers_is_outdated_is_read_again_and_given_with_the_same_link
-// test: an_outdated_item_that_is_gone_in_onedrive_is_given_back_as_gone
-// test: no_next_page_is_asked_before_the_link_was_written
-// test: a_410_begins_a_full_listing_in_the_same_cycle
-// test: a_resume_link_onedrive_refuses_begins_a_full_listing
-// test: a_delta_link_onedrive_refuses_fails_the_cycle_and_is_kept
-// test: a_next_link_of_this_cycle_that_onedrive_refuses_fails_the_cycle_and_is_resumed_from
-// test: a_cycle_cancelled_between_two_pages_leaves_the_link_of_the_last_page_written
+// test: an_item_the_store_answers_is_outdated_is_read_again_and_given_with_the_same_cursor
+// test: an_outdated_item_that_is_gone_in_cloud_is_given_back_as_gone
+// test: no_next_page_is_asked_before_the_cursor_was_written
+// test: an_expired_feed_begins_a_full_listing_in_the_same_cycle
+// test: a_resume_cursor_the_cloud_refuses_begins_a_full_listing
+// test: a_change_cursor_the_cloud_refuses_fails_the_cycle_and_is_kept
+// test: a_next_page_of_this_cycle_that_the_cloud_refuses_fails_the_cycle_and_is_resumed_from
+// test: a_cycle_cancelled_between_two_pages_leaves_the_cursor_of_the_last_page_written
 // test: the_plan_is_woken_after_every_page_and_when_the_listing_ends
 // test: the_cycle_takes_no_tree_lock
 // test: a_page_of_a_listing_the_store_gave_up_is_dropped_without_a_fault
@@ -65,8 +65,8 @@
 // test: a_listing_is_given_up_when_another_or_none_is_under_way
 // test: two_cycles_never_run_at_once
 // test: a_drive_that_is_not_the_folders_stops_the_cycle_before_anything_is_listed
-// test: a_full_listing_stopped_before_its_first_link_was_written_is_begun_anew
-// test: a_second_410_in_one_cycle_fails_the_cycle_and_the_next_begins_a_full_listing_anew
+// test: a_full_listing_stopped_before_its_first_cursor_was_written_is_begun_anew
+// test: a_second_expired_feed_in_one_cycle_fails_the_cycle_and_the_next_begins_a_full_listing_anew
 // test: items_that_stay_outdated_are_read_again_so_many_rounds_and_then_the_cycle_fails
 // test: an_item_read_again_is_given_back_under_the_id_that_was_asked
 // test: a_drive_another_account_has_recorded_is_not_listed_into_this_folder
@@ -74,11 +74,11 @@
 
 use std::sync::Arc;
 
-use konedrive_graph::drive::{DeltaFrom, DeltaNext, DriveClient, DriveError};
-use konedrive_tree::{Change, ListedChangeOutcome, ListedPageOutcome, ListingId, ListingKind, ListingLink, ListingUnderWay, OneDriveItemId, Store, TreeError};
+use konedrive_cloud::{ChangeFeedFrom, CloudDrive, CloudError};
+use konedrive_tree::{ChangePageEnd, CloudChange, CloudItemId, CloudItemState, ListedChangeOutcome, ListedPageOutcome, ListingId, ListingKind, ListingUnderWay, Store, TreeError};
 use tokio_util::sync::CancellationToken;
 
-use crate::listing::classify::classify;
+use crate::listing::folder_placement::place_in_folder;
 use crate::sync_parts::sync_plan_wake::{SyncPlanWake, WakeCause};
 use crate::status::report::Report;
 use crate::status::snapshot::SyncStateHandle;
@@ -90,14 +90,14 @@ mod listing_start;
 mod drive_check;
 
 use drive_check::{decide_drive_check, DriveCheck};
-pub(crate) use listing_start::{decide_listing_start, decide_page_refusal, AfterPageRefusal, FullListingAllowance, ListingStart, PageLinkOrigin};
+pub(crate) use listing_start::{decide_listing_start, decide_page_refusal, AfterPageRefusal, FullListingAllowance, ListingStart, PageCursorOrigin};
 
 /// One page as it was fetched: what it says, what followed it, and the count of
 /// confirmations read before the request left.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FetchedPage {
-    pub(crate) changes: Vec<Change>,
-    pub(crate) link: ListingLink,
+    pub(crate) changes: Vec<CloudChange>,
+    pub(crate) end: ChangePageEnd,
     pub(crate) fetch_began_at_count: u64,
 }
 
@@ -108,15 +108,15 @@ enum PageFetchError {
     Cancelled,
     /// The count of confirmations could not be read; no request left.
     Store(TreeError),
-    /// What Graph answered the request with: [`decide_page_refusal`] says what follows.
-    Graph(DriveError),
+    /// What the cloud answered the request with: [`decide_page_refusal`] says what follows.
+    Cloud(CloudError),
 }
 
 /// What became of a page given to the store.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PageWrite {
-    /// Its link is written; so many items were read again on the way.
-    LinkWritten { read_again: usize },
+    /// Its cursor is written; so many items were read again on the way.
+    CursorWritten { read_again: usize },
     /// The store gave the page's listing up for a later one, or it ended: the page is
     /// dropped, and nothing of it was written.
     ListingGivenUp,
@@ -124,7 +124,7 @@ enum PageWrite {
 
 /// How many times in a row the items of one page are read again before the cycle fails:
 /// each round needs a step that confirmed something of them while they were read, and the
-/// next cycle asks the page again from the link the store kept.
+/// next cycle asks the page again from the cursor the store kept.
 const READ_AGAIN_ROUNDS: usize = 5;
 
 /// Whether the store, which refused a page of `listing`, did so because that listing is
@@ -134,34 +134,40 @@ fn is_listing_given_up(listing: ListingId, under_way: Option<ListingId>) -> bool
     under_way != Some(listing)
 }
 
-/// `read`, what OneDrive answered the reading of the item `asked`, as a change of that
+/// `read`, what the cloud answered the reading of the item `asked`, as a change of that
 /// item: under the id that was asked, however the answer spells it. The store finds a
 /// row by its item id letter for letter, and answers again an item it was not given back:
 /// under another spelling the row asked for would stay unanswered, and a full listing
 /// that waits for it would not end. Pure.
-fn name_by_asked_id(read: Change, asked: &OneDriveItemId) -> Change {
-    let name = |mut row: konedrive_tree::Row| {
-        row.id = asked.as_str().to_owned();
-        row
-    };
+fn name_by_asked_id(read: CloudChange, asked: &CloudItemId) -> CloudChange {
+    let name = |state: CloudItemState| CloudItemState { item: konedrive_tree::CloudItemReference { item_id: asked.clone(), ..state.item }, ..state };
     match read {
-        Change::Root(row) => Change::Root(name(row)),
-        Change::Upsert(row) => Change::Upsert(name(row)),
-        Change::Delete(_) => Change::Delete(asked.as_str().to_owned()),
+        CloudChange::Root(state) => CloudChange::Root(name(state)),
+        CloudChange::Present(state) => CloudChange::Present(name(state)),
+        CloudChange::Removed(_) => CloudChange::Removed(asked.clone()),
+    }
+}
+
+/// The item the cloud answered a reading of: its drive's root where it has no parent, which
+/// is the root's alone (`CloudItemState::parent`).
+fn change_of_read(state: CloudItemState) -> CloudChange {
+    match state.parent {
+        None => CloudChange::Root(state),
+        Some(_) => CloudChange::Present(state),
     }
 }
 
 /// `request`, unless `cancel` fires first; it is dropped then. Only for a request to
-/// Graph and the wait for the turn: nothing is written until either answers. Never for a
+/// the cloud and the wait for the turn: nothing is written until either answers. Never for a
 /// job of the store, which is what makes a page being written be written whole.
 async fn cancellable<T>(cancel: &CancellationToken, request: impl std::future::Future<Output = T>) -> Result<T, CycleError> {
     cancel.run_until_cancelled(request).await.ok_or(CycleError::Cancelled)
 }
 
-/// Trouble with Graph as a cycle says it.
-fn describe_drive_error(error: DriveError) -> CycleError {
+/// Trouble with the cloud as a cycle says it.
+fn describe_cloud_error(error: CloudError) -> CycleError {
     match error {
-        DriveError::SignedOut => CycleError::SignedOut,
+        CloudError::SignedOut => CycleError::SignedOut,
         other => CycleError::Offline(other.to_string()),
     }
 }
@@ -188,7 +194,7 @@ pub(crate) struct ListingCycleReport {
 
 /// The listing of one folder.
 pub(crate) struct ListingCycle {
-    drive: DriveClient,
+    drive: Arc<dyn CloudDrive>,
     store: Store,
     sync_plan_wake: Arc<SyncPlanWake>,
     state: SyncStateHandle,
@@ -205,7 +211,7 @@ pub(crate) struct ListingCycle {
 
 /// What a listing cycle is made with.
 pub(crate) struct ListingCycleSetup {
-    pub(crate) drive: DriveClient,
+    pub(crate) drive: Arc<dyn CloudDrive>,
     pub(crate) store: Store,
     pub(crate) sync_plan_wake: Arc<SyncPlanWake>,
     pub(crate) state: SyncStateHandle,
@@ -224,7 +230,7 @@ impl ListingCycle {
     }
 
     /// The account's drive, for the live task the poller starts beside the cycle.
-    pub(super) fn drive(&self) -> &DriveClient {
+    pub(super) fn drive(&self) -> &Arc<dyn CloudDrive> {
         &self.drive
     }
 
@@ -263,20 +269,20 @@ impl ListingCycle {
                 Ok(page) => page,
                 Err(PageFetchError::Cancelled) => return Err(CycleError::Cancelled),
                 Err(PageFetchError::Store(error)) => return Err(error.into()),
-                Err(PageFetchError::Graph(error)) => match decide_page_refusal(&error, origin, allowance) {
+                Err(PageFetchError::Cloud(error)) => match decide_page_refusal(&error, origin, allowance) {
                     AfterPageRefusal::BeginFullListing => {
-                        tracing::info!("OneDrive would not go on with the listing ({error}); listing the drive again from the start");
+                        tracing::info!("the cloud would not go on with the listing ({error}); listing the drive again from the start");
                         allowance = FullListingAllowance::Used;
                         (listing, from, origin) = self.begin(true).await?;
                         report.kind = listing.kind;
                         continue;
                     }
-                    AfterPageRefusal::FailCycle => return Err(describe_drive_error(error)),
+                    AfterPageRefusal::FailCycle => return Err(describe_cloud_error(error)),
                 },
             };
-            let (change_count, link) = (page.changes.len(), page.link.clone());
+            let (change_count, end) = (page.changes.len(), page.end.clone());
             match self.write_page(listing.id, page, cancel).await? {
-                PageWrite::LinkWritten { read_again } => report.read_again += read_again,
+                PageWrite::CursorWritten { read_again } => report.read_again += read_again,
                 PageWrite::ListingGivenUp => {
                     tracing::info!("the listing {} was given up for a later one; its page is dropped", listing.id);
                     return Ok(report);
@@ -284,13 +290,13 @@ impl ListingCycle {
             }
             report.pages += 1;
             report.changes += change_count;
-            match link {
-                ListingLink::NextLink(next) => {
-                    (from, origin) = (DeltaFrom::Link(next), PageLinkOrigin::GivenInThisCycle);
+            match end {
+                ChangePageEnd::NextPage(next) => {
+                    (from, origin) = (ChangeFeedFrom::Cursor(next), PageCursorOrigin::GivenInThisCycle);
                 }
                 // The listing ended in the store with this page: that is told before
                 // anything that may fail is read.
-                ListingLink::DeltaLink(_) => {
+                ChangePageEnd::UpToDate(_) => {
                     self.end_cycle(&report).await?;
                     return Ok(report);
                 }
@@ -299,7 +305,7 @@ impl ListingCycle {
     }
 
     /// The drive the token reaches is the folder's (`docs/design/accounts.md` §6.1): asked of
-    /// Graph, the store and `config.toml`, decided by [`decide_drive_check`]. Then the drive
+    /// the cloud, the store and `config.toml`, decided by [`decide_drive_check`]. Then the drive
     /// is written where it is not yet: first the store's, which `write_listed_changes`
     /// refuses to work without, then `config.toml`'s, at the first cycle that sees it — the
     /// write is of the account's record alone and needs no lock of the folder. Nothing is
@@ -308,7 +314,7 @@ impl ListingCycle {
     /// (`folder::root::mark_drive`) is not written here: the cycle does not know the
     /// folder's path.
     async fn check_account(&self, cancel: &CancellationToken) -> Result<(), CycleError> {
-        let id = cancellable(cancel, self.drive.drive_id()).await?.map_err(describe_drive_error)?;
+        let id = cancellable(cancel, self.drive.read_drive_id()).await?.map_err(describe_cloud_error)?.as_str().to_owned();
         let stored = self.store.call(|store| store.drive_id()).await?;
         let kept = self.drive_record.as_ref().and_then(|record| record.recorded.clone());
         let taken_by = self.drive_record.as_ref().and_then(|record| {
@@ -346,13 +352,13 @@ impl ListingCycle {
     }
 
     /// Reads from the store what [`decide_listing_start`] asks — the listing under way,
-    /// the delta link, whether a full listing was asked for — in one job, decides, and
+    /// the change cursor, whether a full listing was asked for — in one job, decides, and
     /// says the beginning to the store: `begin_full_listing`, `begin_delta_listing`, or
-    /// nothing for a full listing that goes on from its next link. Answers the listing
-    /// and where its first request goes: from the start only for a listing begun here,
-    /// under an id no page was written with. `start_over`: OneDrive refused the link the
-    /// cycle began with, and a full listing begins whatever the store says.
-    async fn begin(&self, start_over: bool) -> Result<(ListingUnderWay, DeltaFrom, PageLinkOrigin), CycleError> {
+    /// nothing for a full listing that goes on from its next page's cursor. Answers the
+    /// listing and where its first request goes: from the beginning only for a listing
+    /// begun here, under an id no page was written with. `start_over`: the cloud refused
+    /// the cursor the cycle began with, and a full listing begins whatever the store says.
+    async fn begin(&self, start_over: bool) -> Result<(ListingUnderWay, ChangeFeedFrom, PageCursorOrigin), CycleError> {
         let begun = self
             .store
             .call(move |store| {
@@ -360,31 +366,27 @@ impl ListingCycle {
                     true => ListingStart::BeginFullListing,
                     false => {
                         let (under_way, is_full_listing_requested) = store.read_items(|reader| Ok((reader.find_listing_under_way()?, reader.is_full_listing_requested()?)))?;
-                        decide_listing_start(under_way.as_ref(), store.delta_link()?.as_deref(), is_full_listing_requested)
+                        decide_listing_start(under_way.as_ref(), store.change_cursor()?.as_ref(), is_full_listing_requested)
                     }
                 };
                 Ok(match start {
-                    ListingStart::GoOnWithFullListing { listing, next_link } => (listing, DeltaFrom::Link(next_link), PageLinkOrigin::KeptNextLink),
-                    ListingStart::BeginFullListing => (store.item_store().begin_full_listing()?, DeltaFrom::Start, PageLinkOrigin::GivenInThisCycle),
-                    ListingStart::BeginDeltaListing { delta_link } => (store.item_store().begin_delta_listing()?, DeltaFrom::Link(delta_link), PageLinkOrigin::KeptDeltaLink),
+                    ListingStart::GoOnWithFullListing { listing, next_page } => (listing, ChangeFeedFrom::Cursor(next_page), PageCursorOrigin::KeptNextPage),
+                    ListingStart::BeginFullListing => (store.item_store().begin_full_listing()?, ChangeFeedFrom::Beginning, PageCursorOrigin::GivenInThisCycle),
+                    ListingStart::BeginDeltaListing { change_cursor } => (store.item_store().begin_delta_listing()?, ChangeFeedFrom::Cursor(change_cursor), PageCursorOrigin::KeptChangeCursor),
                 })
             })
             .await?;
         Ok(begun)
     }
 
-    /// Reads the count of confirmations (`ItemStore::confirmation_count`), then asks Graph
-    /// for the page at `from` (`DriveClient::delta`) and classifies its items
-    /// (`listing::classify::classify`). The count is read first: what a step
-    /// confirms while the request is under way is stamped later than the page.
-    async fn fetch_page(&self, from: &DeltaFrom, cancel: &CancellationToken) -> Result<FetchedPage, PageFetchError> {
+    /// Reads the count of confirmations (`ItemStore::confirmation_count`), then asks the
+    /// cloud for the page at `from` (`CloudDrive::read_changes`) and places its items in the
+    /// folder (`listing::folder_placement`). The count is read first: what a step confirms
+    /// while the request is under way is stamped later than the page.
+    async fn fetch_page(&self, from: &ChangeFeedFrom, cancel: &CancellationToken) -> Result<FetchedPage, PageFetchError> {
         let fetch_began_at_count = self.read_confirmation_count().await.map_err(PageFetchError::Store)?;
-        let page = cancel.run_until_cancelled(self.drive.delta(from)).await.ok_or(PageFetchError::Cancelled)?.map_err(PageFetchError::Graph)?;
-        let link = match page.next {
-            DeltaNext::Page(next) => ListingLink::NextLink(next),
-            DeltaNext::Done(delta_link) => ListingLink::DeltaLink(delta_link),
-        };
-        Ok(FetchedPage { changes: page.items.iter().map(classify).collect(), link, fetch_began_at_count })
+        let page = cancel.run_until_cancelled(self.drive.read_changes(from)).await.ok_or(PageFetchError::Cancelled)?.map_err(PageFetchError::Cloud)?;
+        Ok(FetchedPage { changes: page.changes.into_iter().map(place_in_folder).collect(), end: page.end, fetch_began_at_count })
     }
 
     /// The count of confirmations as the store's thread has it now
@@ -396,19 +398,19 @@ impl ListingCycle {
 
     /// Writes `page` (`ItemStore::write_listed_changes`), and while the answer names items
     /// to read again, reads them ([`read_items_again`](Self::read_items_again)) and calls
-    /// again with what was read, the count that reading began at, and the same link —
-    /// until the link is written. Wakes the plan after each call that wrote rows. Answers
+    /// again with what was read, the count that reading began at, and the same cursor —
+    /// until the cursor is written. Wakes the plan after each call that wrote rows. Answers
     /// how many items were read again, or that the store gave the listing up
     /// ([`is_listing_given_up`]): the page is dropped then, with no fault. The store is
     /// one job per call: no lock of the folder is held.
     async fn write_page(&self, listing: ListingId, page: FetchedPage, cancel: &CancellationToken) -> Result<PageWrite, CycleError> {
-        let FetchedPage { mut changes, link, mut fetch_began_at_count } = page;
+        let FetchedPage { mut changes, end, mut fetch_began_at_count } = page;
         let mut read_again = 0;
         for round in 0..=READ_AGAIN_ROUNDS {
-            let (given, link_given) = (std::mem::take(&mut changes), link.clone());
+            let (given, end_given) = (std::mem::take(&mut changes), end.clone());
             let written: Option<ListedPageOutcome> = self
                 .store
-                .call(move |store| match store.item_store().write_listed_changes(listing, &given, fetch_began_at_count, &link_given) {
+                .call(move |store| match store.item_store().write_listed_changes(listing, &given, fetch_began_at_count, &end_given) {
                     Ok(outcome) => Ok(Some(outcome)),
                     Err(TreeError::Refused(refusal)) => match is_listing_given_up(listing, store.item_store().find_listing_under_way()?.map(|under_way| under_way.id)) {
                         true => Ok(None),
@@ -418,11 +420,11 @@ impl ListingCycle {
                 })
                 .await?;
             let Some(outcome) = written else { return Ok(PageWrite::ListingGivenUp) };
-            if outcome.is_link_written() || outcome.changes.contains(&ListedChangeOutcome::Written) {
+            if outcome.is_cursor_written() || outcome.changes.contains(&ListedChangeOutcome::Written) {
                 self.sync_plan_wake.wake(WakeCause::ListingPageWritten);
             }
-            if outcome.is_link_written() {
-                return Ok(PageWrite::LinkWritten { read_again });
+            if outcome.is_cursor_written() {
+                return Ok(PageWrite::CursorWritten { read_again });
             }
             if round == READ_AGAIN_ROUNDS {
                 break;
@@ -430,22 +432,22 @@ impl ListingCycle {
             read_again += outcome.outdated_items.len();
             (changes, fetch_began_at_count) = self.read_items_again(&outcome.outdated_items, cancel).await?;
         }
-        Err(CycleError::Apply(format!("what OneDrive has of some items changed {READ_AGAIN_ROUNDS} times while they were read again")))
+        Err(CycleError::Apply(format!("what the cloud has of some items changed {READ_AGAIN_ROUNDS} times while they were read again")))
     }
 
-    /// Each of `items` as OneDrive has it now: an upsert, or a removal for one that is
-    /// gone (`DriveClient::item`), and the count read before the first request,
+    /// Each of `items` as the cloud has it now: as it is, or a removal for one that is
+    /// gone (`CloudDrive::read_item`), and the count read before the first request,
     /// which the next call of `write_listed_changes` is given with them and the page's
-    /// own link. Every item asked is answered, as there or as gone, and under the id
+    /// own cursor. Every item asked is answered, as there or as gone, and under the id
     /// that was asked ([`name_by_asked_id`]): the store answers again one that is not.
-    async fn read_items_again(&self, items: &[OneDriveItemId], cancel: &CancellationToken) -> Result<(Vec<Change>, u64), CycleError> {
+    async fn read_items_again(&self, items: &[CloudItemId], cancel: &CancellationToken) -> Result<(Vec<CloudChange>, u64), CycleError> {
         let read_began_at_count = self.read_confirmation_count().await?;
         let mut changes = Vec::with_capacity(items.len());
         for item in items {
-            changes.push(match cancellable(cancel, self.drive.item(item.as_str())).await? {
-                Ok(read) => name_by_asked_id(classify(&read), item),
-                Err(DriveError::NotFound) => Change::Delete(item.as_str().to_owned()),
-                Err(error) => return Err(describe_drive_error(error)),
+            changes.push(match cancellable(cancel, self.drive.read_item(item)).await? {
+                Ok(read) => name_by_asked_id(place_in_folder(change_of_read(read)), item),
+                Err(CloudError::NotFound) => CloudChange::Removed(item.clone()),
+                Err(error) => return Err(describe_cloud_error(error)),
             });
         }
         Ok((changes, read_began_at_count))

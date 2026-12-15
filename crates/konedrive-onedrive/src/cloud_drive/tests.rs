@@ -1,0 +1,261 @@
+use std::sync::Arc;
+
+use konedrive_cloud::{CloudChange, CloudItemKind, ContentHash, ItemTag};
+use konedrive_oauth::token::StaticToken;
+use konedrive_proxy::http_client::HttpClient;
+use serde_json::{json, Value};
+use tokio::io::AsyncReadExt;
+use wiremock::matchers::{header, method, path, query_param};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+use super::*;
+use crate::drive::RetryPolicy;
+
+fn drive(server: &MockServer) -> OneDrive {
+    let base = Url::parse(&format!("{}/", server.uri())).unwrap();
+    let client = DriveClient::new(base, Arc::new(StaticToken::new("T")), &HttpClient::direct())
+        .with_retry(RetryPolicy { attempts: 3, default_wait: Duration::from_millis(10), max_wait: Duration::from_millis(50) });
+    OneDrive::new(client)
+}
+
+fn id(text: &str) -> CloudItemId {
+    CloudItemId::new(text)
+}
+
+fn file(id: &str, etag: &str, ctag: &str) -> Value {
+    json!({ "id": id, "name": format!("{id}.txt"), "size": 3, "eTag": etag, "cTag": ctag, "parentReference": {"id": "R", "driveId": "d0"}, "file": {} })
+}
+
+fn precondition(item: &str, cloud: &str, synced: &str) -> WritePrecondition {
+    WritePrecondition { item_tag: Some(ItemTag::new(item)), cloud_content_tag: Some(ContentTag::new(cloud)), synced_content_tag: Some(ContentTag::new(synced)) }
+}
+
+async fn read_all(read: ContentRead) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut stream = read.stream;
+    stream.read_to_end(&mut bytes).await.unwrap();
+    bytes
+}
+
+/// Graph says the token reaches the drive `D0`.
+async fn mount_drive(server: &MockServer) {
+    Mock::given(method("GET")).and(path("/me/drive")).and(query_param("$select", "id"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "D0" })))
+        .mount(server).await;
+}
+
+async fn count(server: &MockServer, method_name: &str, request_path: &str) -> usize {
+    server.received_requests().await.unwrap().iter().filter(|request| request.method.as_str() == method_name && request.url.path() == request_path).count()
+}
+
+#[tokio::test]
+async fn the_drive_and_who_signed_in_are_read_from_graph() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET")).and(path("/me/drive")).and(query_param("$select", "id"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "ABC1" })))
+        .mount(&server).await;
+    Mock::given(method("GET")).and(path("/me/drive")).and(query_param("$select", "quota"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "quota": { "total": 10, "used": 4, "remaining": 6, "state": "nearing" } })))
+        .mount(&server).await;
+    Mock::given(method("GET")).and(path("/me")).and(header("authorization", "Bearer T"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "displayName": "Ann", "mail": "", "userPrincipalName": "ann@example.com" })))
+        .mount(&server).await;
+    let drive = drive(&server);
+    assert_eq!(drive.read_drive_id().await.unwrap().as_str(), "abc1", "a personal drive's id in one letter case");
+    assert_eq!(drive.read_identity().await.unwrap(), CloudIdentity { display_name: "Ann".into(), address: "ann@example.com".into() });
+    assert_eq!(drive.read_quota().await.unwrap(), Quota { total: 10, used: 4, remaining: Some(6), state: QuotaState::Nearing });
+}
+
+#[tokio::test]
+async fn a_page_of_the_feed_is_its_changes_and_where_it_goes_on() {
+    let server = MockServer::start().await;
+    mount_drive(&server).await;
+    let next = format!("{}/me/drive/root/delta?token=p2", server.uri());
+    let done = format!("{}/me/drive/root/delta?token=d1", server.uri());
+    Mock::given(method("GET")).and(path("/me/drive/root/delta")).and(query_param("token", "p2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "value": [{ "id": "X", "deleted": {} }], "@odata.deltaLink": done })))
+        .mount(&server).await;
+    Mock::given(method("GET")).and(path("/me/drive/root/delta"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "value": [{ "id": "R", "root": {}, "folder": {} }, file("F", "e", "c")], "@odata.nextLink": next })))
+        .mount(&server).await;
+    let drive = drive(&server);
+    let first = drive.read_changes(&ChangeFeedFrom::Beginning).await.unwrap();
+    assert!(matches!(&first.changes[..], [CloudChange::Root(_), CloudChange::Present(state)] if state.name == "F.txt"), "{:?}", first.changes);
+    let ChangePageEnd::NextPage(cursor) = first.end else { panic!("{:?}", first.end) };
+    let second = drive.read_changes(&ChangeFeedFrom::Cursor(cursor)).await.unwrap();
+    assert_eq!(second.changes, vec![CloudChange::Removed(id("X"))]);
+    assert_eq!(second.end, ChangePageEnd::UpToDate(ChangeCursor::new(done)));
+    let CloudChange::Root(root) = &first.changes[0] else { unreachable!() };
+    assert_eq!(root.item.drive_id.as_str(), "d0", "the root names no drive: it is the token's");
+    assert_eq!(count(&server, "GET", "/me/drive").await, 1, "the drive is read once, when an answer first needs it");
+}
+
+#[tokio::test]
+async fn an_item_is_read_by_its_id_and_by_its_name_and_none_is_nothing_there() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET")).and(path("/me/drive/items/F")).respond_with(ResponseTemplate::new(200).set_body_json(file("F", "e", "c"))).mount(&server).await;
+    Mock::given(method("GET")).and(path("/me/drive/items/G")).respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "G", "deleted": {} }))).mount(&server).await;
+    Mock::given(method("GET")).and(path("/me/drive/items/R:/F.txt")).respond_with(ResponseTemplate::new(200).set_body_json(file("F", "e", "c"))).mount(&server).await;
+    Mock::given(method("GET")).and(path("/me/drive/items/R:/none.txt")).respond_with(ResponseTemplate::new(404).set_body_json(json!({ "error": { "code": "itemNotFound" } }))).mount(&server).await;
+    let drive = drive(&server);
+    let read = drive.read_item(&id("F")).await.unwrap();
+    assert_eq!((read.kind, read.item_tag), (CloudItemKind::File, Some(ItemTag::new("e"))));
+    assert_eq!(drive.read_item(&id("G")).await, Err(CloudError::NotFound), "a removed item is not there");
+    assert_eq!(drive.read_child(&id("R"), "F.txt").await.unwrap().map(|state| state.item.item_id), Some(id("F")));
+    assert_eq!(drive.read_child(&id("R"), "none.txt").await, Ok(None));
+}
+
+#[tokio::test]
+async fn a_content_is_read_with_its_tag_and_hash_and_an_expired_address_is_asked_again() {
+    let server = MockServer::start().await;
+    let hash = QuickXor::new().finish_base64();
+    let with_address = |address: &str| {
+        let mut item = file("F", "e", "c");
+        item["@microsoft.graph.downloadUrl"] = json!(format!("{}{address}", server.uri()));
+        item["file"] = json!({ "hashes": { "quickXorHash": hash } });
+        item
+    };
+    Mock::given(method("GET")).and(path("/me/drive/items/F")).respond_with(ResponseTemplate::new(200).set_body_json(with_address("/dl/old"))).up_to_n_times(1).with_priority(1).mount(&server).await;
+    Mock::given(method("GET")).and(path("/me/drive/items/F")).respond_with(ResponseTemplate::new(200).set_body_json(with_address("/dl/new"))).with_priority(2).mount(&server).await;
+    Mock::given(method("GET")).and(path("/dl/old")).respond_with(ResponseTemplate::new(403)).mount(&server).await;
+    Mock::given(method("GET")).and(path("/dl/new")).respond_with(ResponseTemplate::new(200).set_body_bytes(b"abc".to_vec())).mount(&server).await;
+    let read = drive(&server).read_content(&id("F"), ByteRange::WHOLE).await.unwrap();
+    assert_eq!((read.served_from, read.size, read.content_tag.clone(), read.hash.clone()), (0, Some(3), Some(ContentTag::new("c")), Some(ContentHash::new(hash))));
+    assert_eq!(read_all(read).await, b"abc");
+    assert_eq!(count(&server, "GET", "/me/drive/items/F").await, 2, "the item read again for a fresh address");
+}
+
+#[tokio::test]
+async fn a_range_is_read_from_the_address_kept_and_one_that_fails_is_asked_afresh() {
+    let server = MockServer::start().await;
+    let mut item = file("F", "e", "c");
+    item["@microsoft.graph.downloadUrl"] = json!(format!("{}/dl/f", server.uri()));
+    Mock::given(method("GET")).and(path("/me/drive/items/F")).respond_with(ResponseTemplate::new(200).set_body_json(item)).mount(&server).await;
+    Mock::given(method("GET")).and(path("/dl/f")).and(header("range", "bytes=1-2")).respond_with(ResponseTemplate::new(206).insert_header("content-range", "bytes 1-2/3").set_body_bytes(b"bc".to_vec())).mount(&server).await;
+    let drive = drive(&server);
+    let range = ByteRange { from: 1, end: Some(3) };
+    for _ in 0..2 {
+        let read = drive.read_content_range(&id("F"), range).await.unwrap();
+        assert_eq!((read.served_from, read.size, read.content_tag.clone()), (1, None, None), "a range says nothing of the content");
+        assert_eq!(read_all(read).await, b"bc");
+    }
+    assert_eq!(count(&server, "GET", "/me/drive/items/F").await, 1, "the address is kept");
+    drive.forget_content_range(&id("F"));
+    drive.read_content_range(&id("F"), range).await.unwrap();
+    assert_eq!(count(&server, "GET", "/me/drive/items/F").await, 2, "a forgotten address is asked afresh");
+}
+
+#[tokio::test]
+async fn each_write_is_guarded_as_its_kind_says_and_answers_the_items_state() {
+    let server = MockServer::start().await;
+    mount_drive(&server).await;
+    Mock::given(method("PATCH")).and(path("/me/drive/items/F")).and(header("if-match", "e1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(file("F", "e2", "c1"))).mount(&server).await;
+    Mock::given(method("DELETE")).and(path("/me/drive/items/F")).and(header("if-match", "e1")).respond_with(ResponseTemplate::new(204)).mount(&server).await;
+    Mock::given(method("PUT")).and(path("/me/drive/items/F/content")).and(header("if-match", "c-cloud"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(file("F", "e3", "c3"))).mount(&server).await;
+    Mock::given(method("PATCH")).and(path("/me/drive/items/F")).and(header("if-match", "e3"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(file("F", "e4", "c3"))).mount(&server).await;
+    Mock::given(method("POST")).and(path("/me/drive/items/R/children"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({ "id": "D", "name": "d", "eTag": "e", "folder": { "childCount": 0 }, "parentReference": { "id": "R" } }))).mount(&server).await;
+    let drive = drive(&server);
+    let planned = precondition("e1", "c-cloud", "c-synced");
+    let to = ItemMove { name: Some("b.txt".into()), parent: None, mtime: None };
+    assert_eq!(drive.move_item(&id("F"), &to, &planned).await.unwrap().item_tag, Some(ItemTag::new("e2")));
+    drive.remove_item(&id("F"), &planned).await.unwrap();
+    let emptied = drive.send_empty_file(&UploadTarget::Existing { item: id("F"), precondition: planned }, 0).await.unwrap();
+    assert_eq!(emptied.item_tag, Some(ItemTag::new("e4")), "the content by the cloud's cTag, then its time by the new eTag");
+    let made = drive.make_directory(&id("R"), "d").await.unwrap();
+    assert_eq!((made.kind, made.child_count, made.item.drive_id.as_str()), (CloudItemKind::Directory, Some(0), "d0"));
+}
+
+#[tokio::test]
+async fn a_write_whose_drive_cannot_be_read_after_it_is_uncertain() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET")).and(path("/me/drive")).respond_with(ResponseTemplate::new(403).set_body_json(json!({ "error": { "code": "accessDenied" } }))).mount(&server).await;
+    Mock::given(method("POST")).and(path("/me/drive/items/R/children"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({ "id": "D", "name": "d", "folder": {}, "parentReference": { "id": "R" } }))).mount(&server).await;
+    let made = drive(&server).make_directory(&id("R"), "d").await;
+    assert!(matches!(made, Err(CloudError::Transient(_))), "the directory is made; only its drive is not known: {made:?}");
+}
+
+#[tokio::test]
+async fn an_upload_goes_by_parts_and_says_where_the_session_stands() {
+    let server = MockServer::start().await;
+    let session = format!("{}/up/s1", server.uri());
+    let unit = crate::drive::FRAGMENT_UNIT;
+    let size = unit + 1;
+    Mock::given(method("POST")).and(path("/me/drive/items/R:/a.bin:/createUploadSession"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "uploadUrl": session, "expirationDateTime": "2099-01-01T00:00:00Z" }))).mount(&server).await;
+    Mock::given(method("PUT")).and(path("/up/s1")).and(header("content-range", format!("bytes 0-{}/{size}", unit - 1).as_str()))
+        .respond_with(ResponseTemplate::new(202).set_body_json(json!({ "nextExpectedRanges": [format!("{unit}-")], "expirationDateTime": "2099-01-02T00:00:00Z" }))).mount(&server).await;
+    Mock::given(method("GET")).and(path("/up/s1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "nextExpectedRanges": [format!("{unit}-{unit}")] }))).mount(&server).await;
+    Mock::given(method("PUT")).and(path("/up/s1")).and(header("content-range", format!("bytes {unit}-{unit}/{size}").as_str()))
+        .respond_with(ResponseTemplate::new(201).set_body_json(file("A", "e", "c"))).mount(&server).await;
+    let drive = drive(&server);
+    let opened = drive.open_upload(&UploadTarget::NewFile { parent: id("R"), name: "a.bin".into() }, size, 0).await.unwrap();
+    assert_eq!(opened.address, session);
+    let first = drive.send_upload_part(&opened, 0, size, Bytes::from(vec![7; unit as usize])).await.unwrap();
+    assert_eq!(first, UploadPartAnswer::More(UploadProgress { next_offset: unit, expires_at: Some(4_070_995_200) }));
+    assert_eq!(drive.read_upload_progress(&opened).await.unwrap(), UploadProgress { next_offset: unit, expires_at: None });
+    let UploadPartAnswer::Done(state) = drive.send_upload_part(&opened, unit, size, Bytes::from_static(b"c")).await.unwrap() else { panic!("not done") };
+    assert_eq!(state.item.item_id, id("A"));
+}
+
+#[tokio::test]
+async fn a_refused_write_is_its_cloud_error() {
+    let server = MockServer::start().await;
+    let refused = |status: u16, code: &str| ResponseTemplate::new(status).set_body_json(json!({ "error": { "code": code, "message": "no" } }));
+    Mock::given(method("PATCH")).and(path("/me/drive/items/F")).respond_with(refused(412, "resourceModified")).mount(&server).await;
+    Mock::given(method("POST")).and(path("/me/drive/items/R/children")).respond_with(refused(409, "nameAlreadyExists")).mount(&server).await;
+    Mock::given(method("DELETE")).and(path("/me/drive/items/F")).respond_with(refused(423, "resourceLocked")).mount(&server).await;
+    Mock::given(method("DELETE")).and(path("/me/drive/items/D")).respond_with(refused(507, "quotaLimitReached")).mount(&server).await;
+    let drive = drive(&server);
+    let planned = precondition("e", "c", "c");
+    assert_eq!(drive.move_item(&id("F"), &ItemMove::default(), &planned).await, Err(CloudError::ItemChanged));
+    assert_eq!(drive.make_directory(&id("R"), "d").await, Err(CloudError::NameTaken));
+    assert_eq!(drive.remove_item(&id("F"), &planned).await, Err(CloudError::Locked));
+    assert_eq!(drive.remove_directory(&id("D")).await, Err(CloudError::NoSpace));
+}
+
+#[tokio::test]
+async fn a_thumbnail_refused_at_512_pixels_is_asked_at_graphs_large_size() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET")).and(path("/me/drive/items/F/thumbnails/0/c512x512/content")).respond_with(ResponseTemplate::new(406)).mount(&server).await;
+    Mock::given(method("GET")).and(path("/me/drive/items/F/thumbnails/0/large/content")).respond_with(ResponseTemplate::new(200).set_body_bytes(b"jpeg".to_vec())).mount(&server).await;
+    Mock::given(method("GET")).and(path("/me/drive/items/G/thumbnails/0/c512x512/content")).respond_with(ResponseTemplate::new(400)).mount(&server).await;
+    let drive = drive(&server);
+    assert_eq!(drive.read_thumbnail(&id("F"), ThumbnailSize { pixels: 512 }).await, Ok(Thumbnail::Image(b"jpeg".to_vec())));
+    assert!(matches!(drive.read_thumbnail(&id("G"), ThumbnailSize { pixels: 512 }).await, Ok(Thumbnail::Refused(status)) if status.starts_with("400")));
+}
+
+#[tokio::test]
+async fn a_files_revisions_are_listed_and_one_is_restored_guarded() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET")).and(path("/me/drive/items/F/versions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "value": [{ "id": "2.0", "size": 3, "lastModifiedDateTime": "2024-05-01T10:00:00Z", "lastModifiedBy": { "user": { "displayName": "Ann" } } }] })))
+        .mount(&server).await;
+    Mock::given(method("POST")).and(path("/me/drive/items/F/versions/1.0/restoreVersion")).and(header("if-match", "e1")).respond_with(ResponseTemplate::new(204)).mount(&server).await;
+    let drive = drive(&server);
+    let revisions = drive.list_revisions(&id("F")).await.unwrap();
+    assert_eq!(revisions, vec![FileRevision { id: RevisionId::new("2.0"), modified_at: Some(1_714_557_600), modified_by: Some("Ann".into()), size: Some(3) }]);
+    drive.restore_revision(&id("F"), &RevisionId::new("1.0"), &precondition("e1", "c", "c")).await.unwrap();
+}
+
+#[tokio::test]
+async fn an_items_page_and_the_roots_are_each_one_request() {
+    let server = MockServer::start().await;
+    for (route, answer) in [
+        ("/me/drive/items/F", json!({ "id": "F", "webUrl": "https://onedrive.example/f" })),
+        ("/me/drive/root", json!({ "id": "R", "webUrl": "https://onedrive.example/root" })),
+        ("/me/drive/items/E", json!({ "id": "E", "webUrl": "" })),
+    ] {
+        Mock::given(method("GET")).and(path(route)).respond_with(ResponseTemplate::new(200).set_body_json(answer)).mount(&server).await;
+    }
+    let drive = drive(&server);
+    assert_eq!(drive.read_web_page(&id("F")).await.unwrap().map(String::from).as_deref(), Some("https://onedrive.example/f"));
+    assert_eq!(drive.read_root_web_page().await.unwrap().map(String::from).as_deref(), Some("https://onedrive.example/root"));
+    assert_eq!(drive.read_web_page(&id("E")).await, Ok(None), "an empty address is none");
+    assert_eq!(server.received_requests().await.unwrap().len(), 3, "the root's page is asked of the root itself, not by its id");
+}

@@ -16,7 +16,7 @@ use crate::folder::disk::make_aside_entry_name;
 use crate::sync_parts::running_steps::{RunningStep, StepClass};
 use crate::mount::item_attributes::tests::shown_item;
 use crate::mount::item_download_states::{DownloadAsker, DownloadKey};
-use crate::mount::item_fixture::{ItemFixture, ONEDRIVE_MTIME, START_TIME};
+use crate::mount::item_fixture::{ItemFixture, CLOUD_MTIME, START_TIME};
 
 const ROOT: LocalItemId = LocalItemId::ROOT;
 
@@ -80,21 +80,21 @@ fn errno_of<T>(answer: Result<T, Errno>) -> Option<Errno> {
 fn a_name_is_looked_up_by_one_read_of_the_local_place() {
     let fixture = ItemFixture::new();
     let lookup = lookup(&fixture);
-    let docs = fixture.show_onedrive_directory("docs");
-    let file = fixture.show_onedrive_file("docs/a.txt", b"hello");
+    let docs = fixture.show_cloud_directory("docs");
+    let file = fixture.show_cloud_file("docs/a.txt", b"hello");
     let found = find_entry(&fixture, &lookup, ROOT, "docs").unwrap();
     assert_eq!((found.local_item_id(), found.attributes.kind, found.attributes.ino), (docs.local_item_id, FileType::Directory, INodeNo(docs.local_item_id.as_i64() as u64)));
     let found = find_entry(&fixture, &lookup, docs.local_item_id, "a.txt").unwrap();
-    assert_eq!((found.attributes.ino, found.attributes.kind, found.attributes.size, found.attributes.mtime, found.attributes.blocks), (INodeNo(file.local_item_id.as_i64() as u64), FileType::RegularFile, 5, at(ONEDRIVE_MTIME), 0));
+    assert_eq!((found.attributes.ino, found.attributes.kind, found.attributes.size, found.attributes.mtime, found.attributes.blocks), (INodeNo(file.local_item_id.as_i64() as u64), FileType::RegularFile, 5, at(CLOUD_MTIME), 0));
     assert_eq!(errno_of(find_entry(&fixture, &lookup, docs.local_item_id, "missing")), Some(Errno::ENOENT));
     assert_eq!(errno_of(find_entry(&fixture, &lookup, ROOT, "a.txt")), Some(Errno::ENOENT), "a name is looked up in its directory alone");
     assert_eq!(errno_of(find_entry(&fixture, &lookup, docs.local_item_id, "A.TXT")), Some(Errno::ENOENT), "and as it was given");
     // The local place alone says where a name is: an item moved here and not sent, and
-    // one OneDrive has that the folder does not show.
+    // one cloud has that the folder does not show.
     fixture.move_here(file.local_item_id, "b.txt");
     assert_eq!(errno_of(find_entry(&fixture, &lookup, docs.local_item_id, "a.txt")), Some(Errno::ENOENT));
     assert_eq!(find_entry(&fixture, &lookup, ROOT, "b.txt").unwrap().local_item_id(), file.local_item_id);
-    fixture.list_onedrive_file("docs/listed.txt", b"new in OneDrive");
+    fixture.list_cloud_file("docs/listed.txt", b"new in OneDrive");
     assert_eq!(errno_of(find_entry(&fixture, &lookup, docs.local_item_id, "listed.txt")), Some(Errno::ENOENT));
     // A read-only folder shows no write bit.
     assert_eq!(find_entry(&fixture, &lookup, ROOT, "b.txt").unwrap().attributes.perm, 0o644);
@@ -127,7 +127,7 @@ fn a_name_that_is_not_utf8_is_looked_up_as_it_was_given() {
 fn a_lookup_in_a_node_that_is_no_shown_directory_has_the_directorys_errno() {
     let fixture = ItemFixture::new();
     let lookup = lookup(&fixture);
-    let file = fixture.show_onedrive_file("a.txt", b"hello");
+    let file = fixture.show_cloud_file("a.txt", b"hello");
     assert_eq!(errno_of(find_entry(&fixture, &lookup, file.local_item_id, "name")), Some(Errno::ENOTDIR));
     assert_eq!(list_names(&fixture, &lookup, file.local_item_id), Ok(Vec::new()), "a node that is no directory lists nothing");
     // The directory's errno comes before the name's: a hidden name in a node that is gone.
@@ -159,7 +159,7 @@ fn a_node_whose_row_is_gone_is_answered_from_the_file_of_the_handle_the_request_
         assert_eq!(errno_of(find_attributes(&fixture, &lookup, written.local_item_id, fh)), Some(Errno::ESTALE), "{fh:?}");
     }
     // A row that is there and shows nothing is answered the same way.
-    let bound = fixture.show_onedrive_file("bound.txt", b"hello");
+    let bound = fixture.show_cloud_file("bound.txt", b"hello");
     fixture.land_copy(bound.local_item_id, b"hello");
     let bound_reader = fixture.item_handles.add_file(OpenItemFile::ReadingBackingFile { item: bound.local_item_id, backing_file: open("bound.txt") });
     assert!(fixture.remove_here(bound.local_item_id).is_some());
@@ -188,11 +188,11 @@ fn a_row_at_a_name_of_the_daemons_own_is_not_shown() {
 fn a_directory_lists_what_the_rows_show_in_it_and_reads_no_disk() {
     let fixture = ItemFixture::new();
     let lookup = lookup(&fixture);
-    let docs = fixture.show_onedrive_directory("docs");
-    fixture.show_onedrive_file("docs/b.txt", b"b");
-    fixture.show_onedrive_file("docs/a.txt", b"a");
-    fixture.show_onedrive_directory("docs/sub");
-    fixture.show_onedrive_file("docs/sub/deep.txt", b"deep");
+    let docs = fixture.show_cloud_directory("docs");
+    fixture.show_cloud_file("docs/b.txt", b"b");
+    fixture.show_cloud_file("docs/a.txt", b"a");
+    fixture.show_cloud_directory("docs/sub");
+    fixture.show_cloud_file("docs/sub/deep.txt", b"deep");
     // Nothing of it is on disk; and what is on disk with no row is not the folder's.
     assert!(!fixture.disk_path("docs").exists());
     fixture.write_disk_file("stray.txt", b"no row says this");
@@ -213,10 +213,10 @@ fn a_directory_lists_neither_hidden_names_nor_what_the_folder_does_not_show_and_
     fixture.make_own_file("kept.txt", b"sent");
     // Hidden: a row at a temporary name.
     make_row(&fixture, ROOT, format!("{TEMPORARY_NAME_PREFIX}3").into(), 1);
-    // Not shown: removed here and not sent; in OneDrive and not shown yet.
-    let removed = fixture.show_onedrive_file("removed.txt", b"x");
+    // Not shown: removed here and not sent; in the cloud and not shown yet.
+    let removed = fixture.show_cloud_file("removed.txt", b"x");
     fixture.remove_here(removed.local_item_id);
-    fixture.list_onedrive_file("listed.txt", b"y");
+    fixture.list_cloud_file("listed.txt", b"y");
     assert_eq!(list_names(&fixture, &lookup, ROOT).unwrap(), ["cache", "kept.txt", "notes.tmp"]);
     let cache = fixture.find_item_at("cache").unwrap();
     assert_eq!(list_names(&fixture, &lookup, cache.local_item_id).unwrap(), ["inside.txt"]);
@@ -227,7 +227,7 @@ fn a_directory_lists_neither_hidden_names_nor_what_the_folder_does_not_show_and_
 fn the_attributes_of_a_file_open_for_writing_are_read_from_its_writers_file() {
     let fixture = ItemFixture::new();
     let lookup = lookup(&fixture);
-    let file = fixture.show_onedrive_file("a.txt", b"hello");
+    let file = fixture.show_cloud_file("a.txt", b"hello");
     let node = file.local_item_id;
     fixture.land_copy(node, b"hello");
     // The first writer's open: the row first, then the handle; bytes go to disk with no
@@ -260,14 +260,14 @@ fn a_file_on_disk_has_the_blocks_of_its_backing_file_and_one_not_on_disk_none() 
     let fixture = ItemFixture::new();
     let lookup = lookup(&fixture);
     let content = vec![7u8; 64 * 1024];
-    let file = fixture.show_onedrive_file("big.bin", &content);
+    let file = fixture.show_cloud_file("big.bin", &content);
     let attributes = find_attributes(&fixture, &lookup, file.local_item_id, None).unwrap();
     assert_eq!((attributes.size, attributes.blocks), (65_536, 0), "not on disk: nothing is read of the disk");
     fixture.land_copy(file.local_item_id, &content);
     let on_disk = fs::metadata(fixture.disk_path("big.bin")).unwrap();
     assert!(on_disk.blocks() > 0);
     let attributes = find_attributes(&fixture, &lookup, file.local_item_id, None).unwrap();
-    assert_eq!((attributes.size, attributes.blocks, attributes.mtime), (65_536, on_disk.blocks(), at(ONEDRIVE_MTIME)), "the blocks are the disk's, the size and the time the row's");
+    assert_eq!((attributes.size, attributes.blocks, attributes.mtime), (65_536, on_disk.blocks(), at(CLOUD_MTIME)), "the blocks are the disk's, the size and the time the row's");
     // A row that says on disk over a missing file: no blocks; the open says so, not the
     // attributes. And over a directory: not the item's entry.
     fs::remove_file(fixture.disk_path("big.bin")).unwrap();
@@ -280,7 +280,7 @@ fn a_file_on_disk_has_the_blocks_of_its_backing_file_and_one_not_on_disk_none() 
 fn a_directory_has_the_time_of_the_backing_directory_when_it_is_on_disk_else_the_mounts_start() {
     let fixture = ItemFixture::new();
     let lookup = lookup(&fixture);
-    let docs = fixture.show_onedrive_directory("docs");
+    let docs = fixture.show_cloud_directory("docs");
     let attributes = find_attributes(&fixture, &lookup, docs.local_item_id, None).unwrap();
     assert_eq!((attributes.kind, attributes.mtime, attributes.size), (FileType::Directory, at(START_TIME), 0), "not on disk: the time the mount started");
     fixture.make_directory_on_disk(docs.local_item_id);
@@ -411,7 +411,7 @@ fn a_lookup_racing_renames_never_answers_the_blocks_of_another_items_file() {
 fn the_state_attribute_is_the_rows_sync_state_and_whether_it_is_downloading() {
     let fixture = ItemFixture::new();
     let lookup = lookup(&fixture);
-    let file = fixture.show_onedrive_file("a.txt", b"hello");
+    let file = fixture.show_cloud_file("a.txt", b"hello");
     let node = file.local_item_id;
     assert_eq!(find_xattr(&fixture, &lookup, node, XATTR_STATE).unwrap(), "online-only");
     let key = DownloadKey { item: node, content: file.local.clone().unwrap().content.unwrap() };
@@ -422,7 +422,7 @@ fn the_state_attribute_is_the_rows_sync_state_and_whether_it_is_downloading() {
     assert_eq!(find_xattr(&fixture, &lookup, node, XATTR_STATE).unwrap(), "hydrated");
     fixture.change_file_here(node, b"changed here");
     assert_eq!(find_xattr(&fixture, &lookup, node, XATTR_STATE).unwrap(), "hydrated", "changed here: on disk still");
-    // What is not in OneDrive has no state; a directory has its own, by what is below it
+    // What is not in the cloud has no state; a directory has its own, by what is below it
     // (`a_directory_is_answered_by_what_is_below_it`).
     let own = fixture.make_own_file("own.txt", b"abc");
     let made = fixture.make_own_directory("made");
@@ -467,10 +467,10 @@ fn the_sync_mark_of_a_directory_per_case() {
 fn a_directory_is_answered_by_what_is_below_it() {
     let fixture = ItemFixture::new();
     let lookup = lookup(&fixture);
-    let docs = fixture.show_onedrive_directory("docs").local_item_id;
-    let inner = fixture.show_onedrive_directory("docs/inner").local_item_id;
-    let file = fixture.show_onedrive_file("docs/inner/a.txt", b"hello").local_item_id;
-    let empty = fixture.show_onedrive_directory("empty").local_item_id;
+    let docs = fixture.show_cloud_directory("docs").local_item_id;
+    let inner = fixture.show_cloud_directory("docs/inner").local_item_id;
+    let file = fixture.show_cloud_file("docs/inner/a.txt", b"hello").local_item_id;
+    let empty = fixture.show_cloud_directory("empty").local_item_id;
     let state = |node| find_xattr(&fixture, &lookup, node, XATTR_STATE);
     let sync_mark = |node| find_xattr(&fixture, &lookup, node, XATTR_SYNC);
     assert_eq!([state(docs), state(inner)].map(Result::unwrap), ["online-only", "online-only"], "a file below is not on disk, at any depth");
@@ -499,11 +499,11 @@ fn a_directory_is_answered_by_what_is_below_it() {
 fn the_item_id_attribute_is_the_bindings_and_absent_without_one() {
     let fixture = ItemFixture::new();
     let lookup = lookup(&fixture);
-    let docs = fixture.show_onedrive_directory("docs");
-    let file = fixture.show_onedrive_file("docs/a.txt", b"hello");
-    assert_eq!(find_xattr(&fixture, &lookup, file.local_item_id, XATTR_ITEM_ID).unwrap(), file.onedrive_item.unwrap().item_id.as_str());
-    assert_eq!(find_xattr(&fixture, &lookup, docs.local_item_id, XATTR_ITEM_ID).unwrap(), docs.onedrive_item.unwrap().item_id.as_str());
-    assert_eq!(find_xattr(&fixture, &lookup, ROOT, XATTR_ITEM_ID).unwrap(), crate::mount::item_fixture::ROOT_ONEDRIVE_ID);
+    let docs = fixture.show_cloud_directory("docs");
+    let file = fixture.show_cloud_file("docs/a.txt", b"hello");
+    assert_eq!(find_xattr(&fixture, &lookup, file.local_item_id, XATTR_ITEM_ID).unwrap(), file.cloud_item.unwrap().item_id.as_str());
+    assert_eq!(find_xattr(&fixture, &lookup, docs.local_item_id, XATTR_ITEM_ID).unwrap(), docs.cloud_item.unwrap().item_id.as_str());
+    assert_eq!(find_xattr(&fixture, &lookup, ROOT, XATTR_ITEM_ID).unwrap(), crate::mount::item_fixture::ROOT_CLOUD_ID);
     let own = fixture.make_own_file("own.txt", b"abc");
     assert_eq!(errno_of(find_xattr(&fixture, &lookup, own.local_item_id, XATTR_ITEM_ID)), Some(Errno::ENODATA));
     assert_eq!(errno_of(find_xattr(&fixture, &lookup, file.local_item_id, "user.other")), Some(Errno::ENODATA), "an attribute that is none of the mount's");
@@ -513,10 +513,10 @@ fn the_item_id_attribute_is_the_bindings_and_absent_without_one() {
 fn the_pin_attribute_of_a_directory_says_an_exception_below_it() {
     let fixture = ItemFixture::new();
     let lookup = lookup(&fixture);
-    let docs = fixture.show_onedrive_directory("docs").local_item_id;
-    let inner = fixture.show_onedrive_directory("docs/inner").local_item_id;
-    let file = fixture.show_onedrive_file("docs/inner/a.txt", b"hello").local_item_id;
-    let beside = fixture.show_onedrive_directory("docs/beside").local_item_id;
+    let docs = fixture.show_cloud_directory("docs").local_item_id;
+    let inner = fixture.show_cloud_directory("docs/inner").local_item_id;
+    let file = fixture.show_cloud_file("docs/inner/a.txt", b"hello").local_item_id;
+    let beside = fixture.show_cloud_directory("docs/beside").local_item_id;
     let pin = |node| find_xattr(&fixture, &lookup, node, XATTR_PIN);
     for node in [docs, inner, file, beside] {
         assert_eq!(errno_of(pin(node)), Some(Errno::ENODATA), "absent on what no pin holds for");
@@ -535,7 +535,7 @@ fn the_pin_attribute_of_a_directory_says_an_exception_below_it() {
 fn the_folders_own_attributes_are_the_roots_alone() {
     let fixture = ItemFixture::new();
     let lookup = lookup(&fixture);
-    let docs = fixture.show_onedrive_directory("docs");
+    let docs = fixture.show_cloud_directory("docs");
     for name in [XATTR_ROOT, XATTR_DRIVE] {
         assert_eq!(errno_of(find_xattr(&fixture, &lookup, ROOT, name)), Some(Errno::ENODATA), "a folder that carries none");
     }
@@ -560,7 +560,7 @@ fn no_attribute_is_named_in_a_list_though_each_is_read_by_its_name() {
     xattr::set(fixture.folder(), XATTR_DRIVE, b"D-AbC").unwrap();
     assert!(has(ROOT, XATTR_ROOT) && has(ROOT, XATTR_DRIVE) && has(ROOT, XATTR_ITEM_ID));
     assert!(list(ROOT).is_empty(), "a copy of the folder carries no registration");
-    let file = fixture.show_onedrive_file("a.txt", b"hello");
+    let file = fixture.show_cloud_file("a.txt", b"hello");
     let node = file.local_item_id;
     fixture.write_rows(move |store| store.item_store().set_item_pin(node, true));
     fixture.land_copy(node, b"hello");
@@ -576,7 +576,7 @@ fn no_attribute_is_named_in_a_list_though_each_is_read_by_its_name() {
 fn the_sync_mark_is_read_from_the_row_the_running_steps_and_the_plans_answer() {
     let fixture = ItemFixture::new();
     let lookup = lookup(&fixture);
-    let file = fixture.show_onedrive_file("a.txt", b"hello");
+    let file = fixture.show_cloud_file("a.txt", b"hello");
     let node = file.local_item_id;
     fixture.land_copy(node, b"hello");
     assert_eq!(errno_of(find_xattr(&fixture, &lookup, node, XATTR_SYNC)), Some(Errno::ENODATA), "an item that agrees has none");

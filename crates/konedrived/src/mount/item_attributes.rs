@@ -145,7 +145,7 @@ pub(super) fn to_vanishing_attributes(item: LocalItemId, kind: ItemKind, access_
 /// The modification time shown for a directory.
 /// The row has none and gets none (no column): the backing directory's time when the
 /// directory is on disk, else the time the mount started — which changes at every start
-/// for a directory of OneDrive with none on disk. Pure.
+/// for a directory of the cloud with none on disk. Pure.
 pub(super) fn decide_directory_mtime(facts: &BackingFileFacts, mount_started_at: i64) -> (i64, u32) {
     facts.directory_mtime.unwrap_or((mount_started_at, 0))
 }

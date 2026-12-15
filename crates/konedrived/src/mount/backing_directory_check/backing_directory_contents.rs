@@ -11,7 +11,7 @@
 //!
 //! An entry is found by its directory and its name, and by nothing else: there is no way
 //! here from a mark to the entries that carry it. Of a mark one thing is kept: how many of
-//! the entries that were read carry each OneDrive item id, so that an id several entries
+//! the entries that were read carry each cloud item id, so that an id several entries
 //! carry binds none of them.
 //!
 //! The reading of one directory ([`DirectoryScan`]) and the putting together of all of them
@@ -47,8 +47,8 @@ pub(super) type EntryIndex = usize;
 pub(super) struct BackingDirectoryEntry {
     pub(super) name: OsString,
     pub(super) kind: ItemKind,
-    /// The OneDrive item id the entry is marked with.
-    pub(super) onedrive_id: Option<String>,
+    /// The cloud item id the entry is marked with.
+    pub(super) cloud_id: Option<String>,
     /// Whether it is marked as the whole content of the item of its id mark.
     pub(super) wholeness: CopyWholeness,
     /// How many names its file has.
@@ -75,7 +75,7 @@ pub(super) struct BackingDirectoryContents {
     inside: Vec<Range<usize>>,
     /// The entries in the backing directory itself.
     inside_root: Range<usize>,
-    /// How many of the entries carry each OneDrive item id.
+    /// How many of the entries carry each cloud item id.
     marked_entry_counts: HashMap<String, usize>,
     /// The directories whose entries are not known, each with why.
     unread: HashMap<Option<EntryIndex>, UnresolvedReason>,
@@ -125,14 +125,14 @@ fn read_one(backing_directory: &BackingDirectory, rel: &Path) -> DirectoryScan {
                 continue;
             }
         };
-        let onedrive_id = marks.onedrive_id();
+        let cloud_id = marks.cloud_id();
         let wholeness = if marks.is_whole() { CopyWholeness::Whole } else { CopyWholeness::NotWhole };
         // A directory's count of links is of the directories in it.
         let links = if kind == ItemKind::File && metadata.nlink() > 1 { EntryLinks::Several } else { EntryLinks::One };
-        let ctag = match kind == ItemKind::File && onedrive_id.is_some() {
-            true => match backing_directory.read_ctag_mark(&rel.join(&name)) {
-                Ok(ctag) => ctag,
-                // A cTag that is not known would compare as the row's own.
+        let content_tag = match kind == ItemKind::File && cloud_id.is_some() {
+            true => match backing_directory.read_content_tag_mark(&rel.join(&name)) {
+                Ok(content_tag) => content_tag,
+                // A content tag that is not known would compare as the row's own.
                 Err(e) => {
                     read.unknown_names.push((name, UnresolvedReason::Unreadable(e.to_string())));
                     continue;
@@ -140,8 +140,8 @@ fn read_one(backing_directory: &BackingDirectory, rel: &Path) -> DirectoryScan {
             },
             false => None,
         };
-        let file = DiskContent { size: metadata.size(), mtime: metadata.mtime(), mtime_nsec: metadata.mtime_nsec() as u32, ctag };
-        read.entries.push(BackingDirectoryEntry { name, kind, onedrive_id, wholeness, links, file });
+        let file = DiskContent { size: metadata.size(), mtime: metadata.mtime(), mtime_nsec: metadata.mtime_nsec() as u32, content_tag };
+        read.entries.push(BackingDirectoryEntry { name, kind, cloud_id, wholeness, links, file });
     }
     read.entries.sort_by(|a, b| a.name.cmp(&b.name));
     read
@@ -218,8 +218,8 @@ impl BackingDirectoryContents {
                 let first = contents.entries.len();
                 for entry in read.entries {
                     let index = contents.entries.len();
-                    if let Some(onedrive_id) = &entry.onedrive_id {
-                        *contents.marked_entry_counts.entry(onedrive_id.clone()).or_default() += 1;
+                    if let Some(cloud_id) = &entry.cloud_id {
+                        *contents.marked_entry_counts.entry(cloud_id.clone()).or_default() += 1;
                     }
                     if entry.kind == ItemKind::Directory {
                         // An entry of this directory is one level deeper than it.
@@ -264,11 +264,11 @@ impl BackingDirectoryContents {
         self.entries[inside.clone()].binary_search_by(|entry| entry.name.as_os_str().cmp(name)).ok().map(|at| inside.start + at)
     }
 
-    /// How many of the entries that were read are marked with the OneDrive item id
-    /// `onedrive_id`: a second name of a file and a copy made with its marks carry the id
+    /// How many of the entries that were read are marked with the cloud item id
+    /// `cloud_id`: a second name of a file and a copy made with its marks carry the id
     /// of what they were made from. Where they are is not kept.
-    pub(super) fn count_entries_marked(&self, onedrive_id: &str) -> usize {
-        self.marked_entry_counts.get(onedrive_id).copied().unwrap_or(0)
+    pub(super) fn count_entries_marked(&self, cloud_id: &str) -> usize {
+        self.marked_entry_counts.get(cloud_id).copied().unwrap_or(0)
     }
 
     /// Whether what is in `directory` is not known: it could not be read, or is too deep.

@@ -288,7 +288,7 @@ async fn the_folder_of_an_account_gone_from_config_is_given_back() {
     std::fs::set_permissions(replacement.join("a.txt"), std::fs::Permissions::from_mode(0o600)).unwrap();
     std::fs::set_permissions(&replacement, std::fs::Permissions::from_mode(0o700)).unwrap();
     record_folder(dir.path(), REPLACED, &replacement);
-    // A folder of another kind than OneDrive's: never brought up. Recorded by another way to
+    // A folder of another kind than the cloud's: never brought up. Recorded by another way to
     // it, which is the same folder.
     std::fs::create_dir(dir.path().join("aux")).unwrap();
     let spelled = dir.path().join("aux/../Kept");

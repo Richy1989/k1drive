@@ -1,8 +1,9 @@
-//! The listing of OneDrive into the rows: a cycle of the delta listing ([`listing_cycle`]),
-//! the poller that runs it on its schedule ([`listing_poller`]) with the notification socket
-//! beside it ([`live`]), and what a listed item is in the store ([`classify`]).
+//! The listing of the cloud into the rows: a cycle of the delta listing ([`listing_cycle`]),
+//! the poller that runs it on its schedule ([`listing_poller`]) with the push channel
+//! beside it ([`live`]), and whether a listed item has a place in the folder
+//! ([`folder_placement`]).
 
-pub(crate) mod classify;
+pub(crate) mod folder_placement;
 pub(crate) mod listing_cycle;
 pub(crate) mod listing_poller;
 pub(crate) mod live;

@@ -1,6 +1,6 @@
 //! The one thread the write operations run on: each change a program asks for is made and
 //! recorded here, one after another, under the folder's tree lock — which the commit of a
-//! step towards OneDrive takes too, and the listing never (`docs/design/mount.md` §2.3) —
+//! step towards the cloud takes too, and the listing never (`docs/design/mount.md` §2.3) —
 //! and answered only then.
 //!
 //! So a change is in its row before the program hears it was made, the mount's own

@@ -7,7 +7,7 @@ use crate::item_store::tests::shown_items::{bound, show_listed_file};
 use crate::item_store::tests::{make_file, place};
 use crate::model::LocalVersionChange;
 use crate::sync_plan::make_temporary_name;
-use crate::{FactStanding, FolderStep, OneDriveStep, Refusal, RefusedVersion, SyncStep, TreeStore};
+use crate::{FactStanding, FolderStep, CloudStep, Refusal, RefusedVersion, SyncStep, TreeStore};
 
 #[test]
 fn each_case_of_a_reading_is_enough_or_reads_more() {
@@ -30,7 +30,7 @@ fn facts() -> CallerFacts {
     CallerFacts {
         items_with_running_step: BTreeSet::new(),
         destinations_of_running_steps: BTreeSet::new(),
-        is_onedrive_full: false,
+        is_cloud_full: false,
         now: 10_000,
         computer_name: "pc".into(),
         items_left_by_start_up_check: BTreeSet::new(),
@@ -48,7 +48,7 @@ fn step_of(reading: &SyncPlanReading, item: LocalItemId) -> Option<SyncStep> {
     reading.plan.steps.iter().find(|step| step.local_item_id() == item).cloned()
 }
 
-/// OneDrive refuses `item` for good as it is.
+/// The cloud refuses `item` for good as it is.
 fn refuse_for_good(store: &mut TreeStore, item: LocalItemId) {
     let row = store.item_store().find_item(item).unwrap().expect("a row");
     let refusal = Refusal { reason: Reason::Forbidden, version: RefusedVersion::Shown(row.local.expect("shown")) };
@@ -70,7 +70,7 @@ fn unsent_items_that_wait_for_the_user_do_not_hold_the_window_while_another_step
 
     let reading = plan(&mut store, &CallerFacts { items_read_at_once: 2, ..facts() });
     assert!(matches!(step_of(&reading, listed), Some(SyncStep::Folder(_))), "the step that kept the window from being widened: {:?}", reading.plan);
-    assert!(matches!(step_of(&reading, newer), Some(SyncStep::OneDrive(_))), "the newer unsent item is planned past those that wait for the user: {:?}", reading.plan);
+    assert!(matches!(step_of(&reading, newer), Some(SyncStep::Cloud(_))), "the newer unsent item is planned past those that wait for the user: {:?}", reading.plan);
     assert_eq!(count_unsent_waiting_for_user(&refused.iter().copied().chain([newer]).collect::<Vec<_>>(), &reading.plan), 3);
 }
 
@@ -93,7 +93,7 @@ fn the_pinned_to_download_are_read_while_the_reader_is_asked_and_not_otherwise()
     assert_eq!(not_asked.plan.steps, Vec::new(), "the file agrees on everything, and nothing else gives it to a plan");
 }
 
-/// A file made here under the name of one the folder shows, as OneDrive compares names,
+/// A file made here under the name of one the folder shows, as the cloud compares names,
 /// steps aside; the first two names of its conflict copy are held by files the folder
 /// shows, which agree on everything and so are read for nothing else. The plan takes the
 /// third.
@@ -114,7 +114,7 @@ fn the_holders_of_every_conflict_copy_name_the_plan_tries_until_a_free_one_are_g
     }
 }
 
-/// Two files exchange their names here: one goes through a temporary name in OneDrive.
+/// Two files exchange their names here: one goes through a temporary name in the cloud.
 /// The first two temporary names of each are held by files the folder shows, which agree
 /// on everything and so are read for nothing else. The plan takes the third.
 #[test]
@@ -142,7 +142,7 @@ fn the_holders_of_every_temporary_name_the_plan_tries_until_a_free_one_are_given
         .steps
         .iter()
         .filter_map(|step| match step {
-            SyncStep::OneDrive(OneDriveStep::SendMove { item, name, .. }) if name.as_encoded_bytes().starts_with(b".konedrive-swap-") => Some((item.local_item_id, name.clone())),
+            SyncStep::Cloud(CloudStep::SendMove { item, name, .. }) if name.as_encoded_bytes().starts_with(b".konedrive-swap-") => Some((item.local_item_id, name.clone())),
             _ => None,
         })
         .collect();

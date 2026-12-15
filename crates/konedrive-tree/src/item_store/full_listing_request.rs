@@ -19,10 +19,10 @@ use crate::{meta, TreeError};
 /// Why a full listing is asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FullListingCause {
-    /// The plan found a row whose OneDrive side cannot be judged, with no listing under
+    /// The plan found a row whose cloud side cannot be judged, with no listing under
     /// way that would say it (`PlanFault::FullListingNeeded`): which item.
     PlanFault(LocalItemId),
-    /// The check at start bound an entry by a mark no row had: OneDrive's version of it
+    /// The check at start bound an entry by a mark no row had: the cloud's version of it
     /// is not known (`docs/design/mount.md` §7.4).
     BoundByMarkAtStart,
 }

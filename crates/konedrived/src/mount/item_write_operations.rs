@@ -139,9 +139,9 @@ pub(super) fn decide_commit_errno(refusal: &CommitRefusal) -> Errno {
     }
 }
 
-/// An item OneDrive has under the name a make or a rename asks for, which the folder
+/// An item the cloud has under the name a make or a rename asks for, which the folder
 /// cannot show by its own placement (`ItemReader::list_items_not_shown_at`): it holds the
-/// name in OneDrive though the folder shows nothing there.
+/// name in the cloud though the folder shows nothing there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct HolderNotShown {
     pub(super) item: LocalItemId,
@@ -149,18 +149,18 @@ pub(super) struct HolderNotShown {
     pub(super) name_match: NameMatch,
 }
 
-/// How the name an item has in OneDrive is the name asked for.
+/// How the name an item has in the cloud is the name asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum NameMatch {
     /// Byte for byte.
     Same,
-    /// Only as OneDrive compares names (`FoldedName`).
+    /// Only as the cloud compares names (`FoldedName`).
     Folded,
 }
 
 /// Whether `holder` takes the name asked for: the very name always; one that only folds to
 /// it unless the upload rules ignore the name asked for. An item that is sent cannot have a
-/// name OneDrive takes for the holder's; one with an ignored name is never sent, and only
+/// name the cloud takes for the holder's; one with an ignored name is never sent, and only
 /// the holder's very name is not to be had here — as the plan has it (`name_contest`,
 /// `docs/design/sync.md` §6.4), which would rename the item to a conflict copy's name
 /// after the fact. Pure.
@@ -168,14 +168,14 @@ pub(super) fn is_name_taken_by(holder: Option<&HolderNotShown>, is_name_ignored:
     holder.is_some_and(|holder| holder.name_match == NameMatch::Same || !is_name_ignored)
 }
 
-/// The item OneDrive has under `name` in `directory` that the folder cannot show, other than
+/// The item the cloud has under `name` in `directory` that the folder cannot show, other than
 /// `moved`, the item a rename moves (one the folder still shows though a listing said it
 /// cannot be shown holds no name against itself): one under the very name before one whose
 /// name only folds to it. Read in the job of an operation's case.
 fn find_holder_not_shown(reader: &ItemReader<'_>, directory: LocalItemId, name: &OsStr, moved: Option<LocalItemId>) -> Result<Option<HolderNotShown>, TreeError> {
     let holders = reader.list_items_not_shown_at(directory, &FoldedName::of(name))?.into_iter().filter(|holder| Some(holder.local_item_id) != moved).filter_map(|holder| {
         let Placement::Skipped(reason) = holder.placement else { return None };
-        let is_same_name = holder.onedrive.as_ref().and_then(|onedrive| onedrive.place.as_ref()).is_some_and(|place| place.name == name);
+        let is_same_name = holder.cloud.as_ref().and_then(|cloud| cloud.place.as_ref()).is_some_and(|place| place.name == name);
         Some(HolderNotShown { item: holder.local_item_id, reason, name_match: if is_same_name { NameMatch::Same } else { NameMatch::Folded } })
     });
     Ok(holders.min_by_key(|holder| holder.name_match == NameMatch::Folded))
@@ -225,7 +225,7 @@ pub(super) struct ItemWriteOperations {
     /// (`TakeDownCause::BackingFileBehindRow`): no change of a name.
     mount_take_down: Arc<MountTakeDown>,
     /// Where the user is told what an errno cannot say
-    /// (`remove::tell_directory_not_removable`, `tell_name_taken_in_onedrive`): the
+    /// (`remove::tell_directory_not_removable`, `tell_name_taken_in_cloud`): the
     /// activity log, which announces it.
     report: Report,
     /// The folder's path, which is the mount: the activity log holds full paths.
@@ -238,7 +238,7 @@ pub(super) struct ItemWriteOperations {
     /// operations of its own, whose set is empty.
     directories_told_not_removable: std::sync::Mutex<std::collections::BTreeSet<LocalItemId>>,
     /// The items not shown that a refused make or rename was told of already, as holding
-    /// the name it asked for ([`tell_name_taken_in_onedrive`](Self::tell_name_taken_in_onedrive)):
+    /// the name it asked for ([`tell_name_taken_in_cloud`](Self::tell_name_taken_in_cloud)):
     /// each is told once in a run of the mount, as `directories_told_not_removable`.
     holders_told_not_shown: std::sync::Mutex<std::collections::BTreeSet<LocalItemId>>,
     /// What a test has run at the points of an operation between its record and its row.
@@ -334,21 +334,21 @@ impl ItemWriteOperations {
     }
 
     /// Tells the user that `name` cannot be given in the directory at `directory_path`
-    /// because OneDrive has `holder` under it, which the folder cannot show, and that the
-    /// holder is to be renamed in OneDrive: the make's or the rename's `EEXIST` says only
+    /// because the cloud has `holder` under it, which the folder cannot show, and that the
+    /// holder is to be renamed in the cloud: the make's or the rename's `EEXIST` says only
     /// that the name is taken, and the folder shows nothing there. One event of the activity
-    /// log (`ActivityKind::NameTakenInOneDrive`, the full path of the name asked for, the
+    /// log (`ActivityKind::NameTakenInCloud`, the full path of the name asked for, the
     /// holder's reason), recorded and announced through the mount's report — at most once
     /// per holder while the mount is up, so that a program that tries again says it once.
     /// The holder itself is in the bus's list of what is not shown (`Folder.Skipped()`).
     /// Called by make and rename, on the write-operation thread, after the decision and
     /// before the errno is answered.
-    fn tell_name_taken_in_onedrive(&self, directory_path: &std::path::Path, name: &OsStr, holder: &HolderNotShown) {
+    fn tell_name_taken_in_cloud(&self, directory_path: &std::path::Path, name: &OsStr, holder: &HolderNotShown) {
         // Asked and kept on this thread alone, as `directories_told_not_removable`.
         if !crate::panic::lock(&self.holders_told_not_shown).insert(holder.item) {
             return;
         }
-        let event = crate::status::activity::event(konedrive_tree::ActivityKind::NameTakenInOneDrive, self.folder.join(directory_path).join(name).display().to_string(), holder.reason.as_str());
+        let event = crate::status::activity::event(konedrive_tree::ActivityKind::NameTakenInCloud, self.folder.join(directory_path).join(name).display().to_string(), holder.reason.as_str());
         self.report.activity.record_blocking(vec![event]);
     }
 }

@@ -2,8 +2,8 @@ use std::sync::Mutex;
 
 use super::*;
 
-fn quota(total: u64, used: u64, remaining: Option<u64>, state: &str) -> DriveQuota {
-    DriveQuota { total, used, remaining, state: state.into() }
+fn quota(total: u64, used: u64, remaining: Option<u64>, state: &str) -> CloudQuota {
+    CloudQuota { total, used, remaining, state: QuotaState::parse(state) }
 }
 
 /// A read replaces what it gives and keeps the rest; an upload comes off what is left

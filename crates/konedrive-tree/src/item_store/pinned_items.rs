@@ -1,5 +1,5 @@
 //! The files a pin holds for ("always keep on this device"), by local item id. A pin is kept
-//! by the item id of OneDrive of the file or directory it was put on
+//! by the item id of the cloud of the file or directory it was put on
 //! ([`TreeStore::pins`](crate::TreeStore::pins)): it follows the binding, and one on a
 //! directory holds for every file the folder shows in it and below it, down to an item
 //! that has an exception (`item_pins`). What is here reads the pins against the rows;
@@ -19,7 +19,7 @@ impl ItemStore<'_> {
 
     /// The pinned files that agree on everything and whose content is not on disk: the
     /// two sides have the file at one place with one content, so that it is among neither
-    /// the unsent items nor those OneDrive changed, and all there is to do is to download
+    /// the unsent items nor those the cloud changed, and all there is to do is to download
     /// it. At most `limit` of them by local item id, after the item `after` when one is
     /// given. Found from the pins down: every row the folder shows below a pinned directory
     /// is read.

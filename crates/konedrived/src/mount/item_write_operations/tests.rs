@@ -10,12 +10,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use konedrive_tree::{ContentPresence, ContentVersion, ItemKind, ItemPlace, ItemVersion, LocalVersionChange, OneDriveItemId, OneDriveItemReference, Placement, RowRefusal, RowRefusalReason};
+use konedrive_tree::{ContentPresence, ContentVersion, ItemKind, ItemPlace, ItemVersion, LocalVersionChange, CloudItemId, CloudItemReference, Placement, RowRefusal, RowRefusalReason};
 
 use super::*;
 use super::make::MadeItem;
 use konedrive_tree::Item;
-use crate::mount::item_fixture::{onedrive_id_of, ItemFixture, DRIVE_ID};
+use crate::mount::item_fixture::{cloud_id_of, ItemFixture, DRIVE_ID};
 use crate::mount::mount_take_down::TakeDownCause;
 
 /// What a test has run at a point of an operation.
@@ -76,12 +76,12 @@ pub(super) fn make_row(id: i64, kind: ItemKind) -> Item {
     let content = (kind == ItemKind::File).then_some(ContentVersion::ChangedHere { size: 3, mtime: 1_700_000_000, mtime_nsec: 0, change_count: 1 });
     Item {
         local_item_id: LocalItemId::new(id),
-        onedrive_item: None,
+        cloud_item: None,
         kind,
         local: Some(ItemVersion { place: Some(ItemPlace { parent_local_item_id: LocalItemId::ROOT, name: format!("item-{id}").into() }), content }),
-        onedrive: None,
-        onedrive_etag: None,
-        onedrive_mime: None,
+        cloud: None,
+        cloud_item_tag: None,
+        cloud_mime: None,
         synced_place: None,
         synced_content: None,
         content_presence: if kind == ItemKind::File { ContentPresence::OnDisk } else { ContentPresence::NotOnDisk },
@@ -94,9 +94,9 @@ pub(super) fn make_row(id: i64, kind: ItemKind) -> Item {
     }
 }
 
-/// `row` as an item OneDrive has.
+/// `row` as an item the cloud has.
 pub(super) fn bind(mut row: Item) -> Item {
-    row.onedrive_item = Some(OneDriveItemReference { drive_id: konedrive_tree::DriveId::new(DRIVE_ID).unwrap(), item_id: OneDriveItemId::new(format!("id-{}", row.local_item_id)) });
+    row.cloud_item = Some(CloudItemReference { drive_id: konedrive_tree::DriveId::new(DRIVE_ID).unwrap(), item_id: CloudItemId::new(format!("id-{}", row.local_item_id)) });
     row
 }
 
@@ -123,12 +123,12 @@ pub(super) fn operations_with_activity() -> (OperationsFixture, Arc<crate::statu
     (operations, kept.unwrap())
 }
 
-/// The names the user was told OneDrive holds with an item the folder cannot show, oldest
+/// The names the user was told the cloud holds with an item the folder cannot show, oldest
 /// first, each with the reason told.
 pub(super) fn list_names_told_taken(activity: &crate::status::activity::Activity) -> Vec<(String, String)> {
     let mut events = activity.recent(100).unwrap();
     events.reverse();
-    assert!(events.iter().all(|event| event.kind == konedrive_tree::ActivityKind::NameTakenInOneDrive), "{events:?}");
+    assert!(events.iter().all(|event| event.kind == konedrive_tree::ActivityKind::NameTakenInCloud), "{events:?}");
     events.into_iter().map(|event| (event.path, event.detail)).collect()
 }
 
@@ -419,12 +419,12 @@ const DEATH_CASES: &[DeathCase] = &[
     DeathCase {
         name: "a file made where one was removed",
         prepare: |operations| {
-            let copy = operations.fixture.show_onedrive_file("f.txt", b"as it was").local_item_id;
+            let copy = operations.fixture.show_cloud_file("f.txt", b"as it was").local_item_id;
             operations.fixture.land_copy(copy, b"as it was");
             operations.remove("f.txt", ItemKind::File).unwrap();
         },
         run: |operations| drop(operations.make("f.txt", MadeKind::File)),
-        is_done: |operations| operations.fixture.find_item_at("f.txt").is_some_and(|row| row.onedrive_item == Some(ItemFixture::onedrive_reference_of("f.txt"))),
+        is_done: |operations| operations.fixture.find_item_at("f.txt").is_some_and(|row| row.cloud_item == Some(ItemFixture::cloud_reference_of("f.txt"))),
         done_at: &[OperationPoint::DiskChanged, OperationPoint::RowWritten],
     },
     // A moved or set-aside entry whose row was not written goes back: it did not happen.
@@ -438,7 +438,7 @@ const DEATH_CASES: &[DeathCase] = &[
     DeathCase {
         name: "rename over a file on disk",
         prepare: |operations| {
-            let copy = operations.fixture.show_onedrive_file("doc.txt", b"as it was").local_item_id;
+            let copy = operations.fixture.show_cloud_file("doc.txt", b"as it was").local_item_id;
             operations.fixture.land_copy(copy, b"as it was");
             operations.fixture.make_own_file("doc.new", b"saved");
         },
@@ -449,7 +449,7 @@ const DEATH_CASES: &[DeathCase] = &[
     DeathCase {
         name: "rename over a file not on disk",
         prepare: |operations| {
-            operations.fixture.show_onedrive_file("doc.txt", b"in OneDrive");
+            operations.fixture.show_cloud_file("doc.txt", b"in OneDrive");
             operations.fixture.make_own_file("doc.new", b"saved");
         },
         run: |operations| operations.rename("doc.new", "doc.txt").unwrap_or(()),
@@ -470,11 +470,11 @@ const DEATH_CASES: &[DeathCase] = &[
         is_done: |operations| !shows(operations, "d") && !operations.fixture.disk_path("d").exists(),
         done_at: &[OperationPoint::RowWritten],
     },
-    // A directory of OneDrive with no directory on disk: on record all the same, with
+    // A directory of the cloud with no directory on disk: on record all the same, with
     // nothing set aside.
     DeathCase {
         name: "rmdir of a directory that is not on disk",
-        prepare: |operations| drop(operations.fixture.show_onedrive_directory("docs")),
+        prepare: |operations| drop(operations.fixture.show_cloud_directory("docs")),
         run: |operations| operations.remove("docs", ItemKind::Directory).unwrap_or(()),
         is_done: |operations| !shows(operations, "docs"),
         done_at: &[OperationPoint::RowWritten],
@@ -483,7 +483,7 @@ const DEATH_CASES: &[DeathCase] = &[
     // was never made is put back as it was before the open.
     DeathCase {
         name: "the open for writing of an empty file that is not on disk",
-        prepare: |operations| drop(operations.fixture.show_onedrive_file("empty.txt", b"")),
+        prepare: |operations| drop(operations.fixture.show_cloud_file("empty.txt", b"")),
         run: |operations| {
             let id = operations.id("empty.txt");
             let _ = operations.run(move |operations| operations.open_to_write(id).map(|opened| opened.fh));
@@ -493,7 +493,7 @@ const DEATH_CASES: &[DeathCase] = &[
     },
     DeathCase {
         name: "the open to overwrite of a file that is not on disk",
-        prepare: |operations| drop(operations.fixture.show_onedrive_file("remote.txt", b"in OneDrive")),
+        prepare: |operations| drop(operations.fixture.show_cloud_file("remote.txt", b"in OneDrive")),
         run: |operations| {
             let id = operations.id("remote.txt");
             let _ = operations.run(move |operations| operations.open_to_overwrite(id).map(|opened| opened.fh));
@@ -503,7 +503,7 @@ const DEATH_CASES: &[DeathCase] = &[
     },
     DeathCase {
         name: "the truncation to nothing of a file that is not on disk",
-        prepare: |operations| drop(operations.fixture.show_onedrive_file("remote.txt", b"in OneDrive")),
+        prepare: |operations| drop(operations.fixture.show_cloud_file("remote.txt", b"in OneDrive")),
         run: |operations| {
             let id = operations.id("remote.txt");
             operations.run(move |operations| operations.truncate(id, None, 0)).unwrap_or(());
@@ -515,7 +515,7 @@ const DEATH_CASES: &[DeathCase] = &[
     DeathCase {
         name: "rename of a file not on disk over a file on disk",
         prepare: |operations| {
-            operations.fixture.show_onedrive_file("remote.txt", b"in OneDrive");
+            operations.fixture.show_cloud_file("remote.txt", b"in OneDrive");
             operations.fixture.make_own_file("doc.txt", b"here");
         },
         run: |operations| operations.rename("remote.txt", "doc.txt").unwrap_or(()),
@@ -527,15 +527,15 @@ const DEATH_CASES: &[DeathCase] = &[
     DeathCase {
         name: "rmdir of a marked directory that holds what no row says",
         prepare: |operations| {
-            let docs = operations.fixture.show_onedrive_directory("docs").local_item_id;
+            let docs = operations.fixture.show_cloud_directory("docs").local_item_id;
             operations.fixture.make_directory_on_disk(docs);
             operations.fixture.write_disk_file("docs/leftover.txt", b"what no row says");
         },
         run: |operations| operations.remove("docs", ItemKind::Directory).unwrap_or(()),
         is_done: |operations| {
-            let is_removed = operations.fixture.list_items().iter().any(|row| row.onedrive_item == Some(ItemFixture::onedrive_reference_of("docs")) && row.local.is_none());
+            let is_removed = operations.fixture.list_items().iter().any(|row| row.cloud_item == Some(ItemFixture::cloud_reference_of("docs")) && row.local.is_none());
             if !is_removed {
-                assert_eq!(operations.fixture.read_disk_marks("docs").onedrive_item_id, mark_of("docs"), "while its row shows it, the directory carries its mark");
+                assert_eq!(operations.fixture.read_disk_marks("docs").cloud_item_id, mark_of("docs"), "while its row shows it, the directory carries its mark");
             }
             is_removed
         },
@@ -543,14 +543,14 @@ const DEATH_CASES: &[DeathCase] = &[
     },
     DeathCase {
         name: "mkdir in a directory that is not on disk",
-        prepare: |operations| drop(operations.fixture.show_onedrive_directory("docs")),
+        prepare: |operations| drop(operations.fixture.show_cloud_directory("docs")),
         run: |operations| drop(operations.make("docs/d", MadeKind::Directory)),
         is_done: |operations| shows(operations, "docs/d") && operations.fixture.disk_path("docs/d").is_dir(),
         done_at: &[OperationPoint::DiskChanged, OperationPoint::RowWritten],
     },
     DeathCase {
         name: "create in a directory that is not on disk",
-        prepare: |operations| drop(operations.fixture.show_onedrive_directory("docs")),
+        prepare: |operations| drop(operations.fixture.show_cloud_directory("docs")),
         run: |operations| drop(operations.make("docs/f.txt", MadeKind::FileOpenedForWriting)),
         is_done: |operations| is_on_disk(operations, "docs/f.txt"),
         done_at: &[OperationPoint::DiskChanged, OperationPoint::RowWritten],
@@ -558,7 +558,7 @@ const DEATH_CASES: &[DeathCase] = &[
     DeathCase {
         name: "rename into a directory that is not on disk",
         prepare: |operations| {
-            operations.fixture.show_onedrive_directory("docs");
+            operations.fixture.show_cloud_directory("docs");
             operations.fixture.make_own_file("a.txt", b"a");
         },
         run: |operations| operations.rename("a.txt", "docs/a.txt").unwrap_or(()),
@@ -589,7 +589,7 @@ const DEATH_CASES: &[DeathCase] = &[
     DeathCase {
         name: "unlink of a clean copy",
         prepare: |operations| {
-            let copy = operations.fixture.show_onedrive_file("doc.txt", b"as it was").local_item_id;
+            let copy = operations.fixture.show_cloud_file("doc.txt", b"as it was").local_item_id;
             operations.fixture.land_copy(copy, b"as it was");
         },
         run: |operations| operations.remove("doc.txt", ItemKind::File).unwrap_or(()),
@@ -633,15 +633,15 @@ fn a_death_at_each_point_of_each_operation_is_settled_by_the_check_at_start() {
         for point in POINTS {
             let operations = OperationsFixture::new();
             (case.prepare)(&operations);
-            let bound_before: Vec<_> = operations.fixture.list_items().into_iter().filter_map(|row| row.onedrive_item).collect();
+            let bound_before: Vec<_> = operations.fixture.list_items().into_iter().filter_map(|row| row.cloud_item).collect();
             operations.die_at(point);
             assert!(operations.run_until_death(case.run), "{}: the operation reaches {point:?}", case.name);
             operations.fixture.run_start_check();
             assert_eq!(operations.list_records(), [], "{} cut at {point:?}: the check left no record", case.name);
             operations.fixture.assert_rows_and_disk_agree();
             assert_eq!((case.is_done)(&operations), case.done_at.contains(&point), "{} cut at {point:?}: whether it happened", case.name);
-            // Whatever was cut, no item of OneDrive lost its row.
-            let bound_after: Vec<_> = operations.fixture.list_items().into_iter().filter_map(|row| row.onedrive_item).collect();
+            // Whatever was cut, no item of the cloud lost its row.
+            let bound_after: Vec<_> = operations.fixture.list_items().into_iter().filter_map(|row| row.cloud_item).collect();
             assert_eq!(bound_after, bound_before, "{} cut at {point:?}: the bindings", case.name);
             // The check is done with it: a second one changes nothing.
             let settled = operations.fixture.list_items();
@@ -651,7 +651,7 @@ fn a_death_at_each_point_of_each_operation_is_settled_by_the_check_at_start() {
     }
 }
 
-/// The id OneDrive has for the item the fixture lists at `path`, as a mark says it.
+/// The id the cloud has for the item the fixture lists at `path`, as a mark says it.
 pub(super) fn mark_of(path: &str) -> Option<String> {
-    Some(onedrive_id_of(path))
+    Some(cloud_id_of(path))
 }

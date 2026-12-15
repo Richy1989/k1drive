@@ -1,6 +1,6 @@
 //! A large pinned download in parallel parts (`docs/design/mount.md` §5.3).
 //!
-//! One stream from OneDrive does not fill a fast link, so a large pinned file is cut into
+//! One stream from the cloud does not fill a fast link, so a large pinned file is cut into
 //! pieces of [`PIECE`] bytes (the last one shorter). Each stream downloads one piece at a time
 //! with a bounded range, writes it at its offset, and takes the next piece not yet taken, in
 //! file order.
@@ -13,8 +13,9 @@
 //!   fewer than this one.
 //! - Every answer must be of the version the first one was; another version starts the whole
 //!   file over, once.
-//! - Each piece is hashed at its offset, and the pieces combine into the whole file's
-//!   QuickXorHash (`QuickXor::at`, `QuickXor::combine`); a mismatch starts over once.
+//! - Each piece is hashed at its offset, and the pieces combine into the whole file's hash
+//!   (`ContentSource::content_hasher_at`, `ContentHasher::combine`); a mismatch starts over
+//!   once. A source whose hash allows no part is not split.
 //! - The checkpoint (`user.konedrive.progress`) keeps its meaning: the bytes on disk from the
 //!   start without a gap, made durable every `Tuning::checkpoint_every` as the gap-free start
 //!   grows.
@@ -38,8 +39,8 @@ use super::download::Downloaded;
 use super::guards::{check_answer, open, resume, same_version, verify, Breaks, End, StartOver, Tuning, BUFFER};
 use super::target::Target;
 use super::{ContentSource, Fetched, Version};
-use konedrive_graph::pool::{Class, Size, Slot, TransferPool};
-use konedrive_graph::quickxor::QuickXor;
+use konedrive_cloud::transfer_pool::{Class, Size, Slot, TransferPool};
+use konedrive_cloud::ContentHasher;
 
 /// The size of a piece. A guess: large enough that a request's
 /// round trip is nothing beside it, small enough that four streams share a file's end evenly.
@@ -180,7 +181,7 @@ struct State {
     /// The first piece no stream has taken yet.
     next: usize,
     /// The prefix a checkpoint gave, and every finished piece, combined.
-    hash: QuickXor,
+    hash: Box<dyn ContentHasher>,
     /// Bytes on disk, the prefix included.
     written: u64,
     last_checkpoint: u64,
@@ -232,8 +233,8 @@ async fn attempt(
     let fetched = open(source, item_id, start, Some(start.saturating_add(split.piece)), &mut breaks).await?;
     let size = check_answer(item_id, &fetched, start, original_size)?;
     let hash = match &checkpoint {
-        Some(progress) => resume(target, item_id, progress, &fetched.version, size).await?,
-        None => QuickXor::new(),
+        Some(progress) => resume(target, item_id, progress, &fetched.version, size, source.content_hasher()).await?,
+        None => source.content_hasher(),
     };
 
     let version = fetched.version.clone();
@@ -349,7 +350,8 @@ impl Attempt<'_> {
             (state.pieces[i].start, state.pieces[i].end)
         };
         let mut at = start;
-        let mut hasher = QuickXor::at(start);
+        // A source whose hash allows no part is never split (`download_staged`).
+        let mut hasher = self.source.content_hasher_at(start).ok_or(End::Fail(libc::EIO))?;
         loop {
             let fetched = match answer.take() {
                 // The first answer of the attempt: checked there.
@@ -391,7 +393,7 @@ impl Attempt<'_> {
                 self.advanced(i, at).await?;
             }
             if at == end {
-                self.lock().hash.combine(&hasher);
+                self.lock().hash.combine(hasher.as_ref());
                 return Ok(());
             }
             // A break, or a short answer: continue the piece from where its bytes stopped.
@@ -415,11 +417,11 @@ impl Attempt<'_> {
             piece.at = at;
             state.written += moved;
             let mut checkpoint = None;
-            if let (Some(Version { ctag, quick_xor: Some(_) }), Some(every)) = (&self.version, self.tuning.checkpoint_every) {
+            if let (Some(Version { content_tag, hash: Some(_) }), Some(every)) = (&self.version, self.tuning.checkpoint_every) {
                 let front = state.front(self.start);
                 if front - state.last_checkpoint >= every {
                     state.last_checkpoint = front;
-                    checkpoint = Some(Progress { ctag: ctag.clone(), bytes: front });
+                    checkpoint = Some(Progress { content_tag: content_tag.as_str().to_owned(), bytes: front });
                 }
             }
             (state.written, checkpoint)
@@ -438,7 +440,7 @@ impl Attempt<'_> {
 
     /// Every piece is down: the combined hash is checked, as a single stream's is.
     fn finish(&self) -> Result<Downloaded, End> {
-        verify(self.item_id, &self.version, &self.lock().hash)?;
+        verify(self.item_id, &self.version, self.lock().hash.as_ref())?;
         Ok(Downloaded { size: self.size, version: self.version.clone() })
     }
 }

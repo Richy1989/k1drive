@@ -19,14 +19,14 @@
 //!   ([`check_depth`]), so that every walk up from a row ends at the root.
 //! - *In the folder, one item per name in a directory.* The schema: the unique index
 //!   `items_local_place`.
-//! - *A binding belongs to one item.* The schema: the unique index `items_onedrive_item`.
+//! - *A binding belongs to one item.* The schema: the unique index `items_cloud_item`.
 //!   Its drive id and its item id are never the empty text: the schema's checks, and the
 //!   code where a binding is written ([`item_row`]).
 //! - *Nothing is agreed on for an item with no binding.* The schema's check: a synced place
 //!   or content is written to a bound row, or with its binding in one statement. The code:
 //!   an item that gives its binding up gives up what was agreed on in the same statement.
 //!   A binding is given first and moved in [`bindings`] and nowhere else: to an item of the
-//!   folder OneDrive confirmed, with a row made for an item of OneDrive, to the root where
+//!   folder the cloud confirmed, with a row made for an item of the cloud, to the root where
 //!   the store learns the drive's root, and from one item to another by its three
 //!   operations.
 //! - *An item is a file or a directory all its life.* The schema: `kind` is on every row,
@@ -48,17 +48,17 @@
 //! operation could trip is asked by the code before, so that an operation fails as SQLite's
 //! only when SQLite or the disk failed.
 //!
-//! A row is read and written in [`item_row`], whose writers ask no rule but the one of names
-//! and the one of an item id of OneDrive, and are reachable from this module and [`bindings`] alone: what is outside changes a row
-//! through an operation.
+//! A row is read and written in [`item_row`], whose writers ask no rule but the one of names and
+//! the one of an item id of the cloud, and are reachable from this module and [`bindings`] alone:
+//! what is outside changes a row through an operation.
 //!
-//! The OneDrive version of a row is written by a listing and by a confirmation of OneDrive
-//! to a step ([`onedrive_versions`]), moved with the binding ([`bindings`]), and written by
+//! The cloud version of a row is written by a listing and by a confirmation of the cloud
+//! to a step ([`cloud_versions`]), moved with the binding ([`bindings`]), and written by
 //! nothing else here. Of that side the schema holds what it holds of the others, per row:
 //! a parent is a directory's row, and no row is its own parent. It does not hold "one item
-//! per name" there, nor "no item is above itself", nor that a parent has an OneDrive version
+//! per name" there, nor "no item is above itself", nor that a parent has a cloud version
 //! itself: a listing says its changes in any order and over several pages, and the rows say
-//! what it said so far. A synced place and an OneDrive place name their directory by local
+//! what it said so far. A synced place and a cloud place name their directory by local
 //! item id; the schema keeps each pointing at a directory's row, and the operations on
 //! bindings at the row that has that directory's binding.
 
@@ -67,7 +67,7 @@ use std::path::PathBuf;
 
 use rusqlite::{Connection, OptionalExtension, Transaction};
 
-use crate::model::{ContentPresence, ContentVersion, FolderVisibility, Item, ItemKind, ItemPlace, ItemVersion, LocalItemId, LocalVersionChange, OneDriveItemReference, Placement};
+use crate::model::{ContentPresence, ContentVersion, FolderVisibility, Item, ItemKind, ItemPlace, ItemVersion, LocalItemId, LocalVersionChange, CloudItemReference, Placement};
 use crate::{FoldedName, RowRefusal, RowRefusalReason, TreeError, TreeStore, MAX_CHAIN};
 
 /// The three operations that move a binding from one item to another.
@@ -78,10 +78,10 @@ mod content_presence;
 mod counts_below;
 /// A row of `items`: its columns, reading it, and its raw writers.
 pub(crate) mod item_row;
-/// An item of OneDrive the folder ceases to show without it being removed here.
+/// An item of the cloud the folder ceases to show without it being removed here.
 mod local_and_synced_version;
-/// What a listing of OneDrive says of an item, written into its row.
-mod onedrive_versions;
+/// What a listing of the cloud says of an item, written into its row.
+mod cloud_versions;
 /// The files a pin holds for, by local item id.
 mod pinned_items;
 /// The changes of the backing directory's names the daemon is about to make, on record.
@@ -96,7 +96,7 @@ mod ignored_names;
 mod item_pins;
 /// The rows for who only reads them: the mount's threads and the bus.
 mod item_reader;
-/// The content an upload of this folder left in OneDrive in place of what it sent.
+/// The content an upload of this folder left in the cloud in place of what it sent.
 mod own_upload_content;
 /// The readers a plan is made from, over the reader.
 mod plan_readers;
@@ -110,7 +110,7 @@ mod thumbnail_marks;
 pub(crate) use bindings::bind_root_once_known;
 pub(crate) use item_row::find_item;
 pub(crate) use item_row::find_bound_item as find_item_bound_to;
-pub(crate) use onedrive_versions::confirm_onedrive_version_of_item;
+pub(crate) use cloud_versions::confirm_cloud_version_of_item;
 pub use counts_below::{CountsBelow, CountsBelowWatcher};
 pub(crate) use counts_below::{count_anew as count_below_anew, schema as counts_below_schema, COLUMNS as COUNTS_BELOW_COLUMNS, TRIGGERS as COUNTS_BELOW_TRIGGERS};
 pub use step_commit::{ConfirmedItem, StepCommitOutcome};
@@ -124,10 +124,10 @@ pub(crate) use item_reader::NOT_PLACED;
 pub(crate) use own_upload_content::schema as own_upload_contents_schema;
 pub(crate) use thumbnail_marks::{schema as thumbnail_marks_schema, HAS_THUMBNAIL_TYPE};
 pub use thumbnail_marks::{ThumbnailCandidate, ThumbnailMark};
-pub use onedrive_versions::{ConfirmedOneDriveVersion, ListedChangeOutcome, ListedChangeRefusal, ListedPageOutcome, ListingId, ListingKind, ListingLink, ListingUnderWay};
-pub(crate) use item_row::{is_differing, left_here, unsent, unsent_columns, BINDING_ALONE, CHANGED_IN_ONEDRIVE, SHOWN_AGAINST_PLACEMENT};
+pub use cloud_versions::{ConfirmedCloudVersion, ListedChangeOutcome, ListedChangeRefusal, ListedPageOutcome, ListingId, ListingKind, ListingUnderWay};
+pub(crate) use item_row::{is_differing, left_here, unsent, unsent_columns, BINDING_ALONE, CHANGED_IN_CLOUD, SHOWN_AGAINST_PLACEMENT};
 
-use item_row::{delete_item, find_bound_item, find_is_left_here, find_item_at, insert_item, list_below_in_onedrive, list_changed_in_onedrive, list_children, list_children_in_onedrive, list_children_in_onedrive_with_folded_name, list_children_with_folded_name, list_unsent, set_local_place, set_local_place_aside, write_item};
+use item_row::{delete_item, find_bound_item, find_is_left_here, find_item_at, insert_item, list_below_in_cloud, list_changed_in_cloud, list_children, list_children_in_cloud, list_children_in_cloud_with_folded_name, list_children_with_folded_name, list_unsent, set_local_place, set_local_place_aside, write_item};
 
 /// The store's rows of `items`, for one job of the store's thread: what finds an item and
 /// what changes one. Borrowed from the store as [`ReadStore`](crate::ReadStore) is
@@ -154,9 +154,9 @@ impl ItemStore<'_> {
         find_item_at(&self.store.conn, directory, name)
     }
 
-    /// The item `onedrive_item` belongs to.
-    pub fn find_bound_item(&self, onedrive_item: &OneDriveItemReference) -> Result<Option<Item>, TreeError> {
-        find_bound_item(&self.store.conn, onedrive_item)
+    /// The item `cloud_item` belongs to.
+    pub fn find_bound_item(&self, cloud_item: &CloudItemReference) -> Result<Option<Item>, TreeError> {
+        find_bound_item(&self.store.conn, cloud_item)
     }
 
     /// What the folder shows in `directory`, by name.
@@ -174,8 +174,8 @@ impl ItemStore<'_> {
     }
 
     /// Whether `item` is left here, and so never sent: it has no binding, and its own name is
-    /// ignored or that of a directory above it that has no binding. An item OneDrive has is
-    /// never left here, also below an ignored directory that OneDrive does not have. Read
+    /// ignored or that of a directory above it that has no binding. An item the cloud has is
+    /// never left here, also below an ignored directory that the cloud does not have. Read
     /// from the item's own row: what the directories above say of it is kept there by every
     /// write of a place, of what the rules say of a name, and of a binding. Refused for an
     /// id with no row.
@@ -183,19 +183,19 @@ impl ItemStore<'_> {
         is_ignored(&self.store.conn, item)
     }
 
-    /// The items whose OneDrive version is not the synced one, in its place or its content:
-    /// what OneDrive made, moved, changed or removed since the two sides last agreed. At
+    /// The items whose cloud version is not the synced one, in its place or its content:
+    /// what the cloud made, moved, changed or removed since the two sides last agreed. At
     /// most `limit` of them by local item id, after the item `after` when one is given: a
     /// plan reads a bounded number and asks for the next. Found by an index, never by
     /// reading every row. A row with no version on either side and nothing agreed on is
     /// not among them.
-    pub fn list_changed_in_onedrive(&self, after: Option<LocalItemId>, limit: usize) -> Result<Vec<Item>, TreeError> {
-        list_changed_in_onedrive(&self.store.conn, after, limit)
+    pub fn list_changed_in_cloud(&self, after: Option<LocalItemId>, limit: usize) -> Result<Vec<Item>, TreeError> {
+        list_changed_in_cloud(&self.store.conn, after, limit)
     }
 
     /// The items the folder shows whose own placement says the folder cannot show them: a
     /// listing changed the placement of an item both sides agree on. Such an item is among
-    /// neither the unsent items nor those whose OneDrive version is not the synced one, and
+    /// neither the unsent items nor those whose cloud version is not the synced one, and
     /// a plan takes it off the folder only when it is given. At most `limit` of them by
     /// local item id, after the item `after` when one is given. What the folder shows below
     /// such a directory is not among them: the caller gives it with the directory. Found by
@@ -205,17 +205,17 @@ impl ItemStore<'_> {
     }
 
     /// The items the folder shows in `directory` under a name that folds to `name`: one
-    /// name as OneDrive compares names ([`FoldedName`]). The folder may show several, by
-    /// local item id; OneDrive takes one. Found by an index of the folded names.
+    /// name as the cloud compares names ([`FoldedName`]). The folder may show several, by
+    /// local item id; the cloud takes one. Found by an index of the folded names.
     pub fn list_children_with_folded_name(&self, directory: LocalItemId, name: &FoldedName) -> Result<Vec<Item>, TreeError> {
         list_children_with_folded_name(&self.store.conn, directory, name)
     }
 
-    /// The items OneDrive has in `directory`, as the rows say, under a name that folds to
+    /// The items the cloud has in `directory`, as the rows say, under a name that folds to
     /// `name`, by local item id. More than one while a listing goes on, or where the
-    /// client's rule folds what OneDrive does not. Found by an index of the folded names.
-    pub fn list_children_in_onedrive_with_folded_name(&self, directory: LocalItemId, name: &FoldedName) -> Result<Vec<Item>, TreeError> {
-        list_children_in_onedrive_with_folded_name(&self.store.conn, directory, name)
+    /// client's rule folds what the cloud does not. Found by an index of the folded names.
+    pub fn list_children_in_cloud_with_folded_name(&self, directory: LocalItemId, name: &FoldedName) -> Result<Vec<Item>, TreeError> {
+        list_children_in_cloud_with_folded_name(&self.store.conn, directory, name)
     }
 
     /// The unsent items a plan reads: those whose local version is not what the two sides
@@ -239,25 +239,25 @@ impl ItemStore<'_> {
         Ok(crate::meta::get(&self.store.conn, crate::meta::LAST_UNSENT_SINCE)?.and_then(|stamp| stamp.parse().ok()).unwrap_or(0))
     }
 
-    /// What OneDrive has in `directory`, as the rows say, by name there: the items whose
-    /// place in OneDrive is in it. Two of them may have one name while a listing goes on.
-    pub fn list_children_in_onedrive(&self, directory: LocalItemId) -> Result<Vec<Item>, TreeError> {
-        list_children_in_onedrive(&self.store.conn, directory)
+    /// What the cloud has in `directory`, as the rows say, by name there: the items whose
+    /// place in the cloud is in it. Two of them may have one name while a listing goes on.
+    pub fn list_children_in_cloud(&self, directory: LocalItemId) -> Result<Vec<Item>, TreeError> {
+        list_children_in_cloud(&self.store.conn, directory)
     }
 
-    /// What OneDrive has in `directory` and below it, as the rows say, in no order: each
+    /// What the cloud has in `directory` and below it, as the rows say, in no order: each
     /// item once, also when the rows of a listing that has not ended name each other in a
     /// circle. As many as there are: what is below a directory is not bounded.
-    pub fn list_below_in_onedrive(&self, directory: LocalItemId) -> Result<Vec<Item>, TreeError> {
-        list_below_in_onedrive(&self.store.conn, directory)
+    pub fn list_below_in_cloud(&self, directory: LocalItemId) -> Result<Vec<Item>, TreeError> {
+        list_below_in_cloud(&self.store.conn, directory)
     }
 
-    /// Whether the folder can show `item` as OneDrive has it, a case each
+    /// Whether the folder can show `item` as the cloud has it, a case each
     /// ([`FolderVisibility`]): it can when its own placement says so and that of every
-    /// directory above it in OneDrive, up to the root, and the root always; it cannot when
+    /// directory above it in the cloud, up to the root, and the root always; it cannot when
     /// one of them says no; it is not known yet when a directory above it was never listed
     /// or the rows above it do not end at the root within the bound of every walk, as rows
-    /// of a listing that has not ended may; and OneDrive may not have the item at all.
+    /// of a listing that has not ended may; and the cloud may not have the item at all.
     /// Refused for an id with no row.
     pub fn find_folder_visibility(&self, item: LocalItemId) -> Result<FolderVisibility, TreeError> {
         find_folder_visibility(&self.store.conn, item)
@@ -330,24 +330,24 @@ fn is_ignored(conn: &Connection, id: LocalItemId) -> Result<bool, TreeError> {
     find_is_left_here(conn, id)?.ok_or_else(|| refuse(format!("item {id} has no row")))
 }
 
-/// The row of `id` and of each directory above it in OneDrive, from the item up: as far
-/// as the root, or as a row that has no place in OneDrive, or as every walk of the rows
+/// The row of `id` and of each directory above it in the cloud, from the item up: as far
+/// as the root, or as a row that has no place in the cloud, or as every walk of the rows
 /// goes.
-fn list_rows_up_in_onedrive(conn: &Connection, id: LocalItemId) -> Result<Vec<Item>, TreeError> {
+fn list_rows_up_in_cloud(conn: &Connection, id: LocalItemId) -> Result<Vec<Item>, TreeError> {
     let mut rows = Vec::new();
     let mut at = Some(id);
     // One row for each directory above the item.
     while let Some(row) = at.filter(|_| rows.len() <= MAX_CHAIN).and_then(|at| find_item(conn, at).transpose()).transpose()? {
-        at = row.onedrive.as_ref().and_then(|onedrive| onedrive.place.as_ref()).map(|place| place.parent_local_item_id);
+        at = row.cloud.as_ref().and_then(|cloud| cloud.place.as_ref()).map(|place| place.parent_local_item_id);
         rows.push(row);
     }
     Ok(rows)
 }
 
 /// [`ItemStore::find_folder_visibility`] of the first of `rows`, an item's row and those
-/// of the directories above it in OneDrive as far as they are known
-/// ([`list_rows_up_in_onedrive`]). The first that holds, from the item up: the root can be
-/// shown, and so can what reached it; a row with no OneDrive version is an item OneDrive
+/// of the directories above it in the cloud as far as they are known
+/// ([`list_rows_up_in_cloud`]). The first that holds, from the item up: the root can be
+/// shown, and so can what reached it; a row with no cloud version is an item the cloud
 /// does not have, or a directory that was never listed; a placement that says no says it of
 /// all below. Rows that do not end at the root say nothing yet.
 fn decide_folder_visibility(rows: &[Item]) -> FolderVisibility {
@@ -355,8 +355,8 @@ fn decide_folder_visibility(rows: &[Item]) -> FolderVisibility {
         if row.local_item_id == LocalItemId::ROOT {
             return FolderVisibility::CanBeShown;
         }
-        if row.onedrive.is_none() {
-            return if above == 0 { FolderVisibility::NotInOneDrive } else { FolderVisibility::NotKnownYet };
+        if row.cloud.is_none() {
+            return if above == 0 { FolderVisibility::NotInCloud } else { FolderVisibility::NotKnownYet };
         }
         if row.placement != Placement::Placed {
             return FolderVisibility::CannotBeShown;
@@ -366,7 +366,7 @@ fn decide_folder_visibility(rows: &[Item]) -> FolderVisibility {
 }
 
 fn find_folder_visibility(conn: &Connection, id: LocalItemId) -> Result<FolderVisibility, TreeError> {
-    let rows = list_rows_up_in_onedrive(conn, id)?;
+    let rows = list_rows_up_in_cloud(conn, id)?;
     if rows.is_empty() {
         return Err(refuse(format!("item {id} has no row")));
     }
@@ -481,11 +481,11 @@ fn check_place_is_free(conn: &Connection, place: &ItemPlace) -> Result<(), TreeE
     }
 }
 
-/// The folder does not show `item` any more. The row of an item OneDrive never had goes;
+/// The folder does not show `item` any more. The row of an item the cloud never had goes;
 /// a bound one stays, with what the two sides last agreed on.
 fn remove_local_version(conn: &Connection, mut item: Item) -> Result<(), TreeError> {
-    if item.onedrive_item.is_none() {
-        // No operation leaves something agreed to be in a directory OneDrive does not have;
+    if item.cloud_item.is_none() {
+        // No operation leaves something agreed to be in a directory the cloud does not have;
         // rows that say so all the same are refused here, before the schema would.
         let holds = conn.prepare_cached("SELECT 1 FROM items WHERE synced_parent_id = ?1 LIMIT 1")?.exists([item.local_item_id.as_i64()])?;
         if holds {
@@ -500,10 +500,10 @@ fn remove_local_version(conn: &Connection, mut item: Item) -> Result<(), TreeErr
 }
 
 /// The statement of a write operation that a file it made replaces the item `replaced`
-/// holds: `replaced` is a file removed here whose removal OneDrive does not know of — a
+/// holds: `replaced` is a file removed here whose removal the cloud does not know of — a
 /// bound file the folder does not show, with a place the two sides agreed on. Two other
 /// rows are bound files the folder does not show, and are not replaced: the row of a
-/// removal OneDrive confirmed, and an item a listing brought that the folder never showed;
+/// removal the cloud confirmed, and an item a listing brought that the folder never showed;
 /// neither has a place agreed on. Which removed file a made file replaces, where several
 /// could be meant, is not asked here.
 fn check_replaced_by_made_file(conn: &Connection, kind: ItemKind, replaced: LocalItemId) -> Result<(), TreeError> {
@@ -516,7 +516,7 @@ fn check_replaced_by_made_file(conn: &Connection, kind: ItemKind, replaced: Loca
     let row = find_item(conn, replaced)?.ok_or_else(|| refuse(format!("item {replaced}, which a made file is to replace, has no row")))?;
     match row {
         Item { local: Some(_), .. } => Err(refuse(format!("the folder still shows item {replaced}: a made file does not replace it"))),
-        Item { onedrive_item: None, .. } => Err(refuse(format!("item {replaced} has no binding for a made file to take over"))),
+        Item { cloud_item: None, .. } => Err(refuse(format!("item {replaced} has no binding for a made file to take over"))),
         Item { kind: ItemKind::Directory, .. } => Err(refuse(format!("item {replaced} is a directory: a made file does not replace it"))),
         Item { synced_place: None, .. } => Err(refuse(format!("the two sides agreed on no place of item {replaced}: it was not removed here, and a made file does not replace it"))),
         Item { kind: ItemKind::File, .. } => Ok(()),
@@ -553,15 +553,15 @@ fn move_item(tx: &Transaction<'_>, item: LocalItemId, place: &ItemPlace, is_name
 /// `replacing` has the place of `replaced`, which leaves the folder. What becomes of the
 /// two bindings is a case of what the two items are, as a rename records it:
 ///
-/// - *The replaced item is not in OneDrive*: its row goes, and nothing of it is left.
-/// - *A file that is not in OneDrive over a file that is*: a program saved the file by a
-///   rename. The replacing file takes over the binding: OneDrive sees the replaced file
+/// - *The replaced item is not in the cloud*: its row goes, and nothing of it is left.
+/// - *A file that is not in the cloud over a file that is*: a program saved the file by a
+///   rename. The replacing file takes over the binding: the cloud sees the replaced file
 ///   with new content.
-/// - *An item of OneDrive over an item of OneDrive*, files or directories: each keeps its
-///   binding. The replacing one is moved in OneDrive, and the replaced one is removed
+/// - *An item of the cloud over an item of the cloud*, files or directories: each keeps its
+///   binding. The replacing one is moved in the cloud, and the replaced one is removed
 ///   there: its row stays as one the folder does not show, with what was agreed on.
-/// - *A directory that is not in OneDrive over a directory that is*: the replacing one is
-///   a new directory at that name, and the replaced one is removed in OneDrive as above. A
+/// - *A directory that is not in the cloud over a directory that is*: the replacing one is
+///   a new directory at that name, and the replaced one is removed in the cloud as above. A
 ///   directory takes no binding over.
 fn save_over(tx: &Transaction<'_>, replacing: LocalItemId, replaced: LocalItemId) -> Result<(), TreeError> {
     if replacing == replaced {
@@ -576,8 +576,8 @@ fn save_over(tx: &Transaction<'_>, replacing: LocalItemId, replaced: LocalItemId
     check_can_hold(tx, place.parent_local_item_id, replacing)?;
     // The replacing item has the replaced one's name, and what the rules say of that name.
     let is_name_ignored = replaced_item.is_name_ignored;
-    match (replacing_item.kind, &replacing_item.onedrive_item, &replaced_item.onedrive_item) {
-        // Never in OneDrive: the row goes.
+    match (replacing_item.kind, &replacing_item.cloud_item, &replaced_item.cloud_item) {
+        // Never in the cloud: the row goes.
         (_, _, None) => remove_local_version(tx, replaced_item)?,
         // Saved by a rename. The replaced file leaves the folder first: a binding is taken
         // over from a file the folder does not show.
@@ -585,7 +585,7 @@ fn save_over(tx: &Transaction<'_>, replacing: LocalItemId, replaced: LocalItemId
             remove_local_version(tx, replaced_item)?;
             bindings::take_over_binding(tx, replacing, replaced)?;
         }
-        // Removed here, to be removed in OneDrive; the replacing item is its own.
+        // Removed here, to be removed in the cloud; the replacing item is its own.
         (_, Some(_), Some(_)) | (ItemKind::Directory, None, Some(_)) => remove_local_version(tx, replaced_item)?,
     }
     set_local_place(tx, replacing, &place, is_name_ignored)

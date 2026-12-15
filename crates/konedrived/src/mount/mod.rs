@@ -1,10 +1,10 @@
 //! A folder served as a FUSE mount over the rows of `items`: the one way the daemon shows
-//! OneDrive in a folder.
+//! the cloud in a folder.
 //!
 //! The mount lies over the folder itself. Every name comes from the tree store; the backing
 //! directory — the folder on disk — holds only the downloaded copies and what the user made
 //! here, and is reached through the descriptor opened before the mount, never through the
-//! mount. A file with no downloaded copy is read by fetching the bytes asked for from OneDrive
+//! mount. A file with no downloaded copy is read by fetching the bytes asked for from the cloud
 //! as a range, and it is downloaded whole once its whole download is due: once `download_after`
 //! bytes of it were read through one open, or the whole of a smaller file.
 //!
@@ -32,7 +32,7 @@
 //!   [`item_download_landing`] lands it; [`directories_with_downloads`] says which
 //!   directories have a download below them; [`item_free_up`] removes a downloaded copy.
 //! - Who else asks: [`item_files_interface`] answers the bus interface `Files`;
-//!   [`item_content_files`] gives a step towards OneDrive the local content;
+//!   [`item_content_files`] gives a step towards the cloud the local content;
 //!   `crate::folder_steps` runs the sync plan's steps towards the folder, made of the parts
 //!   [`ItemMount::folder_step_parts`] hands out; what a step changed is
 //!   told to whoever watches the folder by the [`item_inotify_bridge`]

@@ -3,7 +3,7 @@
 
 use std::ffi::OsString;
 
-use konedrive_tree::{ContentPresence, ContentVersion, DriveId, FolderStep, ItemPlace, ItemVersion, OneDriveItemId, OneDriveItemReference};
+use konedrive_tree::{ContentPresence, ContentVersion, DriveId, FolderStep, ItemPlace, ItemVersion, CloudItemId, CloudItemReference};
 
 use super::*;
 use crate::mount::item_fixture::ItemFixture;
@@ -19,23 +19,23 @@ fn place(name: &str) -> ItemPlace {
 }
 
 fn content(hash: &str) -> ContentVersion {
-    ContentVersion::Hashed { size: 3, mtime: 100, mtime_nsec: 0, hash: Some(hash.to_owned()), ctag: Some(format!("c-{hash}")) }
+    ContentVersion::Hashed { size: 3, mtime: 100, mtime_nsec: 0, hash: Some(hash.into()), content_tag: Some(format!("c-{hash}").into()) }
 }
 
-fn reference(number: i64) -> OneDriveItemReference {
-    OneDriveItemReference { drive_id: DriveId::new("d1").unwrap(), item_id: OneDriveItemId::new(format!("I{number}")) }
+fn reference(number: i64) -> CloudItemReference {
+    CloudItemReference { drive_id: DriveId::new("d1").unwrap(), item_id: CloudItemId::new(format!("I{number}")) }
 }
 
-/// A file the two sides agree on but for its place in OneDrive, which is another name: the
+/// A file the two sides agree on but for its place in the cloud, which is another name: the
 /// row is not unsent.
 fn not_unsent(number: i64) -> ItemVersions {
     let version = ItemVersion { place: Some(place("report")), content: Some(content("agreed")) };
     ItemVersions {
         local_item_id: id(number),
-        onedrive_item: Some(reference(number)),
+        cloud_item: Some(reference(number)),
         local: Some(version.clone()),
-        onedrive: Some(ItemVersion { place: Some(place(".konedrive-temporary")), ..version }),
-        onedrive_etag: Some("e1".to_owned()),
+        cloud: Some(ItemVersion { place: Some(place(".konedrive-temporary")), ..version }),
+        cloud_item_tag: Some("e1".into()),
         synced_place: Some(place("report")),
         synced_content: Some(content("agreed")),
         content_presence: ContentPresence::OnDisk,
@@ -51,11 +51,11 @@ fn unsent(number: i64, stamp: u64) -> ItemVersions {
 }
 
 fn send_move(item: ItemVersions) -> SyncStep {
-    SyncStep::OneDrive(OneDriveStep::SendMove { item, parent: reference(1), name: OsString::from("report") })
+    SyncStep::Cloud(CloudStep::SendMove { item, parent: reference(1), name: OsString::from("report") })
 }
 
 fn send_content(item: ItemVersions) -> SyncStep {
-    SyncStep::OneDrive(OneDriveStep::SendContent { item })
+    SyncStep::Cloud(CloudStep::SendContent { item })
 }
 
 fn transient() -> StepOutcome {
@@ -71,20 +71,20 @@ fn the_next_try_is_a_second_after_the_first_failure_and_doubles_to_an_hour() {
 }
 
 #[test]
-fn a_failed_try_of_a_step_towards_onedrive_is_the_stores_and_any_other_the_tasks() {
-    let towards_onedrive = decide_step_settlement(&send_content(unsent(2, 7)), &transient(), 2, NOW);
-    assert_eq!(towards_onedrive.memory, vec![MemoryWrite::FailedTry { reason: Reason::Network, next_try_at: Some(NOW + 4) }]);
-    assert_eq!((towards_onedrive.unsent_since, towards_onedrive.local_step_tries), (Some(7), LocalStepTriesChange::Nothing));
+fn a_failed_try_of_a_step_towards_cloud_is_the_stores_and_any_other_the_tasks() {
+    let towards_cloud = decide_step_settlement(&send_content(unsent(2, 7)), &transient(), 2, NOW);
+    assert_eq!(towards_cloud.memory, vec![MemoryWrite::FailedTry { reason: Reason::Network, next_try_at: Some(NOW + 4) }]);
+    assert_eq!((towards_cloud.unsent_since, towards_cloud.local_step_tries), (Some(7), LocalStepTriesChange::Nothing));
 
     let towards_folder = SyncStep::Folder(FolderStep::DownloadContent { item: not_unsent(2) });
     let settled = decide_step_settlement(&towards_folder, &StepOutcome::Failed(StepFailure::Disk { errno: 28, path: "/folder/report".into() }), 0, NOW);
     assert_eq!((settled.memory, settled.local_step_tries), (Vec::new(), LocalStepTriesChange::FailedTry { reason: Reason::LocalIo, next_try_at: Some(NOW + 1) }));
 }
 
-/// A move owed to OneDrive after a killed exchange of names, and a content that is the
+/// A move owed to the cloud after a killed exchange of names, and a content that is the
 /// folder's own upload sent again: the store keeps no try of a row with no stamp.
 #[test]
-fn a_failed_try_of_a_step_towards_onedrive_from_a_row_that_is_not_unsent_is_the_tasks() {
+fn a_failed_try_of_a_step_towards_cloud_from_a_row_that_is_not_unsent_is_the_tasks() {
     for step in [send_move(not_unsent(2)), send_content(not_unsent(2))] {
         let settled = decide_step_settlement(&step, &transient(), 3, NOW);
         assert_eq!(settled.memory, Vec::new(), "{step:?}: nothing the store would not keep");
@@ -94,12 +94,12 @@ fn a_failed_try_of_a_step_towards_onedrive_from_a_row_that_is_not_unsent_is_the_
         let mut tries = LocalStepTries::default();
         change_local_step_tries(&mut tries, &[(step.clone(), settled)]);
         assert_eq!(count_failed_tries(&step, &tries, &BTreeMap::new()), 1);
-        assert_eq!(tries.list_next_tries(), [((id(2), konedrive_tree::TriedStep::TowardsOneDrive), konedrive_tree::NextTry { not_before: NOW + 8, reason: Reason::Network })].into(), "the plan is told, and answers the wait");
+        assert_eq!(tries.list_next_tries(), [((id(2), konedrive_tree::TriedStep::TowardsCloud), konedrive_tree::NextTry { not_before: NOW + 8, reason: Reason::Network })].into(), "the plan is told, and answers the wait");
     }
 }
 
 #[test]
-fn what_onedrive_refuses_of_a_row_that_is_not_unsent_is_a_failed_try_of_the_tasks() {
+fn what_cloud_refuses_of_a_row_that_is_not_unsent_is_a_failed_try_of_the_tasks() {
     let refusals = [
         (StepRefusal::Forbidden, Reason::Forbidden, CycleRequest::None),
         (StepRefusal::RefusedForGood { message: "bad".to_owned() }, Reason::Refused(Some("bad".to_owned())), CycleRequest::None),
@@ -145,12 +145,12 @@ fn a_settlement_the_store_could_not_be_written_is_a_try_the_task_keeps() {
     ];
     let mut tries = LocalStepTries::default();
     keep_unwritten_tries(&mut tries, &settled, &[id(2), id(3), id(5)].into(), NOW);
-    let towards_onedrive = konedrive_tree::TriedStep::TowardsOneDrive;
+    let towards_cloud = konedrive_tree::TriedStep::TowardsCloud;
     assert_eq!(
         tries.list_next_tries(),
         [
-            ((id(2), towards_onedrive), konedrive_tree::NextTry { not_before: NOW + 1, reason: Reason::Network }),
-            ((id(3), towards_onedrive), konedrive_tree::NextTry { not_before: NOW + 1, reason: Reason::Store }),
+            ((id(2), towards_cloud), konedrive_tree::NextTry { not_before: NOW + 1, reason: Reason::Network }),
+            ((id(3), towards_cloud), konedrive_tree::NextTry { not_before: NOW + 1, reason: Reason::Store }),
         ]
         .into(),
         "the step whose try was not written waits; one that was written, and one with nothing to keep, are the store's and nobody's"
@@ -158,7 +158,7 @@ fn a_settlement_the_store_could_not_be_written_is_a_try_the_task_keeps() {
     // The next try that cannot be written either waits twice as long.
     keep_unwritten_tries(&mut tries, &settled[..1], &[id(2)].into(), NOW + 1);
     assert_eq!(count_failed_tries(&failed, &tries, &BTreeMap::new()), 2);
-    assert_eq!(tries.list_next_tries()[&(id(2), towards_onedrive)].not_before, NOW + 3);
+    assert_eq!(tries.list_next_tries()[&(id(2), towards_cloud)].not_before, NOW + 3);
     // The store's own count stands when it is more.
     assert_eq!(count_failed_tries(&failed, &tries, &[(id(2), 5)].into()), 5);
 }
@@ -203,7 +203,7 @@ fn the_first_filling_logs_no_item_shown_and_every_other_event() {
     let events = [event(ActivityKind::Added), event(ActivityKind::Downloaded), event(ActivityKind::Conflict), event(ActivityKind::Added)];
     assert_eq!(decide_events_to_log(&events, 0, true), [event(ActivityKind::Downloaded), event(ActivityKind::Conflict)]);
     assert_eq!(decide_events_to_log(&events, 0, false), events);
-    // The cap per listing is of what OneDrive changed alone.
+    // The cap per listing is of what the cloud changed alone.
     assert_eq!(decide_events_to_log(&events, crate::status::activity::PER_KIND, false), [event(ActivityKind::Downloaded), event(ActivityKind::Conflict)]);
 }
 
@@ -244,7 +244,7 @@ fn an_upload_ends_by_what_came_of_its_step_case_by_case() {
         let settled = decide_step_settlement(&send_content(not_unsent(2)), &outcome, 0, NOW);
         assert_eq!(decide_upload_outcome(&outcome, &settled, MemoryKept::Kept), (of_task, reason.clone()), "{outcome:?} of a row that is not unsent");
     }
-    // Too big for the space OneDrive has left: kept by the store of an unsent row, with the sizes.
+    // Too big for the space the cloud has left: kept by the store of an unsent row, with the sizes.
     let too_big = StepOutcome::Refused(StepRefusal::NoSpace { free_space: Some(1) });
     let settled = decide_step_settlement(&send_content(unsent(2, 7)), &too_big, 0, NOW);
     assert_eq!(decide_upload_outcome(&too_big, &settled, MemoryKept::Kept), (Failed, Some(Reason::TooBig(Some((3, 1))))));

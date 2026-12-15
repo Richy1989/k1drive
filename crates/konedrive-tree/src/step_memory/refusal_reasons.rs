@@ -1,5 +1,5 @@
-//! The items OneDrive refused, with the reason of each, as the window and `konedrivectl`
-//! list and count them: those refused for good, by the reason OneDrive answered, and those
+//! The items the cloud refused, with the reason of each, as the window and `konedrivectl`
+//! list and count them: those refused for good, by the reason the cloud answered, and those
 //! refused for lack of space. Read from the rows of `step_memory` by an index each, and only
 //! where the item's row still says what was refused.
 
@@ -10,11 +10,11 @@ use super::list_said_facts;
 use crate::model::LocalItemId;
 use crate::TreeError;
 
-/// An item OneDrive refused, and why.
+/// An item the cloud refused, and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ItemRefusalReason {
     pub item: LocalItemId,
-    /// The reason of a refusal for good as OneDrive answered it, or `too-big` with what the
+    /// The reason of a refusal for good as the cloud answered it, or `too-big` with what the
     /// file needs and the free space.
     pub reason: Reason,
 }

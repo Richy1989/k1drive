@@ -7,7 +7,7 @@ impl AccountService {
     ///
     /// - **To read-write**: any account may be, whatever its drive: it is the user's choice.
     ///   Refused `NotSignedIn` unless the account is signed
-    ///   in, and `Failed` when it has no drive recorded and Graph does not say now which one
+    ///   in, and `Failed` when it has no drive recorded and the service does not say now which one
     ///   it is. Nothing is written yet: a sign-in asking for `Files.ReadWrite` begins, and only
     ///   when its token response grants that — for this account's own drive —
     ///   are the refresh token stored and `mode = "read-write"` written; the
@@ -149,7 +149,7 @@ impl AccountService {
         if !grants_writes(&granted) {
             return self.abort_read_write(generation, ReadWriteFailure::NotGranted { granted }, browser).await;
         }
-        let SignedIn { tokens, refresh_token, identity } = match attempt::confirm(tokens, self.graph()).await {
+        let SignedIn { tokens, refresh_token, identity } = match attempt::confirm(tokens, self.service, &self.endpoints, &self.http).await {
             Ok(signed_in) => signed_in,
             Err(failure) => {
                 let failure = match failure {
@@ -363,15 +363,16 @@ impl AccountService {
     /// The rest of a switch to read-only once `config.toml` says so, in the one order of a switch, forced or not:
     /// the mode is worked out again, so that the snapshot says read-only before the folder is told and its
     /// watch of the mode cannot turn it back; the folder holds what is unsent and takes no change, awaited; and only then
-    /// the token goes — at once, or when no request that changes OneDrive is in flight any more.
+    /// the token goes — at once, or when no request that changes the cloud is in flight any more.
     async fn end_switch_to_read_only(&self, uploads: Option<Arc<dyn AccountFolder>>) {
         self.recompute_mode();
         if let Some(uploads) = &uploads {
             let held = uploads.hold_unsent_changes().await;
             if held.is_request_in_flight {
-                // A request that changes OneDrive is still in flight: sent again under a token that cannot write it
-                // would be refused, and the refusal kept on the file. The token stays until the folder says none is.
-                // Nothing is shown of it: the account is read-only already, and no wish waits.
+                // A request that changes the cloud is still in flight: sent again under a token
+                // that cannot write it would be refused, and the refusal kept on the file. The
+                // token stays until the folder says none is. Nothing is shown of it: the account is
+                // read-only already, and no wish waits.
                 if let Some(service) = self.me.upgrade() {
                     // In a task of its own: the call that asked for the switch does not wait for a request that hangs.
                     // The folder by a weak reference: the wait keeps no folder alive.
@@ -393,7 +394,7 @@ impl AccountService {
     }
 
     /// The end of a switch to read-only whose folder answered that a request that changes
-    /// OneDrive was still in flight: the folder is asked again
+    /// the cloud was still in flight: the folder is asked again
     /// (`AccountFolder::has_request_in_flight`, which holds no door of the folder), after a short wait
     /// ([`REQUEST_IN_FLIGHT_ASKED_AGAIN_AFTER`]), until it answers that none is, and only
     /// then the token goes ([`give_write_token_up`](Self::give_write_token_up)). The
@@ -456,17 +457,17 @@ impl AccountService {
             Err(e) => return Err(ModeError::Failed(e.to_string())),
         };
         let live = self
-            .graph()
-            .drive(&token)
+            .drive_of_token(&token)
+            .read_drive_id()
             .await
-            .map_err(|e| ModeError::Failed(format!("cannot check which drive the token reaches: {e}")))?
-            .id;
-        self.record_live_drive(&live);
+            .map_err(|e| ModeError::Failed(format!("cannot check which drive the token reaches: {e}")))?;
+        self.record_live_drive(live.as_str());
         if drive != live {
             self.recompute_mode();
             return Err(ModeError::WritesNotAllowed(format!(
                 "the account's token reaches drive {live}, not drive {drive}, which config.toml records \
                  and write_test_drive_ids lists; it is not handed out, and the account runs read-only",
+                live = live.as_str(),
                 drive = drive.as_str()
             )));
         }
@@ -489,7 +490,7 @@ fn read_write_refusal(config: &Config, id: &AccountId, drive: &DriveId, who: &st
     None
 }
 
-/// Why the account may not write to OneDrive now (`docs/design/accounts.md` §10), from
+/// Why the account may not write to the cloud now (`docs/design/accounts.md` §10), from
 /// `standing`, what `config.toml` says of its mode and drive (`ConfigStore::write_standing`;
 /// `None` when the file cannot be read), what its last token was granted, and the drive that
 /// token was last seen to reach (empty while none was). Pure: the one decision of it, which
@@ -529,7 +530,7 @@ pub(crate) fn decide_writes_refusal(standing: Option<&WriteStanding>, granted_sc
 const REGISTRATION_CHANGED: &str = "the account's app registration changed meanwhile; switch it to read-write again";
 
 /// How long the account waits before it asks its folder again whether a request that
-/// changes OneDrive is still in flight (the folder's own wait for it is bounded, and comes
+/// changes the cloud is still in flight (the folder's own wait for it is bounded, and comes
 /// on top). A guess.
 const REQUEST_IN_FLIGHT_ASKED_AGAIN_AFTER: Duration = Duration::from_secs(5);
 

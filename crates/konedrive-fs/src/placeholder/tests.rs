@@ -4,7 +4,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use super::{
     combine_op_and_restore_results, read_progress, read_state, remove_progress, set_mtime,
-    with_owner_write, write_ctag, write_progress, write_state, Progress, State, XATTR_CTAG,
+    with_owner_write, write_content_tag, write_progress, write_state, Progress, State, XATTR_CONTENT_TAG,
     XATTR_PROGRESS,
 };
 
@@ -88,11 +88,11 @@ fn attribute_writes_work_on_a_locked_file_and_leave_it_locked() {
         "the premise: a plain attribute write on a 0444 file is refused"
     );
     write_state(&file, State::Hydrated).unwrap();
-    write_ctag(&file, "c1").unwrap();
-    write_progress(&file, &Progress { ctag: "c1".into(), bytes: 3 }).unwrap();
+    write_content_tag(&file, "c1").unwrap();
+    write_progress(&file, &Progress { content_tag: "c1".into(), bytes: 3 }).unwrap();
     remove_progress(&file).unwrap();
     assert_eq!(read_state(&file).unwrap(), Some(State::Hydrated));
-    assert_eq!(xattr::FileExt::get_xattr(&file, XATTR_CTAG).unwrap().as_deref(), Some(&b"c1"[..]));
+    assert_eq!(xattr::FileExt::get_xattr(&file, XATTR_CONTENT_TAG).unwrap().as_deref(), Some(&b"c1"[..]));
     assert_eq!(read_progress(&file).unwrap(), None);
     assert_eq!(mode_of(&path), 0o444);
 }
@@ -113,9 +113,9 @@ fn progress_round_trips_and_nonsense_reads_as_none() {
     let path = dir.path().join("f.bin");
     std::fs::write(&path, b"x").unwrap();
     let file = File::options().read(true).write(true).open(&path).unwrap();
-    let progress = Progress { ctag: "\"{A B},2\"".into(), bytes: 16 << 20 };
+    let progress = Progress { content_tag: "\"{A B},2\"".into(), bytes: 16 << 20 };
     write_progress(&file, &progress).unwrap();
-    assert_eq!(read_progress(&file).unwrap(), Some(progress), "a cTag may contain a space");
+    assert_eq!(read_progress(&file).unwrap(), Some(progress), "a content tag may contain a space");
     for bad in ["", "123", "c1 x", " 5"] {
         xattr::FileExt::set_xattr(&file, XATTR_PROGRESS, bad.as_bytes()).unwrap();
         assert_eq!(read_progress(&file).unwrap(), None, "{bad:?}");

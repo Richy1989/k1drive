@@ -14,9 +14,9 @@ use konedrive_reason::Reason;
 use super::removed_directory::{decide_directory_removal, is_directory_removed_here, DirectoryRemovalOutcome, ItemBelowRemovedDirectory};
 use super::sending_obstacle::{find_sending_obstacle, SentPart, SendingConditions, SendingObstacle};
 use super::side_change::{compare_local_content, is_same_content_but_for_time, ContentChange, PlaceChange, SideChange};
-use super::sync_step::{FolderStep, ItemVersions, OneDriveStep, RowStep, SyncStep};
+use super::sync_step::{FolderStep, ItemVersions, CloudStep, RowStep, SyncStep};
 use super::{ExclusionReason, PlanFault, WaitReason};
-use crate::model::{ContentPresence, FolderVisibility, Item, ItemKind, LocalItemId, OneDriveItemReference};
+use crate::model::{ContentPresence, FolderVisibility, Item, ItemKind, LocalItemId, CloudItemReference};
 
 /// What the plan answers for one item by itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,62 +153,62 @@ impl<'a> OverruledAnswers<'a> {
     }
 }
 
-/// The directory the folder shows an item in, as OneDrive knows that directory: where a
-/// step towards OneDrive sends the item.
+/// The directory the folder shows an item in, as the cloud knows that directory: where a
+/// step towards the cloud sends the item.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum LocalDirectoryBinding {
-    /// OneDrive has the directory, as this item.
-    Bound(OneDriveItemReference),
-    /// The directory has no binding, or OneDrive does not have it by its row: which
+    /// The cloud has the directory, as this item.
+    Bound(CloudItemReference),
+    /// The directory has no binding, or the cloud does not have it by its row: which
     /// directory.
     NotBound(LocalItemId),
     /// The directory's row was not given: which directory.
     NotGiven(LocalItemId),
-    /// The directory is left here, and so never in OneDrive: which directory.
+    /// The directory is left here, and so never in the cloud: which directory.
     LeftHere(LocalItemId),
-    /// OneDrive has the directory where the folder cannot show it: which directory. What
+    /// The cloud has the directory where the folder cannot show it: which directory. What
     /// the user made is not sent into it.
     CannotBeShown(LocalItemId),
     /// The folder does not show the item.
     NoLocalPlace,
 }
 
-/// Whether the folder can take the place OneDrive has an item at.
+/// Whether the folder can take the place the cloud has an item at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LocalPlaceAvailability {
     /// The folder shows the directory, and nothing but the item itself has the name there.
     Free,
     /// The folder does not show the directory yet, or its row was not given: which directory.
     DirectoryNotShown(LocalItemId),
-    /// The directory was removed here, or OneDrive has it in one that was, and the folder
+    /// The directory was removed here, or the cloud has it in one that was, and the folder
     /// will not show it: which.
     DirectoryRemovedHere(LocalItemId),
     /// The folder shows another item under that name there: which.
     NameTaken(LocalItemId),
     /// The name is not the name of a directory entry.
     NameUnusable,
-    /// OneDrive has no place for the item.
-    NoOneDrivePlace,
-    /// The place is the temporary name the item goes through in OneDrive
-    /// ([`TemporaryName`](crate::TemporaryName)), and the folder shows the item: OneDrive
+    /// The cloud has no place for the item.
+    NoCloudPlace,
+    /// The place is the temporary name the item goes through in the cloud
+    /// ([`TemporaryName`](crate::TemporaryName)), and the folder shows the item: the cloud
     /// has it there by this folder's own request, in the middle of an exchange of names.
     /// The folder never takes that place; the item's place here is sent.
     IsTemporaryName,
     /// The folder does not show the item, and the place is the temporary name another
-    /// item goes through in OneDrive, a new item of the folder that has no binding yet:
+    /// item goes through in the cloud, a new item of the folder that has no binding yet:
     /// which. A listing made this row of what that item's
     /// own request put there, before the request's commit was written. The folder never
     /// shows it there: that item's step takes the row over, or forgets the name.
     IsTemporaryNameOf(LocalItemId),
 }
 
-/// Whose the content is that OneDrive has of a file, where it is not the one agreed on.
+/// Whose the content is that the cloud has of a file, where it is not the one agreed on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum OneDriveContentOrigin {
-    /// OneDrive's: another client or OneDrive itself changed it.
-    OneDrive,
+pub(crate) enum CloudContentOrigin {
+    /// The cloud's: another client or the cloud itself changed it.
+    Cloud,
     /// What an upload of this folder into the item left there in place of what it sent
-    /// ([`OwnUploadContent`](crate::OwnUploadContent)): no change of OneDrive's. The local
+    /// ([`OwnUploadContent`](crate::OwnUploadContent)): no change of the cloud's. The local
     /// content stands.
     OwnUpload,
 }
@@ -218,9 +218,9 @@ pub(crate) enum OneDriveContentOrigin {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ItemCase<'a> {
     pub(crate) item: &'a Item,
-    /// Whether the folder can show the item as OneDrive has it.
+    /// Whether the folder can show the item as the cloud has it.
     pub(crate) folder_visibility: FolderVisibility,
-    /// A listing is being written: what the rows say OneDrive removed, or the folder
+    /// A listing is being written: what the rows say the cloud removed, or the folder
     /// cannot show, a later page may take back.
     pub(crate) is_listing_under_way: bool,
     pub(crate) has_running_step: bool,
@@ -233,27 +233,27 @@ pub(crate) struct ItemCase<'a> {
     pub(crate) is_pinned: bool,
     pub(crate) local_directory: LocalDirectoryBinding,
     pub(crate) local_place_availability: LocalPlaceAvailability,
-    /// An upload of this folder left the item in OneDrive with other content than was
+    /// An upload of this folder left the item in the cloud with other content than was
     /// sent, and it waits to be removed there.
     pub(crate) is_left_by_upload: bool,
-    pub(crate) onedrive_content_origin: OneDriveContentOrigin,
+    pub(crate) cloud_content_origin: CloudContentOrigin,
     /// One of the items the folder shows in the item, a directory.
     pub(crate) first_shown_in_it: Option<LocalItemId>,
     /// The item is no directory whose answer is made from what is in it, or the plan was
-    /// given all of that: for a directory that was removed here, all OneDrive has in it
+    /// given all of that: for a directory that was removed here, all the cloud has in it
     /// and below it; for one that leaves the folder or gives up its binding, all the
     /// folder shows in it.
     pub(crate) is_given_with_all_in_it: bool,
-    /// The first directory above the item in OneDrive, on the way up to the root, whose row
+    /// The first directory above the item in the cloud, on the way up to the root, whose row
     /// was not given.
-    pub(crate) onedrive_directory_not_given: Option<LocalItemId>,
+    pub(crate) cloud_directory_not_given: Option<LocalItemId>,
     /// The item is a directory in which the folder shows an item the two sides agreed is
-    /// in it, or OneDrive has in it: its binding is no guess, whatever its own row agrees
+    /// in it, or the cloud has in it: its binding is no guess, whatever its own row agrees
     /// on.
     pub(crate) holds_what_was_agreed_on_in_it: bool,
     /// For a directory that was removed here: what the rows and the caller say of each item
-    /// OneDrive has below it, at any depth. What its removal is decided from.
-    pub(crate) below_in_onedrive: Vec<ItemBelowRemovedDirectory>,
+    /// the cloud has below it, at any depth. What its removal is decided from.
+    pub(crate) below_in_cloud: Vec<ItemBelowRemovedDirectory>,
     pub(crate) sending: SendingConditions,
 }
 
@@ -267,10 +267,10 @@ impl ItemCase<'_> {
     /// is answered before its removal is decided: it is held back, or the plan was not
     /// given all that is in it or the directories above it.
     pub(crate) fn find_directory_removal_outcome(&self) -> Option<DirectoryRemovalOutcome> {
-        if !is_directory_removed_here(self.item) || find_hold(self).is_some() || !self.is_given_with_all_in_it || self.onedrive_directory_not_given.is_some() {
+        if !is_directory_removed_here(self.item) || find_hold(self).is_some() || !self.is_given_with_all_in_it || self.cloud_directory_not_given.is_some() {
             return None;
         }
-        Some(decide_directory_removal(self.is_listing_under_way, &self.below_in_onedrive))
+        Some(decide_directory_removal(self.is_listing_under_way, &self.below_in_cloud))
     }
 
     /// Whether the item is a directory that was removed here whose removal is of the folder
@@ -286,7 +286,7 @@ fn row_fault(case: &ItemCase<'_>) -> ItemDecision {
     ItemDecision::Fault(PlanFault::RowAgainstRules(case.item.local_item_id))
 }
 
-/// What the rows say of the item of `case` in OneDrive cannot be judged yet: it waits for the
+/// What the rows say of the item of `case` in the cloud cannot be judged yet: it waits for the
 /// listing that is under way, and with none, the rows are at fault and a full listing mends
 /// them.
 fn wait_for_listing(case: &ItemCase<'_>) -> ItemDecision {
@@ -297,8 +297,8 @@ fn wait_for_listing(case: &ItemCase<'_>) -> ItemDecision {
     }
 }
 
-fn onedrive_step(step: OneDriveStep) -> ItemDecision {
-    ItemDecision::Step(SyncStep::OneDrive(step))
+fn cloud_step(step: CloudStep) -> ItemDecision {
+    ItemDecision::Step(SyncStep::Cloud(step))
 }
 
 fn folder_step(step: FolderStep) -> ItemDecision {
@@ -348,11 +348,11 @@ pub(crate) fn decide_item(case: &ItemCase<'_>) -> ItemDecision {
     if item.local_item_id == LocalItemId::ROOT {
         return ItemDecision::NothingToDo;
     }
-    if item.onedrive_item.is_none() && (item.onedrive.is_some() || item.synced_place.is_some() || item.synced_content.is_some()) {
+    if item.cloud_item.is_none() && (item.cloud.is_some() || item.synced_place.is_some() || item.synced_content.is_some()) {
         return row_fault(case);
     }
-    let (here, in_onedrive) = (SideChange::of_local(item), SideChange::of_onedrive(item));
-    if (here, in_onedrive) == (SideChange::NeverWas, SideChange::NeverWas) {
+    let (here, in_cloud) = (SideChange::of_local(item), SideChange::of_cloud(item));
+    if (here, in_cloud) == (SideChange::NeverWas, SideChange::NeverWas) {
         return ItemDecision::NothingToDo;
     }
     if let Some(hold) = find_hold(case) {
@@ -361,7 +361,7 @@ pub(crate) fn decide_item(case: &ItemCase<'_>) -> ItemDecision {
     if !case.is_given_with_all_in_it {
         return ItemDecision::Wait(WaitReason::ItemsInDirectoryNotGiven(item.local_item_id));
     }
-    decide_existence(case, here, in_onedrive)
+    decide_existence(case, here, in_cloud)
 }
 
 /// What the content table answers for the file of `case` while its place waits: its step,
@@ -370,7 +370,7 @@ pub(crate) fn decide_item(case: &ItemCase<'_>) -> ItemDecision {
 /// itself.
 ///
 /// One step per item, the place first: but a place that waits for the user may wait for
-/// good, and the content of the file is OneDrive's and the folder's all the same.
+/// good, and the content of the file is the cloud's and the folder's all the same.
 pub(crate) fn decide_content_while_place_waits(case: &ItemCase<'_>) -> Option<SyncStep> {
     let item = case.item;
     if find_hold(case).is_some() || item.kind != ItemKind::File {
@@ -381,11 +381,11 @@ pub(crate) fn decide_content_while_place_waits(case: &ItemCase<'_>) -> Option<Sy
     let is_decided = |here: ContentChange| match case.folder_visibility {
         FolderVisibility::CanBeShown => true,
         FolderVisibility::CannotBeShown => !case.is_listing_under_way && here != ContentChange::Same,
-        FolderVisibility::NotKnownYet | FolderVisibility::NotInOneDrive => false,
+        FolderVisibility::NotKnownYet | FolderVisibility::NotInCloud => false,
     };
-    match (SideChange::of_local(item), SideChange::of_onedrive(item)) {
+    match (SideChange::of_local(item), SideChange::of_cloud(item)) {
         (SideChange::IsThere { content: here, .. }, SideChange::IsThere { .. }) if !is_decided(here) => None,
-        (SideChange::IsThere { content: here, .. }, SideChange::IsThere { content: in_onedrive, .. }) => match decide_content(case, here, in_onedrive) {
+        (SideChange::IsThere { content: here, .. }, SideChange::IsThere { content: in_cloud, .. }) => match decide_content(case, here, in_cloud) {
             ItemDecision::Step(step) => Some(step),
             ItemDecision::NothingToDo | ItemDecision::Wait(_) | ItemDecision::Exclusion(_) | ItemDecision::Fault(_) => None,
         },
@@ -394,15 +394,15 @@ pub(crate) fn decide_content_while_place_waits(case: &ItemCase<'_>) -> Option<Sy
 }
 
 /// The table "whether the item exists": what was done here against what was done in
-/// OneDrive.
-pub(crate) fn decide_existence(case: &ItemCase<'_>, here: SideChange, in_onedrive: SideChange) -> ItemDecision {
+/// the cloud.
+pub(crate) fn decide_existence(case: &ItemCase<'_>, here: SideChange, in_cloud: SideChange) -> ItemDecision {
     use SideChange::{IsThere, NeverWas, Removed};
-    match (here, in_onedrive) {
-        (IsThere { place: here_place, content: here_content }, IsThere { place: onedrive_place, content: onedrive_content }) => {
-            decide_item_on_both_sides(case, (here_place, here_content), (onedrive_place, onedrive_content))
+    match (here, in_cloud) {
+        (IsThere { place: here_place, content: here_content }, IsThere { place: cloud_place, content: cloud_content }) => {
+            decide_item_on_both_sides(case, (here_place, here_content), (cloud_place, cloud_content))
         }
-        (IsThere { place, content }, Removed) => decide_removed_in_onedrive(case, place, content),
-        (IsThere { .. }, NeverWas) if case.item.onedrive_item.is_some() => decide_bound_item_onedrive_never_listed(case),
+        (IsThere { place, content }, Removed) => decide_removed_in_cloud(case, place, content),
+        (IsThere { .. }, NeverWas) if case.item.cloud_item.is_some() => decide_bound_item_cloud_never_listed(case),
         (IsThere { .. }, NeverWas) => decide_new_here(case),
         (Removed, IsThere { content, .. }) => decide_removed_here(case, content),
         (Removed, Removed) if case.is_listing_under_way => ItemDecision::Wait(WaitReason::Listing),
@@ -410,7 +410,7 @@ pub(crate) fn decide_existence(case: &ItemCase<'_>, here: SideChange, in_onedriv
         // What an upload of this folder left there is no item another made: it is not
         // shown, whatever a listing under way may yet say of it.
         (NeverWas, IsThere { .. }) if case.is_left_by_upload => ItemDecision::Exclusion(ExclusionReason::LeftByUpload),
-        (NeverWas, IsThere { .. }) => show_onedrive_item(case),
+        (NeverWas, IsThere { .. }) => show_cloud_item(case),
         (NeverWas, NeverWas) => ItemDecision::NothingToDo,
         // Both sides are read against one synced version: where one side removed the item
         // something was agreed on, and the other cannot have never had it.
@@ -426,14 +426,14 @@ fn remove_item_here(case: &ItemCase<'_>) -> ItemDecision {
     }
 }
 
-/// Is there here, removed in OneDrive. Nothing is done while a listing is under way.
+/// Is there here, removed in the cloud. Nothing is done while a listing is under way.
 ///
 /// - A file neither moved nor changed here goes, its clean copy with it.
 /// - A file whose content was changed here is sent again as a new item.
 /// - A file moved here is sent again at its new place when its content is on disk, and goes
 ///   when it is not.
 /// - A directory goes, moved here or not, once the folder shows nothing in it.
-fn decide_removed_in_onedrive(case: &ItemCase<'_>, place: PlaceChange, content: ContentChange) -> ItemDecision {
+fn decide_removed_in_cloud(case: &ItemCase<'_>, place: PlaceChange, content: ContentChange) -> ItemDecision {
     if case.is_listing_under_way {
         return ItemDecision::Wait(WaitReason::Listing);
     }
@@ -446,11 +446,11 @@ fn decide_removed_in_onedrive(case: &ItemCase<'_>, place: PlaceChange, content: 
     }
 }
 
-/// The folder shows an item that has a binding, and no listing said what OneDrive has of
+/// The folder shows an item that has a binding, and no listing said what the cloud has of
 /// it: a store that was lost, or a daemon that died between marking an uploaded file and
-/// its row. A listing under way will say; with none, OneDrive does not have the item, and
+/// its row. A listing under way will say; with none, the cloud does not have the item, and
 /// it is sent as a new one.
-fn decide_bound_item_onedrive_never_listed(case: &ItemCase<'_>) -> ItemDecision {
+fn decide_bound_item_cloud_never_listed(case: &ItemCase<'_>) -> ItemDecision {
     if case.is_listing_under_way {
         return ItemDecision::Wait(WaitReason::Listing);
     }
@@ -463,24 +463,24 @@ fn find_decision_not_to_send(case: &ItemCase<'_>, sent_part: SentPart) -> Option
     Some(match find_sending_obstacle(sent_part, &case.sending)? {
         SendingObstacle::Ignored => ItemDecision::Exclusion(ExclusionReason::NameIgnored),
         SendingObstacle::NameRefused(reason) => ItemDecision::Wait(WaitReason::User(reason)),
-        SendingObstacle::OneDriveFull => ItemDecision::Wait(WaitReason::User(Reason::WaitingForSpace)),
+        SendingObstacle::CloudFull => ItemDecision::Wait(WaitReason::User(Reason::WaitingForSpace)),
         SendingObstacle::QuietTime { until } => ItemDecision::Wait(WaitReason::Time { until, reason: Reason::QuietTime }),
         SendingObstacle::Refused(reason) => ItemDecision::Wait(WaitReason::User(reason)),
         SendingObstacle::TriedAgainLater { until, reason } => ItemDecision::Wait(WaitReason::Time { until, reason }),
     })
 }
 
-/// A step towards OneDrive that sends the item into the directory the folder shows it in,
+/// A step towards the cloud that sends the item into the directory the folder shows it in,
 /// under its name here: made by `step` from that directory's binding and the name. Waits
-/// for the directory while OneDrive does not have it or its row was not given, and for a
-/// listing while OneDrive's root is not known for the root of the folder. Waits for the user
-/// where the directory is left here, and where OneDrive has it and the folder cannot show
+/// for the directory while the cloud does not have it or its row was not given, and for a
+/// listing while the cloud's root is not known for the root of the folder. Waits for the user
+/// where the directory is left here, and where the cloud has it and the folder cannot show
 /// it: what the user made is not sent into what the folder cannot show; a listing under way
 /// may yet say otherwise of that directory.
-fn send_into_local_directory(case: &ItemCase<'_>, step: impl FnOnce(OneDriveItemReference, std::ffi::OsString) -> OneDriveStep) -> ItemDecision {
+fn send_into_local_directory(case: &ItemCase<'_>, step: impl FnOnce(CloudItemReference, std::ffi::OsString) -> CloudStep) -> ItemDecision {
     let Some(place) = case.item.local.as_ref().and_then(|local| local.place.as_ref()) else { return row_fault(case) };
     match &case.local_directory {
-        LocalDirectoryBinding::Bound(directory) => onedrive_step(step(directory.clone(), place.name.clone())),
+        LocalDirectoryBinding::Bound(directory) => cloud_step(step(directory.clone(), place.name.clone())),
         LocalDirectoryBinding::NotBound(LocalItemId::ROOT) => wait_for_listing(case),
         LocalDirectoryBinding::NotBound(directory) | LocalDirectoryBinding::NotGiven(directory) => ItemDecision::Wait(WaitReason::AnotherItem(*directory)),
         LocalDirectoryBinding::CannotBeShown(_) if case.is_listing_under_way => ItemDecision::Wait(WaitReason::Listing),
@@ -489,66 +489,66 @@ fn send_into_local_directory(case: &ItemCase<'_>, step: impl FnOnce(OneDriveItem
     }
 }
 
-/// Is there here, never was in OneDrive: new here, it is sent, unless a rule says it is not.
+/// Is there here, never was in the cloud: new here, it is sent, unless a rule says it is not.
 fn decide_new_here(case: &ItemCase<'_>) -> ItemDecision {
     let item = case.versions();
     match case.item.kind {
         ItemKind::Directory => find_decision_not_to_send(case, SentPart::NewDirectory)
-            .unwrap_or_else(|| send_into_local_directory(case, |parent, name| OneDriveStep::MakeDirectory { item, parent, name })),
+            .unwrap_or_else(|| send_into_local_directory(case, |parent, name| CloudStep::MakeDirectory { item, parent, name })),
         ItemKind::File => find_decision_not_to_send(case, SentPart::NewFile)
-            .unwrap_or_else(|| send_into_local_directory(case, |parent, name| OneDriveStep::SendNewFile { item, parent, name })),
+            .unwrap_or_else(|| send_into_local_directory(case, |parent, name| CloudStep::SendNewFile { item, parent, name })),
     }
 }
 
-/// Removed here, is there in OneDrive.
+/// Removed here, is there in the cloud.
 ///
-/// - A file whose content OneDrive changed comes back, and where the folder cannot show it,
-///   what was agreed on is forgotten, so that its row is that of an item of OneDrive the
+/// - A file whose content the cloud changed comes back, and where the folder cannot show it,
+///   what was agreed on is forgotten, so that its row is that of an item of the cloud the
 ///   folder cannot show. A content an upload of this folder left
-///   ([`OneDriveContentOrigin::OwnUpload`]) is no change of OneDrive's: the removal is
+///   ([`CloudContentOrigin::OwnUpload`]) is no change of the cloud's: the removal is
 ///   sent.
-/// - The removal of any other file is sent, guarded by the eTag, also when OneDrive moved
+/// - The removal of any other file is sent, guarded by the item tag, also when the cloud moved
 ///   it.
-/// - A directory's removal is unguarded and takes all OneDrive has in the directory: it is
+/// - A directory's removal is unguarded and takes all the cloud has in the directory: it is
 ///   sent only when all of that was shown here and removed here by the user and none of
-///   it is a file whose content OneDrive changed since, waits while something of it is
+///   it is a file whose content the cloud changed since, waits while something of it is
 ///   shown or held back or a listing is under way, and is otherwise of the folder alone —
 ///   what was agreed on of the directory is forgotten ([`decide_directory_removal`]).
 ///
-/// No removal is planned for an item given without the directories above it in OneDrive:
+/// No removal is planned for an item given without the directories above it in the cloud:
 /// one of them may be removed here too, and then the removal is that one's.
-fn decide_removed_here(case: &ItemCase<'_>, onedrive_content: ContentChange) -> ItemDecision {
-    if let Some(directory) = case.onedrive_directory_not_given {
+fn decide_removed_here(case: &ItemCase<'_>, cloud_content: ContentChange) -> ItemDecision {
+    if let Some(directory) = case.cloud_directory_not_given {
         return ItemDecision::Wait(WaitReason::ItemNotGiven(directory));
     }
-    match (case.item.kind, onedrive_content, case.onedrive_content_origin) {
-        (ItemKind::File, ContentChange::Changed | ContentChange::NotKnownWithoutHash, OneDriveContentOrigin::OneDrive) => match show_onedrive_item(case) {
+    match (case.item.kind, cloud_content, case.cloud_content_origin) {
+        (ItemKind::File, ContentChange::Changed | ContentChange::NotKnownWithoutHash, CloudContentOrigin::Cloud) => match show_cloud_item(case) {
             ItemDecision::Exclusion(ExclusionReason::CannotBeShown) => row_step(RowStep::ForgetSyncedVersion { item: case.versions() }),
             comes_back => comes_back,
         },
-        (ItemKind::File, ContentChange::Same, _) | (ItemKind::File, _, OneDriveContentOrigin::OwnUpload) => {
-            find_decision_not_to_send(case, SentPart::Removal).unwrap_or_else(|| onedrive_step(OneDriveStep::SendFileRemoval { item: case.versions() }))
+        (ItemKind::File, ContentChange::Same, _) | (ItemKind::File, _, CloudContentOrigin::OwnUpload) => {
+            find_decision_not_to_send(case, SentPart::Removal).unwrap_or_else(|| cloud_step(CloudStep::SendFileRemoval { item: case.versions() }))
         }
-        (ItemKind::Directory, _, _) => match decide_directory_removal(case.is_listing_under_way, &case.below_in_onedrive) {
+        (ItemKind::Directory, _, _) => match decide_directory_removal(case.is_listing_under_way, &case.below_in_cloud) {
             DirectoryRemovalOutcome::WaitsForListing => ItemDecision::Wait(WaitReason::Listing),
             DirectoryRemovalOutcome::WaitsFor(kept) => ItemDecision::Wait(WaitReason::AnotherItem(kept)),
             DirectoryRemovalOutcome::IsOfFolderAlone => row_step(RowStep::ForgetSyncedVersion { item: case.versions() }),
             DirectoryRemovalOutcome::IsSent { removed_with_it } => {
-                find_decision_not_to_send(case, SentPart::Removal).unwrap_or_else(|| onedrive_step(OneDriveStep::SendDirectoryRemoval { item: case.versions(), below: removed_with_it }))
+                find_decision_not_to_send(case, SentPart::Removal).unwrap_or_else(|| cloud_step(CloudStep::SendDirectoryRemoval { item: case.versions(), below: removed_with_it }))
             }
         },
     }
 }
 
-/// An item of OneDrive the folder does not show appears here, where the folder can show
-/// it: new in OneDrive, or coming back. An item the folder cannot show does not, and that
+/// An item of the cloud the folder does not show appears here, where the folder can show
+/// it: new in the cloud, or coming back. An item the folder cannot show does not, and that
 /// is said only once no listing is under way.
-fn show_onedrive_item(case: &ItemCase<'_>) -> ItemDecision {
+fn show_cloud_item(case: &ItemCase<'_>) -> ItemDecision {
     match case.folder_visibility {
         FolderVisibility::NotKnownYet => wait_for_listing(case),
         FolderVisibility::CannotBeShown if case.is_listing_under_way => ItemDecision::Wait(WaitReason::Listing),
         FolderVisibility::CannotBeShown => ItemDecision::Exclusion(ExclusionReason::CannotBeShown),
-        FolderVisibility::NotInOneDrive => row_fault(case),
+        FolderVisibility::NotInCloud => row_fault(case),
         FolderVisibility::CanBeShown => match case.local_place_availability {
             LocalPlaceAvailability::Free => folder_step(FolderStep::ShowItem { item: case.versions() }),
             LocalPlaceAvailability::DirectoryNotShown(directory) | LocalPlaceAvailability::DirectoryRemovedHere(directory) => ItemDecision::Wait(WaitReason::AnotherItem(directory)),
@@ -556,121 +556,121 @@ fn show_onedrive_item(case: &ItemCase<'_>) -> ItemDecision {
             LocalPlaceAvailability::NameUnusable => ItemDecision::Exclusion(ExclusionReason::CannotBeShown),
             // A temporary name is the place of an item the folder shows, and this one it
             // does not.
-            LocalPlaceAvailability::NoOneDrivePlace | LocalPlaceAvailability::IsTemporaryName => row_fault(case),
+            LocalPlaceAvailability::NoCloudPlace | LocalPlaceAvailability::IsTemporaryName => row_fault(case),
         },
     }
 }
 
 /// Whether both sides have `item` with nothing agreed on of it, at two places: in two
-/// directories, or under names that are two names also as OneDrive compares them. Its
+/// directories, or under names that are two names also as the cloud compares them. Its
 /// binding was then a guess — the check at start bound an entry to the item its mark
 /// names, and the entry is a copy of that file, or a hard link to it, made while no daemon
-/// ran. Nobody moved anything: the place here is no move to send, and OneDrive's place is
+/// ran. Nobody moved anything: the place here is no move to send, and the cloud's place is
 /// none to move the entry to. Two new items that were merged are not this: the commit of
 /// their merge writes what they were merged for as agreed on
 /// ([`ItemStore::commit_merge_items`](crate::ItemStore::commit_merge_items)). Nor is an item
-/// OneDrive has under its temporary name ([`LocalPlaceAvailability::IsTemporaryName`]):
+/// the cloud has under its temporary name ([`LocalPlaceAvailability::IsTemporaryName`]):
 /// this folder's own request put it there, which the caller of this function asks.
 ///
 /// The rows cannot tell a guess from a binding that was none: an entry renamed or moved
 /// while no store was there — the store was rebuilt, and the check at start bound the
 /// entry by its mark — reads the same. That binding is given up too: the entry is sent as
-/// a new item and OneDrive's is shown at its own place, two items where there was one, a
+/// a new item and the cloud's is shown at its own place, two items where there was one, a
 /// file's content twice. Nothing is lost. Telling the two apart needs the check to say
 /// which bindings it guessed, as a fact the plan is given.
 fn is_bound_by_guess(item: &Item) -> bool {
     let place = |version: &Option<crate::model::ItemVersion>| version.as_ref().and_then(|version| version.place.as_ref()).map(|place| (place.parent_local_item_id, crate::FoldedName::of(&place.name)));
-    item.synced_place.is_none() && item.synced_content.is_none() && item.local.is_some() && item.onedrive.is_some() && place(&item.local) != place(&item.onedrive)
+    item.synced_place.is_none() && item.synced_content.is_none() && item.local.is_some() && item.cloud.is_some() && place(&item.local) != place(&item.cloud)
 }
 
 /// Is there on both sides. An item of which nothing is agreed on, at two places, gives up
 /// its binding, once no listing is under way ([`is_bound_by_guess`]): the entry here is a
-/// new item of the folder, and OneDrive's item is shown at its own place by the plans
+/// new item of the folder, and the cloud's item is shown at its own place by the plans
 /// that follow; but a directory in which the folder shows what was agreed to be in it,
-/// whose binding is then no guess, and an item OneDrive has under its temporary name,
+/// whose binding is then no guess, and an item the cloud has under its temporary name,
 /// which this folder's own request put there. Otherwise: its place, then for a file its content, and last the download
 /// of a pinned file whose content is not on disk. What the row says the upload rules say of
-/// its name ([`Item::is_name_ignored`]) is not asked: an item OneDrive has is never left
+/// its name ([`Item::is_name_ignored`]) is not asked: an item the cloud has is never left
 /// here, and no removal is sent because a name is ignored.
-fn decide_item_on_both_sides(case: &ItemCase<'_>, here: (PlaceChange, ContentChange), in_onedrive: (PlaceChange, ContentChange)) -> ItemDecision {
+fn decide_item_on_both_sides(case: &ItemCase<'_>, here: (PlaceChange, ContentChange), in_cloud: (PlaceChange, ContentChange)) -> ItemDecision {
     if matches!(case.folder_visibility, FolderVisibility::NotKnownYet) {
         return wait_for_listing(case);
     }
-    if matches!(case.folder_visibility, FolderVisibility::NotInOneDrive) {
+    if matches!(case.folder_visibility, FolderVisibility::NotInCloud) {
         return row_fault(case);
     }
     if is_bound_by_guess(case.item) && !case.holds_what_was_agreed_on_in_it && case.local_place_availability != LocalPlaceAvailability::IsTemporaryName {
         return if case.is_listing_under_way { ItemDecision::Wait(WaitReason::Listing) } else { row_step(RowStep::GiveUpBinding { item: case.versions() }) };
     }
-    let place = decide_place(case, here.0, in_onedrive.0, (here.1, in_onedrive.1));
+    let place = decide_place(case, here.0, in_cloud.0, (here.1, in_cloud.1));
     if place != ItemDecision::NothingToDo || case.item.kind == ItemKind::Directory {
         return place;
     }
-    let content = decide_content(case, here.1, in_onedrive.1);
+    let content = decide_content(case, here.1, in_cloud.1);
     if content == ItemDecision::NothingToDo && case.is_pinned && case.item.content_presence == ContentPresence::NotOnDisk {
         return folder_step(FolderStep::DownloadContent { item: case.versions() });
     }
     content
 }
 
-/// The step that sends the item's place here to OneDrive.
+/// The step that sends the item's place here to the cloud.
 fn send_move(case: &ItemCase<'_>) -> ItemDecision {
     let item = case.versions();
-    find_decision_not_to_send(case, SentPart::Place).unwrap_or_else(|| send_into_local_directory(case, |parent, name| OneDriveStep::SendMove { item, parent, name }))
+    find_decision_not_to_send(case, SentPart::Place).unwrap_or_else(|| send_into_local_directory(case, |parent, name| CloudStep::SendMove { item, parent, name }))
 }
 
-/// OneDrive has the item where the folder cannot show it, and the item was not moved here:
+/// The cloud has the item where the folder cannot show it, and the item was not moved here:
 /// it goes here as if removed, unless its content was changed here, which is then sent
 /// into it where it is, the item staying here. Nothing is done while a listing is under way.
-fn decide_item_that_cannot_be_shown(case: &ItemCase<'_>, here_content: ContentChange, onedrive_content: ContentChange) -> ItemDecision {
+fn decide_item_that_cannot_be_shown(case: &ItemCase<'_>, here_content: ContentChange, cloud_content: ContentChange) -> ItemDecision {
     if case.is_listing_under_way {
         return ItemDecision::Wait(WaitReason::Listing);
     }
     match (case.item.kind, here_content) {
-        (ItemKind::File, ContentChange::Changed | ContentChange::NotKnownWithoutHash) => decide_content(case, here_content, onedrive_content),
+        (ItemKind::File, ContentChange::Changed | ContentChange::NotKnownWithoutHash) => decide_content(case, here_content, cloud_content),
         _ => remove_item_here(case),
     }
 }
 
 /// The table "its place", for an item both sides have.
 ///
-/// - Same here, moved in OneDrive: it is moved here; moved to where the folder cannot show
+/// - Same here, moved in the cloud: it is moved here; moved to where the folder cannot show
 ///   it, [`decide_item_that_cannot_be_shown`]; moved into a directory that was removed
 ///   here, its place here stands and is sent, so that it is not removed with that
 ///   directory; under its temporary name by this folder's own request
 ///   ([`LocalPlaceAvailability::IsTemporaryName`]), the folder is not moved there, and its
 ///   place here is sent.
-/// - Moved here, same in OneDrive: the move is sent.
-/// - Moved on both sides to one place: agree. To different places: OneDrive's stands and
+/// - Moved here, same in the cloud: the move is sent.
+/// - Moved on both sides to one place: agree. To different places: the cloud's stands and
 ///   the folder follows, where it can; where it cannot (the name is taken here, the name
-///   cannot be held, the folder cannot show the item there, OneDrive's directory was
-///   removed here), or OneDrive's is the item's temporary name, the local place stands
+///   cannot be held, the folder cannot show the item there, the cloud's directory was
+///   removed here), or the cloud's is the item's temporary name, the local place stands
 ///   and is sent.
 /// - A directory the folder cannot show, moved here: nothing of its place is sent. It is in
 ///   the folder only because the folder shows the user's own in it, and goes once it shows
 ///   nothing in it, as one that was not moved.
 ///
 /// What was done to the content on each side is asked only where the item cannot be shown.
-pub(crate) fn decide_place(case: &ItemCase<'_>, here: PlaceChange, in_onedrive: PlaceChange, (here_content, onedrive_content): (ContentChange, ContentChange)) -> ItemDecision {
+pub(crate) fn decide_place(case: &ItemCase<'_>, here: PlaceChange, in_cloud: PlaceChange, (here_content, cloud_content): (ContentChange, ContentChange)) -> ItemDecision {
     let can_be_shown = matches!(case.folder_visibility, FolderVisibility::CanBeShown);
     let item = case.item;
-    match (here, in_onedrive) {
-        (PlaceChange::Same, _) if !can_be_shown => decide_item_that_cannot_be_shown(case, here_content, onedrive_content),
+    match (here, in_cloud) {
+        (PlaceChange::Same, _) if !can_be_shown => decide_item_that_cannot_be_shown(case, here_content, cloud_content),
         (PlaceChange::Same, PlaceChange::Same) => ItemDecision::NothingToDo,
         (PlaceChange::Same, PlaceChange::Moved) => match case.local_place_availability {
             LocalPlaceAvailability::Free => folder_step(FolderStep::MoveItem { item: case.versions() }),
             LocalPlaceAvailability::DirectoryNotShown(directory) => ItemDecision::Wait(WaitReason::AnotherItem(directory)),
-            // The row is not unsent here (the place here is the one agreed on): a failed try of this move has no stamp for the store to keep it under, and is the caller's to keep and to tell (`SyncPlanInput::next_tries`, under `TriedStep::TowardsOneDrive`).
+            // The row is not unsent here (the place here is the one agreed on): a failed try of this move has no stamp for the store to keep it under, and is the caller's to keep and to tell (`SyncPlanInput::next_tries`, under `TriedStep::TowardsCloud`).
             LocalPlaceAvailability::DirectoryRemovedHere(_) | LocalPlaceAvailability::IsTemporaryName => send_move(case),
             LocalPlaceAvailability::NameTaken(holder) => ItemDecision::Wait(WaitReason::AnotherItem(holder)),
-            LocalPlaceAvailability::NameUnusable => decide_item_that_cannot_be_shown(case, here_content, onedrive_content),
+            LocalPlaceAvailability::NameUnusable => decide_item_that_cannot_be_shown(case, here_content, cloud_content),
             // Another item's temporary name is the place of a row the folder does not show.
-            LocalPlaceAvailability::NoOneDrivePlace | LocalPlaceAvailability::IsTemporaryNameOf(_) => row_fault(case),
+            LocalPlaceAvailability::NoCloudPlace | LocalPlaceAvailability::IsTemporaryNameOf(_) => row_fault(case),
         },
-        (PlaceChange::Moved, PlaceChange::Same) if !can_be_shown && item.kind == ItemKind::Directory => decide_item_that_cannot_be_shown(case, here_content, onedrive_content),
+        (PlaceChange::Moved, PlaceChange::Same) if !can_be_shown && item.kind == ItemKind::Directory => decide_item_that_cannot_be_shown(case, here_content, cloud_content),
         (PlaceChange::Moved, PlaceChange::Same) => send_move(case),
         (PlaceChange::Moved, PlaceChange::Moved) => {
-            let is_one_place = item.local.as_ref().map(|local| &local.place) == item.onedrive.as_ref().map(|onedrive| &onedrive.place);
+            let is_one_place = item.local.as_ref().map(|local| &local.place) == item.cloud.as_ref().map(|cloud| &cloud.place);
             match case.local_place_availability {
                 _ if is_one_place => row_step(RowStep::AgreeOnPlace { item: case.versions() }),
                 _ if !can_be_shown && case.is_listing_under_way => ItemDecision::Wait(WaitReason::Listing),
@@ -679,22 +679,22 @@ pub(crate) fn decide_place(case: &ItemCase<'_>, here: PlaceChange, in_onedrive: 
                 LocalPlaceAvailability::Free => folder_step(FolderStep::MoveItem { item: case.versions() }),
                 LocalPlaceAvailability::DirectoryNotShown(directory) => ItemDecision::Wait(WaitReason::AnotherItem(directory)),
                 LocalPlaceAvailability::NameTaken(_) | LocalPlaceAvailability::NameUnusable | LocalPlaceAvailability::DirectoryRemovedHere(_) | LocalPlaceAvailability::IsTemporaryName => send_move(case),
-                LocalPlaceAvailability::NoOneDrivePlace | LocalPlaceAvailability::IsTemporaryNameOf(_) => row_fault(case),
+                LocalPlaceAvailability::NoCloudPlace | LocalPlaceAvailability::IsTemporaryNameOf(_) => row_fault(case),
             }
         }
     }
 }
 
-/// How the content here stands that is the one agreed on while OneDrive has what an upload
+/// How the content here stands that is the one agreed on while the cloud has what an upload
 /// of this folder left: what the row can be made unsent by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AgreedContentHere {
     /// Nothing of it is on disk (its space was freed up): there is nothing to hash.
     NotOnDisk,
-    /// The copy of what OneDrive had, with its cTag: hashed here, it is a content of this
+    /// The copy of what the cloud had, with its content tag: hashed here, it is a content of this
     /// folder's own, which is not the one agreed on any more.
     CleanCopy,
-    /// A content of this folder's own already, with no cTag: hashing it changes nothing.
+    /// A content of this folder's own already, with no content tag: hashing it changes nothing.
     HashedHere,
 }
 
@@ -702,52 +702,52 @@ enum AgreedContentHere {
 fn find_agreed_content_here(item: &Item) -> AgreedContentHere {
     match item.local.as_ref().and_then(|local| local.content.as_ref()) {
         _ if item.content_presence == ContentPresence::NotOnDisk => AgreedContentHere::NotOnDisk,
-        Some(crate::model::ContentVersion::Hashed { ctag: Some(_), .. }) => AgreedContentHere::CleanCopy,
-        Some(crate::model::ContentVersion::Hashed { ctag: None, .. } | crate::model::ContentVersion::ChangedHere { .. }) | None => AgreedContentHere::HashedHere,
+        Some(crate::model::ContentVersion::Hashed { content_tag: Some(_), .. }) => AgreedContentHere::CleanCopy,
+        Some(crate::model::ContentVersion::Hashed { content_tag: None, .. } | crate::model::ContentVersion::ChangedHere { .. }) | None => AgreedContentHere::HashedHere,
     }
 }
 
 /// The table "its content", for a file both sides have.
 ///
 /// - Same on both sides: nothing, unless the content versions are not one yet though the
-///   bytes are (a hash computed here, a cTag OneDrive changed): agree. A time alone makes
-///   no two versions: where the local content is the one agreed on and OneDrive's is that
+///   bytes are (a hash computed here, a content tag the cloud changed): agree. A time alone makes
+///   no two versions: where the local content is the one agreed on and the cloud's is that
 ///   one but for its time, nothing is to do. The time here stays local — it was set on a
-///   clean copy here, or OneDrive changed its own, which the rows cannot tell apart —
+///   clean copy here, or the cloud changed its own, which the rows cannot tell apart —
 ///   and the folder goes on showing the time the row has.
-/// - Same here, changed in OneDrive: the file takes OneDrive's content, and the copy on
+/// - Same here, changed in the cloud: the file takes the cloud's content, and the copy on
 ///   disk goes.
-/// - Changed here, same in OneDrive: the content is sent.
+/// - Changed here, same in the cloud: the content is sent.
 /// - Changed on both sides: the same hash, agree; another, both are kept, the local one
 ///   giving up the binding; not known without a hash, the local content is hashed.
-/// - Not the one agreed on in OneDrive, and what an upload of this folder left there
-///   ([`OneDriveContentOrigin::OwnUpload`]): no change of OneDrive's. The local content
-///   stands and is sent, whatever was done to it here; the file does not take OneDrive's,
+/// - Not the one agreed on in the cloud, and what an upload of this folder left there
+///   ([`CloudContentOrigin::OwnUpload`]): no change of the cloud's. The local content
+///   stands and is sent, whatever was done to it here; the file does not take the cloud's,
 ///   and nothing is kept beside it. Where the content here is the one agreed on (the user
 ///   put it back after the upload) the row is not unsent, and a sending needs an unsent
 ///   row: the store keeps what a sending remembers — its failed tries, its upload session
 ///   — under the stamp of the unsent change. So the content is hashed first
-///   (`HashLocalContent`): written as a content of this folder's own, with no cTag, it is
+///   (`HashLocalContent`): written as a content of this folder's own, with no content tag, it is
 ///   not the one agreed on any more, the row is unsent, and the plan made after it sends
 ///   it ([`AgreedContentHere`]).
-pub(crate) fn decide_content(case: &ItemCase<'_>, here: ContentChange, in_onedrive: ContentChange) -> ItemDecision {
+pub(crate) fn decide_content(case: &ItemCase<'_>, here: ContentChange, in_cloud: ContentChange) -> ItemDecision {
     let item = case.item;
     let local = item.local.as_ref().and_then(|local| local.content.as_ref());
-    let onedrive = item.onedrive.as_ref().and_then(|onedrive| onedrive.content.as_ref());
-    match (here, in_onedrive, case.onedrive_content_origin) {
-        (ContentChange::Same, ContentChange::Same, _) if local == item.synced_content.as_ref() && is_same_content_but_for_time(onedrive, item.synced_content.as_ref()) => ItemDecision::NothingToDo,
+    let cloud = item.cloud.as_ref().and_then(|cloud| cloud.content.as_ref());
+    match (here, in_cloud, case.cloud_content_origin) {
+        (ContentChange::Same, ContentChange::Same, _) if local == item.synced_content.as_ref() && is_same_content_but_for_time(cloud, item.synced_content.as_ref()) => ItemDecision::NothingToDo,
         (ContentChange::Same, ContentChange::Same, _) => row_step(RowStep::AgreeOnContent { item: case.versions() }),
-        (ContentChange::Same, ContentChange::Changed | ContentChange::NotKnownWithoutHash, OneDriveContentOrigin::OneDrive) => folder_step(FolderStep::TakeOneDriveContent { item: case.versions() }),
-        // What an upload of this folder left in OneDrive, and the content here is the one agreed on (the user put it back after the upload): the row is not unsent, so nothing of a sending can be kept for it.
-        (ContentChange::Same, ContentChange::Changed | ContentChange::NotKnownWithoutHash, OneDriveContentOrigin::OwnUpload) if item.unsent_since.is_none() => match find_agreed_content_here(item) {
+        (ContentChange::Same, ContentChange::Changed | ContentChange::NotKnownWithoutHash, CloudContentOrigin::Cloud) => folder_step(FolderStep::TakeCloudContent { item: case.versions() }),
+        // What an upload of this folder left in the cloud, and the content here is the one agreed on (the user put it back after the upload): the row is not unsent, so nothing of a sending can be kept for it.
+        (ContentChange::Same, ContentChange::Changed | ContentChange::NotKnownWithoutHash, CloudContentOrigin::OwnUpload) if item.unsent_since.is_none() => match find_agreed_content_here(item) {
             AgreedContentHere::CleanCopy => row_step(RowStep::HashLocalContent { item: case.versions() }),
-            // TODO: two rows that a hash cannot make unsent are sent as they are, from a row with no stamp, for which the store keeps no upload session (`StepMemory::remember_upload_session` answers `Abandoned`): a content that is not empty is then never sent, and the step waits longer after every try. One whose content is not on disk (its space was freed up after the user put the agreed content back) has nothing to hash or to send: check whether such a file is to take what OneDrive has, which the rule "an own upload's content is no change of OneDrive's" forbids today, and fix if needed. One whose content here carries no cTag and is the one agreed on (two new files that were merged) stays as it is when hashed: check whether a merge can leave such a row with an own upload's content in OneDrive, and fix if needed.
-            AgreedContentHere::NotOnDisk | AgreedContentHere::HashedHere => find_decision_not_to_send(case, SentPart::Content).unwrap_or_else(|| onedrive_step(OneDriveStep::SendContent { item: case.versions() })),
+            // TODO: two rows that a hash cannot make unsent are sent as they are, from a row with no stamp, for which the store keeps no upload session (`StepMemory::remember_upload_session` answers `Abandoned`): a content that is not empty is then never sent, and the step waits longer after every try. One whose content is not on disk (its space was freed up after the user put the agreed content back) has nothing to hash or to send: check whether such a file is to take what the cloud has, which the rule "an own upload's content is no change of OneDrive's" forbids today, and fix if needed. One whose content here carries no content tag and is the one agreed on (two new files that were merged) stays as it is when hashed: check whether a merge can leave such a row with an own upload's content in the cloud, and fix if needed.
+            AgreedContentHere::NotOnDisk | AgreedContentHere::HashedHere => find_decision_not_to_send(case, SentPart::Content).unwrap_or_else(|| cloud_step(CloudStep::SendContent { item: case.versions() })),
         },
-        (ContentChange::Changed | ContentChange::NotKnownWithoutHash, ContentChange::Same, _) | (_, ContentChange::Changed | ContentChange::NotKnownWithoutHash, OneDriveContentOrigin::OwnUpload) => {
-            find_decision_not_to_send(case, SentPart::Content).unwrap_or_else(|| onedrive_step(OneDriveStep::SendContent { item: case.versions() }))
+        (ContentChange::Changed | ContentChange::NotKnownWithoutHash, ContentChange::Same, _) | (_, ContentChange::Changed | ContentChange::NotKnownWithoutHash, CloudContentOrigin::OwnUpload) => {
+            find_decision_not_to_send(case, SentPart::Content).unwrap_or_else(|| cloud_step(CloudStep::SendContent { item: case.versions() }))
         }
-        (ContentChange::Changed | ContentChange::NotKnownWithoutHash, ContentChange::Changed | ContentChange::NotKnownWithoutHash, OneDriveContentOrigin::OneDrive) => match compare_local_content(local, onedrive) {
+        (ContentChange::Changed | ContentChange::NotKnownWithoutHash, ContentChange::Changed | ContentChange::NotKnownWithoutHash, CloudContentOrigin::Cloud) => match compare_local_content(local, cloud) {
             ContentChange::Same => row_step(RowStep::AgreeOnContent { item: case.versions() }),
             ContentChange::Changed => row_step(RowStep::GiveUpBinding { item: case.versions() }),
             ContentChange::NotKnownWithoutHash => row_step(RowStep::HashLocalContent { item: case.versions() }),

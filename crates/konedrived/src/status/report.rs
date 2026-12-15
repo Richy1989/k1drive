@@ -1,10 +1,10 @@
 //! What the sync tells the user about itself: the activity log and the
 //! conflicts ([`Activity`]), the downloads under way ([`Transfers`]), how each
 //! download and upload ended ([`TransferEnds`]), the space the folder takes
-//! ([`LocalSpace`]), and the wait OneDrive asked for ([`ThrottleWait`]).
+//! ([`LocalSpace`]), and the wait the cloud asked for ([`ThrottleWait`]).
 //!
 //! [`Report`] bundles them, so that everything that downloads, frees up or
-//! changes the folder — `SyncService`, the mount, a OneDrive folder's
+//! changes the folder — `SyncService`, the mount, a cloud folder's
 //! listing and the plan's steps — reports into the same places, and
 //! `dbus::signals` publishes from there.
 

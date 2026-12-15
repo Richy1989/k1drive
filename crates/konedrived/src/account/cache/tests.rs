@@ -54,5 +54,5 @@ fn a_saved_file_and_a_file_of_an_installed_version_load() {
     std::fs::write(&file, r#"{"display_name": "Ann", "email": "", "quota_used": 1, "quota_total": 2, "fetched_at": 3}"#).unwrap();
     let older = load(&file).unwrap();
     assert_eq!(older.quota, QuotaFigures { used: 1, total: 2, ..QuotaFigures::default() });
-    assert_eq!(older.quota.as_drive_quota().remaining, None, "not read");
+    assert_eq!(older.quota.as_cloud_quota().remaining, None, "not read");
 }

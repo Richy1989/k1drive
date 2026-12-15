@@ -6,7 +6,7 @@ use konedrive_tree::{ContentPresence, ContentVersion, FileSyncState};
 
 use super::*;
 use crate::sync_parts::running_steps::{RunningStep, StepClass};
-use crate::mount::item_fixture::{onedrive_id_of, ItemFixture};
+use crate::mount::item_fixture::{cloud_id_of, ItemFixture};
 use crate::mount::item_write_operations::tests::{bind, list_names_told_taken, make_row, operations_with_activity, OperationPoint, OperationsFixture};
 use crate::mount::item_write_operations::NameMatch;
 
@@ -40,7 +40,7 @@ fn each_case_of_a_make_is_decided() {
         // The order: no directory, then the name, then what holds it.
         assert_eq!(decide_make(&MakeCase { directory: None, is_hidden_name: true, holder: Some(make_row(5, ItemKind::File)), ..case(kind) }), Err(Errno::ENOENT));
         assert_eq!(decide_make(&MakeCase { is_hidden_name: true, holder: Some(make_row(5, ItemKind::File)), ..case(kind) }), Err(Errno::EPERM));
-        // A name OneDrive holds with an item the folder cannot show; an ignored name, which is never sent, only by the very name.
+        // A name the cloud holds with an item the folder cannot show; an ignored name, which is never sent, only by the very name.
         let not_shown = |name_match| Some(HolderNotShown { item: LocalItemId::new(7), reason: konedrive_tree::SkipReason::OneNote, name_match });
         assert_eq!(decide_make(&MakeCase { holder_not_shown: not_shown(NameMatch::Same), ..case(kind) }), Err(Errno::EEXIST), "{kind:?}: held in OneDrive");
         assert_eq!(decide_make(&MakeCase { holder_not_shown: not_shown(NameMatch::Folded), ..case(kind) }), Err(Errno::EEXIST), "{kind:?}: as OneDrive compares names");
@@ -71,7 +71,7 @@ fn a_directory_made_is_on_disk_and_then_in_its_row() {
     let made = operations.make("made", MadeKind::Directory).unwrap();
     assert_eq!(made.fh, Fh::NOT_OPENED);
     assert_eq!(Some(&made.item), operations.fixture.find_item_at("made").as_ref(), "the row that was written is answered");
-    assert_eq!((made.item.kind, made.item.onedrive_item.clone(), made.item.is_name_ignored), (ItemKind::Directory, None, false));
+    assert_eq!((made.item.kind, made.item.cloud_item.clone(), made.item.is_name_ignored), (ItemKind::Directory, None, false));
     assert!(made.item.unsent_since.is_some(), "a new directory is unsent");
     assert!(operations.fixture.disk_path("made").is_dir());
     assert_eq!(operations.list_records(), []);
@@ -81,14 +81,14 @@ fn a_directory_made_is_on_disk_and_then_in_its_row() {
 #[test]
 fn a_directory_made_below_a_directory_that_is_not_on_disk_makes_it_marked() {
     let operations = OperationsFixture::new();
-    operations.fixture.show_onedrive_directory("docs");
-    operations.fixture.show_onedrive_directory("docs/deep");
+    operations.fixture.show_cloud_directory("docs");
+    operations.fixture.show_cloud_directory("docs/deep");
     assert!(!operations.fixture.disk_path("docs").exists());
     operations.make("docs/deep/made", MadeKind::Directory).unwrap();
     assert!(operations.fixture.disk_path("docs/deep/made").is_dir());
-    assert_eq!(operations.fixture.read_disk_marks("docs").onedrive_item_id, Some(onedrive_id_of("docs")));
-    assert_eq!(operations.fixture.read_disk_marks("docs/deep").onedrive_item_id, Some(onedrive_id_of("docs/deep")));
-    assert_eq!(operations.fixture.read_disk_marks("docs/deep/made").onedrive_item_id, None, "a new directory carries no mark");
+    assert_eq!(operations.fixture.read_disk_marks("docs").cloud_item_id, Some(cloud_id_of("docs")));
+    assert_eq!(operations.fixture.read_disk_marks("docs/deep").cloud_item_id, Some(cloud_id_of("docs/deep")));
+    assert_eq!(operations.fixture.read_disk_marks("docs/deep/made").cloud_item_id, None, "a new directory carries no mark");
     assert_eq!(operations.list_records(), []);
     operations.fixture.assert_rows_and_disk_agree();
 }
@@ -111,12 +111,12 @@ fn a_file_made_is_empty_on_disk_changed_here_and_on_disk_in_its_row() {
     operations.fixture.assert_rows_and_disk_agree();
 }
 
-/// A file of OneDrive at `path` with its copy on disk, removed here: a removal to send.
+/// A file of the cloud at `path` with its copy on disk, removed here: a removal to send.
 fn remove_synced_file(operations: &OperationsFixture, path: &str) -> LocalItemId {
-    let copy = operations.fixture.show_onedrive_file(path, b"as it was").local_item_id;
+    let copy = operations.fixture.show_cloud_file(path, b"as it was").local_item_id;
     operations.fixture.land_copy(copy, b"as it was");
     operations.remove(path, ItemKind::File).unwrap();
-    assert!(operations.fixture.find_item(copy).is_some_and(|row| row.local.is_none() && row.onedrive_item.is_some()), "the removal is not sent");
+    assert!(operations.fixture.find_item(copy).is_some_and(|row| row.local.is_none() && row.cloud_item.is_some()), "the removal is not sent");
     copy
 }
 
@@ -127,15 +127,15 @@ fn a_file_made_where_a_file_was_removed_and_not_sent_takes_its_binding_over() {
     let made = operations.make("doc.txt", MadeKind::File).unwrap();
     assert_ne!(made.item.local_item_id, removed, "the made file is another item");
     assert_eq!(operations.fixture.find_item(removed), None, "the row of the removed file went");
-    // OneDrive sees one item whose content changed: the binding, what OneDrive has and
+    // The cloud sees one item whose content changed: the binding, what the cloud has and
     // what was agreed on are the made file's.
-    assert_eq!(made.item.onedrive_item, Some(ItemFixture::onedrive_reference_of("doc.txt")));
-    assert_eq!(made.item.synced_content, Some(ItemFixture::onedrive_content_of(b"as it was")));
+    assert_eq!(made.item.cloud_item, Some(ItemFixture::cloud_reference_of("doc.txt")));
+    assert_eq!(made.item.synced_content, Some(ItemFixture::cloud_content_of(b"as it was")));
     assert_eq!(made.item.file_sync_state(), Some(FileSyncState::ModifiedHere));
     assert_eq!(operations.fixture.list_items().iter().filter(|row| row.kind == ItemKind::File).count(), 1);
     // On disk: the new, empty file, marked as that item's.
     assert_eq!(operations.fixture.read_disk_file("doc.txt").as_deref(), Some(&b""[..]));
-    assert_eq!(operations.fixture.read_disk_marks("doc.txt").onedrive_item_id, Some(onedrive_id_of("doc.txt")));
+    assert_eq!(operations.fixture.read_disk_marks("doc.txt").cloud_item_id, Some(cloud_id_of("doc.txt")));
     assert_eq!((operations.list_records(), operations.list_aside_entries()), (vec![], vec![]));
     operations.fixture.assert_rows_and_disk_agree();
 }
@@ -146,9 +146,9 @@ fn a_file_made_where_a_removal_is_being_sent_takes_nothing_over() {
     let removed = remove_synced_file(&operations, "doc.txt");
     assert!(operations.fixture.running_steps.begin(RunningStep { id: 0, class: StepClass::Metadata, item: removed, other_items: vec![], destination: None, sent: 0, total: 0 }));
     let made = operations.make("doc.txt", MadeKind::FileOpenedForWriting).unwrap();
-    assert_eq!(made.item.onedrive_item, None, "a new item");
-    assert!(operations.fixture.find_item(removed).is_some_and(|row| row.local.is_none() && row.onedrive_item.is_some()), "the removal stands");
-    assert_eq!(operations.fixture.read_disk_marks("doc.txt").onedrive_item_id, None);
+    assert_eq!(made.item.cloud_item, None, "a new item");
+    assert!(operations.fixture.find_item(removed).is_some_and(|row| row.local.is_none() && row.cloud_item.is_some()), "the removal stands");
+    assert_eq!(operations.fixture.read_disk_marks("doc.txt").cloud_item_id, None);
     operations.close(made.fh);
     operations.fixture.assert_rows_and_disk_agree();
 }
@@ -190,7 +190,7 @@ fn a_name_that_is_taken_is_refused_before_the_disk_is_touched() {
     let operations = OperationsFixture::new();
     operations.fixture.make_own_file("taken.txt", b"mine");
     // Also by a file that is not on disk: the rows say the name, not the disk.
-    operations.fixture.show_onedrive_file("remote.txt", b"in OneDrive");
+    operations.fixture.show_cloud_file("remote.txt", b"in OneDrive");
     let reached = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let seen = std::sync::Arc::clone(&reached);
     operations.run_at(OperationPoint::RecordWritten, move || seen.store(true, std::sync::atomic::Ordering::SeqCst));
@@ -209,12 +209,12 @@ fn a_name_that_is_taken_is_refused_before_the_disk_is_touched() {
 }
 
 #[test]
-fn a_name_onedrive_holds_with_an_item_not_shown_is_refused_and_told_once() {
+fn a_name_cloud_holds_with_an_item_not_shown_is_refused_and_told_once() {
     let (operations, activity) = operations_with_activity();
     let fixture = &operations.fixture;
     let mut announced = activity.subscribe();
-    fixture.show_onedrive_directory("Documents");
-    fixture.list_onedrive_file_not_placed("Documents/IT", b"a notebook", konedrive_tree::SkipReason::OneNote);
+    fixture.show_cloud_directory("Documents");
+    fixture.list_cloud_file_not_placed("Documents/IT", b"a notebook", konedrive_tree::SkipReason::OneNote);
     let reached = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let seen = std::sync::Arc::clone(&reached);
     operations.run_at(OperationPoint::RecordWritten, move || seen.store(true, std::sync::atomic::Ordering::SeqCst));
@@ -230,12 +230,12 @@ fn a_name_onedrive_holds_with_an_item_not_shown_is_refused_and_told_once() {
     // Told once, of the first name asked: the notebook holds them all.
     let told = fixture.folder().join("Documents/IT").display().to_string();
     assert_eq!(list_names_told_taken(&activity), [(told.clone(), "onenote".to_owned())]);
-    assert_eq!(announced.try_recv().map(|event| (event.kind, event.path)).ok(), Some((konedrive_tree::ActivityKind::NameTakenInOneDrive, told)), "announced as it is recorded");
+    assert_eq!(announced.try_recv().map(|event| (event.kind, event.path)).ok(), Some((konedrive_tree::ActivityKind::NameTakenInCloud, told)), "announced as it is recorded");
     assert!(announced.try_recv().is_err());
 
     // Another name is free; and a name the upload rules ignore, which is never sent, is not taken by one that only folds to it.
     assert!(operations.make("Documents/IT notes", MadeKind::Directory).is_ok());
-    fixture.list_onedrive_file_not_placed("Documents/Draft.tmp", b"a notebook", konedrive_tree::SkipReason::OneNote);
+    fixture.list_cloud_file_not_placed("Documents/Draft.tmp", b"a notebook", konedrive_tree::SkipReason::OneNote);
     assert!(operations.make("Documents/draft.tmp", MadeKind::File).is_ok_and(|made| made.item.is_name_ignored));
     assert_eq!(list_names_told_taken(&activity).len(), 1);
 }
@@ -296,7 +296,7 @@ fn a_file_created_is_made_and_open_for_writing_in_one_transaction() {
 fn a_row_refused_after_the_disk_removes_what_was_made() {
     for kind in [MadeKind::File, MadeKind::FileOpenedForWriting] {
         let operations = OperationsFixture::new();
-        operations.fixture.show_onedrive_directory("docs");
+        operations.fixture.show_cloud_directory("docs");
         operations.take_place_at(OperationPoint::DiskChanged, "docs", "made.txt");
         assert_eq!(operations.make("docs/made.txt", kind).map(|made| made.fh), Err(Errno::EEXIST), "{kind:?}");
         // The file is gone, and the directory that was made above it with it.

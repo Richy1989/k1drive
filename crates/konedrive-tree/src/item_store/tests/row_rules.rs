@@ -11,21 +11,21 @@ fn place_of(version: &Option<ItemVersion>) -> Option<&ItemPlace> {
 }
 
 /// The first rule `items`, every row of a store, break; `None` when they keep them all.
-/// While a listing is under way the rows of OneDrive's side say what was listed so far, and
+/// While a listing is under way the rows of the cloud's side say what was listed so far, and
 /// only what holds of them then is asked.
 pub(crate) fn find_broken_rule(items: &[Item], is_listing_under_way: bool) -> Option<String> {
     let by_id: BTreeMap<LocalItemId, &Item> = items.iter().map(|item| (item.local_item_id, item)).collect();
     let mut local_names = BTreeSet::new();
-    let mut onedrive_names = BTreeSet::new();
+    let mut cloud_names = BTreeSet::new();
     for item in items {
         let id = item.local_item_id;
-        if item.onedrive_item.is_none() && (item.onedrive.is_some() || item.onedrive_etag.is_some() || item.synced_place.is_some() || item.synced_content.is_some()) {
+        if item.cloud_item.is_none() && (item.cloud.is_some() || item.cloud_item_tag.is_some() || item.synced_place.is_some() || item.synced_content.is_some()) {
             return Some(format!("item {id} has no binding, and something of OneDrive's or something agreed on"));
         }
-        if item.onedrive_item.is_none() && item.local.is_none() {
+        if item.cloud_item.is_none() && item.local.is_none() {
             return Some(format!("item {id} has no binding and the folder does not show it: a row of nothing"));
         }
-        for (side, version) in [("the folder", &item.local), ("OneDrive", &item.onedrive)] {
+        for (side, version) in [("the folder", &item.local), ("OneDrive", &item.cloud)] {
             let Some(version) = version else { continue };
             if (item.kind == ItemKind::File) != version.content.is_some() || (id == LocalItemId::ROOT) != version.place.is_none() {
                 return Some(format!("item {id} in {side}: a file has a content and a directory none, and all but the root have a place"));
@@ -55,16 +55,16 @@ pub(crate) fn find_broken_rule(items: &[Item], is_listing_under_way: bool) -> Op
                 return Some(format!("item {id} was agreed to be in item {}, which is no directory", place.parent_local_item_id));
             }
         }
-        if let Some(place) = place_of(&item.onedrive).filter(|_| !is_listing_under_way) {
+        if let Some(place) = place_of(&item.cloud).filter(|_| !is_listing_under_way) {
             let parent = by_id.get(&place.parent_local_item_id);
-            if !parent.is_some_and(|parent| parent.kind == ItemKind::Directory && parent.onedrive.is_some()) {
+            if !parent.is_some_and(|parent| parent.kind == ItemKind::Directory && parent.cloud.is_some()) {
                 return Some(format!("OneDrive has item {id} in item {}, which is no directory OneDrive has", place.parent_local_item_id));
             }
-            // The very name: of two names that fold to one, OneDrive is the judge.
-            if !onedrive_names.insert((place.parent_local_item_id, place.name.clone())) {
+            // The very name: of two names that fold to one, the cloud is the judge.
+            if !cloud_names.insert((place.parent_local_item_id, place.name.clone())) {
                 return Some(format!("OneDrive has two items under {:?} in item {}", place.name, place.parent_local_item_id));
             }
-            if !ends_at_root(&by_id, id, |item| place_of(&item.onedrive)) {
+            if !ends_at_root(&by_id, id, |item| place_of(&item.cloud)) {
                 return Some(format!("item {id} is above itself in OneDrive"));
             }
         }

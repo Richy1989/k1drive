@@ -145,11 +145,11 @@ fn abandoned(store: &mut TreeStore) -> Vec<UploadSessionAddress> {
 /// The stamp of the removal the row of `id` is now.
 fn removal_stamp(store: &mut TreeStore, id: LocalItemId) -> u64 {
     let row = item(store, id);
-    assert!(row.onedrive_item.is_some() && row.local.is_none() && row.synced_place.is_some(), "a removal that is not sent");
+    assert!(row.cloud_item.is_some() && row.local.is_none() && row.synced_place.is_some(), "a removal that is not sent");
     row.unsent_since.expect("a removal that is not sent")
 }
 
-/// The folder shows the item of OneDrive `id` again, as a step towards the folder leaves it:
+/// The folder shows the item of the cloud `id` again, as a step towards the folder leaves it:
 /// the two sides agree on it.
 fn show_again(store: &mut TreeStore, id: LocalItemId, name: &str) {
     let mut row = item(store, id);
@@ -181,7 +181,7 @@ fn remember_everything_of_a_shown_file(store: &mut TreeStore, file: LocalItemId)
     let expected = ItemMemory {
         unsent_since: stamp(store, file),
         upload_session: Some(new_file_session(store, file, "1")),
-        mismatched_item: Some(MismatchedItem::of_answer(reference("B"), Some("c-B"), None)),
+        mismatched_item: Some(MismatchedItem::of_answer(reference("B"), Some(&"c-B".into()), None)),
         temporary_name: Some(temporary_toward(store, file)),
         failed_tries: Some(FailedTries { count: 1, next_try_at: Some(60), last_failure: Reason::Refused(Some("no".to_owned())) }),
         space_refusal: Some(space_refusal(store, file, 5)),
@@ -210,7 +210,7 @@ fn what_is_remembered_of_an_item_is_read_back_as_one_value() {
     assert_eq!(said(&mut store, LocalItemId::new(99)), ItemMemory::default());
 }
 
-/// A name that is not UTF-8 and a content OneDrive gave are read back as they were written.
+/// A name that is not UTF-8 and a content the cloud gave are read back as they were written.
 #[test]
 fn a_name_that_is_not_utf8_and_a_hashed_content_are_read_back_as_written() {
     use std::os::unix::ffi::OsStringExt;
@@ -302,7 +302,7 @@ fn what_is_remembered_of_an_item_goes_with_its_row() {
     let mut store = TreeStore::in_memory().unwrap();
     let file = make_file(&mut store, ROOT, "report");
     remember_everything_of_a_shown_file(&mut store, file);
-    // An item OneDrive never had: its row goes when the folder ceases to show it.
+    // An item the cloud never had: its row goes when the folder ceases to show it.
     remove(&mut store, file);
     assert_eq!(store.item_store().find_item(file).unwrap(), None);
     assert_eq!((count(&store, "step_memory"), kept(&store, file)), (0, ItemMemory::default()));
@@ -356,7 +356,7 @@ fn what_was_learnt_of_a_content_is_not_answered_once_the_content_changed() {
 
 /// A refusal and a taken name are not answered once the item's place changed, and go with
 /// the next write for the item; the failed tries and the temporary name hold no version and
-/// stay: under the temporary name the item is in OneDrive, wherever it is here.
+/// stay: under the temporary name the item is in the cloud, wherever it is here.
 #[test]
 fn what_was_learnt_of_a_place_is_not_answered_once_the_place_changed() {
     let mut store = TreeStore::in_memory().unwrap();
@@ -474,7 +474,7 @@ fn a_quota_read_lets_go_what_fits_and_says_the_free_space_of_the_rest() {
     assert_eq!(said(&mut store, large).space_refusal, Some(SpaceRefusal { free_space: 500, ..large_fact }));
 }
 
-/// A fact of a removal is of that removal. OneDrive refused a removal: the folder shows the
+/// A fact of a removal is of that removal. The cloud refused a removal: the folder shows the
 /// item again, as a step towards the folder leaves it, and the item is removed again. The
 /// second removal is not refused, whether or not anything was written of the item in
 /// between; and a refusal given with the stamp of the first removal is not written of the
@@ -505,12 +505,12 @@ fn a_refusal_of_a_removal_is_not_answered_for_the_next_removal() {
     }
 }
 
-/// The items OneDrive refuses for good are read by local item id, a bounded number after
+/// The items the cloud refuses for good are read by local item id, a bounded number after
 /// the item given, all of them or those of one reason, and counted; a refusal the row does
 /// not say any more is left out. A file refused for good and for lack of space is in both
 /// lists. The refusals of one reason are forgotten together.
 #[test]
-fn the_items_onedrive_refused_are_read_bounded_and_counted() {
+fn the_items_cloud_refused_are_read_bounded_and_counted() {
     let mut store = TreeStore::in_memory().unwrap();
     let files: Vec<LocalItemId> = (0..5).map(|n| make_file(&mut store, ROOT, &format!("file-{n}"))).collect();
     for (file, reason) in [(files[0], Reason::Forbidden), (files[1], Reason::Refused(Some("bad name".to_owned()))), (files[2], Reason::Forbidden), (files[4], Reason::Forbidden)] {
@@ -537,7 +537,7 @@ fn the_items_onedrive_refused_are_read_bounded_and_counted() {
     assert_eq!(store.step_memory().list_refusal_reasons(None, None, 10).unwrap(), all[1..2]);
 }
 
-/// The names OneDrive answered are taken are read for one directory, each with its item.
+/// The names the cloud answered are taken are read for one directory, each with its item.
 #[test]
 fn the_taken_names_are_read_for_one_directory() {
     let mut store = TreeStore::in_memory().unwrap();
@@ -551,7 +551,7 @@ fn the_taken_names_are_read_for_one_directory() {
     assert_eq!(store.step_memory().list_taken_names(ROOT).unwrap(), [ItemTakenName { item: outside, taken_name: taken_outside }]);
 }
 
-/// An opening is kept by place and time: asked again at the same place, as OneDrive compares
+/// An opening is kept by place and time: asked again at the same place, as the cloud compares
 /// names, it keeps its first time; a certain answer takes the record its try made and puts a
 /// carried one back; asked at another place, the earlier record stays and names no file.
 #[test]
@@ -596,7 +596,7 @@ fn the_address_of_a_session_replaces_its_opening() {
 }
 
 /// A session that ended is forgotten, never cancelled: also when the file's content is not
-/// the one it sent any more, as at the commit of an upload, which writes the content OneDrive
+/// the one it sent any more, as at the commit of an upload, which writes the content the cloud
 /// confirmed before the session is forgotten.
 #[test]
 fn a_session_that_ended_is_not_abandoned_though_the_content_changed_since() {
@@ -610,7 +610,7 @@ fn a_session_that_ended_is_not_abandoned_though_the_content_changed_since() {
 }
 
 /// A new try of an upload takes the session of the former content away: the first call of
-/// the try queues its cancel, and what holds the name in OneDrive is then answered as a
+/// the try queues its cancel, and what holds the name in the cloud is then answered as a
 /// session nothing goes on with, not as the item's.
 #[test]
 fn a_new_try_of_an_upload_abandons_the_session_of_the_former_content() {
@@ -625,7 +625,7 @@ fn a_new_try_of_an_upload_abandons_the_session_of_the_former_content() {
 
     let opening_try = store.step_memory().remember_upload_session_opening(file, &at, 100).unwrap();
     assert_eq!((kept(&store, file).upload_session, abandoned(&mut store)), (None, vec![address("former")]), "abandoned by the first call of the try");
-    // OneDrive answers that the name is taken: by the empty file of the former session.
+    // The cloud answers that the name is taken: by the empty file of the former session.
     store.step_memory().settle_answered_opening(file, opening_try).unwrap();
     assert_eq!(store.step_memory().list_empty_file_sessions(&at).unwrap(), [EmptyFileSession::Abandoned { address: address("former") }]);
 }
@@ -705,7 +705,7 @@ fn a_session_is_kept_without_a_place_in_a_directory_that_went() {
 fn the_item_an_upload_left_is_kept_to_be_removed_when_its_files_row_goes() {
     let mut store = TreeStore::in_memory().unwrap();
     let (first, second, kept_file) = (make_file(&mut store, ROOT, "first"), make_file(&mut store, ROOT, "second"), make_file(&mut store, ROOT, "kept"));
-    let left = |id: &str| MismatchedItem::of_answer(reference(id), Some(&format!("c-{id}")), None);
+    let left = |id: &str| MismatchedItem::of_answer(reference(id), Some(&format!("c-{id}").into()), None);
     for (file, id) in [(first, "B1"), (second, "B2"), (kept_file, "B3")] {
         assert_eq!(store.step_memory().remember_mismatched_item(file, &left(id)).unwrap(), LeftToRemove);
     }

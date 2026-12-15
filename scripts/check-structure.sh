@@ -6,7 +6,7 @@
 #      and nothing more;
 #   2. no Rust source file holds tests;
 #   3. in konedrived, a directory uses only the directories before it in the
-#      layer order, and listing/ does not use onedrive_steps/. Test code is exempt.
+#      layer order, and listing/ does not use cloud_steps/. Test code is exempt.
 #   7. a lock of std::sync is taken through the one function that goes on
 #      after a panic (konedrived: panic::lock, read, write), never with
 #      `.lock().unwrap()` or a recovery written out. Test code is exempt.
@@ -60,7 +60,7 @@ BEGIN {
 
     # The daemon: its directories in layer order.
     DAEMON = "crates/konedrived/src/"
-    count = split("config account folder conditions status content_source local sync_parts mount folder_steps onedrive_steps listing desktop upload_queue sync_plan_task sync_tasks account_folder daemon sentences dbus", order, " ")
+    count = split("config account folder conditions status content_source local sync_parts mount folder_steps cloud_steps listing desktop upload_queue sync_plan_task sync_tasks account_folder daemon sentences dbus", order, " ")
     for (i = 1; i <= count; i++)
         layer[order[i]] = i
 }
@@ -108,7 +108,7 @@ function uses(file, number, line, own, top,    text, name) {
         sub(/^(crate|super)::/, "", name)
         if (!(name in layer))
             continue
-        if (layer[name] > layer[own] || (own == "listing" && name == "onedrive_steps")) {
+        if (layer[name] > layer[own] || (own == "listing" && name == "cloud_steps")) {
             found++
             found_file[found] = file
             found_text[found] = file ":" number ": " own "/ uses " name "/ (rule 3: the layer order)"
@@ -120,7 +120,7 @@ function uses(file, number, line, own, top,    text, name) {
 # function and not of test doubles (`testing.rs`, `testing/`):
 # CONTRIBUTING.md, rule 7.
 function locks_checked(file) {
-    if (file == DAEMON "panic.rs" || file == "crates/konedrive-graph/src/lib.rs" || file == "crates/konedrive-proxy/src/lib.rs")
+    if (file == DAEMON "panic.rs" || file == "crates/konedrive-cloud/src/lib.rs" || file == "crates/konedrive-oauth/src/lib.rs" || file == "crates/konedrive-onedrive/src/lib.rs" || file == "crates/konedrive-proxy/src/lib.rs")
         return 0
     return file !~ /(^|\/)testing(\.rs$|\/)/
 }

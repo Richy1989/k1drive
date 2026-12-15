@@ -40,7 +40,7 @@ use crate::TreeError;
 /// `content` with another modification time: the same bytes, told as they were.
 pub(super) fn with_modified_time(content: &ContentVersion, mtime: i64, mtime_nsec: u32) -> ContentVersion {
     match content.clone() {
-        ContentVersion::Hashed { size, hash, ctag, .. } => ContentVersion::Hashed { size, mtime, mtime_nsec, hash, ctag },
+        ContentVersion::Hashed { size, hash, content_tag, .. } => ContentVersion::Hashed { size, mtime, mtime_nsec, hash, content_tag },
         ContentVersion::ChangedHere { size, change_count, .. } => ContentVersion::ChangedHere { size, mtime, mtime_nsec, change_count },
     }
 }
@@ -74,9 +74,9 @@ impl ItemStore<'_> {
     /// size), under the tree lock, after the time went to the backing file.
     /// A time set on a clean copy stays local: the row's local content and the content
     /// agreed on stay one, so nothing is unsent and the copy can still be freed, as the
-    /// content with the time that was set. OneDrive's content keeps OneDrive's time, and
+    /// content with the time that was set. The cloud's content keeps the cloud's time, and
     /// no plan takes the time back: a time alone is no change of a content, so the row is
-    /// not among those changed in OneDrive (`item_row::CHANGED_IN_ONEDRIVE`) and the
+    /// not among those changed in the cloud (`item_row::CHANGED_IN_CLOUD`) and the
     /// plan's cell for a content that is the same on both sides answers that nothing is
     /// to do (`sync_plan::item_decision::decide_content`).
     pub fn set_local_modified_time(&mut self, item: LocalItemId, mtime: i64, mtime_nsec: u32) -> Result<(), TreeError> {
@@ -207,7 +207,7 @@ impl ItemStore<'_> {
     /// `commit_show_item` does, and answered in the order given. A directory is given
     /// before what is in it; an item whose directory's commit answered `RowsChanged`
     /// answers so too, since the folder does not show the directory. A step no plan asks
-    /// for (an item the folder shows already, or that OneDrive does not have) is an error,
+    /// for (an item the folder shows already, or that the cloud does not have) is an error,
     /// and then nothing of the call is written.
     ///
     /// Called by `FolderSteps::run_show_items`: a first listing of N items is then a

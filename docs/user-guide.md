@@ -356,7 +356,7 @@ open for writing goes up once the program closes it.
 
 ```
 [Service]
-Environment=RUST_LOG=konedrived=debug,konedrive_graph=debug,konedrive_tree=debug
+Environment=RUST_LOG=konedrived=debug,konedrive_onedrive=debug,konedrive_cloud=debug,konedrive_oauth=debug,konedrive_tree=debug
 ```
 
 Then run `systemctl --user restart konedrived`. To undo it, run `systemctl --user edit konedrived`

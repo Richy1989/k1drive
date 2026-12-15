@@ -10,7 +10,7 @@ impl From<FilesRefusal> for SyncError {
     fn from(refused: FilesRefusal) -> Self {
         match &refused {
             FilesRefusal::OutsideFolder(path) => SyncError::OutsideRoot(path.display().to_string()),
-            FilesRefusal::NotInOneDrive => SyncError::NotManaged,
+            FilesRefusal::NotInCloud => SyncError::NotManaged,
             FilesRefusal::Io(why) => SyncError::Io(why.clone()),
             FilesRefusal::ThrottleWait { .. } => SyncError::Throttled(refused.to_string()),
         }

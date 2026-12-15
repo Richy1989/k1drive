@@ -1,6 +1,6 @@
 //! The items a plan is made over, found by what the plan asks of one item about another: the
 //! row of a directory, the item the folder shows at a place, what each side has in a
-//! directory, under a name as OneDrive compares names, and at any depth. It knows the rows
+//! directory, under a name as the cloud compares names, and at any depth. It knows the rows
 //! the plan was given and no others: an item that was not given is not found.
 
 use std::collections::HashMap;
@@ -16,32 +16,32 @@ pub(crate) struct PlanItems<'a> {
     by_local_place: HashMap<(LocalItemId, &'a OsStr), LocalItemId>,
     /// What the folder shows in each directory, by id.
     shown_in: HashMap<LocalItemId, Vec<LocalItemId>>,
-    /// What OneDrive has in each directory, by id.
-    in_onedrive_in: HashMap<LocalItemId, Vec<LocalItemId>>,
+    /// What the cloud has in each directory, by id.
+    in_cloud_in: HashMap<LocalItemId, Vec<LocalItemId>>,
 }
 
 fn local_place(item: &Item) -> Option<&ItemPlace> {
     item.local.as_ref().and_then(|local| local.place.as_ref())
 }
 
-fn onedrive_place(item: &Item) -> Option<&ItemPlace> {
-    item.onedrive.as_ref().and_then(|onedrive| onedrive.place.as_ref())
+fn cloud_place(item: &Item) -> Option<&ItemPlace> {
+    item.cloud.as_ref().and_then(|cloud| cloud.place.as_ref())
 }
 
 impl<'a> PlanItems<'a> {
     pub(crate) fn of(items: &'a [Item]) -> Self {
-        let mut items_of_plan = Self { by_id: HashMap::new(), by_local_place: HashMap::new(), shown_in: HashMap::new(), in_onedrive_in: HashMap::new() };
+        let mut items_of_plan = Self { by_id: HashMap::new(), by_local_place: HashMap::new(), shown_in: HashMap::new(), in_cloud_in: HashMap::new() };
         for item in items {
             items_of_plan.by_id.insert(item.local_item_id, item);
             if let Some(place) = local_place(item) {
                 items_of_plan.by_local_place.insert((place.parent_local_item_id, place.name.as_os_str()), item.local_item_id);
                 items_of_plan.shown_in.entry(place.parent_local_item_id).or_default().push(item.local_item_id);
             }
-            if let Some(place) = onedrive_place(item) {
-                items_of_plan.in_onedrive_in.entry(place.parent_local_item_id).or_default().push(item.local_item_id);
+            if let Some(place) = cloud_place(item) {
+                items_of_plan.in_cloud_in.entry(place.parent_local_item_id).or_default().push(item.local_item_id);
             }
         }
-        items_of_plan.shown_in.values_mut().chain(items_of_plan.in_onedrive_in.values_mut()).for_each(|in_directory| in_directory.sort());
+        items_of_plan.shown_in.values_mut().chain(items_of_plan.in_cloud_in.values_mut()).for_each(|in_directory| in_directory.sort());
         items_of_plan
     }
 
@@ -71,9 +71,9 @@ impl<'a> PlanItems<'a> {
         self.shown_in.get(&directory).map_or(&[], Vec::as_slice)
     }
 
-    /// The items OneDrive has in `directory`, by id.
-    pub(crate) fn list_in_onedrive_in(&self, directory: LocalItemId) -> &[LocalItemId] {
-        self.in_onedrive_in.get(&directory).map_or(&[], Vec::as_slice)
+    /// The items the cloud has in `directory`, by id.
+    pub(crate) fn list_in_cloud_in(&self, directory: LocalItemId) -> &[LocalItemId] {
+        self.in_cloud_in.get(&directory).map_or(&[], Vec::as_slice)
     }
 
     /// The items the folder shows in `directory` under a name that folds to `name`, by id.
@@ -82,21 +82,21 @@ impl<'a> PlanItems<'a> {
         self.list_shown_in(directory).iter().copied().filter(has_name).collect()
     }
 
-    /// The items OneDrive has in `directory` under a name that folds to `name`, by id.
-    pub(crate) fn list_in_onedrive_with_name(&self, directory: LocalItemId, name: &FoldedName) -> Vec<LocalItemId> {
-        let has_name = |item: &LocalItemId| self.find(*item).and_then(onedrive_place).is_some_and(|place| FoldedName::of(&place.name) == *name);
-        self.list_in_onedrive_in(directory).iter().copied().filter(has_name).collect()
+    /// The items the cloud has in `directory` under a name that folds to `name`, by id.
+    pub(crate) fn list_in_cloud_with_name(&self, directory: LocalItemId, name: &FoldedName) -> Vec<LocalItemId> {
+        let has_name = |item: &LocalItemId| self.find(*item).and_then(cloud_place).is_some_and(|place| FoldedName::of(&place.name) == *name);
+        self.list_in_cloud_in(directory).iter().copied().filter(has_name).collect()
     }
 
-    /// The items OneDrive has in `directory` and in the directories in it, at any depth:
+    /// The items the cloud has in `directory` and in the directories in it, at any depth:
     /// each directory before what is in it.
-    pub(crate) fn list_below_in_onedrive(&self, directory: LocalItemId) -> Vec<LocalItemId> {
+    pub(crate) fn list_below_in_cloud(&self, directory: LocalItemId) -> Vec<LocalItemId> {
         let mut below = Vec::new();
-        let mut to_read: Vec<LocalItemId> = self.list_in_onedrive_in(directory).iter().rev().copied().collect();
+        let mut to_read: Vec<LocalItemId> = self.list_in_cloud_in(directory).iter().rev().copied().collect();
         // No more items than were given: rows that put an item above itself end the walk.
         while let Some(item) = to_read.pop().filter(|_| below.len() < self.by_id.len()) {
             below.push(item);
-            to_read.extend(self.list_in_onedrive_in(item).iter().rev());
+            to_read.extend(self.list_in_cloud_in(item).iter().rev());
         }
         below
     }
@@ -107,10 +107,10 @@ impl<'a> PlanItems<'a> {
         self.is_in(item, directory, local_place)
     }
 
-    /// Whether OneDrive has `item` in `directory` or in a directory in it, at any depth; an
+    /// Whether the cloud has `item` in `directory` or in a directory in it, at any depth; an
     /// item is not in itself.
-    pub(crate) fn is_in_onedrive_in(&self, item: LocalItemId, directory: LocalItemId) -> bool {
-        self.is_in(item, directory, onedrive_place)
+    pub(crate) fn is_in_cloud_in(&self, item: LocalItemId, directory: LocalItemId) -> bool {
+        self.is_in(item, directory, cloud_place)
     }
 
     /// Whether the way up from `item`, by the place `place_of` gives for each row, passes

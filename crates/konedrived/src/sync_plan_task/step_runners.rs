@@ -20,7 +20,7 @@ use super::row_steps::RowSteps;
 use crate::sync_parts::step_outcome::{StepObstacle, StepOutcome};
 use crate::folder_steps::FolderSteps;
 use crate::sync_parts::lease::Lease;
-use crate::onedrive_steps::OneDriveSteps;
+use crate::cloud_steps::CloudSteps;
 
 /// A step being run.
 pub(crate) type RunningFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
@@ -40,8 +40,8 @@ pub(crate) struct StepRunners {
 }
 
 impl StepRunners {
-    /// The three runners: a step of the rows to `RowSteps::run`; a step towards OneDrive
-    /// to `OneDriveSteps::run`; `DownloadContent` to `FolderSteps::run_download_content`,
+    /// The three runners: a step of the rows to `RowSteps::run`; a step towards the cloud
+    /// to `CloudSteps::run`; `DownloadContent` to `FolderSteps::run_download_content`,
     /// with no lease; every other step towards the folder to `FolderSteps::run`, and the
     /// show steps to `FolderSteps::run_show_items`, each under the folder's lease, so that
     /// a Forget waits for it. The wait for the lease
@@ -50,20 +50,20 @@ impl StepRunners {
     /// touches nothing — whoever stops the sync holds the folder's write lock, which the
     /// lease is a read of. A step that holds the lease already runs to its end. No slot
     /// of the pool is
-    /// taken here: an upload's by `OneDriveSteps`' content upload, a download's by the
+    /// taken here: an upload's by `CloudSteps`' content upload, a download's by the
     /// downloader. The unfinished files of the plan's downloads go to
     /// `FolderSteps::forget_unpinned_unfinished_files`, with no lease: none has a name on
     /// disk. Made by the folder's start (`sync_tasks::start_order`).
-    pub(crate) fn of_runners(folder_steps: Arc<FolderSteps>, onedrive_steps: Arc<OneDriveSteps>, row_steps: Arc<RowSteps>, lease: Lease, stop: CancellationToken) -> Self {
+    pub(crate) fn of_runners(folder_steps: Arc<FolderSteps>, cloud_steps: Arc<CloudSteps>, row_steps: Arc<RowSteps>, lease: Lease, stop: CancellationToken) -> Self {
         let for_show_steps = (Arc::clone(&folder_steps), lease.clone(), stop.clone());
         let for_unfinished_files = Arc::clone(&folder_steps);
         StepRunners {
             run_step: Arc::new(move |step| {
-                let (folder_steps, onedrive_steps, row_steps, lease, stop) = (Arc::clone(&folder_steps), Arc::clone(&onedrive_steps), Arc::clone(&row_steps), lease.clone(), stop.clone());
+                let (folder_steps, cloud_steps, row_steps, lease, stop) = (Arc::clone(&folder_steps), Arc::clone(&cloud_steps), Arc::clone(&row_steps), lease.clone(), stop.clone());
                 Box::pin(async move {
                     match step {
                         SyncStep::Row(step) => row_steps.run(step).await,
-                        SyncStep::OneDrive(step) => onedrive_steps.run(step).await,
+                        SyncStep::Cloud(step) => cloud_steps.run(step).await,
                         SyncStep::Folder(FolderStep::DownloadContent { item }) => folder_steps.run_download_content(item).await,
                         SyncStep::Folder(step) => {
                             let _held = tokio::select! {

@@ -1,9 +1,9 @@
-//! Keeps KDE's file indexer out of a OneDrive folder: Baloo
+//! Keeps KDE's file indexer out of a cloud folder: Baloo
 //! reads every file's content to index it, and a read of a file that is not
 //! on disk downloads it — the whole drive, in the background, the moment Baloo
 //! walks it.
 //!
-//! A OneDrive folder is excluded (`config add excludeFolders`) only after
+//! An account's folder is excluded (`config add excludeFolders`) only after
 //! checking, read-only, that it is not excluded already: a user's own
 //! exclusion, or one on a parent directory, is never touched. That check
 //! reads Baloo's own settings file, `baloofilerc`: `balooctl6 config list

@@ -10,7 +10,7 @@ fn facts() -> DaemonFacts {
     DaemonFacts {
         items_with_running_step: BTreeSet::new(),
         destinations_of_running_steps: Vec::new(),
-        is_onedrive_full: false,
+        is_cloud_full: false,
         now: START_TIME + 1_000,
         left_by_start_up_check: BTreeSet::new(),
         local_step_tries: LocalStepTries::default(),
@@ -20,10 +20,10 @@ fn facts() -> DaemonFacts {
 }
 
 fn plan(fixture: &ItemFixture, facts: DaemonFacts) -> PlannedRound {
-    fixture.read_rows(move |items| plan_round(items, &facts))
+    fixture.read_rows(move |items| plan_round(items, &facts, crate::fake_onedrive::unreached_drive().as_ref()))
 }
 
-/// OneDrive refuses `item` for good as it is.
+/// The cloud refuses `item` for good as it is.
 fn refuse_for_good(fixture: &ItemFixture, item: &Item) {
     let (id, stamp, local) = (item.local_item_id, item.unsent_since, item.local.clone().expect("shown"));
     fixture.write_rows(move |store| {

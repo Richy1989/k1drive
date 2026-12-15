@@ -77,7 +77,7 @@ impl fmt::Display for ReadWriteFailure {
 }
 
 /// What every change of app registration that did not go through says last, but the one that
-/// reached another OneDrive, which says why in its own words.
+/// reached another cloud, which says why in its own words.
 const NOT_CHANGED: &str = "The app registration was not changed.";
 
 /// `said`, as one sentence or more, followed by [`NOT_CHANGED`].
@@ -93,7 +93,7 @@ impl fmt::Display for AppRegistrationFailure {
             AppRegistrationFailure::Failed(failure) => not_changed(f, failure),
             AppRegistrationFailure::Removed => write!(f, "This account was removed."),
             AppRegistrationFailure::DriveNotKnown => not_changed(f, &"config.toml records no OneDrive drive for this account"),
-            AppRegistrationFailure::OtherOneDrive { who } => write!(
+            AppRegistrationFailure::OtherCloud { who } => write!(
                 f,
                 "The browser signed in to a different OneDrive than {who}, so the app registration was not changed. Another \
                  organization or another Microsoft account is a different OneDrive: add it as one more, or remove this one and \

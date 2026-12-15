@@ -22,10 +22,10 @@ async fn end_scene(service: &SyncService, mount: Arc<ItemMount>) {
 #[test]
 fn a_pin_is_put_on_once_counted_and_a_path_pinned_from_above_is_excepted_by_unpin() {
     let fixture = ItemFixture::new();
-    fixture.show_onedrive_directory("docs");
-    fixture.show_onedrive_file("docs/a.txt", b"content");
-    fixture.show_onedrive_file("docs/c.txt", b"content");
-    fixture.show_onedrive_file("b.txt", b"other");
+    fixture.show_cloud_directory("docs");
+    fixture.show_cloud_file("docs/a.txt", b"content");
+    fixture.show_cloud_file("docs/c.txt", b"content");
+    fixture.show_cloud_file("b.txt", b"other");
     let (docs, a, c, b) = (fixture.disk_path("docs"), fixture.disk_path("docs/a.txt"), fixture.disk_path("docs/c.txt"), fixture.disk_path("b.txt"));
     fixture.runtime().block_on(async {
         let (service, _clock) = make_service();
@@ -75,9 +75,9 @@ fn a_pin_is_put_on_once_counted_and_a_path_pinned_from_above_is_excepted_by_unpi
 #[test]
 fn the_folder_unpinned_lets_every_pin_in_it_go() {
     let fixture = ItemFixture::new();
-    fixture.show_onedrive_directory("docs");
-    fixture.show_onedrive_file("docs/a.txt", b"content");
-    fixture.show_onedrive_file("b.txt", b"other");
+    fixture.show_cloud_directory("docs");
+    fixture.show_cloud_file("docs/a.txt", b"content");
+    fixture.show_cloud_file("b.txt", b"other");
     let (docs, a, b) = (fixture.disk_path("docs"), fixture.disk_path("docs/a.txt"), fixture.disk_path("b.txt"));
     fixture.runtime().block_on(async {
         let (service, _clock) = make_service();
@@ -117,13 +117,13 @@ async fn a_pin_needs_a_folder_and_its_mount() {
 #[test]
 fn an_unpin_stops_the_pinned_download_and_a_download_a_program_asked_for_too_goes_on() {
     let fixture = ItemFixture::new();
-    let alone = fixture.show_onedrive_file("alone.bin", b"downloaded for the pin alone");
-    let asked = fixture.show_onedrive_file("asked.bin", b"downloaded for a program too");
-    let onedrive_id = |row: &konedrive_tree::Item| row.onedrive_item.as_ref().expect("an item of OneDrive").item_id.as_str().to_owned();
+    let alone = fixture.show_cloud_file("alone.bin", b"downloaded for the pin alone");
+    let asked = fixture.show_cloud_file("asked.bin", b"downloaded for a program too");
+    let cloud_id = |row: &konedrive_tree::Item| row.cloud_item.as_ref().expect("an item of OneDrive").item_id.as_str().to_owned();
     let source = fixture.fixture_content_source();
-    let fetch_count = |row: &konedrive_tree::Item| source.list_fetches().iter().filter(|fetch| fetch.onedrive_item_id == onedrive_id(row)).count();
+    let fetch_count = |row: &konedrive_tree::Item| source.list_fetches().iter().filter(|fetch| fetch.cloud_item_id == cloud_id(row)).count();
     for row in [&alone, &asked] {
-        source.hold(&onedrive_id(row));
+        source.hold(&cloud_id(row));
     }
     let (alone_path, asked_path) = (fixture.disk_path("alone.bin"), fixture.disk_path("asked.bin"));
     fixture.runtime().block_on(async {
@@ -151,7 +151,7 @@ fn an_unpin_stops_the_pinned_download_and_a_download_a_program_asked_for_too_goe
         wait_for_download(&service, &alone_path, false).await;
         assert!(mount.files_interface().find_path_status(&asked_path).await.unwrap().is_downloading, "a program asked for it too: it goes on");
         for row in [&alone, &asked] {
-            source.let_go(&onedrive_id(row));
+            source.let_go(&cloud_id(row));
         }
 
         assert!(matches!(hydrate.await.expect("the program's call"), Ok(())), "the program has its file");

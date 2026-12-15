@@ -196,7 +196,7 @@ fn count(n: usize) -> u32 {
 properties! {
     /// Emitted the moment they change, each change by itself: a client that reads between
     /// two changes a coalescing window apart would keep the first for good (a pause and its
-    /// resume), and the tray says once that OneDrive is full. What one change changed of them
+    /// resume), and the tray says once that the cloud is full. What one change changed of them
     /// goes out in one message with what it changed of [`DECIDED`].
     AT_ONCE<Seen>:
     /// From the published state, as `State` and `LastError` are: a folder that could not be
@@ -219,13 +219,13 @@ properties! {
     /// Whether what is changed in the folder is uploaded now: false for a folder that runs
     /// read-only although its account is read-write.
     WRITABLE: bool = FOLDER, "Writable", |s| s.snapshot.folder.writable;
-    /// How changes made in OneDrive reach this computer: `connected` (at once, through the
-    /// notification socket), `connecting` (trying; the poll runs meanwhile), or `off`
-    /// (stopped, or not a OneDrive folder).
+    /// How changes made in the cloud reach this computer: `connected` (at once, through the
+    /// push channel), `connecting` (trying; the poll runs meanwhile), or `off`
+    /// (stopped, or not a cloud folder).
     LIVE_CHANGES: String = FOLDER, "LiveChanges", |s| s.snapshot.cycle.live_changes.as_str().to_owned();
-    /// OneDrive is full: no content goes up.
+    /// The cloud is full: no content goes up.
     QUOTA_FULL: bool = QUEUE, "QuotaFull", |s| s.snapshot.upload_queue.quota_full;
-    /// Whether Graph's thumbnails of images, videos and documents are fetched.
+    /// Whether the cloud's thumbnails of images, videos and documents are fetched.
     THUMBNAILS: bool = FOLDER, "Thumbnails", |s| s.snapshot.settings.thumbnails;
     /// How many gigabytes of the free space of this computer's disk the downloads of pinned
     /// files leave.
@@ -311,7 +311,7 @@ properties! {
     /// How many streams of large sync transfers may run at once (`[transfers] large` in
     /// `config.toml`).
     LARGE_STREAM_LIMIT: u32 = MOVING, "LargeStreamLimit", |s| s.snapshot.transfers.throughput.large_limit;
-    /// Seconds left of OneDrive's `Retry-After` wait, during which no transfer starts; 0
+    /// Seconds left of the cloud's `Retry-After` wait, during which no transfer starts; 0
     /// when there is none.
     RETRY_AFTER: u32 = MOVING, "RetryAfter", |s| s.snapshot.transfers.throughput.retry_after;
     /// The full path of the file a program was first refused the content of during the

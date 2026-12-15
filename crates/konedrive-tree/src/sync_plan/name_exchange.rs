@@ -12,7 +12,7 @@ use std::ffi::{OsStr, OsString};
 use super::item_decision::{ItemAnswers, ItemCase, ItemDecision, LocalPlaceAvailability, OverruledAnswers, Overruling};
 use super::plan_items::PlanItems;
 use super::side_change::{PlaceChange, SideChange};
-use super::sync_step::{FolderStep, ItemVersions, OneDriveStep, RowStep, SyncStep};
+use super::sync_step::{FolderStep, ItemVersions, CloudStep, RowStep, SyncStep};
 use super::WaitReason;
 use crate::folded_name::FoldedName;
 use crate::model::{ItemPlace, LocalItemId};
@@ -52,12 +52,12 @@ fn is_temporary_name_of(item: LocalItemId, name: &OsStr) -> bool {
     list_temporary_names(item).any(|temporary_name| temporary_name == name)
 }
 
-/// The first temporary name of `item` that neither side has in `directory`, as OneDrive
+/// The first temporary name of `item` that neither side has in `directory`, as the cloud
 /// compares names.
 fn find_free_temporary_name(items: &PlanItems<'_>, item: LocalItemId, directory: LocalItemId) -> Option<OsString> {
     list_temporary_names(item).find(|name| {
         let folded = FoldedName::of(name);
-        items.list_shown_with_name(directory, &folded).is_empty() && items.list_in_onedrive_with_name(directory, &folded).is_empty()
+        items.list_shown_with_name(directory, &folded).is_empty() && items.list_in_cloud_with_name(directory, &folded).is_empty()
     })
 }
 
@@ -82,51 +82,51 @@ fn find_circle_of_waits(decisions: &OverruledAnswers<'_>, item: LocalItemId) -> 
 /// through a temporary name; `None` when a temporary name of this item ends nothing.
 ///
 /// - Its sending waits for a name (`sending` is what it would send): the same sending,
-///   under a temporary name in the same directory of OneDrive.
-/// - OneDrive moved it, and the folder shows it at the name another item of the circle
+///   under a temporary name in the same directory of the cloud.
+/// - The cloud moved it, and the folder shows it at the name another item of the circle
 ///   waits for, or it waits for the name of an item of the circle in another directory
 ///   than the folder shows it in: it is moved here to a temporary name. In the directory
-///   OneDrive has it in, where the folder can bring it there; in the directory the folder
+///   the cloud has it in, where the folder can bring it there; in the directory the folder
 ///   shows it in, where it cannot yet (the folder does not show that directory, or shows
-///   it in the item). An item OneDrive removed that is in the way likewise, where it is.
+///   it in the item). An item the cloud removed that is in the way likewise, where it is.
 ///
 /// An item that is under a temporary name of its own in that directory already goes
 /// through no other: a circle that a temporary name did not break is left to be said as a
 /// fault.
-fn go_through_temporary_name(case: &ItemCase<'_>, items: &PlanItems<'_>, sending: Option<&OneDriveStep>, decision: Option<&ItemDecision>, circle: &[(&ItemCase<'_>, Option<&ItemDecision>)]) -> Option<SyncStep> {
+fn go_through_temporary_name(case: &ItemCase<'_>, items: &PlanItems<'_>, sending: Option<&CloudStep>, decision: Option<&ItemDecision>, circle: &[(&ItemCase<'_>, Option<&ItemDecision>)]) -> Option<SyncStep> {
     let id = case.item.local_item_id;
     let directory_here = case.item.local.as_ref().and_then(|local| local.place.as_ref()).map(|place| place.parent_local_item_id)?;
     let is_under_temporary_name_in = |place: Option<&ItemPlace>, directory: LocalItemId| place.is_some_and(|place| place.parent_local_item_id == directory && is_temporary_name_of(id, &place.name));
-    let place_in_onedrive = case.item.onedrive.as_ref().and_then(|onedrive| onedrive.place.as_ref());
+    let place_in_cloud = case.item.cloud.as_ref().and_then(|cloud| cloud.place.as_ref());
     let place_here = case.item.local.as_ref().and_then(|local| local.place.as_ref());
     if let Some(sending) = sending {
-        if is_under_temporary_name_in(place_in_onedrive, directory_here) {
+        if is_under_temporary_name_in(place_in_cloud, directory_here) {
             return None;
         }
         let name = find_free_temporary_name(items, id, directory_here)?;
-        return Some(SyncStep::OneDrive(match sending.clone() {
-            OneDriveStep::MakeDirectory { item, parent, .. } => OneDriveStep::MakeDirectory { item, parent, name },
-            OneDriveStep::SendNewFile { item, parent, .. } => OneDriveStep::SendNewFile { item, parent, name },
-            OneDriveStep::SendMove { item, parent, .. } => OneDriveStep::SendMove { item, parent, name },
-            OneDriveStep::SendContent { .. } | OneDriveStep::SendFileRemoval { .. } | OneDriveStep::SendDirectoryRemoval { .. } => return None,
+        return Some(SyncStep::Cloud(match sending.clone() {
+            CloudStep::MakeDirectory { item, parent, .. } => CloudStep::MakeDirectory { item, parent, name },
+            CloudStep::SendNewFile { item, parent, .. } => CloudStep::SendNewFile { item, parent, name },
+            CloudStep::SendMove { item, parent, .. } => CloudStep::SendMove { item, parent, name },
+            CloudStep::SendContent { .. } | CloudStep::SendFileRemoval { .. } | CloudStep::SendDirectoryRemoval { .. } => return None,
         }));
     }
     let Some(ItemDecision::Wait(WaitReason::AnotherItem(waited_for))) = decision else { return None };
     let is_in_the_way = circle.iter().any(|(other, decision)| {
         other.local_place_availability == LocalPlaceAvailability::NameTaken(id) && matches!(decision, Some(ItemDecision::Wait(WaitReason::AnotherItem(waited_for))) if *waited_for == id)
     });
-    let directory_in_onedrive = match SideChange::of_onedrive(case.item) {
-        SideChange::IsThere { place: PlaceChange::Moved, .. } => case.item.onedrive.as_ref().and_then(|onedrive| onedrive.place.as_ref()).map(|place| place.parent_local_item_id)?,
-        // What OneDrive removed goes here once nothing is in it: until then it is in the way.
+    let directory_in_cloud = match SideChange::of_cloud(case.item) {
+        SideChange::IsThere { place: PlaceChange::Moved, .. } => case.item.cloud.as_ref().and_then(|cloud| cloud.place.as_ref()).map(|place| place.parent_local_item_id)?,
+        // What the cloud removed goes here once nothing is in it: until then it is in the way.
         SideChange::Removed if is_in_the_way && matches!(SideChange::of_local(case.item), SideChange::IsThere { place: PlaceChange::Same, .. }) => directory_here,
         _ => return None,
     };
-    let can_be_brought_there = matches!(case.local_place_availability, LocalPlaceAvailability::Free | LocalPlaceAvailability::NameTaken(_)) && directory_in_onedrive != id && !items.is_shown_in(directory_in_onedrive, id);
-    let leaves_its_directory = case.local_place_availability == LocalPlaceAvailability::NameTaken(*waited_for) && can_be_brought_there && directory_in_onedrive != directory_here;
+    let can_be_brought_there = matches!(case.local_place_availability, LocalPlaceAvailability::Free | LocalPlaceAvailability::NameTaken(_)) && directory_in_cloud != id && !items.is_shown_in(directory_in_cloud, id);
+    let leaves_its_directory = case.local_place_availability == LocalPlaceAvailability::NameTaken(*waited_for) && can_be_brought_there && directory_in_cloud != directory_here;
     if !is_in_the_way && !leaves_its_directory {
         return None;
     }
-    let directory = if can_be_brought_there { directory_in_onedrive } else { directory_here };
+    let directory = if can_be_brought_there { directory_in_cloud } else { directory_here };
     if is_under_temporary_name_in(place_here, directory) {
         return None;
     }
@@ -136,8 +136,8 @@ fn go_through_temporary_name(case: &ItemCase<'_>, items: &PlanItems<'_>, sending
 
 /// Breaks every circle of items that wait for one another: of the items of a circle that
 /// can go through a temporary name, the one with the lowest id does. `sendings` are the
-/// steps towards OneDrive that wait for a name another item leaves, by item.
-pub(crate) fn break_circles_of_names(cases: &[ItemCase<'_>], items: &PlanItems<'_>, sendings: &BTreeMap<LocalItemId, OneDriveStep>, answers: &ItemAnswers) -> Vec<Overruling> {
+/// steps towards the cloud that wait for a name another item leaves, by item.
+pub(crate) fn break_circles_of_names(cases: &[ItemCase<'_>], items: &PlanItems<'_>, sendings: &BTreeMap<LocalItemId, CloudStep>, answers: &ItemAnswers) -> Vec<Overruling> {
     let mut answers = OverruledAnswers::of(answers);
     let case_of: BTreeMap<LocalItemId, &ItemCase<'_>> = cases.iter().map(|case| (case.item.local_item_id, case)).collect();
     // Each circle is broken once; no more circles than items.
@@ -153,35 +153,36 @@ pub(crate) fn break_circles_of_names(cases: &[ItemCase<'_>], items: &PlanItems<'
 }
 
 /// A new item of the folder that keeps a temporary name and has no binding yet, and the
-/// row a listing made of what OneDrive has under that name: a row the folder does not
+/// row a listing made of what the cloud has under that name: a row the folder does not
 /// show, which waits for the item ([`LocalPlaceAvailability::IsTemporaryNameOf`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ListedTemporaryName {
     /// The two are both files, or both directories.
     pub(crate) is_one_kind: bool,
-    /// Nothing is agreed on of the listed row: it is new in OneDrive.
-    pub(crate) is_row_new_in_onedrive: bool,
+    /// Nothing is agreed on of the listed row: it is new in the cloud.
+    pub(crate) is_row_new_in_cloud: bool,
     pub(crate) is_listing_under_way: bool,
 }
 
 /// What becomes of an item that keeps a temporary name a listed row is at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ListedTemporaryNameOutcome {
-    /// The listed row is the item itself, made in OneDrive by a request of this folder
+    /// The listed row is the item itself, made in the cloud by a request of this folder
     /// whose answer was lost: the two rows are merged.
     IsMerged,
-    /// A listing is being written, and may yet say what OneDrive has under the name is
+    /// A listing is being written, and may yet say what the cloud has under the name is
     /// elsewhere or gone.
     WaitsForListing,
     /// The listed row is not the item: the item's answer stands.
     IsAnotherItem,
 }
 
-/// What becomes of the item of `listed`. The item and a new row of OneDrive of its kind under its temporary name are one item, once no listing is under way: the
-/// name holds the item's id, and nothing but a request of this folder gave it. Sent again,
-/// the item would be made in OneDrive a second time, under the next temporary name.
+/// What becomes of the item of `listed`. The item and a new row of the cloud of its kind under its
+/// temporary name are one item, once no listing is under way: the name holds the item's id, and
+/// nothing but a request of this folder gave it. Sent again, the item would be made in the cloud a
+/// second time, under the next temporary name.
 pub(crate) fn decide_listed_temporary_name(listed: &ListedTemporaryName) -> ListedTemporaryNameOutcome {
-    if !listed.is_one_kind || !listed.is_row_new_in_onedrive {
+    if !listed.is_one_kind || !listed.is_row_new_in_cloud {
         ListedTemporaryNameOutcome::IsAnotherItem
     } else if listed.is_listing_under_way {
         ListedTemporaryNameOutcome::WaitsForListing
@@ -209,11 +210,11 @@ pub(crate) fn merge_rows_listed_under_temporary_names(cases: &[ItemCase<'_>], an
         }
         let listed = ListedTemporaryName {
             is_one_kind: keeper_case.item.kind == case.item.kind,
-            is_row_new_in_onedrive: case.item.synced_place.is_none() && case.item.synced_content.is_none(),
+            is_row_new_in_cloud: case.item.synced_place.is_none() && case.item.synced_content.is_none(),
             is_listing_under_way: case.is_listing_under_way,
         };
         match decide_listed_temporary_name(&listed) {
-            ListedTemporaryNameOutcome::IsMerged => answers.overrule(keeper, ItemDecision::Step(SyncStep::Row(RowStep::MergeItems { local: ItemVersions::of(keeper_case.item), onedrive: ItemVersions::of(case.item) }))),
+            ListedTemporaryNameOutcome::IsMerged => answers.overrule(keeper, ItemDecision::Step(SyncStep::Row(RowStep::MergeItems { local: ItemVersions::of(keeper_case.item), cloud: ItemVersions::of(case.item) }))),
             ListedTemporaryNameOutcome::WaitsForListing => answers.overrule(keeper, ItemDecision::Wait(WaitReason::Listing)),
             ListedTemporaryNameOutcome::IsAnotherItem => {}
         }

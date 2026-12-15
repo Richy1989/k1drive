@@ -13,7 +13,7 @@ async fn binary_exports_the_access_token_and_nothing_else_readable_only_by_the_u
     let f = harness().await;
     f.account
         .tokens()
-        .seed(&konedrive_graph::oauth::TokenResponse {
+        .seed(&konedrive_oauth::oauth_client::TokenResponse {
             access_token: "AT-EXPORT".into(),
             expires_in: 3600,
             refresh_token: Some("RT-NEVER".into()),
@@ -45,7 +45,7 @@ async fn binary_export_access_token_replaces_a_symlink_without_touching_its_targ
     let f = harness().await;
     f.account
         .tokens()
-        .seed(&konedrive_graph::oauth::TokenResponse {
+        .seed(&konedrive_oauth::oauth_client::TokenResponse {
             access_token: "AT-EXPORT".into(),
             expires_in: 3600,
             refresh_token: Some("RT-NEVER".into()),

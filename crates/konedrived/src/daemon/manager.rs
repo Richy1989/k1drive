@@ -8,7 +8,7 @@ use konedrive_dbus::account_path;
 use tokio::task::JoinHandle;
 use zbus::zvariant::{ObjectPath, OwnedObjectPath};
 use zbus::Connection;
-use konedrive_graph::oauth::Endpoints;
+use konedrive_onedrive::sign_in::Endpoints;
 use konedrive_proxy::http_client::HttpClient;
 use konedrive_proxy::proxy_resolver::ProxyResolver;
 use konedrive_proxy::system_proxy::ProxyEnvironment;
@@ -26,18 +26,18 @@ use crate::account_folder::registry::Registry;
 use crate::conditions::running::HoldSettings;
 use crate::daemon::build_version::BuildVersion;
 use crate::daemon::release_check::{self, NewerRelease};
-use crate::account_folder::{OneDrive, Persist, SyncError, SyncPaths, SyncService, Transfers, Wiring};
+use crate::account_folder::{Cloud, Persist, SyncError, SyncPaths, SyncService, Transfers, Wiring};
 
-/// How every request of the service names it: to Microsoft, and to GitHub for a new version.
+/// How every request of the service names it: to the cloud, and to GitHub for a new version.
 const USER_AGENT: &str = concat!("konedrive/", env!("CARGO_PKG_VERSION"));
 
 /// The drive an account's folder shows, asked once as the account is made
 /// ([`Options::drive`]).
-pub type DriveOf = Arc<dyn Fn(&AccountService) -> anyhow::Result<Option<konedrive_graph::drive::DriveClient>> + Send + Sync>;
+pub type DriveOf = Arc<dyn Fn(&AccountService) -> anyhow::Result<Option<crate::cloud_service::DriveConnection>> + Send + Sync>;
 
-/// The account's own drive, in Graph, through its tokens: what `main` gives.
+/// The account's own drive, in its cloud, through its tokens: what `main` gives.
 pub fn own_drive() -> DriveOf {
-    Arc::new(|account| Ok(Some(account.drive())))
+    Arc::new(|account| Ok(Some(account.connection())))
 }
 
 /// No drive: no folder can be registered.
@@ -342,17 +342,17 @@ impl AccountManager {
         // The folder asks its account for the sign-in, the one quota, the mode
         // worked out again when the folder finds that the account may not write, and tells it
         // of a drive that is not the folder's. A folder registered while signed in shows
-        // OneDrive only with a drive to show, and a restored one starts syncing as it is
+        // the cloud only with a drive to show, and a restored one starts syncing as it is
         // brought up.
-        let onedrive = (self.options.drive)(&account)?.map(|drive| OneDrive {
-            drive,
+        let cloud = (self.options.drive)(&account)?.map(|connection| Cloud {
+            connection,
             paths: SyncPaths {
                 tree_db: paths.tree_db.clone(),
                 thumbnails: self.options.thumbnails.clone(),
             },
         });
         let sync = SyncService::new(Wiring {
-            onedrive,
+            cloud,
             baloo: (self.options.baloo)(),
             desktop_bus: self.desktop_bus.clone(),
             transfers: Transfers { ceiling: config.transfer_ceiling(), large: config.transfer_large(), download_after: config.download_after() },

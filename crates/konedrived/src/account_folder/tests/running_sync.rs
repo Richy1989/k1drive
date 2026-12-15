@@ -35,7 +35,7 @@ fn a_change_stops_the_running_sync_keeps_its_parts_and_starts_it_again_over_them
             assert!(stopped.folder().parts().is_some_and(|kept| Arc::ptr_eq(&kept.mount, &mount)), "what the stop left is kept, whole");
             // The readers find the folder's store and mount, and nothing of a running sync.
             let view = service.view();
-            assert!(view.parts.is_some() && view.poll.is_none() && view.sending_holds.is_none() && view.onedrive_space.is_none());
+            assert!(view.parts.is_some() && view.poll.is_none() && view.sending_holds.is_none() && view.cloud_space.is_none());
             assert!(matches!(view.sync, SyncView::Stopped(None)));
             assert!(fixture.running_steps.list_steps().is_empty(), "no step is left running");
 
@@ -195,8 +195,8 @@ fn a_running_sync_holds_what_is_unsent_and_says_that_nothing_is_in_flight() {
     let fixture = ItemFixture::new();
     fixture.runtime().block_on(async {
         // A drive that answers nothing: the first listing never ends, so nothing is sent and what is unsent stays.
-        let nowhere = konedrive_graph::drive::DriveClient::new(url::Url::parse("http://127.0.0.1:9/").unwrap(), Arc::new(konedrive_graph::token::StaticToken::new("T")), &HttpClient::direct())
-            .with_retry(konedrive_graph::drive::RetryPolicy { attempts: 1, default_wait: std::time::Duration::from_millis(5), max_wait: std::time::Duration::from_millis(5) });
+        let nowhere = konedrive_onedrive::drive::DriveClient::new(url::Url::parse("http://127.0.0.1:9/").unwrap(), Arc::new(konedrive_oauth::token::StaticToken::new("T")), &HttpClient::direct())
+            .with_retry(konedrive_onedrive::drive::RetryPolicy { attempts: 1, default_wait: std::time::Duration::from_millis(5), max_wait: std::time::Duration::from_millis(5) });
         let (service, clock) = make_service_with_drive(&fixture, nowhere.clone());
         stage_running_sync(&service, &fixture, nowhere).await;
         let mount = service.mount().unwrap();
@@ -214,20 +214,20 @@ fn a_running_sync_holds_what_is_unsent_and_says_that_nothing_is_in_flight() {
     });
 }
 
-/// A step towards OneDrive that still runs when the switch's wait for it runs out: the
+/// A step towards the cloud that still runs when the switch's wait for it runs out: the
 /// folder holds all the same and says that a request is in flight, so that the account
 /// keeps its token; asked again it only reads the running steps, and says none once the
 /// step ended. On a clock that is paused: the wait costs no time.
 #[test]
 fn a_step_that_outlasts_the_switchs_wait_is_said_as_a_request_in_flight() {
     let fixture = ItemFixture::new();
-    let file = fixture.show_onedrive_file("a.txt", b"content");
+    let file = fixture.show_cloud_file("a.txt", b"content");
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().start_paused(true).build().unwrap();
     runtime.block_on(async {
         let graph = fixture.start_fake_onedrive().await;
         let (service, _clock) = make_service_with_drive(&fixture, graph.client());
         stage_running_sync(&service, &fixture, graph.client()).await;
-        // An upload that hangs: a step towards OneDrive that does not end.
+        // An upload that hangs: a step towards the cloud that does not end.
         assert!(fixture.running_steps.begin(RunningStep { id: 0, class: StepClass::Content, item: file.local_item_id, other_items: Vec::new(), destination: None, sent: 1, total: 7 }));
 
         let held = service.hold_unsent_changes().await;
@@ -276,11 +276,11 @@ fn a_sync_told_to_stop_is_published_with_none_of_its_handles() {
         {
             let folder = service.folder.read().await;
             let running = crate::account_folder::publish::publish(&folder).view;
-            assert!(matches!(running.sync, SyncView::Running(_)) && running.poll.is_some() && running.sending_holds.is_some() && running.onedrive_space.is_some());
+            assert!(matches!(running.sync, SyncView::Running(_)) && running.poll.is_some() && running.sending_holds.is_some() && running.cloud_space.is_some());
             folder.running().expect("the sync runs").tasks.stop_handle().cancel();
             let told_to_stop = crate::account_folder::publish::publish(&folder).view;
             assert!(matches!(told_to_stop.sync, SyncView::Stopped(None)));
-            assert!(told_to_stop.poll.is_none() && told_to_stop.sending_holds.is_none() && told_to_stop.onedrive_space.is_none(), "the handles of a sync that is not shown as running");
+            assert!(told_to_stop.poll.is_none() && told_to_stop.sending_holds.is_none() && told_to_stop.cloud_space.is_none(), "the handles of a sync that is not shown as running");
             assert!(told_to_stop.parts.is_some(), "the parts stay: the store and the mount are the folder's");
         }
         end_running_sync(&service).await;

@@ -109,10 +109,10 @@ pub(crate) fn schema() -> &'static str {
          place_parent_id INTEGER NOT NULL, place_name NOT NULL,
          from_parent_id INTEGER, from_name,
          other_item_id INTEGER, aside_name,
-         size INTEGER, mtime INTEGER, mtime_nsec INTEGER, hash TEXT, ctag TEXT, change_count INTEGER);"
+         size INTEGER, mtime INTEGER, mtime_nsec INTEGER, hash TEXT, content_tag TEXT, change_count INTEGER);"
 }
 
-const RECORD_COLUMNS: &str = "change, item_id, kind, place_parent_id, place_name, from_parent_id, from_name, other_item_id, aside_name, size, mtime, mtime_nsec, hash, ctag, change_count";
+const RECORD_COLUMNS: &str = "change, item_id, kind, place_parent_id, place_name, from_parent_id, from_name, other_item_id, aside_name, size, mtime, mtime_nsec, hash, content_tag, change_count";
 
 /// The words of `change`, a case each.
 const MAKE_ENTRY: &str = "make_entry";

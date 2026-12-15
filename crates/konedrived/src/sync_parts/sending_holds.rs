@@ -1,23 +1,22 @@
-//! What holds all sending to OneDrive: the state of the sending as a whole, and its ONE
+//! What holds all sending to the cloud: the state of the sending as a whole, and its ONE
 //! owner.
 //!
-//! **State owned:** the causes that hold now: the folder's sync stopping, the sign-out,
-//! the account not being allowed to write, the folder being read-only, the pause, OneDrive's throttle with its end,
-//! Microsoft not answering the account's requests, the first listing of this run not
-//! having ended. Each is set and cleared by its own
-//! cause, through the functions here, and every change wakes the plan
-//! (`WakeCause::SendingHoldChanged`); none is stored. It is here, below the plan's task, because an upload
-//! reads it between two fragments and must not know the task. Whether OneDrive is full
-//! is NOT here: that is `OneDriveSpace`'s, and holds content alone.
+//! **State owned:** the causes that hold now: the folder's sync stopping, the sign-out, the account
+//! not being allowed to write, the folder being read-only, the pause, the cloud's throttle with its
+//! end, Microsoft not answering the account's requests, the first listing of this run not having
+//! ended. Each is set and cleared by its own cause, through the functions here, and every change
+//! wakes the plan (`WakeCause::SendingHoldChanged`); none is stored. It is here, below the plan's
+//! task, because an upload reads it between two fragments and must not know the task. Whether the
+//! cloud is full is NOT here: that is `CloudSpace`'s, and holds content alone.
 //!
 //! **Answers for:** the third source of what the bus shows of what waits — paused, signed
-//! out, held back by OneDrive (`docs/design/writes.md` §6.1, §7) — and that no step
-//! towards OneDrive, and no download of a
+//! out, held back by the cloud (`docs/design/writes.md` §6.1, §7) — and that no step
+//! towards the cloud, and no download of a
 //! pinned file, starts or goes on meanwhile. Steps towards the folder and of the rows are
 //! never held by it.
 //!
 //! **Tested without the rest:**
-// test: a_time_onedrive_named_beats_one_that_was_chosen_and_the_later_of_two_stands
+// test: a_time_cloud_named_beats_one_that_was_chosen_and_the_later_of_two_stands
 // test: with_no_time_named_the_wait_doubles_from_ten_seconds_to_an_hour
 // test: a_step_that_went_through_ends_the_chosen_wait
 // test: each_cause_is_set_and_cleared_by_itself_and_wakes_the_plan
@@ -32,22 +31,22 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
-use konedrive_graph::drive::MAX_RETRY_AFTER;
-use konedrive_graph::reachability::Reachability;
+use konedrive_cloud::MAX_RETRY_AFTER;
+use konedrive_cloud::reachability::Reachability;
 
 use crate::account::state::WritesRefusal;
 
 use crate::sync_parts::running_steps::StepClass;
 use crate::sync_parts::sync_plan_wake::{SyncPlanWake, WakeCause};
 
-/// Why nothing is sent to OneDrive now; the first that holds, in this order.
+/// Why nothing is sent to the cloud now; the first that holds, in this order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SendingHold {
     /// The folder's sync is stopping.
     Stopping,
     /// The account is signed out.
     SignedOut,
-    /// The account may not write to OneDrive: why, by the account's own rule
+    /// The account may not write to the cloud: why, by the account's own rule
     /// (`account::mode::decide_writes_refusal`).
     WritesNotAllowed { reason: WritesRefusal },
     /// The folder is read-only: what is unsent stays here, not sent and not lost, and is
@@ -57,15 +56,15 @@ pub(crate) enum SendingHold {
     FolderReadOnly,
     /// The account's sync is paused, until a time or until resumed.
     Paused { until: Option<i64> },
-    /// OneDrive asked to wait, until this time.
+    /// The cloud asked to wait, until this time.
     Throttled { until: i64 },
     /// Microsoft does not answer the account's requests
-    /// (`konedrive_graph::reachability`): nothing that can wait is tried until an answer
+    /// (`konedrive_cloud::reachability`): nothing that can wait is tried until an answer
     /// comes. The listing, which this holds not, goes on asking on its own schedule, and
     /// is asked for a cycle when this begins (`follow_reachability`).
     Unreachable,
     /// No listing of this run of the sync has ended yet: nothing is sent on rows a
-    /// stopped daemon left behind OneDrive.
+    /// stopped daemon left behind the cloud.
     FirstListingNotEnded,
 }
 
@@ -91,9 +90,9 @@ struct Holds {
     is_folder_read_only: bool,
     paused_until: Option<Option<i64>>,
     throttled_until: Option<i64>,
-    /// Whether the end of the throttle is one chosen here: OneDrive named none.
+    /// Whether the end of the throttle is one chosen here: the cloud named none.
     is_throttle_end_chosen: bool,
-    /// The wait chosen last when OneDrive named none, doubled each time.
+    /// The wait chosen last when the cloud named none, doubled each time.
     chosen_wait: Option<Duration>,
     is_unreachable: bool,
     has_listing_ended: bool,
@@ -121,8 +120,8 @@ impl Holds {
         self.throttled_until.filter(|until| *until > now)
     }
 
-    /// OneDrive refused a request at `now` and asked to wait `retry_after` (at most an
-    /// hour), or named no time. While a wait is under way: a time OneDrive named takes
+    /// The cloud refused a request at `now` and asked to wait `retry_after` (at most an
+    /// hour), or named no time. While a wait is under way: a time the cloud named takes
     /// the place of a chosen one, even a shorter one; of two named times the later end
     /// stands; a refusal that names none adds nothing. With no wait under way a refusal
     /// that names none waits ten seconds, twice the last such wait each time, up to an
@@ -212,7 +211,7 @@ impl SendingHolds {
         self.change(|holds| holds.is_signed_out = is_signed_out);
     }
 
-    /// Why the account may not write to OneDrive now, or none
+    /// Why the account may not write to the cloud now, or none
     /// (`account_folder::mode::decide_account_holds`, by the account's own rule
     /// `account::mode::decide_writes_refusal`: `config.toml` cannot be read or records no
     /// drive, the token reaches another drive than the recorded one, the sign-in grants no
@@ -236,13 +235,13 @@ impl SendingHolds {
         self.change(|holds| holds.is_folder_read_only = is_read_only);
     }
 
-    /// OneDrive throttled a step, naming `retry_after` or nothing (`docs/design/writes.md`
+    /// The cloud throttled a step, naming `retry_after` or nothing (`docs/design/writes.md`
     /// §6.2).
     pub fn throttle(&self, retry_after: Option<Duration>, now: i64) {
         self.change(|holds| holds.throttle(retry_after, now));
     }
 
-    /// A step towards OneDrive went through: a chosen wait starts from ten seconds again.
+    /// A step towards the cloud went through: a chosen wait starts from ten seconds again.
     pub(crate) fn pass(&self) {
         // Nothing that holds changes: the plan is not woken.
         crate::panic::lock(&self.holds).chosen_wait = None;
@@ -252,7 +251,7 @@ impl SendingHolds {
     /// now on: set while Microsoft does not answer the account's requests, cleared by the
     /// first answer. When it begins, `ask_listing` is called: the listing, which nothing
     /// here holds, is what asks Microsoft again, and a listing whose next cycle is far
-    /// (the notification socket up) would leave everything held until then. Called by the
+    /// (the push channel up) would leave everything held until then. Called by the
     /// start of the folder's sync, once the listing's poller runs; the account's
     /// reachability outlives this run, and keeps no more than a weak reference to these
     /// holds. Each change is said in the journal.

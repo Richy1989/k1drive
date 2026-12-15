@@ -3,10 +3,10 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
-use konedrive_fs::placeholder::{self, State, XATTR_CTAG, XATTR_ITEM_ID, XATTR_STATE};
+use konedrive_fs::placeholder::{self, State, XATTR_CONTENT_TAG, XATTR_ITEM_ID, XATTR_STATE};
 use konedrive_tree::{
-    make_sync_plan, Change, ContentPresence, ContentVersion, DriveId, FileSyncState, Item, ItemKind, ItemPlace, Kind, ListingLink, LocalItemId, LocalVersionChange, OneDriveItemId, OneDriveItemReference,
-    OneDriveStep, Placement, Row, SyncPlan, SyncPlanInput, SyncStep, TreeStore,
+    make_sync_plan, ChangeCursor, ChangePageEnd, CloudChange, CloudContent, CloudItemKind, CloudItemState, ContentPresence, ContentVersion, DriveId, FileSyncState, Item, ItemKind, ItemPlace, LocalItemId,
+    LocalVersionChange, CloudItemId, CloudItemReference, CloudStep, Placement, SyncPlan, SyncPlanInput, SyncStep, TreeStore,
 };
 
 use super::{BackingDirectoryCheck, DiskFinding, DiskFindings, UnresolvedReason};
@@ -49,14 +49,30 @@ fn store_with_listed_root() -> TreeStore {
     let mut store = TreeStore::in_memory().unwrap();
     store.set_drive_id("d1").unwrap();
     let listing = store.item_store().begin_full_listing().unwrap();
-    let root = Change::Root(Row { id: "ROOT".into(), parent_id: None, name: String::new(), kind: Kind::Folder, size: 0, mtime: 0, etag: Some("e-R".into()), ctag: None, quickxor: None, mime: None, placement: Placement::Placed });
-    let outcome = store.item_store().write_listed_changes(listing.id, &[root], listing.began_at_count, &ListingLink::DeltaLink("link-0".into())).unwrap();
-    assert!(outcome.is_link_written());
+    let root = CloudChange::Root(listed_state("ROOT", None, "", None, "e-R"));
+    let outcome = store.item_store().write_listed_changes(listing.id, &[root], listing.began_at_count, &ChangePageEnd::UpToDate(ChangeCursor::new("link-0"))).unwrap();
+    assert!(outcome.is_cursor_written());
     store
 }
 
-pub(super) fn reference(drive: &str, id: &str) -> OneDriveItemReference {
-    OneDriveItemReference { drive_id: DriveId::new(drive).unwrap(), item_id: OneDriveItemId::new(id) }
+/// The item `id` of `d1` as a listing gives it: in `parent` under `name`, a file with
+/// `content` or else a directory, with the item tag `item_tag`, placed.
+fn listed_state(id: &str, parent: Option<&str>, name: &str, content: Option<CloudContent>, item_tag: &str) -> CloudItemState {
+    CloudItemState {
+        item: reference("d1", id),
+        parent: parent.map(|parent| reference("d1", parent)),
+        name: name.to_owned(),
+        kind: if content.is_some() { CloudItemKind::File } else { CloudItemKind::Directory },
+        content,
+        item_tag: Some(item_tag.into()),
+        placement: Placement::Placed,
+        child_count: None,
+        created_at: None,
+    }
+}
+
+pub(super) fn reference(drive: &str, id: &str) -> CloudItemReference {
+    CloudItemReference { drive_id: DriveId::new(drive).unwrap(), item_id: CloudItemId::new(id) }
 }
 
 pub(super) fn set_mtime(path: &Path, seconds: i64) {
@@ -92,12 +108,12 @@ impl Folder {
         fs::rename(self.disk(from), self.disk(to)).unwrap();
     }
 
-    /// Marks the file as the whole copy of the OneDrive file `id`, of the cTag `c-<id>`.
+    /// Marks the file as the whole copy of the cloud file `id`, of the content tag `c-<id>`.
     pub(super) fn mark_copy(&self, rel: impl AsRef<Path>, id: &str) {
         let path = self.disk(rel);
         xattr::set(&path, XATTR_ITEM_ID, id.as_bytes()).unwrap();
         xattr::set(&path, XATTR_STATE, State::Hydrated.as_str().as_bytes()).unwrap();
-        xattr::set(&path, XATTR_CTAG, format!("c-{id}").as_bytes()).unwrap();
+        xattr::set(&path, XATTR_CONTENT_TAG, format!("c-{id}").as_bytes()).unwrap();
     }
 
     /// A copy of the file at `from` made at `to` as `cp -a` makes it: the bytes, the time
@@ -106,7 +122,7 @@ impl Folder {
         let (from, to) = (self.disk(from), self.disk(to));
         fs::copy(&from, &to).unwrap();
         fs::set_permissions(&to, fs::Permissions::from_mode(0o644)).unwrap();
-        for mark in [XATTR_ITEM_ID, XATTR_STATE, XATTR_CTAG] {
+        for mark in [XATTR_ITEM_ID, XATTR_STATE, XATTR_CONTENT_TAG] {
             if let Some(value) = xattr::get(&from, mark).unwrap() {
                 xattr::set(&to, mark, &value).unwrap();
             }
@@ -119,11 +135,11 @@ impl Folder {
         fs::hard_link(self.disk(from), self.disk(to)).unwrap();
     }
 
-    /// Whether the file is marked whole, and the cTag it is marked with.
+    /// Whether the file is marked whole, and the content tag it is marked with.
     pub(super) fn copy_marks_of(&self, rel: impl AsRef<Path>) -> (bool, Option<String>) {
         let path = self.disk(rel);
         let is_whole = xattr::get(&path, XATTR_STATE).unwrap().as_deref() == Some(State::Hydrated.as_str().as_bytes());
-        (is_whole, xattr::get(&path, XATTR_CTAG).unwrap().map(|ctag| String::from_utf8(ctag).unwrap()))
+        (is_whole, xattr::get(&path, XATTR_CONTENT_TAG).unwrap().map(|content_tag| String::from_utf8(content_tag).unwrap()))
     }
 
     pub(super) fn mark_directory(&self, rel: impl AsRef<Path>, id: &str) {
@@ -163,7 +179,7 @@ impl Folder {
         ItemPlace { parent_local_item_id: parent, name: rel.file_name().unwrap().to_owned() }
     }
 
-    /// The row a write operation of the mount makes for what is at `rel`: an item OneDrive
+    /// The row a write operation of the mount makes for what is at `rel`: an item the cloud
     /// does not have, a file with the size and time the disk has.
     pub(super) fn make_row(&mut self, rel: impl AsRef<Path>, kind: ItemKind, content: Option<ContentVersion>) -> LocalItemId {
         let place = self.place(rel.as_ref());
@@ -171,22 +187,22 @@ impl Folder {
         self.store.item_store().apply(&LocalVersionChange::Made { kind, place, content, is_name_ignored, replaced: None }).unwrap()
     }
 
-    /// The row of `id` as it is once OneDrive has the item as `onedrive_id` and the two
-    /// sides agree: bound, its synced place and its place in OneDrive the local one, and for
-    /// a file one hashed content of the cTag `c-<onedrive_id>` on all three. Written as it
+    /// The row of `id` as it is once the cloud has the item as `cloud_id` and the two
+    /// sides agree: bound, its synced place and its place in the cloud the local one, and for
+    /// a file one hashed content of the content tag `c-<cloud_id>` on all three. Written as it
     /// is: the listing and the commits that write these are not the check's to run.
-    pub(super) fn agree(&mut self, id: LocalItemId, onedrive_id: &str) {
-        self.agree_in(id, "d1", onedrive_id);
+    pub(super) fn agree(&mut self, id: LocalItemId, cloud_id: &str) {
+        self.agree_in(id, "d1", cloud_id);
     }
 
     /// [`agree`](Self::agree) for an item of another drive than the folder's own.
-    pub(super) fn agree_in(&mut self, id: LocalItemId, drive: &str, onedrive_id: &str) {
-        self.store.item_store().bind_item(id, &reference(drive, onedrive_id)).unwrap();
+    pub(super) fn agree_in(&mut self, id: LocalItemId, drive: &str, cloud_id: &str) {
+        self.store.item_store().bind_item(id, &reference(drive, cloud_id)).unwrap();
         let content = if self.item(id).kind == ItemKind::File {
             format!(
-                ", local_hash = 'h-{onedrive_id}', local_ctag = 'c-{onedrive_id}', local_change_count = NULL, local_mtime_nsec = 0, \
-                 synced_size = local_size, synced_mtime = local_mtime, synced_mtime_nsec = 0, synced_hash = 'h-{onedrive_id}', synced_ctag = 'c-{onedrive_id}', \
-                 onedrive_size = local_size, onedrive_mtime = local_mtime, onedrive_mtime_nsec = 0, onedrive_hash = 'h-{onedrive_id}', onedrive_ctag = 'c-{onedrive_id}'"
+                ", local_hash = 'h-{cloud_id}', local_content_tag = 'c-{cloud_id}', local_change_count = NULL, local_mtime_nsec = 0, \
+                 synced_size = local_size, synced_mtime = local_mtime, synced_mtime_nsec = 0, synced_hash = 'h-{cloud_id}', synced_content_tag = 'c-{cloud_id}', \
+                 cloud_size = local_size, cloud_mtime = local_mtime, cloud_mtime_nsec = 0, cloud_hash = 'h-{cloud_id}', cloud_content_tag = 'c-{cloud_id}'"
             )
         } else {
             String::new()
@@ -194,7 +210,7 @@ impl Folder {
         self.store
             .bench_sql(&format!(
                 "UPDATE items SET synced_parent_id = local_parent_id, synced_name = local_name, \
-                     onedrive_parent_id = local_parent_id, onedrive_name = local_name, onedrive_folded_name = local_folded_name, onedrive_etag = 'e-{onedrive_id}'{content} \
+                     cloud_parent_id = local_parent_id, cloud_name = local_name, cloud_folded_name = local_folded_name, cloud_item_tag = 'e-{cloud_id}'{content} \
                    WHERE local_item_id = {id}"
             ))
             .unwrap();
@@ -212,42 +228,42 @@ impl Folder {
         self.make_row(rel, ItemKind::Directory, None)
     }
 
-    /// The clean downloaded copy of the OneDrive file `onedrive_id`, on disk and in the rows.
-    pub(super) fn copy(&mut self, rel: &str, bytes: &[u8], onedrive_id: &str) -> LocalItemId {
+    /// The clean downloaded copy of the cloud file `cloud_id`, on disk and in the rows.
+    pub(super) fn copy(&mut self, rel: &str, bytes: &[u8], cloud_id: &str) -> LocalItemId {
         let id = self.own_file(rel, bytes);
-        self.mark_copy(rel, onedrive_id);
-        self.agree(id, onedrive_id);
+        self.mark_copy(rel, cloud_id);
+        self.agree(id, cloud_id);
         assert_eq!(self.item(id).file_sync_state(), Some(FileSyncState::Synced));
         id
     }
 
-    /// A directory of OneDrive, on disk and in the rows.
-    pub(super) fn onedrive_directory(&mut self, rel: &str, onedrive_id: &str) -> LocalItemId {
+    /// A directory of the cloud, on disk and in the rows.
+    pub(super) fn cloud_directory(&mut self, rel: &str, cloud_id: &str) -> LocalItemId {
         let id = self.own_directory(rel);
-        self.mark_directory(rel, onedrive_id);
-        self.agree(id, onedrive_id);
+        self.mark_directory(rel, cloud_id);
+        self.agree(id, cloud_id);
         id
     }
 
-    /// A file of OneDrive whose content is not on disk: a row, and nothing in the backing
+    /// A file of the cloud whose content is not on disk: a row, and nothing in the backing
     /// directory.
-    pub(super) fn not_downloaded(&mut self, rel: &str, size: u64, onedrive_id: &str) -> LocalItemId {
+    pub(super) fn not_downloaded(&mut self, rel: &str, size: u64, cloud_id: &str) -> LocalItemId {
         let content = ContentVersion::ChangedHere { size, mtime: MTIME, mtime_nsec: 0, change_count: 1 };
         let id = self.make_row(rel, ItemKind::File, Some(content));
-        self.agree(id, onedrive_id);
+        self.agree(id, cloud_id);
         self.store.item_store().set_content_presence(id, ContentPresence::NotOnDisk).unwrap();
         assert_eq!(self.item(id).file_sync_state(), Some(FileSyncState::RemoteOnly));
         id
     }
 
-    /// A file of the item `onedrive_id` of the drive `drive`, the two sides agreeing: a clean
+    /// A file of the item `cloud_id` of the drive `drive`, the two sides agreeing: a clean
     /// copy on disk with the bytes `twin`, or one that is not downloaded.
-    pub(super) fn file_of_drive(&mut self, rel: &str, drive: &str, onedrive_id: &str, on_disk: bool) -> LocalItemId {
+    pub(super) fn file_of_drive(&mut self, rel: &str, drive: &str, cloud_id: &str, on_disk: bool) -> LocalItemId {
         let item = if on_disk { self.own_file(rel, b"twin") } else { self.make_row(rel, ItemKind::File, changed_here(4, 1)) };
         if on_disk {
-            self.mark_copy(rel, onedrive_id);
+            self.mark_copy(rel, cloud_id);
         }
-        self.agree_in(item, drive, onedrive_id);
+        self.agree_in(item, drive, cloud_id);
         if !on_disk {
             self.store.item_store().set_content_presence(item, ContentPresence::NotOnDisk).unwrap();
         }
@@ -256,16 +272,16 @@ impl Folder {
 
     /// A directory of the drive `drive`, on disk and in the rows: a shared folder is another
     /// drive's than the folder it is in.
-    pub(super) fn directory_of_drive(&mut self, rel: &str, drive: &str, onedrive_id: &str) -> LocalItemId {
+    pub(super) fn directory_of_drive(&mut self, rel: &str, drive: &str, cloud_id: &str) -> LocalItemId {
         let id = self.own_directory(rel);
-        self.mark_directory(rel, onedrive_id);
-        self.agree_in(id, drive, onedrive_id);
+        self.mark_directory(rel, cloud_id);
+        self.agree_in(id, drive, cloud_id);
         id
     }
 
     /// The item at `from` is moved to `to` as a rename through the mount does it: on disk,
-    /// and in its row. What was agreed on for it stays: an item of OneDrive in a directory
-    /// OneDrive does not have was moved into it, and its move is not sent.
+    /// and in its row. What was agreed on for it stays: an item of the cloud in a directory
+    /// the cloud does not have was moved into it, and its move is not sent.
     pub(super) fn move_through_the_mount(&mut self, from: &str, to: &str) {
         let item = self.id(from);
         // An item with nothing on disk is moved in its row alone.
@@ -277,52 +293,41 @@ impl Folder {
         self.store.item_store().apply(&LocalVersionChange::Moved { item, place, is_name_ignored }).unwrap();
     }
 
-    // OneDrive, and the plan.
+    // The cloud, and the plan.
 
-    /// What OneDrive has, as the rows say it: each item a listing would name, a directory
+    /// What the cloud has, as the rows say it: each item a listing would name, a directory
     /// before what is in it.
-    pub(super) fn list_onedrive(&mut self) -> Vec<Change> {
+    pub(super) fn list_cloud(&mut self) -> Vec<CloudChange> {
         let rows = self.rows();
-        let onedrive_id = |id: LocalItemId| rows.iter().find(|row| row.local_item_id == id).and_then(|row| row.onedrive_item.as_ref()).map(|reference| reference.item_id.as_str().to_owned());
+        let cloud_id = |id: LocalItemId| rows.iter().find(|row| row.local_item_id == id).and_then(|row| row.cloud_item.as_ref()).map(|reference| reference.item_id.as_str().to_owned());
         let mut listed = Vec::new();
         for row in &rows {
-            let (Some(reference), Some(onedrive)) = (&row.onedrive_item, &row.onedrive) else { continue };
-            let Some(place) = &onedrive.place else { continue };
-            let (size, mtime, quickxor, ctag) = match &onedrive.content {
-                Some(ContentVersion::Hashed { size, mtime, hash, ctag, .. }) => (*size, *mtime, hash.clone(), ctag.clone()),
-                _ => (0, 0, None, None),
-            };
-            let kind = if row.kind == ItemKind::Directory { Kind::Folder } else { Kind::File };
-            listed.push(Change::Upsert(Row {
-                id: reference.item_id.as_str().to_owned(),
-                parent_id: Some(onedrive_id(place.parent_local_item_id).expect("OneDrive has the directory it is in")),
-                name: place.name.to_str().unwrap().to_owned(),
-                kind,
-                size,
-                mtime,
-                etag: row.onedrive_etag.clone(),
-                ctag,
-                quickxor,
-                mime: None,
-                placement: Placement::Placed,
-            }));
+            let (Some(reference), Some(cloud)) = (&row.cloud_item, &row.cloud) else { continue };
+            let Some(place) = &cloud.place else { continue };
+            let content = (row.kind == ItemKind::File).then(|| match &cloud.content {
+                Some(ContentVersion::Hashed { size, mtime, hash, content_tag, .. }) => CloudContent { size: *size, mtime: *mtime, hash: hash.clone(), content_tag: content_tag.clone(), mime: None },
+                _ => CloudContent { size: 0, mtime: 0, hash: None, content_tag: None, mime: None },
+            });
+            let parent = cloud_id(place.parent_local_item_id).expect("the cloud has the directory it is in");
+            let listed_item = listed_state(reference.item_id.as_str(), Some(&parent), place.name.to_str().unwrap(), content, "");
+            listed.push(CloudChange::Present(CloudItemState { item_tag: row.cloud_item_tag.clone(), ..listed_item }));
         }
         listed
     }
 
     /// The store is lost and made again, as at a change of its schema: no row but the
-    /// root's. What OneDrive had, for the listing that follows the check.
-    pub(super) fn rebuild_store(&mut self) -> Vec<Change> {
-        let listed = self.list_onedrive();
+    /// root's. What the cloud had, for the listing that follows the check.
+    pub(super) fn rebuild_store(&mut self) -> Vec<CloudChange> {
+        let listed = self.list_cloud();
         self.store = store_with_listed_root();
         listed
     }
 
     /// A listing of changes that says `changes` in one page and ends.
-    pub(super) fn write_listing(&mut self, changes: &[Change]) {
+    pub(super) fn write_listing(&mut self, changes: &[CloudChange]) {
         let listing = self.store.item_store().begin_delta_listing().unwrap();
-        let outcome = self.store.item_store().write_listed_changes(listing.id, changes, listing.began_at_count, &ListingLink::DeltaLink("link".into())).unwrap();
-        assert!(outcome.is_link_written(), "the listing left something to read again: {outcome:?}");
+        let outcome = self.store.item_store().write_listed_changes(listing.id, changes, listing.began_at_count, &ChangePageEnd::UpToDate(ChangeCursor::new("link"))).unwrap();
+        assert!(outcome.is_cursor_written(), "the listing left something to read again: {outcome:?}");
     }
 
     /// The plan made from every row there is: the set is closed, nothing is left to ask
@@ -333,7 +338,7 @@ impl Folder {
         let items = self.store.item_store();
         let directories = || rows.iter().filter(|row| row.kind == ItemKind::Directory);
         let input = SyncPlanInput {
-            folder_visibility: rows.iter().filter(|row| row.onedrive.is_some()).map(|row| (row.local_item_id, items.find_folder_visibility(row.local_item_id).unwrap())).collect(),
+            folder_visibility: rows.iter().filter(|row| row.cloud.is_some()).map(|row| (row.local_item_id, items.find_folder_visibility(row.local_item_id).unwrap())).collect(),
             ignored_items: rows.iter().filter(|row| items.is_ignored(row.local_item_id).unwrap()).map(|row| row.local_item_id).collect(),
             name_refusals: Default::default(),
             items_open_for_writing: Default::default(),
@@ -342,9 +347,9 @@ impl Folder {
             destinations_of_running_steps: Default::default(),
             pinned_items: Default::default(),
             is_listing_under_way: items.find_listing_under_way().unwrap().is_some(),
-            is_onedrive_full: false,
+            is_cloud_full: false,
             computer_name: "pc".to_owned(),
-            places_taken_in_onedrive: Default::default(),
+            places_taken_in_cloud: Default::default(),
             items_left_by_uploads: Default::default(),
             temporary_names: Default::default(),
             own_upload_contents: Default::default(),
@@ -352,7 +357,7 @@ impl Folder {
             next_tries: Default::default(),
             sending_refusals: Default::default(),
             items_left_by_start_up_check: Default::default(),
-            onedrive_item_count_below: directories().map(|row| (row.local_item_id, items.list_below_in_onedrive(row.local_item_id).unwrap().len() as u64)).collect(),
+            cloud_item_count_below: directories().map(|row| (row.local_item_id, items.list_below_in_cloud(row.local_item_id).unwrap().len() as u64)).collect(),
             shown_item_count_in: directories().map(|row| (row.local_item_id, items.list_children(row.local_item_id).unwrap().len() as u64)).collect(),
             items: rows.clone(),
         };
@@ -360,11 +365,11 @@ impl Folder {
     }
 
     /// The promise of the check, asked of the plan: nothing was removed or moved through
-    /// the mount, so no step towards OneDrive is a removal or a move.
+    /// the mount, so no step towards the cloud is a removal or a move.
     pub(super) fn assert_plan_sends_no_removal_or_move(&mut self, said: &str) {
         let plan = self.plan();
         for step in &plan.steps {
-            let is_removal_or_move = matches!(step, SyncStep::OneDrive(OneDriveStep::SendMove { .. } | OneDriveStep::SendFileRemoval { .. } | OneDriveStep::SendDirectoryRemoval { .. }));
+            let is_removal_or_move = matches!(step, SyncStep::Cloud(CloudStep::SendMove { .. } | CloudStep::SendFileRemoval { .. } | CloudStep::SendDirectoryRemoval { .. }));
             assert!(!is_removal_or_move, "{said}: the plan sends what nobody did through the mount: {step:?}");
         }
     }
@@ -400,7 +405,7 @@ impl Folder {
 
     /// The rows say what the disk has: every entry on disk has a row at its path with its
     /// kind, and a file's with its size and time; every row whose content is on disk, and
-    /// every item OneDrive does not have, has its entry.
+    /// every item the cloud does not have, has its entry.
     pub(super) fn assert_rows_say_the_disk(&mut self) {
         self.assert_rows_say_the_disk_but(&[]);
     }
@@ -431,7 +436,7 @@ impl Folder {
                 continue;
             }
             let on_disk = fs::symlink_metadata(self.disk(&path)).ok();
-            if row.content_presence == ContentPresence::OnDisk || row.onedrive_item.is_none() {
+            if row.content_presence == ContentPresence::OnDisk || row.cloud_item.is_none() {
                 let on_disk = on_disk.unwrap_or_else(|| panic!("the row of {path:?} has no entry on disk: {row:?}"));
                 assert_eq!(on_disk.is_dir(), row.kind == ItemKind::Directory, "{path:?}");
             }
@@ -471,7 +476,7 @@ pub(super) fn content(row: &Item) -> Option<ContentVersion> {
 /// A folder with one of each thing the rows can say of a path, each as the disk has it.
 pub(super) fn folder_of_each() -> Folder {
     let mut f = folder();
-    f.onedrive_directory("docs", "D");
+    f.cloud_directory("docs", "D");
     f.copy("docs/a.txt", b"aaa", "A");
     f.not_downloaded("docs/remote.bin", 9, "R");
     f.own_directory("mine");
@@ -487,19 +492,19 @@ pub(super) fn left(findings: &DiskFindings) -> Vec<PathBuf> {
     left
 }
 
-/// The rows of the items OneDrive has, each with its binding: what no check may make less.
-pub(super) fn bindings(rows: &[Item]) -> Vec<(LocalItemId, OneDriveItemReference)> {
-    rows.iter().filter_map(|row| Some((row.local_item_id, row.onedrive_item.clone()?))).collect()
+/// The rows of the items the cloud has, each with its binding: what no check may make less.
+pub(super) fn bindings(rows: &[Item]) -> Vec<(LocalItemId, CloudItemReference)> {
+    rows.iter().filter_map(|row| Some((row.local_item_id, row.cloud_item.clone()?))).collect()
 }
 
-/// An item of OneDrive is at most not shown any more: after a check every binding there
+/// An item of the cloud is at most not shown any more: after a check every binding there
 /// was is still its item's, nothing of such an item is to be sent as removed or moved, and
 /// an item that is still shown is where it was.
-pub(super) fn assert_no_item_of_onedrive_is_removed_or_moved(before: &[Item], after: &[Item]) {
-    for row in before.iter().filter(|row| row.onedrive_item.is_some()) {
+pub(super) fn assert_no_item_of_cloud_is_removed_or_moved(before: &[Item], after: &[Item]) {
+    for row in before.iter().filter(|row| row.cloud_item.is_some()) {
         let now = after.iter().find(|now| now.local_item_id == row.local_item_id).unwrap_or_else(|| panic!("the row of an item of OneDrive is gone: {row:?}"));
-        assert_eq!(now.onedrive_item, row.onedrive_item, "a binding changed");
-        assert_eq!(now.onedrive, row.onedrive, "what OneDrive has changed");
+        assert_eq!(now.cloud_item, row.cloud_item, "a binding changed");
+        assert_eq!(now.cloud, row.cloud, "what OneDrive has changed");
         let place = |row: &Item| row.local.as_ref().and_then(|local| local.place.clone());
         match &now.local {
             Some(_) => {

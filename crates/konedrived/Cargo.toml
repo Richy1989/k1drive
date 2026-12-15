@@ -24,6 +24,7 @@ testing = []
 [dependencies]
 anyhow.workspace = true
 async-trait.workspace = true
+bytes.workspace = true
 dirs.workspace = true
 futures-util.workspace = true
 # The folder as a FUSE mount (`src/mount/`); `vendor/fuser` through the workspace's patch.
@@ -31,8 +32,10 @@ fuser = { version = "0.18", default-features = false }
 getrandom.workspace = true
 image.workspace = true
 konedrive-dbus = { path = "../konedrive-dbus" }
+konedrive-cloud = { path = "../konedrive-cloud" }
 konedrive-fs = { path = "../konedrive-fs" }
-konedrive-graph = { path = "../konedrive-graph" }
+konedrive-onedrive = { path = "../konedrive-onedrive" }
+konedrive-oauth = { path = "../konedrive-oauth" }
 konedrive-proxy = { path = "../konedrive-proxy" }
 konedrive-tree = { path = "../konedrive-tree" }
 libc.workspace = true
@@ -64,8 +67,10 @@ tempfile = { workspace = true, optional = true }
 konedrive-dbus = { path = "../konedrive-dbus", features = ["testing"] }
 # Tests only: the crate itself with its test support, for the tests under `tests/`.
 konedrived = { path = ".", features = ["testing"] }
-# Tests only: the secret store in memory and the pool's test helpers.
-konedrive-graph = { path = "../konedrive-graph", features = ["testing"] }
+# Tests only: the pool's test helpers.
+konedrive-cloud = { path = "../konedrive-cloud", features = ["testing"] }
+# Tests only: the secret store in memory, and a token seeded without a sign-in.
+konedrive-oauth = { path = "../konedrive-oauth", features = ["testing"] }
 # Tests only: the store's test helpers (`konedrive_tree::off_runtime` and the bench's).
 konedrive-tree = { path = "../konedrive-tree", features = ["testing"] }
 tempfile.workspace = true

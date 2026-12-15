@@ -15,7 +15,7 @@
 //! - *A move and a set-aside are undone on disk*: the entry goes back where the row says
 //!   it is. The record does not say whose change it was, a program's or a step's of the
 //!   plan, and their rows differ (a set-aside is a removal for one and the taking of
-//!   OneDrive's content for another); the row as it stands is right for all of them once
+//!   The cloud's content for another); the row as it stands is right for all of them once
 //!   the disk is as it was, and the plan or the person does the change again. No row of an
 //!   item is moved or removed by a record.
 //! - *An entry is moved back only where the row says the item has an entry on disk*: what

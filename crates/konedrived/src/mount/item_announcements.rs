@@ -33,7 +33,7 @@ pub(crate) enum ItemAnnouncement {
     ContentChanged { item: LocalItemId, place: ItemPlace },
     /// What the mount answers as the sync mark or the pin of `item`, a file or a
     /// directory at `place`, changed (`user.konedrive.sync`, `user.konedrive.pin`): a step
-    /// towards OneDrive began or ended for it, the plan's answer for it turned to or from
+    /// towards the cloud began or ended for it, the plan's answer for it turned to or from
     /// a wait for the user, a pin was set or taken off. Its content did not change:
     /// nothing the kernel cached of it is dropped.
     MarksChanged { item: LocalItemId, place: ItemPlace },

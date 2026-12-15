@@ -3,8 +3,8 @@
 
 use super::*;
 
-fn record(item: LocalItemId, onedrive_item: Option<&str>, request: RecordedRequest, sent_at: i64) -> RequestRecord {
-    RequestRecord { item, onedrive_item: onedrive_item.map(reference), request, sent_at }
+fn record(item: LocalItemId, cloud_item: Option<&str>, request: RecordedRequest, sent_at: i64) -> RequestRecord {
+    RequestRecord { item, cloud_item: cloud_item.map(reference), request, sent_at }
 }
 
 /// Every kind of request is read back as it was written, a name that is not UTF-8 among
@@ -29,7 +29,7 @@ fn each_kind_of_request_is_read_back_as_written_in_the_order_sent() {
     }
     assert_eq!(store.read_items(|items| items.list_request_records(10)).unwrap(), records);
     assert_eq!(store.read_items(|items| items.list_request_records(2)).unwrap(), records[..2]);
-    let destinations: Vec<Option<OneDriveItemReference>> = records.iter().map(|record| record.request.destination().cloned()).collect();
+    let destinations: Vec<Option<CloudItemReference>> = records.iter().map(|record| record.request.destination().cloned()).collect();
     assert_eq!(destinations, [Some(reference("D")), Some(reference("D")), None, Some(reference("E")), None, None]);
 }
 

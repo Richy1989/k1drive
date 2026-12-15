@@ -84,7 +84,7 @@ pub(super) struct Kept {
     pub(crate) source: Option<Arc<dyn ContentSource>>,
     /// The folder's tree lock (`docs/design/mount.md` §2.3): every job of the mount's
     /// write-operation thread runs under it, and so does the commit of a step towards
-    /// OneDrive; the listing takes none. One for as long as the folder is recorded, so that
+    /// the cloud; the listing takes none. One for as long as the folder is recorded, so that
     /// what took it before a sync was started again still keeps the new sync's commits out.
     pub(crate) tree_lock: Arc<tokio::sync::Mutex<()>>,
     /// What the folder's sync left when it was stopped: the store, the mount — still
@@ -146,7 +146,7 @@ impl Down {
     }
 }
 
-/// Whether the sync of a OneDrive folder that is up runs. A running sync is what the
+/// Whether the sync of a cloud folder that is up runs. A running sync is what the
 /// start answered (`sync_tasks::start_order::StartedFolder`), held whole; a stopped one
 /// left its parts in the folder's record (`Kept::parts`, `KeptFolderParts`).
 pub(super) enum Sync {
@@ -154,7 +154,7 @@ pub(super) enum Sync {
     Running(Box<StartedFolder>),
 }
 
-/// Why a OneDrive folder's sync does not run.
+/// Why a cloud folder's sync does not run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Why {
     /// Nothing has started it yet: the folder came up a moment ago.
@@ -329,15 +329,15 @@ pub(super) struct View {
     /// take-down or a Forget closes the store: each holds it open.
     pub(crate) parts: Option<KeptFolderParts>,
     /// The poll of a RUNNING sync (`SyncTasks::poll`): what asks its listing for a cycle
-    /// and has its live socket looked at again, for the callers that are not async and
+    /// and has its push channel looked at again, for the callers that are not async and
     /// hold no lock of the folder (`show_pause`, `refresh_now`, `nudge`). `None` while no
     /// sync runs.
     pub(crate) poll: Option<crate::listing::listing_poller::ListingPollHandle>,
-    /// What holds the sending of a RUNNING sync, and whether its OneDrive is full: `None`
+    /// What holds the sending of a RUNNING sync, and whether its cloud is full: `None`
     /// while no sync runs — the queue's answers then say them as not known
     /// (`upload_queue::describe_stopped_sync`).
     pub(crate) sending_holds: Option<Arc<crate::sync_parts::sending_holds::SendingHolds>>,
-    pub(crate) onedrive_space: Option<Arc<crate::sync_parts::onedrive_space::OneDriveSpace>>,
+    pub(crate) cloud_space: Option<Arc<crate::sync_parts::cloud_space::CloudSpace>>,
     pub(crate) sync: SyncView,
 }
 
@@ -526,7 +526,7 @@ impl Drop for CutWaiter {
 /// `hold_unsent_changes` each hold one for the whole of their switch, so neither sees the
 /// other half done, and the mode applied is the one the account says when the lock is
 /// held. A step towards the folder waits for the folder's lease — a read of this lock —
-/// while one is held, and is not cut; no step towards OneDrive and no listing waits for
+/// while one is held, and is not cut; no step towards the cloud and no listing waits for
 /// it. Whoever holds one must not stop or start the sync: that is [`Stopped`]'s.
 ///
 /// Dropped, it publishes the state as a `Stopped` does: `Writable`, the view, and the
@@ -596,7 +596,7 @@ impl SyncService {
                 view.sync = SyncView::Stopped(None);
                 view.poll = None;
                 view.sending_holds = None;
-                view.onedrive_space = None;
+                view.cloud_space = None;
                 true
             }
             _ => false,

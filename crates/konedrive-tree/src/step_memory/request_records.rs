@@ -1,11 +1,11 @@
-//! The requests that change OneDrive and are not settled yet: the table `request_records`,
+//! The requests that change the cloud and are not settled yet: the table `request_records`,
 //! one row for each item a step sent a request about, written BEFORE the request leaves
-//! and kept until its answer was committed or what became of it was read from OneDrive
-//! (`docs/design/sync.md` §7.4: every request that changes OneDrive with one answer is on
+//! and kept until its answer was committed or what became of it was read from the cloud
+//! (`docs/design/sync.md` §7.4: every request that changes the cloud with one answer is on
 //! record before it leaves).
 //!
 //! A record says what the request asked — which item, into which directory, under which
-//! name, which content by its hash —: enough to tell from OneDrive whether it went through
+//! name, which content by its hash —: enough to tell from the cloud whether it went through
 //! with no step running any more, after a stop or a kill of the daemon. While a record
 //! stands its item is busy to the plan, and the directory it was sent into is a
 //! destination no removal is sent for: the plan's input reads them beside the running
@@ -28,32 +28,32 @@ use rusqlite::{params, Connection};
 
 use super::memory_row::name_value;
 use crate::item_store::{find_item, refuse};
-use crate::model::{DriveId, LocalItemId, OneDriveItemId, OneDriveItemReference};
+use crate::model::{ContentHash, DriveId, LocalItemId, CloudItemId, CloudItemReference};
 use crate::path_column::path_from;
 use crate::TreeError;
 
-/// What a request asked of OneDrive.
+/// What a request asked of the cloud.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RecordedRequest {
     /// A directory made in `parent` under `name`.
-    MakeDirectory { parent: OneDriveItemReference, name: OsString },
-    /// A file with the content of `sent_hash` (QuickXorHash, base64) made in `parent`
+    MakeDirectory { parent: CloudItemReference, name: OsString },
+    /// A file with the content of `sent_hash` (the cloud's hash of it) made in `parent`
     /// under `name` by one request: an empty file.
-    SendNewFile { parent: OneDriveItemReference, name: OsString, sent_hash: String },
+    SendNewFile { parent: CloudItemReference, name: OsString, sent_hash: ContentHash },
     /// The content of `sent_hash` sent into the item by one request: an empty content.
-    SendContent { sent_hash: String },
+    SendContent { sent_hash: ContentHash },
     /// The item sent into `parent` under `name`.
-    SendMove { parent: OneDriveItemReference, name: OsString },
+    SendMove { parent: CloudItemReference, name: OsString },
     /// The removal of a file.
     SendFileRemoval,
-    /// The removal of a directory with all OneDrive has in it.
+    /// The removal of a directory with all the cloud has in it.
     SendDirectoryRemoval,
 }
 
 impl RecordedRequest {
-    /// The directory of OneDrive the request sends its item into, when it sends one into
+    /// The directory of the cloud the request sends its item into, when it sends one into
     /// a directory.
-    pub fn destination(&self) -> Option<&OneDriveItemReference> {
+    pub fn destination(&self) -> Option<&CloudItemReference> {
         match self {
             RecordedRequest::MakeDirectory { parent, .. } | RecordedRequest::SendNewFile { parent, .. } | RecordedRequest::SendMove { parent, .. } => Some(parent),
             RecordedRequest::SendContent { .. } | RecordedRequest::SendFileRemoval | RecordedRequest::SendDirectoryRemoval => None,
@@ -77,9 +77,9 @@ impl RecordedRequest {
 pub struct RequestRecord {
     /// The item whose step sent the request.
     pub item: LocalItemId,
-    /// The item of OneDrive the request was about, as the row was bound when it left; none
+    /// The item of the cloud the request was about, as the row was bound when it left; none
     /// for a request that makes a new item.
-    pub onedrive_item: Option<OneDriveItemReference>,
+    pub cloud_item: Option<CloudItemReference>,
     pub request: RecordedRequest,
     /// When the record was written, Unix seconds.
     pub sent_at: i64,
@@ -89,10 +89,10 @@ pub struct RequestRecord {
 pub(super) fn schema() -> &'static str {
     "CREATE TABLE request_records (
          local_item_id INTEGER PRIMARY KEY, kind TEXT NOT NULL,
-         onedrive_drive_id TEXT, onedrive_item_id TEXT,
+         cloud_drive_id TEXT, cloud_item_id TEXT,
          parent_drive_id TEXT, parent_item_id TEXT, name, sent_hash TEXT,
          sent_at INTEGER NOT NULL,
-         CHECK ((onedrive_drive_id IS NULL) = (onedrive_item_id IS NULL)),
+         CHECK ((cloud_drive_id IS NULL) = (cloud_item_id IS NULL)),
          CHECK ((parent_drive_id IS NULL) = (parent_item_id IS NULL)));"
 }
 
@@ -113,14 +113,14 @@ pub(super) fn remember_record(conn: &Connection, record: &RequestRecord) -> Resu
         RecordedRequest::SendFileRemoval | RecordedRequest::SendDirectoryRemoval => (None, None, None),
     };
     conn.prepare_cached(
-        "INSERT OR REPLACE INTO request_records (local_item_id, kind, onedrive_drive_id, onedrive_item_id, parent_drive_id, parent_item_id, name, sent_hash, sent_at)
+        "INSERT OR REPLACE INTO request_records (local_item_id, kind, cloud_drive_id, cloud_item_id, parent_drive_id, parent_item_id, name, sent_hash, sent_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
     )?
     .execute(params![
         record.item.as_i64(),
         record.request.kind(),
-        record.onedrive_item.as_ref().map(|item| item.drive_id.as_str()),
-        record.onedrive_item.as_ref().map(|item| item.item_id.as_str()),
+        record.cloud_item.as_ref().map(|item| item.drive_id.as_str()),
+        record.cloud_item.as_ref().map(|item| item.item_id.as_str()),
         parent.map(|parent| parent.drive_id.as_str()),
         parent.map(|parent| parent.item_id.as_str()),
         name.map(|name| name_value(name)),
@@ -146,19 +146,19 @@ pub(super) fn forget_record(conn: &Connection, item: LocalItemId) -> Result<(), 
     Ok(())
 }
 
-fn reference_from(drive_id: Option<String>, item_id: Option<String>) -> Option<OneDriveItemReference> {
-    Some(OneDriveItemReference { drive_id: DriveId::new(drive_id?)?, item_id: OneDriveItemId::new(item_id?) })
+fn reference_from(drive_id: Option<String>, item_id: Option<String>) -> Option<CloudItemReference> {
+    Some(CloudItemReference { drive_id: DriveId::new(drive_id?)?, item_id: CloudItemId::new(item_id?) })
 }
 
 /// A row as a record; none for a row that cannot be read as one (a kind this version does
 /// not know, a place that is not whole).
 fn record_from(row: &rusqlite::Row<'_>) -> rusqlite::Result<Option<RequestRecord>> {
     let kind: String = row.get(1)?;
-    let onedrive_item = reference_from(row.get(2)?, row.get(3)?);
+    let cloud_item = reference_from(row.get(2)?, row.get(3)?);
     let parent = reference_from(row.get(4)?, row.get(5)?);
     let name_column = row.get_ref(6)?;
     let name = (name_column != rusqlite::types::ValueRef::Null).then(|| path_from(name_column).into_os_string());
-    let sent_hash: Option<String> = row.get(7)?;
+    let sent_hash = row.get::<_, Option<String>>(7)?.map(ContentHash::new);
     let request = match (kind.as_str(), parent, name, sent_hash) {
         ("make-directory", Some(parent), Some(name), _) => RecordedRequest::MakeDirectory { parent, name },
         ("send-new-file", Some(parent), Some(name), Some(sent_hash)) => RecordedRequest::SendNewFile { parent, name, sent_hash },
@@ -168,13 +168,13 @@ fn record_from(row: &rusqlite::Row<'_>) -> rusqlite::Result<Option<RequestRecord
         ("send-directory-removal", ..) => RecordedRequest::SendDirectoryRemoval,
         _ => return Ok(None),
     };
-    Ok(Some(RequestRecord { item: LocalItemId::new(row.get(0)?), onedrive_item, request, sent_at: row.get(8)? }))
+    Ok(Some(RequestRecord { item: LocalItemId::new(row.get(0)?), cloud_item, request, sent_at: row.get(8)? }))
 }
 
 /// Up to `limit` records that stand, the one written first first.
 pub(crate) fn list_records(conn: &Connection, limit: usize) -> Result<Vec<RequestRecord>, TreeError> {
     let mut statement = conn.prepare_cached(
-        "SELECT local_item_id, kind, onedrive_drive_id, onedrive_item_id, parent_drive_id, parent_item_id, name, sent_hash, sent_at
+        "SELECT local_item_id, kind, cloud_drive_id, cloud_item_id, parent_drive_id, parent_item_id, name, sent_hash, sent_at
            FROM request_records ORDER BY sent_at, local_item_id LIMIT ?1",
     )?;
     let records = statement.query_map([i64::try_from(limit).unwrap_or(i64::MAX)], record_from)?;

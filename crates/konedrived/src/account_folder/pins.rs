@@ -15,7 +15,7 @@ impl SyncService {
     /// above it pins gets no mark of its own, and loses the exception it had. The mark is
     /// written first and the downloads follow, so a crash in between loses nothing: the
     /// next sweep finds them. Every path is checked before any is pinned: one outside the
-    /// folder, or one OneDrive has no item for, refuses the call.
+    /// folder, or one cloud has no item for, refuses the call.
     pub async fn pin(&self, paths: &[PathBuf]) -> Result<u32, SyncError> {
         self.check_pinnable(paths).await?;
         self.set_pins(paths, true).await

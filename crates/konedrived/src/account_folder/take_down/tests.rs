@@ -254,7 +254,7 @@ fn what_is_unsent_is_counted_through_the_open_store_of_a_folder_whose_sync_does_
     let fixture = ItemFixture::new();
     fixture.make_own_file("a.txt", b"one");
     fixture.make_own_file("b.txt", b"two");
-    let sent = fixture.show_onedrive_file("sent.txt", b"as in onedrive");
+    let sent = fixture.show_cloud_file("sent.txt", b"as in onedrive");
     fixture.remove_here(sent.local_item_id).expect("a removal to send");
     fixture.runtime().block_on(async {
         let (service, _clock) = make_service();

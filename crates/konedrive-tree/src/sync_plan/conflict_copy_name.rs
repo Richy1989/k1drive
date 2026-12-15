@@ -1,5 +1,5 @@
 //! The name of a conflict copy: the name the user's own item is renamed to here when another
-//! item has, or takes, the name it had, chosen free on both sides as OneDrive compares
+//! item has, or takes, the name it had, chosen free on both sides as the cloud compares
 //! names (`docs/design/writes.md` §5).
 
 use std::ffi::{OsStr, OsString};
@@ -41,7 +41,7 @@ pub(crate) fn list_conflict_copy_names<'a>(name: &'a OsStr, computer_name: &'a s
 }
 
 /// The first conflict copy's name of `name` that `is_taken` does not say is taken, as
-/// OneDrive compares names; `None` when [`CONFLICT_COPY_NAME_TRIES`] names are all taken.
+/// the cloud compares names; `None` when [`CONFLICT_COPY_NAME_TRIES`] names are all taken.
 pub(crate) fn find_free_conflict_copy_name(name: &OsStr, computer_name: &str, is_taken: impl Fn(&FoldedName) -> bool) -> Option<OsString> {
     list_conflict_copy_names(name, computer_name).find(|candidate| !is_taken(&FoldedName::of(candidate)))
 }

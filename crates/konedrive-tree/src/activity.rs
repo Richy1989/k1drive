@@ -41,14 +41,14 @@ activity_kinds! {
     /// A file's space was freed up: `Dehydrate`, or `FreeUpSpace` for the
     /// whole folder at once. Detail: how much.
     Freed => "freed",
-    /// Added in OneDrive, and shown here.
+    /// Added in the cloud, and shown here.
     Added => "added",
-    /// Changed in OneDrive: the file here takes the new content, and a downloaded copy
+    /// Changed in the cloud: the file here takes the new content, and a downloaded copy
     /// goes.
     Updated => "updated",
-    /// Removed from OneDrive, and so from here.
+    /// Removed from the cloud, and so from here.
     Removed => "removed",
-    /// Moved or renamed in OneDrive. Detail: where it was.
+    /// Moved or renamed in the cloud. Detail: where it was.
     Moved => "moved",
     /// The folder began to be filled for the first time: its first listing. One event
     /// for the whole folder, in place of one per item shown. The path is the folder.
@@ -58,14 +58,14 @@ activity_kinds! {
     /// A local version moved out of the way. The path is where
     /// it was; the detail, where it is now.
     Conflict => "conflict",
-    /// A directory could not be removed here because it holds in OneDrive items that
-    /// cannot be shown here: it is to be removed in OneDrive. The path is the directory.
+    /// A directory could not be removed here because it holds in the cloud items that
+    /// cannot be shown here: it is to be removed in the cloud. The path is the directory.
     NotRemovedHere => "not-removed-here",
-    /// A name could not be given here, by a make or a rename, because OneDrive has an item
-    /// under it, as OneDrive compares names, that the folder cannot show (a OneNote
-    /// notebook…): that item is to be renamed in OneDrive. The path is the name asked for;
+    /// A name could not be given here, by a make or a rename, because the cloud has an item
+    /// under it, as the cloud compares names, that the folder cannot show (a OneNote
+    /// notebook…): that item is to be renamed in the cloud. The path is the name asked for;
     /// the detail, the item's reason (`SkipReason::as_str`).
-    NameTakenInOneDrive => "name-taken-in-onedrive",
+    NameTakenInCloud => "name-taken-in-onedrive",
     /// The folder's store was of an older version and was made anew, and something the
     /// user misses went with it: pins, changes that were not sent and are not on disk,
     /// uploads under way. Once, at the start that made it anew. The path is the folder;
@@ -74,18 +74,18 @@ activity_kinds! {
     /// A download that failed: one a program's read or open asked for, or `Hydrate`. Detail: why,
     /// as a code (`konedrive_dbus::DownloadFailure`): `no-disk-space` when the disk is full.
     Failed => "failed",
-    /// Content made or changed here went up to OneDrive (a folder made
+    /// Content made or changed here went up to the cloud (a folder made
     /// here too). Detail: its size, or "folder".
     Uploaded => "uploaded",
-    /// Moved or renamed here, and so in OneDrive. Detail: where it was.
+    /// Moved or renamed here, and so in the cloud. Detail: where it was.
     CloudMoved => "cloud-moved",
-    /// Deleted here, and so in OneDrive, to its recycle bin.
+    /// Deleted here, and so in the cloud, to its recycle bin.
     CloudDeleted => "cloud-deleted",
     /// A change made here that cannot go up until the user acts (a name
-    /// OneDrive refuses, OneDrive full, a sign-in without write access):
+    /// the cloud refuses, the cloud full, a sign-in without write access):
     /// once per change and reason. Detail: the reason.
     UploadFailed => "upload-failed",
-    /// OneDrive's version was kept, or put back, where both sides changed
+    /// The cloud's version was kept, or put back, where both sides changed
     /// one item (`docs/design/sync.md` §6.4). Detail: why.
     Restored => "restored",
     /// Made here, then removed here before its upload finished: it never

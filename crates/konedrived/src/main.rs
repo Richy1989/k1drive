@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use konedrived::daemon::manager::Options;
 use konedrived::config::Paths;
-use konedrive_graph::oauth::Endpoints;
+use konedrive_onedrive::sign_in::Endpoints;
 use konedrived::account::secret::SecretServiceWallet;
 use konedrived::daemon::stop;
 use konedrived::desktop::baloo::Baloo;
@@ -20,7 +20,7 @@ async fn main() -> anyhow::Result<()> {
         println!("{}", line("konedrived", VERSION, COMMIT));
         return Ok(());
     }
-    // What the unit runs after the daemon's end, however it ended: a folder that shows OneDrive
+    // What the unit runs after the daemon's end, however it ended: a folder that shows the cloud
     // loses the mount the daemon left on it, and is locked.
     if std::env::args().nth(1).is_some_and(|arg| arg == "--tidy") {
         let folders = konedrived::mount::tidy_served_folders(&Paths::from_xdg()?.config_file);
@@ -43,7 +43,7 @@ async fn main() -> anyhow::Result<()> {
         endpoints: Endpoints::microsoft(),
         wallet: Arc::new(SecretServiceWallet::new()),
         sign_in_timeout: SIGN_IN_TIMEOUT,
-        // Keep KDE's Baloo indexer out of a fresh OneDrive folder: the one
+        // Keep KDE's Baloo indexer out of a fresh account's folder: the one
         // place that installs the real `balooctl6`.
         baloo: Baloo::default,
         thumbnails: Some(paths.thumbnails.clone()),
@@ -70,7 +70,7 @@ async fn main() -> anyhow::Result<()> {
     // Every account holds back by itself on a metered connection or on battery, as its
     // settings say (`conditions`). With no system bus it has nothing to follow, and ends.
     tasks.spawn("the watcher of power and metering", stop::Need::WhileItCan, konedrived::conditions::watch(Arc::clone(&registry)));
-    // Every OneDrive folder is brought up to date the moment the network is back.
+    // Every account's folder is brought up to date the moment the network is back.
     tasks.spawn("the network's watcher", stop::Need::WhileItCan, konedrived::conditions::network::watch(Arc::clone(&registry)));
 
     tracing::info!("konedrived ready");

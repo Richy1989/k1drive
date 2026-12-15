@@ -42,13 +42,13 @@ fn the_detail_of_a_freed_event_counts_files_and_says_the_size() {
 #[test]
 fn a_clean_copy_is_freed_and_a_change_that_is_not_uploaded_refuses_the_free_up() {
     let fixture = ItemFixture::new();
-    let clean = fixture.show_onedrive_file("clean.txt", b"clean content");
+    let clean = fixture.show_cloud_file("clean.txt", b"clean content");
     fixture.land_copy(clean.local_item_id, b"clean content");
-    let changed = fixture.show_onedrive_file("changed.txt", b"as in onedrive");
+    let changed = fixture.show_cloud_file("changed.txt", b"as in onedrive");
     fixture.land_copy(changed.local_item_id, b"as in onedrive");
     fixture.change_file_here(changed.local_item_id, b"changed here, longer");
-    fixture.show_onedrive_file("online.txt", b"not here");
-    let pinned = fixture.show_onedrive_file("pinned.txt", b"kept here");
+    fixture.show_cloud_file("online.txt", b"not here");
+    let pinned = fixture.show_cloud_file("pinned.txt", b"kept here");
     fixture.land_copy(pinned.local_item_id, b"kept here");
     let path = |name: &str| fixture.disk_path(name);
     fixture.runtime().block_on(async {
@@ -89,9 +89,9 @@ fn a_clean_copy_is_freed_and_a_change_that_is_not_uploaded_refuses_the_free_up()
 #[test]
 fn a_file_in_a_pinned_folder_is_freed_up_and_the_folder_stays_pinned() {
     let fixture = ItemFixture::new();
-    fixture.show_onedrive_directory("docs");
+    fixture.show_cloud_directory("docs");
     for name in ["docs/big.iso", "docs/kept.txt"] {
-        let file = fixture.show_onedrive_file(name, b"content");
+        let file = fixture.show_cloud_file(name, b"content");
         fixture.land_copy(file.local_item_id, b"content");
     }
     let path = |name: &str| fixture.disk_path(name);
@@ -134,17 +134,17 @@ fn a_file_in_a_pinned_folder_is_freed_up_and_the_folder_stays_pinned() {
 #[test]
 fn a_free_up_of_a_file_the_pin_alone_was_downloading_leaves_it_not_on_disk() {
     let fixture = ItemFixture::new();
-    let pinned = fixture.show_onedrive_file("big.iso", b"a large file");
-    let onedrive_id = pinned.onedrive_item.as_ref().expect("an item of OneDrive").item_id.as_str().to_owned();
+    let pinned = fixture.show_cloud_file("big.iso", b"a large file");
+    let cloud_id = pinned.cloud_item.as_ref().expect("an item of OneDrive").item_id.as_str().to_owned();
     let source = fixture.fixture_content_source();
-    source.hold(&onedrive_id);
+    source.hold(&cloud_id);
     let path = fixture.disk_path("big.iso");
     fixture.runtime().block_on(async {
         let graph = fixture.start_fake_onedrive().await;
         let (service, _clock) = make_service_with_drive(&fixture, graph.client());
         stage_running_sync(&service, &fixture, graph.client()).await;
         service.pin(&[path.clone()]).await.unwrap();
-        wait_until("the plan's download fetches", || source.list_fetches().iter().any(|fetch| fetch.onedrive_item_id == onedrive_id)).await;
+        wait_until("the plan's download fetches", || source.list_fetches().iter().any(|fetch| fetch.cloud_item_id == cloud_id)).await;
 
         let freed = service.free_up(&[path.clone()]).await.unwrap();
         assert_eq!((freed.files, freed.bytes, freed.pinned), (0, 0, 0));
@@ -159,7 +159,7 @@ fn a_free_up_of_a_file_the_pin_alone_was_downloading_leaves_it_not_on_disk() {
             }
         });
         given_back.await.expect("the unfinished file of the download given up is given back");
-        source.let_go(&onedrive_id);
+        source.let_go(&cloud_id);
         // An aborted download is dropped by the runtime in its own time: given that time, nothing of it lands.
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         assert_eq!(fixture.read_disk_file("big.iso"), None);

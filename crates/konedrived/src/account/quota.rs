@@ -1,14 +1,14 @@
 //! The quota of one account's drive: one copy, served by `org.konedrive.Account`
 //! (`QuotaUsed`, `QuotaTotal`, `QuotaRemaining`, `QuotaState`), whoever reads it — the
 //! account's info (a sign-in, `RefreshInfo`) or the uploads' space check (`Folder.Refresh`, a
-//! refused upload, the check every 30 minutes, `sync_parts::onedrive_space`). Between two reads the
+//! refused upload, the check every 30 minutes, `sync_parts::cloud_space`). Between two reads the
 //! bytes uploaded come off `QuotaRemaining` and are added to `QuotaUsed`. Its figures
 //! ([`QuotaFigures`]) are kept in the account's state ([`AccountSnapshot`]), and cached in
 //! `account.json` at every read.
 
 use std::sync::Arc;
 
-use konedrive_graph::drive::DriveQuota;
+use konedrive_cloud::{Quota as CloudQuota, QuotaState};
 use serde::{Deserialize, Serialize};
 
 use crate::clock::unix_now;
@@ -26,7 +26,7 @@ pub struct QuotaFigures {
     /// `QuotaTotal`; 0 until read.
     #[serde(rename = "quota_total")]
     pub total: u64,
-    /// `QuotaRemaining`: Graph's `remaining`, less what went up since.
+    /// `QuotaRemaining`: the cloud's `remaining`, less what went up since.
     #[serde(default, rename = "quota_remaining")]
     pub remaining: u64,
     /// `QuotaState`: `normal`, `nearing`, `critical` or `exceeded`; empty until read.
@@ -38,9 +38,9 @@ pub struct QuotaFigures {
 }
 
 impl QuotaFigures {
-    /// `quota`, read at `at`: `used` and `total` when Graph gave them (a total of 0 is none
-    /// given), `remaining` and `state` likewise.
-    pub(crate) fn read(&mut self, quota: &DriveQuota, at: i64) {
+    /// `quota`, read at `at`: `used` and `total` when the cloud gave them (a total of 0 is
+    /// none given), `remaining` and `state` likewise.
+    pub(crate) fn read(&mut self, quota: &CloudQuota, at: i64) {
         if quota.total > 0 {
             self.total = quota.total;
             self.used = quota.used;
@@ -48,8 +48,8 @@ impl QuotaFigures {
         if let Some(remaining) = quota.remaining {
             self.remaining = remaining;
         }
-        if !quota.state.is_empty() {
-            self.state = quota.state.clone();
+        if quota.state != QuotaState::NotSaid {
+            self.state = quota.state.as_str().to_owned();
         }
         self.read_at = at;
     }
@@ -64,12 +64,12 @@ impl QuotaFigures {
     }
 
     /// The figures as a read gives them.
-    pub(crate) fn as_drive_quota(&self) -> DriveQuota {
-        DriveQuota {
+    pub(crate) fn as_cloud_quota(&self) -> CloudQuota {
+        CloudQuota {
             total: self.total,
             used: self.used,
             remaining: (self.read_at > 0).then_some(self.remaining),
-            state: self.state.clone(),
+            state: QuotaState::parse(&self.state),
         }
     }
 }
@@ -104,12 +104,12 @@ impl Quota {
 
     /// A read of the quota, now: every figure it gave replaces the last one, and what it did
     /// not give keeps its last value.
-    pub(crate) fn read(&self, quota: &DriveQuota) {
+    pub(crate) fn read(&self, quota: &CloudQuota) {
         self.read_at(quota, unix_now());
     }
 
     /// As [`read`](Self::read), made at `at` (unix seconds).
-    pub(crate) fn read_at(&self, quota: &DriveQuota, at: i64) {
+    pub(crate) fn read_at(&self, quota: &CloudQuota, at: i64) {
         self.state.update(|s| s.quota.read(quota, at));
         if let Some(keep) = &self.keep {
             keep(&self.state.get());
@@ -118,9 +118,9 @@ impl Quota {
 
     /// The last read, if it was made within `seconds` of now: what a refusal of another
     /// upload may use instead of asking again. Its figures are the quota's now.
-    pub(crate) fn read_within(&self, seconds: i64) -> Option<DriveQuota> {
+    pub(crate) fn read_within(&self, seconds: i64) -> Option<CloudQuota> {
         let quota = self.state.get().quota;
-        (quota.read_at > 0 && unix_now() - quota.read_at < seconds).then(|| quota.as_drive_quota())
+        (quota.read_at > 0 && unix_now() - quota.read_at < seconds).then(|| quota.as_cloud_quota())
     }
 
     /// `bytes` went up: they come off what is left and are added to what is used, once a read

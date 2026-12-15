@@ -40,9 +40,9 @@ struct Race {
     fixture: ItemFixture,
     steps: Arc<FolderSteps>,
     numbers: Numbers,
-    /// The paths OneDrive has files at that no listing moved or removed yet.
-    onedrive_files: Vec<String>,
-    /// The bytes a program put into a file here that OneDrive does not have as such: they
+    /// The paths the cloud has files at that no listing moved or removed yet.
+    cloud_files: Vec<String>,
+    /// The bytes a program put into a file here that the cloud does not have as such: they
     /// must be on disk under the item's name whatever a step does.
     own_contents: BTreeMap<LocalItemId, Vec<u8>>,
     /// The steps a plan made at some moment, run later or never.
@@ -55,17 +55,17 @@ struct Race {
 impl Race {
     fn new(seed: u64) -> Self {
         let fixture = ItemFixture::new();
-        fixture.show_onedrive_directory("d1");
-        fixture.show_onedrive_directory("d2");
+        fixture.show_cloud_directory("d1");
+        fixture.show_cloud_directory("d2");
         let steps = make_steps(&fixture);
-        // Files of OneDrive whose copies are on disk from the start.
-        let mut onedrive_files = Vec::new();
+        // Files of the cloud whose copies are on disk from the start.
+        let mut cloud_files = Vec::new();
         for path in ["c1", "d1/c2", "d2/c3"] {
-            let shown = fixture.show_onedrive_file(path, path.as_bytes());
+            let shown = fixture.show_cloud_file(path, path.as_bytes());
             fixture.land_copy(shown.local_item_id, path.as_bytes());
-            onedrive_files.push(path.to_owned());
+            cloud_files.push(path.to_owned());
         }
-        Race { fixture, steps, numbers: Numbers(seed | 1), onedrive_files, own_contents: BTreeMap::new(), planned: Vec::new(), name_count: 0, written_count: 0, refused_count: 0 }
+        Race { fixture, steps, numbers: Numbers(seed | 1), cloud_files, own_contents: BTreeMap::new(), planned: Vec::new(), name_count: 0, written_count: 0, refused_count: 0 }
     }
 
     fn make_path(&mut self, prefix: &str) -> String {
@@ -90,35 +90,35 @@ impl Race {
         self.fixture.read_rows(move |reader| reader.find_path(item)).expect("a shown item has a path").to_string_lossy().into_owned()
     }
 
-    // What OneDrive does, told by a listing.
+    // What the cloud does, told by a listing.
 
     fn list_new_file(&mut self) {
         let (path, content) = (self.make_path("f"), self.make_content());
-        self.fixture.list_onedrive_file(&path, &content);
-        self.onedrive_files.push(path);
+        self.fixture.list_cloud_file(&path, &content);
+        self.cloud_files.push(path);
     }
 
     fn list_changed_content(&mut self) {
-        let Some(path) = self.numbers.pick(&self.onedrive_files).cloned() else { return };
+        let Some(path) = self.numbers.pick(&self.cloud_files).cloned() else { return };
         let content = self.make_content();
-        self.fixture.list_onedrive_file(&path, &content);
+        self.fixture.list_cloud_file(&path, &content);
     }
 
     fn list_move(&mut self) {
-        if self.onedrive_files.is_empty() {
+        if self.cloud_files.is_empty() {
             return;
         }
-        let from = self.onedrive_files.swap_remove(self.numbers.below(self.onedrive_files.len()));
+        let from = self.cloud_files.swap_remove(self.numbers.below(self.cloud_files.len()));
         let to = self.make_path("m");
-        self.fixture.list_onedrive_move(&from, &to);
+        self.fixture.list_cloud_move(&from, &to);
     }
 
     fn list_removal(&mut self) {
-        if self.onedrive_files.is_empty() {
+        if self.cloud_files.is_empty() {
             return;
         }
-        let path = self.onedrive_files.swap_remove(self.numbers.below(self.onedrive_files.len()));
-        self.fixture.list_onedrive_removal(&path);
+        let path = self.cloud_files.swap_remove(self.numbers.below(self.cloud_files.len()));
+        self.fixture.list_cloud_removal(&path);
     }
 
     // What a program does, as the mount's write operations do it: the disk through a
@@ -196,11 +196,11 @@ impl Race {
             let item = ItemVersions::of(&row);
             let agrees_on_place = row.local.as_ref().is_some_and(|local| local.place == row.synced_place);
             let agrees_on_content = row.local.as_ref().is_some_and(|local| local.content == row.synced_content);
-            let step = match (&row.local, &row.onedrive) {
-                (None, Some(onedrive)) if onedrive.place.is_some() && row.synced_place.is_none() => FolderStep::ShowItem { item },
-                (Some(_), None) if row.onedrive_item.is_some() && agrees_on_place && agrees_on_content && row.kind == ItemKind::File => FolderStep::RemoveItem { item },
-                (Some(local), Some(onedrive)) if agrees_on_place && onedrive.place != local.place && onedrive.place.is_some() => FolderStep::MoveItem { item },
-                (Some(local), Some(onedrive)) if row.kind == ItemKind::File && agrees_on_content && onedrive.content != local.content => FolderStep::TakeOneDriveContent { item },
+            let step = match (&row.local, &row.cloud) {
+                (None, Some(cloud)) if cloud.place.is_some() && row.synced_place.is_none() => FolderStep::ShowItem { item },
+                (Some(_), None) if row.cloud_item.is_some() && agrees_on_place && agrees_on_content && row.kind == ItemKind::File => FolderStep::RemoveItem { item },
+                (Some(local), Some(cloud)) if agrees_on_place && cloud.place != local.place && cloud.place.is_some() => FolderStep::MoveItem { item },
+                (Some(local), Some(cloud)) if row.kind == ItemKind::File && agrees_on_content && cloud.content != local.content => FolderStep::TakeCloudContent { item },
                 (Some(_), Some(_)) if row.kind == ItemKind::File && row.content_presence == ContentPresence::NotOnDisk && agrees_on_content => FolderStep::DownloadContent { item },
                 _ => continue,
             };

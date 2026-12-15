@@ -1,20 +1,20 @@
 use std::ffi::OsString;
 
-use konedrive_tree::{ContentPresence, ContentVersion, DriveId, ItemPlace, ItemVersion, ItemVersions, LocalItemId, OneDriveItemId, OneDriveItemReference, OneDriveStep, PinnedDownloadTotal, RowStep};
+use konedrive_tree::{ContentPresence, ContentVersion, DriveId, ItemPlace, ItemVersion, ItemVersions, LocalItemId, CloudItemId, CloudItemReference, CloudStep, PinnedDownloadTotal, RowStep};
 
 use super::*;
 use crate::sync_parts::step_outcome::{RowsChangedFollowUp, StepFailure, StepObstacle, StepRefusal};
 
 fn item() -> ItemVersions {
     let place = ItemPlace { parent_local_item_id: LocalItemId::ROOT, name: OsString::from("report") };
-    let content = ContentVersion::Hashed { size: 3, mtime: 100, mtime_nsec: 0, hash: Some("h".to_owned()), ctag: Some("c".to_owned()) };
+    let content = ContentVersion::Hashed { size: 3, mtime: 100, mtime_nsec: 0, hash: Some("h".into()), content_tag: Some("c".into()) };
     let version = ItemVersion { place: Some(place.clone()), content: Some(content.clone()) };
     ItemVersions {
         local_item_id: LocalItemId::new(2),
-        onedrive_item: Some(OneDriveItemReference { drive_id: DriveId::new("d1").unwrap(), item_id: OneDriveItemId::new("I2".to_owned()) }),
+        cloud_item: Some(CloudItemReference { drive_id: DriveId::new("d1").unwrap(), item_id: CloudItemId::new("I2".to_owned()) }),
         local: Some(version.clone()),
-        onedrive: Some(version),
-        onedrive_etag: Some("e1".to_owned()),
+        cloud: Some(version),
+        cloud_item_tag: Some("e1".into()),
         synced_place: Some(place),
         synced_content: Some(content),
         content_presence: ContentPresence::NotOnDisk,
@@ -77,8 +77,8 @@ fn each_cause_that_can_leave_a_pinned_file_missing_has_the_reader_asked_again() 
 #[test]
 fn each_end_of_a_step_that_can_leave_a_pinned_file_missing_has_the_reader_asked_again() {
     let download = SyncStep::Folder(FolderStep::DownloadContent { item: item() });
-    let take_content = SyncStep::Folder(FolderStep::TakeOneDriveContent { item: item() });
-    let send_move = SyncStep::OneDrive(OneDriveStep::SendMove { item: item(), parent: item().onedrive_item.unwrap(), name: OsString::from("report") });
+    let take_content = SyncStep::Folder(FolderStep::TakeCloudContent { item: item() });
+    let send_move = SyncStep::Cloud(CloudStep::SendMove { item: item(), parent: item().cloud_item.unwrap(), name: OsString::from("report") });
     let agree = SyncStep::Row(RowStep::AgreeOnPlace { item: item() });
     let not_written = [
         StepOutcome::RowsChanged(RowsChangedFollowUp::Nothing),

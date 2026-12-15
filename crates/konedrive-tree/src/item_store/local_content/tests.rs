@@ -11,7 +11,7 @@ use crate::TreeStore;
 
 const ROOT: LocalItemId = LocalItemId::ROOT;
 
-/// The file `F` of OneDrive, shown in the root as `f`, synced, its content on disk or not.
+/// The file `F` of the cloud, shown in the root as `f`, synced, its content on disk or not.
 fn store_with_shown_file(content_presence: ContentPresence) -> (TreeStore, LocalItemId) {
     let mut store = store_with_listed_root();
     let file = show_listed_file(&mut store, "F", "R", "f", "h1");
@@ -67,13 +67,13 @@ fn a_time_set_on_a_clean_copy_leaves_the_file_synced() {
         store.item_store().set_local_modified_time(file, 5000, 7).unwrap();
 
         let after = row(&mut store, file);
-        let with_time = ContentVersion::Hashed { size: 3, mtime: 5000, mtime_nsec: 7, hash: Some("h1".into()), ctag: Some("c-h1".into()) };
+        let with_time = ContentVersion::Hashed { size: 3, mtime: 5000, mtime_nsec: 7, hash: Some("h1".into()), content_tag: Some("c-h1".into()) };
         assert_eq!(local_content(&after), Some(with_time.clone()), "the same content, told as before, with the time set");
         assert_eq!(after.synced_content, Some(with_time), "what was agreed on has the time too: the copy stays clean");
         assert_eq!(after.unsent_since, None, "nothing is unsent");
         assert_eq!(Item { local: before.local.clone(), synced_content: before.synced_content.clone(), ..after.clone() }, before, "nothing else of the row changed");
-        assert_eq!(after.onedrive, before.onedrive, "OneDrive's version is OneDrive's");
-        assert_eq!(store.item_store().list_changed_in_onedrive(None, 10).unwrap(), [], "a time is no change of OneDrive's: no plan reads the row");
+        assert_eq!(after.cloud, before.cloud, "OneDrive's version is OneDrive's");
+        assert_eq!(store.item_store().list_changed_in_cloud(None, 10).unwrap(), [], "a time is no change of OneDrive's: no plan reads the row");
         assert_rules_hold(&mut store);
     }
 }
@@ -171,7 +171,7 @@ fn a_file_made_open_for_writing_is_made_and_opened_in_one_transaction() {
     assert_eq!(made.local.as_ref().and_then(|local| local.place.clone()), Some(place(ROOT, "new")));
     assert_eq!(local_content(&made), Some(ContentVersion::ChangedHere { size: 0, mtime: 200, mtime_nsec: 7, change_count: 2 }), "another content from the first writer's open");
     assert_eq!(made.content_before_write, Some(made_content()), "what a close that changed nothing puts back");
-    assert_eq!((made.content_presence, made.is_name_ignored, made.onedrive_item.clone()), (ContentPresence::OnDisk, true, None));
+    assert_eq!((made.content_presence, made.is_name_ignored, made.cloud_item.clone()), (ContentPresence::OnDisk, true, None));
     assert!(made.unsent_since.is_some());
     assert_eq!(records(&mut store), [], "the record of the place change went with the row");
     assert_rules_hold(&mut store);
@@ -181,7 +181,7 @@ fn a_file_made_open_for_writing_is_made_and_opened_in_one_transaction() {
     store.item_store().apply(&LocalVersionChange::Removed { item: removed }).unwrap();
     let replacing = store.item_store().apply_made_open_for_writing(&place(ROOT, "f"), &made_content(), false, Some(removed), None).unwrap();
     let replacing = row(&mut store, replacing);
-    assert_eq!(replacing.onedrive_item, Some(reference("F")));
+    assert_eq!(replacing.cloud_item, Some(reference("F")));
     assert_eq!(replacing.content_before_write, Some(made_content()));
     assert_eq!(store.item_store().find_item(removed).unwrap(), None);
     assert_rules_hold(&mut store);
@@ -216,7 +216,7 @@ fn the_files_several_steps_show_are_shown_in_one_transaction_each_by_its_own_ver
         ],
     );
     let planned = |store: &mut TreeStore, id: &str| ItemVersions::of(&bound(store, id));
-    let stale = |store: &mut TreeStore, id: &str| ItemVersions { onedrive_etag: Some("an-older-etag".into()), ..planned(store, id) };
+    let stale = |store: &mut TreeStore, id: &str| ItemVersions { cloud_item_tag: Some("an-older-etag".into()), ..planned(store, id) };
     let steps = [
         (planned(&mut store, "D"), false),
         (planned(&mut store, "F1"), true),
@@ -273,7 +273,7 @@ fn a_landing_of_content_the_row_no_longer_has_writes_nothing() {
     // A listing brought another content and the folder took it while the download ran.
     write_listing_of_changes(&mut store, &[listed_file("F", "R", "f", (3, "h2"), "e-F-2")]);
     let changed = ItemVersions::of(&row(&mut store, file));
-    assert_eq!(store.item_store().commit_take_onedrive_content(&changed, None).unwrap(), StepCommitOutcome::Written);
+    assert_eq!(store.item_store().commit_take_cloud_content(&changed, None).unwrap(), StepCommitOutcome::Written);
     assert_eq!(land(&mut store, file, &listed_content("h1")), StepCommitOutcome::RowsChanged);
     assert_eq!(row(&mut store, file).content_presence, ContentPresence::NotOnDisk);
 
@@ -314,7 +314,7 @@ fn a_copy_that_was_changed_since_it_was_asked_about_is_not_freed() {
     let opened = local_content(&row(&mut store, file)).unwrap();
     assert_eq!(free(&mut store, file, &listed_content("h1")), StepCommitOutcome::RowsChanged);
     assert_eq!(free(&mut store, file, &opened), StepCommitOutcome::RowsChanged);
-    // Closed changed: the user's bytes, which OneDrive does not have.
+    // Closed changed: the user's bytes, which the cloud does not have.
     store.item_store().apply(&LocalVersionChange::ClosedChanged { item: file, size: 9, mtime: 300, mtime_nsec: 0 }).unwrap();
     let changed = local_content(&row(&mut store, file)).unwrap();
     assert_eq!(free(&mut store, file, &changed), StepCommitOutcome::RowsChanged);

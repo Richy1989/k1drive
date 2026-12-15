@@ -21,7 +21,7 @@ pub async fn start_daemon(bus: &TestBus, dir: &Path) -> konedrived::daemon::star
 /// [`start_daemon`], whose accounts' folders show what `drive` gives: a mocked Graph.
 pub async fn start_daemon_showing(bus: &TestBus, dir: &Path, drive: konedrived::daemon::manager::DriveOf) -> konedrived::daemon::startup::Daemon {
     let nowhere = |path: &str| url::Url::parse(&format!("http://127.0.0.1:9/{path}/")).unwrap();
-    let endpoints = konedrive_graph::oauth::Endpoints { login: nowhere("login"), graph: nowhere("graph") };
+    let endpoints = konedrive_onedrive::sign_in::Endpoints { login: nowhere("login"), graph: nowhere("graph") };
     start_daemon_with(bus, dir, drive, endpoints).await
 }
 
@@ -29,7 +29,7 @@ pub async fn start_daemon_showing(bus: &TestBus, dir: &Path, drive: konedrived::
 /// succeed.
 pub async fn start_daemon_signing_in(bus: &TestBus, dir: &Path, server: &wiremock::MockServer) -> konedrived::daemon::startup::Daemon {
     let base = url::Url::parse(&format!("{}/", server.uri())).unwrap();
-    let endpoints = konedrive_graph::oauth::Endpoints { login: base.clone(), graph: base };
+    let endpoints = konedrive_onedrive::sign_in::Endpoints { login: base.clone(), graph: base };
     start_daemon_with(bus, dir, konedrived::daemon::manager::no_drive(), endpoints).await
 }
 
@@ -37,7 +37,7 @@ async fn start_daemon_with(
     bus: &TestBus,
     dir: &Path,
     drive: konedrived::daemon::manager::DriveOf,
-    endpoints: konedrive_graph::oauth::Endpoints,
+    endpoints: konedrive_onedrive::sign_in::Endpoints,
 ) -> konedrived::daemon::startup::Daemon {
     let options = konedrived::daemon::manager::Options {
         endpoints,

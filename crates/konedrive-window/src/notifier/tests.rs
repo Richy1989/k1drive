@@ -138,7 +138,7 @@ fn the_notified_kinds_are_the_daemons_own_words() {
     use konedrive_tree::ActivityKind;
     assert_eq!(classify(ActivityKind::Failed.as_str(), "busy"), Failure::Download);
     assert_eq!(classify(ActivityKind::UploadFailed.as_str(), ""), Failure::Upload);
-    for kind in [ActivityKind::Conflict, ActivityKind::NotRemovedHere, ActivityKind::NameTakenInOneDrive] {
+    for kind in [ActivityKind::Conflict, ActivityKind::NotRemovedHere, ActivityKind::NameTakenInCloud] {
         assert!(of_event(&event(kind.as_str(), "a.txt", "b.txt")).is_some(), "no notice of {kind:?}");
     }
 }

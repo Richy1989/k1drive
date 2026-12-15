@@ -1,4 +1,4 @@
-//! The content source of the fixture: the bytes of each OneDrive item as the test gave
+//! The content source of the fixture: the bytes of each cloud item as the test gave
 //! them, what the source answers in their place when the test asks for a refusal, and the
 //! items whose fetches wait until the test lets them go.
 
@@ -12,16 +12,16 @@ use crate::content_source::source::{ContentSource, Fetched, SourceError, Version
 /// and no other: a source cannot say "signed out" or "throttled" through it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ContentRefusal {
-    /// `SourceError::NotFound`: OneDrive does not have the item any more.
+    /// `SourceError::NotFound`: the cloud does not have the item any more.
     NotFound,
-    /// `SourceError::Transient`: the network, or OneDrive for now.
+    /// `SourceError::Transient`: the network, or the cloud for now.
     Transient,
 }
 
 /// One fetch the source was asked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ContentFetch {
-    pub(crate) onedrive_item_id: String,
+    pub(crate) cloud_item_id: String,
     pub(crate) from: u64,
     pub(crate) end: Option<u64>,
 }
@@ -30,11 +30,11 @@ struct ServedContent {
     bytes: Vec<u8>,
     /// Unix seconds: the time the source says the item was modified at.
     mtime: i64,
-    /// The cTag and the hash the source says the bytes are of, when it says any.
+    /// The content tag and the hash the source says the bytes are of, when it says any.
     version: Option<Version>,
 }
 
-/// The source: what it serves by OneDrive item id, what it refuses, what it holds, and
+/// The source: what it serves by the cloud item id, what it refuses, what it holds, and
 /// what it was asked.
 #[derive(Default)]
 pub(crate) struct FixtureContentSource {
@@ -47,41 +47,41 @@ pub(crate) struct FixtureContentSource {
 }
 
 impl FixtureContentSource {
-    /// The source serves `bytes` for `onedrive_item_id` from now on, modified at `mtime`,
+    /// The source serves `bytes` for `cloud_item_id` from now on, modified at `mtime`,
     /// and says they are of `version`.
-    pub(crate) fn serve(&self, onedrive_item_id: &str, bytes: &[u8], mtime: i64, version: Option<Version>) {
-        crate::panic::lock(&self.served).insert(onedrive_item_id.to_owned(), ServedContent { bytes: bytes.to_vec(), mtime, version });
+    pub(crate) fn serve(&self, cloud_item_id: &str, bytes: &[u8], mtime: i64, version: Option<Version>) {
+        crate::panic::lock(&self.served).insert(cloud_item_id.to_owned(), ServedContent { bytes: bytes.to_vec(), mtime, version });
     }
 
-    /// Every fetch of `onedrive_item_id` is answered `refusal` from now on; `None` takes
+    /// Every fetch of `cloud_item_id` is answered `refusal` from now on; `None` takes
     /// the refusal away.
-    pub(crate) fn refuse(&self, onedrive_item_id: &str, refusal: Option<ContentRefusal>) {
+    pub(crate) fn refuse(&self, cloud_item_id: &str, refusal: Option<ContentRefusal>) {
         let mut refusals = crate::panic::lock(&self.refusals);
         match refusal {
-            Some(refusal) => refusals.insert(onedrive_item_id.to_owned(), refusal),
-            None => refusals.remove(onedrive_item_id),
+            Some(refusal) => refusals.insert(cloud_item_id.to_owned(), refusal),
+            None => refusals.remove(cloud_item_id),
         };
     }
 
-    /// Every fetch of `onedrive_item_id` waits from now on, once it is told among the
+    /// Every fetch of `cloud_item_id` waits from now on, once it is told among the
     /// fetches, until [`let_go`](Self::let_go): a download that is under way for as long as
     /// the test needs it.
-    pub(crate) fn hold(&self, onedrive_item_id: &str) {
+    pub(crate) fn hold(&self, cloud_item_id: &str) {
         self.held.send_modify(|held| {
-            held.insert(onedrive_item_id.to_owned());
+            held.insert(cloud_item_id.to_owned());
         });
     }
 
-    /// The fetches of `onedrive_item_id` that wait go on, and none waits from now on.
-    pub(crate) fn let_go(&self, onedrive_item_id: &str) {
+    /// The fetches of `cloud_item_id` that wait go on, and none waits from now on.
+    pub(crate) fn let_go(&self, cloud_item_id: &str) {
         self.held.send_modify(|held| {
-            held.remove(onedrive_item_id);
+            held.remove(cloud_item_id);
         });
     }
 
-    /// The bytes the source serves for `onedrive_item_id`.
-    pub(crate) fn find_served_bytes(&self, onedrive_item_id: &str) -> Option<Vec<u8>> {
-        crate::panic::lock(&self.served).get(onedrive_item_id).map(|content| content.bytes.clone())
+    /// The bytes the source serves for `cloud_item_id`.
+    pub(crate) fn find_served_bytes(&self, cloud_item_id: &str) -> Option<Vec<u8>> {
+        crate::panic::lock(&self.served).get(cloud_item_id).map(|content| content.bytes.clone())
     }
 
     /// Every fetch the source was asked for, refused ones among them, in the order asked.
@@ -98,7 +98,7 @@ impl FixtureContentSource {
 #[async_trait::async_trait]
 impl ContentSource for FixtureContentSource {
     async fn fetch(&self, item_id: &str, from: u64, end: Option<u64>) -> Result<Fetched, SourceError> {
-        crate::panic::lock(&self.fetches).push(ContentFetch { onedrive_item_id: item_id.to_owned(), from, end });
+        crate::panic::lock(&self.fetches).push(ContentFetch { cloud_item_id: item_id.to_owned(), from, end });
         // The sender is the source's own: the wait ends only when the item is let go.
         let _ = self.held.subscribe().wait_for(|held| !held.contains(item_id)).await;
         match crate::panic::lock(&self.refusals).get(item_id) {
@@ -118,5 +118,14 @@ impl ContentSource for FixtureContentSource {
 
     fn forget(&self, item_id: &str) {
         crate::panic::lock(&self.forgotten).push(item_id.to_owned());
+    }
+
+    /// The fixture's versions carry the cloud's hashes.
+    fn content_hasher(&self) -> Box<dyn konedrive_cloud::ContentHasher> {
+        Box::new(konedrive_onedrive::quickxor::QuickXor::new())
+    }
+
+    fn content_hasher_at(&self, offset: u64) -> Option<Box<dyn konedrive_cloud::ContentHasher>> {
+        Some(Box::new(konedrive_onedrive::quickxor::QuickXor::at(offset)))
     }
 }

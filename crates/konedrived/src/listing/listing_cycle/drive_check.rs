@@ -1,5 +1,5 @@
 //! Whether the drive the account's token reaches is the folder's (`docs/design/accounts.md`
-//! §6.1): the decision of a cycle's first step, as a function of what Graph, the store and
+//! §6.1): the decision of a cycle's first step, as a function of what the cloud, the store and
 //! `config.toml` said.
 //!
 //! **State owned:** none.

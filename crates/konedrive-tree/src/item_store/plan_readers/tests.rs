@@ -29,8 +29,8 @@ fn apply(store: &mut TreeStore, change: LocalVersionChange) {
 
 /// A directory `a` with the file `f` and the directory `sub` {`g`}, all shown; `p` pinned
 /// and not on disk in the root; `gone` and the directory `d` {`in-d`} removed here, and
-/// one removal sent; `moved` renamed by OneDrive; `hidden` shown where the folder cannot
-/// show it any more; `new` made by OneDrive and never shown; `own` made here.
+/// one removal sent; `moved` renamed by the cloud; `hidden` shown where the folder cannot
+/// show it any more; `new` made by the cloud and never shown; `own` made here.
 struct Rows {
     store: TreeStore,
     a: LocalItemId,
@@ -78,36 +78,36 @@ fn each_plan_reader_answers_what_the_item_stores_reader_of_the_same_name_answers
     let reader = items.reader();
 
     // What the rows were built to answer, not two answers that are empty alike.
-    assert_eq!(ids(&reader.list_changed_in_onedrive(None, 10).unwrap()), [moved, new]);
-    assert_eq!(ids(&reader.list_changed_in_onedrive(Some(moved), 10).unwrap()), [new]);
-    assert_eq!(ids(&reader.list_changed_in_onedrive(None, 1).unwrap()), [moved]);
+    assert_eq!(ids(&reader.list_changed_in_cloud(None, 10).unwrap()), [moved, new]);
+    assert_eq!(ids(&reader.list_changed_in_cloud(Some(moved), 10).unwrap()), [new]);
+    assert_eq!(ids(&reader.list_changed_in_cloud(None, 1).unwrap()), [moved]);
     assert_eq!(ids(&reader.list_pinned_files_to_download(None, 10).unwrap()), [p]);
     assert_eq!(ids(&reader.list_pinned_files_to_download(Some(p), 10).unwrap()), []);
     assert_eq!(ids(&reader.list_shown_items_that_cannot_be_shown(None, 10).unwrap()), [hidden]);
     assert_eq!(ids(&reader.list_shown_items_that_cannot_be_shown(Some(hidden), 10).unwrap()), []);
-    assert_eq!(ids(&reader.list_children_in_onedrive(a).unwrap()), [new, f, sub], "by name in OneDrive: F, f, sub");
-    assert_eq!(sorted(ids(&reader.list_below_in_onedrive(a).unwrap())), sorted(vec![f, sub, g, new]));
-    assert_eq!(ids(&reader.list_below_in_onedrive(d).unwrap()), [in_d]);
-    assert_eq!(ids(&reader.list_children_in_onedrive_with_folded_name(a, &folded).unwrap()), [f, new], "one name as OneDrive compares names");
+    assert_eq!(ids(&reader.list_children_in_cloud(a).unwrap()), [new, f, sub], "by name in OneDrive: F, f, sub");
+    assert_eq!(sorted(ids(&reader.list_below_in_cloud(a).unwrap())), sorted(vec![f, sub, g, new]));
+    assert_eq!(ids(&reader.list_below_in_cloud(d).unwrap()), [in_d]);
+    assert_eq!(ids(&reader.list_children_in_cloud_with_folded_name(a, &folded).unwrap()), [f, new], "one name as OneDrive compares names");
     assert_eq!(reader.confirmation_count().unwrap(), 1, "the one removal OneDrive confirmed");
 
     // And each is the store's reader of the same name.
     for (after, limit) in [(None, 10), (None, 1), (Some(moved), 10), (Some(p), 10), (Some(hidden), 10)] {
-        assert_eq!(reader.list_changed_in_onedrive(after, limit).unwrap(), items.list_changed_in_onedrive(after, limit).unwrap());
+        assert_eq!(reader.list_changed_in_cloud(after, limit).unwrap(), items.list_changed_in_cloud(after, limit).unwrap());
         assert_eq!(reader.list_pinned_files_to_download(after, limit).unwrap(), items.list_pinned_files_to_download(after, limit).unwrap());
         assert_eq!(reader.list_shown_items_that_cannot_be_shown(after, limit).unwrap(), items.list_shown_items_that_cannot_be_shown(after, limit).unwrap());
     }
     for directory in [ROOT, a, sub, d, f] {
-        assert_eq!(reader.list_children_in_onedrive(directory).unwrap(), items.list_children_in_onedrive(directory).unwrap());
-        assert_eq!(reader.list_below_in_onedrive(directory).unwrap(), items.list_below_in_onedrive(directory).unwrap());
-        assert_eq!(reader.list_children_in_onedrive_with_folded_name(directory, &folded).unwrap(), items.list_children_in_onedrive_with_folded_name(directory, &folded).unwrap());
+        assert_eq!(reader.list_children_in_cloud(directory).unwrap(), items.list_children_in_cloud(directory).unwrap());
+        assert_eq!(reader.list_below_in_cloud(directory).unwrap(), items.list_below_in_cloud(directory).unwrap());
+        assert_eq!(reader.list_children_in_cloud_with_folded_name(directory, &folded).unwrap(), items.list_children_in_cloud_with_folded_name(directory, &folded).unwrap());
     }
     assert_eq!(reader.confirmation_count().unwrap(), items.confirmation_count().unwrap());
 }
 
 /// What a plan is told is open for writing is read off the rows it is given: a row keeps
 /// the content from before its first writer until the last writer closed, and a file with
-/// a writer is among the unsent items, whatever OneDrive did to it meanwhile.
+/// a writer is among the unsent items, whatever the cloud did to it meanwhile.
 #[test]
 fn the_items_whose_writer_has_not_closed_are_those_with_a_content_before_the_write() {
     let mut store = store_with_listed_root();
@@ -130,7 +130,7 @@ fn the_items_whose_writer_has_not_closed_are_those_with_a_content_before_the_wri
     let unsent = reader.list_unsent(None, 10).unwrap();
     assert_eq!(sorted(ids(&unsent)), sorted(vec![open, open_and_changed, closed_changed, made_open]), "a file with a writer is unsent; one closed unchanged is not");
     assert_eq!(sorted(open_for_writing(unsent)), sorted(vec![open, open_and_changed, made_open]));
-    assert_eq!(open_for_writing(reader.list_changed_in_onedrive(None, 10).unwrap()), [open_and_changed], "also as OneDrive changed it");
+    assert_eq!(open_for_writing(reader.list_changed_in_cloud(None, 10).unwrap()), [open_and_changed], "also as OneDrive changed it");
     assert_eq!(reader.find_item(closed_unchanged).unwrap().unwrap().content_before_write, None);
 }
 
@@ -157,7 +157,7 @@ fn the_pinned_files_to_download_are_counted_with_the_bytes_of_their_contents() {
 
 /// What the plan's reading closes the set by, in Rust (`item_row::is_differing`), says of
 /// every row what the store's two indexes of what differs say: unsent, or changed by
-/// OneDrive. The rows hold both kinds, one of each side, and rows that differ in neither.
+/// the cloud. The rows hold both kinds, one of each side, and rows that differ in neither.
 #[test]
 fn a_row_differs_in_rust_where_an_index_of_what_differs_holds_it() {
     let Rows { mut store, a, f, moved, new, .. } = rows();
@@ -166,7 +166,7 @@ fn a_row_differs_in_rust_where_an_index_of_what_differs_holds_it() {
     let every = items.list_items().unwrap();
     let differing: BTreeSet<LocalItemId> = every.iter().filter(|row| item_row::is_differing(row)).map(|row| row.local_item_id).collect();
     let unsent_rows = every.iter().filter(|row| row.unsent_since.is_some()).map(|row| row.local_item_id);
-    let changed = ids(&reader.list_changed_in_onedrive(None, 100).unwrap());
+    let changed = ids(&reader.list_changed_in_cloud(None, 100).unwrap());
     assert_eq!(differing, unsent_rows.chain(changed).collect::<BTreeSet<_>>());
     assert!(differing.contains(&moved) && differing.contains(&new), "OneDrive's side: {differing:?}");
     assert!(!differing.contains(&a) && !differing.contains(&f), "{differing:?}");

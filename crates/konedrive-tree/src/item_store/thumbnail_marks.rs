@@ -1,8 +1,8 @@
 //! Which version of a file's content a thumbnail was last made for, kept by local item id.
 //!
 //! **State owned:** what tells that a thumbnail in the cache is of the content the row has
-//! now: its cTag, its path and its time, and whether a thumbnail was written at all
-//! (`is_written`, 0 where OneDrive has none, refuses one or gives bytes that are no image).
+//! now: its content tag, its path and its time, and whether a thumbnail was written at all
+//! (`is_written`, 0 where the cloud has none, refuses one or gives bytes that are no image).
 //! Written by [`ItemStore::set_thumbnail_made`] and taken by
 //! [`ItemStore::forget_thumbnail_marks`] alone.
 //! Kept in a table of its own, `thumbnail_marks`, keyed by local item id, which goes with
@@ -50,15 +50,15 @@ pub struct ThumbnailMark {
     pub path: PathBuf,
 }
 
-/// SQL for "the MIME type OneDrive gives for the row's content is one a thumbnail is made
+/// SQL for "the MIME type the cloud gives for the row's content is one a thumbnail is made
 /// for": an image's or a video's; PDF and PostScript; OpenDocument and Office Open XML;
 /// the older Word, Excel and PowerPoint; EPUB. Not plain text: a folder of code would ask
 /// for thousands of thumbnails. The index `items_thumbnail_type` holds these rows, and a
 /// query finds them by it when it asks in these words.
 pub(crate) const HAS_THUMBNAIL_TYPE: &str = concat!(
-    "(onedrive_mime LIKE 'image/%' OR onedrive_mime LIKE 'video/%'",
-    " OR onedrive_mime IN ('application/pdf', 'application/postscript', 'application/msword', 'application/vnd.ms-excel', 'application/vnd.ms-powerpoint', 'application/epub+zip')",
-    " OR onedrive_mime LIKE 'application/vnd.oasis.opendocument.%' OR onedrive_mime LIKE 'application/vnd.openxmlformats-officedocument.%')"
+    "(cloud_mime LIKE 'image/%' OR cloud_mime LIKE 'video/%'",
+    " OR cloud_mime IN ('application/pdf', 'application/postscript', 'application/msword', 'application/vnd.ms-excel', 'application/vnd.ms-powerpoint', 'application/epub+zip')",
+    " OR cloud_mime LIKE 'application/vnd.oasis.opendocument.%' OR cloud_mime LIKE 'application/vnd.openxmlformats-officedocument.%')"
 );
 
 /// The table: one mark per item, by its local item id — the six columns of the content
@@ -68,22 +68,22 @@ pub(crate) fn schema() -> String {
     String::from(
         "CREATE TABLE thumbnail_marks (
              marked_item_id INTEGER PRIMARY KEY,
-             marked_size INTEGER NOT NULL, marked_mtime INTEGER, marked_mtime_nsec INTEGER, marked_hash TEXT, marked_ctag TEXT, marked_change_count INTEGER,
+             marked_size INTEGER NOT NULL, marked_mtime INTEGER, marked_mtime_nsec INTEGER, marked_hash TEXT, marked_content_tag TEXT, marked_change_count INTEGER,
              marked_path NOT NULL, is_written INTEGER NOT NULL DEFAULT 1);
          CREATE TRIGGER thumbnail_marks_item_gone AFTER DELETE ON items
              BEGIN DELETE FROM thumbnail_marks WHERE marked_item_id = OLD.local_item_id; END;"
     )
 }
 
-/// SQL for "the mark is of the content OneDrive has now", over a row of `items` joined with
+/// SQL for "the mark is of the content the cloud has now", over a row of `items` joined with
 /// its mark.
 fn is_of_content() -> String {
-    CONTENT_COLUMNS.map(|column| format!("marked_{column} IS onedrive_{column}")).join(" AND ")
+    CONTENT_COLUMNS.map(|column| format!("marked_{column} IS cloud_{column}")).join(" AND ")
 }
 
 impl ItemReader<'_> {
-    /// The files the folder shows that OneDrive has, whose MIME type is one a thumbnail is
-    /// made for ([`HAS_THUMBNAIL_TYPE`]) and that have no thumbnail of the content OneDrive
+    /// The files the folder shows that the cloud has, whose MIME type is one a thumbnail is
+    /// made for ([`HAS_THUMBNAIL_TYPE`]) and that have no thumbnail of the content the cloud
     /// has now at the path they are at, by local item id, after `after`, at most `limit`.
     /// Called by the thumbnail filler after a listing ended and after steps changed the
     /// folder. The content is compared in the statement; the path is not kept in a row, so
@@ -92,7 +92,7 @@ impl ItemReader<'_> {
     pub fn list_thumbnail_candidates(&self, after: Option<LocalItemId>, limit: usize) -> Result<Vec<ThumbnailCandidate>, TreeError> {
         let sql = format!(
             "SELECT {ITEM_COLUMNS}, marked_path, {is_of_content} FROM items INDEXED BY items_thumbnail_type LEFT JOIN thumbnail_marks ON marked_item_id = local_item_id
-             WHERE {HAS_THUMBNAIL_TYPE} AND local_parent_id IS NOT NULL AND onedrive_parent_id IS NOT NULL AND local_item_id > ?1 ORDER BY local_item_id LIMIT ?2",
+             WHERE {HAS_THUMBNAIL_TYPE} AND local_parent_id IS NOT NULL AND cloud_parent_id IS NOT NULL AND local_item_id > ?1 ORDER BY local_item_id LIMIT ?2",
             is_of_content = is_of_content()
         );
         let (path_at, is_of_content_at) = (ITEM_COLUMNS.split(',').count(), ITEM_COLUMNS.split(',').count() + 1);
@@ -129,7 +129,7 @@ impl ItemReader<'_> {
     }
 
     /// The marks that stand and say a thumbnail was written: of a file the folder shows
-    /// that OneDrive has, of the content OneDrive has now, at the path the file is at; by
+    /// that the cloud has, of the content the cloud has now, at the path the file is at; by
     /// local item id, after `after`, at most `limit`. Called by the thumbnail filler when
     /// it looks into the cache. The marks are read by their key and the content compared in
     /// the statement; the path is read for each mark of the content, one read per directory
@@ -138,7 +138,7 @@ impl ItemReader<'_> {
     pub fn list_thumbnail_marks(&self, after: Option<LocalItemId>, limit: usize) -> Result<Vec<ThumbnailMark>, TreeError> {
         let sql = format!(
             "SELECT marked_item_id, marked_path FROM thumbnail_marks JOIN items ON local_item_id = marked_item_id
-             WHERE marked_item_id > ?1 AND is_written AND local_parent_id IS NOT NULL AND onedrive_parent_id IS NOT NULL AND {is_of_content}
+             WHERE marked_item_id > ?1 AND is_written AND local_parent_id IS NOT NULL AND cloud_parent_id IS NOT NULL AND {is_of_content}
              ORDER BY marked_item_id LIMIT ?2",
             is_of_content = is_of_content()
         );
@@ -169,13 +169,13 @@ impl ItemReader<'_> {
 }
 
 impl ItemStore<'_> {
-    /// What OneDrive's answer for the file `item` at `path` settled for `content`: a
+    /// What the cloud's answer for the file `item` at `path` settled for `content`: a
     /// thumbnail written into the cache (`is_written`), or none to be had of it. Nothing is
-    /// written when the row's OneDrive content is another by now. Called by the thumbnail
+    /// written when the row's cloud content is another by now. Called by the thumbnail
     /// filler. One transaction.
     pub fn set_thumbnail_made(&mut self, item: LocalItemId, content: &ContentVersion, path: &std::path::Path, is_written: bool) -> Result<(), TreeError> {
         self.write(|tx| {
-            let content_now = find_item(tx, item)?.and_then(|row| row.onedrive).and_then(|onedrive| onedrive.content);
+            let content_now = find_item(tx, item)?.and_then(|row| row.cloud).and_then(|cloud| cloud.content);
             if content_now.as_ref() != Some(content) {
                 return Ok(());
             }

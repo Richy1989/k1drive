@@ -13,7 +13,7 @@ use crate::listing::listing_cycle::tests::ListedFolder;
 
 const LONG: Duration = Duration::from_secs(3600);
 
-/// How many cycles asked OneDrive for a page so far.
+/// How many cycles asked the cloud for a page so far.
 fn count_page_requests(folder: &ListedFolder) -> usize {
     folder.graph.with(|cloud| cloud.count("GET", "root/delta"))
 }
@@ -35,8 +35,13 @@ async fn wait_for_first_cycle(folder: &ListedFolder) {
     wait_until("a first cycle ended", || folder.state.get().cycle.last_checked > 0).await;
 }
 
+/// A proxy that never changes.
+fn no_proxy() -> tokio::sync::watch::Receiver<konedrive_proxy::proxy_setting::ProxySetting> {
+    tokio::sync::watch::channel(Default::default()).1
+}
+
 fn start(folder: &ListedFolder, schedule: Schedule) -> ListingPoller {
-    ListingPoller::start(Arc::clone(&folder.cycle), schedule, Arc::new(Running::default()))
+    ListingPoller::start(Arc::clone(&folder.cycle), schedule, Arc::new(Running::default()), no_proxy())
 }
 
 #[tokio::test]
@@ -87,7 +92,7 @@ async fn a_refresh_given_while_a_cycle_runs_runs_another_after_it() {
 #[tokio::test]
 async fn a_failed_cycle_is_tried_again_on_the_retry_schedule() {
     let folder = ListedFolder::start().await;
-    // The delta link is refused once: the cycle fails, and the link is kept.
+    // The change cursor is refused once: the cycle fails, and the link is kept.
     folder.graph.with(|cloud| cloud.script("GET", "root/delta", wiremock::ResponseTemplate::new(400), 1));
     let poller = start(&folder, Schedule::polled(LONG, vec![Duration::from_millis(20)]));
 
@@ -142,7 +147,7 @@ async fn a_stop_cancels_the_cycle_between_two_requests_and_waits_for_the_page_be
 async fn no_cycle_runs_while_the_accounts_work_is_stopped() {
     let folder = ListedFolder::start().await;
     let running = Arc::new(Running::new(Settings { paused_until: Some(0), ..Settings::default() }, Arc::new(SystemClock)));
-    let poller = ListingPoller::start(Arc::clone(&folder.cycle), Schedule::polled(Duration::from_millis(20), Vec::new()), Arc::clone(&running));
+    let poller = ListingPoller::start(Arc::clone(&folder.cycle), Schedule::polled(Duration::from_millis(20), Vec::new()), Arc::clone(&running), no_proxy());
 
     tokio::time::sleep(Duration::from_millis(150)).await;
     assert!(folder.graph.server.received_requests().await.expect("the requests").is_empty(), "OneDrive is not asked while paused");

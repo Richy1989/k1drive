@@ -12,7 +12,7 @@
 
 use std::collections::BTreeSet;
 
-use konedrive_tree::{FolderStep, LocalItemId, OneDriveStep, RowStep, SyncStep};
+use konedrive_tree::{FolderStep, LocalItemId, CloudStep, RowStep, SyncStep};
 
 use crate::sync_parts::running_steps::{RunningStep, StepClass};
 
@@ -59,12 +59,12 @@ pub(crate) struct StartChoice {
 /// step by at `debug`, where no name of an item and no path is written. Pure.
 pub(crate) fn find_step_name(step: &SyncStep) -> String {
     match step {
-        SyncStep::OneDrive(OneDriveStep::MakeDirectory { .. }) => "MakeDirectory".to_owned(),
-        SyncStep::OneDrive(OneDriveStep::SendNewFile { .. }) => "SendNewFile".to_owned(),
-        SyncStep::OneDrive(OneDriveStep::SendContent { .. }) => "SendContent".to_owned(),
-        SyncStep::OneDrive(OneDriveStep::SendMove { .. }) => "SendMove".to_owned(),
-        SyncStep::OneDrive(OneDriveStep::SendFileRemoval { .. }) => "SendFileRemoval".to_owned(),
-        SyncStep::OneDrive(OneDriveStep::SendDirectoryRemoval { .. }) => "SendDirectoryRemoval".to_owned(),
+        SyncStep::Cloud(CloudStep::MakeDirectory { .. }) => "MakeDirectory".to_owned(),
+        SyncStep::Cloud(CloudStep::SendNewFile { .. }) => "SendNewFile".to_owned(),
+        SyncStep::Cloud(CloudStep::SendContent { .. }) => "SendContent".to_owned(),
+        SyncStep::Cloud(CloudStep::SendMove { .. }) => "SendMove".to_owned(),
+        SyncStep::Cloud(CloudStep::SendFileRemoval { .. }) => "SendFileRemoval".to_owned(),
+        SyncStep::Cloud(CloudStep::SendDirectoryRemoval { .. }) => "SendDirectoryRemoval".to_owned(),
         SyncStep::Folder(step) => format!("{:?}", step.kind()),
         SyncStep::Row(step) => format!("{:?}", step.kind()),
     }
@@ -77,10 +77,10 @@ pub(crate) fn find_step_name(step: &SyncStep) -> String {
 /// Pure.
 pub(crate) fn describe_running_step(step: &SyncStep) -> RunningStep {
     let (other_items, destination) = match step {
-        SyncStep::OneDrive(OneDriveStep::MakeDirectory { parent, .. } | OneDriveStep::SendNewFile { parent, .. } | OneDriveStep::SendMove { parent, .. }) => (Vec::new(), Some(parent.clone())),
-        SyncStep::OneDrive(OneDriveStep::SendDirectoryRemoval { below, .. }) => (below.iter().map(|row| row.local_item_id).collect(), None),
-        SyncStep::Row(RowStep::MergeItems { onedrive, .. }) => (vec![onedrive.local_item_id], None),
-        SyncStep::OneDrive(_) | SyncStep::Folder(_) | SyncStep::Row(_) => (Vec::new(), None),
+        SyncStep::Cloud(CloudStep::MakeDirectory { parent, .. } | CloudStep::SendNewFile { parent, .. } | CloudStep::SendMove { parent, .. }) => (Vec::new(), Some(parent.clone())),
+        SyncStep::Cloud(CloudStep::SendDirectoryRemoval { below, .. }) => (below.iter().map(|row| row.local_item_id).collect(), None),
+        SyncStep::Row(RowStep::MergeItems { cloud, .. }) => (vec![cloud.local_item_id], None),
+        SyncStep::Cloud(_) | SyncStep::Folder(_) | SyncStep::Row(_) => (Vec::new(), None),
     };
     RunningStep { id: 0, class: decide_step_class(step), item: step.local_item_id(), other_items, destination, sent: 0, total: find_download_size(step).unwrap_or(0) }
 }
@@ -91,7 +91,7 @@ pub(crate) fn describe_running_step(step: &SyncStep) -> RunningStep {
 pub(crate) fn find_download_size(step: &SyncStep) -> Option<u64> {
     match step {
         SyncStep::Folder(FolderStep::DownloadContent { item }) => Some(item.local.as_ref().and_then(|local| local.content.as_ref()).map_or(0, konedrive_tree::ContentVersion::size)),
-        SyncStep::Folder(_) | SyncStep::OneDrive(_) | SyncStep::Row(_) => None,
+        SyncStep::Folder(_) | SyncStep::Cloud(_) | SyncStep::Row(_) => None,
     }
 }
 
@@ -136,8 +136,8 @@ pub(crate) fn decide_steps_to_start(planned: Vec<SyncStep>, running: &[RunningSt
 /// The class of a step, for `decide_steps_to_start` and the published answers. Pure.
 pub(crate) fn decide_step_class(step: &SyncStep) -> StepClass {
     match step {
-        SyncStep::OneDrive(OneDriveStep::SendNewFile { .. } | OneDriveStep::SendContent { .. }) => StepClass::Content,
-        SyncStep::OneDrive(_) => StepClass::Metadata,
+        SyncStep::Cloud(CloudStep::SendNewFile { .. } | CloudStep::SendContent { .. }) => StepClass::Content,
+        SyncStep::Cloud(_) => StepClass::Metadata,
         SyncStep::Folder(FolderStep::DownloadContent { .. }) => StepClass::Download,
         SyncStep::Folder(_) => StepClass::Folder,
         SyncStep::Row(_) => StepClass::Row,

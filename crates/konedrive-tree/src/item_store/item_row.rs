@@ -1,10 +1,11 @@
 //! A row of `items` in the database: the one place it is read from SQLite, written to it
 //! and removed from it. What is here writes a row as it is told, with no rule of the rows
-//! asked but the one of names and the one of an item id of OneDrive, each asked wherever
+//! asked but the one of names and the one of an item id of the cloud, each asked wherever
 //! such a thing is written: only
 //! [`ItemStore`]'s operations and the operations on bindings call it, and
 //! nothing outside `item_store` can.
 
+use crate::model::{ContentHash, ContentTag, ItemTag};
 use std::ffi::OsStr;
 use std::path::Path;
 
@@ -14,23 +15,23 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use super::item_pins::forget_pins_of_rows;
 use super::refuse;
-use crate::model::{ContentPresence, ContentVersion, DriveId, Item, ItemKind, ItemPlace, ItemVersion, LocalItemId, OneDriveItemId, OneDriveItemReference, Placement, PLACED};
+use crate::model::{ContentPresence, ContentVersion, DriveId, Item, ItemKind, ItemPlace, ItemVersion, LocalItemId, CloudItemId, CloudItemReference, Placement, PLACED};
 use crate::path_column::{path_from, path_value};
 use crate::sync_plan::is_same_content_but_for_time;
 use crate::FoldedName;
 use crate::TreeError;
 
 /// The columns of a content, after the word that says whose it is.
-pub(super) const CONTENT_COLUMNS: [&str; 6] = ["size", "mtime", "mtime_nsec", "hash", "ctag", "change_count"];
+pub(super) const CONTENT_COLUMNS: [&str; 6] = ["size", "mtime", "mtime_nsec", "hash", "content_tag", "change_count"];
 
 /// The columns of an [`Item`], in the order [`item_from`] reads them and [`values_of`] gives them.
-pub(super) const ITEM_COLUMNS: &str = "local_item_id, onedrive_drive_id, onedrive_item_id, kind, \
-     local_parent_id, local_name, local_folded_name, local_size, local_mtime, local_mtime_nsec, local_hash, local_ctag, local_change_count, \
-     onedrive_parent_id, onedrive_name, onedrive_folded_name, onedrive_size, onedrive_mtime, onedrive_mtime_nsec, onedrive_hash, onedrive_ctag, onedrive_change_count, \
-     onedrive_etag, onedrive_mime, \
-     synced_parent_id, synced_name, synced_size, synced_mtime, synced_mtime_nsec, synced_hash, synced_ctag, synced_change_count, \
+pub(super) const ITEM_COLUMNS: &str = "local_item_id, cloud_drive_id, cloud_item_id, kind, \
+     local_parent_id, local_name, local_folded_name, local_size, local_mtime, local_mtime_nsec, local_hash, local_content_tag, local_change_count, \
+     cloud_parent_id, cloud_name, cloud_folded_name, cloud_size, cloud_mtime, cloud_mtime_nsec, cloud_hash, cloud_content_tag, cloud_change_count, \
+     cloud_item_tag, cloud_mime, \
+     synced_parent_id, synced_name, synced_size, synced_mtime, synced_mtime_nsec, synced_hash, synced_content_tag, synced_change_count, \
      content_presence, \
-     before_write_size, before_write_mtime, before_write_mtime_nsec, before_write_hash, before_write_ctag, before_write_change_count, \
+     before_write_size, before_write_mtime, before_write_mtime_nsec, before_write_hash, before_write_content_tag, before_write_change_count, \
      placement, is_name_ignored, confirmed_at_count, is_executable, unsent_since";
 
 /// The column of [`ITEM_COLUMNS`] that is read and never written here: the schema keeps it
@@ -67,12 +68,12 @@ pub(crate) fn unsent_columns() -> String {
 /// binding (`is_below_ignored_directory`). The index `items_unsent` leaves these rows out,
 /// and a query finds the others by it when it asks in these words.
 pub(crate) fn left_here(row: &str) -> String {
-    format!("({row}onedrive_item_id IS NULL AND ({row}is_name_ignored != 0 OR {row}is_below_ignored_directory != 0))")
+    format!("({row}cloud_item_id IS NULL AND ({row}is_name_ignored != 0 OR {row}is_below_ignored_directory != 0))")
 }
 
 /// SQL for "what is in the row `parent` is below an ignored directory": the row is below
 /// one itself, or is one — its own name is ignored and it has no binding.
-const HOLDS_BELOW_IGNORED_DIRECTORY: &str = "(parent.is_below_ignored_directory != 0 OR (parent.onedrive_item_id IS NULL AND parent.is_name_ignored != 0))";
+const HOLDS_BELOW_IGNORED_DIRECTORY: &str = "(parent.is_below_ignored_directory != 0 OR (parent.cloud_item_id IS NULL AND parent.is_name_ignored != 0))";
 
 /// The row of `item` says whether a directory above it in the folder has an ignored name
 /// and no binding (`is_below_ignored_directory`), and so does every row the folder shows
@@ -88,9 +89,9 @@ fn write_is_below_ignored_directory(conn: &Connection, item: LocalItemId) -> Res
                      FROM items item, (SELECT COALESCE((SELECT {HOLDS_BELOW_IGNORED_DIRECTORY} FROM items parent WHERE parent.local_item_id = (SELECT local_parent_id FROM items WHERE local_item_id = ?1)), 0) AS is_below)
                      WHERE item.local_item_id = ?1
                  UNION ALL
-                 SELECT child.local_item_id, (written.is_below OR (parent.onedrive_item_id IS NULL AND parent.is_name_ignored != 0)), 1
+                 SELECT child.local_item_id, (written.is_below OR (parent.cloud_item_id IS NULL AND parent.is_name_ignored != 0)), 1
                      FROM written JOIN items parent ON parent.local_item_id = written.id JOIN items child INDEXED BY items_local_place ON child.local_parent_id = written.id
-                     WHERE child.is_below_ignored_directory IS NOT (written.is_below OR (parent.onedrive_item_id IS NULL AND parent.is_name_ignored != 0)))
+                     WHERE child.is_below_ignored_directory IS NOT (written.is_below OR (parent.cloud_item_id IS NULL AND parent.is_name_ignored != 0)))
              SELECT id FROM written WHERE is_changed)"
     );
     conn.prepare_cached(&sql)?.execute([item.as_i64()])?;
@@ -102,35 +103,35 @@ pub(super) fn find_is_left_here(conn: &Connection, item: LocalItemId) -> Result<
     Ok(conn.prepare_cached(&format!("SELECT {} FROM items WHERE local_item_id = ?1", left_here("")))?.query_row([item.as_i64()], |row| row.get(0)).optional()?)
 }
 
-/// SQL for "the row's OneDrive place or content is not the synced one": what OneDrive
+/// SQL for "the row's cloud place or content is not the synced one": what the cloud
 /// changed, made or removed since the two sides last agreed, and what they never agreed
-/// on. The index `items_changed_in_onedrive` holds these rows, and a query finds them by it
+/// on. The index `items_changed_in_cloud` holds these rows, and a query finds them by it
 /// when it asks in these words. The time of a content is not asked: a time alone is no
 /// change of a content (`sync_plan::side_change::is_same_content_but_for_time`), and the
-/// time set on a clean copy here, which OneDrive's content does not have, would keep the
+/// time set on a clean copy here, which the cloud's content does not have, would keep the
 /// row among these for good.
-pub(crate) const CHANGED_IN_ONEDRIVE: &str = "(onedrive_parent_id IS NOT synced_parent_id OR onedrive_name IS NOT synced_name \
-     OR onedrive_size IS NOT synced_size \
-     OR onedrive_hash IS NOT synced_hash OR onedrive_ctag IS NOT synced_ctag OR onedrive_change_count IS NOT synced_change_count)";
+pub(crate) const CHANGED_IN_CLOUD: &str = "(cloud_parent_id IS NOT synced_parent_id OR cloud_name IS NOT synced_name \
+     OR cloud_size IS NOT synced_size \
+     OR cloud_hash IS NOT synced_hash OR cloud_content_tag IS NOT synced_content_tag OR cloud_change_count IS NOT synced_change_count)";
 
 /// Whether `item` differs, as the two indexes of what differs have it, in Rust: it is
-/// unsent (`items_unsent`, which leaves out what is left here), or its OneDrive place or
-/// content is not the synced one ([`CHANGED_IN_ONEDRIVE`], `items_changed_in_onedrive`),
+/// unsent (`items_unsent`, which leaves out what is left here), or its cloud place or
+/// content is not the synced one ([`CHANGED_IN_CLOUD`], `items_changed_in_cloud`),
 /// the time of a content alone being no change here as there. What the plan's reading
 /// closes the set by (`sync_plan_reading`): a row the window read by those indexes is one
 /// this says differs, and its relatives are given with it. An unsent row that is left here
 /// differs too, though its index leaves it out: it is given only for another's sake, and
 /// then with its relatives.
 pub(crate) fn is_differing(item: &Item) -> bool {
-    let onedrive_place = item.onedrive.as_ref().and_then(|onedrive| onedrive.place.as_ref());
-    let onedrive_content = item.onedrive.as_ref().and_then(|onedrive| onedrive.content.as_ref());
-    item.unsent_since.is_some() || onedrive_place != item.synced_place.as_ref() || !is_same_content_but_for_time(onedrive_content, item.synced_content.as_ref())
+    let cloud_place = item.cloud.as_ref().and_then(|cloud| cloud.place.as_ref());
+    let cloud_content = item.cloud.as_ref().and_then(|cloud| cloud.content.as_ref());
+    item.unsent_since.is_some() || cloud_place != item.synced_place.as_ref() || !is_same_content_but_for_time(cloud_content, item.synced_content.as_ref())
 }
 
 /// SQL for "the row is a binding and nothing else": no version on either side and nothing
 /// agreed on, and not the root's. The index `items_binding_alone` holds these rows by their
 /// stamp, and a query finds them by it when it asks in these words.
-pub(crate) const BINDING_ALONE: &str = "onedrive_item_id IS NOT NULL AND local_parent_id IS NULL AND onedrive_parent_id IS NULL \
+pub(crate) const BINDING_ALONE: &str = "cloud_item_id IS NOT NULL AND local_parent_id IS NULL AND cloud_parent_id IS NULL \
      AND synced_parent_id IS NULL AND synced_size IS NULL AND local_item_id != 1";
 
 /// Where each column of [`ITEM_COLUMNS`] is; a content's is where its first column is.
@@ -139,17 +140,17 @@ mod column_index {
     use crate::model::column;
 
     pub(super) const LOCAL_ITEM_ID: usize = column(ITEM_COLUMNS, "local_item_id");
-    pub(super) const ONEDRIVE_DRIVE_ID: usize = column(ITEM_COLUMNS, "onedrive_drive_id");
-    pub(super) const ONEDRIVE_ITEM_ID: usize = column(ITEM_COLUMNS, "onedrive_item_id");
+    pub(super) const CLOUD_DRIVE_ID: usize = column(ITEM_COLUMNS, "cloud_drive_id");
+    pub(super) const CLOUD_ITEM_ID: usize = column(ITEM_COLUMNS, "cloud_item_id");
     pub(super) const KIND: usize = column(ITEM_COLUMNS, "kind");
     pub(super) const LOCAL_PARENT_ID: usize = column(ITEM_COLUMNS, "local_parent_id");
     pub(super) const LOCAL_NAME: usize = column(ITEM_COLUMNS, "local_name");
     pub(super) const LOCAL_CONTENT: usize = column(ITEM_COLUMNS, "local_size");
-    pub(super) const ONEDRIVE_PARENT_ID: usize = column(ITEM_COLUMNS, "onedrive_parent_id");
-    pub(super) const ONEDRIVE_NAME: usize = column(ITEM_COLUMNS, "onedrive_name");
-    pub(super) const ONEDRIVE_CONTENT: usize = column(ITEM_COLUMNS, "onedrive_size");
-    pub(super) const ONEDRIVE_ETAG: usize = column(ITEM_COLUMNS, "onedrive_etag");
-    pub(super) const ONEDRIVE_MIME: usize = column(ITEM_COLUMNS, "onedrive_mime");
+    pub(super) const CLOUD_PARENT_ID: usize = column(ITEM_COLUMNS, "cloud_parent_id");
+    pub(super) const CLOUD_NAME: usize = column(ITEM_COLUMNS, "cloud_name");
+    pub(super) const CLOUD_CONTENT: usize = column(ITEM_COLUMNS, "cloud_size");
+    pub(super) const CLOUD_ITEM_TAG: usize = column(ITEM_COLUMNS, "cloud_item_tag");
+    pub(super) const CLOUD_MIME: usize = column(ITEM_COLUMNS, "cloud_mime");
     pub(super) const SYNCED_PARENT_ID: usize = column(ITEM_COLUMNS, "synced_parent_id");
     pub(super) const SYNCED_NAME: usize = column(ITEM_COLUMNS, "synced_name");
     pub(super) const SYNCED_CONTENT: usize = column(ITEM_COLUMNS, "synced_size");
@@ -182,11 +183,11 @@ pub(super) fn check_name(name: &OsStr) -> Result<(), TreeError> {
     }
 }
 
-/// The one check of every binding a row is written with: an item id of OneDrive is not the
+/// The one check of every binding a row is written with: an item id of the cloud is not the
 /// empty text. A drive id never is ([`DriveId`]).
-fn check_onedrive_item_id(onedrive_item: Option<&OneDriveItemReference>) -> Result<(), TreeError> {
-    match onedrive_item {
-        Some(reference) if reference.item_id.as_str().is_empty() => Err(refuse("the empty text is no item id of OneDrive".to_owned())),
+fn check_cloud_item_id(cloud_item: Option<&CloudItemReference>) -> Result<(), TreeError> {
+    match cloud_item {
+        Some(reference) if reference.item_id.as_str().is_empty() => Err(refuse("the empty text is no item id of the cloud".to_owned())),
         _ => Ok(()),
     }
 }
@@ -200,7 +201,7 @@ pub(super) fn content_from(row: &rusqlite::Row<'_>, first: usize) -> rusqlite::R
     let (size, mtime, mtime_nsec) = (size.max(0) as u64, row.get::<_, Option<i64>>(first + 1)?.unwrap_or(0), row.get::<_, Option<u32>>(first + 2)?.unwrap_or(0));
     Ok(Some(match row.get::<_, Option<i64>>(first + 5)? {
         Some(change_count) => ContentVersion::ChangedHere { size, mtime, mtime_nsec, change_count: change_count.max(0) as u64 },
-        None => ContentVersion::Hashed { size, mtime, mtime_nsec, hash: row.get(first + 3)?, ctag: row.get(first + 4)? },
+        None => ContentVersion::Hashed { size, mtime, mtime_nsec, hash: row.get::<_, Option<String>>(first + 3)?.map(ContentHash::new), content_tag: row.get::<_, Option<String>>(first + 4)?.map(ContentTag::new) },
     }))
 }
 
@@ -213,9 +214,9 @@ fn place_from(row: &rusqlite::Row<'_>, parent: usize, name: usize) -> rusqlite::
 
 /// An [`Item`] read from a query that selects [`ITEM_COLUMNS`].
 pub(super) fn item_from(row: &rusqlite::Row<'_>) -> rusqlite::Result<Item> {
-    let (drive_id, item_id): (Option<String>, Option<String>) = (row.get(column_index::ONEDRIVE_DRIVE_ID)?, row.get(column_index::ONEDRIVE_ITEM_ID)?);
-    let onedrive_item = match (drive_id.and_then(DriveId::new), item_id) {
-        (Some(drive_id), Some(item_id)) => Some(OneDriveItemReference { drive_id, item_id: OneDriveItemId::new(item_id) }),
+    let (drive_id, item_id): (Option<String>, Option<String>) = (row.get(column_index::CLOUD_DRIVE_ID)?, row.get(column_index::CLOUD_ITEM_ID)?);
+    let cloud_item = match (drive_id.and_then(DriveId::new), item_id) {
+        (Some(drive_id), Some(item_id)) => Some(CloudItemReference { drive_id, item_id: CloudItemId::new(item_id) }),
         _ => None,
     };
     let local_item_id = LocalItemId::new(row.get(column_index::LOCAL_ITEM_ID)?);
@@ -225,25 +226,25 @@ pub(super) fn item_from(row: &rusqlite::Row<'_>) -> rusqlite::Result<Item> {
         None if local_item_id == LocalItemId::ROOT => Some(ItemVersion { place: None, content: None }),
         None => None,
     };
-    // OneDrive has what has a place there, and the root, which has none, once it is bound.
-    let onedrive = match place_from(row, column_index::ONEDRIVE_PARENT_ID, column_index::ONEDRIVE_NAME)? {
-        Some(place) => Some(ItemVersion { place: Some(place), content: content_from(row, column_index::ONEDRIVE_CONTENT)? }),
-        None if local_item_id == LocalItemId::ROOT && onedrive_item.is_some() => Some(ItemVersion { place: None, content: None }),
+    // The cloud has what has a place there, and the root, which has none, once it is bound.
+    let cloud = match place_from(row, column_index::CLOUD_PARENT_ID, column_index::CLOUD_NAME)? {
+        Some(place) => Some(ItemVersion { place: Some(place), content: content_from(row, column_index::CLOUD_CONTENT)? }),
+        None if local_item_id == LocalItemId::ROOT && cloud_item.is_some() => Some(ItemVersion { place: None, content: None }),
         None => None,
     };
     Ok(Item {
         local_item_id,
-        onedrive_item,
+        cloud_item,
         kind: ItemKind::decode(&row.get::<_, String>(column_index::KIND)?),
         local,
-        onedrive,
-        onedrive_etag: row.get(column_index::ONEDRIVE_ETAG)?,
-        onedrive_mime: row.get(column_index::ONEDRIVE_MIME)?,
+        cloud,
+        cloud_item_tag: row.get::<_, Option<String>>(column_index::CLOUD_ITEM_TAG)?.map(ItemTag::new),
+        cloud_mime: row.get(column_index::CLOUD_MIME)?,
         synced_place: place_from(row, column_index::SYNCED_PARENT_ID, column_index::SYNCED_NAME)?,
         synced_content: content_from(row, column_index::SYNCED_CONTENT)?,
         content_presence: ContentPresence::decode(&row.get::<_, String>(column_index::CONTENT_PRESENCE)?),
         content_before_write: content_from(row, column_index::CONTENT_BEFORE_WRITE)?,
-        placement: Placement::decode(&row.get::<_, String>(column_index::PLACEMENT)?),
+        placement: crate::model::decode_placement(&row.get::<_, String>(column_index::PLACEMENT)?),
         is_name_ignored: row.get::<_, i64>(column_index::IS_NAME_IGNORED)? != 0,
         confirmed_at_count: row.get::<_, i64>(column_index::CONFIRMED_AT_COUNT)?.max(0) as u64,
         is_executable: row.get::<_, i64>(column_index::IS_EXECUTABLE)? != 0,
@@ -254,8 +255,9 @@ pub(super) fn item_from(row: &rusqlite::Row<'_>) -> rusqlite::Result<Item> {
 pub(super) fn content_values(content: Option<&ContentVersion>) -> [Value; CONTENT_COLUMNS.len()] {
     match content {
         None => [Value::Null, Value::Null, Value::Null, Value::Null, Value::Null, Value::Null],
-        Some(ContentVersion::Hashed { size, mtime, mtime_nsec, hash, ctag }) => {
-            [(*size as i64).into(), (*mtime).into(), i64::from(*mtime_nsec).into(), hash.clone().into(), ctag.clone().into(), Value::Null]
+        Some(ContentVersion::Hashed { size, mtime, mtime_nsec, hash, content_tag }) => {
+            let (hash, content_tag) = (hash.as_ref().map(|hash| hash.as_str().to_owned()), content_tag.as_ref().map(|tag| tag.as_str().to_owned()));
+            [(*size as i64).into(), (*mtime).into(), i64::from(*mtime_nsec).into(), hash.into(), content_tag.into(), Value::Null]
         }
         Some(ContentVersion::ChangedHere { size, mtime, mtime_nsec, change_count }) => {
             [(*size as i64).into(), (*mtime).into(), i64::from(*mtime_nsec).into(), Value::Null, Value::Null, (*change_count as i64).into()]
@@ -270,37 +272,37 @@ fn place_values(place: Option<&ItemPlace>) -> [Value; 2] {
     }
 }
 
-/// The values of a local or an OneDrive place: the parent, the name, and the name folded as
-/// OneDrive compares names, which is written wherever the name is.
+/// The values of a local or a cloud place: the parent, the name, and the name folded as
+/// the cloud compares names, which is written wherever the name is.
 fn folded_place_values(place: Option<&ItemPlace>) -> [Value; 3] {
     let [parent, name] = place_values(place);
     [parent, name, place.map_or(Value::Null, |place| name_value(FoldedName::of(&place.name).as_os_str()))]
 }
 
-/// The values of the `onedrive_` columns, in their order: the place, the content, the eTag,
-/// the MIME type.
-fn onedrive_values(onedrive: Option<&ItemVersion>, etag: Option<&str>, mime: Option<&str>) -> Vec<Value> {
-    let mut values: Vec<Value> = folded_place_values(onedrive.and_then(|onedrive| onedrive.place.as_ref())).into();
-    values.extend(content_values(onedrive.and_then(|onedrive| onedrive.content.as_ref())));
-    values.push(etag.map(str::to_owned).into());
+/// The values of the `cloud_` columns, in their order: the place, the content, the item
+/// tag, the MIME type.
+fn cloud_values(cloud: Option<&ItemVersion>, item_tag: Option<&ItemTag>, mime: Option<&str>) -> Vec<Value> {
+    let mut values: Vec<Value> = folded_place_values(cloud.and_then(|cloud| cloud.place.as_ref())).into();
+    values.extend(content_values(cloud.and_then(|cloud| cloud.content.as_ref())));
+    values.push(item_tag.map(|tag| tag.as_str().to_owned()).into());
     values.push(mime.map(str::to_owned).into());
     values
 }
 
 /// The value of every column [`written_columns`] names, in their order.
 fn values_of(item: &Item) -> Vec<Value> {
-    let binding = item.onedrive_item.as_ref();
+    let binding = item.cloud_item.as_ref();
     let local = item.local.as_ref();
     let mut values: Vec<Value> = vec![binding.map(|b| b.drive_id.as_str().to_owned()).into(), binding.map(|b| b.item_id.as_str().to_owned()).into()];
     values.push(item.kind.as_str().to_owned().into());
     values.extend(folded_place_values(local.and_then(|local| local.place.as_ref())));
     values.extend(content_values(local.and_then(|local| local.content.as_ref())));
-    values.extend(onedrive_values(item.onedrive.as_ref(), item.onedrive_etag.as_deref(), item.onedrive_mime.as_deref()));
+    values.extend(cloud_values(item.cloud.as_ref(), item.cloud_item_tag.as_ref(), item.cloud_mime.as_deref()));
     values.extend(place_values(item.synced_place.as_ref()));
     values.extend(content_values(item.synced_content.as_ref()));
     values.push(item.content_presence.as_str().to_owned().into());
     values.extend(content_values(item.content_before_write.as_ref()));
-    values.push(item.placement.encode().into());
+    values.push(crate::model::encode_placement(item.placement).into());
     values.push(i64::from(item.is_name_ignored).into());
     values.push((item.confirmed_at_count as i64).into());
     values
@@ -317,21 +319,21 @@ fn written_columns() -> impl Iterator<Item = &'static str> {
 pub(super) fn insert_item(
     conn: &Connection,
     kind: ItemKind,
-    onedrive_item: Option<&OneDriveItemReference>,
+    cloud_item: Option<&CloudItemReference>,
     local: Option<&ItemVersion>,
     content_presence: ContentPresence,
     is_name_ignored: bool,
 ) -> Result<LocalItemId, TreeError> {
     check_names(local, None)?;
-    check_onedrive_item_id(onedrive_item)?;
-    let mut values: Vec<Value> = vec![onedrive_item.map(|b| b.drive_id.as_str().to_owned()).into(), onedrive_item.map(|b| b.item_id.as_str().to_owned()).into(), kind.as_str().to_owned().into()];
+    check_cloud_item_id(cloud_item)?;
+    let mut values: Vec<Value> = vec![cloud_item.map(|b| b.drive_id.as_str().to_owned()).into(), cloud_item.map(|b| b.item_id.as_str().to_owned()).into(), kind.as_str().to_owned().into()];
     values.extend(folded_place_values(local.and_then(|local| local.place.as_ref())));
     values.extend(content_values(local.and_then(|local| local.content.as_ref())));
     values.push(content_presence.as_str().to_owned().into());
     values.push(i64::from(is_name_ignored).into());
     let content = CONTENT_COLUMNS.map(|column| format!("local_{column}")).join(", ");
     let places = (1..=values.len()).map(|n| format!("?{n}")).collect::<Vec<_>>().join(", ");
-    let sql = format!("INSERT INTO items (onedrive_drive_id, onedrive_item_id, kind, local_parent_id, local_name, local_folded_name, {content}, content_presence, is_name_ignored) VALUES ({places})");
+    let sql = format!("INSERT INTO items (cloud_drive_id, cloud_item_id, kind, local_parent_id, local_name, local_folded_name, {content}, content_presence, is_name_ignored) VALUES ({places})");
     conn.prepare_cached(&sql)?.execute(rusqlite::params_from_iter(values))?;
     let made = LocalItemId::new(conn.last_insert_rowid());
     write_is_below_ignored_directory(conn, made)?;
@@ -341,7 +343,7 @@ pub(super) fn insert_item(
 /// The row of `item.local_item_id` is `item` from now on.
 pub(crate) fn write_item(conn: &Connection, item: &Item) -> Result<(), TreeError> {
     check_names(item.local.as_ref(), item.synced_place.as_ref())?;
-    check_onedrive_item_id(item.onedrive_item.as_ref())?;
+    check_cloud_item_id(item.cloud_item.as_ref())?;
     let sets = written_columns().enumerate().map(|(n, column)| format!("{column} = ?{}", n + 1)).collect::<Vec<_>>().join(", ");
     let mut values = values_of(item);
     values.push(item.local_item_id.as_i64().into());
@@ -376,9 +378,9 @@ pub(super) fn find_item_at(conn: &Connection, directory: LocalItemId, name: &OsS
     Ok(conn.prepare_cached(&sql)?.query_row(params![directory.as_i64(), name_value(name)], item_from).optional()?)
 }
 
-pub(crate) fn find_bound_item(conn: &Connection, onedrive_item: &OneDriveItemReference) -> Result<Option<Item>, TreeError> {
-    let sql = format!("SELECT {ITEM_COLUMNS} FROM items WHERE onedrive_drive_id = ?1 AND onedrive_item_id = ?2");
-    Ok(conn.prepare_cached(&sql)?.query_row([onedrive_item.drive_id.as_str(), onedrive_item.item_id.as_str()], item_from).optional()?)
+pub(crate) fn find_bound_item(conn: &Connection, cloud_item: &CloudItemReference) -> Result<Option<Item>, TreeError> {
+    let sql = format!("SELECT {ITEM_COLUMNS} FROM items WHERE cloud_drive_id = ?1 AND cloud_item_id = ?2");
+    Ok(conn.prepare_cached(&sql)?.query_row([cloud_item.drive_id.as_str(), cloud_item.item_id.as_str()], item_from).optional()?)
 }
 
 pub(super) fn list_children(conn: &Connection, directory: LocalItemId) -> Result<Vec<Item>, TreeError> {
@@ -388,14 +390,14 @@ pub(super) fn list_children(conn: &Connection, directory: LocalItemId) -> Result
     Ok(children)
 }
 
-pub(super) fn list_children_in_onedrive(conn: &Connection, directory: LocalItemId) -> Result<Vec<Item>, TreeError> {
-    let sql = format!("SELECT {ITEM_COLUMNS} FROM items INDEXED BY items_onedrive_place WHERE onedrive_parent_id = ?1 ORDER BY onedrive_name");
+pub(super) fn list_children_in_cloud(conn: &Connection, directory: LocalItemId) -> Result<Vec<Item>, TreeError> {
+    let sql = format!("SELECT {ITEM_COLUMNS} FROM items INDEXED BY items_cloud_place WHERE cloud_parent_id = ?1 ORDER BY cloud_name");
     let mut statement = conn.prepare_cached(&sql)?;
     let children = statement.query_map([directory.as_i64()], item_from)?.collect::<Result<Vec<_>, _>>()?;
     Ok(children)
 }
 
-/// The rows of one folded name in `directory` on the side `side` (`local` or `onedrive`),
+/// The rows of one folded name in `directory` on the side `side` (`local` or `cloud`),
 /// by local item id: found by that side's index of folded names.
 fn list_children_of_side_with_folded_name(conn: &Connection, side: &str, directory: LocalItemId, name: &FoldedName) -> Result<Vec<Item>, TreeError> {
     let sql = format!("SELECT {ITEM_COLUMNS} FROM items INDEXED BY items_{side}_folded_place WHERE {side}_parent_id = ?1 AND {side}_folded_name = ?2 ORDER BY local_item_id");
@@ -408,8 +410,8 @@ pub(super) fn list_children_with_folded_name(conn: &Connection, directory: Local
     list_children_of_side_with_folded_name(conn, "local", directory, name)
 }
 
-pub(super) fn list_children_in_onedrive_with_folded_name(conn: &Connection, directory: LocalItemId, name: &FoldedName) -> Result<Vec<Item>, TreeError> {
-    list_children_of_side_with_folded_name(conn, "onedrive", directory, name)
+pub(super) fn list_children_in_cloud_with_folded_name(conn: &Connection, directory: LocalItemId, name: &FoldedName) -> Result<Vec<Item>, TreeError> {
+    list_children_of_side_with_folded_name(conn, "cloud", directory, name)
 }
 
 /// `item` is at `place` in the folder from now on, and `is_name_ignored` is what the upload
@@ -435,32 +437,32 @@ fn write_local_place(conn: &Connection, item: LocalItemId, parent: LocalItemId, 
     write_is_below_ignored_directory(conn, item)
 }
 
-/// The binding of `item` is `onedrive_item` from now on, whatever it was.
-pub(super) fn set_binding(conn: &Connection, item: LocalItemId, onedrive_item: &OneDriveItemReference) -> Result<(), TreeError> {
-    check_onedrive_item_id(Some(onedrive_item))?;
-    conn.prepare_cached("UPDATE items SET onedrive_drive_id = ?2, onedrive_item_id = ?3 WHERE local_item_id = ?1")?
-        .execute(params![item.as_i64(), onedrive_item.drive_id.as_str(), onedrive_item.item_id.as_str()])?;
+/// The binding of `item` is `cloud_item` from now on, whatever it was.
+pub(super) fn set_binding(conn: &Connection, item: LocalItemId, cloud_item: &CloudItemReference) -> Result<(), TreeError> {
+    check_cloud_item_id(Some(cloud_item))?;
+    conn.prepare_cached("UPDATE items SET cloud_drive_id = ?2, cloud_item_id = ?3 WHERE local_item_id = ?1")?
+        .execute(params![item.as_i64(), cloud_item.drive_id.as_str(), cloud_item.item_id.as_str()])?;
     write_is_below_ignored_directory(conn, item)
 }
 
-/// The names of the `onedrive_` columns, in the order [`onedrive_values`] gives them.
-fn onedrive_columns() -> Vec<String> {
-    let mut columns = vec!["onedrive_parent_id".to_owned(), "onedrive_name".to_owned(), "onedrive_folded_name".to_owned()];
-    columns.extend(CONTENT_COLUMNS.map(|column| format!("onedrive_{column}")));
-    columns.push("onedrive_etag".to_owned());
-    columns.push("onedrive_mime".to_owned());
+/// The names of the `cloud_` columns, in the order [`cloud_values`] gives them.
+fn cloud_columns() -> Vec<String> {
+    let mut columns = vec!["cloud_parent_id".to_owned(), "cloud_name".to_owned(), "cloud_folded_name".to_owned()];
+    columns.extend(CONTENT_COLUMNS.map(|column| format!("cloud_{column}")));
+    columns.push("cloud_item_tag".to_owned());
+    columns.push("cloud_mime".to_owned());
     columns
 }
 
-/// What OneDrive has of `item` is `onedrive` from now on, with this eTag, this MIME type of
+/// What the cloud has of `item` is `cloud` from now on, with this item tag, this MIME type of
 /// its content and this placement, and nothing else of the row is written.
 /// `seen_in_full_listing`: the id of the full listing that says so, when one does; the
-/// row keeps what it has otherwise. A name is kept as OneDrive gave it and is not asked to
+/// row keeps what it has otherwise. A name is kept as the cloud gave it and is not asked to
 /// be the name of a directory entry: whether the folder can show the item is its placement.
-pub(super) fn set_onedrive_version(conn: &Connection, item: LocalItemId, onedrive: &ItemVersion, etag: Option<&str>, mime: Option<&str>, placement: Placement, seen_in_full_listing: Option<u64>) -> Result<(), TreeError> {
-    let mut values = onedrive_values(Some(onedrive), etag, mime);
-    let mut sets: Vec<String> = onedrive_columns().iter().enumerate().map(|(n, column)| format!("{column} = ?{}", n + 1)).collect();
-    values.push(placement.encode().into());
+pub(super) fn set_cloud_version(conn: &Connection, item: LocalItemId, cloud: &ItemVersion, item_tag: Option<&ItemTag>, mime: Option<&str>, placement: Placement, seen_in_full_listing: Option<u64>) -> Result<(), TreeError> {
+    let mut values = cloud_values(Some(cloud), item_tag, mime);
+    let mut sets: Vec<String> = cloud_columns().iter().enumerate().map(|(n, column)| format!("{column} = ?{}", n + 1)).collect();
+    values.push(crate::model::encode_placement(placement).into());
     sets.push(format!("placement = ?{}", values.len()));
     values.push(seen_in_full_listing.map(|count| count as i64).into());
     sets.push(format!("seen_in_full_listing = COALESCE(?{}, seen_in_full_listing)", values.len()));
@@ -470,20 +472,20 @@ pub(super) fn set_onedrive_version(conn: &Connection, item: LocalItemId, onedriv
     Ok(())
 }
 
-/// OneDrive does not have `item` from now on: no version, no eTag, no MIME type, and the
+/// The cloud does not have `item` from now on: no version, no item tag, no MIME type, and the
 /// placement of an item it does not have. Nothing else of the row is written; the pin of
-/// its binding goes, as wherever a row loses its OneDrive version to a removal
+/// its binding goes, as wherever a row loses its cloud version to a removal
 /// ([`item_pins`](super::item_pins)).
-pub(super) fn clear_onedrive_version(conn: &Connection, item: LocalItemId) -> Result<(), TreeError> {
+pub(super) fn clear_cloud_version(conn: &Connection, item: LocalItemId) -> Result<(), TreeError> {
     forget_pins_of_rows(conn, "WHERE local_item_id = ?1", [item.as_i64()])?;
-    conn.prepare_cached(&format!("{} WHERE local_item_id = ?1", clear_onedrive_version_sql("")))?.execute([item.as_i64()])?;
+    conn.prepare_cached(&format!("{} WHERE local_item_id = ?1", clear_cloud_version_sql("")))?.execute([item.as_i64()])?;
     Ok(())
 }
 
-/// The eTag OneDrive gave for `item` is `etag` from now on: the root's, which has no other
+/// The item tag the cloud gave for `item` is `item_tag` from now on: the root's, which has no other
 /// version there.
-pub(super) fn set_onedrive_etag(conn: &Connection, item: LocalItemId, etag: Option<&str>) -> Result<(), TreeError> {
-    conn.prepare_cached("UPDATE items SET onedrive_etag = ?2 WHERE local_item_id = ?1")?.execute(params![item.as_i64(), etag])?;
+pub(super) fn set_cloud_item_tag(conn: &Connection, item: LocalItemId, item_tag: Option<&ItemTag>) -> Result<(), TreeError> {
+    conn.prepare_cached("UPDATE items SET cloud_item_tag = ?2 WHERE local_item_id = ?1")?.execute(params![item.as_i64(), item_tag.map(ItemTag::as_str)])?;
     Ok(())
 }
 
@@ -500,11 +502,11 @@ pub(super) fn set_seen_in_full_listing(conn: &Connection, item: LocalItemId, ful
     Ok(())
 }
 
-/// The items whose OneDrive place or content is not the synced one, by local item id: at
+/// The items whose cloud place or content is not the synced one, by local item id: at
 /// most `limit` of them, after the item `after` when one is given. Found by the index of
 /// those rows, whatever the store holds beside them.
-pub(super) fn list_changed_in_onedrive(conn: &Connection, after: Option<LocalItemId>, limit: usize) -> Result<Vec<Item>, TreeError> {
-    let sql = format!("SELECT {ITEM_COLUMNS} FROM items INDEXED BY items_changed_in_onedrive WHERE {CHANGED_IN_ONEDRIVE} AND local_item_id > ?1 ORDER BY local_item_id LIMIT ?2");
+pub(super) fn list_changed_in_cloud(conn: &Connection, after: Option<LocalItemId>, limit: usize) -> Result<Vec<Item>, TreeError> {
+    let sql = format!("SELECT {ITEM_COLUMNS} FROM items INDEXED BY items_changed_in_cloud WHERE {CHANGED_IN_CLOUD} AND local_item_id > ?1 ORDER BY local_item_id LIMIT ?2");
     let mut statement = conn.prepare_cached(&sql)?;
     let items = statement.query_map(params![after.map_or(0, LocalItemId::as_i64), limit as i64], item_from)?.collect::<Result<Vec<_>, _>>()?;
     Ok(items)
@@ -521,102 +523,102 @@ pub(super) fn list_unsent(conn: &Connection, after: Option<u64>, limit: usize) -
     Ok(items)
 }
 
-/// Every item OneDrive has in `directory` and below it, as the rows say ([`BELOW_IN_ONEDRIVE`]).
-pub(super) fn list_below_in_onedrive(conn: &Connection, directory: LocalItemId) -> Result<Vec<Item>, TreeError> {
-    let sql = format!("SELECT {ITEM_COLUMNS} FROM items WHERE local_item_id IN ({BELOW_IN_ONEDRIVE})");
+/// Every item the cloud has in `directory` and below it, as the rows say ([`BELOW_IN_CLOUD`]).
+pub(super) fn list_below_in_cloud(conn: &Connection, directory: LocalItemId) -> Result<Vec<Item>, TreeError> {
+    let sql = format!("SELECT {ITEM_COLUMNS} FROM items WHERE local_item_id IN ({BELOW_IN_CLOUD})");
     let mut statement = conn.prepare_cached(&sql)?;
     let items = statement.query_map([directory.as_i64()], item_from)?.collect::<Result<Vec<_>, _>>()?;
     Ok(items)
 }
 
-/// SQL that takes the OneDrive version from the rows it is run for: no version, no eTag,
-/// no MIME type, and the placement of an item OneDrive does not have. Nothing else of a row
+/// SQL that takes the cloud version from the rows it is run for: no version, no item tag,
+/// no MIME type, and the placement of an item the cloud does not have. Nothing else of a row
 /// is written. `found_by`: how the statement finds its rows, the empty text or an
 /// `INDEXED BY`, so that a statement an index cannot serve fails and reads no table whole.
-fn clear_onedrive_version_sql(found_by: &str) -> String {
-    let sets = onedrive_columns().iter().map(|column| format!("{column} = NULL")).collect::<Vec<_>>().join(", ");
+fn clear_cloud_version_sql(found_by: &str) -> String {
+    let sets = cloud_columns().iter().map(|column| format!("{column} = NULL")).collect::<Vec<_>>().join(", ");
     format!("UPDATE items {found_by} SET {sets}, placement = '{PLACED}'")
 }
 
-/// The item ids of OneDrive a query answers, one a row.
-fn list_onedrive_item_ids(conn: &Connection, sql: &str, values: [i64; 2]) -> Result<Vec<OneDriveItemId>, TreeError> {
+/// The item ids of the cloud a query answers, one a row.
+fn list_cloud_item_ids(conn: &Connection, sql: &str, values: [i64; 2]) -> Result<Vec<CloudItemId>, TreeError> {
     let mut statement = conn.prepare_cached(sql)?;
-    let ids = statement.query_map(values, |row| row.get::<_, String>(0).map(OneDriveItemId::new))?.collect::<Result<Vec<_>, _>>()?;
+    let ids = statement.query_map(values, |row| row.get::<_, String>(0).map(CloudItemId::new))?.collect::<Result<Vec<_>, _>>()?;
     Ok(ids)
 }
 
-/// SQL for "the local item ids of what the rows say OneDrive has in the directory `?1` and
-/// below it": found from the directory down by the index of places in OneDrive, each item
+/// SQL for "the local item ids of what the rows say the cloud has in the directory `?1` and
+/// below it": found from the directory down by the index of places in the cloud, each item
 /// once also when the rows of a listing that has not ended name each other in a circle.
-const BELOW_IN_ONEDRIVE: &str = "WITH RECURSIVE below(id) AS (
-         SELECT local_item_id FROM items INDEXED BY items_onedrive_place WHERE onedrive_parent_id = ?1
+const BELOW_IN_CLOUD: &str = "WITH RECURSIVE below(id) AS (
+         SELECT local_item_id FROM items INDEXED BY items_cloud_place WHERE cloud_parent_id = ?1
          UNION
-         SELECT child.local_item_id FROM below JOIN items child INDEXED BY items_onedrive_place ON child.onedrive_parent_id = below.id)
+         SELECT child.local_item_id FROM below JOIN items child INDEXED BY items_cloud_place ON child.cloud_parent_id = below.id)
      SELECT id FROM below";
 
-/// SQL for "what the rows say OneDrive has in the directory `?1` and below it, as far as a
-/// row stamped after the count `?2`": the walk of [`BELOW_IN_ONEDRIVE`] that finds such a
+/// SQL for "what the rows say the cloud has in the directory `?1` and below it, as far as a
+/// row stamped after the count `?2`": the walk of [`BELOW_IN_CLOUD`] that finds such a
 /// row, says so of it (`is_left`) and does not go on from it: what is below a row left to
 /// be read again is not asked of. To be followed by a `SELECT` from `below(id, is_left)`.
-const BELOW_IN_ONEDRIVE_AS_FAR_AS_LEFT: &str = "WITH RECURSIVE below(id, is_left) AS (
-         SELECT local_item_id, confirmed_at_count > ?2 FROM items INDEXED BY items_onedrive_place WHERE onedrive_parent_id = ?1
+const BELOW_IN_CLOUD_AS_FAR_AS_LEFT: &str = "WITH RECURSIVE below(id, is_left) AS (
+         SELECT local_item_id, confirmed_at_count > ?2 FROM items INDEXED BY items_cloud_place WHERE cloud_parent_id = ?1
          UNION
-         SELECT child.local_item_id, child.confirmed_at_count > ?2 FROM below JOIN items child INDEXED BY items_onedrive_place ON child.onedrive_parent_id = below.id WHERE NOT below.is_left)";
+         SELECT child.local_item_id, child.confirmed_at_count > ?2 FROM below JOIN items child INDEXED BY items_cloud_place ON child.cloud_parent_id = below.id WHERE NOT below.is_left)";
 
-/// The item ids of OneDrive of the rows stamped after the count `left_after_count` that a
-/// walk down from `directory` meets, by what the rows say OneDrive has in it and below it:
+/// The item ids of the cloud of the rows stamped after the count `left_after_count` that a
+/// walk down from `directory` meets, by what the rows say the cloud has in it and below it:
 /// the rows a removal of `directory` would have to pass. None when the removal can be
 /// written whole.
-pub(super) fn list_left_below_in_onedrive(conn: &Connection, directory: LocalItemId, left_after_count: u64) -> Result<Vec<OneDriveItemId>, TreeError> {
-    let sql = format!("SELECT onedrive_item_id FROM items WHERE local_item_id IN ({BELOW_IN_ONEDRIVE_AS_FAR_AS_LEFT} SELECT id FROM below WHERE is_left)");
-    list_onedrive_item_ids(conn, &sql, [directory.as_i64(), left_after_count as i64])
+pub(super) fn list_left_below_in_cloud(conn: &Connection, directory: LocalItemId, left_after_count: u64) -> Result<Vec<CloudItemId>, TreeError> {
+    let sql = format!("SELECT cloud_item_id FROM items WHERE local_item_id IN ({BELOW_IN_CLOUD_AS_FAR_AS_LEFT} SELECT id FROM below WHERE is_left)");
+    list_cloud_item_ids(conn, &sql, [directory.as_i64(), left_after_count as i64])
 }
 
-/// What the rows say OneDrive has in `directory` and below it has no OneDrive version from
+/// What the rows say the cloud has in `directory` and below it has no cloud version from
 /// now on, all of it: one statement, whatever is below.
-pub(super) fn clear_onedrive_versions_below(conn: &Connection, directory: LocalItemId) -> Result<(), TreeError> {
-    forget_pins_of_rows(conn, &format!("WHERE local_item_id IN ({BELOW_IN_ONEDRIVE})"), [directory.as_i64()])?;
-    conn.prepare_cached(&format!("{} WHERE local_item_id IN ({BELOW_IN_ONEDRIVE})", clear_onedrive_version_sql("")))?.execute([directory.as_i64()])?;
+pub(super) fn clear_cloud_versions_below(conn: &Connection, directory: LocalItemId) -> Result<(), TreeError> {
+    forget_pins_of_rows(conn, &format!("WHERE local_item_id IN ({BELOW_IN_CLOUD})"), [directory.as_i64()])?;
+    conn.prepare_cached(&format!("{} WHERE local_item_id IN ({BELOW_IN_CLOUD})", clear_cloud_version_sql("")))?.execute([directory.as_i64()])?;
     Ok(())
 }
 
-/// OneDrive confirmed the removal of `directory` to a step, as the confirmation of the count
-/// `count`: all the rows say OneDrive has in it and below it has no OneDrive version and
+/// The cloud confirmed the removal of `directory` to a step, as the confirmation of the count
+/// `count`: all the rows say the cloud has in it and below it has no cloud version and
 /// nothing agreed on from now on, and the stamp `count`, so that a page fetched before the
 /// removal does not bring any of it back. One statement, whatever is below.
 pub(super) fn confirm_removal_below(conn: &Connection, directory: LocalItemId, count: u64) -> Result<(), TreeError> {
-    let synced = ["parent_id", "name", "size", "mtime", "mtime_nsec", "hash", "ctag", "change_count"].map(|column| format!("synced_{column} = NULL")).join(", ");
-    let sql = format!("{}, {synced}, confirmed_at_count = ?2 WHERE local_item_id IN ({BELOW_IN_ONEDRIVE})", clear_onedrive_version_sql(""));
-    forget_pins_of_rows(conn, &format!("WHERE local_item_id IN ({BELOW_IN_ONEDRIVE})"), [directory.as_i64()])?;
+    let synced = ["parent_id", "name", "size", "mtime", "mtime_nsec", "hash", "content_tag", "change_count"].map(|column| format!("synced_{column} = NULL")).join(", ");
+    let sql = format!("{}, {synced}, confirmed_at_count = ?2 WHERE local_item_id IN ({BELOW_IN_CLOUD})", clear_cloud_version_sql(""));
+    forget_pins_of_rows(conn, &format!("WHERE local_item_id IN ({BELOW_IN_CLOUD})"), [directory.as_i64()])?;
     conn.prepare_cached(&sql)?.execute([directory.as_i64(), count as i64])?;
     Ok(())
 }
 
-/// SQL for "the row has a place in OneDrive, and the full listing of the id `?1` did not
+/// SQL for "the row has a place in the cloud, and the full listing of the id `?1` did not
 /// list it": what the index `items_seen_in_full_listing` finds.
-const UNSEEN_IN_FULL_LISTING: &str = "onedrive_parent_id IS NOT NULL AND seen_in_full_listing < ?1";
+const UNSEEN_IN_FULL_LISTING: &str = "cloud_parent_id IS NOT NULL AND seen_in_full_listing < ?1";
 
-/// SQL for "what the rows say OneDrive has below a row that the full listing of the id
+/// SQL for "what the rows say the cloud has below a row that the full listing of the id
 /// `?1` did not list and that was stamped after the count `?2`": below a row the listing's
 /// end leaves to be read again, at any depth.
 const BELOW_LEFT_UNSEEN: &str = "WITH RECURSIVE below(id) AS (
-         SELECT child.local_item_id FROM items unseen INDEXED BY items_seen_in_full_listing JOIN items child INDEXED BY items_onedrive_place ON child.onedrive_parent_id = unseen.local_item_id
-             WHERE unseen.onedrive_parent_id IS NOT NULL AND unseen.seen_in_full_listing < ?1 AND unseen.confirmed_at_count > ?2
+         SELECT child.local_item_id FROM items unseen INDEXED BY items_seen_in_full_listing JOIN items child INDEXED BY items_cloud_place ON child.cloud_parent_id = unseen.local_item_id
+             WHERE unseen.cloud_parent_id IS NOT NULL AND unseen.seen_in_full_listing < ?1 AND unseen.confirmed_at_count > ?2
          UNION
-         SELECT child.local_item_id FROM below JOIN items child INDEXED BY items_onedrive_place ON child.onedrive_parent_id = below.id)
+         SELECT child.local_item_id FROM below JOIN items child INDEXED BY items_cloud_place ON child.cloud_parent_id = below.id)
      SELECT id FROM below";
 
-/// What OneDrive has, by the rows, that the full listing of the id `full_listing` did not
-/// list has no OneDrive version from now on, but the rows stamped after the count
+/// What the cloud has, by the rows, that the full listing of the id `full_listing` did not
+/// list has no cloud version from now on, but the rows stamped after the count
 /// `left_after_count` and all the rows say is below one of those: they are left, and the
-/// item ids of OneDrive of the stamped ones answered. Two statements whatever was not
+/// item ids of the cloud of the stamped ones answered. Two statements whatever was not
 /// seen, by the index of the listing that saw a row.
-pub(super) fn clear_onedrive_versions_unseen(conn: &Connection, full_listing: u64, left_after_count: u64) -> Result<Vec<OneDriveItemId>, TreeError> {
+pub(super) fn clear_cloud_versions_unseen(conn: &Connection, full_listing: u64, left_after_count: u64) -> Result<Vec<CloudItemId>, TreeError> {
     let values = [full_listing as i64, left_after_count as i64];
-    let left = list_onedrive_item_ids(conn, &format!("SELECT onedrive_item_id FROM items INDEXED BY items_seen_in_full_listing WHERE {UNSEEN_IN_FULL_LISTING} AND confirmed_at_count > ?2"), values)?;
+    let left = list_cloud_item_ids(conn, &format!("SELECT cloud_item_id FROM items INDEXED BY items_seen_in_full_listing WHERE {UNSEEN_IN_FULL_LISTING} AND confirmed_at_count > ?2"), values)?;
     let unseen = format!("WHERE {UNSEEN_IN_FULL_LISTING} AND confirmed_at_count <= ?2 AND local_item_id NOT IN ({BELOW_LEFT_UNSEEN})");
     forget_pins_of_rows(conn, &format!("INDEXED BY items_seen_in_full_listing {unseen}"), values)?;
-    let sql = format!("{} {unseen}", clear_onedrive_version_sql("INDEXED BY items_seen_in_full_listing"));
+    let sql = format!("{} {unseen}", clear_cloud_version_sql("INDEXED BY items_seen_in_full_listing"));
     conn.prepare_cached(&sql)?.execute(values)?;
     Ok(left)
 }
@@ -628,7 +630,7 @@ pub(super) fn delete_rows_of_binding_alone(conn: &Connection, left_after_count: 
     let rows = format!(
         "INDEXED BY items_binding_alone WHERE {BINDING_ALONE} AND confirmed_at_count <= ?1
             AND NOT EXISTS (SELECT 1 FROM items child WHERE child.local_parent_id = items.local_item_id)
-            AND NOT EXISTS (SELECT 1 FROM items child WHERE child.onedrive_parent_id = items.local_item_id)
+            AND NOT EXISTS (SELECT 1 FROM items child WHERE child.cloud_parent_id = items.local_item_id)
             AND NOT EXISTS (SELECT 1 FROM items child WHERE child.synced_parent_id = items.local_item_id)"
     );
     // A pin follows its binding, and the binding goes with its row.
@@ -658,7 +660,7 @@ pub(super) fn count_shown_items(conn: &Connection) -> Result<u64, TreeError> {
 }
 
 /// Whether a pin holds for `item`: of the rows from `item` up, by the directories the
-/// folder shows it in, the nearest whose item id of OneDrive has a mark in `pins` has a
+/// folder shows it in, the nearest whose item id of the cloud has a mark in `pins` has a
 /// pin, and no exception. The way up is as long as every walk of the rows.
 pub(super) fn find_is_pinned(conn: &Connection, item: LocalItemId) -> Result<bool, TreeError> {
     Ok(conn.prepare_cached(&is_pinned_sql())?.query_row([item.as_i64()], |row| row.get(0))?)
@@ -689,7 +691,7 @@ fn nearest_pin_mark_sql(least_depth: u32) -> String {
              SELECT local_item_id, 0 FROM items WHERE local_item_id = ?1 AND local_parent_id IS NOT NULL
              UNION ALL
              SELECT items.local_parent_id, above.depth + 1 FROM above JOIN items ON items.local_item_id = above.id WHERE items.local_parent_id IS NOT NULL AND above.depth <= {})
-         SELECT COALESCE((SELECT pins.is_kept FROM above CROSS JOIN items ON items.local_item_id = above.id CROSS JOIN pins ON pins.id = items.onedrive_item_id
+         SELECT COALESCE((SELECT pins.is_kept FROM above CROSS JOIN items ON items.local_item_id = above.id CROSS JOIN pins ON pins.id = items.cloud_item_id
                           WHERE above.depth >= {least_depth} ORDER BY above.depth LIMIT 1), 0)",
         crate::MAX_CHAIN
     )
@@ -699,18 +701,18 @@ fn nearest_pin_mark_sql(least_depth: u32) -> String {
 /// has a pin, down by what the folder shows in it, and not into a row that has an
 /// exception.
 const HELD_BY_PIN: &str = "WITH RECURSIVE held(id) AS (
-             SELECT items.local_item_id FROM pins JOIN items ON items.onedrive_item_id = pins.id WHERE pins.is_kept = 1 AND (items.local_parent_id IS NOT NULL OR items.local_item_id = 1)
+             SELECT items.local_item_id FROM pins JOIN items ON items.cloud_item_id = pins.id WHERE pins.is_kept = 1 AND (items.local_parent_id IS NOT NULL OR items.local_item_id = 1)
              UNION
              SELECT child.local_item_id FROM held JOIN items child INDEXED BY items_local_place ON child.local_parent_id = held.id
-                 WHERE NOT EXISTS (SELECT 1 FROM pins WHERE pins.id = child.onedrive_item_id AND pins.is_kept = 0))";
+                 WHERE NOT EXISTS (SELECT 1 FROM pins WHERE pins.id = child.cloud_item_id AND pins.is_kept = 0))";
 
 /// SQL for "a file a pin holds for (`held`, [`HELD_BY_PIN`]) that agrees on everything and
 /// whose content is not on disk": what is listed and what is counted are the same rows.
 fn pinned_file_to_download() -> String {
     format!(
         "local_item_id IN (SELECT id FROM held)
-             AND kind = 'file' AND content_presence = 'not-on-disk' AND local_parent_id IS NOT NULL AND onedrive_parent_id IS NOT NULL
-             AND unsent_since IS NULL AND NOT {CHANGED_IN_ONEDRIVE}"
+             AND kind = 'file' AND content_presence = 'not-on-disk' AND local_parent_id IS NOT NULL AND cloud_parent_id IS NOT NULL
+             AND unsent_since IS NULL AND NOT {CHANGED_IN_CLOUD}"
     )
 }
 
@@ -727,7 +729,7 @@ pub(super) fn list_pinned_files_to_download(conn: &Connection, after: Option<Loc
 /// how many rows [`list_pinned_files_to_download`] would list with no limit, and the sum of
 /// the sizes of their contents; no row is read whole.
 pub(super) fn count_pinned_files_to_download(conn: &Connection) -> Result<(u64, u64), TreeError> {
-    let sql = format!("{HELD_BY_PIN} SELECT COUNT(*), COALESCE(SUM(onedrive_size), 0) FROM items WHERE {}", pinned_file_to_download());
+    let sql = format!("{HELD_BY_PIN} SELECT COUNT(*), COALESCE(SUM(cloud_size), 0) FROM items WHERE {}", pinned_file_to_download());
     let (count, bytes): (i64, i64) = conn.prepare_cached(&sql)?.query_row([], |row| Ok((row.get(0)?, row.get(1)?)))?;
     Ok((count.max(0) as u64, bytes.max(0) as u64))
 }

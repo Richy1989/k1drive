@@ -27,9 +27,9 @@
 // test: a_file_not_on_disk_is_renamed_with_no_disk_change
 // test: a_directory_is_not_renamed_into_what_is_below_it
 // test: a_directory_over_a_directory_that_is_not_empty_is_refused
-// test: an_item_of_onedrive_moved_into_a_directory_that_is_left_here_is_taken
+// test: an_item_of_cloud_moved_into_a_directory_that_is_left_here_is_taken
 // test: a_rename_to_a_place_the_disk_holds_though_no_row_says_so_is_refused_and_replaces_nothing
-// test: a_rename_to_a_name_onedrive_holds_with_an_item_not_shown_is_refused_and_told_once
+// test: a_rename_to_a_name_cloud_holds_with_an_item_not_shown_is_refused_and_told_once
 // test: a_row_refused_after_the_disk_renames_back_and_restores_what_was_displaced
 // test: a_directory_with_a_file_open_for_writing_in_it_is_renamed_and_the_close_is_written
 // test: a_file_renamed_over_a_file_that_is_not_on_disk_moves_with_nothing_set_aside
@@ -73,12 +73,12 @@ pub(super) struct RenameCase {
     pub(super) new_directory_marks: DirectoryMarks,
     /// What the folder shows at the new place.
     pub(super) displaced: Option<Item>,
-    /// What OneDrive has under the new name that the folder cannot show, other than the
+    /// What the cloud has under the new name that the folder cannot show, other than the
     /// moved item.
     pub(super) holder_not_shown: Option<HolderNotShown>,
-    /// OneDrive has the moved item in the new directory already, under a name that is the
-    /// new one as OneDrive compares names: the moved item is renamed within that fold.
-    pub(super) has_the_name_in_onedrive: bool,
+    /// The cloud has the moved item in the new directory already, under a name that is the
+    /// new one as the cloud compares names: the moved item is renamed within that fold.
+    pub(super) has_the_name_in_cloud: bool,
     /// Whether the folder shows something in the displaced directory.
     pub(super) is_displaced_empty: bool,
     /// Whether the new directory is the moved item or below it.
@@ -108,18 +108,18 @@ pub(super) enum RenameDecision {
 /// `EINVAL` for an exchange; `ENOENT` for no
 /// directory at the new place; `EPERM` for a new name the mount hides; `ENOENT` for
 /// nothing at the old place; the same place is nothing to do; `EINVAL` for a directory
-/// into itself or below; `EEXIST` for a new name OneDrive holds with an item the folder
+/// into itself or below; `EEXIST` for a new name the cloud holds with an item the folder
 /// cannot show ([`find_holder_taking_new_name`]), in every mode, there being nothing shown
 /// to replace; over an entry `EEXIST` when the mode keeps it, `EISDIR` for a
 /// file over a directory, `ENOTDIR` for a directory over a file, `ENOTEMPTY` for a
 /// directory the folder shows something in. Pure.
 ///
 /// - `RENAME_EXCHANGE` is refused (`EINVAL`), though the store could exchange.
-/// - An item OneDrive has, moved into a directory that is left here, is TAKEN, not
-///   refused `EXDEV`, which would make `mv` copy and remove. The plan
-///   then plans it as any item OneDrive has (`docs/design/sync.md` §6); its move cannot be sent into a
-///   directory OneDrive does not have, so it waits for the user (`Reason::Parent`, by the plan's `wait_chain`) and
-///   stays in OneDrive where it was until the directory is sent or the item moved out.
+/// - An item the cloud has, moved into a directory that is left here, is TAKEN, not refused
+///   `EXDEV`, which would make `mv` copy and remove. The plan then plans it as any item the cloud
+///   has (`docs/design/sync.md` §6); its move cannot be sent into a directory the cloud does not
+///   have, so it waits for the user (`Reason::Parent`, by the plan's `wait_chain`) and stays in the
+///   cloud where it was until the directory is sent or the item moved out.
 pub(super) fn decide_rename(case: &RenameCase) -> Result<RenameDecision, Errno> {
     if case.mode == RenameMode::Exchange {
         return Err(Errno::EINVAL);
@@ -152,12 +152,12 @@ pub(super) fn decide_rename(case: &RenameCase) -> Result<RenameDecision, Errno> 
     }
 }
 
-/// The item OneDrive has under the new name that the folder cannot show, when it takes
+/// The item the cloud has under the new name that the folder cannot show, when it takes
 /// the name ([`is_name_taken_by`]). One whose name only folds to the new one takes nothing
-/// from a moved item OneDrive has under a name of that fold in the new directory already:
-/// OneDrive has judged and keeps the two apart, as the plan has it (`name_contest`). Pure.
+/// from a moved item the cloud has under a name of that fold in the new directory already:
+/// the cloud has judged and keeps the two apart, as the plan has it (`name_contest`). Pure.
 pub(super) fn find_holder_taking_new_name(case: &RenameCase) -> Option<&HolderNotShown> {
-    let holder = case.holder_not_shown.as_ref().filter(|holder| holder.name_match == NameMatch::Same || !case.has_the_name_in_onedrive);
+    let holder = case.holder_not_shown.as_ref().filter(|holder| holder.name_match == NameMatch::Same || !case.has_the_name_in_cloud);
     holder.filter(|holder| is_name_taken_by(Some(holder), case.is_new_name_ignored))
 }
 
@@ -220,7 +220,7 @@ impl ItemWriteOperations {
                 None => (None, Vec::new(), None, None),
             };
             let new_folded_name = FoldedName::of(&new_name_read);
-            let has_the_name_in_onedrive = moved.as_ref().and_then(|moved| moved.onedrive.as_ref()).and_then(|onedrive| onedrive.place.as_ref()).is_some_and(|place| place.parent_local_item_id == new_directory && FoldedName::of(&place.name) == new_folded_name);
+            let has_the_name_in_cloud = moved.as_ref().and_then(|moved| moved.cloud.as_ref()).and_then(|cloud| cloud.place.as_ref()).is_some_and(|place| place.parent_local_item_id == new_directory && FoldedName::of(&place.name) == new_folded_name);
             let is_displaced_empty = match &displaced {
                 Some(displaced) if displaced.kind == ItemKind::Directory => reader.list_children(displaced.local_item_id)?.is_empty(),
                 _ => true,
@@ -229,7 +229,7 @@ impl ItemWriteOperations {
                 (Some(moved), Some(moved_path), Some(new_directory_path)) => moved.kind == ItemKind::Directory && new_directory_path.starts_with(moved_path),
                 _ => false,
             };
-            Ok(RenameCase { moved, moved_path, new_directory: new_directory_row, new_directory_path, new_directory_marks, displaced, holder_not_shown, has_the_name_in_onedrive, is_displaced_empty, is_into_itself, mode, is_new_name_hidden, is_new_name_ignored })
+            Ok(RenameCase { moved, moved_path, new_directory: new_directory_row, new_directory_path, new_directory_marks, displaced, holder_not_shown, has_the_name_in_cloud, is_displaced_empty, is_into_itself, mode, is_new_name_hidden, is_new_name_ignored })
         })?;
         let is_moved_on_disk = match (&case.moved, &case.moved_path) {
             (Some(moved), Some(_)) if moved.kind == ItemKind::File => moved.content_presence == ContentPresence::OnDisk,
@@ -255,18 +255,18 @@ impl ItemWriteOperations {
     /// took a binding over marked as the copy of that item. From the begin of the place
     /// change to its end no reader opens by a path of either place (`docs/design/mount.md` §3.2).
     ///
-    /// A rename refused because OneDrive holds the new name with an item the folder cannot
+    /// A rename refused because the cloud holds the new name with an item the folder cannot
     /// show tells the user why before it answers `EEXIST`
-    /// ([`tell_name_taken_in_onedrive`](Self::tell_name_taken_in_onedrive)).
+    /// ([`tell_name_taken_in_cloud`](Self::tell_name_taken_in_cloud)).
     ///
     /// Called by the kernel's rename, on the write-operation thread.
     pub(in crate::mount) fn rename(&self, directory: LocalItemId, name: &OsStr, new_directory: LocalItemId, new_name: &OsStr, mode: RenameMode) -> Result<(), Errno> {
         self.access_mode_switch.check_read_write()?;
         let case = self.read_rename_case(directory, name, new_directory, new_name, mode)?;
         let decision = decide_rename(&case);
-        // An errno says nothing of why, and the folder shows nothing at the name: what holds it in OneDrive is said to the user.
+        // An errno says nothing of why, and the folder shows nothing at the name: what holds it in the cloud is said to the user.
         if let (Err(Errno::EEXIST), Some(holder), Some(new_directory_path)) = (decision, find_holder_taking_new_name(&case), &case.new_directory_path) {
-            self.tell_name_taken_in_onedrive(new_directory_path, new_name, holder);
+            self.tell_name_taken_in_cloud(new_directory_path, new_name, holder);
         }
         let decision = decision?;
         let to_place = ItemPlace { parent_local_item_id: new_directory, name: new_name.to_owned() };
@@ -309,13 +309,13 @@ impl ItemWriteOperations {
         Ok(())
     }
 
-    /// The file of `case` that was saved over a file of OneDrive and took its binding
+    /// The file of `case` that was saved over a file of the cloud and took its binding
     /// over — a file with no binding of its own, on disk — is marked at `to_path` as the
     /// copy of that item. After the row: a mark that cannot be written is logged, and the
     /// check at start writes it.
     fn mark_saved_over_file(&self, case: &RenameCase, to_path: &std::path::Path) {
         let (Some(moved), Some(_), Some(displaced)) = (&case.moved, &case.moved_path, &case.displaced) else { return };
-        let (ItemKind::File, None, Some(binding)) = (moved.kind, &moved.onedrive_item, &displaced.onedrive_item) else { return };
+        let (ItemKind::File, None, Some(binding)) = (moved.kind, &moved.cloud_item, &displaced.cloud_item) else { return };
         if let Err(error) = self.backing_directory.mark_downloaded_copy(to_path, binding.item_id.as_str()) {
             tracing::warn!("{} could not be marked as the copy of the file it was saved over: {error}", to_path.display());
         }

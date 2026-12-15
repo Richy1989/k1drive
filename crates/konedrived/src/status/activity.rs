@@ -24,7 +24,7 @@ pub use konedrive_tree::ActivityKind as Kind;
 /// four fields, the kind by its name.
 pub(crate) type Event = ActivityRow;
 
-/// At most this many events of what OneDrive changed are logged between the ends of two
+/// At most this many events of what the cloud changed are logged between the ends of two
 /// listings (`step_settlement::decide_events_to_log`).
 pub(crate) const PER_KIND: usize = 50;
 
@@ -62,7 +62,7 @@ fn there(path: &str) -> bool {
 
 /// The activity log and the conflicts.
 ///
-/// Backed by the folder's tree store while a OneDrive folder syncs
+/// Backed by the folder's tree store while a cloud folder syncs
 /// ([`attach`](Self::attach)), and by memory otherwise. Every event recorded
 /// is also sent to [`subscribe`](Self::subscribe)rs — `dbus::signals` turns them
 /// into `ActivityLog.Added`.

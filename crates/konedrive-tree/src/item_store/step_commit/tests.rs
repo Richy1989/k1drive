@@ -18,23 +18,23 @@ fn place(parent: LocalItemId, name: &str) -> ItemPlace {
 
 /// The content a listing gives as `(size, hash)`, as a row has it.
 fn listed_content(size: u64, hash: &str) -> ContentVersion {
-    ContentVersion::Hashed { size, mtime: 1000, mtime_nsec: 0, hash: Some(hash.to_owned()), ctag: Some(format!("c-{hash}")) }
+    ContentVersion::Hashed { size, mtime: 1000, mtime_nsec: 0, hash: Some(hash.into()), content_tag: Some(format!("c-{hash}").into()) }
 }
 
-/// A content OneDrive answered an upload with.
+/// A content the cloud answered an upload with.
 fn confirmed_content(size: u64, hash: &str) -> ContentVersion {
-    ContentVersion::Hashed { size, mtime: 200, mtime_nsec: 0, hash: Some(hash.to_owned()), ctag: Some(format!("c-{hash}")) }
+    ContentVersion::Hashed { size, mtime: 200, mtime_nsec: 0, hash: Some(hash.into()), content_tag: Some(format!("c-{hash}").into()) }
 }
 
-fn confirmed(item_id: &str, parent_id: &str, name: &str, content: Option<ContentVersion>, etag: &str) -> ConfirmedItem {
-    ConfirmedItem { item: reference(item_id), parent: reference(parent_id), name: name.into(), content, etag: etag.to_owned() }
+fn confirmed(item_id: &str, parent_id: &str, name: &str, content: Option<ContentVersion>, item_tag: &str) -> ConfirmedItem {
+    ConfirmedItem { item: reference(item_id), parent: reference(parent_id), name: name.into(), content, item_tag: item_tag.into() }
 }
 
 fn row(store: &mut TreeStore, id: LocalItemId) -> Item {
     store.item_store().find_item(id).unwrap().unwrap_or_else(|| panic!("item {id} has no row"))
 }
 
-/// The row of the item of OneDrive `item_id`.
+/// The row of the item of the cloud `item_id`.
 fn bound(store: &mut TreeStore, item_id: &str) -> Item {
     store.item_store().find_bound_item(&reference(item_id)).unwrap().unwrap_or_else(|| panic!("the item of OneDrive {item_id} has no row"))
 }
@@ -54,7 +54,7 @@ fn written(store: &mut TreeStore) -> (Vec<Item>, u64) {
 fn commit(store: &mut TreeStore, id: LocalItemId, commit_step: impl Fn(&mut ItemStore<'_>, &ItemVersions) -> Result<StepCommitOutcome, TreeError>) {
     let planned_from = versions(store, id);
     let before = written(store);
-    let outdated = ItemVersions { onedrive_etag: Some("e-outdated".to_owned()), ..planned_from.clone() };
+    let outdated = ItemVersions { cloud_item_tag: Some("e-outdated".into()), ..planned_from.clone() };
     assert_eq!(commit_step(&mut store.item_store(), &outdated).unwrap(), StepCommitOutcome::RowsChanged);
     assert_eq!(written(store), before, "a commit that answers that the rows changed writes nothing");
     assert_eq!(commit_step(&mut store.item_store(), &planned_from).unwrap(), StepCommitOutcome::Written);
@@ -71,7 +71,7 @@ fn commit_taking_record(store: &mut TreeStore, id: LocalItemId, commit_step: imp
     let standing = |store: &mut TreeStore| store.item_store().list_place_change_records().unwrap().len();
     let planned_from = versions(store, id);
     let before = written(store);
-    let outdated = ItemVersions { onedrive_etag: Some("e-outdated".to_owned()), ..planned_from.clone() };
+    let outdated = ItemVersions { cloud_item_tag: Some("e-outdated".into()), ..planned_from.clone() };
     assert_eq!(commit_step(&mut store.item_store(), &outdated, Some(record)).unwrap(), StepCommitOutcome::RowsChanged);
     assert_eq!((written(store), standing(store)), (before, 1), "a commit that answers that the rows changed writes nothing and leaves the record");
     assert_eq!(commit_step(&mut store.item_store(), &planned_from, Some(record)).unwrap(), StepCommitOutcome::Written);
@@ -103,7 +103,7 @@ fn write_here(store: &mut TreeStore, item: LocalItemId, size: u64) {
     store.item_store().apply(&LocalVersionChange::ClosedChanged { item, size, mtime: 300, mtime_nsec: 9 }).unwrap();
 }
 
-/// The file `item_id` of OneDrive, in the root under `name` with a content of 3 bytes and
+/// The file `item_id` of the cloud, in the root under `name` with a content of 3 bytes and
 /// the hash `h-<item_id>`, listed and shown by the folder: its local item id.
 fn show_file(store: &mut TreeStore, item_id: &str, name: &str) -> LocalItemId {
     write_listing_of_changes(store, &[listed_file(item_id, "R", name, (3, &format!("h-{item_id}")), &format!("e-{item_id}"))]);
@@ -124,38 +124,38 @@ fn show(store: &mut TreeStore, item_id: &str) -> LocalItemId {
 
 /// Whether the two sides have the item at one place with one content, and agree on both.
 fn agrees(item: &Item) -> bool {
-    item.local.is_some() && item.local == item.onedrive && item.synced_place == item.local.as_ref().and_then(|local| local.place.clone()) && item.synced_content == item.local.as_ref().and_then(|local| local.content.clone()) && item.unsent_since.is_none()
+    item.local.is_some() && item.local == item.cloud && item.synced_place == item.local.as_ref().and_then(|local| local.place.clone()) && item.synced_content == item.local.as_ref().and_then(|local| local.content.clone()) && item.unsent_since.is_none()
 }
 
 /// Whether the row is a binding and nothing else.
 fn is_binding_alone(item: &Item) -> bool {
-    item.onedrive_item.is_some() && item.local.is_none() && item.onedrive.is_none() && item.synced_place.is_none() && item.synced_content.is_none()
+    item.cloud_item.is_some() && item.local.is_none() && item.cloud.is_none() && item.synced_place.is_none() && item.synced_content.is_none()
 }
 
-// -- towards OneDrive
+// -- towards the cloud
 
 #[test]
-fn a_directory_made_in_onedrive_has_its_binding_and_the_place_sent_as_the_place_agreed_on() {
+fn a_directory_made_in_cloud_has_its_binding_and_the_place_sent_as_the_place_agreed_on() {
     let mut store = store_with_listed_root();
     let directory = make(&mut store, ItemKind::Directory, ROOT, "d");
     commit(&mut store, directory, |items, planned_from| items.commit_make_directory(planned_from, &reference("R"), "d".as_ref(), &confirmed("D", "R", "d", None, "e-D")));
     let made = row(&mut store, directory);
-    assert_eq!(made.onedrive_item, Some(reference("D")));
-    assert_eq!((made.onedrive_etag.as_deref(), made.confirmed_at_count), (Some("e-D"), 1));
+    assert_eq!(made.cloud_item, Some(reference("D")));
+    assert_eq!((made.cloud_item_tag.as_ref().map(|tag| tag.as_str()), made.confirmed_at_count), (Some("e-D"), 1));
     assert!(agrees(&made), "{made:?}");
 
-    // Sent under a temporary name: that is OneDrive's place and the place agreed on, and the
-    // item is moved here still. A name OneDrive stored otherwise than it was sent is
-    // OneDrive's change of the place.
+    // Sent under a temporary name: that is the cloud's place and the place agreed on, and the
+    // item is moved here still. A name the cloud stored otherwise than it was sent is
+    // the cloud's change of the place.
     let temporary = make(&mut store, ItemKind::Directory, ROOT, "t");
     commit(&mut store, temporary, |items, planned_from| items.commit_make_directory(planned_from, &reference("R"), ".konedrive-swap-3".as_ref(), &confirmed("T", "R", ".konedrive-swap-3", None, "e-T")));
     let made = row(&mut store, temporary);
-    assert_eq!((made.onedrive.unwrap().place, made.synced_place, made.local.unwrap().place), (Some(place(ROOT, ".konedrive-swap-3")), Some(place(ROOT, ".konedrive-swap-3")), Some(place(ROOT, "t"))));
+    assert_eq!((made.cloud.unwrap().place, made.synced_place, made.local.unwrap().place), (Some(place(ROOT, ".konedrive-swap-3")), Some(place(ROOT, ".konedrive-swap-3")), Some(place(ROOT, "t"))));
     assert!(made.unsent_since.is_some());
     let stored_otherwise = make(&mut store, ItemKind::Directory, directory, "name ");
     commit(&mut store, stored_otherwise, |items, planned_from| items.commit_make_directory(planned_from, &reference("D"), "name ".as_ref(), &confirmed("N", "D", "name", None, "e-N")));
     let made = row(&mut store, stored_otherwise);
-    assert_eq!((made.onedrive.unwrap().place, made.synced_place, made.unsent_since), (Some(place(directory, "name")), Some(place(directory, "name ")), None));
+    assert_eq!((made.cloud.unwrap().place, made.synced_place, made.unsent_since), (Some(place(directory, "name")), Some(place(directory, "name ")), None));
 }
 
 #[test]
@@ -176,7 +176,7 @@ fn a_new_item_a_listing_brought_before_its_commit_is_one_row_with_it() {
 }
 
 #[test]
-fn a_new_file_sent_has_onedrives_content_as_the_content_agreed_on_and_as_its_own_while_that_is_the_one_sent() {
+fn a_new_file_sent_has_clouds_content_as_the_content_agreed_on_and_as_its_own_while_that_is_the_one_sent() {
     let mut store = store_with_listed_root();
     let file = make(&mut store, ItemKind::File, ROOT, "a.txt");
     commit(&mut store, file, |items, planned_from| items.commit_send_new_file(planned_from, &reference("R"), "a.txt".as_ref(), &confirmed("A", "R", "a.txt", Some(confirmed_content(5, "h5")), "e-A"), None));
@@ -184,7 +184,7 @@ fn a_new_file_sent_has_onedrives_content_as_the_content_agreed_on_and_as_its_own
     assert!(agrees(&sent), "{sent:?}");
     assert_eq!((sent.synced_content, sent.content_presence), (Some(confirmed_content(5, "h5")), ContentPresence::OnDisk));
 
-    // Changed and renamed again while it was sent: what OneDrive confirmed is written, and
+    // Changed and renamed again while it was sent: what the cloud confirmed is written, and
     // what was done here since is unsent.
     let changed = make(&mut store, ItemKind::File, ROOT, "b.txt");
     let planned_from = versions(&mut store, changed);
@@ -193,12 +193,12 @@ fn a_new_file_sent_has_onedrives_content_as_the_content_agreed_on_and_as_its_own
     let answer = confirmed("B", "R", "b.txt", Some(confirmed_content(5, "h5")), "e-B");
     assert_eq!(store.item_store().commit_send_new_file(&planned_from, &reference("R"), "b.txt".as_ref(), &answer, None).unwrap(), StepCommitOutcome::Written);
     let sent = row(&mut store, changed);
-    assert_eq!(sent.onedrive, Some(ItemVersion { place: Some(place(ROOT, "b.txt")), content: Some(confirmed_content(5, "h5")) }));
+    assert_eq!(sent.cloud, Some(ItemVersion { place: Some(place(ROOT, "b.txt")), content: Some(confirmed_content(5, "h5")) }));
     assert_eq!((sent.synced_place, sent.synced_content), (Some(place(ROOT, "b.txt")), Some(confirmed_content(5, "h5"))));
     assert_eq!(sent.local, Some(ItemVersion { place: Some(place(ROOT, "c.txt")), content: Some(ContentVersion::ChangedHere { size: 9, mtime: 300, mtime_nsec: 9, change_count: 2 }) }));
     assert!(sent.unsent_since.is_some());
 
-    // Removed while it was sent: its row is gone, and what OneDrive made is the step's to remove.
+    // Removed while it was sent: its row is gone, and what the cloud made is the step's to remove.
     let removed = make(&mut store, ItemKind::File, ROOT, "d.txt");
     let planned_from = versions(&mut store, removed);
     store.item_store().apply(&LocalVersionChange::Removed { item: removed }).unwrap();
@@ -206,14 +206,14 @@ fn a_new_file_sent_has_onedrives_content_as_the_content_agreed_on_and_as_its_own
 }
 
 #[test]
-fn content_sent_is_onedrives_content_and_the_content_agreed_on() {
+fn content_sent_is_clouds_content_and_the_content_agreed_on() {
     let mut store = store_with_listed_root();
     let file = show_file(&mut store, "A", "a.txt");
     write_here(&mut store, file, 9);
     commit(&mut store, file, |items, planned_from| items.commit_send_content(planned_from, &confirmed("A", "R", "a.txt", Some(confirmed_content(9, "h9")), "e-A-2"), None));
     let sent = row(&mut store, file);
     assert!(agrees(&sent), "{sent:?}");
-    assert_eq!((sent.synced_content, sent.onedrive_etag.as_deref(), sent.confirmed_at_count), (Some(confirmed_content(9, "h9")), Some("e-A-2"), 1));
+    assert_eq!((sent.synced_content, sent.cloud_item_tag.as_ref().map(|tag| tag.as_str()), sent.confirmed_at_count), (Some(confirmed_content(9, "h9")), Some("e-A-2"), 1));
 
     // Changed again while it was sent: the local content stays, and is unsent.
     write_here(&mut store, file, 11);
@@ -227,7 +227,7 @@ fn content_sent_is_onedrives_content_and_the_content_agreed_on() {
 }
 
 #[test]
-fn a_move_sent_is_onedrives_place_and_the_place_agreed_on() {
+fn a_move_sent_is_clouds_place_and_the_place_agreed_on() {
     let mut store = store_with_listed_root();
     let directory = show_directory(&mut store, "D", "R", "d");
     let file = show_file(&mut store, "A", "a.txt");
@@ -235,7 +235,7 @@ fn a_move_sent_is_onedrives_place_and_the_place_agreed_on() {
     commit(&mut store, file, |items, planned_from| items.commit_send_move(planned_from, &reference("D"), "b.txt".as_ref(), &confirmed("A", "D", "b.txt", Some(listed_content(3, "h-A")), "e-A-2")));
     let moved = row(&mut store, file);
     assert!(agrees(&moved), "{moved:?}");
-    assert_eq!((moved.synced_place, moved.onedrive_etag.as_deref(), moved.confirmed_at_count), (Some(place(directory, "b.txt")), Some("e-A-2"), 1));
+    assert_eq!((moved.synced_place, moved.cloud_item_tag.as_ref().map(|tag| tag.as_str()), moved.confirmed_at_count), (Some(place(directory, "b.txt")), Some("e-A-2"), 1));
 
     // The directory it was sent into has no row any more: the rows changed.
     move_here(&mut store, file, ROOT, "c.txt");
@@ -267,7 +267,7 @@ fn the_removal_of_a_directory_sent_takes_all_that_was_removed_with_it() {
     let below = [versions(&mut store, inner), versions(&mut store, file)];
 
     // One of those removed with it changed since: nothing is written.
-    let outdated = [below[0].clone(), ItemVersions { onedrive_etag: Some("e-outdated".to_owned()), ..below[1].clone() }];
+    let outdated = [below[0].clone(), ItemVersions { cloud_item_tag: Some("e-outdated".into()), ..below[1].clone() }];
     let planned_from = versions(&mut store, directory);
     assert!(is_left_unwritten(&mut store, |items| items.commit_send_directory_removal(&planned_from, &outdated)));
 
@@ -281,7 +281,7 @@ fn the_removal_of_a_directory_sent_takes_all_that_was_removed_with_it() {
 // -- towards the folder
 
 #[test]
-fn an_item_shown_has_onedrives_version_here_not_on_disk_and_agreed_on() {
+fn an_item_shown_has_clouds_version_here_not_on_disk_and_agreed_on() {
     let mut store = store_with_listed_root();
     write_listing_of_changes(&mut store, &[listed_file("A", "R", "a.txt", (3, "h-A"), "e-A"), listed_directory("D", "R", "d", "e-D")]);
     let (file, directory) = (bound(&mut store, "A").local_item_id, bound(&mut store, "D").local_item_id);
@@ -303,7 +303,7 @@ fn an_item_shown_has_onedrives_version_here_not_on_disk_and_agreed_on() {
 }
 
 #[test]
-fn an_item_moved_here_is_at_onedrives_place_which_is_the_place_agreed_on() {
+fn an_item_moved_here_is_at_clouds_place_which_is_the_place_agreed_on() {
     let mut store = store_with_listed_root();
     let directory = show_directory(&mut store, "D", "R", "d");
     let file = show_file(&mut store, "A", "a.txt");
@@ -313,7 +313,7 @@ fn an_item_moved_here_is_at_onedrives_place_which_is_the_place_agreed_on() {
     assert!(agrees(&moved), "{moved:?}");
     assert_eq!(moved.synced_place, Some(place(directory, "b.txt")));
 
-    // A directory OneDrive moved into what the folder shows in it: the rows refuse it.
+    // A directory the cloud moved into what the folder shows in it: the rows refuse it.
     let inner = show_directory(&mut store, "E", "D", "e");
     write_listing_of_changes(&mut store, &[listed_directory("D", "E", "d", "e-D-2")]);
     let _ = inner;
@@ -322,12 +322,12 @@ fn an_item_moved_here_is_at_onedrives_place_which_is_the_place_agreed_on() {
 }
 
 #[test]
-fn a_file_that_takes_onedrives_content_shows_it_not_on_disk() {
+fn a_file_that_takes_clouds_content_shows_it_not_on_disk() {
     let mut store = store_with_listed_root();
     let file = show_file(&mut store, "A", "a.txt");
     store.item_store().set_content_presence(file, ContentPresence::OnDisk).unwrap();
     write_listing_of_changes(&mut store, &[listed_file("A", "R", "a.txt", (8, "h-new"), "e-A-2")]);
-    commit_taking_record(&mut store, file, |items, planned_from, record| items.commit_take_onedrive_content(planned_from, record));
+    commit_taking_record(&mut store, file, |items, planned_from, record| items.commit_take_cloud_content(planned_from, record));
     let taken = row(&mut store, file);
     assert!(agrees(&taken), "{taken:?}");
     assert_eq!((taken.synced_content, taken.content_presence), (Some(listed_content(8, "h-new")), ContentPresence::NotOnDisk));
@@ -335,21 +335,21 @@ fn a_file_that_takes_onedrives_content_shows_it_not_on_disk() {
 
 #[test]
 fn an_item_that_leaves_the_folder_has_nothing_agreed_on_any_more() {
-    // Removed in OneDrive: the row is a binding alone.
+    // Removed in the cloud: the row is a binding alone.
     let mut store = store_with_listed_root();
     let file = show_file(&mut store, "A", "a.txt");
     write_listing_of_changes(&mut store, &[listed_gone("A")]);
     commit_taking_record(&mut store, file, |items, planned_from, record| items.commit_remove_item(planned_from, record));
     assert!(is_binding_alone(&row(&mut store, file)));
 
-    // OneDrive has it where the folder cannot show it: the row is that of an item of
-    // OneDrive the folder never showed, and nothing reads as removed here.
+    // The cloud has it where the folder cannot show it: the row is that of an item of
+    // the cloud the folder never showed, and nothing reads as removed here.
     let unplaced = show_file(&mut store, "B", "b.txt");
     write_listing_of_changes(&mut store, &[not_placed(listed_file("B", "R", "b.txt", (3, "h-B"), "e-B"))]);
     commit(&mut store, unplaced, |items, planned_from| items.commit_remove_item(planned_from, None));
     let left = row(&mut store, unplaced);
     assert_eq!((left.local, left.synced_place, left.synced_content, left.unsent_since), (None, None, None, None));
-    assert!(left.onedrive.is_some() && left.placement != Placement::Placed);
+    assert!(left.cloud.is_some() && left.placement != Placement::Placed);
 
     // A directory the folder shows something in: the rows changed.
     let directory = show_directory(&mut store, "D", "R", "d");
@@ -380,7 +380,7 @@ fn an_item_renamed_to_a_conflict_copys_name_has_that_name_here_and_nothing_else_
     assert_eq!(row(&mut store, file), renamed);
     assert!(store.item_store().is_ignored(file).unwrap());
 
-    // An item OneDrive has keeps what was agreed on: its move is sent.
+    // An item the cloud has keeps what was agreed on: its move is sent.
     let bound_file = show_file(&mut store, "B", "b.txt");
     commit(&mut store, bound_file, |items, planned_from| items.commit_rename_to_conflict_copy(planned_from, "b-pc.txt".as_ref(), false));
     let renamed = row(&mut store, bound_file);
@@ -393,7 +393,7 @@ fn an_item_renamed_to_a_conflict_copys_name_has_that_name_here_and_nothing_else_
 }
 
 #[test]
-fn a_move_taken_back_puts_the_item_at_onedrives_place_again() {
+fn a_move_taken_back_puts_the_item_at_clouds_place_again() {
     let mut store = store_with_listed_root();
     let directory = show_directory(&mut store, "D", "R", "d");
     let other = show_directory(&mut store, "E", "R", "e");
@@ -410,26 +410,26 @@ fn an_item_moved_to_a_temporary_name_has_that_place_here_and_as_the_place_agreed
     let temporary = place(ROOT, ".konedrive-swap-2");
     commit_taking_record(&mut store, file, |items, planned_from, record| items.commit_move_to_temporary_name(planned_from, &temporary, false, record));
     let moved = row(&mut store, file);
-    assert_eq!((moved.local.unwrap().place, moved.synced_place, moved.onedrive.unwrap().place, moved.unsent_since), (Some(temporary.clone()), Some(temporary), Some(place(ROOT, "b.txt")), None));
+    assert_eq!((moved.local.unwrap().place, moved.synced_place, moved.cloud.unwrap().place, moved.unsent_since), (Some(temporary.clone()), Some(temporary), Some(place(ROOT, "b.txt")), None));
 }
 
 // -- of the rows alone
 
 #[test]
-fn an_item_that_gives_up_its_binding_is_the_users_own_and_another_row_has_what_is_onedrives() {
+fn an_item_that_gives_up_its_binding_is_the_users_own_and_another_row_has_what_is_clouds() {
     let mut store = store_with_listed_root();
     let file = show_file(&mut store, "A", "a.txt");
     write_here(&mut store, file, 9);
     write_listing_of_changes(&mut store, &[listed_file("A", "R", "a.txt", (8, "h-new"), "e-A-2")]);
     commit(&mut store, file, |items, planned_from| items.commit_give_up_binding(planned_from, true));
     let own = row(&mut store, file);
-    assert_eq!((own.onedrive_item, own.onedrive, own.synced_place, own.synced_content, own.is_name_ignored), (None, None, None, None, true));
-    let of_onedrive = bound(&mut store, "A");
-    assert_eq!((of_onedrive.local, of_onedrive.onedrive.unwrap().content, of_onedrive.onedrive_etag.as_deref()), (None, Some(listed_content(8, "h-new")), Some("e-A-2")));
+    assert_eq!((own.cloud_item, own.cloud, own.synced_place, own.synced_content, own.is_name_ignored), (None, None, None, None, true));
+    let of_cloud = bound(&mut store, "A");
+    assert_eq!((of_cloud.local, of_cloud.cloud.unwrap().content, of_cloud.cloud_item_tag.as_ref().map(|tag| tag.as_str())), (None, Some(listed_content(8, "h-new")), Some("e-A-2")));
 }
 
 /// A merge is something the two sides agree on. The two items were
-/// in one directory under one name as OneDrive compares names, and two files had one
+/// in one directory under one name as the cloud compares names, and two files had one
 /// content: the commit writes that as agreed on, the place and the content as the folder
 /// has them. The binding of the row is then no guess to any later plan, and what either
 /// side does next reads as that side's change.
@@ -439,34 +439,34 @@ fn two_items_merged_are_one_row_with_both_sides_that_agree_on_the_place_and_the_
     let directory = make(&mut store, ItemKind::Directory, ROOT, "d");
     write_listing_of_changes(&mut store, &[listed_directory("D", "R", "d", "e-D")]);
     let listed = bound(&mut store, "D").local_item_id;
-    let of_onedrive = versions(&mut store, listed);
+    let of_cloud = versions(&mut store, listed);
 
-    // The row of OneDrive's item changed since: nothing is written.
+    // The row of the cloud's item changed since: nothing is written.
     let planned_from = versions(&mut store, directory);
-    let outdated = ItemVersions { onedrive_etag: Some("e-outdated".to_owned()), ..of_onedrive.clone() };
+    let outdated = ItemVersions { cloud_item_tag: Some("e-outdated".into()), ..of_cloud.clone() };
     assert!(is_left_unwritten(&mut store, |items| items.commit_merge_items(&planned_from, &outdated)));
 
-    commit(&mut store, directory, |items, planned_from| items.commit_merge_items(planned_from, &of_onedrive));
+    commit(&mut store, directory, |items, planned_from| items.commit_merge_items(planned_from, &of_cloud));
     let merged = row(&mut store, directory);
-    assert_eq!((merged.onedrive_item.clone(), merged.local.clone().unwrap().place, merged.onedrive.clone().unwrap().place, merged.synced_place.clone()), (Some(reference("D")), Some(place(ROOT, "d")), Some(place(ROOT, "d")), Some(place(ROOT, "d"))));
+    assert_eq!((merged.cloud_item.clone(), merged.local.clone().unwrap().place, merged.cloud.clone().unwrap().place, merged.synced_place.clone()), (Some(reference("D")), Some(place(ROOT, "d")), Some(place(ROOT, "d")), Some(place(ROOT, "d"))));
     assert!(agrees(&merged), "{merged:?}");
     assert_eq!(store.item_store().find_item(listed).unwrap(), None);
 
     // Two files of one hash, under names that differ by the case of a letter: the place
-    // agreed on is the folder's, so that OneDrive's spelling reads as OneDrive's change,
+    // agreed on is the folder's, so that the cloud's spelling reads as the cloud's change,
     // which the folder follows; the content agreed on is the local one, the same bytes.
     let file = make(&mut store, ItemKind::File, ROOT, "Readme");
     let made = versions(&mut store, file);
-    store.item_store().commit_hash_local_content(&made, "h-F").unwrap();
+    store.item_store().commit_hash_local_content(&made, &"h-F".into()).unwrap();
     write_listing_of_changes(&mut store, &[listed_file("F", "R", "README", (5, "h-F"), "e-F")]);
     let listed = bound(&mut store, "F").local_item_id;
-    let of_onedrive = versions(&mut store, listed);
-    commit(&mut store, file, |items, planned_from| items.commit_merge_items(planned_from, &of_onedrive));
+    let of_cloud = versions(&mut store, listed);
+    commit(&mut store, file, |items, planned_from| items.commit_merge_items(planned_from, &of_cloud));
     let merged = row(&mut store, file);
     let local = merged.local.clone().unwrap();
-    assert_eq!((local.place.clone(), merged.onedrive.clone().unwrap().place, merged.synced_place.clone()), (Some(place(ROOT, "Readme")), Some(place(ROOT, "README")), Some(place(ROOT, "Readme"))));
+    assert_eq!((local.place.clone(), merged.cloud.clone().unwrap().place, merged.synced_place.clone()), (Some(place(ROOT, "Readme")), Some(place(ROOT, "README")), Some(place(ROOT, "Readme"))));
     assert_eq!((merged.synced_content.clone(), merged.unsent_since), (local.content, None), "the same bytes: nothing is unsent");
-    assert_eq!(merged.onedrive.unwrap().content, Some(listed_content(5, "h-F")));
+    assert_eq!(merged.cloud.unwrap().content, Some(listed_content(5, "h-F")));
 }
 
 #[test]
@@ -481,7 +481,7 @@ fn a_row_both_sides_removed_the_item_of_is_left_with_its_binding_alone() {
 }
 
 #[test]
-fn what_was_agreed_on_of_an_item_removed_here_is_forgotten_and_onedrives_version_stays() {
+fn what_was_agreed_on_of_an_item_removed_here_is_forgotten_and_clouds_version_stays() {
     let mut store = store_with_listed_root();
     let file = show_file(&mut store, "A", "a.txt");
     store.item_store().apply(&LocalVersionChange::Removed { item: file }).unwrap();
@@ -489,20 +489,20 @@ fn what_was_agreed_on_of_an_item_removed_here_is_forgotten_and_onedrives_version
     commit(&mut store, file, |items, planned_from| items.commit_forget_synced_version(planned_from));
     let forgotten = row(&mut store, file);
     assert_eq!((forgotten.local, forgotten.synced_place, forgotten.synced_content, forgotten.unsent_since), (None, None, None, None));
-    assert_eq!(forgotten.onedrive.unwrap().content, Some(listed_content(8, "h-new")));
+    assert_eq!(forgotten.cloud.unwrap().content, Some(listed_content(8, "h-new")));
 }
 
 #[test]
 fn a_local_content_hashed_is_told_by_its_hash_with_the_size_and_the_time_it_had() {
     let mut store = store_with_listed_root();
     let file = make(&mut store, ItemKind::File, ROOT, "a.txt");
-    commit(&mut store, file, |items, planned_from| items.commit_hash_local_content(planned_from, "h5"));
-    assert_eq!(row(&mut store, file).local.unwrap().content, Some(ContentVersion::Hashed { size: 5, mtime: 200, mtime_nsec: 7, hash: Some("h5".to_owned()), ctag: None }));
+    commit(&mut store, file, |items, planned_from| items.commit_hash_local_content(planned_from, &"h5".into()));
+    assert_eq!(row(&mut store, file).local.unwrap().content, Some(ContentVersion::Hashed { size: 5, mtime: 200, mtime_nsec: 7, hash: Some("h5".into()), content_tag: None }));
 }
 
 /// What the plan relies on where the content here is the one agreed on and must be sent
-/// (an own upload's leftover in OneDrive): hashed, the clean copy is a content of this
-/// folder's own, with no cTag, which is not the one agreed on, and the row is unsent.
+/// (an own upload's leftover in the cloud): hashed, the clean copy is a content of this
+/// folder's own, with no content tag, which is not the one agreed on, and the row is unsent.
 #[test]
 fn a_clean_copy_that_is_hashed_is_a_content_of_the_folders_own_and_its_row_unsent() {
     let mut store = store_with_listed_root();
@@ -510,12 +510,12 @@ fn a_clean_copy_that_is_hashed_is_a_content_of_the_folders_own_and_its_row_unsen
     store.item_store().set_content_presence(file, ContentPresence::OnDisk).unwrap();
     let shown = row(&mut store, file);
     assert!(agrees(&shown) && shown.unsent_since.is_none());
-    assert!(matches!(shown.local.as_ref().unwrap().content, Some(ContentVersion::Hashed { ctag: Some(_), .. })), "{shown:?}");
+    assert!(matches!(shown.local.as_ref().unwrap().content, Some(ContentVersion::Hashed { content_tag: Some(_), .. })), "{shown:?}");
 
-    commit(&mut store, file, |items, planned_from| items.commit_hash_local_content(planned_from, "h-A"));
+    commit(&mut store, file, |items, planned_from| items.commit_hash_local_content(planned_from, &"h-A".into()));
     let hashed = row(&mut store, file);
-    assert!(matches!(hashed.local.as_ref().unwrap().content, Some(ContentVersion::Hashed { ctag: None, .. })), "{hashed:?}");
-    assert_eq!((hashed.synced_content.clone(), hashed.onedrive.clone().unwrap().content), (shown.synced_content.clone(), shown.onedrive.clone().unwrap().content), "nothing agreed on or of OneDrive's changed");
+    assert!(matches!(hashed.local.as_ref().unwrap().content, Some(ContentVersion::Hashed { content_tag: None, .. })), "{hashed:?}");
+    assert_eq!((hashed.synced_content.clone(), hashed.cloud.clone().unwrap().content), (shown.synced_content.clone(), shown.cloud.clone().unwrap().content), "nothing agreed on or of OneDrive's changed");
     assert!(hashed.unsent_since.is_some(), "the row is unsent: a sending can keep its session and its tries");
 }
 
@@ -530,23 +530,23 @@ fn a_place_both_sides_moved_the_item_to_is_the_place_agreed_on() {
 }
 
 #[test]
-fn a_content_both_sides_have_is_onedrives_content_version_here_and_agreed_on() {
+fn a_content_both_sides_have_is_clouds_content_version_here_and_agreed_on() {
     let mut store = store_with_listed_root();
     let file = show_file(&mut store, "A", "a.txt");
     write_here(&mut store, file, 8);
     write_listing_of_changes(&mut store, &[listed_file("A", "R", "a.txt", (8, "h-new"), "e-A-2")]);
     commit(&mut store, file, |items, planned_from| items.commit_agree_on_content(planned_from));
     let agreed = row(&mut store, file);
-    // OneDrive's content version, with the time the file has here: that of the bytes on
+    // The cloud's content version, with the time the file has here: that of the bytes on
     // disk, which the check at start compares the row with.
-    let with_local_time = ContentVersion::Hashed { size: 8, mtime: 300, mtime_nsec: 9, hash: Some("h-new".to_owned()), ctag: Some("c-h-new".to_owned()) };
+    let with_local_time = ContentVersion::Hashed { size: 8, mtime: 300, mtime_nsec: 9, hash: Some("h-new".into()), content_tag: Some("c-h-new".into()) };
     assert_eq!((agreed.local.as_ref().and_then(|local| local.content.clone()), agreed.synced_content.clone(), agreed.content_presence), (Some(with_local_time.clone()), Some(with_local_time), ContentPresence::OnDisk));
-    assert_eq!(agreed.onedrive.as_ref().and_then(|onedrive| onedrive.content.clone()), Some(listed_content(8, "h-new")), "OneDrive's time is OneDrive's");
-    assert_eq!((agreed.unsent_since, store.item_store().list_changed_in_onedrive(None, 10).unwrap()), (None, vec![]), "nothing is unsent, and nothing reads as changed in OneDrive");
+    assert_eq!(agreed.cloud.as_ref().and_then(|cloud| cloud.content.clone()), Some(listed_content(8, "h-new")), "OneDrive's time is OneDrive's");
+    assert_eq!((agreed.unsent_since, store.item_store().list_changed_in_cloud(None, 10).unwrap()), (None, vec![]), "nothing is unsent, and nothing reads as changed in OneDrive");
 }
 
 /// What no plan asks for is an error, not "the rows changed": a step of a kind of item it is
-/// not for, and an answer of OneDrive that is of another item.
+/// not for, and an answer of the cloud that is of another item.
 #[test]
 fn a_step_no_plan_asks_for_is_refused() {
     let mut store = store_with_listed_root();
@@ -565,8 +565,8 @@ fn a_step_no_plan_asks_for_is_refused() {
 // -- a file saved over, or written, while its step runs
 
 /// A file saved by a rename over the file whose content is being
-/// sent takes that file's binding, and what OneDrive confirmed of the upload is written to
-/// the row that has the binding now. The client's own upload is then not "OneDrive changed
+/// sent takes that file's binding, and what the cloud confirmed of the upload is written to
+/// the row that has the binding now. The client's own upload is then not "the cloud changed
 /// the content": the content agreed on is the one that was sent, and the content saved
 /// since is unsent.
 #[test]
@@ -589,18 +589,18 @@ fn content_sent_is_confirmed_of_the_row_that_has_the_binding_now() {
     // What the confirmed request ends is forgotten of the row it was confirmed of.
     assert_eq!(store.step_memory().find_item_memory(saved).unwrap().failed_tries, None);
     let now = row(&mut store, saved);
-    assert_eq!(now.onedrive.as_ref().and_then(|onedrive| onedrive.content.clone()), Some(confirmed_content(7, "h-sent")));
-    assert_eq!((now.synced_content.clone(), now.onedrive_etag.as_deref()), (Some(confirmed_content(7, "h-sent")), Some("e-sent")));
+    assert_eq!(now.cloud.as_ref().and_then(|cloud| cloud.content.clone()), Some(confirmed_content(7, "h-sent")));
+    assert_eq!((now.synced_content.clone(), now.cloud_item_tag.as_ref().map(|tag| tag.as_str())), (Some(confirmed_content(7, "h-sent")), Some("e-sent")));
     assert_eq!(now.local.as_ref().unwrap().content, saved_content, "what was saved since is the local content still, and unsent");
     assert!(now.unsent_since.is_some() && now.confirmed_at_count > 0);
     assert_eq!(find_broken_rule(&store.item_store().list_items().unwrap(), false), None);
 
-    // A commit planned from other versions of OneDrive's side than the row has now writes
+    // A commit planned from other versions of the cloud's side than the row has now writes
     // nothing, whichever row has the binding.
     assert!(is_left_unwritten(&mut store, |items| items.commit_send_content(&planned_from, &sent, None)));
 }
 
-/// As above, for a move: the place OneDrive confirmed is written to the row that has the binding
+/// As above, for a move: the place the cloud confirmed is written to the row that has the binding
 /// now.
 #[test]
 fn a_move_sent_is_confirmed_of_the_row_that_has_the_binding_now() {
@@ -613,12 +613,12 @@ fn a_move_sent_is_confirmed_of_the_row_that_has_the_binding_now() {
     let moved = confirmed("G", "R", "g2", Some(listed_content(3, "h-G")), "e-moved");
     assert_eq!(store.item_store().commit_send_move(&planned_from, &reference("R"), "g2".as_ref(), &moved).unwrap(), StepCommitOutcome::Written);
     let now = row(&mut store, saved);
-    assert_eq!((now.synced_place.clone(), now.onedrive.as_ref().and_then(|onedrive| onedrive.place.clone())), (Some(place(ROOT, "g2")), Some(place(ROOT, "g2"))));
+    assert_eq!((now.synced_place.clone(), now.cloud.as_ref().and_then(|cloud| cloud.place.clone())), (Some(place(ROOT, "g2")), Some(place(ROOT, "g2"))));
     assert_eq!(now.local.as_ref().and_then(|local| local.place.clone()), Some(place(ROOT, "g2")));
 }
 
 /// A step is conditional on whether the content is on disk too. A
-/// file moved here whose content is on disk gives up its binding when OneDrive removed it,
+/// file moved here whose content is on disk gives up its binding when the cloud removed it,
 /// and is sent again; freed meanwhile, its bytes are nowhere, and the step's commit answers
 /// that the rows changed.
 #[test]
@@ -631,7 +631,7 @@ fn a_step_is_not_written_when_the_content_is_not_on_disk_as_it_was_planned_from(
     let planned_from = versions(&mut store, file);
     store.item_store().set_content_presence(file, ContentPresence::NotOnDisk).unwrap();
     assert!(is_left_unwritten(&mut store, |items| items.commit_give_up_binding(&planned_from, false)));
-    assert!(row(&mut store, file).onedrive_item.is_some());
+    assert!(row(&mut store, file).cloud_item.is_some());
 }
 
 /// A file opened for writing while its content is sent, and closed
@@ -652,10 +652,10 @@ fn a_file_opened_during_its_upload_and_closed_unchanged_agrees_with_what_was_con
 }
 
 /// Found by the larger convergence run: a move whose commit arrives after the directory it
-/// was sent into was removed from OneDrive writes nothing: the rows would say OneDrive has
+/// was sent into was removed from the cloud writes nothing: the rows would say the cloud has
 /// the item in a directory it does not have. The next listing says what became of it.
 #[test]
-fn a_move_into_a_directory_onedrive_does_not_have_any_more_is_not_written() {
+fn a_move_into_a_directory_cloud_does_not_have_any_more_is_not_written() {
     let mut store = store_with_listed_root();
     let directory = show_directory(&mut store, "D", "R", "d");
     let file = show_file(&mut store, "G", "g");

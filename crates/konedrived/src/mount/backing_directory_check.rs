@@ -6,9 +6,9 @@
 //! **The check does not guess what a person did while no daemon ran.** It looks at one
 //! place at a time: what the rows say of a place, and what the disk has at that place. A
 //! file moved by hand is a new file at its new place, and the item it was is shown again
-//! at its old one as OneDrive has it; a file removed by hand is shown again. Neither is a
-//! move or a removal in OneDrive: the check has no finding that moves a row, and none that
-//! removes an item OneDrive has.
+//! at its old one as the cloud has it; a file removed by hand is shown again. Neither is a
+//! move or a removal in the cloud: the check has no finding that moves a row, and none that
+//! removes an item the cloud has.
 //!
 //! [`BackingDirectoryCheck`] holds what a run is given and no state of its own. A run is
 //! four steps, each a part that owns what it gathers:
@@ -24,16 +24,16 @@
 //!   through [`row_writer`], which writes through [`ItemStore`].
 //!
 //! The marks on disk are read for three things and no more: the whole-copy state and the
-//! cTag of the entry at a row's own place (a clean copy or a changed one; a copy that
+//! content tag of the entry at a row's own place (a clean copy or a changed one; a copy that
 //! landed before its row, also where a record says a download was to land there); the id
 //! on an entry no row has, when no row at all has that id and no other entry carries it
 //! (a store that was rebuilt); and the mark on an entry that becomes a new item, which is
 //! taken off. Nothing is matched by a mark across places: of the entries that carry an id
 //! only their number is kept, and an id that several carry — a second name of a file, a
 //! copy made with its marks — binds none of them. What the check writes of marks is
-//! [`mark_change`]'s decision: the id of its item on the own entry of an item OneDrive
+//! [`mark_change`]'s decision: the id of its item on the own entry of an item the cloud
 //! has, and a mark taken off a new item. Of a file that has several names no mark is
-//! written or taken off, and its cTag mark is not asked: the marks are the file's, and
+//! written or taken off, and its content tag mark is not asked: the marks are the file's, and
 //! another name of it may be another item's.
 //!
 //! A part of the backing directory that cannot be read is left as it is: no row in it or
@@ -150,7 +150,7 @@ pub(in crate::mount) struct BackingDirectoryCheck<'a> {
     /// What says of a made item's name whether it is ignored.
     upload_rules: &'a UploadRules,
     /// The drive of the folder: an entry marked with an item id no row has is bound in the
-    /// drive of the nearest directory of OneDrive above it, or in this one. No row is looked
+    /// drive of the nearest directory of the cloud above it, or in this one. No row is looked
     /// for by it.
     drive_id: &'a DriveId,
 }

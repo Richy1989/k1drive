@@ -123,7 +123,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, MutexGuard, PoisonError};
 
-use konedrive_tree::{LocalItemId, OneDriveItemId, TreeError};
+use konedrive_tree::{LocalItemId, CloudItemId, TreeError};
 use nix::fcntl::{renameat2, RenameFlags, AT_FDCWD};
 
 use super::backing_directory::{BackingDirectory, DiskMetadata, EntryKind};
@@ -153,7 +153,7 @@ pub(crate) enum PlaceUndo {
     Restore { set_aside: PathBuf, path: PathBuf },
     /// A directory that holds what no row says was left where it is, and the mark it
     /// carried taken off: the mark is put back.
-    RestoreMark { path: PathBuf, mark: OneDriveItemId },
+    RestoreMark { path: PathBuf, mark: CloudItemId },
 }
 
 /// Why a change of the backing directory was not made.
@@ -175,7 +175,7 @@ pub(crate) enum PlaceRefusal {
 /// What a directory made above a place is marked with: the item id of its binding, for
 /// each directory of the path that has one, the outermost first
 /// (`ItemReader::find_path_with_marks`).
-pub(crate) type DirectoryMarks = Vec<Option<OneDriveItemId>>;
+pub(crate) type DirectoryMarks = Vec<Option<CloudItemId>>;
 
 /// Why an open at a row's path failed.
 #[derive(Debug)]
@@ -468,12 +468,12 @@ impl PlaceChanges {
 
     /// Marks the directory at `directory` with `mark`, when it has one and is not marked
     /// with it already. Whether a mark was written.
-    fn mark_directory(&self, directory: &Path, mark: Option<&Option<OneDriveItemId>>) -> Result<bool, PlaceRefusal> {
+    fn mark_directory(&self, directory: &Path, mark: Option<&Option<CloudItemId>>) -> Result<bool, PlaceRefusal> {
         let Some(Some(mark)) = mark else { return Ok(false) };
-        if self.backing_directory.read_onedrive_id(directory).as_deref() == Some(mark.as_str()) {
+        if self.backing_directory.read_cloud_id(directory).as_deref() == Some(mark.as_str()) {
             return Ok(false);
         }
-        self.backing_directory.mark_with_onedrive_id(directory, mark.as_str()).map_err(|error| to_refusal(&error, directory))?;
+        self.backing_directory.mark_with_cloud_id(directory, mark.as_str()).map_err(|error| to_refusal(&error, directory))?;
         Ok(true)
     }
 
@@ -670,9 +670,9 @@ impl PlaceChange<'_> {
         match place_changes.inspect_entry_to_set_aside(path).map_err(|error| to_refusal(&error, path))? {
             EntryToSetAside::Nothing => Ok(PlaceUndo::Nothing),
             EntryToSetAside::HeldDirectory => {
-                let Some(mark) = place_changes.backing_directory.read_onedrive_id(path) else { return Ok(PlaceUndo::Nothing) };
-                place_changes.backing_directory.clear_onedrive_id(path);
-                Ok(PlaceUndo::RestoreMark { path: path.to_owned(), mark: OneDriveItemId::new(mark) })
+                let Some(mark) = place_changes.backing_directory.read_cloud_id(path) else { return Ok(PlaceUndo::Nothing) };
+                place_changes.backing_directory.clear_cloud_id(path);
+                Ok(PlaceUndo::RestoreMark { path: path.to_owned(), mark: CloudItemId::new(mark) })
             }
             EntryToSetAside::Movable => {
                 let set_aside = PathBuf::from(make_aside_entry_name(item));
@@ -697,7 +697,7 @@ impl PlaceChange<'_> {
                 place_changes.try_remove_directories(&directories_made)
             }
             PlaceUndo::UnmarkTaken { path } => {
-                place_changes.backing_directory.clear_onedrive_id(&path);
+                place_changes.backing_directory.clear_cloud_id(&path);
                 Ok(())
             }
             PlaceUndo::MoveBack { from, to, directories_made } => {
@@ -709,7 +709,7 @@ impl PlaceChange<'_> {
                 place_changes.rename_without_replacing(&set_aside, &to)
             }
             PlaceUndo::Restore { set_aside, path } => place_changes.rename_without_replacing(&set_aside, &path),
-            PlaceUndo::RestoreMark { path, mark } => place_changes.backing_directory.mark_with_onedrive_id(&path, mark.as_str()),
+            PlaceUndo::RestoreMark { path, mark } => place_changes.backing_directory.mark_with_cloud_id(&path, mark.as_str()),
         }
     }
 

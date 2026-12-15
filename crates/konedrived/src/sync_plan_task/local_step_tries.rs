@@ -1,63 +1,63 @@
 //! The failed tries the plan's task keeps for the life of its run: how many tries of a
 //! step failed, when the next is due and why the last failed. They are of the steps the
 //! store keeps no try of: the steps towards the folder, the steps of the rows alone, and
-//! a step towards OneDrive planned from a row that is not unsent (a move owed to OneDrive
+//! a step towards the cloud planned from a row that is not unsent (a move owed to the cloud
 //! after a killed exchange of names; a content that is this folder's own upload, sent
-//! again after the user put the agreed content back) — and, for any step towards OneDrive,
+//! again after the user put the agreed content back) — and, for any step towards the cloud,
 //! a try the store could not be written ([`LocalStep::describe`]). They are what makes
 //! such a step wait, and the plan is told of them (`SyncPlanInput::next_tries`) together
-//! with what the store keeps of the tries of what is sent to OneDrive.
+//! with what the store keeps of the tries of what is sent to the cloud.
 //!
 //! **State owned:** the tries, by the item and the kind of the step (`LocalStepKind`),
 //! each with the versions of the rows the step was planned from. Changed by the plan's
 //! task alone: at the settlement of a step that ended, and when a plan is made.
 //!
 //! **Why not in the store.** A remembered fact names what voids it, and the voider must
-//! happen for every way the fact can stop being true. The tries of a step towards OneDrive
+//! happen for every way the fact can stop being true. The tries of a step towards the cloud
 //! are of an unsent change, which the row's stamp tells from the next. A step towards the
-//! folder is planned for what OneDrive has, and nothing a row keeps tells its work from
-//! the next: the eTag is the same after the work ended (a content landed by a read, a pin
+//! folder is planned for what the cloud has, and nothing a row keeps tells its work from
+//! the next: the item tag is the same after the work ended (a content landed by a read, a pin
 //! taken off) and another one while the work is the same (another client renamed the
-//! item), and an item OneDrive removed has none. A step towards OneDrive planned from a
+//! item), and an item the cloud removed has none. A step towards the cloud planned from a
 //! row that is not unsent has no stamp either: the store answers its try as one of a
 //! change that is gone (`FailedTryStanding::ChangeGone`). So the tries are kept with the
 //! versions the step was planned from, by the one who plans, and are void when:
 //!
 //! - the step is written ([`LocalStepTries::forget_tries`]);
 //! - a row the step was planned from is another piece of work — its binding, its local
-//!   version, its OneDrive version, what was agreed on, or whether its content is on disk
+//!   version, its cloud version, what was agreed on, or whether its content is on disk
 //!   is not what the step was planned from — or went
 //!   ([`LocalStepTries::void_by_rows`], asked with every plan, of the rows the plan's
 //!   reading is of);
 //! - the daemon's run of the folder ends: nothing is written anywhere.
 //!
-//! An eTag alone that changed voids nothing: it tells no piece of work from another here.
+//! An item tag alone that changed voids nothing: it tells no piece of work from another here.
 //! A try whose step is not planned any more while its rows are as they were (a pin taken
 //! off) stays, and makes nothing wait: the plan answers a wait only in place of a step.
 //!
 //! **After a restart** a step whose tries are kept here is tried again at once, with a
 //! count that begins at one. For a step towards the folder or of the rows that is right:
 //! its work is local — a rename, a removal, a download into the backing directory, a row
-//! —, a try sends no request that changes OneDrive, and the failures that last (a place
+//! —, a try sends no request that changes the cloud, and the failures that last (a place
 //! held on disk, a backing file that is missing) are met again at the first try and wait
-//! from then on. A step towards OneDrive from a row that is not unsent sends one request
+//! from then on. A step towards the cloud from a row that is not unsent sends one request
 //! more after a restart than its wait would have allowed, and waits from then on.
 //!
 //! **Tested without the rest**, a test per voider:
 // test: a_failed_try_is_counted_and_told_to_the_plan_with_its_next_try
 // test: the_tries_of_a_step_end_when_it_is_written
 // test: the_tries_end_when_the_local_version_the_step_works_from_changes
-// test: the_tries_end_when_the_onedrive_version_the_step_works_from_changes
+// test: the_tries_end_when_the_cloud_version_the_step_works_from_changes
 // test: the_tries_end_when_the_content_comes_to_be_on_disk_by_another_way
 // test: the_tries_end_when_what_the_two_sides_agreed_on_changes
 // test: the_tries_end_when_the_items_row_goes
 // test: the_tries_of_a_merge_end_when_either_row_changes
-// test: an_etag_alone_that_changed_ends_no_tries
-// test: the_step_for_an_item_onedrive_removed_waits_as_any_other
+// test: an_item_tag_alone_that_changed_ends_no_tries
+// test: the_step_for_an_item_cloud_removed_waits_as_any_other
 // test: a_try_of_a_step_planned_from_other_versions_is_counted_from_one
 // test: the_tries_of_one_kind_of_step_are_not_those_of_another
-// test: no_try_of_a_step_towards_onedrive_from_an_unsent_row_is_kept
-// test: the_tries_of_a_step_towards_onedrive_from_a_row_that_is_not_unsent_are_kept_and_told_as_a_sending
+// test: no_try_of_a_step_towards_cloud_from_an_unsent_row_is_kept
+// test: the_tries_of_a_step_towards_cloud_from_a_row_that_is_not_unsent_are_kept_and_told_as_a_sending
 // test: a_refresh_makes_every_try_due_and_keeps_its_count
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -71,8 +71,8 @@ pub(crate) enum LocalStepKind {
     TowardsFolder(FolderStepKind),
     OfRows(RowStepKind),
     /// Whatever is sent of the item: a request that failed says that the next one waits,
-    /// as the store's tries of an unsent change do (`TriedStep::TowardsOneDrive`).
-    TowardsOneDrive,
+    /// as the store's tries of an unsent change do (`TriedStep::TowardsCloud`).
+    TowardsCloud,
 }
 
 impl LocalStepKind {
@@ -81,7 +81,7 @@ impl LocalStepKind {
         match self {
             LocalStepKind::TowardsFolder(kind) => TriedStep::TowardsFolder(kind),
             LocalStepKind::OfRows(kind) => TriedStep::OfRows(kind),
-            LocalStepKind::TowardsOneDrive => TriedStep::TowardsOneDrive,
+            LocalStepKind::TowardsCloud => TriedStep::TowardsCloud,
         }
     }
 }
@@ -97,26 +97,26 @@ pub(crate) struct LocalStep {
 }
 
 impl LocalStep {
-    /// `step` as its tries are kept here; `None` for a step towards OneDrive planned from
+    /// `step` as its tries are kept here; `None` for a step towards the cloud planned from
     /// an unsent row, whose tries the store keeps with the unsent change it sends
-    /// (`StepMemory::remember_failed_try`). A step towards OneDrive planned from a row
+    /// (`StepMemory::remember_failed_try`). A step towards the cloud planned from a row
     /// that is not unsent has no stamp for the store to keep a try under: its tries are
     /// the task's.
     pub(crate) fn of(step: &SyncStep) -> Option<Self> {
         match step {
-            SyncStep::OneDrive(sent) if sent.item().unsent_since.is_some() => None,
-            SyncStep::OneDrive(_) | SyncStep::Folder(_) | SyncStep::Row(_) => Some(Self::describe(step)),
+            SyncStep::Cloud(sent) if sent.item().unsent_since.is_some() => None,
+            SyncStep::Cloud(_) | SyncStep::Folder(_) | SyncStep::Row(_) => Some(Self::describe(step)),
         }
     }
 
     /// `step` as a try of it is kept here, whichever step it is: what a try the store
-    /// could not be written is kept as, for a step towards OneDrive planned from an unsent
+    /// could not be written is kept as, for a step towards the cloud planned from an unsent
     /// row too.
     pub(crate) fn describe(step: &SyncStep) -> Self {
         let (kind, planned_from) = match step {
-            SyncStep::OneDrive(sent) => (LocalStepKind::TowardsOneDrive, vec![sent.item().clone()]),
+            SyncStep::Cloud(sent) => (LocalStepKind::TowardsCloud, vec![sent.item().clone()]),
             SyncStep::Folder(step) => (LocalStepKind::TowardsFolder(step.kind()), vec![step.item().clone()]),
-            SyncStep::Row(konedrive_tree::RowStep::MergeItems { local, onedrive }) => (LocalStepKind::OfRows(RowStepKind::MergeItems), vec![local.clone(), onedrive.clone()]),
+            SyncStep::Row(konedrive_tree::RowStep::MergeItems { local, cloud }) => (LocalStepKind::OfRows(RowStepKind::MergeItems), vec![local.clone(), cloud.clone()]),
             SyncStep::Row(step) => (LocalStepKind::OfRows(step.kind()), vec![step.item().clone()]),
         };
         Self { item: step.local_item_id(), kind, planned_from }
@@ -160,16 +160,16 @@ pub(crate) struct LocalStepTries {
 }
 
 /// Whether `now`, the versions of a row as a plan's reading has them, are the piece of work
-/// a step planned from `planned_from` was for: the same binding, local version, OneDrive
+/// a step planned from `planned_from` was for: the same binding, local version, the cloud
 /// version, place and content agreed on, and the content on disk or not as it was. The
-/// eTag is not asked, nor the stamp of what is unsent: neither tells one piece of such
+/// item tag is not asked, nor the stamp of what is unsent: neither tells one piece of such
 /// work from another. Pure.
 pub(crate) fn is_same_work(planned_from: &ItemVersions, now: &ItemVersions) -> bool {
-    let ItemVersions { local_item_id, onedrive_item, local, onedrive, onedrive_etag: _, synced_place, synced_content, content_presence, unsent_since: _ } = planned_from;
+    let ItemVersions { local_item_id, cloud_item, local, cloud, cloud_item_tag: _, synced_place, synced_content, content_presence, unsent_since: _ } = planned_from;
     *local_item_id == now.local_item_id
-        && *onedrive_item == now.onedrive_item
+        && *cloud_item == now.cloud_item
         && *local == now.local
-        && *onedrive == now.onedrive
+        && *cloud == now.cloud
         && *synced_place == now.synced_place
         && *synced_content == now.synced_content
         && *content_presence == now.content_presence

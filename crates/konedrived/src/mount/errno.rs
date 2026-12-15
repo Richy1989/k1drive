@@ -4,7 +4,7 @@ use std::io;
 
 use fuser::Errno;
 
-/// The errno a program is answered when it asks for content of OneDrive while OneDrive
+/// The errno a program is answered when it asks for content of the cloud while the cloud
 /// asks the account to wait (`status::throttle_wait`): the read, the open for writing or the
 /// truncation fails at once, and succeeds when asked again after the wait.
 ///

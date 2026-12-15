@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use konedrive_tree::{ContentPresence, ContentVersion, ItemKind, LocalItemId, LocalVersionChange, MadeEntryOwner, PlaceChangeRecord};
 
 use super::unread_parts::is_root;
-use super::{assert_no_item_of_onedrive_is_removed_or_moved, changed_here, content, folder_of_each, found, left, reference, set_mtime, DiskFinding, Folder, UnresolvedReason, MTIME};
+use super::{assert_no_item_of_cloud_is_removed_or_moved, changed_here, content, folder_of_each, found, left, reference, set_mtime, DiskFinding, Folder, UnresolvedReason, MTIME};
 use crate::folder::disk::ASIDE_ENTRY_PREFIX;
 
 /// The name the entry of `item` is set aside to.
@@ -65,7 +65,7 @@ fn a_make_that_died_after_the_disk_has_its_row_made_as_the_make_would_have() {
     assert_eq!(found(&f.check()), [(DiskFinding::NothingChanged, 9)]);
     assert_eq!(f.records(), vec![]);
     let new = f.row("docs/new.txt").unwrap();
-    assert_eq!((new.kind, content(&new), new.content_presence, new.onedrive_item.clone()), (ItemKind::File, changed_here(0, 1), ContentPresence::OnDisk, None));
+    assert_eq!((new.kind, content(&new), new.content_presence, new.cloud_item.clone()), (ItemKind::File, changed_here(0, 1), ContentPresence::OnDisk, None));
     assert_eq!(f.row("mine/newdir").unwrap().kind, ItemKind::Directory);
     assert!(f.row("a.tmp").unwrap().is_name_ignored, "what the rules say of the name");
     f.assert_settled();
@@ -82,7 +82,7 @@ fn a_file_made_where_one_was_removed_here_takes_its_binding_over_as_the_make_wou
     f.write("docs/a.txt", b"");
     assert_eq!(found(&f.check()), [(DiskFinding::NothingChanged, 6)]);
     let made = f.row("docs/a.txt").unwrap();
-    assert_eq!((made.onedrive_item.clone(), content(&made)), (Some(reference("d1", "A")), changed_here(0, 1)), "OneDrive sees one item whose content changed");
+    assert_eq!((made.cloud_item.clone(), content(&made)), (Some(reference("d1", "A")), changed_here(0, 1)), "OneDrive sees one item whose content changed");
     assert_eq!(f.store.item_store().find_item(a).unwrap(), None, "the replaced row went");
     assert_eq!(f.mark_of("docs/a.txt").as_deref(), Some("A"));
     assert_eq!(f.records(), vec![]);
@@ -176,8 +176,8 @@ fn a_file_put_by_hand_at_the_new_place_of_an_item_with_nothing_on_disk_is_not_mo
     f.write("mine/remote.bin", b"put by hand");
     let before = f.rows();
     assert_eq!(found(&f.check()), [(DiskFinding::NothingChanged, 6), (DiskFinding::Made, 1)]);
-    assert_no_item_of_onedrive_is_removed_or_moved(&before, &f.rows());
-    assert_eq!(f.row("mine/remote.bin").unwrap().onedrive_item, None);
+    assert_no_item_of_cloud_is_removed_or_moved(&before, &f.rows());
+    assert_eq!(f.row("mine/remote.bin").unwrap().cloud_item, None);
     assert_eq!((f.read("docs/remote.bin"), f.records()), (None, vec![]));
 }
 
@@ -258,7 +258,7 @@ fn a_removal_that_died_before_the_disk_leaves_everything_as_it_was() {
     assert_eq!((f.rows(), f.records()), (before, vec![]));
 }
 
-/// A removal by a program, a removal OneDrive asked for and the taking of OneDrive's new
+/// A removal by a program, a removal the cloud asked for and the taking of the cloud's new
 /// content all set the entry aside first: with no row written, it is put back, and nothing
 /// is removed anywhere.
 #[test]
@@ -276,7 +276,7 @@ fn a_set_aside_that_died_before_its_row_has_the_entry_put_back_and_no_row_change
     }
 }
 
-/// The step that takes OneDrive's new content sets the old copy aside and commits: its row
+/// The step that takes the cloud's new content sets the old copy aside and commits: its row
 /// says not on disk, with the new content. The old copy put back would be read as content
 /// the user put there, and sent over the new one.
 #[test]
@@ -332,11 +332,11 @@ fn a_landing_that_died_after_the_link_has_its_row_say_on_disk() {
 }
 
 /// The file is a download of a content the row has no more. Left there, it would be content
-/// changed here, and the older content would be sent over what OneDrive has.
+/// changed here, and the older content would be sent over what the cloud has.
 #[test]
 fn a_landed_file_whose_row_has_another_content_by_now_is_removed_and_nothing_is_sent() {
     let mut f = folder_of_each();
-    let older = ContentVersion::Hashed { size: 5, mtime: MTIME - 100, mtime_nsec: 0, hash: Some("h-older".to_owned()), ctag: Some("c-older".to_owned()) };
+    let older = ContentVersion::Hashed { size: 5, mtime: MTIME - 100, mtime_nsec: 0, hash: Some("h-older".into()), content_tag: Some("c-older".into()) };
     land_remote(&mut f, older, true);
     let before = f.rows();
     assert_eq!(found(&f.check()), [(DiskFinding::NothingChanged, 6)]);
@@ -389,7 +389,7 @@ fn a_move_whose_old_directory_is_gone_is_not_undone_and_the_moved_file_is_a_new_
     assert_eq!(found(&findings), [(DiskFinding::NothingChanged, 4), (DiskFinding::Made, 1), (DiskFinding::Removed, 2)]);
     assert_eq!((findings.unresolved(), findings.list_held_items(), findings.has_unread_part(), f.records()), (&[][..], &[][..], false, vec![]));
     let moved = f.row("moved.txt").unwrap();
-    assert_eq!((content(&moved), moved.onedrive_item.clone()), (changed_here(3, 1), None));
+    assert_eq!((content(&moved), moved.cloud_item.clone()), (changed_here(3, 1), None));
     assert!(moved.unsent_since.is_some() && f.row("mine").is_none());
     f.assert_settled();
 }
@@ -408,7 +408,7 @@ fn a_set_aside_whose_directory_is_gone_is_not_undone_and_the_item_is_not_shown_a
     let findings = f.check();
     assert_eq!(found(&findings), [(DiskFinding::NothingChanged, 5), (DiskFinding::NotShownAnyMore, 1)]);
     assert_eq!((findings.unresolved(), findings.list_held_items(), f.records()), (&[][..], &[][..], vec![]));
-    assert_no_item_of_onedrive_is_removed_or_moved(&before, &f.rows());
+    assert_no_item_of_cloud_is_removed_or_moved(&before, &f.rows());
     assert_eq!((f.item(a).local, f.item(a).unsent_since), (None, None));
     assert!(f.disk(&aside).exists(), "left for the cleaning of what was set aside");
     for _ in 0..2 {
@@ -432,7 +432,7 @@ fn a_save_over_is_not_undone_over_what_the_person_saved_at_the_name_since() {
     let findings = f.check();
     assert_eq!(found(&findings), [(DiskFinding::NothingChanged, 4), (DiskFinding::ContentChanged, 1), (DiskFinding::Removed, 1)]);
     assert_eq!((findings.unresolved(), findings.list_held_items(), f.records()), (&[][..], &[][..], vec![]));
-    assert_no_item_of_onedrive_is_removed_or_moved(&before, &f.rows());
+    assert_no_item_of_cloud_is_removed_or_moved(&before, &f.rows());
     // The document is the person's last save, under the name they gave it, and is sent.
     assert_eq!((f.read("docs/a.txt").as_deref(), f.read("top.txt")), (Some(&b"saved again by hand, no daemon"[..]), None));
     assert_eq!((f.id("docs/a.txt"), content(&f.item(a))), (a, changed_here(30, 1)));
@@ -450,7 +450,7 @@ fn a_file_the_person_made_at_the_new_place_of_a_move_that_never_reached_the_disk
     f.write("docs/b.txt", b"the person's own b");
     let before = f.rows();
     assert_eq!(found(&f.check()), [(DiskFinding::NothingChanged, 5), (DiskFinding::Made, 2), (DiskFinding::NotShownAnyMore, 1)]);
-    assert_no_item_of_onedrive_is_removed_or_moved(&before, &f.rows());
+    assert_no_item_of_cloud_is_removed_or_moved(&before, &f.rows());
     assert_eq!((f.read("docs/b.txt").as_deref(), f.read("docs/a.txt"), f.records()), (Some(&b"the person's own b"[..]), None, vec![]));
 }
 
@@ -459,7 +459,7 @@ fn a_file_the_person_made_at_the_new_place_of_a_move_that_never_reached_the_disk
 #[test]
 fn a_file_of_the_recorded_size_and_time_that_is_not_marked_as_the_landed_copy_is_not_removed() {
     let mut f = folder_of_each();
-    let older = ContentVersion::Hashed { size: 5, mtime: MTIME - 100, mtime_nsec: 0, hash: Some("h-older".to_owned()), ctag: Some("c-older".to_owned()) };
+    let older = ContentVersion::Hashed { size: 5, mtime: MTIME - 100, mtime_nsec: 0, hash: Some("h-older".into()), content_tag: Some("c-older".into()) };
     land_remote(&mut f, older, false);
     f.write("docs/remote.bin", b"12345");
     set_mtime(&f.disk("docs/remote.bin"), MTIME - 100);

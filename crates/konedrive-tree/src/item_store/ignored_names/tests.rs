@@ -61,7 +61,7 @@ fn an_unbound_item_whose_name_the_new_list_no_longer_ignores_is_unsent_again() {
 }
 
 #[test]
-fn an_item_onedrive_has_keeps_being_sent_whatever_the_list_says_of_its_name() {
+fn an_item_cloud_has_keeps_being_sent_whatever_the_list_says_of_its_name() {
     let mut store = store_with_listed_root();
     let cache = show_listed_directory(&mut store, "C", "R", "cache");
     let bound_file = show_listed_file(&mut store, "F", "C", "y.tmp", "h1");
@@ -79,12 +79,12 @@ fn an_item_onedrive_has_keeps_being_sent_whatever_the_list_says_of_its_name() {
 /// directory above it, none of them bound.
 fn is_left_here_by_walk(store: &mut TreeStore, item: LocalItemId) -> bool {
     let own = row(store, item);
-    if own.onedrive_item.is_some() {
+    if own.cloud_item.is_some() {
         return false;
     }
     let mut at = Some(own);
     while let Some(here) = at {
-        if here.onedrive_item.is_none() && here.is_name_ignored {
+        if here.cloud_item.is_none() && here.is_name_ignored {
             return true;
         }
         at = here.local.and_then(|local| local.place).map(|place| row(store, place.parent_local_item_id));

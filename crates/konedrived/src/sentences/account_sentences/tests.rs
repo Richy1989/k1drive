@@ -97,7 +97,7 @@ fn each_failure_of_a_switch_to_read_write_says_the_account_stays_read_only() {
     }
 }
 
-/// Each way a change of app registration does not go through says so: another OneDrive in
+/// Each way a change of app registration does not go through says so: another cloud in
 /// words of its own, everything else with "The app registration was not changed." after it.
 #[test]
 fn each_failure_of_a_change_of_registration_says_the_registration_was_not_changed() {
@@ -116,7 +116,7 @@ fn each_failure_of_a_change_of_registration_says_the_registration_was_not_change
             "config.toml records no OneDrive drive for this account. The app registration was not changed.",
         ),
         (
-            AppRegistrationFailure::OtherOneDrive { who: "ann@contoso.com".into() },
+            AppRegistrationFailure::OtherCloud { who: "ann@contoso.com".into() },
             "The browser signed in to a different OneDrive than ann@contoso.com, so the app registration was not changed. \
              Another organization or another Microsoft account is a different OneDrive: add it as one more, or remove this \
              one and add that one.",

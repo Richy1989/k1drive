@@ -76,7 +76,7 @@ pub(super) enum NodeRow {
     /// The folder shows the item.
     Shown(Item),
     /// The row is there and has no local version: removed here and not sent yet, or an
-    /// item of OneDrive the folder does not show.
+    /// item of the cloud the folder does not show.
     NotShown,
     /// No row has the id.
     Gone,
@@ -162,7 +162,7 @@ const FOLDER_XATTR_NAMES: [&str; 2] = [XATTR_ROOT, XATTR_DRIVE];
 /// The value of the attribute `name` of `item`, which the folder shows; `None` for an
 /// attribute the item has not. Pure.
 ///
-/// - its OneDrive item id: an item with a binding has it;
+/// - its cloud item id: an item with a binding has it;
 /// - its state: a file with a binding has it ([`decide_state_attribute`]), and a
 ///   directory with one, by what is below it ([`decide_directory_state`]);
 /// - its pin: on what a pin holds for, `partial` on a directory with an exception below it
@@ -172,9 +172,9 @@ const FOLDER_XATTR_NAMES: [&str; 2] = [XATTR_ROOT, XATTR_DRIVE];
 pub(super) fn decide_xattr_value(name: &str, item: &Item, facts: &XattrFacts) -> Option<Vec<u8>> {
     let own_sync_mark = || decide_sync_mark(item, facts.is_ignored, facts.has_running_step, facts.answer.as_ref(), facts.has_refusal_for_good);
     let value: &str = match (name, item.kind) {
-        (XATTR_ITEM_ID, _) => item.onedrive_item.as_ref()?.item_id.as_str(),
+        (XATTR_ITEM_ID, _) => item.cloud_item.as_ref()?.item_id.as_str(),
         (XATTR_STATE, ItemKind::File) => decide_state_attribute(item.file_sync_state(), facts.is_downloading)?.as_str(),
-        (XATTR_STATE, ItemKind::Directory) => decide_directory_state(item.onedrive_item.is_some(), facts.is_pinned, facts.is_downloading_below, facts.counts_below)?.as_str(),
+        (XATTR_STATE, ItemKind::Directory) => decide_directory_state(item.cloud_item.is_some(), facts.is_pinned, facts.is_downloading_below, facts.counts_below)?.as_str(),
         (XATTR_PIN, ItemKind::Directory) if facts.is_pinned && facts.has_exception_below => "partial",
         (XATTR_PIN, _) if facts.is_pinned => "1",
         (XATTR_SYNC, ItemKind::File) => own_sync_mark()?.as_str(),
@@ -185,7 +185,7 @@ pub(super) fn decide_xattr_value(name: &str, item: &Item, facts: &XattrFacts) ->
 }
 
 /// What `user.konedrive.state` says of an item whose row says `sync_state`
-/// (`Item::file_sync_state`): `None` for what is no file of OneDrive (a directory, a file
+/// (`Item::file_sync_state`): `None` for what is no file of the cloud (a directory, a file
 /// with no binding, an item the folder does not show); `hydrating` while its whole
 /// content is being downloaded; else `online-only` for content that is not on disk and
 /// `hydrated` for content that is. Pure. Of the two facts both its callers have: the
@@ -202,9 +202,9 @@ pub(super) fn decide_state_attribute(sync_state: Option<FileSyncState>, is_downl
 
 /// What `user.konedrive.state` says of a directory the folder shows, by what is below it
 /// at any depth (`docs/design/desktop.md` §11.1): `None` for one with no binding, which
-/// OneDrive has not yet; `hydrating` while a file below it is being downloaded
+/// the cloud has not yet; `hydrating` while a file below it is being downloaded
 /// (`is_downloading_below`); else `online-only` while files below it are not on disk; else
-/// `hydrated`: every file below it is on disk. An empty one, with no file of OneDrive below
+/// `hydrated`: every file below it is on disk. An empty one, with no file of the cloud below
 /// it, keeps nothing on this device: `online-only`, but `hydrated` where a pin holds for it
 /// (`is_pinned`), which keeps on disk whatever comes. Pure.
 pub(super) fn decide_directory_state(is_bound: bool, is_pinned: bool, is_downloading_below: bool, below: CountsBelow) -> Option<State> {
@@ -443,7 +443,7 @@ impl ItemLookup {
     /// The shown item `node` and what its attributes named `wanted` are decided from (all
     /// of them for `None`), the row's part in one read closure. What a name does not need
     /// is not read: the pin for the pin alone, whether the item is left here for the
-    /// sync mark of an item that is unsent and has no binding (an item OneDrive has is
+    /// sync mark of an item that is unsent and has no binding (an item the cloud has is
     /// never left here), and what is below a directory for its state and its sync mark.
     fn read_xattr_facts(&self, node: LocalItemId, wanted: Option<&str>) -> Result<(Item, XattrFacts), Errno> {
         let wants = |name: &str| wanted.is_none_or(|wanted| wanted == name);
@@ -460,7 +460,7 @@ impl ItemLookup {
                 // An empty directory's state is read from its pin too.
                 let is_pinned = (wants(XATTR_PIN) || (is_directory && wants(XATTR_STATE) && counts_below.files == 0)) && reader.is_pinned(node)?;
                 let has_exception_below = is_directory && wants(XATTR_PIN) && is_pinned && reader.has_exception_below(node)?;
-                let is_ignored = wants(XATTR_SYNC) && item.unsent_since.is_some() && item.onedrive_item.is_none() && reader.is_ignored(node)?;
+                let is_ignored = wants(XATTR_SYNC) && item.unsent_since.is_some() && item.cloud_item.is_none() && reader.is_ignored(node)?;
                 let has_refusal_for_good = wants(XATTR_SYNC) && item.unsent_since.is_some() && reader.find_item_memory(node)?.refusal.is_some();
                 Ok((row, is_pinned, has_exception_below, is_ignored, has_refusal_for_good, counts_below))
             })
@@ -506,13 +506,13 @@ impl ItemLookup {
     }
 
     /// Listxattr: no name, whatever `node` has. The attributes are the daemon's account of
-    /// an item of THIS folder — its item of OneDrive, its state, its pin, the folder's own
+    /// an item of THIS folder — its item of the cloud, its state, its pin, the folder's own
     /// registration — and are read by name ([`find_xattr`](Self::find_xattr)) by who knows
     /// them: Dolphin's plugin, `konedrivectl`. A program that copies a file with its
     /// attributes (`mv` to another filesystem, `cp -a`, an archiver) asks for the list and
     /// writes every name of it on the copy; a copy that carried them would say outside the
     /// folder, in another sync folder, or back in this one beside the original, that it is
-    /// an item of OneDrive which it is not. `ESTALE` for a node whose row is gone or shows
+    /// an item of the cloud which it is not. `ESTALE` for a node whose row is gone or shows
     /// nothing, as every request by a node.
     ///
     /// Only the row is read, for the `ESTALE`: `ls -l` and a file manager ask this of every
@@ -531,7 +531,7 @@ impl ItemLookup {
 pub(super) enum SyncMark {
     /// Unsent, and nothing runs for it.
     Pending,
-    /// A step towards OneDrive runs for it.
+    /// A step towards the cloud runs for it.
     Uploading,
     /// It waits for the user.
     Blocked,

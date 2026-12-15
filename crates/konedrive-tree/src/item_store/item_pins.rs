@@ -1,7 +1,7 @@
 //! The pins and the exceptions from them, asked and set by item, and taken off with the
 //! binding they follow.
 //!
-//! **State owned:** the table `pins`, which holds an item's own mark by its OneDrive item
+//! **State owned:** the table `pins`, which holds an item's own mark by its cloud item
 //! id (`docs/design/pinning.md` §2.1: a pin follows the binding): a pin (`is_kept` 1), "always keep on this
 //! device", or an exception (`is_kept` 0), "not this one" below a pinned directory
 //! (`PinMark`). The nearest mark at an item or above it in the folder decides whether a
@@ -10,23 +10,23 @@
 //! Written here alone: [`ItemStore::set_item_pin`] makes a pin hold for an item or not,
 //! which gives the item the mark that says so against what is above it
 //! (`decide_own_pin_mark`) and takes every mark below it off — what is asked of a
-//! directory is asked of all of it. And taken off by the store itself where OneDrive
+//! directory is asked of all of it. And taken off by the store itself where the cloud
 //! ceases to have the item of a binding, or the row of a binding goes —
 //! `forget_pin_of_binding` and `forget_pins_of_rows`, called in their own transaction by
-//! every statement that takes a row's OneDrive version because the item is gone there, or
-//! deletes the row: `confirm_onedrive_version(Removed)` and `confirm_removal_below` (a
-//! removal OneDrive confirmed, of an item and of all it had in it),
-//! `clear_onedrive_version`, `clear_onedrive_versions_below` and
-//! `clear_onedrive_versions_unseen` (a listing's removal, what it takes below, and what a
+//! every statement that takes a row's cloud version because the item is gone there, or
+//! deletes the row: `confirm_cloud_version(Removed)` and `confirm_removal_below` (a
+//! removal the cloud confirmed, of an item and of all it had in it),
+//! `clear_cloud_version`, `clear_cloud_versions_below` and
+//! `clear_cloud_versions_unseen` (a listing's removal, what it takes below, and what a
 //! full listing did not see), and `delete_rows_of_binding_alone`. A mark of an item the
-//! folder still shows goes with OneDrive's version of it, before the plan takes the item
-//! off the folder: there is nothing left in OneDrive that the pin could keep here.
+//! folder still shows goes with the cloud's version of it, before the plan takes the item
+//! off the folder: there is nothing left in the cloud that the pin could keep here.
 //!
 //! **Answers for:** `Files.Pin` / `Unpin` / `FreeUp`; whether a directory a pin holds for
 //! has a gap below it, which its emblem shows ([`ItemReader::has_exception_below`]); and
 //! that no mark outlives what it was of: a pinned file removed here whose removal was confirmed, an item a listing says
 //! is gone and what a full listing's sweep takes, lose their mark with no caller's care.
-//! An item that is not in OneDrive any more by its row, and is
+//! An item that is not in the cloud any more by its row, and is
 //! bound still, can be given a pin; it goes with the row.
 //!
 //! **Tested without the rest:**
@@ -46,7 +46,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use super::item_row::{find_is_pinned_above, find_item, sum_pinned_file_sizes};
 use super::{ItemReader, ItemStore};
-use crate::model::{ItemKind, LocalItemId, OneDriveItemReference};
+use crate::model::{ItemKind, LocalItemId, CloudItemReference};
 use crate::TreeError;
 
 /// What became of a pin that was asked to hold for an item, or not to.
@@ -57,7 +57,7 @@ pub enum PinChange {
     /// A pin held for the item already, or held not, as asked, and there was no mark
     /// below it. Nothing was written.
     AlreadySo,
-    /// OneDrive does not have the item: there is nothing a pin could follow.
+    /// The cloud does not have the item: there is nothing a pin could follow.
     NoBinding,
     /// The row is gone.
     NoItem,
@@ -102,7 +102,7 @@ fn find_own_pin_mark(conn: &Connection, item_id: &str) -> Result<Option<PinMark>
 /// many. Found from the marks up — there are few — and not from the directory down.
 fn forget_pins_below(conn: &Connection, directory: LocalItemId) -> Result<usize, TreeError> {
     let marked: Vec<(String, i64)> = conn
-        .prepare_cached("SELECT pins.id, items.local_item_id FROM pins JOIN items ON items.onedrive_item_id = pins.id WHERE items.local_parent_id IS NOT NULL")?
+        .prepare_cached("SELECT pins.id, items.local_item_id FROM pins JOIN items ON items.cloud_item_id = pins.id WHERE items.local_parent_id IS NOT NULL")?
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<Result<_, _>>()?;
     let is_below_sql = format!(
@@ -126,16 +126,16 @@ fn forget_pins_below(conn: &Connection, directory: LocalItemId) -> Result<usize,
 /// Takes the pins off the bindings of the rows of `items` that `rows` finds: SQL that
 /// follows `FROM items` — an index to find them by, or none, and the `WHERE` — with
 /// `values` for its parameters. Called by the statements of `item_row` that take the
-/// OneDrive version from several rows at once, or delete them, each before its own
+/// the cloud version from several rows at once, or delete them, each before its own
 /// statement and with that statement's own words for the rows.
 pub(super) fn forget_pins_of_rows(conn: &Connection, rows: &str, values: impl rusqlite::Params) -> Result<(), TreeError> {
-    conn.prepare_cached(&format!("DELETE FROM pins WHERE id IN (SELECT onedrive_item_id FROM items {rows})"))?.execute(values)?;
+    conn.prepare_cached(&format!("DELETE FROM pins WHERE id IN (SELECT cloud_item_id FROM items {rows})"))?.execute(values)?;
     Ok(())
 }
 
 /// Takes the pin off `binding`, when it has one. Called inside the transaction of
 /// whatever leaves a row with its binding alone or deletes it.
-pub(crate) fn forget_pin_of_binding(conn: &Connection, binding: &OneDriveItemReference) -> Result<(), TreeError> {
+pub(crate) fn forget_pin_of_binding(conn: &Connection, binding: &CloudItemReference) -> Result<(), TreeError> {
     conn.prepare_cached("DELETE FROM pins WHERE id = ?1")?.execute([binding.item_id.as_str()])?;
     Ok(())
 }
@@ -149,7 +149,7 @@ impl ItemStore<'_> {
     pub fn set_item_pin(&mut self, item: LocalItemId, is_pinned: bool) -> Result<PinChange, TreeError> {
         self.write(|tx| {
             let Some(row) = find_item(tx, item)? else { return Ok(PinChange::NoItem) };
-            let Some(binding) = row.onedrive_item else { return Ok(PinChange::NoBinding) };
+            let Some(binding) = row.cloud_item else { return Ok(PinChange::NoBinding) };
             let forgotten_below = if row.kind == ItemKind::Directory { forget_pins_below(tx, item)? } else { 0 };
             let had = find_own_pin_mark(tx, binding.item_id.as_str())?;
             let has = decide_own_pin_mark(is_pinned, find_is_pinned_above(tx, item)?);
@@ -175,7 +175,7 @@ impl ItemReader<'_> {
     pub fn has_exception_below(&self, directory: LocalItemId) -> Result<bool, TreeError> {
         let sql = format!(
             "WITH RECURSIVE above(id, depth) AS (
-                 SELECT items.local_parent_id, 1 FROM pins JOIN items ON items.onedrive_item_id = pins.id
+                 SELECT items.local_parent_id, 1 FROM pins JOIN items ON items.cloud_item_id = pins.id
                      WHERE pins.is_kept = 0 AND items.local_parent_id IS NOT NULL
                  UNION ALL
                  SELECT items.local_parent_id, above.depth + 1 FROM above JOIN items ON items.local_item_id = above.id
@@ -188,7 +188,7 @@ impl ItemReader<'_> {
 
     /// How many pins there are, the exceptions not among them: `Folder.PinnedCount`.
     pub fn count_pins(&self) -> Result<u64, TreeError> {
-        let count: i64 = self.conn().prepare_cached("SELECT COUNT(*) FROM pins JOIN items ON items.onedrive_item_id = pins.id WHERE pins.is_kept = 1")?.query_row([], |row| row.get(0))?;
+        let count: i64 = self.conn().prepare_cached("SELECT COUNT(*) FROM pins JOIN items ON items.cloud_item_id = pins.id WHERE pins.is_kept = 1")?.query_row([], |row| row.get(0))?;
         Ok(count.max(0) as u64)
     }
 

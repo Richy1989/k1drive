@@ -12,7 +12,7 @@ fn conditions() -> SendingConditions {
         name_refusal: None,
         size: Some(3),
         quiet_until: None,
-        is_onedrive_full: false,
+        is_cloud_full: false,
         refusal: None,
         next_try: None,
         now: 500,
@@ -36,15 +36,15 @@ fn nothing_of_an_ignored_item_is_sent() {
 }
 
 #[test]
-fn a_name_onedrive_cannot_hold_is_in_the_way_where_the_name_is_sent() {
+fn a_name_cloud_cannot_hold_is_in_the_way_where_the_name_is_sent() {
     let refused = Some(SendingObstacle::NameRefused(Reason::NameReserved));
     assert_eq!(obstacles(&SendingConditions { name_refusal: Some(Reason::NameReserved), ..conditions() }), [refused.clone(), refused.clone(), None, refused, None]);
 }
 
 #[test]
-fn a_full_onedrive_and_the_quiet_time_are_in_the_way_where_content_is_sent() {
-    let full = Some(SendingObstacle::OneDriveFull);
-    assert_eq!(obstacles(&SendingConditions { is_onedrive_full: true, ..conditions() }), [None, full.clone(), full, None, None]);
+fn a_full_cloud_and_the_quiet_time_are_in_the_way_where_content_is_sent() {
+    let full = Some(SendingObstacle::CloudFull);
+    assert_eq!(obstacles(&SendingConditions { is_cloud_full: true, ..conditions() }), [None, full.clone(), full, None, None]);
     let quiet = Some(SendingObstacle::QuietTime { until: 77 });
     assert_eq!(obstacles(&SendingConditions { quiet_until: Some(77), ..conditions() }), [None, quiet.clone(), quiet, None, None]);
 }
@@ -56,7 +56,7 @@ fn of_several_obstacles_the_one_that_does_not_end_by_itself_is_said_first() {
         name_refusal: Some(Reason::NameSpaces),
         size: Some(101),
         quiet_until: Some(77),
-        is_onedrive_full: true,
+        is_cloud_full: true,
         ..conditions()
     };
     let new_file = |conditions: &SendingConditions| find_sending_obstacle(SentPart::NewFile, conditions);
@@ -64,15 +64,15 @@ fn of_several_obstacles_the_one_that_does_not_end_by_itself_is_said_first() {
     let all = SendingConditions { is_ignored: false, ..all };
     assert_eq!(new_file(&all), Some(SendingObstacle::NameRefused(Reason::NameSpaces)));
     let all = SendingConditions { name_refusal: None, ..all };
-    assert_eq!(new_file(&all), Some(SendingObstacle::OneDriveFull));
-    let all = SendingConditions { is_onedrive_full: false, ..all };
+    assert_eq!(new_file(&all), Some(SendingObstacle::CloudFull));
+    let all = SendingConditions { is_cloud_full: false, ..all };
     assert_eq!(new_file(&all), Some(SendingObstacle::QuietTime { until: 77 }));
 }
 
-/// What the steps remember: nothing of an item OneDrive refused is sent, whatever part, and
+/// What the steps remember: nothing of an item the cloud refused is sent, whatever part, and
 /// nothing of one whose next try is later, until that time has come.
 #[test]
-fn what_onedrive_refused_and_what_is_tried_again_later_is_not_sent() {
+fn what_cloud_refused_and_what_is_tried_again_later_is_not_sent() {
     let refused = SendingConditions { refusal: Some(Reason::NotAllowed(None)), ..conditions() };
     assert_eq!(obstacles(&refused), [(); 5].map(|()| Some(SendingObstacle::Refused(Reason::NotAllowed(None)))));
     let next_try = Some(NextTry { not_before: 560, reason: Reason::Network });

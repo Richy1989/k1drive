@@ -1,6 +1,6 @@
-//! A cycle of moves: a directory moved here into what OneDrive has, or is about to have, in
-//! it. Sending the move would put the directory into itself, so OneDrive's move stands and
-//! the local one is taken back; and a directory OneDrive moved into what the folder shows
+//! A cycle of moves: a directory moved here into what the cloud has, or is about to have, in
+//! it. Sending the move would put the directory into itself, so the cloud's move stands and
+//! the local one is taken back; and a directory the cloud moved into what the folder shows
 //! in it waits until that is out of it.
 
 use std::collections::BTreeSet;
@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use super::item_decision::{ItemAnswers, ItemCase, ItemDecision, LocalPlaceAvailability, OverruledAnswers, Overruling};
 use super::plan_items::PlanItems;
 use super::side_change::{PlaceChange, SideChange};
-use super::sync_step::{FolderStep, ItemVersions, OneDriveStep, SyncStep};
+use super::sync_step::{FolderStep, ItemVersions, CloudStep, SyncStep};
 use super::WaitReason;
 use crate::model::{Item, ItemKind, LocalItemId};
 
@@ -16,24 +16,24 @@ fn directory_here(item: &Item) -> Option<LocalItemId> {
     item.local.as_ref().and_then(|local| local.place.as_ref()).map(|place| place.parent_local_item_id)
 }
 
-fn directory_in_onedrive(item: &Item) -> Option<LocalItemId> {
-    item.onedrive.as_ref().and_then(|onedrive| onedrive.place.as_ref()).map(|place| place.parent_local_item_id)
+fn directory_in_cloud(item: &Item) -> Option<LocalItemId> {
+    item.cloud.as_ref().and_then(|cloud| cloud.place.as_ref()).map(|place| place.parent_local_item_id)
 }
 
-/// Whether `item` was moved here and OneDrive did not move it: its place here is what is to
+/// Whether `item` was moved here and the cloud did not move it: its place here is what is to
 /// be sent.
 fn is_moved_here_alone(item: &Item) -> bool {
-    item.onedrive.is_some() && matches!(SideChange::of_local(item), SideChange::IsThere { place: PlaceChange::Moved, .. }) && matches!(SideChange::of_onedrive(item), SideChange::IsThere { place: PlaceChange::Same, .. })
+    item.cloud.is_some() && matches!(SideChange::of_local(item), SideChange::IsThere { place: PlaceChange::Moved, .. }) && matches!(SideChange::of_cloud(item), SideChange::IsThere { place: PlaceChange::Same, .. })
 }
 
 /// The directory `item` is in once the two sides agree, as the plan decides each item by
 /// itself: the directory the folder shows it in when it is new here or was moved here
-/// alone, and the one OneDrive has it in otherwise.
+/// alone, and the one cloud has it in otherwise.
 fn find_directory_to_be(item: &Item) -> Option<LocalItemId> {
-    if item.onedrive.is_none() || is_moved_here_alone(item) {
+    if item.cloud.is_none() || is_moved_here_alone(item) {
         directory_here(item)
     } else {
-        directory_in_onedrive(item)
+        directory_in_cloud(item)
     }
 }
 
@@ -58,7 +58,7 @@ fn find_directory_out_of_place(items: &PlanItems<'_>, directory: LocalItemId, di
     let mut at = Some(directory);
     for _ in 0..items.count() {
         let Some(row) = at.and_then(|at| items.find(at)) else { break };
-        if row.local.as_ref().map(|local| &local.place) != row.onedrive.as_ref().map(|onedrive| &onedrive.place) {
+        if row.local.as_ref().map(|local| &local.place) != row.cloud.as_ref().map(|cloud| &cloud.place) {
             return row.local_item_id;
         }
         at = directory_of(row);
@@ -66,24 +66,24 @@ fn find_directory_out_of_place(items: &PlanItems<'_>, directory: LocalItemId, di
     directory
 }
 
-/// A move made here is taken back where the folder can take OneDrive's place again; where
+/// A move made here is taken back where the folder can take the cloud's place again; where
 /// it cannot yet, the item waits for what is in the way. `None` when no step takes it back:
-/// nor does one to the temporary name the item goes through in OneDrive.
+/// nor does one to the temporary name the item goes through in the cloud.
 fn take_move_back(case: &ItemCase<'_>) -> Option<ItemDecision> {
     match case.local_place_availability {
         LocalPlaceAvailability::Free => Some(ItemDecision::Step(SyncStep::Folder(FolderStep::TakeMoveBack { item: ItemVersions::of(case.item) }))),
         LocalPlaceAvailability::DirectoryNotShown(another) | LocalPlaceAvailability::DirectoryRemovedHere(another) | LocalPlaceAvailability::NameTaken(another) => Some(ItemDecision::Wait(WaitReason::AnotherItem(another))),
-        LocalPlaceAvailability::NameUnusable | LocalPlaceAvailability::NoOneDrivePlace | LocalPlaceAvailability::IsTemporaryName | LocalPlaceAvailability::IsTemporaryNameOf(_) => None,
+        LocalPlaceAvailability::NameUnusable | LocalPlaceAvailability::NoCloudPlace | LocalPlaceAvailability::IsTemporaryName | LocalPlaceAvailability::IsTemporaryNameOf(_) => None,
     }
 }
 
 /// Whether the place here of a directory that was moved here alone is to be its place in
-/// OneDrive, by what is answered for it: its move is a step, or waits for what may let it
+/// the cloud, by what is answered for it: its move is a step, or waits for what may let it
 /// be sent later. Not so while a step is running for it — nothing of it is planned, and
 /// its move is not taken back under that step — nor while its row cannot be judged.
 fn is_move_to_be_sent(answer: Option<&ItemDecision>) -> bool {
     match answer {
-        Some(ItemDecision::Step(SyncStep::OneDrive(OneDriveStep::SendMove { .. }))) => true,
+        Some(ItemDecision::Step(SyncStep::Cloud(CloudStep::SendMove { .. }))) => true,
         Some(ItemDecision::Wait(WaitReason::User(_) | WaitReason::Time { .. } | WaitReason::AnotherItem(_))) => true,
         Some(ItemDecision::Wait(WaitReason::RunningStep | WaitReason::StartUpCheck | WaitReason::Listing | WaitReason::ItemNotGiven(_) | WaitReason::ItemsInDirectoryNotGiven(_))) => false,
         Some(ItemDecision::Step(_) | ItemDecision::NothingToDo | ItemDecision::Exclusion(_) | ItemDecision::Fault(_)) | None => false,
@@ -111,7 +111,7 @@ fn find_earlier_move_that_closes_cycle(items: &PlanItems<'_>, answers: &Overrule
         let Some(row) = items.find(at).filter(|_| passed.insert((at, through))) else { continue };
         ways.extend(directory_here(row).map(|above| (above, through)));
         if is_moved_here_earlier(at) {
-            ways.extend(directory_in_onedrive(row).map(|above| (above, through.or(Some(at)))));
+            ways.extend(directory_in_cloud(row).map(|above| (above, through.or(Some(at)))));
         }
     }
     None
@@ -130,12 +130,12 @@ pub(crate) struct MoveCycles {
 /// - Of the directories moved here whose move would put them into what is to be in them,
 ///   the move of the one with the lowest id is taken back, and the others wait for it: the
 ///   plan made after it sees whether their moves still close a cycle. This holds also for a
-///   move that is not sent now (a name OneDrive cannot hold, a next try still to come).
-/// - A directory OneDrive moved into what the folder shows in it is not moved here yet: it
+///   move that is not sent now (a name the cloud cannot hold, a next try still to come).
+/// - A directory the cloud moved into what the folder shows in it is not moved here yet: it
 ///   waits for the first directory on the way that is out of place. Nor into what the
 ///   folder would show in it once another directory's move of this plan ran: of two such
 ///   moves the one of the directory with the lower id goes first. Likewise a directory
-///   moved here into what OneDrive still has in it, whose move closes no cycle, is not
+///   moved here into what the cloud still has in it, whose move closes no cycle, is not
 ///   sent yet: a directory before what is in it.
 pub(crate) fn take_back_moves_into_own_content(cases: &[ItemCase<'_>], items: &PlanItems<'_>, answers: &ItemAnswers) -> MoveCycles {
     let mut answers = OverruledAnswers::of(answers);
@@ -163,17 +163,17 @@ pub(crate) fn take_back_moves_into_own_content(cases: &[ItemCase<'_>], items: &P
         }
         match answers.find(id) {
             Some(ItemDecision::Step(SyncStep::Folder(FolderStep::MoveItem { .. } | FolderStep::TakeMoveBack { .. }))) => {
-                let Some(directory) = directory_in_onedrive(case.item) else { continue };
+                let Some(directory) = directory_in_cloud(case.item) else { continue };
                 if directory == id || items.is_shown_in(directory, id) {
                     answers.overrule(id, ItemDecision::Wait(WaitReason::AnotherItem(find_directory_out_of_place(items, directory, directory_here))));
                 } else if let Some(earlier) = find_earlier_move_that_closes_cycle(items, &answers, directory, id) {
                     answers.overrule(id, ItemDecision::Wait(WaitReason::AnotherItem(earlier)));
                 }
             }
-            Some(ItemDecision::Step(SyncStep::OneDrive(OneDriveStep::SendMove { .. }))) => {
+            Some(ItemDecision::Step(SyncStep::Cloud(CloudStep::SendMove { .. }))) => {
                 let Some(directory) = directory_here(case.item) else { continue };
-                if directory == id || items.is_in_onedrive_in(directory, id) {
-                    answers.overrule(id, ItemDecision::Wait(WaitReason::AnotherItem(find_directory_out_of_place(items, directory, directory_in_onedrive))));
+                if directory == id || items.is_in_cloud_in(directory, id) {
+                    answers.overrule(id, ItemDecision::Wait(WaitReason::AnotherItem(find_directory_out_of_place(items, directory, directory_in_cloud))));
                 }
             }
             // No other step moves a directory, and what waits moves nothing now.

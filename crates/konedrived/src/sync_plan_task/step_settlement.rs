@@ -5,47 +5,49 @@
 //! its outcome; `write_step_settlements` writes the answers of the steps that ended
 //! together in one job of the store.
 //!
-//! **Answers for:** a step that OneDrive refuses decides nothing (`docs/design/sync.md` §7.3) — it is
-//! remembered and waits; a taken name and a changed item ask for a cycle. The table:
+//! **Answers for:** a step that the cloud refuses decides nothing (`docs/design/sync.md` §7.3) — it
+//! is remembered and waits; a taken name and a changed item ask for a cycle. The table:
 //!
-//! | Outcome | Step memory | Else |
-//! |---|---|---|
-//! | `Written`, towards OneDrive | — (its commit forgot the tries, the session it was told ended, the temporary name) | the events; a throttle's chosen wait reset |
-//! | `Written`, towards the folder or of the rows | — | the task's tries of the step forgotten; the events |
-//! | `RowsChanged(Nothing)` | — | — (the next plan decides) |
-//! | `RowsChanged(CycleWanted \| MadeItemLeft)` | — | a cycle asked for |
-//! | `RowsChanged(MadeItemRemoved)` | — | — |
-//! | `Refused(NameTaken)` | `remember_taken_name` | a cycle asked for |
-//! | `Refused(NameHeldByUploadSession)` | `remember_failed_try(NameHeld, next)` | — |
-//! | `Refused(ItemChanged \| ItemGone \| DirectoryGone)` | `remember_failed_try(reason, next)` | a cycle asked for |
-//! | `Refused(ContentMismatch)` | `remember_failed_try(Hash, next)` | a cycle asked for |
-//! | `Refused(NoSpace { free_space: Some })`, of content | `remember_space_refusal` | — |
-//! | `Refused(NoSpace { free_space: None })`, of content | — | OneDrive is full (`OneDriveSpace` said so already) |
-//! | `Refused(NoSpace)`, of a step that sends no content | `remember_failed_try(Quota, next)` | — (no refusal for lack of space is kept: it is a content's) |
-//! | `Refused(Throttled)` | — (no try counted) | all sending held until the time |
-//! | `Refused(SignedOut)` | — (no try counted) | all sending held until the sign-in |
-//! | `Refused(Forbidden \| RefusedForGood \| TooLarge)` | `remember_refusal`, with `RefusedVersion::Shown` of the local version sent, or `Removal` for a removal | the event, once per reason |
-//! | `Refused(Locked \| UploadSessionGone \| Transient)` | `remember_failed_try(reason, next)` | — |
-//! | `NotRun(OpenForWriting \| SendingStopped)` | — | — (the close, or the end of the hold, wakes the plan) |
-//! | `NotRun(ContentChanged \| BackingFileMissing \| PlaceHeldOnDisk)` | `remember_failed_try(reason, next)` | the journal: none of them ends by itself |
-//! | `Failed(UndoFailed)` | — | the mount's take-down was asked for by the runner |
-//! | `Failed(Store)` | `remember_failed_try(Store, next)` | the journal |
-//! | `Failed(Disk)` | `remember_failed_try(LocalIo, next)` | the journal |
-//! | `Failed(AnswerUnreadable)` | `remember_failed_try(Failed, next)` | the journal |
-//! | `Failed(RunnerPanicked)` | `remember_failed_try(Failed, next)` | the journal; towards OneDrive a cycle asked for |
+//! | Outcome | Step memory | Else | |---|---|---| | `Written`, towards the cloud | — (its commit
+//! forgot the tries, the session it was told ended, the temporary name) | the events; a throttle's
+//! chosen wait reset | | `Written`, towards the folder or of the rows | — | the task's tries of the
+//! step forgotten; the events | | `RowsChanged(Nothing)` | — | — (the next plan decides) | |
+//! `RowsChanged(CycleWanted \| MadeItemLeft)` | — | a cycle asked for | |
+//! `RowsChanged(MadeItemRemoved)` | — | — | | `Refused(NameTaken)` | `remember_taken_name` | a
+//! cycle asked for | | `Refused(NameHeldByUploadSession)` | `remember_failed_try(NameHeld, next)` |
+//! — | | `Refused(ItemChanged \| ItemGone \| DirectoryGone)` | `remember_failed_try(reason, next)`
+//! | a cycle asked for | | `Refused(ContentMismatch)` | `remember_failed_try(Hash, next)` | a cycle
+//! asked for | | `Refused(NoSpace { free_space: Some })`, of content | `remember_space_refusal` | —
+//! | | `Refused(NoSpace { free_space: None })`, of content | — | the cloud is full (`CloudSpace`
+//! said so already) | | `Refused(NoSpace)`, of a step that sends no content |
+//! `remember_failed_try(Quota, next)` | — (no refusal for lack of space is kept: it is a content's)
+//! | | `Refused(Throttled)` | — (no try counted) | all sending held until the time | |
+//! `Refused(SignedOut)` | — (no try counted) | all sending held until the sign-in | |
+//! `Refused(Forbidden \| RefusedForGood \| TooLarge)` | `remember_refusal`, with
+//! `RefusedVersion::Shown` of the local version sent, or `Removal` for a removal | the event, once
+//! per reason | | `Refused(Locked \| UploadSessionGone \| Transient)` |
+//! `remember_failed_try(reason, next)` | — | | `NotRun(OpenForWriting \| SendingStopped)` | — | —
+//! (the close, or the end of the hold, wakes the plan) | |
+//! `NotRun(ContentChanged \| BackingFileMissing \| PlaceHeldOnDisk)` |
+//! `remember_failed_try(reason, next)` | the journal: none of them ends by itself | |
+//! `Failed(UndoFailed)` | — | the mount's take-down was asked for by the runner | | `Failed(Store)`
+//! | `remember_failed_try(Store, next)` | the journal | | `Failed(Disk)` |
+//! `remember_failed_try(LocalIo, next)` | the journal | | `Failed(AnswerUnreadable)` |
+//! `remember_failed_try(Failed, next)` | the journal | | `Failed(RunnerPanicked)` |
+//! `remember_failed_try(Failed, next)` | the journal; towards the cloud a cycle asked for |
 //!
 //! **Whose the failed tries are.** `remember_failed_try` in the table is two things, by
 //! whether the step has a stamp of an unsent change (`LocalStep::of`). A step towards
-//! OneDrive planned from an unsent row: the store's (`StepMemory::remember_failed_try`,
+//! the cloud planned from an unsent row: the store's (`StepMemory::remember_failed_try`,
 //! `MemoryWrite::FailedTry`), kept under the stamp of the unsent change the step sends.
-//! Every other step — towards the folder, of the rows, and towards OneDrive from a row
+//! Every other step — towards the folder, of the rows, and towards the cloud from a row
 //! that is not unsent —: the task's own (`LocalStepTriesChange::FailedTry`, applied to
 //! its `LocalStepTries`), kept with the
 //! versions the step was planned from, for the daemon's run; the store keeps nothing of
 //! such a try. Either way the plan is told the next try
 //! (`plan_input::describe_next_tries`) and answers the wait.
 //!
-//! **A step towards OneDrive from a row that is not unsent** has no stamp for the store to
+//! **A step towards the cloud from a row that is not unsent** has no stamp for the store to
 //! keep any fact under: what the table writes into the step memory for a refusal — a
 //! taken name, a refusal for good, a refusal for lack of space — would not be kept
 //! (`FactStanding::VersionGone`) and the step would be sent again at once. For such a
@@ -53,15 +55,15 @@
 //! table says beside the step memory (a cycle asked for) stands.
 //!
 //! **A write of the store that failed** (`write_step_settlements` answers the items, or
-//! its job failed as a whole) leaves a step towards OneDrive with nothing kept: the task
+//! its job failed as a whole) leaves a step towards the cloud with nothing kept: the task
 //! counts a try of its own for it (`keep_unwritten_tries`), so that it waits.
 //!
 //! **Tested without the rest:**
 // test: the_next_try_is_a_second_after_the_first_failure_and_doubles_to_an_hour
-// test: a_failed_try_of_a_step_towards_onedrive_is_the_stores_and_any_other_the_tasks
+// test: a_failed_try_of_a_step_towards_cloud_is_the_stores_and_any_other_the_tasks
 // test: a_step_that_is_written_forgets_the_tasks_tries_of_it
-// test: a_failed_try_of_a_step_towards_onedrive_from_a_row_that_is_not_unsent_is_the_tasks
-// test: what_onedrive_refuses_of_a_row_that_is_not_unsent_is_a_failed_try_of_the_tasks
+// test: a_failed_try_of_a_step_towards_cloud_from_a_row_that_is_not_unsent_is_the_tasks
+// test: what_cloud_refuses_of_a_row_that_is_not_unsent_is_a_failed_try_of_the_tasks
 // test: a_settlement_the_store_could_not_be_written_is_a_try_the_task_keeps
 // test: the_count_of_tries_is_the_stores_of_the_stamp_the_step_was_planned_from
 // test: a_written_step_is_said_in_the_journal_without_the_path_of_its_event
@@ -76,7 +78,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use konedrive_dbus::TransferOutcome;
-use konedrive_tree::{ActivityKind, ActivityRow, FactStanding, FailedTryStanding, ItemVersions, LocalItemId, OneDriveStep, Reason, Refusal, RefusedVersion, SpaceRefusal, SyncStep, TakenName, TreeError, TreeStore};
+use konedrive_tree::{ActivityKind, ActivityRow, FactStanding, FailedTryStanding, ItemVersions, LocalItemId, CloudStep, Reason, Refusal, RefusedVersion, SpaceRefusal, SyncStep, TakenName, TreeError, TreeStore};
 
 use super::local_step_tries::{LocalStep, LocalStepTries};
 use crate::sync_parts::step_outcome::{RowsChangedFollowUp, StepEvent, StepFailure, StepObstacle, StepOutcome, StepRefusal};
@@ -88,12 +90,12 @@ use crate::sync_parts::sending_holds::{BACKOFF_FIRST, BACKOFF_MAX};
 /// is written with the stamp of the versions the step was planned from
 /// (`ItemVersions::unsent_since`, kept in `StepSettlement::unsent_since`), and the
 /// store keeps it only for a row that still has that stamp. All of them are of a step
-/// towards OneDrive: nothing is written to the store for a step towards the folder or of
+/// towards the cloud: nothing is written to the store for a step towards the folder or of
 /// the rows that failed ([`LocalStepTriesChange`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum MemoryWrite {
     /// `StepMemory::remember_failed_try(item, unsent_since, reason, next_try_at)`, of a
-    /// step towards OneDrive. `FailedTryStanding::ChangeGone`: the row is another unsent
+    /// step towards the cloud. `FailedTryStanding::ChangeGone`: the row is another unsent
     /// change by now, nothing was counted, and the next plan decides.
     FailedTry { reason: Reason, next_try_at: Option<i64> },
     /// `StepMemory::remember_refusal(item, unsent_since, refusal)`; a refusal of a removal is
@@ -120,7 +122,7 @@ pub(crate) enum LocalStepTriesChange {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CycleRequest {
     None,
-    /// The changes since the delta link (`ListingPollHandle::refresh`).
+    /// The changes since the change cursor (`ListingPollHandle::refresh`).
     Changes,
 }
 
@@ -128,7 +130,7 @@ pub(crate) enum CycleRequest {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StepSettlement {
     pub(crate) item: LocalItemId,
-    /// The stamp of the unsent change a step towards OneDrive was planned for
+    /// The stamp of the unsent change a step towards the cloud was planned for
     /// (`ItemVersions::unsent_since`): what the store keeps each write of `memory` under.
     /// None for a step towards the folder or of the rows, which writes none.
     pub(crate) unsent_since: Option<u64>,
@@ -137,42 +139,42 @@ pub(crate) struct StepSettlement {
     pub(crate) local_step_tries: LocalStepTriesChange,
     pub(crate) cycle: CycleRequest,
     /// What holds all sending from now on, when the outcome says so. For a throttle
-    /// OneDrive named no time for, `until` is `now`: the end is chosen by `SendingHolds`,
+    /// the cloud named no time for, `until` is `now`: the end is chosen by `SendingHolds`,
     /// which the task gives the outcome's own `retry_after`.
     pub(crate) hold: Option<SendingHold>,
-    /// Whether a step towards OneDrive went through (`SendingHolds::pass`).
+    /// Whether a step towards the cloud went through (`SendingHolds::pass`).
     pub(crate) went_through: bool,
     pub(crate) events: Vec<StepEvent>,
 }
 
-/// Whether an event of this kind says what OneDrive changed: what the cap per listing is
+/// Whether an event of this kind says what the cloud changed: what the cap per listing is
 /// of.
-fn is_onedrive_change(kind: ActivityKind) -> bool {
+fn is_cloud_change(kind: ActivityKind) -> bool {
     matches!(kind, ActivityKind::Added | ActivityKind::Updated | ActivityKind::Removed | ActivityKind::Moved)
 }
 
 /// The versions of the item `step` is of.
 fn find_item_versions(step: &SyncStep) -> &ItemVersions {
     match step {
-        SyncStep::OneDrive(step) => step.item(),
+        SyncStep::Cloud(step) => step.item(),
         SyncStep::Folder(step) => step.item(),
         SyncStep::Row(step) => step.item(),
     }
 }
 
-/// What OneDrive refused for good of `step`: the removal for a removal, the local version
+/// What the cloud refused for good of `step`: the removal for a removal, the local version
 /// that was sent for any other.
 fn find_refused_version(step: &SyncStep) -> RefusedVersion {
     match (step, find_item_versions(step).local.clone()) {
-        (SyncStep::OneDrive(OneDriveStep::SendFileRemoval { .. } | OneDriveStep::SendDirectoryRemoval { .. }), _) | (_, None) => RefusedVersion::Removal,
+        (SyncStep::Cloud(CloudStep::SendFileRemoval { .. } | CloudStep::SendDirectoryRemoval { .. }), _) | (_, None) => RefusedVersion::Removal,
         (_, Some(local)) => RefusedVersion::Shown(local),
     }
 }
 
 /// The events of `events` that go to the activity log, when `logged_since_listing_ended`
-/// (the plan's task's count) were logged for what OneDrive changed since the last
+/// (the plan's task's count) were logged for what the cloud changed since the last
 /// listing ended. While the folder is filled for the first time (`is_first_filling`,
-/// `FirstFilling::is_under_way`) an item shown is no event: nothing was added in OneDrive.
+/// `FirstFilling::is_under_way`) an item shown is no event: nothing was added in the cloud.
 /// Pure.
 // Each step's events are logged as they come, up to `PER_KIND` per listing; a removed
 // directory is one event because its children's `RemoveItem` steps answer none.
@@ -183,7 +185,7 @@ pub(crate) fn decide_events_to_log(events: &[StepEvent], logged_since_listing_en
         if is_first_filling && event.kind == ActivityKind::Added {
             continue;
         }
-        if is_onedrive_change(event.kind) {
+        if is_cloud_change(event.kind) {
             if left == 0 {
                 continue;
             }
@@ -205,13 +207,13 @@ pub fn decide_next_try(count: u32, now: i64) -> i64 {
 /// What follows `step` ended as `outcome`: the table of the module's doc. `tries` is how
 /// many tries of the step failed before this one ([`count_failed_tries`]). Pure.
 pub(crate) fn decide_step_settlement(step: &SyncStep, outcome: &StepOutcome, tries: u32, now: i64) -> StepSettlement {
-    let is_towards_onedrive = matches!(step, SyncStep::OneDrive(_));
+    let is_towards_cloud = matches!(step, SyncStep::Cloud(_));
     // A step with no stamp of an unsent change: the store keeps no fact of it.
     let is_try_kept_by_task = LocalStep::of(step).is_some();
     let mut settlement = StepSettlement {
         item: step.local_item_id(),
         unsent_since: match step {
-            SyncStep::OneDrive(step) => step.item().unsent_since,
+            SyncStep::Cloud(step) => step.item().unsent_since,
             SyncStep::Folder(_) | SyncStep::Row(_) => None,
         },
         memory: Vec::new(),
@@ -232,7 +234,7 @@ pub(crate) fn decide_step_settlement(step: &SyncStep, outcome: &StepOutcome, tri
     match outcome {
         StepOutcome::Written { events } => {
             settlement.events = events.clone();
-            settlement.went_through = is_towards_onedrive;
+            settlement.went_through = is_towards_cloud;
             // Whatever the task kept of the step: its own tries, or one the store could not be written.
             settlement.local_step_tries = LocalStepTriesChange::Forgotten;
         }
@@ -265,7 +267,7 @@ pub(crate) fn decide_step_settlement(step: &SyncStep, outcome: &StepOutcome, tri
                 settlement.cycle = CycleRequest::Changes;
             }
             // A step that sends no content waits and is tried again: a refusal for lack of space is a content's.
-            StepRefusal::NoSpace { .. } if !matches!(step, SyncStep::OneDrive(OneDriveStep::SendNewFile { .. } | OneDriveStep::SendContent { .. })) => count_failed_try(&mut settlement, Reason::Quota),
+            StepRefusal::NoSpace { .. } if !matches!(step, SyncStep::Cloud(CloudStep::SendNewFile { .. } | CloudStep::SendContent { .. })) => count_failed_try(&mut settlement, Reason::Quota),
             StepRefusal::NoSpace { free_space: Some(_) } if is_try_kept_by_task => count_failed_try(&mut settlement, Reason::Quota),
             StepRefusal::NoSpace { free_space: Some(free_space) } => {
                 let content = find_item_versions(step).local.as_ref().and_then(|local| local.content.clone());
@@ -296,8 +298,8 @@ pub(crate) fn decide_step_settlement(step: &SyncStep, outcome: &StepOutcome, tri
         StepOutcome::Failed(StepFailure::AnswerUnreadable { .. }) => count_failed_try(&mut settlement, Reason::Failed),
         StepOutcome::Failed(StepFailure::RunnerPanicked { .. }) => {
             count_failed_try(&mut settlement, Reason::Failed);
-            // Whether the request of a step towards OneDrive left is not known.
-            if is_towards_onedrive {
+            // Whether the request of a step towards the cloud left is not known.
+            if is_towards_cloud {
                 settlement.cycle = CycleRequest::Changes;
             }
         }
@@ -312,10 +314,10 @@ pub(crate) fn decide_step_settlement(step: &SyncStep, outcome: &StepOutcome, tri
 ///
 /// - Written: done.
 /// - Open for writing: retried once it is closed.
-/// - OneDrive full (`NoSpace` with no free space read): failed.
-/// - OneDrive's wait: retried after it.
+/// - The cloud full (`NoSpace` with no free space read): failed.
+/// - The cloud's wait: retried after it.
 /// - A sign-out, sending stopped (a pause, a stop), the rows changed (the file changed or
-///   went here), the name taken in OneDrive (a listing decides): stopped.
+///   went here), the name taken in the cloud (a listing decides): stopped.
 /// - Otherwise by what the settlement keeps, which is what the plan waits on: a refusal for
 ///   good or too big for the space left, kept by the store, failed — nothing goes on until
 ///   the user acts; one the row did not say any more ([`MemoryKept::VersionGone`]) stopped —
@@ -370,8 +372,8 @@ pub(crate) fn describe_outcome(outcome: &StepOutcome) -> String {
 }
 
 /// Whether what came of a step changed anything a plan is made from: the step was
-/// written, its commit found the rows changed, OneDrive refused it (a try counted, a fact
-/// kept, a hold set, OneDrive full), a try was counted, a cycle was asked for. A step
+/// written, its commit found the rows changed, the cloud refused it (a try counted, a fact
+/// kept, a hold set, the cloud full), a try was counted, a cycle was asked for. A step
 /// that did not run for a cause that ends by itself, and one whose undo failed, changed
 /// nothing: the plan made after it would be the plan before it. What the plan's task
 /// asks before it makes a plan for finished steps alone (`decide_round`). Pure.
@@ -385,7 +387,7 @@ pub(crate) fn has_changed_anything(outcome: &StepOutcome, settlement: &StepSettl
 
 /// How many tries of `step` failed so far: what its next wait is computed from. For a step
 /// whose tries the task keeps (`LocalStep::of`), the task's count. For a step towards
-/// OneDrive planned from an unsent row, what the store keeps under that stamp
+/// the cloud planned from an unsent row, what the store keeps under that stamp
 /// (`store_counts`, read for the settlement by [`read_failed_try_counts`]) — or the task's
 /// own count when that is more: tries the store could not be written
 /// ([`keep_unwritten_tries`]). Pure.
@@ -397,7 +399,7 @@ pub(crate) fn count_failed_tries(step: &SyncStep, tries: &LocalStepTries, store_
     }
 }
 
-/// For each of `steps` whose tries the store keeps (a step towards OneDrive planned from an
+/// For each of `steps` whose tries the store keeps (a step towards the cloud planned from an
 /// unsent row), how many tries the store keeps of the unsent change it was planned from:
 /// read when the step is settled, so that the count is the store's own whatever the last
 /// plan was given. An item with no try kept, or whose row has another stamp by now, is
@@ -414,13 +416,13 @@ pub(crate) fn read_failed_try_counts(items: &konedrive_tree::ItemReader<'_>, ste
 }
 
 /// The store could not be written what `settled` say of the items of `unwritten`: every
-/// step towards OneDrive among them that had something to keep there counts a try in the
+/// step towards the cloud among them that had something to keep there counts a try in the
 /// task's own tries, with the reason of its failed try, or `Reason::Store` for a fact of
 /// another kind, and its next try at the time the count gives. So a step whose try was
 /// not written waits as one whose try was. No store, no clock.
 pub(crate) fn keep_unwritten_tries(tries: &mut LocalStepTries, settled: &[(SyncStep, StepSettlement)], unwritten: &BTreeSet<LocalItemId>, now: i64) {
     for (step, settlement) in settled {
-        if !matches!(step, SyncStep::OneDrive(_)) || settlement.memory.is_empty() || !unwritten.contains(&settlement.item) {
+        if !matches!(step, SyncStep::Cloud(_)) || settlement.memory.is_empty() || !unwritten.contains(&settlement.item) {
             continue;
         }
         let reason = settlement.memory.iter().find_map(|write| if let MemoryWrite::FailedTry { reason, .. } = write { Some(reason.clone()) } else { None }).unwrap_or(Reason::Store);
@@ -432,7 +434,7 @@ pub(crate) fn keep_unwritten_tries(tries: &mut LocalStepTries, settled: &[(SyncS
 
 /// Applies what the settlements of `ended` say of the task's own tries, each to the step
 /// it is of: a failed try counted, the tries of a written step forgotten — also one kept
-/// for a step towards OneDrive whose try the store could not be written
+/// for a step towards the cloud whose try the store could not be written
 /// (`LocalStep::describe`). No store, no clock. Called by `SyncPlanTask::settle_steps`,
 /// under the lock of the task's tries.
 pub(crate) fn change_local_step_tries(tries: &mut LocalStepTries, ended: &[(SyncStep, StepSettlement)]) {
@@ -451,7 +453,7 @@ pub(crate) fn change_local_step_tries(tries: &mut LocalStepTries, ended: &[(Sync
 /// Writes what `settlements` say of the step memory, and their events to the activity
 /// log (`TreeStore::add_activity`, with the folder's path before each, capped by
 /// [`decide_events_to_log`]), in ONE job of the store's thread; how many events were
-/// of what OneDrive changed were logged. `now` is the time the events are logged with. A
+/// of what the cloud changed were logged. `now` is the time the events are logged with. A
 /// refusal for good is logged here, once per reason, with the item's path as the rows
 /// say it now. A fact the row does not say any more is not written
 /// (`FactStanding::VersionGone`): the item changed since, and the next plan decides. A
@@ -483,7 +485,7 @@ pub(crate) fn write_step_settlements(store: &mut TreeStore, settlements: &[StepS
             }
         }
         for event in decide_events_to_log(&settlement.events, logged_since_listing_ended + logged_count, is_first_filling) {
-            if is_onedrive_change(event.kind) {
+            if is_cloud_change(event.kind) {
                 logged_count += 1;
             }
             let detail = event.former_path.as_ref().map(|former_path| format!("from {}", folder.join(former_path).display())).unwrap_or_default();
@@ -531,7 +533,7 @@ impl SettlementsWritten {
 /// What one job of [`write_step_settlements`] wrote into the activity log.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SettlementsWritten {
-    /// How many events of what OneDrive changed were logged: what the cap per listing
+    /// How many events of what the cloud changed were logged: what the cap per listing
     /// counts.
     pub(crate) logged_count: usize,
     /// Every row written, in the order written: what the task announces
@@ -572,7 +574,7 @@ fn write_memory(store: &mut TreeStore, settlement: &StepSettlement, write: &Memo
                     Ok(Some(path)) => (folder.join(path), refusal.reason.to_string()),
                     Ok(None) => (folder.to_path_buf(), format!("{} (item {item})", refusal.reason)),
                     Err(error) => {
-                        tracing::warn!("cannot read the path of item {item}, which OneDrive refuses: {error}");
+                        tracing::warn!("cannot read the path of item {item}, which the cloud refuses: {error}");
                         (folder.to_path_buf(), format!("{} (item {item})", refusal.reason))
                     }
                 };

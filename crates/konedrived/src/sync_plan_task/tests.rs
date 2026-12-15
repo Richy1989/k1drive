@@ -4,11 +4,12 @@
 
 use std::sync::Mutex;
 
+use konedrive_cloud::QuotaState;
 use konedrive_tree::{ActivityKind, ActivityRow, ConflictRow, PinnedDownloadTotal};
 
 use super::*;
 use crate::mount::item_fixture::ItemFixture;
-use crate::onedrive_steps::lost_answers::LostAnswers;
+use crate::cloud_steps::lost_answers::LostAnswers;
 use crate::status::snapshot::{DiskSpaceShortage, UploadQueueStatus, SyncSnapshot};
 use konedrive_dbus::rows::Transfer;
 
@@ -44,7 +45,8 @@ impl TaskFixture {
     fn new() -> Self {
         let fixture = ItemFixture::new();
         let fake_onedrive = fixture.runtime().block_on(fixture.start_fake_onedrive());
-        let graph = fixture.graph_access(&fake_onedrive);
+        let graph = fixture.cloud_access(&fake_onedrive);
+        let drive = Arc::clone(&graph.drive);
         let mut snapshot = SyncSnapshot::default();
         snapshot.folder.root_path = fixture.folder().display().to_string();
         let state = SyncStateHandle::new(snapshot);
@@ -75,7 +77,7 @@ impl TaskFixture {
             session_cancellations: SessionCancellations::new(graph.clone(), LostAnswers::new(graph, Arc::clone(&fixture.tree_lock)), Arc::clone(&fixture.running_steps)),
             running_steps: Arc::clone(&fixture.running_steps),
             sending_holds: Arc::clone(&fixture.sending_holds),
-            onedrive_space: Arc::clone(&fixture.onedrive_space),
+            cloud_space: Arc::clone(&fixture.cloud_space),
             published_plan: Arc::clone(&fixture.published_plan),
             poll: fixture.poll_handle().0,
             pool: Arc::clone(&fixture.pool),
@@ -91,6 +93,7 @@ impl TaskFixture {
                     Box::pin(async { None })
                 })
             },
+            drive: Arc::clone(&drive),
             activity: Arc::new(Activity::new(state.clone())),
             transfer_ends: transfer_ends.clone(),
             marks_announcer,
@@ -164,7 +167,7 @@ fn an_upload_that_was_listed_is_told_ended_as_its_step_is_settled() {
     let file = fixture.make_own_file("first.txt", b"12345").local_item_id;
     let mut ends = task_fixture.transfer_ends.subscribe();
     let settle_as = |item, outcome| {
-        let ended = EndedStep { step: SyncStep::OneDrive(konedrive_tree::OneDriveStep::SendContent { item }), outcome, plan_count_at_start: 0 };
+        let ended = EndedStep { step: SyncStep::Cloud(konedrive_tree::CloudStep::SendContent { item }), outcome, plan_count_at_start: 0 };
         run.block_on(task.settle_steps(vec![ended]));
     };
     let settle = |outcome| settle_as(fixture.versions_of(file), outcome);
@@ -219,7 +222,7 @@ fn the_upload_of_a_listed_step_a_stop_aborts_is_told_stopped_once() {
     assert_eq!(ends.try_recv().ok(), Some(told));
     assert!(ends.try_recv().is_err(), "the step never listed ends unsaid");
     // An outcome its task sent before the abort is settled with no running step: nothing more.
-    let ended = EndedStep { step: SyncStep::OneDrive(konedrive_tree::OneDriveStep::SendContent { item: fixture.versions_of(listed) }), outcome: StepOutcome::NotRun(StepObstacle::SendingStopped), plan_count_at_start: 0 };
+    let ended = EndedStep { step: SyncStep::Cloud(konedrive_tree::CloudStep::SendContent { item: fixture.versions_of(listed) }), outcome: StepOutcome::NotRun(StepObstacle::SendingStopped), plan_count_at_start: 0 };
     run.block_on(task.settle_steps(vec![ended]));
     assert!(ends.try_recv().is_err(), "told once");
 }
@@ -256,9 +259,9 @@ fn the_queues_status_is_published_from_the_rows_the_answers_and_the_running_uplo
     let published = task_fixture.upload_queue();
     assert_eq!((published.pending_count, published.pending_bytes, published.uploads), (2, 8, vec![]));
 
-    // Whether OneDrive is full is published with them.
+    // Whether the cloud is full is published with them.
     assert!(!task_fixture.upload_queue().quota_full);
-    fixture.onedrive_space.apply_quota(&DriveQuota { total: 10, used: 10, remaining: Some(0), state: "exceeded".into() }, (task.parts.clock)());
+    fixture.cloud_space.apply_quota(&CloudQuota { total: 10, used: 10, remaining: Some(0), state: QuotaState::Exceeded }, (task.parts.clock)());
     run.block_on(task.publish_queue_status(false));
     assert!(task_fixture.upload_queue().quota_full);
 }
@@ -268,13 +271,13 @@ fn the_status_is_published_after_a_plan_and_after_a_settled_round_and_the_marks_
     let task_fixture = TaskFixture::new();
     let (fixture, task) = (&task_fixture.fixture, &task_fixture.task);
     let own = fixture.make_own_file("own.txt", b"12345").local_item_id;
-    let listed = fixture.list_onedrive_file("listed.txt", b"in OneDrive").local_item_id;
+    let listed = fixture.list_cloud_file("listed.txt", b"in OneDrive").local_item_id;
     let stop = CancellationToken::new();
     fixture.runtime().block_on(async {
         let running = tokio::spawn(Arc::clone(task).run(stop.clone()));
         // The first listing of this run has not ended: the plan is made and published, and nothing is sent.
         task_fixture.wait_for_state("the unsent file after the first plan", |snapshot| snapshot.upload_queue.pending_count == 1 && snapshot.upload_queue.pending_bytes == 5).await;
-        assert_eq!(fixture.find_item(own).unwrap().onedrive_item, None, "sending is held: the file is not sent");
+        assert_eq!(fixture.find_item(own).unwrap().cloud_item, None, "sending is held: the file is not sent");
         assert_eq!(task_fixture.unsent_counts.lock().unwrap().first(), Some(&1), "the unsent count of the plan's reading is told with every plan");
         // The listing ended: the file is sent, its step settled, and the round's status says nothing is unsent.
         fixture.sending_holds.set_listing_ended();
@@ -286,12 +289,12 @@ fn the_status_is_published_after_a_plan_and_after_a_settled_round_and_the_marks_
         stop.cancel();
         running.await.expect("the loop returns at the stop");
     });
-    assert!(fixture.find_item(own).unwrap().onedrive_item.is_some(), "the file was sent");
+    assert!(fixture.find_item(own).unwrap().cloud_item.is_some(), "the file was sent");
     assert!(fixture.find_item(listed).unwrap().local.is_some(), "the listed file is shown");
     assert_eq!(task_fixture.upload_queue(), UploadQueueStatus::default(), "a stopped sync shows no count of its own");
     assert_eq!(task_fixture.unsent_counts.lock().unwrap().last(), Some(&0));
 
-    // The marks of the sent file were announced when its step towards OneDrive began, while it ran, and when it was settled, once it ran no more.
+    // The marks of the sent file were announced when its step towards the cloud began, while it ran, and when it was settled, once it ran no more.
     let marks_calls: Vec<MarksCall> = task_fixture.marks_calls.lock().unwrap().iter().filter(|(items, _)| items.contains(&own)).cloned().collect();
     assert_eq!(marks_calls.first(), Some(&(vec![own], true)), "at its start the step runs: {marks_calls:?}");
     assert_eq!(marks_calls.last(), Some(&(vec![own], false)), "at its settlement the step is ended: {marks_calls:?}");
@@ -317,14 +320,14 @@ fn the_pinned_files_to_download_are_published_with_the_plan_that_counted_them() 
             task.publish_round(&round, None).await;
         })
     };
-    let directory = fixture.show_onedrive_directory("kept");
-    let first = fixture.show_onedrive_file("kept/a.txt", b"theirs").local_item_id;
-    let second = fixture.show_onedrive_file("kept/b.txt", b"theirs too").local_item_id;
+    let directory = fixture.show_cloud_directory("kept");
+    let first = fixture.show_cloud_file("kept/a.txt", b"theirs").local_item_id;
+    let second = fixture.show_cloud_file("kept/b.txt", b"theirs too").local_item_id;
     plan_and_publish();
     assert_eq!(pinned_download(), PinnedDownloadTotal::default(), "nothing is pinned");
 
-    let onedrive_id = directory.onedrive_item.as_ref().expect("bound").item_id.as_str().to_owned();
-    fixture.write_rows(move |store| store.set_pin(&onedrive_id, true));
+    let cloud_id = directory.cloud_item.as_ref().expect("bound").item_id.as_str().to_owned();
+    fixture.write_rows(move |store| store.set_pin(&cloud_id, true));
     task.missing_pinned_files.note_wake_causes(&[WakeCause::UserAnswered].into());
     plan_and_publish();
     assert_eq!(pinned_download(), PinnedDownloadTotal { count: 2, bytes: 16 }, "both, though no step ran");
@@ -393,7 +396,7 @@ fn a_refresh_reads_the_quota_once_and_a_quota_read_by_another_is_not_read_again(
     });
 }
 
-/// A change OneDrive refused as not allowed (`403`) is kept back through every wake but a
+/// A change the cloud refused as not allowed (`403`) is kept back through every wake but a
 /// refresh: the refresh forgets the refusal, and the next plan sends the change again.
 #[test]
 fn a_refresh_forgets_what_was_not_allowed_and_another_wake_keeps_it() {
@@ -437,17 +440,17 @@ fn a_refresh_forgets_what_was_not_allowed_and_another_wake_keeps_it() {
 
 /// The download of a pinned file of `size` bytes, of the item `number`.
 fn download_step(number: i64, size: u64) -> SyncStep {
-    use konedrive_tree::{ContentPresence, ContentVersion, DriveId, ItemPlace, ItemVersion, ItemVersions, OneDriveItemId, OneDriveItemReference};
+    use konedrive_tree::{ContentPresence, ContentVersion, DriveId, ItemPlace, ItemVersion, ItemVersions, CloudItemId, CloudItemReference};
     let place = ItemPlace { parent_local_item_id: LocalItemId::new(1), name: format!("file{number}").into() };
-    let content = ContentVersion::Hashed { size, mtime: 0, mtime_nsec: 0, hash: Some("h".into()), ctag: None };
+    let content = ContentVersion::Hashed { size, mtime: 0, mtime_nsec: 0, hash: Some("h".into()), content_tag: None };
     let version = ItemVersion { place: Some(place.clone()), content: Some(content.clone()) };
     SyncStep::Folder(FolderStep::DownloadContent {
         item: ItemVersions {
             local_item_id: LocalItemId::new(number),
-            onedrive_item: Some(OneDriveItemReference { drive_id: DriveId::new("d1").unwrap(), item_id: OneDriveItemId::new(format!("I{number}")) }),
+            cloud_item: Some(CloudItemReference { drive_id: DriveId::new("d1").unwrap(), item_id: CloudItemId::new(format!("I{number}")) }),
             local: Some(version.clone()),
-            onedrive: Some(version),
-            onedrive_etag: Some("e1".to_owned()),
+            cloud: Some(version),
+            cloud_item_tag: Some("e1".into()),
             synced_place: Some(place),
             synced_content: Some(content),
             content_presence: ContentPresence::NotOnDisk,
@@ -506,7 +509,7 @@ async fn download_files(pool: &Arc<TransferPool>, file_count: usize) {
             left -= 1;
             let pool = Arc::clone(pool);
             running.spawn(async move {
-                let mut slot = pool.acquire(konedrive_graph::pool::Class::Download).await;
+                let mut slot = pool.acquire(konedrive_cloud::transfer_pool::Class::Download).await;
                 tokio::time::sleep(Duration::from_millis(50 + (left as u64 * 37) % 100)).await;
                 slot.succeeded();
             });
@@ -523,7 +526,7 @@ async fn download_files(pool: &Arc<TransferPool>, file_count: usize) {
 /// learns of them. With no more files than slots it stays as it started.
 #[tokio::test(start_paused = true)]
 async fn the_pool_reaches_its_ceiling_while_there_is_work_beyond_its_slots_and_not_without() {
-    use konedrive_graph::pool::{DEFAULT_CEILING, START};
+    use konedrive_cloud::transfer_pool::{DEFAULT_CEILING, START};
     let pool = TransferPool::new(DEFAULT_CEILING);
     download_files(&pool, 1329).await;
     assert_eq!(pool.size(), DEFAULT_CEILING);

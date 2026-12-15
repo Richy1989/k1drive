@@ -4,7 +4,7 @@ use super::*;
 /// build reads the same, so a constant reworded fails here.
 #[test]
 fn the_stored_words_are_spelled_as_they_always_were() {
-    assert_eq!(Placement::Placed.encode(), "placed");
+    assert_eq!(encode_placement(Placement::Placed), "placed");
     let skips = [
         (SkipReason::NameTooLong, "skipped:name-too-long"),
         (SkipReason::PersonalVault, "skipped:personal-vault"),
@@ -14,52 +14,23 @@ fn the_stored_words_are_spelled_as_they_always_were() {
         (SkipReason::Unsupported, "skipped:unsupported"),
     ];
     for (reason, stored) in skips {
-        assert_eq!(Placement::Skipped(reason).encode(), stored);
-        assert_eq!(Placement::decode(stored), Placement::Skipped(reason));
+        assert_eq!(encode_placement(Placement::Skipped(reason)), stored);
+        assert_eq!(decode_placement(stored), Placement::Skipped(reason));
     }
-    assert_eq!(Placement::decode("placed"), Placement::Placed);
+    assert_eq!(decode_placement("placed"), Placement::Placed);
 }
 
-/// A hexadecimal personal drive's id is one `DriveId` however its letters' case is spelled:
-/// in a comparison, as a key, as text, and against a text spelled another way. Nothing but
-/// the case of ASCII letters is changed: a spelling of another length is another id.
-#[test]
-fn a_drive_id_is_the_same_in_either_letter_case() {
-    let (upper, lower) = (DriveId::new("AbC9D1E2").unwrap(), DriveId::new("abc9d1e2").unwrap());
-    assert_eq!(upper, lower);
-    assert_eq!(upper.as_str(), "abc9d1e2");
-    assert_eq!(upper.as_str(), lower.clone().into_string());
-    assert_eq!(std::collections::HashSet::from([upper.clone(), lower.clone()]).len(), 1);
-    assert!(upper == "ABC9D1E2" && upper == *"abc9d1e2" && upper == "AbC9D1E2".to_owned());
-    assert!(upper != "abc9d1e3");
-    assert_ne!(DriveId::new("0abc9d1e2"), DriveId::new("abc9d1e2"), "a leading zero is not taken off");
-    assert_eq!(DriveId::new(""), None);
-}
-
-/// Business drive ids are opaque: lowercasing their base64 changes the identity.
-#[test]
-fn opaque_drive_ids_keep_their_case_in_storage_and_comparisons() {
-    let text = "b!AbC9D1E2_Gh-Jk";
-    let id = DriveId::new(text).unwrap();
-    let other = DriveId::new(text.to_ascii_lowercase()).unwrap();
-    assert_eq!(id.as_str(), text);
-    assert!(id == text && id != other.as_str());
-    assert_ne!(id, other);
-    assert_eq!(std::collections::HashSet::from([id.clone(), other]).len(), 2);
-    assert_eq!(id.clone().into_string(), text);
-}
-
-fn file_item(onedrive_item: bool, presence: ContentPresence, local: &str, synced: Option<&str>) -> Item {
-    let content = |hash: &str| ContentVersion::Hashed { size: 3, mtime: 100, mtime_nsec: 0, hash: Some(hash.to_owned()), ctag: None };
+fn file_item(cloud_item: bool, presence: ContentPresence, local: &str, synced: Option<&str>) -> Item {
+    let content = |hash: &str| ContentVersion::Hashed { size: 3, mtime: 100, mtime_nsec: 0, hash: Some(hash.into()), content_tag: None };
     let place = ItemPlace { parent_local_item_id: LocalItemId::ROOT, name: "file".into() };
     Item {
         local_item_id: LocalItemId::new(2),
-        onedrive_item: onedrive_item.then(|| OneDriveItemReference { drive_id: DriveId::new("d1").unwrap(), item_id: OneDriveItemId::new("A") }),
+        cloud_item: cloud_item.then(|| CloudItemReference { drive_id: DriveId::new("d1").unwrap(), item_id: CloudItemId::new("A") }),
         kind: ItemKind::File,
         local: Some(ItemVersion { place: Some(place.clone()), content: Some(content(local)) }),
-        onedrive: None,
-        onedrive_etag: None,
-        onedrive_mime: None,
+        cloud: None,
+        cloud_item_tag: None,
+        cloud_mime: None,
         synced_place: synced.map(|_| place),
         synced_content: synced.map(content),
         content_presence: presence,

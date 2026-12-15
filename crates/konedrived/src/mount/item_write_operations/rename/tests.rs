@@ -3,7 +3,7 @@
 use konedrive_tree::{ContentVersion, FileSyncState};
 
 use super::*;
-use crate::mount::item_fixture::{onedrive_id_of, ItemFixture};
+use crate::mount::item_fixture::{cloud_id_of, ItemFixture};
 use crate::mount::item_write_operations::tests::{bind, list_names_told_taken, make_row, operations_with_activity, take_off_disk, OperationPoint, OperationsFixture};
 use crate::mount::item_write_operations::MadeKind;
 use crate::mount::mount_take_down::TakeDownCause;
@@ -19,7 +19,7 @@ fn case(moved: Item) -> RenameCase {
         new_directory_marks: vec![None],
         displaced: None,
         holder_not_shown: None,
-        has_the_name_in_onedrive: false,
+        has_the_name_in_cloud: false,
         is_displaced_empty: true,
         is_into_itself: false,
         mode: RenameMode::Replace,
@@ -42,7 +42,7 @@ fn each_case_of_a_rename_is_decided() {
         assert_eq!(decide_rename(&RenameCase { is_new_name_hidden: true, ..case(moved.clone()) }), Err(Errno::EPERM));
         assert_eq!(decide_rename(&RenameCase { displaced: Some(moved.clone()), ..case(moved.clone()) }), Ok(RenameDecision::Nothing), "the same place");
         assert_eq!(decide_rename(&RenameCase { displaced: Some(moved.clone()), mode: RenameMode::NoReplace, ..case(moved.clone()) }), Ok(RenameDecision::Nothing));
-        // An item of OneDrive is moved as one that is not: also into a directory that is
+        // An item of the cloud is moved as one that is not: also into a directory that is
         // left here, not refused `EXDEV`.
         assert_eq!(decide_rename(&RenameCase { is_new_name_ignored: true, ..case(bind(moved.clone())) }), Ok(RenameDecision::Move { item, is_name_ignored: true }));
     }
@@ -64,7 +64,7 @@ fn each_case_of_a_rename_is_decided() {
     for (moved, displaced) in [(&file, &other_file), (&file, &other_directory), (&directory, &other_file), (&directory, &other_directory)] {
         assert_eq!(decide_rename(&RenameCase { mode: RenameMode::NoReplace, ..over(moved, displaced) }), Err(Errno::EEXIST), "the mode keeps what is there");
     }
-    // A new name OneDrive holds with an item the folder cannot show: in every mode, nothing shown being there to replace.
+    // A new name the cloud holds with an item the folder cannot show: in every mode, nothing shown being there to replace.
     let not_shown = |name_match| Some(HolderNotShown { item: LocalItemId::new(9), reason: konedrive_tree::SkipReason::OneNote, name_match });
     for moved in [&file, &directory] {
         let item = moved.local_item_id;
@@ -75,9 +75,9 @@ fn each_case_of_a_rename_is_decided() {
         // An ignored name is never sent: only the very name is taken from it.
         assert_eq!(decide_rename(&RenameCase { holder_not_shown: not_shown(NameMatch::Folded), is_new_name_ignored: true, ..case(moved.clone()) }), Ok(RenameDecision::Move { item, is_name_ignored: true }));
         assert_eq!(decide_rename(&RenameCase { holder_not_shown: not_shown(NameMatch::Same), is_new_name_ignored: true, ..case(moved.clone()) }), Err(Errno::EEXIST));
-        // OneDrive has the moved item there under a name of this fold already: it judged the two apart, but for the very name.
-        assert_eq!(decide_rename(&RenameCase { holder_not_shown: not_shown(NameMatch::Folded), has_the_name_in_onedrive: true, ..case(bind(moved.clone())) }), Ok(RenameDecision::Move { item, is_name_ignored: false }));
-        assert_eq!(decide_rename(&RenameCase { holder_not_shown: not_shown(NameMatch::Same), has_the_name_in_onedrive: true, ..case(bind(moved.clone())) }), Err(Errno::EEXIST));
+        // The cloud has the moved item there under a name of this fold already: it judged the two apart, but for the very name.
+        assert_eq!(decide_rename(&RenameCase { holder_not_shown: not_shown(NameMatch::Folded), has_the_name_in_cloud: true, ..case(bind(moved.clone())) }), Ok(RenameDecision::Move { item, is_name_ignored: false }));
+        assert_eq!(decide_rename(&RenameCase { holder_not_shown: not_shown(NameMatch::Same), has_the_name_in_cloud: true, ..case(bind(moved.clone())) }), Err(Errno::EEXIST));
         // The same place is nothing to do; over an entry, the holder says first.
         assert_eq!(decide_rename(&RenameCase { holder_not_shown: not_shown(NameMatch::Folded), displaced: Some(moved.clone()), ..case(moved.clone()) }), Ok(RenameDecision::Nothing));
         assert_eq!(decide_rename(&RenameCase { holder_not_shown: not_shown(NameMatch::Folded), ..over(moved, if moved.kind == ItemKind::File { &other_file } else { &other_directory }) }), Err(Errno::EEXIST));
@@ -110,7 +110,7 @@ fn each_case_of_what_a_rename_does_on_disk_is_decided() {
 fn an_item_renamed_to_a_free_name_is_moved_on_disk_and_then_in_its_row() {
     let operations = OperationsFixture::new();
     let file = operations.fixture.make_own_file("old.txt", b"mine").local_item_id;
-    let docs = operations.fixture.show_onedrive_directory("docs").local_item_id;
+    let docs = operations.fixture.show_cloud_directory("docs").local_item_id;
     let (folder, store) = (operations.fixture.folder(), operations.fixture.store.clone());
     operations.run_at(OperationPoint::DiskChanged, move || {
         assert!(!folder.join("old.txt").exists() && folder.join("docs/new.txt").is_file(), "the disk first");
@@ -124,11 +124,11 @@ fn an_item_renamed_to_a_free_name_is_moved_on_disk_and_then_in_its_row() {
     assert_eq!(operations.id("docs/new.txt"), file, "the item is the same");
     assert_eq!(operations.fixture.read_disk_file("docs/new.txt").as_deref(), Some(&b"mine"[..]));
     assert!(!operations.fixture.disk_path("old.txt").exists());
-    // The directory above the new place was made, and marked as the directory of OneDrive it is.
-    assert_eq!(operations.fixture.read_disk_marks("docs").onedrive_item_id, Some(onedrive_id_of("docs")));
+    // The directory above the new place was made, and marked as the directory of the cloud it is.
+    assert_eq!(operations.fixture.read_disk_marks("docs").cloud_item_id, Some(cloud_id_of("docs")));
     assert_eq!(operations.list_records(), []);
-    // An item of OneDrive moved here is a move to send; a new name the rules ignore is flagged.
-    let copy = operations.fixture.show_onedrive_file("doc.txt", b"the copy").local_item_id;
+    // An item of the cloud moved here is a move to send; a new name the rules ignore is flagged.
+    let copy = operations.fixture.show_cloud_file("doc.txt", b"the copy").local_item_id;
     operations.fixture.land_copy(copy, b"the copy");
     assert_eq!(operations.rename("doc.txt", "docs/doc.tmp"), Ok(()));
     let moved = operations.fixture.find_item(copy).unwrap();
@@ -157,9 +157,9 @@ fn a_directory_renamed_takes_what_is_in_it_with_one_row_written() {
     assert!(!operations.fixture.disk_path("old").exists());
     assert_eq!(operations.list_records(), []);
     operations.fixture.assert_rows_and_disk_agree();
-    // A directory of OneDrive with no directory on disk moves in its row alone.
-    let remote = operations.fixture.show_onedrive_directory("remote").local_item_id;
-    operations.fixture.show_onedrive_file("remote/file.txt", b"in OneDrive");
+    // A directory of the cloud with no directory on disk moves in its row alone.
+    let remote = operations.fixture.show_cloud_directory("remote").local_item_id;
+    operations.fixture.show_cloud_file("remote/file.txt", b"in OneDrive");
     assert_eq!(operations.rename("remote", "new/remote"), Ok(()));
     assert_eq!(operations.id("new/remote"), remote);
     assert!(operations.fixture.find_item_at("new/remote/file.txt").is_some() && !operations.fixture.disk_path("new/remote").exists());
@@ -170,7 +170,7 @@ fn a_directory_renamed_takes_what_is_in_it_with_one_row_written() {
 #[test]
 fn a_file_saved_over_another_takes_its_binding_and_the_other_row_goes() {
     let operations = OperationsFixture::new();
-    let original = operations.fixture.show_onedrive_file("doc.txt", b"as it was").local_item_id;
+    let original = operations.fixture.show_cloud_file("doc.txt", b"as it was").local_item_id;
     operations.fixture.land_copy(original, b"as it was");
     let saved = operations.fixture.make_own_file("doc.new", b"saved here").local_item_id;
     // With the disk changed and the row not written: the original is set aside under its
@@ -183,13 +183,13 @@ fn a_file_saved_over_another_takes_its_binding_and_the_other_row_goes() {
     assert_eq!(operations.rename("doc.new", "doc.txt"), Ok(()));
     let row = operations.fixture.find_item_at("doc.txt").unwrap();
     assert_eq!(row.local_item_id, saved, "the item the kernel holds is the saved file's");
-    assert_eq!(row.onedrive_item, Some(ItemFixture::onedrive_reference_of("doc.txt")), "with the binding of the file it was saved over");
-    assert_eq!((row.synced_content.clone(), row.file_sync_state()), (Some(ItemFixture::onedrive_content_of(b"as it was")), Some(FileSyncState::ModifiedHere)));
-    assert_eq!(row.onedrive.as_ref().unwrap().content, Some(ItemFixture::onedrive_content_of(b"as it was")), "OneDrive sees one item whose content changed");
+    assert_eq!(row.cloud_item, Some(ItemFixture::cloud_reference_of("doc.txt")), "with the binding of the file it was saved over");
+    assert_eq!((row.synced_content.clone(), row.file_sync_state()), (Some(ItemFixture::cloud_content_of(b"as it was")), Some(FileSyncState::ModifiedHere)));
+    assert_eq!(row.cloud.as_ref().unwrap().content, Some(ItemFixture::cloud_content_of(b"as it was")), "OneDrive sees one item whose content changed");
     assert!(matches!(row.local.as_ref().unwrap().content, Some(ContentVersion::ChangedHere { size: 10, .. })), "the content is the saved one: {row:?}");
     assert_eq!(operations.fixture.find_item(original), None, "the other row went");
     assert_eq!(operations.fixture.read_disk_file("doc.txt").as_deref(), Some(&b"saved here"[..]));
-    assert_eq!(operations.fixture.read_disk_marks("doc.txt").onedrive_item_id, Some(onedrive_id_of("doc.txt")), "marked as the copy of that item");
+    assert_eq!(operations.fixture.read_disk_marks("doc.txt").cloud_item_id, Some(cloud_id_of("doc.txt")), "marked as the copy of that item");
     assert_eq!((operations.list_aside_entries(), operations.list_records()), (vec![], vec![]), "what was displaced is removed for good after the row");
     operations.fixture.assert_rows_and_disk_agree();
 }
@@ -198,18 +198,18 @@ fn a_file_saved_over_another_takes_its_binding_and_the_other_row_goes() {
 fn a_file_renamed_over_a_file_that_is_not_on_disk_moves_with_nothing_set_aside() {
     let operations = OperationsFixture::new();
     // The displaced file is not on disk, and neither is the directory it is in.
-    operations.fixture.show_onedrive_directory("docs");
-    let remote = operations.fixture.show_onedrive_file("docs/remote.txt", b"in OneDrive").local_item_id;
+    operations.fixture.show_cloud_directory("docs");
+    let remote = operations.fixture.show_cloud_file("docs/remote.txt", b"in OneDrive").local_item_id;
     let saved = operations.fixture.make_own_file("saved.txt", b"saved here").local_item_id;
     let folder = operations.fixture.folder();
     operations.run_at(OperationPoint::DiskChanged, move || assert!(!std::fs::read_dir(&folder).unwrap().any(|entry| entry.unwrap().file_name().to_string_lossy().starts_with(".konedrive-aside-")), "nothing was there to set aside"));
     assert_eq!(operations.rename("saved.txt", "docs/remote.txt"), Ok(()));
     let row = operations.fixture.find_item_at("docs/remote.txt").unwrap();
-    assert_eq!((row.local_item_id, row.onedrive_item.clone()), (saved, Some(ItemFixture::onedrive_reference_of("docs/remote.txt"))));
+    assert_eq!((row.local_item_id, row.cloud_item.clone()), (saved, Some(ItemFixture::cloud_reference_of("docs/remote.txt"))));
     assert_eq!(operations.fixture.find_item(remote), None);
     assert_eq!(operations.fixture.read_disk_file("docs/remote.txt").as_deref(), Some(&b"saved here"[..]));
-    assert_eq!(operations.fixture.read_disk_marks("docs").onedrive_item_id, Some(onedrive_id_of("docs")), "the directory above was made, marked");
-    assert_eq!(operations.fixture.read_disk_marks("docs/remote.txt").onedrive_item_id, Some(onedrive_id_of("docs/remote.txt")));
+    assert_eq!(operations.fixture.read_disk_marks("docs").cloud_item_id, Some(cloud_id_of("docs")), "the directory above was made, marked");
+    assert_eq!(operations.fixture.read_disk_marks("docs/remote.txt").cloud_item_id, Some(cloud_id_of("docs/remote.txt")));
     assert_eq!(operations.list_records(), []);
     operations.fixture.assert_rows_and_disk_agree();
 }
@@ -217,19 +217,19 @@ fn a_file_renamed_over_a_file_that_is_not_on_disk_moves_with_nothing_set_aside()
 #[test]
 fn a_file_not_on_disk_is_renamed_with_no_disk_change() {
     let operations = OperationsFixture::new();
-    let remote = operations.fixture.show_onedrive_file("remote.txt", b"in OneDrive").local_item_id;
+    let remote = operations.fixture.show_cloud_file("remote.txt", b"in OneDrive").local_item_id;
     let reached = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let seen = std::sync::Arc::clone(&reached);
     operations.run_at(OperationPoint::RecordWritten, move || seen.store(true, std::sync::atomic::Ordering::SeqCst));
     assert_eq!(operations.rename("remote.txt", "renamed.txt"), Ok(()));
     assert_eq!(operations.id("renamed.txt"), remote);
     // Over another file that is not on disk: the rows alone again.
-    let other = operations.fixture.show_onedrive_file("other.txt", b"also in OneDrive").local_item_id;
+    let other = operations.fixture.show_cloud_file("other.txt", b"also in OneDrive").local_item_id;
     assert_eq!(operations.rename("renamed.txt", "other.txt"), Ok(()));
     assert!(!reached.load(std::sync::atomic::Ordering::SeqCst), "no name changed on disk: no record");
     assert_eq!(operations.id("other.txt"), remote);
-    // Both are items of OneDrive: each keeps its binding, and the displaced one is a removal to send.
-    assert!(operations.fixture.find_item(other).is_some_and(|row| row.local.is_none() && row.onedrive_item.is_some()));
+    // Both are items of the cloud: each keeps its binding, and the displaced one is a removal to send.
+    assert!(operations.fixture.find_item(other).is_some_and(|row| row.local.is_none() && row.cloud_item.is_some()));
     assert!(std::fs::read_dir(operations.fixture.folder()).unwrap().next().is_none(), "nothing is on disk");
     operations.fixture.assert_rows_and_disk_agree();
 }
@@ -237,7 +237,7 @@ fn a_file_not_on_disk_is_renamed_with_no_disk_change() {
 #[test]
 fn a_file_not_on_disk_renamed_over_a_file_on_disk_sets_that_one_aside() {
     let operations = OperationsFixture::new();
-    let remote = operations.fixture.show_onedrive_file("remote.txt", b"in OneDrive").local_item_id;
+    let remote = operations.fixture.show_cloud_file("remote.txt", b"in OneDrive").local_item_id;
     let mine = operations.fixture.make_own_file("mine.txt", b"mine").local_item_id;
     let (folder, store) = (operations.fixture.folder(), operations.fixture.store.clone());
     operations.run_at(OperationPoint::DiskChanged, move || {
@@ -291,15 +291,15 @@ fn a_directory_over_a_directory_that_is_not_empty_is_refused() {
 }
 
 #[test]
-fn an_item_of_onedrive_moved_into_a_directory_that_is_left_here_is_taken() {
+fn an_item_of_cloud_moved_into_a_directory_that_is_left_here_is_taken() {
     let operations = OperationsFixture::new();
     operations.make("cache", MadeKind::Directory).unwrap();
-    let copy = operations.fixture.show_onedrive_file("doc.txt", b"the copy").local_item_id;
+    let copy = operations.fixture.show_cloud_file("doc.txt", b"the copy").local_item_id;
     operations.fixture.land_copy(copy, b"the copy");
     assert_eq!(operations.rename("doc.txt", "cache/doc.txt"), Ok(()));
     let row = operations.fixture.find_item(copy).unwrap();
     assert_eq!(operations.id("cache/doc.txt"), copy);
-    assert_eq!(row.onedrive_item, Some(ItemFixture::onedrive_reference_of("doc.txt")), "it stays an item of OneDrive");
+    assert_eq!(row.cloud_item, Some(ItemFixture::cloud_reference_of("doc.txt")), "it stays an item of OneDrive");
     assert!(row.unsent_since.is_some(), "whose move is the plan's to judge");
     assert!(!operations.fixture.read_rows(move |reader| reader.is_ignored(copy)), "an item OneDrive has is never left here");
     assert_eq!(operations.fixture.read_disk_file("cache/doc.txt").as_deref(), Some(&b"the copy"[..]));
@@ -307,11 +307,11 @@ fn an_item_of_onedrive_moved_into_a_directory_that_is_left_here_is_taken() {
 }
 
 #[test]
-fn a_rename_to_a_name_onedrive_holds_with_an_item_not_shown_is_refused_and_told_once() {
+fn a_rename_to_a_name_cloud_holds_with_an_item_not_shown_is_refused_and_told_once() {
     let (operations, activity) = operations_with_activity();
     let fixture = &operations.fixture;
-    fixture.show_onedrive_directory("Documents");
-    fixture.list_onedrive_file_not_placed("Documents/IT", b"a notebook", konedrive_tree::SkipReason::OneNote);
+    fixture.show_cloud_directory("Documents");
+    fixture.list_cloud_file_not_placed("Documents/IT", b"a notebook", konedrive_tree::SkipReason::OneNote);
     fixture.make_own_directory("Documents/IT-soname-krasnov");
     fixture.make_own_file("notes.txt", b"mine");
 
@@ -348,7 +348,7 @@ fn a_row_refused_after_the_disk_renames_back_and_restores_what_was_displaced() {
     // To a free name: a row takes the place meanwhile.
     let operations = OperationsFixture::new();
     let file = operations.fixture.make_own_file("file.txt", b"file").local_item_id;
-    operations.fixture.show_onedrive_directory("docs");
+    operations.fixture.show_cloud_directory("docs");
     operations.take_place_at(OperationPoint::DiskChanged, "docs", "new.txt");
     assert_eq!(operations.rename("file.txt", "docs/new.txt"), Err(Errno::EEXIST));
     assert_eq!(operations.fixture.read_disk_file("file.txt").as_deref(), Some(&b"file"[..]), "moved back");
@@ -359,7 +359,7 @@ fn a_row_refused_after_the_disk_renames_back_and_restores_what_was_displaced() {
     // Over an entry: the displaced directory gets something in it meanwhile, by its rows.
     let operations = OperationsFixture::new();
     let moved = operations.fixture.make_own_directory("moved").local_item_id;
-    let displaced = operations.fixture.show_onedrive_directory("displaced").local_item_id;
+    let displaced = operations.fixture.show_cloud_directory("displaced").local_item_id;
     operations.fixture.make_directory_on_disk(displaced);
     let store = operations.fixture.store.clone();
     operations.run_at(OperationPoint::DiskChanged, move || {
@@ -368,8 +368,8 @@ fn a_row_refused_after_the_disk_renames_back_and_restores_what_was_displaced() {
     });
     assert_eq!(operations.rename("moved", "displaced"), Err(Errno::ENOTEMPTY));
     assert!(operations.fixture.disk_path("moved").is_dir() && operations.fixture.disk_path("displaced").is_dir());
-    assert_eq!(operations.fixture.read_disk_marks("displaced").onedrive_item_id, Some(onedrive_id_of("displaced")), "what was displaced is back under its name, as it was");
-    assert_eq!(operations.fixture.read_disk_marks("moved").onedrive_item_id, None);
+    assert_eq!(operations.fixture.read_disk_marks("displaced").cloud_item_id, Some(cloud_id_of("displaced")), "what was displaced is back under its name, as it was");
+    assert_eq!(operations.fixture.read_disk_marks("moved").cloud_item_id, None);
     assert_eq!((operations.id("moved"), operations.id("displaced")), (moved, displaced));
     assert_eq!((operations.list_aside_entries(), operations.list_records(), operations.take_downs()), (vec![], vec![], vec![]));
 }
@@ -397,8 +397,8 @@ fn a_move_that_cannot_be_taken_back_asks_for_the_take_down_and_keeps_its_record(
 #[test]
 fn a_directory_with_a_file_open_for_writing_in_it_is_renamed_and_the_close_is_written() {
     let operations = OperationsFixture::new();
-    operations.fixture.show_onedrive_directory("old");
-    let copy = operations.fixture.show_onedrive_file("old/doc.txt", b"the copy").local_item_id;
+    operations.fixture.show_cloud_directory("old");
+    let copy = operations.fixture.show_cloud_file("old/doc.txt", b"the copy").local_item_id;
     operations.fixture.land_copy(copy, b"the copy");
     let opened = operations.run(move |operations| operations.open_to_write(copy)).unwrap();
     assert_eq!(operations.rename("old", "new"), Ok(()));

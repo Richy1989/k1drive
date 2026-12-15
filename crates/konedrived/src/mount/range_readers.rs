@@ -1,10 +1,10 @@
 //! The files being read as ranges: a file that is not downloaded is read by fetching the
-//! bytes asked for from OneDrive, and while it is read it goes before the background
+//! bytes asked for from the cloud, and while it is read it goes before the background
 //! downloads.
 //!
 //! [`RangeReaders`] holds one reader per file that is read this way: the slot of the
 //! account's pool it holds, as a file being opened does, how many of its reads wait for
-//! OneDrive now, and until when it still counts as read after the last of them
+//! the cloud now, and until when it still counts as read after the last of them
 //! ([`READ_LINGERS`]). While a slot is held no pinned or other background download starts, so
 //! what the user reads goes first. A timer of its own lets each reader go: never while a read
 //! is in flight, and only once it lingered out.
@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use konedrive_graph::pool::{Class, Size, Slot, TransferPool};
+use konedrive_cloud::transfer_pool::{Class, Size, Slot, TransferPool};
 use tokio::time::Instant;
 
 /// How long after its last read a file still counts as being read: the background downloads
@@ -26,14 +26,14 @@ use tokio::time::Instant;
 pub(super) const READ_LINGERS: Duration = Duration::from_secs(2);
 
 /// A file being read as ranges: the pool's slot held for it, how many of its reads wait for
-/// OneDrive now, and until when it counts as read after the last of them.
+/// the cloud now, and until when it counts as read after the last of them.
 struct RangeReader {
     _slot: Slot,
     in_flight: usize,
     lingers_until: Instant,
 }
 
-/// The files being read as ranges, by OneDrive id.
+/// The files being read as ranges, by the cloud id.
 pub(super) struct RangeReaders {
     readers: Mutex<HashMap<String, RangeReader>>,
     pool: Arc<TransferPool>,
@@ -45,12 +45,12 @@ pub(super) struct RangeReaders {
 /// dropped.
 pub(super) struct ActiveRangeRead {
     range_readers: Arc<RangeReaders>,
-    onedrive_id: String,
+    cloud_id: String,
 }
 
 impl Drop for ActiveRangeRead {
     fn drop(&mut self) {
-        if let Some(reader) = crate::panic::lock(&self.range_readers.readers).get_mut(&self.onedrive_id) {
+        if let Some(reader) = crate::panic::lock(&self.range_readers.readers).get_mut(&self.cloud_id) {
             reader.in_flight = reader.in_flight.saturating_sub(1);
             reader.lingers_until = Instant::now() + READ_LINGERS;
         }
@@ -67,7 +67,7 @@ impl RangeReaders {
         crate::panic::lock(&self.readers).get_mut(id).map(|reader| reader.in_flight += 1).is_some()
     }
 
-    /// The OneDrive file `id` is being read: the pool is held for it as for a file being
+    /// The cloud file `id` is being read: the pool is held for it as for a file being
     /// opened, for as long as what this returns lives and [`READ_LINGERS`] after its last
     /// read.
     pub(super) async fn begin_read(self: &Arc<Self>, id: &str) -> ActiveRangeRead {
@@ -80,7 +80,7 @@ impl RangeReaders {
                 self.runtime.spawn(Arc::clone(self).expire_reader(id.to_owned()));
             }
         }
-        ActiveRangeRead { range_readers: Arc::clone(self), onedrive_id: id.to_owned() }
+        ActiveRangeRead { range_readers: Arc::clone(self), cloud_id: id.to_owned() }
     }
 
     /// The timer of the reader of `id`: lets the reader, and its slot, go once no read of it

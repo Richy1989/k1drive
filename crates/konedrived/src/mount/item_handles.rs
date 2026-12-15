@@ -43,8 +43,8 @@ use super::item_download_states::{is_whole_download_due, FileReading};
 #[derive(Clone)]
 pub(super) enum OpenItemFile {
     /// Opened to be read while its content was not on disk: nothing of it is in the
-    /// backing directory. Read as ranges from OneDrive, of the content it was opened as:
-    /// once the row's local content is another (a listing's step took OneDrive's new
+    /// backing directory. Read as ranges from the cloud, of the content it was opened as:
+    /// once the row's local content is another (a listing's step took the cloud's new
     /// content), a read through this handle is `ESTALE`, never bytes of the new content at
     /// the old size. Its own count of the bytes read as ranges says when the whole
     /// download of that content is due.

@@ -7,18 +7,19 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use konedrive_graph::drive::DriveClient;
+use konedrive_cloud::CloudDrive;
 
 use super::registry::Registry;
 use crate::account::FolderAccount;
 use crate::conditions::running::{Clock, SystemClock};
 use crate::config::ConfigStore;
 use crate::desktop::baloo::Baloo;
-use crate::content_source::graph_source::GraphSource;
+use crate::cloud_service::DriveConnection;
+use crate::content_source::cloud_source::CloudSource;
 use crate::content_source::source::ContentSource;
 use crate::listing::listing_poller::Schedule;
 
-/// Where a OneDrive folder's own files live.
+/// Where a cloud folder's own files live.
 #[derive(Debug, Clone)]
 pub struct SyncPaths {
     pub tree_db: PathBuf,
@@ -40,11 +41,11 @@ pub struct Persist {
     pub record: std::path::PathBuf,
 }
 
-/// The drive a folder registered while signed in shows, and where the daemon keeps what it
-/// knows of it.
+/// The drive a folder registered while signed in shows, as the folder opens it, and where
+/// the daemon keeps what it knows of it.
 #[derive(Clone)]
-pub struct OneDrive {
-    pub(crate) drive: DriveClient,
+pub struct Cloud {
+    pub(crate) connection: DriveConnection,
     pub(crate) paths: SyncPaths,
 }
 
@@ -62,22 +63,22 @@ pub struct Transfers {
 
 impl Default for Transfers {
     fn default() -> Self {
-        Self { ceiling: konedrive_graph::pool::DEFAULT_CEILING, large: konedrive_graph::pool::DEFAULT_LARGE, download_after: crate::config::DOWNLOAD_AFTER }
+        Self { ceiling: konedrive_cloud::transfer_pool::DEFAULT_CEILING, large: konedrive_cloud::transfer_pool::DEFAULT_LARGE, download_after: crate::config::DOWNLOAD_AFTER }
     }
 }
 
 /// Where a folder's files are filled from.
 pub(crate) trait Sources: Send + Sync {
     /// The source of a folder that shows `drive`.
-    fn onedrive(&self, drive: &DriveClient) -> Arc<dyn ContentSource>;
+    fn cloud(&self, drive: &Arc<dyn CloudDrive>) -> Arc<dyn ContentSource>;
 }
 
-/// The daemon's source: Graph.
+/// The daemon's source: the drive itself.
 pub(crate) struct RealSources;
 
 impl Sources for RealSources {
-    fn onedrive(&self, drive: &DriveClient) -> Arc<dyn ContentSource> {
-        Arc::new(GraphSource::new(drive.clone()))
+    fn cloud(&self, drive: &Arc<dyn CloudDrive>) -> Arc<dyn ContentSource> {
+        Arc::new(CloudSource::new(Arc::clone(drive)))
     }
 }
 
@@ -92,11 +93,11 @@ pub struct Wiring {
     /// The account's entry in `config.toml`.
     pub(crate) persist: Persist,
     /// `None`: the account has no drive, and no folder can be registered for it.
-    pub(crate) onedrive: Option<OneDrive>,
-    /// Keeps KDE's Baloo indexer out of a fresh OneDrive folder, and lets a forgotten one
+    pub(crate) cloud: Option<Cloud>,
+    /// Keeps KDE's Baloo indexer out of a fresh account's folder, and lets a forgotten one
     /// back in (`desktop::baloo`). Only `main` gives the real `balooctl6`.
     pub(crate) baloo: Baloo,
-    /// How often a OneDrive folder is synced.
+    /// How often a cloud folder is synced.
     pub(crate) schedule: Schedule,
     pub(crate) transfers: Transfers,
     pub(crate) sources: Arc<dyn Sources>,
@@ -109,7 +110,7 @@ pub struct Wiring {
 }
 
 impl Wiring {
-    /// The wiring of the daemon for what has only one real answer: Graph as the source,
+    /// The wiring of the daemon for what has only one real answer: the drive as the source,
     /// the system's clock, the default schedule
     /// and transfer limits, and no Baloo. The caller sets what its account has.
     pub fn new(registry: Arc<Registry>, account: Arc<dyn FolderAccount>, persist: Persist) -> Self {
@@ -117,7 +118,7 @@ impl Wiring {
             registry,
             account,
             persist,
-            onedrive: None,
+            cloud: None,
             baloo: Baloo::disabled(),
             schedule: Schedule::default(),
             transfers: Transfers::default(),

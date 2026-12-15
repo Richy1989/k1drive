@@ -196,12 +196,12 @@ impl RowsAndDisk<'_, '_> {
                 };
                 // The file the landing linked: of the recorded size and time, and marked as
                 // the whole copy of the item, as a landing marks its file before it links it.
-                let onedrive_id = item_row.as_ref().and_then(|row| row.onedrive_item.as_ref()).map(|reference| reference.item_id.as_str());
+                let cloud_id = item_row.as_ref().and_then(|row| row.cloud_item.as_ref()).map(|reference| reference.item_id.as_str());
                 let entry = match self.find_path(place)?.map(|path| (self.read_metadata(&path), path)) {
                     None => LinkedEntry::Nothing,
                     Some((Ok(metadata), path)) => {
                         let is_of_recorded_content = metadata.is_file() && metadata.size() == content.size() && metadata.mtime() == content.mtime().0;
-                        let is_marked_as_the_copy = onedrive_id.is_some_and(|onedrive_id| DiskMarks::read(&self.backing_directory.resolve_path(&path)).is_downloaded_copy_of(onedrive_id));
+                        let is_marked_as_the_copy = cloud_id.is_some_and(|cloud_id| DiskMarks::read(&self.backing_directory.resolve_path(&path)).is_downloaded_copy_of(cloud_id));
                         if is_of_recorded_content && is_marked_as_the_copy {
                             LinkedEntry::FileOfRecordedContent
                         } else {

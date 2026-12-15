@@ -3,14 +3,14 @@
 //! the session is cancelled or found gone. A session is abandoned when the bytes it was
 //! sending are not the file's any more, when its item's row goes, when the item's binding
 //! moves, and when its address comes for an item that cannot have it. Its address is no
-//! fact of an item: it is what is left to do in OneDrive once the item's memory of the
+//! fact of an item: it is what is left to do in the cloud once the item's memory of the
 //! session is gone, so that the empty file of a new file's session does not hold a name
-//! until OneDrive ends the session by itself.
+//! until the cloud ends the session by itself.
 //!
-//! *Voided by:* OneDrive's answer to the cancel — cancelled, or no such session —, which
+//! *Voided by:* the cloud's answer to the cancel — cancelled, or no such session —, which
 //! the loop that sends the cancels gives ([`forget_cancellation`], by
 //! `StepMemory::forget_upload_session_cancellation`), and by nothing else: a cancel that
-//! fails stays and is sent again, and a session OneDrive ended by itself answers the next
+//! fails stays and is sent again, and a session the cloud ended by itself answers the next
 //! cancel that it is gone.
 
 use rusqlite::{params, Connection};
@@ -21,7 +21,7 @@ use crate::model::{ItemPlace, LocalItemId};
 use crate::TreeError;
 
 /// The table: an address once, in the order the sessions were abandoned, each with the
-/// place its empty file holds in OneDrive when it has one, found by that place.
+/// place its empty file holds in the cloud when it has one, found by that place.
 pub(super) fn schema() -> &'static str {
     "CREATE TABLE upload_session_cancellations (
          cancellation_order INTEGER PRIMARY KEY AUTOINCREMENT, address TEXT NOT NULL UNIQUE,

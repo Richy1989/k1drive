@@ -43,7 +43,7 @@ pub(crate) struct V1Config {
     /// there.
     #[serde(default)]
     pub(crate) sync_root_baloo_excluded: bool,
-    /// The drive a OneDrive folder was listed from, recorded
+    /// The drive a cloud folder was listed from, recorded
     /// when its sync first learns it, so the check that the account signed
     /// in is still that drive's survives a tree store rebuilt empty.
     /// Empty until then, and in a

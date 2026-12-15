@@ -1,5 +1,5 @@
 //! Changes made at random, from a seed: of the folder, each through the store's own
-//! operation for a write of the mount, and of OneDrive, as a listing then says them. Made
+//! operation for a write of the mount, and of the cloud, as a listing then says them. Made
 //! by hand, with a random source of a few lines: no crate is needed for it.
 //!
 //! The names come from a small set, so that the two sides come to one name often: names
@@ -7,10 +7,10 @@
 //! beside that: exchanges of two names, saves over a file, a directory removed with what is
 //! in it, moves of directories into one another.
 
-use crate::model::{ContentPresence, ContentVersion, Item, ItemKind, ItemPlace, Kind, LocalItemId, LocalVersionChange};
+use crate::model::{ContentPresence, ContentVersion, Item, ItemKind, ItemPlace, CloudItemKind, LocalItemId, LocalVersionChange};
 use crate::{TreeError, TreeStore};
 
-use super::drive::{DriveItem, OneDriveChanges, ROOT_ID};
+use super::drive::{DriveItem, CloudChanges, ROOT_ID};
 use super::step_stand_in::is_name_ignored;
 
 /// A random source: xorshift64*, from a seed.
@@ -60,11 +60,11 @@ pub(crate) struct RandomChanges {
     number: u64,
     /// Whether names the upload rules ignore are given in the folder.
     pub(crate) gives_ignored_names: bool,
-    /// Whether OneDrive comes to have items the folder cannot show.
+    /// Whether the cloud comes to have items the folder cannot show.
     pub(crate) makes_items_the_folder_cannot_show: bool,
     /// Every change that was made, in words: what a failure is read by.
     pub(crate) said: Vec<String>,
-    /// The items of OneDrive the folder's last changes moved, removed or wrote into: the
+    /// The items of the cloud the folder's last changes moved, removed or wrote into: the
     /// other client changes one of them now and then, so that the two sides meet in one
     /// item and not only in one name.
     touched_here: Vec<String>,
@@ -93,12 +93,12 @@ impl RandomChanges {
     }
 
     /// A content no item has yet, as `(size, mtime)`; or, now and then, the size of one
-    /// OneDrive has with another time (another content of that size), or both of one
-    /// OneDrive has (the same content).
+    /// the cloud has with another time (another content of that size), or both of one
+    /// the cloud has (the same content).
     fn content(&mut self, rows: &[Item]) -> (u64, i64) {
-        let in_onedrive: Vec<(u64, i64)> = rows.iter().filter_map(|row| row.onedrive.as_ref()?.content.as_ref()).map(|content| (content.size(), content.mtime().0)).collect();
+        let in_cloud: Vec<(u64, i64)> = rows.iter().filter_map(|row| row.cloud.as_ref()?.content.as_ref()).map(|content| (content.size(), content.mtime().0)).collect();
         let fresh = (100 + self.next_number(), 5000 + self.number as i64);
-        match (self.random.below(10), self.random.pick(&in_onedrive).copied()) {
+        match (self.random.below(10), self.random.pick(&in_cloud).copied()) {
             (0, Some((size, _))) => (size, fresh.1),
             (1 | 2, Some(same)) => same,
             _ => fresh,
@@ -124,7 +124,7 @@ impl RandomChanges {
             62..77 | 83..89 => file,
             _ => None,
         };
-        self.touched_here.extend(touched.and_then(|touched| touched.onedrive_item.as_ref()).map(|touched| touched.item_id.as_str().to_owned()));
+        self.touched_here.extend(touched.and_then(|touched| touched.cloud_item.as_ref()).map(|touched| touched.item_id.as_str().to_owned()));
         let (said, changes): (String, Vec<LocalVersionChange>) = match (kind_of_change, item, file) {
             (0..20, _, _) => (format!("makes the file {directory}/{name} of {size} bytes at {mtime}"), vec![LocalVersionChange::Made { kind: ItemKind::File, place, content: made_content, is_name_ignored: is_ignored, replaced: None }]),
             (20..30, _, _) => (format!("makes the directory {directory}/{name}"), vec![LocalVersionChange::Made { kind: ItemKind::Directory, place, content: None, is_name_ignored: is_ignored, replaced: None }]),
@@ -166,7 +166,7 @@ impl RandomChanges {
             }
             (92..94, Some(item), _) => {
                 // "Always keep on this device", on a file or on a directory with all in it.
-                if let Some(pinned) = &item.onedrive_item {
+                if let Some(pinned) = &item.cloud_item {
                     store.set_pin(pinned.item_id.as_str(), true).unwrap();
                     self.said.push(format!("here: pins {} ({})", item.local_item_id, name_here(item)));
                 }
@@ -237,11 +237,11 @@ impl RandomChanges {
     ///   client makes, which the folder cannot show.
     /// - Another client removes a directory in which the user makes a file, and out of
     ///   which the user moves one.
-    pub(crate) fn make_case_on_purpose(&mut self, store: &mut TreeStore, drive: &mut OneDriveChanges) {
+    pub(crate) fn make_case_on_purpose(&mut self, store: &mut TreeStore, drive: &mut CloudChanges) {
         let (case, number) = (self.random.below(8), self.next_number());
         let rows = store.item_store().list_items().unwrap();
-        let in_onedrive = |row: &Item| row.onedrive_item.as_ref().map(|item| item.item_id.as_str().to_owned()).filter(|id| drive.items.contains_key(id));
-        let shown_directories: Vec<(LocalItemId, String)> = rows.iter().filter(|row| row.kind == ItemKind::Directory && row.local.is_some() && row.local_item_id != LocalItemId::ROOT).filter_map(|row| Some((row.local_item_id, in_onedrive(row)?))).collect();
+        let in_cloud = |row: &Item| row.cloud_item.as_ref().map(|item| item.item_id.as_str().to_owned()).filter(|id| drive.items.contains_key(id));
+        let shown_directories: Vec<(LocalItemId, String)> = rows.iter().filter(|row| row.kind == ItemKind::Directory && row.local.is_some() && row.local_item_id != LocalItemId::ROOT).filter_map(|row| Some((row.local_item_id, in_cloud(row)?))).collect();
         let make_file = |store: &mut TreeStore, directory: LocalItemId, name: String| {
             let content = Some(ContentVersion::ChangedHere { size: 100 + number, mtime: 5000 + number as i64, mtime_nsec: 5, change_count: 1 });
             store.item_store().apply(&LocalVersionChange::Made { kind: ItemKind::File, place: ItemPlace { parent_local_item_id: directory, name: name.into() }, content, is_name_ignored: false, replaced: None }).map(|_| ())
@@ -264,7 +264,7 @@ impl RandomChanges {
             }
             (1, _) if self.makes_items_the_folder_cannot_show => {
                 let name = format!("s{number}");
-                if drive.put(&format!("X{number}"), DriveItem { is_placed: false, ..DriveItem::new(ROOT_ID, &name, Kind::Folder, None) }) {
+                if drive.put(&format!("X{number}"), DriveItem { is_placed: false, ..DriveItem::new(ROOT_ID, &name, CloudItemKind::Directory, None) }) {
                     self.said.push(format!("OneDrive: makes the directory X{number} at {name}, which the folder cannot show, on purpose"));
                     let made = store.item_store().apply(&LocalVersionChange::Made { kind: ItemKind::Directory, place: ItemPlace { parent_local_item_id: LocalItemId::ROOT, name: name.clone().into() }, content: None, is_name_ignored: false, replaced: None });
                     if let Ok(directory) = made {
@@ -274,7 +274,7 @@ impl RandomChanges {
                 }
             }
             (2, Some((directory, id))) => {
-                let moved_out = rows.iter().find(|row| row.kind == ItemKind::File && row.onedrive.is_some() && row.local.as_ref().and_then(|local| local.place.as_ref()).is_some_and(|place| place.parent_local_item_id == directory));
+                let moved_out = rows.iter().find(|row| row.kind == ItemKind::File && row.cloud.is_some() && row.local.as_ref().and_then(|local| local.place.as_ref()).is_some_and(|place| place.parent_local_item_id == directory));
                 let made = make_file(store, directory, format!("own{number}"));
                 self.say_unless_refused(format!("makes the file {directory}/own{number}, on purpose"), made);
                 if let Some(moved_out) = moved_out {
@@ -296,15 +296,15 @@ impl RandomChanges {
         }
     }
 
-    /// One change of OneDrive, made in `drive`, which says it in its next listing.
-    pub(crate) fn change_onedrive(&mut self, drive: &mut OneDriveChanges) {
+    /// One change of the cloud, made in `drive`, which says it in its next listing.
+    pub(crate) fn change_cloud(&mut self, drive: &mut CloudChanges) {
         let ids: Vec<String> = drive.items.keys().cloned().collect();
-        let directories: Vec<String> = std::iter::once(ROOT_ID.to_owned()).chain(drive.items.iter().filter(|(_, item)| item.kind == Kind::Folder).map(|(id, _)| id.clone())).collect();
-        let files: Vec<String> = drive.items.iter().filter(|(_, item)| item.kind == Kind::File).map(|(id, _)| id.clone()).collect();
+        let directories: Vec<String> = std::iter::once(ROOT_ID.to_owned()).chain(drive.items.iter().filter(|(_, item)| item.kind == CloudItemKind::Directory).map(|(id, _)| id.clone())).collect();
+        let files: Vec<String> = drive.items.iter().filter(|(_, item)| item.kind == CloudItemKind::File).map(|(id, _)| id.clone()).collect();
         let directory = self.random.pick(&directories).cloned().unwrap_or_else(|| ROOT_ID.to_owned());
         let name = self.name(false);
         let (size, mtime) = (300 + self.next_number(), 9000 + self.number as i64);
-        // Every other time, an item the folder touched since, where OneDrive still has one.
+        // Every other time, an item the folder touched since, where the cloud still has one.
         let touched: Vec<String> = self.touched_here.iter().filter(|touched| drive.items.contains_key(*touched)).cloned().collect();
         let touched_files: Vec<String> = touched.iter().filter(|touched| files.contains(touched)).cloned().collect();
         let meets = self.random.below(2) == 0;
@@ -312,13 +312,13 @@ impl RandomChanges {
         match (self.random.below(100), self.random.pick(&ids).cloned(), self.random.pick(&files).cloned()) {
             (0..20, _, _) => {
                 let id = format!("X{}", self.next_number());
-                if drive.put(&id, DriveItem::new(&directory, &name, Kind::File, Some((size, mtime)))) {
+                if drive.put(&id, DriveItem::new(&directory, &name, CloudItemKind::File, Some((size, mtime)))) {
                     self.said.push(format!("OneDrive: makes the file {id} at {directory}/{name} of {size} bytes at {mtime}"));
                 }
             }
             (20..32, _, _) => {
                 let id = format!("X{}", self.next_number());
-                if drive.put(&id, DriveItem::new(&directory, &name, Kind::Folder, None)) {
+                if drive.put(&id, DriveItem::new(&directory, &name, CloudItemKind::Directory, None)) {
                     self.said.push(format!("OneDrive: makes the directory {id} at {directory}/{name}"));
                 }
             }

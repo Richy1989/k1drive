@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use konedrive_graph::drive::DriveQuota;
+use konedrive_cloud::{Quota as CloudQuota, QuotaState};
 
 use super::*;
 use crate::account::state::WritesRefusal;
@@ -79,7 +79,7 @@ fn a_folder_whose_sync_does_not_run_holds_what_is_unsent_by_switching_its_kept_m
 
 /// A restore's request sent before the folder's mount was taken down is still in flight:
 /// the take-down took the parts the sync kept, not the service's count, so the switch to
-/// read-only of the folder says so, and the account keeps its token until OneDrive answered.
+/// read-only of the folder says so, and the account keeps its token until the cloud answered.
 #[test]
 fn a_folder_taken_down_under_a_restore_says_its_request_is_in_flight() {
     let fixture = ItemFixture::new();
@@ -138,14 +138,14 @@ async fn a_folder_that_is_not_up_only_takes_the_mode() {
     assert!(!service.has_request_in_flight());
 }
 
-/// Whether a request that changes OneDrive is in flight is read from the running steps of
+/// Whether a request that changes the cloud is in flight is read from the running steps of
 /// the view: a step that sends content or metadata is one, a download or a step towards the
 /// folder is none; and from its restore requests: a restore's request is one. It takes no
 /// lock of the folder: asked here while the folder is held.
 #[test]
-fn a_request_is_in_flight_while_a_step_towards_onedrive_runs() {
+fn a_request_is_in_flight_while_a_step_towards_cloud_runs() {
     let fixture = ItemFixture::new();
-    let file = fixture.show_onedrive_file("a.txt", b"content");
+    let file = fixture.show_cloud_file("a.txt", b"content");
     fixture.runtime().block_on(async {
         let (service, _clock) = make_service();
         let kept = make_kept_parts(&fixture);
@@ -178,9 +178,9 @@ fn a_quota_the_account_read_is_applied_to_the_running_sync_and_wakes_the_plan() 
         let kept = make_kept_parts(&fixture);
         let mount = Arc::clone(&kept.mount);
         publish_running_view(&service, &fixture, kept);
-        assert!(!fixture.onedrive_space.is_full());
-        service.quota_read(&DriveQuota { total: 100, used: 100, remaining: Some(0), state: "exceeded".into(), ..DriveQuota::default() });
-        assert!(fixture.onedrive_space.is_full(), "who reads the quota applies it");
+        assert!(!fixture.cloud_space.is_full());
+        service.quota_read(&CloudQuota { total: 100, used: 100, remaining: Some(0), state: QuotaState::Exceeded });
+        assert!(fixture.cloud_space.is_full(), "who reads the quota applies it");
         assert!(fixture.sync_plan_wake.wait().await.contains(&WakeCause::QuotaRead));
         end_scene(&service, mount).await;
     });

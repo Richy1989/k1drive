@@ -4,7 +4,7 @@
 //!
 //! Each is one change of the folder's state ([`SyncService::change`]): what `Folder` was,
 //! what it is now, and the sync started that the new state needs. A folder that is up
-//! shows OneDrive through its mount, which its first sync makes (`start_stop`).
+//! shows the cloud through its mount, which its first sync makes (`start_stop`).
 
 use std::path::Path;
 
@@ -61,7 +61,7 @@ impl SyncService {
         check_standing(stopped.folder())?;
         self.require_sign_in()?;
         check_absent(stopped.folder())?;
-        if self.wiring.onedrive.is_none() {
+        if self.wiring.cloud.is_none() {
             return Err(SyncError::Unsupported { path: None, why: "no drive is configured for this account, so there is nothing to show in a folder".into() });
         }
         let _registering = self.wiring.registry.registering.lock().await;
@@ -111,7 +111,7 @@ impl SyncService {
     /// The folder is up, and published, only once it is registered: a call that fails
     /// leaves no folder behind that would make every retry answer "already registered".
     async fn register(&self, stopped: &mut Stopped<'_>, path: &Path) -> Result<(), SyncError> {
-        // A OneDrive folder remembers its account's drive (`docs/design/accounts.md` §6.3):
+        // An account's folder remembers its account's drive (`docs/design/accounts.md` §6.3):
         // one forgotten by another account is that account's files, and a
         // folder carrying a root id may be registered again without being
         // empty — so it is refused unless the drive is this account's, or
@@ -145,7 +145,7 @@ impl SyncService {
         let mut kept = stopped.folder().record().map(|record| record.kept.clone()).unwrap_or_default();
         if kept.source.is_none() {
             // Files are downloaded from the drive from the folder's first bring-up on.
-            kept.source = self.drive().map(|drive| self.wiring.sources.onedrive(drive));
+            kept.source = self.drive().map(|drive| self.wiring.sources.cloud(drive));
         }
         let record = Record { root, baloo, kept };
         stopped.folder_mut().is = Is::Up(Up { record, sync: Sync::Stopped(Why::NotStarted), take_down_try: None });
@@ -155,7 +155,7 @@ impl SyncService {
         self.start_sync(stopped).await;
     }
 
-    /// A OneDrive folder is kept out of Baloo, unless it — or
+    /// An account's folder is kept out of Baloo, unless it — or
     /// a directory above it — is excluded already, in which case nothing
     /// is added and nothing this daemon did not add is ever taken off
     /// (a Forget). A folder brought back up that `config.toml`
@@ -290,7 +290,7 @@ impl SyncService {
         }
     }
 
-    /// Whether a folder brought back shows OneDrive (`SY6`). One that is up, or recorded
+    /// Whether a folder brought back shows the cloud (`SY6`). One that is up, or recorded
     /// with a `source` that was read, does. A folder held with a `source` that could not
     /// be read never comes up on a guess: `config.toml` says — the file as it is now, read
     /// again, so that a word corrected while the daemon runs counts — and a word that is

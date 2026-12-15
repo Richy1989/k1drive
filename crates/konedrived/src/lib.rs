@@ -10,7 +10,7 @@ pub(crate) mod local;
 pub(crate) mod sync_parts;
 pub mod mount;
 pub(crate) mod folder_steps;
-pub(crate) mod onedrive_steps;
+pub(crate) mod cloud_steps;
 pub(crate) mod listing;
 pub mod desktop;
 pub(crate) mod sync_plan_task;
@@ -23,6 +23,9 @@ pub mod dbus;
 
 /// Not a layer: the wall clock, read in one place.
 pub(crate) mod clock;
+
+/// Not a layer: the cloud services built into the program, which every layer may name.
+pub mod cloud_service;
 
 /// Not a layer: what a caught panic said, and a lock taken after one.
 pub mod panic;

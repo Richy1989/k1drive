@@ -1,4 +1,4 @@
-//! What the folder's sync last ran into ([`SyncTrouble`]): what a cycle with OneDrive failed
+//! What the folder's sync last ran into ([`SyncTrouble`]): what a cycle with the cloud failed
 //! on ([`CycleError`], which `listing::listing_cycle` returns), or why the sync could not
 //! start. Held in the snapshot; `blocking` trouble makes `RootState` read `error`, the rest
 //! is said in `LastError` and retried. Their sentences are `crate::sentences`'s.
@@ -7,7 +7,7 @@ use konedrive_tree::TreeError;
 
 use super::folder_trouble::FolderTrouble;
 
-/// What a cycle with OneDrive failed on.
+/// What a cycle with the cloud failed on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum CycleError {
     SignedOut,
@@ -18,12 +18,12 @@ pub(crate) enum CycleError {
     /// (`docs/design/accounts.md` §6.1); that account's label. Two folders of one drive would
     /// download everything twice.
     DriveTaken(String),
-    /// OneDrive cannot be reached: what the request ran into.
+    /// The cloud cannot be reached: what the request ran into.
     Offline(String),
     /// A failure of the tree store, in its own words ("the tree store: …"), that ends
     /// the cycle and stops the folder.
     Store(String),
-    /// What OneDrive answered could not be written into the folder: why.
+    /// What the cloud answered could not be written into the folder: why.
     Apply(String),
     Cancelled,
 }
@@ -40,7 +40,7 @@ impl CycleError {
     }
 
     /// The kind of trouble this is for the account's overall state: only
-    /// [`Offline`](CycleError::Offline) is OneDrive out of reach.
+    /// [`Offline`](CycleError::Offline) is the cloud out of reach.
     pub(crate) fn kind(&self) -> TroubleKind {
         match self {
             CycleError::Offline(_) => TroubleKind::Unreachable,
@@ -58,7 +58,7 @@ impl From<TreeError> for CycleError {
 /// What the folder's sync last ran into.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SyncTrouble {
-    /// A cycle with OneDrive failed.
+    /// A cycle with the cloud failed.
     Cycle(CycleError),
     /// The sync could not start, or a fault took its mount down: blocking until a start
     /// stays up.
@@ -86,7 +86,7 @@ impl SyncTrouble {
 /// The kinds of trouble that the account's overall state tells apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TroubleKind {
-    /// OneDrive cannot be reached: the account reads offline when nothing else is wrong.
+    /// The cloud cannot be reached: the account reads offline when nothing else is wrong.
     Unreachable,
     /// Anything else.
     Other,

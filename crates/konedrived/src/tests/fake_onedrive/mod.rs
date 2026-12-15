@@ -1,13 +1,11 @@
-//! A fake OneDrive for the daemon's tests (`listing/`, `mount/`, `onedrive_steps/`, `account_folder/`) and the VM
-//! suite (built with `fault-injection`): an in-memory drive behind a
-//! wiremock server, answering the requests `DriveClient` makes as Graph
-//! documents them — `If-Match` on eTag or cTag, `409` on a name taken
-//! (without case), a folder's cTag changing with anything below it, deletes
-//! to a recycle bin, upload sessions with `Content-Range` — a new file's
-//! session holding its name with an empty file until it completes or
-//! is cancelled, as OneDrive's does. It serves the drive's notification
-//! endpoint and a local Engine.IO / Socket.IO websocket that sends a `notification` event
-//! whenever the drive changes. Never a real network.
+//! A fake OneDrive for the daemon's tests (`listing/`, `mount/`, `cloud_steps/`, `account_folder/`)
+//! and the VM suite (built with `fault-injection`): an in-memory drive behind a wiremock server,
+//! answering the requests `DriveClient` makes as Graph documents them — `If-Match` on eTag or cTag,
+//! `409` on a name taken (without case), a folder's cTag changing with anything below it, deletes
+//! to a recycle bin, upload sessions with `Content-Range` — a new file's session holding its name
+//! with an empty file until it completes or is cancelled, as OneDrive's does. It serves the drive's
+//! notification endpoint and a local Engine.IO / Socket.IO websocket that sends a `notification`
+//! event whenever the drive changes. Never a real network.
 
 mod sockets;
 
@@ -21,10 +19,10 @@ use url::Url;
 use wiremock::matchers::any;
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
-use konedrive_graph::drive::item::format_graph_time;
-use konedrive_graph::drive::{DriveClient, RetryPolicy};
-use konedrive_graph::quickxor::QuickXor;
-use konedrive_graph::token::StaticToken;
+use konedrive_onedrive::drive::item::format_graph_time;
+use konedrive_onedrive::drive::{DriveClient, RetryPolicy};
+use konedrive_onedrive::quickxor::QuickXor;
+use konedrive_oauth::token::StaticToken;
 
 pub(crate) use sockets::FakeSockets;
 
@@ -39,8 +37,8 @@ pub struct FakeItem {
     pub content: Vec<u8>,
     pub hash: Option<String>,
     pub size: u64,
-    pub etag: String,
-    pub ctag: String,
+    pub item_tag: String,
+    pub content_tag: String,
     pub mtime: i64,
 }
 
@@ -56,13 +54,21 @@ struct Session {
     mtime: i64,
     /// For an existing item, the cTag its content had when the session was opened: a
     /// change of the content meanwhile ends the session.
-    opened_on_ctag: Option<String>,
+    opened_on_content_tag: Option<String>,
 }
 
 pub(crate) fn qx(content: &[u8]) -> String {
     let mut hasher = QuickXor::new();
     hasher.update(content);
     hasher.finish_base64()
+}
+
+/// OneDrive's implementation over a client that reaches no server: for a decision that
+/// asks the drive only what it says without the network (its hash, its preconditions).
+#[cfg(test)]
+pub(crate) fn unreached_drive() -> Arc<dyn konedrive_cloud::CloudDrive> {
+    let base = Url::parse("http://127.0.0.1:9/").expect("an address");
+    Arc::new(konedrive_onedrive::OneDrive::new(DriveClient::new(base, Arc::new(StaticToken::new("T")), &HttpClient::direct())))
 }
 
 fn error(status: u16, code: &str) -> ResponseTemplate {
@@ -197,8 +203,8 @@ impl Cloud {
             content: content.to_vec(),
             hash: Some(qx(content)),
             size: content.len() as u64,
-            etag: format!("e-{id}"),
-            ctag: format!("c-{id}"),
+            item_tag: format!("e-{id}"),
+            content_tag: format!("c-{id}"),
             mtime: 0,
         });
     }
@@ -243,34 +249,34 @@ impl Cloud {
     fn touch_above(&mut self, parent: Option<String>) {
         let mut at = parent;
         while let Some(id) = at {
-            let ctag = self.tag("c", &id);
+            let content_tag = self.tag("c", &id);
             let Some(folder) = self.items.get_mut(&id) else { break };
-            folder.ctag = ctag;
+            folder.content_tag = content_tag;
             at = folder.parent.clone();
         }
     }
 
     /// An edit made in OneDrive (another device).
     pub fn edit(&mut self, id: &str, content: &[u8]) {
-        let (etag, ctag) = (self.tag("e", id), self.tag("c", id));
+        let (item_tag, content_tag) = (self.tag("e", id), self.tag("c", id));
         let item = self.items.get_mut(id).expect("no such item");
         item.content = content.to_vec();
         item.hash = Some(qx(content));
         item.size = content.len() as u64;
-        item.etag = etag;
-        item.ctag = ctag;
+        item.item_tag = item_tag;
+        item.content_tag = content_tag;
         let parent = item.parent.clone();
         self.touch_above(parent);
     }
 
     /// A rename or move made in OneDrive.
     pub fn rename(&mut self, id: &str, parent: &str, name: &str) {
-        let etag = self.tag("e", id);
+        let item_tag = self.tag("e", id);
         let old = self.items[id].parent.clone();
         let item = self.items.get_mut(id).expect("no such item");
         item.name = name.into();
         item.parent = Some(parent.into());
-        item.etag = etag;
+        item.item_tag = item_tag;
         self.touch_above(old);
         self.touch_above(Some(parent.into()));
     }
@@ -404,15 +410,15 @@ impl Cloud {
     /// show it as nothing, and it holds its name all the same.
     pub fn add_notebook(&mut self, id: &str, parent: &str, name: &str) {
         self.notebooks.insert(id.to_owned());
-        self.add(FakeItem { id: id.into(), parent: Some(parent.into()), name: name.into(), folder: false, content: Vec::new(), hash: None, size: 0, etag: format!("e-{id}"), ctag: format!("c-{id}"), mtime: 0 });
+        self.add(FakeItem { id: id.into(), parent: Some(parent.into()), name: name.into(), folder: false, content: Vec::new(), hash: None, size: 0, item_tag: format!("e-{id}"), content_tag: format!("c-{id}"), mtime: 0 });
     }
 
     fn json(&self, item: &FakeItem) -> Value {
         let mut value = json!({
             "id": item.id,
             "name": item.name,
-            "eTag": item.etag,
-            "cTag": item.ctag,
+            "eTag": item.item_tag,
+            "cTag": item.content_tag,
             "size": item.size,
             "fileSystemInfo": { "lastModifiedDateTime": format_graph_time(item.mtime) },
         });
@@ -444,7 +450,7 @@ impl Cloud {
     /// Whether `if_match` lets a change of `item` through: OneDrive takes its eTag or its
     /// cTag (measured on OneDrive personal, 2026-10-14).
     fn guard(item: &FakeItem, if_match: Option<&str>) -> bool {
-        if_match.is_none_or(|tag| tag == item.etag || tag == item.ctag)
+        if_match.is_none_or(|tag| tag == item.item_tag || tag == item.content_tag)
     }
 
     fn below(&self, id: &str) -> Vec<String> {
@@ -580,8 +586,8 @@ impl Cloud {
             return error(409, "nameAlreadyExists");
         }
         let id = self.new_id();
-        let (etag, ctag) = (self.tag("e", &id), self.tag("c", &id));
-        self.add(FakeItem { id: id.clone(), parent: Some(parent.into()), name, folder: true, content: Vec::new(), hash: None, size: 0, etag, ctag, mtime: 0 });
+        let (item_tag, content_tag) = (self.tag("e", &id), self.tag("c", &id));
+        self.add(FakeItem { id: id.clone(), parent: Some(parent.into()), name, folder: true, content: Vec::new(), hash: None, size: 0, item_tag, content_tag, mtime: 0 });
         self.touch_above(Some(parent.into()));
         self.answer(201, &id)
     }
@@ -602,15 +608,15 @@ impl Cloud {
         if self.child_named(&parent, &name, Some(id)).is_some() {
             return error(409, "nameAlreadyExists");
         }
-        let etag = self.tag("e", id);
+        let item_tag = self.tag("e", id);
         let moved = Some(&parent) != item.parent.as_ref() || name != item.name;
         {
             let entry = self.items.get_mut(id).expect("checked");
             entry.parent = Some(parent.clone());
             entry.name = name;
-            entry.etag = etag;
+            entry.item_tag = item_tag;
             if let Some(time) = body["fileSystemInfo"]["lastModifiedDateTime"].as_str() {
-                entry.mtime = konedrive_graph::drive::item::parse_graph_time(time).unwrap_or(0);
+                entry.mtime = konedrive_onedrive::drive::item::parse_graph_time(time).unwrap_or(0);
             }
         }
         if moved {
@@ -656,7 +662,7 @@ impl Cloud {
             return error(400, "invalidRequest");
         }
         let size = 0;
-        let mtime = body["item"]["fileSystemInfo"]["lastModifiedDateTime"].as_str().and_then(konedrive_graph::drive::item::parse_graph_time).unwrap_or(0);
+        let mtime = body["item"]["fileSystemInfo"]["lastModifiedDateTime"].as_str().and_then(konedrive_onedrive::drive::item::parse_graph_time).unwrap_or(0);
         self.counter += 1;
         let sid = format!("s{}", self.counter);
         if let Target::New { parent, name } = &target {
@@ -669,8 +675,8 @@ impl Cloud {
                 content: Vec::new(),
                 hash: Some(qx(b"")),
                 size: 0,
-                etag: format!("e-{id}"),
-                ctag: format!("c-{id}"),
+                item_tag: format!("e-{id}"),
+                content_tag: format!("c-{id}"),
                 mtime: 0,
             };
             self.created.insert(id.clone(), crate::clock::unix_now());
@@ -678,17 +684,17 @@ impl Cloud {
         }
         // As OneDrive does for a personal drive (measured, 2026-10-14): a session of an
         // existing item opened with the file's time raises the item's eTag, not its cTag.
-        let opened_on_ctag = match &target {
+        let opened_on_content_tag = match &target {
             Target::Existing { id } => {
                 if body["item"].get("fileSystemInfo").is_some() {
-                    let etag = self.tag("e", id);
-                    self.items.get_mut(id).expect("checked by the caller").etag = etag;
+                    let item_tag = self.tag("e", id);
+                    self.items.get_mut(id).expect("checked by the caller").item_tag = item_tag;
                 }
-                Some(self.items[id].ctag.clone())
+                Some(self.items[id].content_tag.clone())
             }
             Target::New { .. } => None,
         };
-        self.sessions.insert(sid.clone(), Session { target, size, data: Vec::new(), mtime, opened_on_ctag });
+        self.sessions.insert(sid.clone(), Session { target, size, data: Vec::new(), mtime, opened_on_content_tag });
         ResponseTemplate::new(200).set_body_json(json!({
             "uploadUrl": format!("{}/upload/{sid}", self.base),
             "expirationDateTime": "2099-01-01T00:00:00Z",
@@ -731,7 +737,7 @@ impl Cloud {
                     return Err(error(409, "nameAlreadyExists"));
                 }
                 let id = self.new_id();
-                let (etag, ctag) = (self.tag("e", &id), self.tag("c", &id));
+                let (item_tag, content_tag) = (self.tag("e", &id), self.tag("c", &id));
                 self.created.insert(id.clone(), crate::clock::unix_now());
                 self.add(FakeItem {
                     id: id.clone(),
@@ -741,8 +747,8 @@ impl Cloud {
                     hash: Some(qx(&content)),
                     size: content.len() as u64,
                     content,
-                    etag,
-                    ctag,
+                    item_tag,
+                    content_tag,
                     mtime,
                 });
                 self.touch_above(Some(parent.clone()));
@@ -779,8 +785,8 @@ impl Cloud {
         // As OneDrive does for a personal drive (measured, 2026-10-14): the last fragment of
         // an existing item whose content changed since the session was opened is refused,
         // and the content stays; a rename or a move meanwhile is no change of it.
-        if let (Target::Existing { id }, Some(opened_on_ctag)) = (&session.target, &session.opened_on_ctag) {
-            if self.items.get(id).is_some_and(|item| item.ctag != *opened_on_ctag) {
+        if let (Target::Existing { id }, Some(opened_on_content_tag)) = (&session.target, &session.opened_on_content_tag) {
+            if self.items.get(id).is_some_and(|item| item.content_tag != *opened_on_content_tag) {
                 return error(404, "itemNotFound");
             }
         }
@@ -850,8 +856,8 @@ impl FakeGraph {
             content: Vec::new(),
             hash: None,
             size: 0,
-            etag: "e-R".into(),
-            ctag: "c-R".into(),
+            item_tag: "e-R".into(),
+            content_tag: "c-R".into(),
             mtime: 0,
         });
         // Behind anything a test mounts itself: an answer given by hand wins.
@@ -874,5 +880,10 @@ impl FakeGraph {
         let base = Url::parse(&format!("{}/", self.server.uri())).unwrap();
         DriveClient::new(base, Arc::new(StaticToken::new("T")), &HttpClient::direct())
             .with_retry(RetryPolicy { attempts: 2, default_wait: Duration::from_millis(5), max_wait: Duration::from_millis(20) })
+    }
+
+    /// The drive as the daemon reaches it: OneDrive's implementation over [`client`](Self::client).
+    pub fn drive(&self) -> Arc<dyn konedrive_cloud::CloudDrive> {
+        Arc::new(konedrive_onedrive::OneDrive::new(self.client()))
     }
 }

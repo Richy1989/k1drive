@@ -34,7 +34,7 @@ fn each_directory_counts_what_is_below_it_at_any_depth() {
 }
 
 #[test]
-fn a_file_counts_below_once_onedrive_has_it_and_until_it_goes() {
+fn a_file_counts_below_once_cloud_has_it_and_until_it_goes() {
     let mut store = store_with_listed_root();
     let a = show_listed_directory(&mut store, "A", "R", "a");
     let b = show_listed_directory(&mut store, "B", "R", "b");

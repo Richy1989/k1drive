@@ -6,10 +6,10 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use konedrive_graph::drive::{
+use konedrive_onedrive::drive::{
     ChunkOutcome, DeltaFrom, DeltaNext, DriveClient, DriveError, DriveItem, ItemChange, UploadTarget, WriteError, CHUNK_SIZE, FRAGMENT_UNIT,
 };
-use konedrive_graph::quickxor::QuickXor;
+use konedrive_onedrive::quickxor::QuickXor;
 use serde_json::{json, Value};
 
 use crate::guard::{Guard, TOP};

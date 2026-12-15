@@ -1,15 +1,15 @@
 //! What the check writes rows through ([`RowWriter`]): the handle of the store and the
 //! upload rules.
 //!
-//! What a finding writes is here, each write one operation of [`ItemStore`] in a
-//! transaction of its own: a new item, a binding, a content, a row that leaves the folder.
-//! There is no write that moves a row, and none that removes an item OneDrive has: an item
-//! of OneDrive leaves the folder by [`ItemStore::clear_local_and_synced_version`] alone,
-//! which keeps its binding and sends nothing. What is written is what the decision found;
-//! a finding that would remove an item OneDrive has is refused here. Nothing here asks which write comes first:
-//! the order is [`PlaceWalk`](super::place_walk::PlaceWalk)'s.
+//! What a finding writes is here, each write one operation of [`ItemStore`] in a transaction of its
+//! own: a new item, a binding, a content, a row that leaves the folder. There is no write that
+//! moves a row, and none that removes an item the cloud has: an item of the cloud leaves the folder
+//! by [`ItemStore::clear_local_and_synced_version`] alone, which keeps its binding and sends
+//! nothing. What is written is what the decision found; a finding that would remove an item the
+//! cloud has is refused here. Nothing here asks which write comes first: the order is
+//! [`PlaceWalk`](super::place_walk::PlaceWalk)'s.
 
-use konedrive_tree::{ContentPresence, ContentVersion, DriveId, ItemKind, ItemPlace, ItemStore, LocalItemId, LocalVersionChange, OneDriveItemId, OneDriveItemReference, TreeError};
+use konedrive_tree::{ContentPresence, ContentVersion, DriveId, ItemKind, ItemPlace, ItemStore, LocalItemId, LocalVersionChange, CloudItemId, CloudItemReference, TreeError};
 
 use super::backing_directory_contents::BackingDirectoryEntry;
 use super::disk_finding::{CopyWholeness, DiskContent, DiskFinding, ItemBinding, UnresolvedReason};
@@ -21,12 +21,12 @@ fn to_refused(error: TreeError) -> UnresolvedReason {
 }
 
 /// The content a file is made with: of a file bound by its mark that is marked whole and
-/// with a cTag, the one that cTag tells, with no hash, for the plan to compare with
-/// OneDrive's; of any other, one changed here. A directory has none.
+/// with a content tag, the one that content tag tells, with no hash, for the plan to compare with
+/// the cloud's; of any other, one changed here. A directory has none.
 pub(super) fn tell_made_content(entry: &BackingDirectoryEntry, finding: DiskFinding) -> Option<ContentVersion> {
     let (size, mtime, mtime_nsec) = (entry.file.size, entry.file.mtime, entry.file.mtime_nsec);
-    (entry.kind == ItemKind::File).then(|| match &entry.file.ctag {
-        Some(ctag) if finding == DiskFinding::MarkedWithoutRow && entry.wholeness == CopyWholeness::Whole => ContentVersion::Hashed { size, mtime, mtime_nsec, hash: None, ctag: Some(ctag.clone()) },
+    (entry.kind == ItemKind::File).then(|| match &entry.file.content_tag {
+        Some(content_tag) if finding == DiskFinding::MarkedWithoutRow && entry.wholeness == CopyWholeness::Whole => ContentVersion::Hashed { size, mtime, mtime_nsec, hash: None, content_tag: Some(content_tag.as_str().into()) },
         _ => ContentVersion::ChangedHere { size, mtime, mtime_nsec, change_count: 1 },
     })
 }
@@ -50,10 +50,10 @@ impl<'a, 'store> RowWriter<'a, 'store> {
         self.item_store.apply(&LocalVersionChange::Made { kind: entry.kind, place, content, is_name_ignored, replaced: None }).map_err(to_refused)
     }
 
-    /// `item`, which was made for an entry marked with the item id `onedrive_id` that no
-    /// row has, is that item of OneDrive, of the drive `drive`.
-    pub(super) fn bind(&mut self, item: LocalItemId, drive: &DriveId, onedrive_id: &str) -> Result<(), UnresolvedReason> {
-        let reference = OneDriveItemReference { drive_id: drive.clone(), item_id: OneDriveItemId::new(onedrive_id) };
+    /// `item`, which was made for an entry marked with the item id `cloud_id` that no
+    /// row has, is that item of the cloud, of the drive `drive`.
+    pub(super) fn bind(&mut self, item: LocalItemId, drive: &DriveId, cloud_id: &str) -> Result<(), UnresolvedReason> {
+        let reference = CloudItemReference { drive_id: drive.clone(), item_id: CloudItemId::new(cloud_id) };
         self.item_store.bind_item(item, &reference).map_err(to_refused)
     }
 
@@ -81,9 +81,9 @@ impl<'a, 'store> RowWriter<'a, 'store> {
     }
 
     /// `item`, which the folder shows nothing in any more, leaves the folder as `finding`
-    /// says: an item of OneDrive is not shown any more and keeps its binding, and the row
-    /// of an item OneDrive never had goes. `binding` is the item's as its row says it: a
-    /// finding that would remove an item OneDrive has is refused, and writes nothing.
+    /// says: an item of the cloud is not shown any more and keeps its binding, and the row
+    /// of an item the cloud never had goes. `binding` is the item's as its row says it: a
+    /// finding that would remove an item the cloud has is refused, and writes nothing.
     pub(super) fn take_from_folder(&mut self, item: LocalItemId, finding: DiskFinding, binding: ItemBinding) -> Result<(), UnresolvedReason> {
         match (finding, binding) {
             (DiskFinding::NotShownAnyMore, ItemBinding::Bound) => self.item_store.clear_local_and_synced_version(item),

@@ -121,18 +121,18 @@ fn entries_bound_by_their_marks_ask_the_store_for_a_full_listing_and_nothing_els
 }
 
 #[test]
-fn a_quota_read_at_the_start_says_whether_onedrive_is_full_before_the_first_plan() {
+fn a_quota_read_at_the_start_says_whether_cloud_is_full_before_the_first_plan() {
     let fixture = ItemFixture::new();
     fixture.runtime().block_on(async {
         let graph = fixture.start_fake_onedrive().await;
-        let space = OneDriveSpace::new(Quota::detached());
+        let space = CloudSpace::new(Quota::detached());
 
         graph.with(|cloud| cloud.free = Some(64 << 20));
-        read_quota_before_first_plan(&graph.client(), &space, &fixture.store, 100).await;
+        read_quota_before_first_plan(graph.drive().as_ref(), &space, &fixture.store, 100).await;
         assert!(!space.is_full());
 
         graph.with(|cloud| cloud.free = Some(0));
-        read_quota_before_first_plan(&graph.client(), &space, &fixture.store, 200).await;
+        read_quota_before_first_plan(graph.drive().as_ref(), &space, &fixture.store, 200).await;
         assert!(space.is_full(), "the first plan sends no content");
         assert_eq!(graph.with(|cloud| cloud.quota_reads()), 2, "one request for each read");
     });
@@ -149,7 +149,7 @@ fn the_upload_sessions_of_a_store_of_an_older_version_are_cancelled_before_it_is
         assert_eq!(graph.with(|cloud| cloud.open_sessions()), 2);
         make_old_store_with_sessions(&path, "19", &sessions);
 
-        cancel_upload_sessions_of_old_store(&path, &graph.client()).await;
+        cancel_upload_sessions_of_old_store(&path, graph.drive().as_ref()).await;
 
         assert_eq!(graph.with(|cloud| cloud.open_sessions()), 0, "their empty files hold no name any more");
         assert!(path.exists(), "the store is removed by the next stage, not by this one");
@@ -158,7 +158,7 @@ fn the_upload_sessions_of_a_store_of_an_older_version_are_cancelled_before_it_is
         assert!(matches!(origin, StoreOrigin::MadeEmpty { loss: Some(_) }), "{origin:?}");
         store.close().await;
         let asked = graph.with(|cloud| cloud.count("DELETE", "upload"));
-        cancel_upload_sessions_of_old_store(&path, &graph.client()).await;
+        cancel_upload_sessions_of_old_store(&path, graph.drive().as_ref()).await;
         assert_eq!(graph.with(|cloud| cloud.count("DELETE", "upload")), asked);
     });
 }
@@ -173,8 +173,8 @@ fn the_sessions_of_a_store_of_todays_version_and_of_no_store_are_not_cancelled()
         let todays = directory.path().join("todays.db");
         make_old_store_with_sessions(&todays, konedrive_tree::SCHEMA_VERSION, &[session]);
 
-        cancel_upload_sessions_of_old_store(&todays, &graph.client()).await;
-        cancel_upload_sessions_of_old_store(&directory.path().join("none.db"), &graph.client()).await;
+        cancel_upload_sessions_of_old_store(&todays, graph.drive().as_ref()).await;
+        cancel_upload_sessions_of_old_store(&directory.path().join("none.db"), graph.drive().as_ref()).await;
 
         assert_eq!(graph.with(|cloud| cloud.open_sessions()), 1, "a store that is kept goes on with its sessions");
         assert_eq!(graph.with(|cloud| cloud.count("DELETE", "upload")), 0);
@@ -182,7 +182,7 @@ fn the_sessions_of_a_store_of_todays_version_and_of_no_store_are_not_cancelled()
 }
 
 #[test]
-fn a_onedrive_that_does_not_answer_holds_the_start_for_the_one_bound_and_no_longer() {
+fn a_cloud_that_does_not_answer_holds_the_start_for_the_one_bound_and_no_longer() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("tree.db");
     block_on_paused_clock(async {
@@ -193,7 +193,7 @@ fn a_onedrive_that_does_not_answer_holds_the_start_for_the_one_bound_and_no_long
         graph.with(|cloud| cloud.delay("DELETE", "upload", OLD_SESSIONS_CANCELLED_WITHIN * 100, 3));
         let began = tokio::time::Instant::now();
 
-        cancel_upload_sessions_of_old_store(&path, &graph.client()).await;
+        cancel_upload_sessions_of_old_store(&path, graph.drive().as_ref()).await;
 
         assert_eq!(began.elapsed(), OLD_SESSIONS_CANCELLED_WITHIN, "all three were waited for together, once");
     });
@@ -228,13 +228,13 @@ fn a_start_that_microsoft_does_not_answer_holds_what_can_wait_from_the_first_pla
     let fixture = ItemFixture::new();
     fixture.runtime().block_on(async {
         let nobody = url::Url::parse("http://127.0.0.1:9/").unwrap();
-        let drive = DriveClient::new(nobody, Arc::new(konedrive_graph::token::StaticToken::new("T")), &HttpClient::direct());
+        let drive = konedrive_onedrive::drive::DriveClient::new(nobody, Arc::new(konedrive_oauth::token::StaticToken::new("T")), &HttpClient::direct());
         let input = make_start_input(&fixture, drive);
 
         let started = start_sync_over_parts(&input, make_kept_parts(&fixture), StoreOrigin::Kept).await.ok().expect("the start goes through");
 
         let (holds, now) = (started.tasks.sending_holds(), (fixture.clock())());
-        assert!(input.drive.reachability().is_unreachable());
+        assert!(input.reachability.is_unreachable());
         assert_eq!(holds.find(now), Some(SendingHold::Unreachable));
         assert!(holds.is_held(StepClass::Download, now) && holds.is_held(StepClass::Content, now));
         stop(started).await;

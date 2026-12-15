@@ -8,8 +8,8 @@ fn backing_file() -> Arc<File> {
     Arc::new(tempfile::tempfile().unwrap())
 }
 
-fn content(ctag: &str) -> ContentVersion {
-    ContentVersion::Hashed { size: 10, mtime: 1_700_000_000, mtime_nsec: 0, hash: None, ctag: Some(ctag.into()) }
+fn content(content_tag: &str) -> ContentVersion {
+    ContentVersion::Hashed { size: 10, mtime: 1_700_000_000, mtime_nsec: 0, hash: None, content_tag: Some(content_tag.into()) }
 }
 
 #[test]

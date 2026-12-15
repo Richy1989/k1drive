@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use super::item_row::write_item;
 use super::*;
-use crate::model::{ContentPresence, ContentVersion, DriveId, FileSyncState, ItemKind, ItemPlace, ItemVersion, OneDriveItemId};
+use crate::model::{ContentPresence, ContentVersion, DriveId, FileSyncState, ItemKind, ItemPlace, ItemVersion, CloudItemId};
 
 const ROOT: LocalItemId = LocalItemId::ROOT;
 
@@ -12,9 +12,9 @@ pub(crate) fn place(parent: LocalItemId, name: &str) -> ItemPlace {
     ItemPlace { parent_local_item_id: parent, name: name.into() }
 }
 
-/// A content OneDrive has, told by `hash`.
+/// A content the cloud has, told by `hash`.
 pub(super) fn hashed(hash: &str) -> ContentVersion {
-    ContentVersion::Hashed { size: 3, mtime: 100, mtime_nsec: 0, hash: Some(hash.to_owned()), ctag: Some(format!("c-{hash}")) }
+    ContentVersion::Hashed { size: 3, mtime: 100, mtime_nsec: 0, hash: Some(hash.into()), content_tag: Some(format!("c-{hash}").into()) }
 }
 
 /// The content of a file a program just made.
@@ -22,8 +22,8 @@ fn made_here() -> ContentVersion {
     ContentVersion::ChangedHere { size: 0, mtime: 200, mtime_nsec: 7, change_count: 1 }
 }
 
-pub(crate) fn reference(id: &str) -> OneDriveItemReference {
-    OneDriveItemReference { drive_id: DriveId::new("d1").unwrap(), item_id: OneDriveItemId::new(id) }
+pub(crate) fn reference(id: &str) -> CloudItemReference {
+    CloudItemReference { drive_id: DriveId::new("d1").unwrap(), item_id: CloudItemId::new(id) }
 }
 
 pub(super) fn made(place: ItemPlace, kind: ItemKind) -> LocalVersionChange {
@@ -48,17 +48,17 @@ pub(crate) fn item(store: &mut TreeStore, id: LocalItemId) -> Item {
     store.item_store().find_item(id).unwrap().unwrap_or_else(|| panic!("item {id} has no row"))
 }
 
-/// `id` as it is once OneDrive has it under `onedrive_id` and the two sides agree: bound, on
+/// `id` as it is once the cloud has it under `cloud_id` and the two sides agree: bound, on
 /// disk, its synced place the local one, and for a file one hashed content on both sides.
-pub(crate) fn synced(store: &mut TreeStore, id: LocalItemId, onedrive_id: &str) -> Item {
+pub(crate) fn synced(store: &mut TreeStore, id: LocalItemId, cloud_id: &str) -> Item {
     let mut row = item(store, id);
     let local = row.local.as_mut().expect("shown in the folder");
     if row.kind == ItemKind::File {
-        local.content = Some(hashed(onedrive_id));
+        local.content = Some(hashed(cloud_id));
     }
     row.synced_place = local.place.clone();
     row.synced_content = local.content.clone();
-    row.onedrive_item = Some(reference(onedrive_id));
+    row.cloud_item = Some(reference(cloud_id));
     write_item(&store.conn, &row).unwrap();
     item(store, id)
 }
@@ -116,12 +116,12 @@ fn the_root_is_item_1_a_directory_with_no_place() {
         item(&mut store, ROOT),
         Item {
             local_item_id: ROOT,
-            onedrive_item: None,
+            cloud_item: None,
             kind: ItemKind::Directory,
             local: Some(ItemVersion { place: None, content: None }),
-            onedrive: None,
-            onedrive_etag: None,
-            onedrive_mime: None,
+            cloud: None,
+            cloud_item_tag: None,
+            cloud_mime: None,
             synced_place: None,
             synced_content: None,
             content_presence: ContentPresence::NotOnDisk,
@@ -164,7 +164,7 @@ fn a_made_item_is_found_by_its_id_its_place_and_in_its_directory() {
 
     let found = item(&mut store, file);
     assert_eq!((found.kind, found.local.clone()), (ItemKind::File, Some(ItemVersion { place: Some(place(dir, "File.txt")), content: Some(made_here()) })));
-    assert_eq!((found.onedrive_item.clone(), found.content_presence, found.is_name_ignored), (None, ContentPresence::OnDisk, false), "a file made here is on disk");
+    assert_eq!((found.cloud_item.clone(), found.content_presence, found.is_name_ignored), (None, ContentPresence::OnDisk, false), "a file made here is on disk");
     assert_eq!(item(&mut store, dir).content_presence, ContentPresence::NotOnDisk, "a directory has no content");
     assert_eq!(store.item_store().find_item_at(dir, OsStr::new("File.txt")).unwrap(), Some(found.clone()));
     assert_eq!(store.item_store().find_item_at(dir, OsStr::new("file.txt")).unwrap(), None, "a name is not changed to compare it");
@@ -180,7 +180,7 @@ fn a_made_item_is_found_by_its_id_its_place_and_in_its_directory() {
     assert_eq!(store.item_store().find_bound_item(&reference("A")).unwrap(), None);
     let bound = synced(&mut store, file, "A");
     assert_eq!(store.item_store().find_bound_item(&reference("A")).unwrap(), Some(bound));
-    let other_drive = OneDriveItemReference { drive_id: DriveId::new("d2").unwrap(), ..reference("A") };
+    let other_drive = CloudItemReference { drive_id: DriveId::new("d2").unwrap(), ..reference("A") };
     assert_eq!(store.item_store().find_bound_item(&other_drive).unwrap(), None, "the same item id in another drive is another item");
 }
 
@@ -283,7 +283,7 @@ fn make_named(store: &mut TreeStore, kind: ItemKind, parent: LocalItemId, name: 
 }
 
 /// Whether an item is left here is derived, never written over a subtree: its own name is
-/// ignored, or that of a directory above it that OneDrive does not have. A directory that
+/// ignored, or that of a directory above it that the cloud does not have. A directory that
 /// holds a lock file and an ignored directory is renamed: the lock file and what is in the
 /// ignored directory are still left here, and the rest is not.
 #[test]
@@ -310,12 +310,12 @@ fn a_renamed_directory_leaves_what_was_ignored_in_it_ignored() {
     assert_eq!(all.map(|id| store.item_store().is_ignored(id).unwrap()), before);
 }
 
-/// A directory OneDrive has is OneDrive's whatever its name: what is in it is not left here
+/// A directory the cloud has is the cloud's whatever its name: what is in it is not left here
 /// for the directory's name. When the directory gives its binding up with its name said to
 /// be ignored, it is; and the ignored name of an item with no binding counts wherever it
 /// is. An id with no row is refused.
 #[test]
-fn a_directory_of_onedrive_with_an_ignored_name_does_not_ignore_what_is_in_it() {
+fn a_directory_of_cloud_with_an_ignored_name_does_not_ignore_what_is_in_it() {
     let mut store = TreeStore::in_memory().unwrap();
     let cache = make_named(&mut store, ItemKind::Directory, ROOT, ".cache", true);
     let inside = make_file(&mut store, cache, "inside");
@@ -328,12 +328,12 @@ fn a_directory_of_onedrive_with_an_ignored_name_does_not_ignore_what_is_in_it() 
     assert!(!store.item_store().is_ignored(ROOT).unwrap());
 }
 
-/// An item OneDrive has is never left here, whatever the upload rules say of a name: a file
-/// of OneDrive whose own name is ignored, a file of OneDrive below an ignored directory that
-/// OneDrive does not have, and a file made with an ignored name where a file of OneDrive
+/// An item the cloud has is never left here, whatever the upload rules say of a name: a file
+/// of the cloud whose own name is ignored, a file of the cloud below an ignored directory that
+/// the cloud does not have, and a file made with an ignored name where a file of the cloud
 /// was removed, which takes that file's binding over. The same file with no binding is.
 #[test]
-fn an_item_onedrive_has_is_never_left_here() {
+fn an_item_cloud_has_is_never_left_here() {
     let mut store = TreeStore::in_memory().unwrap();
     let own_name = make_named(&mut store, ItemKind::File, ROOT, "x.tmp", true);
     let cache = make_named(&mut store, ItemKind::Directory, ROOT, ".cache", true);
@@ -401,7 +401,7 @@ fn an_id_is_not_reused_after_its_row_went() {
     assert!(third > second && third > first, "{third} after {first} and {second}");
 }
 
-/// A removal takes the local version. The row of an item OneDrive never had goes; the row
+/// A removal takes the local version. The row of an item the cloud never had goes; the row
 /// of a bound item stays, with what the two sides last agreed on: that is what is unsent.
 /// A directory is removed after what is in it, never before.
 #[test]
@@ -435,7 +435,7 @@ fn a_removal_takes_the_local_version_and_keeps_a_bound_row() {
     assert!(is_refused(store.item_store().apply(&LocalVersionChange::Removed { item: LocalItemId::new(99) })));
 }
 
-/// Rows that say the two sides agreed something is in a directory OneDrive does not have
+/// Rows that say the two sides agreed something is in a directory the cloud does not have
 /// (no operation leaves such) do not make a removal fail as SQLite's: the removal of that
 /// directory is refused, and nothing changes.
 #[test]
@@ -450,7 +450,7 @@ fn a_directory_with_no_binding_that_something_was_agreed_to_be_in_is_not_removed
 }
 
 /// A file made where a file was removed here whose removal is not sent yet takes over that
-/// item's binding when the write operation says which item it replaces: OneDrive sees one
+/// item's binding when the write operation says which item it replaces: the cloud sees one
 /// item whose content changed. The new file has an id of its own, and the removed row goes.
 #[test]
 fn a_file_made_as_replacing_a_removed_file_takes_over_its_binding() {
@@ -463,7 +463,7 @@ fn a_file_made_as_replacing_a_removed_file_takes_over_its_binding() {
     assert_ne!(new, old, "the kernel was told the old file is gone");
     assert_eq!(store.item_store().find_item(old).unwrap(), None, "the removed row went");
     let new_row = item(&mut store, new);
-    assert_eq!((new_row.onedrive_item.clone(), new_row.synced_place.clone(), new_row.synced_content.clone()), (old_row.onedrive_item, old_row.synced_place, old_row.synced_content));
+    assert_eq!((new_row.cloud_item.clone(), new_row.synced_place.clone(), new_row.synced_content.clone()), (old_row.cloud_item, old_row.synced_place, old_row.synced_content));
     assert_eq!(new_row.local.as_ref().unwrap().content, Some(made_here()));
     assert_eq!(new_row.file_sync_state(), Some(FileSyncState::ModifiedHere));
     assert_eq!(store.item_store().find_bound_item(&reference("A")).unwrap().map(|i| i.local_item_id), Some(new));
@@ -473,10 +473,10 @@ fn a_file_made_as_replacing_a_removed_file_takes_over_its_binding() {
 /// none by itself. The cases in which the place alone would say otherwise:
 ///
 /// - a file moved and then removed, and a file made where it was removed from: it replaces
-///   that file when the operation says so, though OneDrive has the file at another place;
-/// - a file made where OneDrive has a removed file, with nothing said: a new item;
+///   that file when the operation says so, though the cloud has the file at another place;
+/// - a file made where the cloud has a removed file, with nothing said: a new item;
 /// - a removal that is being sent, which the operation does not name: a new item;
-/// - two removed files that OneDrive has at one place: the one named, and only that one.
+/// - two removed files that the cloud has at one place: the one named, and only that one.
 #[test]
 fn a_made_file_replaces_the_item_the_operation_names_and_no_other() {
     let mut store = TreeStore::in_memory().unwrap();
@@ -489,15 +489,15 @@ fn a_made_file_replaces_the_item_the_operation_names_and_no_other() {
     store.item_store().apply(&LocalVersionChange::Removed { item: being_sent }).unwrap();
 
     let at_synced_place = make_file(&mut store, ROOT, "a");
-    assert_eq!(item(&mut store, at_synced_place).onedrive_item, None, "nothing said: a new item where OneDrive has the removed file");
+    assert_eq!(item(&mut store, at_synced_place).cloud_item, None, "nothing said: a new item where OneDrive has the removed file");
     let at_sent = make_file(&mut store, ROOT, "sent");
-    assert_eq!(item(&mut store, at_sent).onedrive_item, None, "nothing said: a new item where a removal is being sent");
+    assert_eq!(item(&mut store, at_sent).cloud_item, None, "nothing said: a new item where a removal is being sent");
     assert_eq!(store.item_store().find_bound_item(&reference("S")).unwrap().map(|i| i.local_item_id), Some(being_sent), "the removed row is as it was");
     let at_removed_place = store.item_store().apply(&made_replacing(place(ROOT, "b"), moved)).unwrap();
     let row = item(&mut store, at_removed_place);
-    assert_eq!((row.onedrive_item, row.synced_place), (Some(reference("M")), Some(place(ROOT, "a"))), "said: the file removed from this place, which OneDrive has elsewhere");
+    assert_eq!((row.cloud_item, row.synced_place), (Some(reference("M")), Some(place(ROOT, "a"))), "said: the file removed from this place, which OneDrive has elsewhere");
 
-    // Two removed files OneDrive has at one place: the synced place is not one item's.
+    // Two removed files the cloud has at one place: the synced place is not one item's.
     let dir = make_directory(&mut store, ROOT, "dir");
     let (first, second) = (make_file(&mut store, dir, "first"), make_file(&mut store, dir, "second"));
     synced(&mut store, first, "1");
@@ -508,12 +508,12 @@ fn a_made_file_replaces_the_item_the_operation_names_and_no_other() {
         store.item_store().apply(&LocalVersionChange::Removed { item: id }).unwrap();
     }
     let new = store.item_store().apply(&made_replacing(place(dir, "first"), second)).unwrap();
-    assert_eq!(item(&mut store, new).onedrive_item, Some(reference("2")), "the one named, though it is not the first of the two");
+    assert_eq!(item(&mut store, new).cloud_item, Some(reference("2")), "the one named, though it is not the first of the two");
     assert_eq!(store.item_store().find_bound_item(&reference("1")).unwrap().map(|i| i.local_item_id), Some(first), "the other keeps its row");
 }
 
 /// What a made item is refused to replace, with nothing made: an item the folder still
-/// shows, one OneDrive never had, a directory, the root, an id with no row; and a made
+/// shows, one cloud never had, a directory, the root, an id with no row; and a made
 /// directory replaces nothing.
 #[test]
 fn a_made_file_replaces_only_a_bound_file_the_folder_does_not_show() {
@@ -521,8 +521,8 @@ fn a_made_file_replaces_only_a_bound_file_the_folder_does_not_show() {
     let shown = make_file(&mut store, ROOT, "shown");
     let local = make_file(&mut store, ROOT, "local");
     let (removed_dir, removed_file) = (make_directory(&mut store, ROOT, "removed-dir"), make_file(&mut store, ROOT, "removed-file"));
-    for (id, onedrive_id) in [(shown, "S"), (removed_dir, "D"), (removed_file, "F"), (ROOT, "R")] {
-        synced(&mut store, id, onedrive_id);
+    for (id, cloud_id) in [(shown, "S"), (removed_dir, "D"), (removed_file, "F"), (ROOT, "R")] {
+        synced(&mut store, id, cloud_id);
     }
     for id in [removed_dir, removed_file] {
         store.item_store().apply(&LocalVersionChange::Removed { item: id }).unwrap();
@@ -539,10 +539,10 @@ fn a_made_file_replaces_only_a_bound_file_the_folder_does_not_show() {
     assert_eq!(store.item_store().find_bound_item(&reference("F")).unwrap().map(|i| i.local_item_id), Some(removed_file));
 }
 
-/// A made file replaces a file removed here whose removal OneDrive
+/// A made file replaces a file removed here whose removal the cloud
 /// does not know of: a row with something agreed on. Two other rows are bound files the
-/// folder does not show, and are refused, with nothing made: the row of a removal OneDrive
-/// confirmed, whose id OneDrive does not have any more, and an item a listing brought that
+/// folder does not show, and are refused, with nothing made: the row of a removal the cloud
+/// confirmed, whose id the cloud does not have any more, and an item a listing brought that
 /// the folder never showed, which is another item than the file made here.
 #[test]
 fn a_made_file_does_not_replace_a_confirmed_removal_nor_an_item_the_folder_never_showed() {
@@ -550,10 +550,10 @@ fn a_made_file_does_not_replace_a_confirmed_removal_nor_an_item_the_folder_never
     let confirmed = make_file(&mut store, ROOT, "confirmed");
     synced(&mut store, confirmed, "C");
     store.item_store().apply(&LocalVersionChange::Removed { item: confirmed }).unwrap();
-    store.item_store().confirm_onedrive_version(confirmed, &crate::ConfirmedOneDriveVersion::Removed).unwrap();
-    let never_shown = store.item_store().make_onedrive_item(&reference("N"), ItemKind::File).unwrap();
+    store.item_store().confirm_cloud_version(confirmed, &crate::ConfirmedCloudVersion::Removed).unwrap();
+    let never_shown = store.item_store().make_cloud_item(&reference("N"), ItemKind::File).unwrap();
     let mut row = item(&mut store, never_shown);
-    row.onedrive = Some(ItemVersion { place: Some(place(ROOT, "new")), content: Some(hashed("N")) });
+    row.cloud = Some(ItemVersion { place: Some(place(ROOT, "new")), content: Some(hashed("N")) });
     write_item(&store.conn, &row).unwrap();
     let before = store.item_store().list_items().unwrap();
 
@@ -576,25 +576,25 @@ fn a_file_saved_over_a_bound_file_takes_over_its_binding() {
     assert_eq!(store.item_store().find_item(original).unwrap(), None);
     let row = item(&mut store, temporary);
     assert_eq!(row.local.as_ref().unwrap().place, Some(place(ROOT, "report")));
-    assert_eq!((row.onedrive_item.clone(), row.synced_place.clone(), row.synced_content.clone()), (original_row.onedrive_item, original_row.synced_place, original_row.synced_content));
+    assert_eq!((row.cloud_item.clone(), row.synced_place.clone(), row.synced_content.clone()), (original_row.cloud_item, original_row.synced_place, original_row.synced_content));
     assert_eq!(row.file_sync_state(), Some(FileSyncState::ModifiedHere));
     assert!(!row.is_name_ignored, "its name is the replaced file's now, and so is what the rules say of it");
     assert_eq!(names(&mut store, ROOT), ["report"]);
 }
 
-/// An item renamed over one OneDrive never had: that row goes, whatever the replacing item
+/// An item renamed over one cloud never had: that row goes, whatever the replacing item
 /// is. The replacing item has the replaced one's name, and what the upload rules say of
 /// that name; what is below a directory is left here or not by the name the directory has
 /// now.
 #[test]
-fn an_item_renamed_over_one_that_is_not_in_onedrive_takes_its_place_and_its_row_goes() {
+fn an_item_renamed_over_one_that_is_not_in_cloud_takes_its_place_and_its_row_goes() {
     let mut store = TreeStore::in_memory().unwrap();
     let new = make_file(&mut store, ROOT, "new");
     let never_sent = make_named(&mut store, ItemKind::File, ROOT, "never-sent", true);
     store.item_store().apply(&LocalVersionChange::SavedOver { replacing: new, replaced: never_sent }).unwrap();
     assert_eq!(store.item_store().find_item(never_sent).unwrap(), None);
     let row = item(&mut store, new);
-    assert_eq!((row.local.unwrap().place, row.onedrive_item, row.is_name_ignored), (Some(place(ROOT, "never-sent")), None, true));
+    assert_eq!((row.local.unwrap().place, row.cloud_item, row.is_name_ignored), (Some(place(ROOT, "never-sent")), None, true));
 
     let bound = make_file(&mut store, ROOT, "bound");
     synced(&mut store, bound, "B");
@@ -602,7 +602,7 @@ fn an_item_renamed_over_one_that_is_not_in_onedrive_takes_its_place_and_its_row_
     store.item_store().apply(&LocalVersionChange::SavedOver { replacing: bound, replaced: local }).unwrap();
     assert_eq!(store.item_store().find_item(local).unwrap(), None);
     let row = item(&mut store, bound);
-    assert_eq!((row.local.unwrap().place, row.onedrive_item, row.synced_place), (Some(place(ROOT, "local")), Some(reference("B")), Some(place(ROOT, "bound"))));
+    assert_eq!((row.local.unwrap().place, row.cloud_item, row.synced_place), (Some(place(ROOT, "local")), Some(reference("B")), Some(place(ROOT, "bound"))));
 
     let (empty, full) = (make_directory(&mut store, ROOT, "empty"), make_named(&mut store, ItemKind::Directory, ROOT, ".full", true));
     let inside = make_file(&mut store, full, "inside");
@@ -613,20 +613,20 @@ fn an_item_renamed_over_one_that_is_not_in_onedrive_takes_its_place_and_its_row_
     assert_eq!(store.item_store().find_item(empty).unwrap(), None);
 }
 
-/// A file of OneDrive renamed over another file of OneDrive, as a rename records it
-/// (the one is moved in OneDrive, the other removed there): each keeps its binding. The
-/// replacing file is at the new place with its synced place where OneDrive still has it;
+/// A file of the cloud renamed over another file of the cloud, as a rename records it
+/// (the one is moved in the cloud, the other removed there): each keeps its binding. The
+/// replacing file is at the new place with its synced place where the cloud still has it;
 /// the replaced one is a row the folder does not show, with what was agreed on. The same
-/// for two directories of OneDrive.
+/// for two directories of the cloud.
 #[test]
-fn a_file_of_onedrive_renamed_over_another_file_of_onedrive_is_moved_and_the_other_is_removed_here() {
+fn a_file_of_cloud_renamed_over_another_file_of_cloud_is_moved_and_the_other_is_removed_here() {
     let mut store = TreeStore::in_memory().unwrap();
     let (a, b) = (make_file(&mut store, ROOT, "a"), make_file(&mut store, ROOT, "b"));
     synced(&mut store, a, "A");
     let b_row = synced(&mut store, b, "B");
     store.item_store().apply(&LocalVersionChange::SavedOver { replacing: a, replaced: b }).unwrap();
     let a_row = item(&mut store, a);
-    assert_eq!((a_row.onedrive_item.clone(), a_row.local.clone().unwrap().place, a_row.synced_place.clone()), (Some(reference("A")), Some(place(ROOT, "b")), Some(place(ROOT, "a"))));
+    assert_eq!((a_row.cloud_item.clone(), a_row.local.clone().unwrap().place, a_row.synced_place.clone()), (Some(reference("A")), Some(place(ROOT, "b")), Some(place(ROOT, "a"))));
     assert_eq!(a_row.file_sync_state(), Some(FileSyncState::Synced), "moved, and its content is the one agreed on");
     let removed_at = unsent_since(&mut store, b);
     assert!(removed_at.is_some());
@@ -638,24 +638,24 @@ fn a_file_of_onedrive_renamed_over_another_file_of_onedrive_is_moved_and_the_oth
     synced(&mut store, c, "C");
     let d_row = synced(&mut store, d, "D");
     store.item_store().apply(&LocalVersionChange::SavedOver { replacing: c, replaced: d }).unwrap();
-    assert_eq!(item(&mut store, c).onedrive_item, Some(reference("C")));
+    assert_eq!(item(&mut store, c).cloud_item, Some(reference("C")));
     let removed_at = unsent_since(&mut store, d);
     assert!(removed_at.is_some());
     assert_eq!(item(&mut store, d), Item { local: None, unsent_since: removed_at, ..d_row });
     assert_eq!(path(&mut store, inside), Some(PathBuf::from("d/inside")));
 }
 
-/// A directory OneDrive does not have, renamed over an empty directory it has: a directory
+/// A directory the cloud does not have, renamed over an empty directory it has: a directory
 /// takes no binding over. The replacing one is a new directory at that name, and the
-/// replaced one is removed here with its binding kept, to be removed in OneDrive.
+/// replaced one is removed here with its binding kept, to be removed in the cloud.
 #[test]
-fn a_directory_that_is_not_in_onedrive_renamed_over_one_that_is_takes_no_binding_over() {
+fn a_directory_that_is_not_in_cloud_renamed_over_one_that_is_takes_no_binding_over() {
     let mut store = TreeStore::in_memory().unwrap();
     let (new, old) = (make_directory(&mut store, ROOT, "new"), make_directory(&mut store, ROOT, "old"));
     let old_row = synced(&mut store, old, "D");
     store.item_store().apply(&LocalVersionChange::SavedOver { replacing: new, replaced: old }).unwrap();
     let row = item(&mut store, new);
-    assert_eq!((row.onedrive_item, row.synced_place, row.local.unwrap().place), (None, None, Some(place(ROOT, "old"))));
+    assert_eq!((row.cloud_item, row.synced_place, row.local.unwrap().place), (None, None, Some(place(ROOT, "old"))));
     let removed_at = unsent_since(&mut store, old);
     assert!(removed_at.is_some());
     assert_eq!(item(&mut store, old), Item { local: None, unsent_since: removed_at, ..old_row });
@@ -676,7 +676,7 @@ fn a_file_saved_over_a_file_open_for_writing_takes_over_its_binding() {
 
     store.item_store().apply(&LocalVersionChange::SavedOver { replacing: temporary, replaced: original }).unwrap();
     let saved = item(&mut store, temporary);
-    assert_eq!(saved, Item { onedrive_item: Some(reference("A")), synced_place: Some(place(ROOT, "report")), synced_content: Some(hashed("A")), local: Some(ItemVersion { place: Some(place(ROOT, "report")), ..before.local.clone().unwrap() }), ..before });
+    assert_eq!(saved, Item { cloud_item: Some(reference("A")), synced_place: Some(place(ROOT, "report")), synced_content: Some(hashed("A")), local: Some(ItemVersion { place: Some(place(ROOT, "report")), ..before.local.clone().unwrap() }), ..before });
     assert_eq!(saved.content_before_write, Some(made_here()), "what the replacing file had before its own writer");
     assert_eq!(store.item_store().apply(&LocalVersionChange::ClosedChanged { item: original, size: 5, mtime: 9, mtime_nsec: 0 }).unwrap(), original);
     assert_eq!(store.item_store().find_item(original).unwrap(), None);
@@ -816,8 +816,8 @@ fn the_schema_refuses_a_row_that_contradicts_itself() {
         .bench_sql(
             "INSERT INTO items (local_item_id, kind, local_parent_id, local_name, local_folded_name) VALUES (5, 'directory', 1, 'dir', 'dir');
              INSERT INTO items (local_item_id, kind, local_parent_id, local_name, local_folded_name, local_size) VALUES (6, 'file', 1, 'file', 'file', 0);
-             INSERT INTO items (local_item_id, kind, onedrive_drive_id, onedrive_item_id, synced_parent_id, synced_name, synced_size) VALUES (7, 'file', 'd1', 'G', 1, 'gone', 3);
-             INSERT INTO items (local_item_id, kind, onedrive_drive_id, onedrive_item_id, local_parent_id, local_name, local_folded_name) VALUES (8, 'directory', 'd1', 'D', 1, 'sent-dir', 'sent-dir');",
+             INSERT INTO items (local_item_id, kind, cloud_drive_id, cloud_item_id, synced_parent_id, synced_name, synced_size) VALUES (7, 'file', 'd1', 'G', 1, 'gone', 3);
+             INSERT INTO items (local_item_id, kind, cloud_drive_id, cloud_item_id, local_parent_id, local_name, local_folded_name) VALUES (8, 'directory', 'd1', 'D', 1, 'sent-dir', 'sent-dir');",
         )
         .unwrap();
     for (what, sql) in [
@@ -837,12 +837,12 @@ fn the_schema_refuses_a_row_that_contradicts_itself() {
         ("a file not shown on disk", "UPDATE items SET content_presence = 'on-disk' WHERE local_item_id = 7"),
         ("a file not shown with a content before a write", "UPDATE items SET before_write_size = 1 WHERE local_item_id = 7"),
         ("a removed file made a directory", "UPDATE items SET kind = 'directory' WHERE local_item_id = 7"),
-        ("an item id and no drive", "UPDATE items SET onedrive_item_id = 'A' WHERE local_item_id = 5"),
-        ("a drive and no item id", "UPDATE items SET onedrive_drive_id = 'd1' WHERE local_item_id = 5"),
-        ("an item id that is the empty text", "UPDATE items SET onedrive_drive_id = 'd1', onedrive_item_id = '' WHERE local_item_id = 5"),
+        ("an item id and no drive", "UPDATE items SET cloud_item_id = 'A' WHERE local_item_id = 5"),
+        ("a drive and no item id", "UPDATE items SET cloud_drive_id = 'd1' WHERE local_item_id = 5"),
+        ("an item id that is the empty text", "UPDATE items SET cloud_drive_id = 'd1', cloud_item_id = '' WHERE local_item_id = 5"),
         ("a place agreed on with no binding", "UPDATE items SET synced_parent_id = 1, synced_name = 'file' WHERE local_item_id = 6"),
         ("a content agreed on with no binding", "UPDATE items SET synced_size = 0 WHERE local_item_id = 6"),
-        ("a binding gone from a row with something agreed on", "UPDATE items SET onedrive_drive_id = NULL, onedrive_item_id = NULL WHERE local_item_id = 7"),
+        ("a binding gone from a row with something agreed on", "UPDATE items SET cloud_drive_id = NULL, cloud_item_id = NULL WHERE local_item_id = 7"),
         ("a presence that is neither word", "UPDATE items SET content_presence = 'elsewhere' WHERE local_item_id = 6"),
         ("the root with a place", "UPDATE items SET local_parent_id = 5, local_name = 'root', local_folded_name = 'root' WHERE local_item_id = 1"),
         ("the root with a synced place", "UPDATE items SET synced_parent_id = 5, synced_name = 'root' WHERE local_item_id = 1"),
@@ -966,8 +966,8 @@ fn a_name_that_is_no_name_of_a_directory_entry_is_refused() {
 #[test]
 fn the_schema_refuses_a_binding_with_an_empty_drive_id() {
     let store = TreeStore::in_memory().unwrap();
-    assert!(is_refused_by_schema(store.bench_sql("INSERT INTO items (kind, onedrive_drive_id, onedrive_item_id) VALUES ('file', '', 'A')")));
-    store.bench_sql("INSERT INTO items (kind, onedrive_drive_id, onedrive_item_id) VALUES ('file', 'd1', 'A')").unwrap();
+    assert!(is_refused_by_schema(store.bench_sql("INSERT INTO items (kind, cloud_drive_id, cloud_item_id) VALUES ('file', '', 'A')")));
+    store.bench_sql("INSERT INTO items (kind, cloud_drive_id, cloud_item_id) VALUES ('file', 'd1', 'A')").unwrap();
 }
 
 /// A child's parent exists, whoever deletes a row: the schema refuses to delete a row that
@@ -978,7 +978,7 @@ fn the_schema_refuses_to_delete_a_row_from_under_what_is_in_it() {
     let mut store = TreeStore::in_memory().unwrap();
     let local_parent = make_directory(&mut store, ROOT, "local-parent");
     let child = make_file(&mut store, local_parent, "child");
-    let synced_parent = store.item_store().make_onedrive_item(&reference("P"), ItemKind::Directory).unwrap();
+    let synced_parent = store.item_store().make_cloud_item(&reference("P"), ItemKind::Directory).unwrap();
     let mut child_row = synced(&mut store, child, "C");
     child_row.synced_place = Some(place(synced_parent, "child"));
     write_item(&store.conn, &child_row).unwrap();
@@ -1006,7 +1006,7 @@ fn the_schema_refuses_a_parent_that_has_no_row_or_is_a_file() {
         .bench_sql(
             "INSERT INTO items (local_item_id, kind, local_parent_id, local_name, local_folded_name) VALUES (5, 'directory', 1, 'dir', 'dir');
              INSERT INTO items (local_item_id, kind, local_parent_id, local_name, local_folded_name, local_size) VALUES (6, 'file', 1, 'file', 'file', 0);
-             INSERT INTO items (local_item_id, kind, onedrive_drive_id, onedrive_item_id, local_parent_id, local_name, local_folded_name, local_size, synced_parent_id, synced_name, synced_size)
+             INSERT INTO items (local_item_id, kind, cloud_drive_id, cloud_item_id, local_parent_id, local_name, local_folded_name, local_size, synced_parent_id, synced_name, synced_size)
                  VALUES (7, 'file', 'd1', 'A', 1, 'sent', 'sent', 3, 1, 'sent', 3);",
         )
         .unwrap();
@@ -1015,8 +1015,8 @@ fn the_schema_refuses_a_parent_that_has_no_row_or_is_a_file() {
         ("made in a file", "INSERT INTO items (kind, local_parent_id, local_name, local_folded_name) VALUES ('directory', 6, 'x', 'x')"),
         ("moved into a directory that has no row", "UPDATE items SET local_parent_id = 99 WHERE local_item_id = 7"),
         ("moved into a file", "UPDATE items SET local_parent_id = 6 WHERE local_item_id = 7"),
-        ("made as agreed to be in a directory that has no row", "INSERT INTO items (kind, onedrive_drive_id, onedrive_item_id, synced_parent_id, synced_name) VALUES ('directory', 'd1', 'B', 99, 'x')"),
-        ("made as agreed to be in a file", "INSERT INTO items (kind, onedrive_drive_id, onedrive_item_id, synced_parent_id, synced_name) VALUES ('directory', 'd1', 'B', 6, 'x')"),
+        ("made as agreed to be in a directory that has no row", "INSERT INTO items (kind, cloud_drive_id, cloud_item_id, synced_parent_id, synced_name) VALUES ('directory', 'd1', 'B', 99, 'x')"),
+        ("made as agreed to be in a file", "INSERT INTO items (kind, cloud_drive_id, cloud_item_id, synced_parent_id, synced_name) VALUES ('directory', 'd1', 'B', 6, 'x')"),
         ("agreed to be in a directory that has no row", "UPDATE items SET synced_parent_id = 99 WHERE local_item_id = 7"),
         ("agreed to be in a file", "UPDATE items SET synced_parent_id = 6 WHERE local_item_id = 7"),
         ("several rows at once, into a file", "UPDATE items SET synced_parent_id = 6 WHERE synced_parent_id = 1"),
@@ -1026,7 +1026,7 @@ fn the_schema_refuses_a_parent_that_has_no_row_or_is_a_file() {
     store
         .bench_sql(
             "UPDATE items SET local_parent_id = 5, synced_parent_id = 5 WHERE local_item_id = 7;
-             INSERT INTO items (kind, onedrive_drive_id, onedrive_item_id, local_parent_id, local_name, local_folded_name, synced_parent_id, synced_name) VALUES ('directory', 'd1', 'B', 5, 'x', 'x', 5, 'x');",
+             INSERT INTO items (kind, cloud_drive_id, cloud_item_id, local_parent_id, local_name, local_folded_name, synced_parent_id, synced_name) VALUES ('directory', 'd1', 'B', 5, 'x', 'x', 5, 'x');",
         )
         .unwrap();
 }
@@ -1174,13 +1174,13 @@ fn an_exchange_and_a_save_over_keep_the_stamps_of_what_is_unsent() {
     assert!(made_at.is_some());
     apply(&mut store, LocalVersionChange::SavedOver { replacing: temporary, replaced: first });
     let saved = item(&mut store, temporary);
-    assert_eq!((saved.onedrive_item.clone(), saved.unsent_since), (Some(reference("A")), made_at), "the content differs from the one agreed on, since the file was made");
+    assert_eq!((saved.cloud_item.clone(), saved.unsent_since), (Some(reference("A")), made_at), "the content differs from the one agreed on, since the file was made");
 }
 
 /// The operations on bindings write what was agreed on, and the stamp follows: an item that
 /// gives its binding up is a new item to send, and the row that takes the binding has
-/// nothing here to send; a new item merged with one of OneDrive is still unsent, since it
-/// was made; an item whose removal OneDrive confirmed is not.
+/// nothing here to send; a new item merged with one of the cloud is still unsent, since it
+/// was made; an item whose removal the cloud confirmed is not.
 #[test]
 fn an_operation_on_a_binding_leaves_the_stamp_saying_what_differs() {
     let mut store = TreeStore::in_memory().unwrap();
@@ -1192,7 +1192,7 @@ fn an_operation_on_a_binding_leaves_the_stamp_saying_what_differs() {
 
     let made = make_file(&mut store, ROOT, "made");
     let made_at = unsent_since(&mut store, made);
-    let listed = store.item_store().make_onedrive_item(&reference("B"), ItemKind::File).unwrap();
+    let listed = store.item_store().make_cloud_item(&reference("B"), ItemKind::File).unwrap();
     store.item_store().merge_items(made, listed).unwrap();
     assert_eq!(unsent_since(&mut store, made), made_at);
 
@@ -1200,7 +1200,7 @@ fn an_operation_on_a_binding_leaves_the_stamp_saying_what_differs() {
     synced(&mut store, removed, "C");
     apply(&mut store, LocalVersionChange::Removed { item: removed });
     assert!(unsent_since(&mut store, removed).is_some());
-    store.item_store().confirm_onedrive_version(removed, &crate::ConfirmedOneDriveVersion::Removed).unwrap();
+    store.item_store().confirm_cloud_version(removed, &crate::ConfirmedCloudVersion::Removed).unwrap();
     assert_eq!(unsent_since(&mut store, removed), None, "gone on both sides");
 }
 
@@ -1211,8 +1211,8 @@ fn the_unsent_items_are_read_in_the_order_they_came_to_be_unsent() {
     let mut store = TreeStore::in_memory().unwrap();
     let agreed = make_file(&mut store, ROOT, "agreed");
     let (third, first, second) = (make_file(&mut store, ROOT, "third"), make_file(&mut store, ROOT, "first"), make_file(&mut store, ROOT, "second"));
-    for (id, onedrive_id) in [(agreed, "S"), (third, "C"), (first, "A"), (second, "B")] {
-        synced(&mut store, id, onedrive_id);
+    for (id, cloud_id) in [(agreed, "S"), (third, "C"), (first, "A"), (second, "B")] {
+        synced(&mut store, id, cloud_id);
     }
     assert_eq!(store.item_store().list_unsent(None, 10).unwrap(), Vec::new());
     for id in [first, second, third] {
@@ -1232,7 +1232,7 @@ fn fold(name: &str) -> crate::FoldedName {
     crate::FoldedName::of(OsStr::new(name))
 }
 
-/// The items the folder shows in a directory under one name as OneDrive compares names:
+/// The items the folder shows in a directory under one name as the cloud compares names:
 /// those whose names fold to the same, several where the folder has two names that differ
 /// by case, and none of another directory. The folded name follows the name through a
 /// rename, an exchange and a rename over another item; a name that is not UTF-8 is found by
@@ -1271,12 +1271,12 @@ fn the_items_of_one_folded_name_in_a_directory_of_the_folder_are_found() {
 #[test]
 fn the_schema_refuses_a_name_without_its_folded_name() {
     let store = TreeStore::in_memory().unwrap();
-    store.bench_sql("INSERT INTO items (local_item_id, kind, onedrive_drive_id, onedrive_item_id, local_parent_id, local_name, local_folded_name, local_size) VALUES (5, 'file', 'd1', 'F', 1, 'File', 'file', 0)").unwrap();
+    store.bench_sql("INSERT INTO items (local_item_id, kind, cloud_drive_id, cloud_item_id, local_parent_id, local_name, local_folded_name, local_size) VALUES (5, 'file', 'd1', 'F', 1, 'File', 'file', 0)").unwrap();
     for (what, sql) in [
         ("a local name with no folded name", "UPDATE items SET local_folded_name = NULL WHERE local_item_id = 5"),
         ("a row made with a local name and no folded name", "INSERT INTO items (kind, local_parent_id, local_name, local_size) VALUES ('file', 1, 'x', 0)"),
-        ("an OneDrive name with no folded name", "UPDATE items SET onedrive_parent_id = 1, onedrive_name = 'File', onedrive_size = 0 WHERE local_item_id = 5"),
-        ("a folded name with no OneDrive name", "UPDATE items SET onedrive_folded_name = 'file' WHERE local_item_id = 5"),
+        ("an OneDrive name with no folded name", "UPDATE items SET cloud_parent_id = 1, cloud_name = 'File', cloud_size = 0 WHERE local_item_id = 5"),
+        ("a folded name with no OneDrive name", "UPDATE items SET cloud_folded_name = 'file' WHERE local_item_id = 5"),
     ] {
         assert!(is_refused_by_schema(store.bench_sql(sql)), "{what}");
     }
@@ -1316,11 +1316,11 @@ fn several_changes_are_applied_in_one_transaction_or_none() {
 
 /// The unsent items a plan reads: what is left here is not among them.
 mod unsent_items;
-/// A listing of OneDrive as a test gives it to the store.
+/// A listing of the cloud as a test gives it to the store.
 pub(crate) mod listed_drive;
 /// The reason a refusal names, a test per reason.
 mod row_refusals;
 /// The rules that hold of the rows at all times, asked of rows read whole.
 pub(crate) mod row_rules;
-/// A store with items of OneDrive the folder shows.
+/// A store with items of the cloud the folder shows.
 pub(crate) mod shown_items;

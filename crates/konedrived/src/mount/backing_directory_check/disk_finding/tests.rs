@@ -11,11 +11,11 @@ use super::{compare_content, decide_finding, decide_finding_without_place, Conte
 
 /// A downloaded copy, clean or changed here: the row says its content is on disk.
 const COPY: PlaceRow = PlaceRow::File { binding: Bound, content_presence: OnDisk, writer: Closed };
-/// A file OneDrive never had.
+/// A file the cloud never had.
 const OWN_FILE: PlaceRow = PlaceRow::File { binding: Unbound, content_presence: OnDisk, writer: Closed };
-/// A file of OneDrive that is not downloaded.
+/// A file of the cloud that is not downloaded.
 const NOT_DOWNLOADED: PlaceRow = PlaceRow::File { binding: Bound, content_presence: NotOnDisk, writer: Closed };
-const ONEDRIVE_DIRECTORY: PlaceRow = PlaceRow::Directory { binding: Bound };
+const CLOUD_DIRECTORY: PlaceRow = PlaceRow::Directory { binding: Bound };
 const OWN_DIRECTORY: PlaceRow = PlaceRow::Directory { binding: Unbound };
 
 const MARKS: [EntryMark; 5] = [Unmarked, OfRowAtPlace, OfNoRow, OfAnotherRow, OfSeveralEntries];
@@ -39,7 +39,7 @@ fn every_directory() -> Vec<PlaceEntry> {
 
 #[test]
 fn a_directory_at_a_directorys_row_is_that_item_whatever_its_mark() {
-    for row in [ONEDRIVE_DIRECTORY, OWN_DIRECTORY] {
+    for row in [CLOUD_DIRECTORY, OWN_DIRECTORY] {
         for entry in every_directory() {
             assert_eq!(decide_finding(row, entry), DiskFinding::NothingChanged, "{row:?} {entry:?}");
         }
@@ -100,23 +100,23 @@ fn any_other_file_at_a_file_that_is_not_on_disk_is_content_changed_here() {
     }
 }
 
-// Row 4: an item OneDrive has, and nothing or an entry of the other kind.
+// Row 4: an item the cloud has, and nothing or an entry of the other kind.
 
 #[test]
-fn an_item_of_onedrive_with_an_entry_of_the_other_kind_at_its_name_is_not_shown_any_more() {
+fn an_item_of_cloud_with_an_entry_of_the_other_kind_at_its_name_is_not_shown_any_more() {
     for entry in every_directory() {
         assert_eq!(decide_finding(COPY, entry), DiskFinding::NotShownAnyMore, "{entry:?}");
         assert_eq!(decide_finding(NOT_DOWNLOADED, entry), DiskFinding::NotShownAnyMore, "{entry:?}");
     }
     for entry in every_file() {
-        assert_eq!(decide_finding(ONEDRIVE_DIRECTORY, entry), DiskFinding::NotShownAnyMore, "{entry:?}");
+        assert_eq!(decide_finding(CLOUD_DIRECTORY, entry), DiskFinding::NotShownAnyMore, "{entry:?}");
     }
 }
 
-// Row 5: an item OneDrive never had, and nothing or an entry of the other kind.
+// Row 5: an item the cloud never had, and nothing or an entry of the other kind.
 
 #[test]
-fn an_item_onedrive_never_had_that_is_gone_or_has_the_other_kind_at_its_name_goes() {
+fn an_item_cloud_never_had_that_is_gone_or_has_the_other_kind_at_its_name_goes() {
     assert_eq!(decide_finding(OWN_FILE, PlaceEntry::Nothing), DiskFinding::Removed);
     assert_eq!(decide_finding(OWN_DIRECTORY, PlaceEntry::Nothing), DiskFinding::Removed);
     assert_eq!(decide_finding(PlaceRow::File { binding: Unbound, content_presence: NotOnDisk, writer: Closed }, PlaceEntry::Nothing), DiskFinding::Removed);
@@ -154,12 +154,12 @@ fn any_other_entry_no_row_has_is_a_new_item() {
     }
 }
 
-/// No row and no entry gives a finding that removes or moves an item of OneDrive: the only
+/// No row and no entry gives a finding that removes or moves an item of the cloud: the only
 /// findings of a bound row are these four.
 #[test]
-fn a_row_of_an_item_of_onedrive_is_never_found_removed() {
+fn a_row_of_an_item_of_cloud_is_never_found_removed() {
     let entries: Vec<PlaceEntry> = every_file().into_iter().chain(every_directory()).chain([PlaceEntry::Nothing]).collect();
-    for row in [COPY, NOT_DOWNLOADED, ONEDRIVE_DIRECTORY] {
+    for row in [COPY, NOT_DOWNLOADED, CLOUD_DIRECTORY] {
         for entry in &entries {
             let finding = decide_finding(row, *entry);
             assert!(matches!(finding, DiskFinding::NothingChanged | DiskFinding::ContentChanged | DiskFinding::CopyLandedBeforeRow | DiskFinding::NotShownAnyMore), "{row:?} {entry:?}: {finding:?}");
@@ -183,23 +183,23 @@ fn a_row_whose_directory_leaves_the_folder_leaves_too_by_its_binding() {
 
 // The comparison of a file's content.
 
-fn hashed(size: u64, mtime: i64, ctag: Option<&str>) -> ContentVersion {
-    ContentVersion::Hashed { size, mtime, mtime_nsec: 0, hash: Some("h".to_owned()), ctag: ctag.map(str::to_owned) }
+fn hashed(size: u64, mtime: i64, content_tag: Option<&str>) -> ContentVersion {
+    ContentVersion::Hashed { size, mtime, mtime_nsec: 0, hash: Some("h".into()), content_tag: content_tag.map(Into::into) }
 }
 
 fn compare_content_of_one_name(row: &ContentVersion, file: &DiskContent) -> ContentComparison {
     compare_content(row, file, EntryLinks::One)
 }
 
-/// The cTag mark is the file's, and says nothing of the item of another name.
+/// The content tag mark is the file's, and says nothing of the item of another name.
 #[test]
-fn the_ctag_mark_is_not_asked_of_a_file_that_has_several_names() {
+fn the_content_tag_mark_is_not_asked_of_a_file_that_has_several_names() {
     assert_eq!(compare_content(&hashed(3, 100, Some("c-1")), &on_disk(3, 100, 0, Some("c-0")), EntryLinks::Several), Same);
     assert_eq!(compare_content(&hashed(3, 100, Some("c-1")), &on_disk(4, 100, 0, Some("c-1")), EntryLinks::Several), Different);
 }
 
-fn on_disk(size: u64, mtime: i64, mtime_nsec: u32, ctag: Option<&str>) -> DiskContent {
-    DiskContent { size, mtime, mtime_nsec, ctag: ctag.map(str::to_owned) }
+fn on_disk(size: u64, mtime: i64, mtime_nsec: u32, content_tag: Option<&str>) -> DiskContent {
+    DiskContent { size, mtime, mtime_nsec, content_tag: content_tag.map(str::to_owned) }
 }
 
 #[test]
@@ -210,7 +210,7 @@ fn a_file_of_the_rows_size_and_whole_seconds_is_the_same_content() {
 }
 
 #[test]
-fn a_ctag_mark_that_is_not_the_rows_ctag_is_another_content_and_one_that_is_missing_says_nothing() {
+fn a_content_tag_mark_that_is_not_the_rows_content_tag_is_another_content_and_one_that_is_missing_says_nothing() {
     assert_eq!(compare_content_of_one_name(&hashed(3, 100, Some("c-1")), &on_disk(3, 100, 0, Some("c-1"))), Same);
     assert_eq!(compare_content_of_one_name(&hashed(3, 100, Some("c-1")), &on_disk(3, 100, 0, Some("c-0"))), Different);
     assert_eq!(compare_content_of_one_name(&hashed(3, 100, Some("c-1")), &on_disk(3, 100, 0, None)), Same);
@@ -218,7 +218,7 @@ fn a_ctag_mark_that_is_not_the_rows_ctag_is_another_content_and_one_that_is_miss
 }
 
 #[test]
-fn the_ctag_mark_is_not_asked_of_a_content_changed_here() {
+fn the_content_tag_mark_is_not_asked_of_a_content_changed_here() {
     let changed = ContentVersion::ChangedHere { size: 3, mtime: 100, mtime_nsec: 0, change_count: 2 };
     assert_eq!(compare_content_of_one_name(&changed, &on_disk(3, 100, 0, Some("c-0"))), Same);
     assert_eq!(compare_content_of_one_name(&changed, &on_disk(5, 100, 0, Some("c-0"))), Different);

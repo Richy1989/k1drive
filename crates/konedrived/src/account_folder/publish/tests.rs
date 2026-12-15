@@ -45,7 +45,7 @@ fn a_stopped_sync_says_its_trouble_where_it_has_one() {
         assert!(!published.writable, "{said}: no mount takes changes");
         assert!(published.view.record.is_some() && published.view.down.is_none(), "{said}");
         assert_eq!(published.view.wanted, Mode::ReadWrite);
-        assert!(published.view.parts.is_none() && published.view.poll.is_none() && published.view.sending_holds.is_none() && published.view.onedrive_space.is_none(), "{said}: nothing of a running sync");
+        assert!(published.view.parts.is_none() && published.view.poll.is_none() && published.view.sending_holds.is_none() && published.view.cloud_space.is_none(), "{said}: nothing of a running sync");
     }
 }
 

@@ -64,6 +64,14 @@ impl ContentSource for Tracked<'_> {
         self.entry.progress(0, self.entry.total());
         self.source.reject_written();
     }
+
+    fn content_hasher(&self) -> Box<dyn konedrive_cloud::ContentHasher> {
+        self.source.content_hasher()
+    }
+
+    fn content_hasher_at(&self, offset: u64) -> Option<Box<dyn konedrive_cloud::ContentHasher>> {
+        self.source.content_hasher_at(offset)
+    }
 }
 
 /// A download's stream, moving its `Transfers` entry on as it is read.

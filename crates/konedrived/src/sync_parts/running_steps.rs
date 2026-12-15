@@ -6,7 +6,7 @@
 //! was settled) and by the upload's progress; read by the plan's input, by the mount (a
 //! made file does not take over the binding of a file whose removal is being sent; the
 //! sync mark) and by the bus. Nothing of it is stored: after a crash no step runs, and
-//! the replay rests on the step memory and on what a step finds in OneDrive. It is here,
+//! the replay rests on the step memory and on what a step finds in the cloud. It is here,
 //! below the mount, because the mount reads it and must not know the
 //! task.
 //!
@@ -39,17 +39,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use konedrive_tree::{LocalItemId, OneDriveItemReference};
+use konedrive_tree::{LocalItemId, CloudItemReference};
 use tokio::sync::watch;
 use tokio::task::AbortHandle;
 
 /// What kind of step it is: what bounds how many run at once, and what a stop does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum StepClass {
-    /// Towards OneDrive, sending a file's content: in the pool's upload slots. Held by
+    /// Towards the cloud, sending a file's content: in the pool's upload slots. Held by
     /// what holds all sending.
     Content,
-    /// Towards OneDrive, anything else: one at a time. Held by what holds all sending.
+    /// Towards the cloud, anything else: one at a time. Held by what holds all sending.
     Metadata,
     /// The download of a pinned file: in the pool's download slots, held by the pause and
     /// the sign-out. Its landing is a job of the write-operation thread. Withdrawn, never
@@ -74,9 +74,9 @@ pub struct RunningStep {
     pub(crate) item: LocalItemId,
     /// Every other row the step carries the versions of.
     pub(crate) other_items: Vec<LocalItemId>,
-    /// The directory of OneDrive a `MakeDirectory`, `SendNewFile` or `SendMove` sends
+    /// The directory of the cloud a `MakeDirectory`, `SendNewFile` or `SendMove` sends
     /// into: the plan is told the rows of these (`destinations_of_running_steps`).
-    pub(crate) destination: Option<OneDriveItemReference>,
+    pub(crate) destination: Option<CloudItemReference>,
     pub(crate) sent: u64,
     pub(crate) total: u64,
 }
@@ -214,7 +214,7 @@ impl RunningSteps {
     }
 
     /// The directories the running steps send into: for the plan's input.
-    pub(crate) fn list_destinations(&self) -> Vec<OneDriveItemReference> {
+    pub(crate) fn list_destinations(&self) -> Vec<CloudItemReference> {
         let mut destinations = Vec::new();
         for running in crate::panic::lock(&self.steps).by_item.values() {
             if let Some(destination) = running.step.destination.as_ref().filter(|destination| !destinations.contains(*destination)) {
@@ -241,7 +241,7 @@ impl RunningSteps {
     /// The step of `item` begins its commit: from here on a stop leaves it alone
     /// (`StepPhase::CommitBegun`). `false` when the step runs no more — a stop aborted it
     /// between its request and this call: the caller writes nothing and returns. Called
-    /// by the runners of the steps towards OneDrive and of the rows, right before the job
+    /// by the runners of the steps towards the cloud and of the rows, right before the job
     /// of the store's thread that commits; a step towards the folder need not say it, nor
     /// a download, which is never aborted: whether its landing has begun is its
     /// download's (`ItemDownloadStates::begin_landing`).

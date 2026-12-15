@@ -18,11 +18,11 @@ fn the_accounts_own_drive_is_taken() {
 }
 
 #[test]
-fn another_drive_is_another_onedrive() {
+fn another_drive_is_another_cloud() {
     let (config, id) = config_with(Some("D1"));
     assert_eq!(
         registration_change_refusal(&config, &id, &drive("D2"), "ann@contoso.com"),
-        Some(AppRegistrationFailure::OtherOneDrive { who: "ann@contoso.com".into() })
+        Some(AppRegistrationFailure::OtherCloud { who: "ann@contoso.com".into() })
     );
 }
 

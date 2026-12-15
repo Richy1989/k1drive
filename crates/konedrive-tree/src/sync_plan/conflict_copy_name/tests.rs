@@ -31,7 +31,7 @@ fn a_name_that_is_not_utf8_gets_a_conflict_copys_name_too() {
 }
 
 #[test]
-fn the_first_name_that_is_not_taken_as_onedrive_compares_names_is_the_free_one() {
+fn the_first_name_that_is_not_taken_as_cloud_compares_names_is_the_free_one() {
     let taken = [FoldedName::of(OsStr::new("a-pc.txt")), FoldedName::of(OsStr::new("a-pc-2.txt"))];
     let free = find_free_conflict_copy_name(OsStr::new("A.txt"), "PC", |name| taken.contains(name));
     assert_eq!(free, Some("A-PC-3.txt".into()));

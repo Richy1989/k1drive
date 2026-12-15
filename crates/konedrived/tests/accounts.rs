@@ -14,7 +14,7 @@ use konedrive_dbus::accounts::{AccountProxy, AccountsProxy, FilesProxy};
 use konedrive_dbus::testing::TestBus;
 use konedrive_dbus::{error_name, ACCOUNTS_INTERFACE_NAME, ACCOUNTS_PATH, ACCOUNT_INTERFACE_NAME, FILES_INTERFACE_NAME};
 use konedrived::config::Paths;
-use konedrive_graph::oauth::Endpoints;
+use konedrive_onedrive::sign_in::Endpoints;
 use konedrived::account::testing::MemoryWallet;
 use zbus::zvariant::OwnedObjectPath;
 

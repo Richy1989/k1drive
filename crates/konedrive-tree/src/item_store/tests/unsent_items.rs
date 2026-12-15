@@ -35,7 +35,7 @@ fn an_item_left_here_by_its_own_name_is_not_read_among_the_unsent() {
 
 /// A directory whose name is ignored, with no
 /// binding, holds many files: none of them is read among the unsent, nor read at all to
-/// reach the file that can be sent. An item of OneDrive below such a directory is not left
+/// reach the file that can be sent. An item of the cloud below such a directory is not left
 /// here, and is read. When the directory stops being left here — its name changes, or it
 /// gets a binding — what is below it is read, each where its stamp puts it; when it is
 /// left here again, by its name or by giving its binding up, none of it is.
@@ -102,13 +102,13 @@ fn derive_left_here(rows: &[Item]) -> Vec<(LocalItemId, bool)> {
     let row_of = |id: LocalItemId| rows.iter().find(|row| row.local_item_id == id);
     let parent_of = |row: &Item| row.local.as_ref().and_then(|local| local.place.as_ref()).map(|place| place.parent_local_item_id);
     let derive = |row: &Item| {
-        if row.onedrive_item.is_some() {
+        if row.cloud_item.is_some() {
             return false;
         }
         let mut is_left_here = row.is_name_ignored;
         let mut above = parent_of(row).and_then(row_of);
         while let Some(directory) = above {
-            is_left_here |= directory.is_name_ignored && directory.onedrive_item.is_none();
+            is_left_here |= directory.is_name_ignored && directory.cloud_item.is_none();
             above = parent_of(directory).and_then(row_of);
         }
         is_left_here
@@ -151,7 +151,7 @@ fn whether_an_item_is_left_here_is_what_the_rows_above_it_say_after_any_sequence
                 (4, Some((item, _, at)), _) => items.apply(&LocalVersionChange::Moved { item, place: at, is_name_ignored }).map(|_| ()),
                 (5, Some((item, _, _)), _) => items.bind_item(item, &reference(&format!("B{step}"))),
                 (6, Some((item, _, _)), _) => items.give_up_binding(item, is_name_ignored).map(|_| ()),
-                (7, Some((item, kind, _)), _) => items.make_onedrive_item(&reference(&format!("M{step}")), kind).and_then(|listed| items.merge_items(item, listed)),
+                (7, Some((item, kind, _)), _) => items.make_cloud_item(&reference(&format!("M{step}")), kind).and_then(|listed| items.merge_items(item, listed)),
                 (8, Some((first, _, _)), Some((second, _, _))) => items.exchange_local_places(first, second),
                 (_, Some((first, _, _)), Some((second, _, _))) if next(2) == 0 => items.apply(&LocalVersionChange::SavedOver { replacing: first, replaced: second }).map(|_| ()),
                 (_, Some((item, _, _)), _) => items.apply(&LocalVersionChange::Removed { item }).map(|_| ()),
@@ -167,7 +167,7 @@ fn whether_an_item_is_left_here_is_what_the_rows_above_it_say_after_any_sequence
             assert_eq!(unsent(&mut store, 10_000), sent.into_iter().map(|(_, id)| id).collect::<Vec<_>>(), "seed {seed}, step {step}");
         }
         let rows = store.item_store().list_items().unwrap();
-        assert!(derive_left_here(&rows).iter().filter(|(_, is_left_here)| *is_left_here).count() > 5 && rows.iter().filter(|row| row.onedrive_item.is_some()).count() > 5, "seed {seed}: the sequence reached both");
+        assert!(derive_left_here(&rows).iter().filter(|(_, is_left_here)| *is_left_here).count() > 5 && rows.iter().filter(|row| row.cloud_item.is_some()).count() > 5, "seed {seed}: the sequence reached both");
     }
 }
 
@@ -186,9 +186,9 @@ fn the_shown_items_whose_placement_says_the_folder_cannot_show_them_are_read() {
     });
     let read = |store: &mut TreeStore, after: Option<LocalItemId>, limit: usize| -> Vec<LocalItemId> { store.item_store().list_shown_items_that_cannot_be_shown(after, limit).unwrap().iter().map(|item| item.local_item_id).collect() };
     assert_eq!(read(&mut store, None, 10), []);
-    // A new item of OneDrive the folder cannot show was never shown: it is not among them.
+    // A new item of the cloud the folder cannot show was never shown: it is not among them.
     write_listing_of_changes(&mut store, &[not_placed(listed[0].clone()), not_placed(listed[2].clone()), not_placed(listed_file("N", "R", "n", (1, "h"), "e"))]);
-    assert!(store.item_store().list_unsent(None, 10).unwrap().is_empty() && store.item_store().list_changed_in_onedrive(None, 10).unwrap().iter().all(|item| item.local.is_none()));
+    assert!(store.item_store().list_unsent(None, 10).unwrap().is_empty() && store.item_store().list_changed_in_cloud(None, 10).unwrap().iter().all(|item| item.local.is_none()));
     assert_eq!(read(&mut store, None, 10), [directory, file]);
     assert_eq!(read(&mut store, None, 1), [directory]);
     assert_eq!(read(&mut store, Some(directory), 10), [file]);

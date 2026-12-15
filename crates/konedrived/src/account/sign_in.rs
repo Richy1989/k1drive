@@ -1,4 +1,4 @@
-use konedrive_graph::oauth::{READ_WRITE_SCOPES, SCOPES};
+use konedrive_onedrive::sign_in::{READ_WRITE_SCOPES, SCOPES};
 
 use super::*;
 
@@ -15,7 +15,7 @@ fn drive_is_free(config: &Config, me: Option<&AccountId>, drive: &DriveId, unset
     Ok(())
 }
 
-/// What the browser reads when a sign-in went through: as `email` when Graph said it.
+/// What the browser reads when a sign-in went through: as `email` when the service said it.
 pub(crate) fn signed_in_sentence(email: Option<&str>) -> String {
     match email.filter(|email| !email.is_empty()) {
         Some(email) => format!("Signed in as {email}."),
@@ -293,27 +293,29 @@ impl AccountService {
         if self.state.get().state != SignInState::SignedIn {
             return;
         }
-        let Ok(token) = self.token_for_refresh().await else { return };
-        let graph = self.graph();
-        let mut result = tokio::try_join!(graph.profile(&token), graph.drive(&token));
-        if matches!(&result, Err(e) if e.status() == Some(Status::UNAUTHORIZED)) {
-            // The cached access token was rejected (e.g. its lifetime elapsed across a
-            // suspend, which `Instant`-based expiry cannot see coming). Invalidate it and
-            // retry once with a freshly refreshed one before giving up.
-            self.tokens.invalidate().await;
-            let Ok(token) = self.token_for_refresh().await else { return };
-            result = tokio::try_join!(graph.profile(&token), graph.drive(&token));
+        // The token is asked first, so that what its trouble says is set here; the drive asks
+        // for the same token, and a token the cloud rejects (its lifetime elapsed across a
+        // suspend, which `Instant`-based expiry cannot see coming) it renews once itself.
+        if self.token_for_refresh().await.is_err() {
+            return;
         }
-        let (profile, drive) = match result {
-            Ok(both) => both,
+        let drive = &self.drive;
+        let (identity, drive, quota) = match tokio::try_join!(drive.read_identity(), drive.read_drive_id(), drive.read_quota()) {
+            Ok(read) => read,
+            // The token was rejected and could not be renewed. A renewal that signed the account
+            // out said why itself (`SESSION_EXPIRED`), and that stays; while it is still signed
+            // in, the token is asked again, so that what its trouble says is set as at the
+            // start, a lost wallet item a sign-out.
+            Err(konedrive_cloud::CloudError::SignedOut) if self.state.get().state != SignInState::SignedIn => return,
+            Err(konedrive_cloud::CloudError::SignedOut) if self.token_for_refresh().await.is_err() => return,
             Err(e) => {
                 self.state.update(|s| s.set_error(AccountTrouble::ProfileNotRead { detail: e.to_string() }));
                 return;
             }
         };
-        let (display_name, email) = (profile.display_name, profile.email);
+        let (display_name, email) = (identity.display_name, identity.address);
         // Same lock `sign_out` holds for its whole call: if a sign-out is in progress (or
-        // ran to completion while the Graph calls above were in flight), either this waits
+        // ran to completion while the reads above were in flight), either this waits
         // until it is done and then sees `SignedOut` below, or it beats a sign-out that is
         // still waiting for this lock.
         let _session = self.session.lock().await;
@@ -322,7 +324,7 @@ impl AccountService {
         }
         // The drive comes with the quota (§6.1): an account that has none recorded yet —
         // migrated from a folder that never recorded one — records it now.
-        if let Err(e) = self.record_drive(&drive.id) {
+        if let Err(e) = self.record_drive(&drive) {
             tracing::warn!("cannot record the drive of account {:?}: {e}", self.id);
         }
         self.secrets.describe(&email);
@@ -334,7 +336,7 @@ impl AccountService {
             info.email = email.clone();
             info.fetched_at = u64::try_from(crate::clock::unix_now()).unwrap_or(0);
             info.granted_scopes = granted_scopes;
-            info.drive_id = drive.id.clone();
+            info.drive_id = drive.as_str().to_owned();
         });
         let mut signed_in = false;
         // Says again, with the name, why a read-write account runs read-only, if it does: the
@@ -346,19 +348,19 @@ impl AccountService {
                 signed_in = true;
                 s.display_name = display_name.clone();
                 s.email = email.clone();
-                s.live_drive = drive.id.clone();
+                s.live_drive = drive.as_str().to_owned();
                 s.clear_error();
             }
         });
         // One quota for the account: this read is the one `QuotaRemaining` shows, and the one
         // the uploads' space check next uses when it may reuse a read.
         if signed_in {
-            self.quota.read(&drive.quota);
+            self.quota.read(&quota);
         }
-        // The folder's upload queue decides by the quota just read whether OneDrive is still full.
+        // The folder's upload queue decides by the quota just read whether the cloud is still full.
         let uploads = crate::panic::lock(&self.uploads).as_ref().and_then(Weak::upgrade);
         if let Some(uploads) = uploads {
-            uploads.quota_read(&drive.quota);
+            uploads.quota_read(&quota);
         }
     }
 
@@ -368,10 +370,9 @@ impl AccountService {
     }
 
     /// Records `drive` as this account's when it has none yet; the drive recorded.
-    fn record_drive(&self, drive: &str) -> Result<DriveId, String> {
-        let drive = DriveId::new(drive).ok_or(NO_DRIVE)?;
-        let recorded = self.config.record_drive(&self.id, &drive).map_err(|e| e.to_string())?;
-        if recorded != drive {
+    fn record_drive(&self, drive: &DriveId) -> Result<DriveId, String> {
+        let recorded = self.config.record_drive(&self.id, drive).map_err(|e| e.to_string())?;
+        if recorded != *drive {
             tracing::warn!(
                 "account {:?} is signed in to drive {}, but drive {} is recorded for it",
                 self.id,
@@ -382,12 +383,11 @@ impl AccountService {
         Ok(recorded)
     }
 
-    /// Asks Graph which drive this account is, and records it if none is recorded yet
+    /// Asks the cloud which drive this account is, and records it if none is recorded yet
     /// (§6.2: asked by another account's sign-in). The drive recorded.
     pub async fn learn_drive(&self) -> Result<DriveId, String> {
-        let token = self.tokens.access_token().await.map_err(|e| e.to_string())?;
-        let drive = self.graph().drive(&token).await.map_err(|e| e.to_string())?;
-        self.record_drive(&drive.id)
+        let drive = self.drive.read_drive_id().await.map_err(|e| e.to_string())?;
+        self.record_drive(&drive)
     }
 
     /// Gets an access token for `refresh_account_info`, reconciling the visible state with
@@ -497,7 +497,7 @@ impl AccountService {
     /// sentence `LastError` gets. A sign-in that is dropped says nothing, and the browser reads
     /// to look at KOneDrive.
     async fn commit_sign_in(&self, generation: u64, asked: &'static str, tokens: TokenResponse, browser: Option<Answer>) {
-        let signed_in = match attempt::confirm(tokens, self.graph()).await {
+        let signed_in = match attempt::confirm(tokens, self.service, &self.endpoints, &self.http).await {
             Ok(signed_in) => signed_in,
             Err(failure) => {
                 self.abort_sign_in(generation, Refused::Failed(failure), browser).await;

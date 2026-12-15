@@ -1,4 +1,4 @@
-//! The local content of an item as a step towards OneDrive reads it, and the marks a
+//! The local content of an item as a step towards the cloud reads it, and the marks a
 //! confirmed step leaves on what it sent.
 //!
 //! **State owned:** none; it reaches the backing directory by the path of the item's
@@ -17,7 +17,7 @@
 //!
 //! **Answers for:** the bytes a step sends and hashes being those of the version it was
 //! planned from; and the marks after an upload (`docs/design/mount.md` §3.5): the
-//! OneDrive item id, the whole-copy state and the cTag the content was confirmed as
+//! cloud's item id, the whole-copy state and the content tag the content was confirmed as
 //! (whatever agrees a content writes all three).
 //!
 //! **Tested without the rest**, over the fixture (`item_fixture`):
@@ -27,9 +27,9 @@
 // test: a_file_a_program_holds_open_for_writing_is_not_opened
 // test: a_fragment_read_after_the_file_changed_says_so
 // test: the_hash_of_the_content_is_the_quickxorhash_of_its_bytes
-// test: a_sent_file_is_marked_with_the_item_id_the_whole_copy_state_and_the_ctag
+// test: a_sent_file_is_marked_with_the_item_id_the_whole_copy_state_and_the_content_tag
 // test: a_file_freed_or_renamed_during_its_upload_is_marked_through_its_descriptor
-// test: a_directory_made_in_onedrive_is_marked_with_its_item_id_when_it_is_on_disk
+// test: a_directory_made_in_cloud_is_marked_with_its_item_id_when_it_is_on_disk
 // test: an_item_that_gave_its_binding_up_loses_its_marks
 // test: the_rows_are_read_without_waiting_for_the_stores_reading_thread
 // test: the_time_a_file_is_given_is_its_contents_with_the_nanoseconds
@@ -37,7 +37,7 @@
 // test: a_content_the_row_no_longer_has_is_not_opened
 // test: a_row_that_says_on_disk_over_no_file_is_a_missing_backing_file
 // test: a_sent_file_that_changed_since_is_not_marked
-// test: what_the_two_sides_agree_on_is_marked_as_the_whole_copy_with_the_bindings_id_and_the_ctag
+// test: what_the_two_sides_agree_on_is_marked_as_the_whole_copy_with_the_bindings_id_and_the_content_tag
 
 use std::fs::File;
 use std::io;
@@ -45,9 +45,9 @@ use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use konedrive_fs::placeholder::{self, State, XATTR_CTAG, XATTR_ITEM_ID, XATTR_STATE};
-use konedrive_graph::quickxor::QuickXor;
-use konedrive_tree::{ConfirmedItem, ContentPresence, ContentVersion, Item, ItemKind, ItemVersions, LocalItemId, TreeError, TreeStore};
+use konedrive_fs::placeholder::{self, State, XATTR_CONTENT_TAG, XATTR_ITEM_ID, XATTR_STATE};
+use konedrive_cloud::ContentHasher;
+use konedrive_tree::{ConfirmedItem, ContentHash, ContentPresence, ContentVersion, Item, ItemKind, ItemVersions, LocalItemId, TreeError, TreeStore};
 
 use super::item_handles::ItemHandles;
 use super::place_changes::{decide_open_trouble, OpenAtRowError, PlaceChanges};
@@ -58,7 +58,7 @@ const HASHED_AT_ONCE: usize = 1 << 20;
 
 /// Whether a file of `size` bytes, last modified at `mtime` and `mtime_nsec`, has the size
 /// and the time of `content`. The nanoseconds are asked only of a content that has any: a
-/// time OneDrive gave, and one set in whole seconds, has none, and the file may then carry
+/// time the cloud gave, and one set in whole seconds, has none, and the file may then carry
 /// what the filesystem kept. Pure.
 pub(super) fn has_size_and_time_of(content: &ContentVersion, size: u64, mtime: i64, mtime_nsec: u32) -> bool {
     let (content_mtime, content_mtime_nsec) = content.mtime();
@@ -124,12 +124,12 @@ impl LocalContentFile {
         Ok(bytes)
     }
 
-    /// The QuickXorHash of the whole content, base64. Blocking; no lock is held. Called by
-    /// `RowStep::HashLocalContent` and
-    /// by a step that asks whether what OneDrive has is what it sent.
-    pub(crate) fn hash(&self) -> Result<String, StepTrouble> {
+    /// The hash of the whole content by `hasher`, the cloud's. Blocking; no lock is held.
+    /// Called by `RowStep::HashLocalContent` and
+    /// by a step that asks whether what the cloud has is what it sent.
+    pub(crate) fn hash(&self, mut hash: Box<dyn ContentHasher>) -> Result<ContentHash, StepTrouble> {
         self.check_content()?;
-        let (mut hash, mut hashed, size) = (QuickXor::new(), 0, self.size());
+        let (mut hashed, size) = (0, self.size());
         let mut bytes = vec![0; HASHED_AT_ONCE];
         while hashed < size {
             let wanted = HASHED_AT_ONCE.min((size - hashed) as usize);
@@ -142,7 +142,7 @@ impl LocalContentFile {
             hashed += wanted as u64;
         }
         self.check_content()?;
-        Ok(hash.finish_base64())
+        Ok(hash.finish())
     }
 }
 
@@ -161,17 +161,17 @@ fn remove_mark(entry: &File, mark: &str) -> io::Result<()> {
     }
 }
 
-/// Marks `file` as the whole copy of `content` of the item of OneDrive `onedrive_item_id`:
-/// the cTag, when the content has one, the whole-copy state, and the item id last — an id
+/// Marks `file` as the whole copy of `content` of the item of the cloud `cloud_item_id`:
+/// the content tag, when the content has one, the whole-copy state, and the item id last — an id
 /// with no state is what an entry that holds nothing of the content carries. Not synced.
-pub(super) fn write_whole_copy_marks(file: &File, onedrive_item_id: &str, content: &ContentVersion) -> io::Result<()> {
+pub(super) fn write_whole_copy_marks(file: &File, cloud_item_id: &str, content: &ContentVersion) -> io::Result<()> {
     match content {
-        ContentVersion::Hashed { ctag: Some(ctag), .. } => placeholder::write_ctag(file, ctag)?,
-        // No cTag is known of this content: one of another content says nothing true.
-        ContentVersion::Hashed { ctag: None, .. } | ContentVersion::ChangedHere { .. } => placeholder::with_owner_write(file, || remove_mark(file, XATTR_CTAG))?,
+        ContentVersion::Hashed { content_tag: Some(tag), .. } => placeholder::write_content_tag(file, tag.as_str())?,
+        // No tag is known of this content: one of another content says nothing true.
+        ContentVersion::Hashed { content_tag: None, .. } | ContentVersion::ChangedHere { .. } => placeholder::with_owner_write(file, || remove_mark(file, XATTR_CONTENT_TAG))?,
     }
     placeholder::write_state(file, State::Hydrated)?;
-    placeholder::write_item_id(file, onedrive_item_id)
+    placeholder::write_item_id(file, cloud_item_id)
 }
 
 /// The local contents of one folder.
@@ -206,7 +206,7 @@ impl ItemContentFiles {
     /// `StepObstacle::ContentChanged` otherwise: `StepTrouble` has no case for rows that
     /// changed, and the step's commit would find them changed anyway.
     ///
-    /// Called by a step towards OneDrive that sends content and by
+    /// Called by a step towards the cloud that sends content and by
     /// `RowStep::HashLocalContent`, before any request and with no lock; never on the
     /// write-operation thread and never on a thread of a runtime.
     pub(crate) fn open_to_send(&self, item: &ItemVersions) -> Result<LocalContentFile, StepTrouble> {
@@ -237,16 +237,16 @@ impl ItemContentFiles {
         Ok(local_content)
     }
 
-    /// Marks the file that was sent with what OneDrive confirmed: the item id, the
-    /// whole-copy state and the cTag, synced, through the descriptor it was read through, wherever the
-    /// file is by now. Blocking, with NO lock: it goes through the descriptor, and one
-    /// step per item keeps `remove_onedrive_marks` away. Called by a step towards
-    /// OneDrive after its commit was written; a failure is logged: the marks serve the
-    /// check at start and a lost store, not the running daemon (`docs/design/mount.md` §3.5).
+    /// Marks the file that was sent with what the cloud confirmed: the item id, the whole-copy
+    /// state and the content tag, synced, through the descriptor it was read through, wherever the
+    /// file is by now. Blocking, with NO lock: it goes through the descriptor, and one step per
+    /// item keeps `remove_cloud_marks` away. Called by a step towards the cloud after its commit
+    /// was written; a failure is logged: the marks serve the check at start and a lost store, not
+    /// the running daemon (`docs/design/mount.md` §3.5).
     ///
     /// The file is given the time of the confirmed content too: the commit wrote that
     /// content as the row's local one, and the check at start reads a copy as clean by its
-    /// size and its time in whole seconds (OneDrive may have kept another time than was
+    /// size and its time in whole seconds (the cloud may have kept another time than was
     /// sent). A file that has not the sent content's size and time any more — a program
     /// changed it since — or that a program holds open for writing is left as it is: its
     /// row says its own content.
@@ -284,14 +284,14 @@ impl ItemContentFiles {
         }
     }
 
-    /// Marks the directory of `item` with the item id OneDrive gave it, when the directory
+    /// Marks the directory of `item` with the item id the cloud gave it, when the directory
     /// is in the backing directory: opened through
     /// `PlaceChanges::open_at_row_path`. Called by the runner of `MakeDirectory` after its
     /// commit. Blocking, with no lock, as [`mark_sent_file`](Self::mark_sent_file).
     pub(crate) fn mark_made_directory(&self, item: &ItemVersions, made: &ConfirmedItem) -> std::io::Result<()> {
         let Some(marked) = self.open_to_mark(item.local_item_id, |row| row.kind == ItemKind::Directory)? else { return Ok(()) };
-        // A row that has another binding by now is not the directory OneDrive made.
-        if marked.row.onedrive_item.as_ref() != Some(&made.item) || !marked.entry.metadata()?.is_dir() {
+        // A row that has another binding by now is not the directory the cloud made.
+        if marked.row.cloud_item.as_ref() != Some(&made.item) || !marked.entry.metadata()?.is_dir() {
             return Ok(());
         }
         placeholder::write_item_id(&marked.entry, made.item.item_id.as_str())?;
@@ -299,18 +299,18 @@ impl ItemContentFiles {
     }
 
     /// Marks what is on disk of `item` as the whole copy of the content the two sides
-    /// agree on now, with the binding's item id and the cTag: after `MergeItems` and
+    /// agree on now, with the binding's item id and the content tag: after `MergeItems` and
     /// `AgreeOnContent`. Opened through `PlaceChanges::open_at_row_path`.
     ///
     /// A directory gets the item id. A file gets the three marks, and the time of the
     /// content agreed on (as [`mark_sent_file`](Self::mark_sent_file) gives it), when its
     /// row says its content is on disk and is the one agreed on, the file has that size
     /// and no program writes it; any other file gets the item id alone: it is the entry of
-    /// that item of OneDrive and no whole copy of what OneDrive has. Blocking, with no
+    /// that item of the cloud and no whole copy of what the cloud has. Blocking, with no
     /// lock.
     pub(crate) fn mark_agreed_content(&self, item: LocalItemId) -> std::io::Result<()> {
-        let Some(MarkedEntry { entry, row }) = self.open_to_mark(item, |row| row.onedrive_item.is_some())? else { return Ok(()) };
-        let Some(onedrive_item) = &row.onedrive_item else { return Ok(()) };
+        let Some(MarkedEntry { entry, row }) = self.open_to_mark(item, |row| row.cloud_item.is_some())? else { return Ok(()) };
+        let Some(cloud_item) = &row.cloud_item else { return Ok(()) };
         let metadata = entry.metadata()?;
         let agreed = row.local.as_ref().and_then(|local| local.content.as_ref()).filter(|content| row.synced_content.as_ref() == Some(*content));
         let whole_copy = agreed.filter(|content| {
@@ -319,22 +319,22 @@ impl ItemContentFiles {
         match whole_copy {
             Some(content) => {
                 placeholder::set_mtime(&entry, to_content_time(content))?;
-                write_whole_copy_marks(&entry, onedrive_item.item_id.as_str(), content)?;
+                write_whole_copy_marks(&entry, cloud_item.item_id.as_str(), content)?;
             }
-            None if metadata.is_dir() == (row.kind == ItemKind::Directory) => placeholder::write_item_id(&entry, onedrive_item.item_id.as_str())?,
+            None if metadata.is_dir() == (row.kind == ItemKind::Directory) => placeholder::write_item_id(&entry, cloud_item.item_id.as_str())?,
             None => return Ok(()),
         }
         entry.sync_all()
     }
 
-    /// Takes the OneDrive marks off what is on disk of `item`: it gave its binding up and
-    /// is an item OneDrive does not have. Called by
+    /// Takes the cloud marks off what is on disk of `item`: it gave its binding up and
+    /// is an item the cloud does not have. Called by
     /// the runner of `GiveUpBinding` after its commit. The item id first, then the
-    /// whole-copy state and the cTag; what else konedrive keeps on the entry stays.
+    /// whole-copy state and the content tag; what else konedrive keeps on the entry stays.
     /// Nothing for an item that has a binding by now. Blocking, with no lock.
-    pub(crate) fn remove_onedrive_marks(&self, item: LocalItemId) -> std::io::Result<()> {
-        let Some(MarkedEntry { entry, .. }) = self.open_to_mark(item, |row| row.onedrive_item.is_none())? else { return Ok(()) };
-        placeholder::with_owner_write(&entry, || [XATTR_ITEM_ID, XATTR_STATE, XATTR_CTAG].into_iter().try_for_each(|mark| remove_mark(&entry, mark)))?;
+    pub(crate) fn remove_cloud_marks(&self, item: LocalItemId) -> std::io::Result<()> {
+        let Some(MarkedEntry { entry, .. }) = self.open_to_mark(item, |row| row.cloud_item.is_none())? else { return Ok(()) };
+        placeholder::with_owner_write(&entry, || [XATTR_ITEM_ID, XATTR_STATE, XATTR_CONTENT_TAG].into_iter().try_for_each(|mark| remove_mark(&entry, mark)))?;
         entry.sync_all()
     }
 }

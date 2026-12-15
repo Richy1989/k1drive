@@ -4,7 +4,7 @@
 edits, moves and deletes real files in a read-write account's folder, then a random mix of them for
 `--soak-minutes` (15 by default). After every scenario it checks that the upload queue drained,
 that nothing is stuck, and that every file in OneDrive matches the disk: the same paths, sizes and
-[QuickXorHash](../../crates/konedrive-graph/src/quickxor.rs), read from Microsoft Graph with GET
+[QuickXorHash](../../crates/konedrive-onedrive/src/quickxor.rs), read from Microsoft Graph with GET
 requests only. Each scenario's function says what it does.
 
 **Run it only against a separate test account, never your own.** It deletes real files and

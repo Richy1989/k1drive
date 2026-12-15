@@ -14,7 +14,7 @@ fn id(number: i64) -> LocalItemId {
 }
 
 fn content(size: u64) -> ContentVersion {
-    ContentVersion::Hashed { size, mtime: 1, mtime_nsec: 0, hash: Some(format!("hash-{size}")), ctag: None }
+    ContentVersion::Hashed { size, mtime: 1, mtime_nsec: 0, hash: Some(format!("hash-{size}").into()), content_tag: None }
 }
 
 fn place(name: &str) -> ItemPlace {
@@ -26,12 +26,12 @@ fn place(name: &str) -> ItemPlace {
 fn agreed_file() -> Item {
     Item {
         local_item_id: id(7),
-        onedrive_item: Some(ItemFixture::onedrive_reference_of("a")),
+        cloud_item: Some(ItemFixture::cloud_reference_of("a")),
         kind: ItemKind::File,
         local: Some(ItemVersion { place: Some(place("a")), content: Some(content(10)) }),
-        onedrive: Some(ItemVersion { place: Some(place("a")), content: Some(content(10)) }),
-        onedrive_etag: None,
-        onedrive_mime: None,
+        cloud: Some(ItemVersion { place: Some(place("a")), content: Some(content(10)) }),
+        cloud_item_tag: None,
+        cloud_mime: None,
         synced_place: Some(place("a")),
         synced_content: Some(content(10)),
         content_presence: ContentPresence::OnDisk,
@@ -70,7 +70,7 @@ fn for_user(reason: Reason) -> Option<ItemAnswer> {
 }
 
 fn running(hold: Option<SendingHold>) -> QueueConditions {
-    QueueConditions { hold, is_onedrive_full: false, is_sync_running: true }
+    QueueConditions { hold, is_cloud_full: false, is_sync_running: true }
 }
 
 /// The number a running step of `item` has here: not the item's, as `RunningSteps::begin`
@@ -92,14 +92,14 @@ fn refusal(reason: Reason) -> Refusal {
 #[test]
 fn an_unbound_directory_is_mkdir_an_unbound_file_create() {
     let mut file = agreed_file();
-    (file.onedrive_item, file.onedrive, file.synced_place, file.synced_content) = (None, None, None, None);
+    (file.cloud_item, file.cloud, file.synced_place, file.synced_content) = (None, None, None, None);
     assert_eq!(decide_unsent_kind(&file), Some(UnsentKind::Create));
     let mut directory = file.clone();
     directory.kind = ItemKind::Directory;
     directory.local = Some(ItemVersion { place: Some(place("a")), content: None });
     assert_eq!(decide_unsent_kind(&directory), Some(UnsentKind::Mkdir));
     // Nothing agreed on yet, with a binding: still the item's first sending.
-    file.onedrive_item = Some(ItemFixture::onedrive_reference_of("a"));
+    file.cloud_item = Some(ItemFixture::cloud_reference_of("a"));
     assert_eq!(decide_unsent_kind(&file), Some(UnsentKind::Create));
 }
 
@@ -185,7 +185,7 @@ fn a_wait_until_a_time_is_retry_when_a_failed_try_is_remembered_and_waiting_othe
 
 #[test]
 fn an_item_refused_for_good_is_blocked_whatever_its_reasons_group() {
-    // OneDrive's `NotAllowed` is of the group `waiting`, and the plan answers it as it
+    // The cloud's `NotAllowed` is of the group `waiting`, and the plan answers it as it
     // answers a read-only folder's wait: the memory alone tells them apart.
     let not_allowed = Reason::NotAllowed(Some("no rights".to_owned()));
     for answer in [for_user(not_allowed.clone()), None] {
@@ -270,8 +270,8 @@ fn every_entry_that_is_not_blocked_is_paused_while_the_account_is() {
 }
 
 #[test]
-fn a_change_that_sends_content_waits_for_space_while_onedrive_is_full() {
-    let full = QueueConditions { is_onedrive_full: true, ..running(None) };
+fn a_change_that_sends_content_waits_for_space_while_cloud_is_full() {
+    let full = QueueConditions { is_cloud_full: true, ..running(None) };
     assert_eq!(state_and_reason(&entry(changed_file(), None), &full), Some((QueueState::Ready, Some(Reason::WaitingForSpace), 0)));
     assert_eq!(state_and_reason(&entry(changed_file(), waiting(WaitReason::Listing)), &full), Some((QueueState::Waiting, Some(Reason::WaitingForSpace), 0)));
     assert_eq!(state_and_reason(&entry(removed_file(), None), &full), Some((QueueState::Ready, None, 0)), "a removal sends no content");
@@ -285,7 +285,7 @@ fn what_is_unsent_in_a_read_only_folder_or_with_no_sync_waits() {
     assert_eq!(state_and_reason(&entry(changed_file(), Some(ItemAnswer::Planned(StepClass::Content))), &read_only), Some((QueueState::Waiting, Some(reason.clone()), 0)));
     assert_eq!(state_and_reason(&entry(changed_file(), None), &read_only), Some((QueueState::Waiting, Some(reason), 0)));
     let stopped = describe_stopped_sync();
-    assert_eq!(stopped, QueueConditions { hold: None, is_onedrive_full: false, is_sync_running: false });
+    assert_eq!(stopped, QueueConditions { hold: None, is_cloud_full: false, is_sync_running: false });
     assert_eq!(state_and_reason(&entry(changed_file(), None), &stopped), Some((QueueState::Waiting, None, 0)));
 }
 
@@ -442,7 +442,7 @@ fn a_running_upload_is_shown_under_its_items_path() {
 fn an_item_not_shown_that_is_still_here_says_its_path_and_what_keeps_it() {
     let mut item = agreed_file();
     item.placement = Placement::Skipped(SkipReason::NameTooLong);
-    let not_shown = ItemNotShown { item, onedrive_path: PathBuf::from("docs/long"), reason: SkipReason::NameTooLong };
+    let not_shown = ItemNotShown { item, cloud_path: PathBuf::from("docs/long"), reason: SkipReason::NameTooLong };
     let row = |local_path: Option<&str>, answer: Option<ItemAnswer>| describe_item_not_shown(&not_shown, local_path.map(Path::new), answer.as_ref(), Path::new(FOLDER));
     let gone = row(None, for_user(Reason::OpenForWriting));
     assert_eq!(gone, NotInFolder { path: "/folder/docs/long".into(), reason: "name-too-long".into(), waits: String::new(), here: String::new() });
@@ -484,14 +484,14 @@ const UNSENT_ROWS: u64 = 16;
 impl QueueFixture {
     fn new() -> Self {
         let fixture = ItemFixture::new();
-        let docs = fixture.show_onedrive_directory("docs").local_item_id;
-        let old = fixture.show_onedrive_directory("old").local_item_id;
-        let old_a = fixture.show_onedrive_file("old/a.txt", b"a").local_item_id;
-        let old_b = fixture.show_onedrive_file("old/b.txt", b"b").local_item_id;
-        let moved = fixture.show_onedrive_file("docs/moved.txt", b"moved").local_item_id;
-        let changed = fixture.show_onedrive_file("docs/changed.txt", b"before").local_item_id;
+        let docs = fixture.show_cloud_directory("docs").local_item_id;
+        let old = fixture.show_cloud_directory("old").local_item_id;
+        let old_a = fixture.show_cloud_file("old/a.txt", b"a").local_item_id;
+        let old_b = fixture.show_cloud_file("old/b.txt", b"b").local_item_id;
+        let moved = fixture.show_cloud_file("docs/moved.txt", b"moved").local_item_id;
+        let changed = fixture.show_cloud_file("docs/changed.txt", b"before").local_item_id;
         fixture.land_copy(changed, b"before");
-        let gone = fixture.show_onedrive_file("docs/gone.txt", b"gone").local_item_id;
+        let gone = fixture.show_cloud_file("docs/gone.txt", b"gone").local_item_id;
 
         fixture.remove_here(old_a).expect("a removal to send");
         fixture.remove_here(old_b).expect("a removal to send");
@@ -569,7 +569,7 @@ impl QueueFixture {
 
     fn conditions(&self) -> QueueConditions {
         self.fixture.sending_holds.set_listing_ended();
-        read_queue_conditions(&self.fixture.sending_holds, &self.fixture.onedrive_space, START_TIME)
+        read_queue_conditions(&self.fixture.sending_holds, &self.fixture.cloud_space, START_TIME)
     }
 }
 
@@ -727,7 +727,7 @@ fn the_uploads_are_the_running_steps_that_send_content_under_their_paths() {
 }
 
 #[test]
-fn a_folder_that_shows_all_of_onedrive_has_no_row_of_what_is_not_shown() {
+fn a_folder_that_shows_all_of_cloud_has_no_row_of_what_is_not_shown() {
     let queue = QueueFixture::new();
     let answers = queue.answers.clone();
     assert_eq!(queue.fixture.read_rows(move |items| read_items_not_shown(items, &answers, Path::new(FOLDER))), Vec::new());

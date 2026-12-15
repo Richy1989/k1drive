@@ -1,5 +1,5 @@
 //! The switch of a folder between read-only and read-write over a mount that is built and
-//! not served, the bounded wait for the steps towards OneDrive on a paused clock, and the
+//! not served, the bounded wait for the steps towards the cloud on a paused clock, and the
 //! change of the ignore list.
 
 use std::collections::BTreeSet;
@@ -28,7 +28,7 @@ fn running_step(item: i64, class: StepClass) -> RunningStep {
 }
 
 #[test]
-fn only_a_step_that_sends_content_or_metadata_is_a_step_towards_onedrive() {
+fn only_a_step_that_sends_content_or_metadata_is_a_step_towards_cloud() {
     let cases = [
         (StepClass::Content, true),
         (StepClass::Metadata, true),
@@ -36,11 +36,11 @@ fn only_a_step_that_sends_content_or_metadata_is_a_step_towards_onedrive() {
         (StepClass::Folder, false),
         (StepClass::Row, false),
     ];
-    for (class, is_towards_onedrive) in cases {
-        assert_eq!(has_step_towards_onedrive(&[running_step(1, class)]), is_towards_onedrive, "{class:?}");
+    for (class, is_towards_cloud) in cases {
+        assert_eq!(has_step_towards_cloud(&[running_step(1, class)]), is_towards_cloud, "{class:?}");
     }
-    assert!(!has_step_towards_onedrive(&[]));
-    assert!(has_step_towards_onedrive(&[running_step(1, StepClass::Folder), running_step(2, StepClass::Row), running_step(3, StepClass::Metadata)]));
+    assert!(!has_step_towards_cloud(&[]));
+    assert!(has_step_towards_cloud(&[running_step(1, StepClass::Folder), running_step(2, StepClass::Row), running_step(3, StepClass::Metadata)]));
 }
 
 #[test]
@@ -58,7 +58,7 @@ fn a_folder_switched_to_read_only_refuses_changes_at_once_and_sends_nothing_more
 
         let steps = switch_to_read_only(&mount, &sending_holds, &running_steps, &RestoreRequests::new()).await.unwrap();
 
-        assert_eq!(steps, StepsTowardsOneDrive::Ended);
+        assert_eq!(steps, StepsTowardsCloud::Ended);
         assert!(!mount.access_mode_switch().is_read_write());
         assert_eq!(sending_holds.find(0), Some(SendingHold::FolderReadOnly));
         assert!(sending_holds.is_held(StepClass::Content, 0) && sending_holds.is_held(StepClass::Metadata, 0) && !sending_holds.is_held(StepClass::Download, 0));
@@ -73,7 +73,7 @@ fn a_folder_switched_to_read_only_refuses_changes_at_once_and_sends_nothing_more
 }
 
 #[test]
-fn the_switch_to_read_only_returns_only_when_no_step_towards_onedrive_runs() {
+fn the_switch_to_read_only_returns_only_when_no_step_towards_cloud_runs() {
     let fixture = ItemFixture::new();
     let mount = fixture.build_mount();
     let (_, sending_holds) = make_holds();
@@ -92,12 +92,12 @@ fn the_switch_to_read_only_returns_only_when_no_step_towards_onedrive_runs() {
         (switch_to_read_only(&mount, &sending_holds, &running_steps, &RestoreRequests::new()).await.unwrap(), began.elapsed())
     });
 
-    assert_eq!(steps, StepsTowardsOneDrive::Ended);
+    assert_eq!(steps, StepsTowardsCloud::Ended);
     assert!(waited >= std::time::Duration::from_secs(1) && waited < RUNNING_STEPS_WAITED_FOR, "it waited for the step, and not for the bound: {waited:?}");
 }
 
 /// A restore's request is no step, and is waited for as one: the switch does not answer
-/// while it is in flight, and answers once OneDrive answered it.
+/// while it is in flight, and answers once the cloud answered it.
 #[test]
 fn the_switch_to_read_only_returns_only_when_no_restore_request_is_in_flight() {
     let fixture = ItemFixture::new();
@@ -107,7 +107,7 @@ fn the_switch_to_read_only_returns_only_when_no_restore_request_is_in_flight() {
     let request = restore_requests.begin();
 
     let (steps, waited) = block_on_paused_clock(async {
-        // OneDrive answers the restore a second after the switch began.
+        // The cloud answers the restore a second after the switch began.
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
             drop(request);
@@ -116,13 +116,13 @@ fn the_switch_to_read_only_returns_only_when_no_restore_request_is_in_flight() {
         (switch_to_read_only(&mount, &sending_holds, &RunningSteps::new(), &restore_requests).await.unwrap(), began.elapsed())
     });
 
-    assert_eq!(steps, StepsTowardsOneDrive::Ended);
+    assert_eq!(steps, StepsTowardsCloud::Ended);
     assert!(waited >= std::time::Duration::from_secs(1) && waited < RUNNING_STEPS_WAITED_FOR, "it waited for the restore, and not for the bound: {waited:?}");
     assert!(!restore_requests.has_request_in_flight());
 }
 
 #[test]
-fn a_step_towards_onedrive_that_does_not_end_holds_the_switch_for_its_bound_and_is_said() {
+fn a_step_towards_cloud_that_does_not_end_holds_the_switch_for_its_bound_and_is_said() {
     let fixture = ItemFixture::new();
     let mount = fixture.build_mount();
     let (_, sending_holds) = make_holds();
@@ -134,7 +134,7 @@ fn a_step_towards_onedrive_that_does_not_end_holds_the_switch_for_its_bound_and_
         (switch_to_read_only(&mount, &sending_holds, &running_steps, &RestoreRequests::new()).await.unwrap(), began.elapsed())
     });
 
-    assert_eq!(steps, StepsTowardsOneDrive::StillRunning, "the caller is told that a request may still be in flight");
+    assert_eq!(steps, StepsTowardsCloud::StillRunning, "the caller is told that a request may still be in flight");
     assert!(waited >= RUNNING_STEPS_WAITED_FOR && waited < RUNNING_STEPS_WAITED_FOR + RUNNING_STEPS_LOOKED_AT_EVERY * 2, "{waited:?}");
     assert!(!mount.access_mode_switch().is_read_write(), "the switch went on");
     assert_eq!(sending_holds.find(0), Some(SendingHold::FolderReadOnly));

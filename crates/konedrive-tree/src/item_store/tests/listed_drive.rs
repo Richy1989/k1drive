@@ -1,52 +1,63 @@
-//! A listing of OneDrive as a test gives it to the store: the changes of a page in Graph's
-//! words, and a store whose drive, `d1`, and root, `R`, a full listing told of.
+//! A listing of the cloud as a test gives it to the store: the changes of a page, and a
+//! store whose drive, `d1`, and root, `R`, a full listing told of.
 
-use crate::model::{Change, DriveId, Kind, OneDriveItemId, OneDriveItemReference, Placement, Row};
-use crate::{ListingLink, TreeStore};
+use crate::model::{ChangePageEnd, CloudChange, CloudContent, CloudItemId, CloudItemKind, CloudItemReference, CloudItemState, DriveId, ItemTag, Placement};
+use crate::TreeStore;
 
 /// The item `item_id` of the tests' drive.
-pub(crate) fn reference(item_id: &str) -> OneDriveItemReference {
-    OneDriveItemReference { drive_id: DriveId::new("d1").unwrap(), item_id: OneDriveItemId::new(item_id) }
+pub(crate) fn reference(item_id: &str) -> CloudItemReference {
+    CloudItemReference { drive_id: DriveId::new("d1").unwrap(), item_id: CloudItemId::new(item_id) }
+}
+
+/// An item of the tests' drive as a listing gives it: `id` in `parent` (none for the root)
+/// under `name`, with the item tag `item_tag`; a file when it has a `content`, a directory
+/// otherwise.
+pub(crate) fn listed_state(id: &str, parent: Option<&str>, name: &str, content: Option<CloudContent>, item_tag: &str) -> CloudItemState {
+    CloudItemState {
+        item: reference(id),
+        parent: parent.map(reference),
+        name: name.into(),
+        kind: if content.is_some() { CloudItemKind::File } else { CloudItemKind::Directory },
+        content,
+        item_tag: Some(ItemTag::new(item_tag)),
+        placement: Placement::Placed,
+        child_count: None, created_at: None,
+    }
+}
+
+/// A file's content as a listing gives it: `size` bytes of the hash `hash`, whose content
+/// tag is `c-<hash>`, last changed at `mtime`.
+pub(crate) fn listed_file_content(size: u64, mtime: i64, hash: &str) -> CloudContent {
+    CloudContent { size, mtime, hash: Some(hash.into()), content_tag: Some(format!("c-{hash}").into()), mime: None }
 }
 
 /// The root of the drive as a listing gives it.
-pub(crate) fn listed_root() -> Change {
-    Change::Root(Row { id: "R".into(), parent_id: None, name: String::new(), kind: Kind::Folder, size: 0, mtime: 0, etag: Some("e-R".into()), ctag: None, quickxor: None, mime: None, placement: Placement::Placed })
+pub(crate) fn listed_root() -> CloudChange {
+    CloudChange::Root(listed_state("R", None, "", None, "e-R"))
 }
 
-/// The directory `id` as a listing gives it: in `parent` under `name`, with the eTag `etag`.
-pub(crate) fn listed_directory(id: &str, parent: &str, name: &str, etag: &str) -> Change {
-    Change::Upsert(Row { id: id.into(), parent_id: Some(parent.into()), name: name.into(), kind: Kind::Folder, size: 0, mtime: 500, etag: Some(etag.into()), ctag: None, quickxor: None, mime: None, placement: Placement::Placed })
+/// The directory `id` as a listing gives it: in `parent` under `name`, with the item tag
+/// `item_tag`.
+pub(crate) fn listed_directory(id: &str, parent: &str, name: &str, item_tag: &str) -> CloudChange {
+    CloudChange::Present(listed_state(id, Some(parent), name, None, item_tag))
 }
 
 /// The file `id` as a listing gives it: in `parent` under `name`, with a content of `size`
-/// bytes and the hash `hash`, whose cTag is `c-<hash>`, and the eTag `etag`.
-pub(crate) fn listed_file(id: &str, parent: &str, name: &str, (size, hash): (u64, &str), etag: &str) -> Change {
-    Change::Upsert(Row {
-        id: id.into(),
-        parent_id: Some(parent.into()),
-        name: name.into(),
-        kind: Kind::File,
-        size,
-        mtime: 1000,
-        etag: Some(etag.into()),
-        ctag: Some(format!("c-{hash}")),
-        quickxor: Some(hash.into()),
-        mime: None,
-        placement: Placement::Placed,
-    })
+/// bytes and the hash `hash`, whose content tag is `c-<hash>`, and the item tag `item_tag`.
+pub(crate) fn listed_file(id: &str, parent: &str, name: &str, (size, hash): (u64, &str), item_tag: &str) -> CloudChange {
+    CloudChange::Present(listed_state(id, Some(parent), name, Some(listed_file_content(size, 1000, hash)), item_tag))
 }
 
 /// `change`, of an item the folder cannot show.
-pub(crate) fn not_placed(change: Change) -> Change {
+pub(crate) fn not_placed(change: CloudChange) -> CloudChange {
     match change {
-        Change::Upsert(row) => Change::Upsert(Row { placement: Placement::Skipped(crate::model::SkipReason::Unsupported), ..row }),
+        CloudChange::Present(state) => CloudChange::Present(CloudItemState { placement: Placement::Skipped(crate::model::SkipReason::Unsupported), ..state }),
         other => other,
     }
 }
 
-pub(crate) fn listed_gone(id: &str) -> Change {
-    Change::Delete(id.into())
+pub(crate) fn listed_gone(id: &str) -> CloudChange {
+    CloudChange::Removed(CloudItemId::new(id))
 }
 
 /// A store that knows its drive, whose root a full listing told of and ended.
@@ -54,15 +65,15 @@ pub(crate) fn store_with_listed_root() -> TreeStore {
     let mut store = TreeStore::in_memory().unwrap();
     store.set_drive_id("d1").unwrap();
     let listing = store.item_store().begin_full_listing().unwrap();
-    let outcome = store.item_store().write_listed_changes(listing.id, &[listed_root()], listing.began_at_count, &ListingLink::DeltaLink("link-0".into())).unwrap();
-    assert!(outcome.is_link_written());
+    let outcome = store.item_store().write_listed_changes(listing.id, &[listed_root()], listing.began_at_count, &ChangePageEnd::UpToDate("link-0".into())).unwrap();
+    assert!(outcome.is_cursor_written());
     store
 }
 
 /// A listing of changes that begins now, says `changes` in one page and ends.
-pub(crate) fn write_listing_of_changes(store: &mut TreeStore, changes: &[Change]) {
+pub(crate) fn write_listing_of_changes(store: &mut TreeStore, changes: &[CloudChange]) {
     let listing = store.item_store().begin_delta_listing().unwrap();
-    let outcome = store.item_store().write_listed_changes(listing.id, changes, listing.began_at_count, &ListingLink::DeltaLink("link".into())).unwrap();
-    assert!(outcome.is_link_written(), "the listing left something to read again: {outcome:?}");
+    let outcome = store.item_store().write_listed_changes(listing.id, changes, listing.began_at_count, &ChangePageEnd::UpToDate("link".into())).unwrap();
+    assert!(outcome.is_cursor_written(), "the listing left something to read again: {outcome:?}");
     assert!(outcome.changes.iter().all(|change| *change == crate::ListedChangeOutcome::Written), "the listing was not written whole: {outcome:?}");
 }

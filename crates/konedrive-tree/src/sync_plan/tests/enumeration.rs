@@ -1,6 +1,6 @@
 //! The enumeration of related items: every kind of row the plan answers for by itself
 //! ([`Shape`]), of a file and of a directory, against every kind for another item that has
-//! to do with it ([`Relation`]) — the same directory and the same name as OneDrive compares
+//! to do with it ([`Relation`]) — the same directory and the same name as the cloud compares
 //! names, one in the other, one at the place the other leaves, the two exchanged, a
 //! directory in a directory with a third item in it or moved out of it, and three in a
 //! circle. What only the caller of a plan knows is no kind of row: it is said of an item
@@ -27,41 +27,41 @@ use crate::folded_name::FoldedName;
 enum Shape {
     Agreed,
     MadeHere,
-    NewInOneDrive,
+    NewInCloud,
     MovedHere,
-    MovedInOneDrive,
+    MovedInCloud,
     MovedOnBothSides,
     RemovedHere,
-    RemovedInOneDrive,
+    RemovedInCloud,
     RemovedOnBothSides,
     BoundNeverListed,
     /// Both sides have it, at two places, and nothing is agreed on of it: bound by a guess.
     BoundByGuess,
     ChangedHere,
-    ChangedInOneDrive,
+    ChangedInCloud,
     ChangedOnBothSides,
-    RemovedInOneDriveChangedHere,
-    RemovedHereChangedInOneDrive,
+    RemovedInCloudChangedHere,
+    RemovedHereChangedInCloud,
     Ignored,
 }
 
 const EVERY_SHAPE: [Shape; 17] = [
     Shape::Agreed,
     Shape::MadeHere,
-    Shape::NewInOneDrive,
+    Shape::NewInCloud,
     Shape::MovedHere,
-    Shape::MovedInOneDrive,
+    Shape::MovedInCloud,
     Shape::MovedOnBothSides,
     Shape::RemovedHere,
-    Shape::RemovedInOneDrive,
+    Shape::RemovedInCloud,
     Shape::RemovedOnBothSides,
     Shape::BoundNeverListed,
     Shape::BoundByGuess,
     Shape::ChangedHere,
-    Shape::ChangedInOneDrive,
+    Shape::ChangedInCloud,
     Shape::ChangedOnBothSides,
-    Shape::RemovedInOneDriveChangedHere,
-    Shape::RemovedHereChangedInOneDrive,
+    Shape::RemovedInCloudChangedHere,
+    Shape::RemovedHereChangedInCloud,
     Shape::Ignored,
 ];
 
@@ -70,7 +70,7 @@ impl Shape {
     fn is_of_directory_too(self) -> bool {
         !matches!(
             self,
-            Shape::ChangedHere | Shape::ChangedInOneDrive | Shape::ChangedOnBothSides | Shape::RemovedInOneDriveChangedHere | Shape::RemovedHereChangedInOneDrive
+            Shape::ChangedHere | Shape::ChangedInCloud | Shape::ChangedOnBothSides | Shape::RemovedInCloudChangedHere | Shape::RemovedHereChangedInCloud
         )
     }
 
@@ -83,29 +83,29 @@ impl Shape {
         let theirs = (kind == ItemKind::File).then(|| hashed(&format!("theirs{number}")));
         let version = |place: &ItemPlace, content: &Option<ContentVersion>| Some(ItemVersion { place: Some(place.clone()), content: content.clone() });
         let elsewhere = ItemPlace { parent_local_item_id: from.parent_local_item_id, name: format!("{}-theirs", from.name.to_string_lossy()).into() };
-        // (local, in OneDrive, the place agreed on, the content agreed on)
-        let (local, onedrive, synced_place, synced_content) = match self {
+        // (local, in the cloud, the place agreed on, the content agreed on)
+        let (local, cloud, synced_place, synced_content) = match self {
             Shape::Agreed => (version(at, &agreed), version(at, &agreed), Some(at), &agreed),
             Shape::MadeHere | Shape::Ignored => (version(at, &mine), None, None, &None),
-            Shape::NewInOneDrive => (None, version(at, &agreed), None, &None),
+            Shape::NewInCloud => (None, version(at, &agreed), None, &None),
             Shape::MovedHere => (version(at, &agreed), version(from, &agreed), Some(from), &agreed),
-            Shape::MovedInOneDrive => (version(from, &agreed), version(at, &agreed), Some(from), &agreed),
+            Shape::MovedInCloud => (version(from, &agreed), version(at, &agreed), Some(from), &agreed),
             Shape::MovedOnBothSides => (version(at, &agreed), version(&elsewhere, &agreed), Some(from), &agreed),
             Shape::RemovedHere => (None, version(at, &agreed), Some(at), &agreed),
-            Shape::RemovedInOneDrive => (version(at, &agreed), None, Some(at), &agreed),
+            Shape::RemovedInCloud => (version(at, &agreed), None, Some(at), &agreed),
             Shape::RemovedOnBothSides => (None, None, Some(at), &agreed),
             Shape::BoundNeverListed => (version(at, &agreed), None, None, &None),
             Shape::BoundByGuess => (version(at, &agreed), version(&elsewhere, &theirs), None, &None),
             Shape::ChangedHere => (version(at, &mine), version(at, &agreed), Some(at), &agreed),
-            Shape::ChangedInOneDrive => (version(at, &agreed), version(at, &theirs), Some(at), &agreed),
+            Shape::ChangedInCloud => (version(at, &agreed), version(at, &theirs), Some(at), &agreed),
             Shape::ChangedOnBothSides => (version(at, &Some(hashed_here(&format!("mine{number}")))), version(at, &theirs), Some(at), &agreed),
-            Shape::RemovedInOneDriveChangedHere => (version(at, &mine), None, Some(at), &agreed),
-            Shape::RemovedHereChangedInOneDrive => (None, version(at, &theirs), Some(at), &agreed),
+            Shape::RemovedInCloudChangedHere => (version(at, &mine), None, Some(at), &agreed),
+            Shape::RemovedHereChangedInCloud => (None, version(at, &theirs), Some(at), &agreed),
         };
         let is_bound = !matches!(self, Shape::MadeHere | Shape::Ignored);
         let mut item = blank(number, kind);
-        item.onedrive_item = is_bound.then(|| reference(&format!("I{number}")));
-        item.onedrive_etag = onedrive.is_some().then(|| format!("e{number}"));
+        item.cloud_item = is_bound.then(|| reference(&format!("I{number}")));
+        item.cloud_item_tag = cloud.is_some().then(|| format!("e{number}").into());
         item.unsent_since = (local.as_ref().and_then(|local| local.place.as_ref()) != synced_place || local.as_ref().and_then(|local| local.content.as_ref()) != synced_content.as_ref())
             .then_some(number as u64);
         if kind == ItemKind::File && local.as_ref().is_some_and(|local| local.content == mine) {
@@ -115,7 +115,7 @@ impl Shape {
         item.synced_place = synced_place.cloned();
         item.synced_content = synced_content.clone();
         item.local = local;
-        item.onedrive = onedrive;
+        item.cloud = cloud;
         item
     }
 
@@ -134,26 +134,26 @@ enum ItemFact {
     OpenForWriting,
     InQuietTime,
     NameRefused,
-    /// The folder cannot show the item as OneDrive has it, nor what OneDrive has in it.
+    /// The folder cannot show the item as the cloud has it, nor what the cloud has in it.
     CannotBeShown,
     /// A try of a sending failed, and the next is later.
     TriedAgainLater,
-    /// OneDrive refused what was sent of it.
+    /// The cloud refused what was sent of it.
     SendingRefused,
     LeftByStartUpCheck,
     /// A step that is running sends an item into it, a directory.
     SentIntoByRunningStep,
-    /// An upload of this folder left it in OneDrive with other content than was sent: the
+    /// An upload of this folder left it in the cloud with other content than was sent: the
     /// upload of the first other item that is a new file of the folder, or of a file
     /// whose row went.
     LeftByUpload,
-    /// OneDrive has it under the temporary name the steps remember of it, in the directory
+    /// The cloud has it under the temporary name the steps remember of it, in the directory
     /// the folder shows it in.
     UnderTemporaryName,
-    /// A listing made its row of what OneDrive has under the temporary name the steps
+    /// A listing made its row of what the cloud has under the temporary name the steps
     /// remember of another item, which the folder shows in that directory.
     ListedUnderTemporaryName,
-    /// The content OneDrive has of it is what an upload of this folder left there in place
+    /// The content the cloud has of it is what an upload of this folder left there in place
     /// of what it sent.
     ContentOwnUpload,
 }
@@ -178,32 +178,32 @@ fn place_here(item: &Item) -> Option<&ItemPlace> {
     item.local.as_ref().and_then(|local| local.place.as_ref())
 }
 
-fn place_in_onedrive(item: &Item) -> Option<&ItemPlace> {
-    item.onedrive.as_ref().and_then(|onedrive| onedrive.place.as_ref())
+fn place_in_cloud(item: &Item) -> Option<&ItemPlace> {
+    item.cloud.as_ref().and_then(|cloud| cloud.place.as_ref())
 }
 
 /// Whether `item` is a row a listing made of an item the folder never showed.
 fn is_listed_and_never_shown(item: &Item) -> bool {
-    item.local.is_none() && item.onedrive.is_some() && item.synced_place.is_none() && item.synced_content.is_none()
+    item.local.is_none() && item.cloud.is_some() && item.synced_place.is_none() && item.synced_content.is_none()
 }
 
 /// The item whose temporary name the listed row `item` is under, for
 /// [`ItemFact::ListedUnderTemporaryName`]: of the other items, the first that is new here
-/// — the folder shows it, and it has no binding yet — in the directory OneDrive has
+/// — the folder shows it, and it has no binding yet — in the directory the cloud has
 /// `item` in. Only the request that makes a new item leaves a row of its own behind.
 fn find_keeper_of_temporary_name<'a>(items: &'a [Item], item: &Item) -> Option<&'a Item> {
-    let directory = place_in_onedrive(item)?.parent_local_item_id;
-    items.iter().find(|other| other.local_item_id != item.local_item_id && other.onedrive_item.is_none() && place_here(other).is_some_and(|place| place.parent_local_item_id == directory))
+    let directory = place_in_cloud(item)?.parent_local_item_id;
+    items.iter().find(|other| other.local_item_id != item.local_item_id && other.cloud_item.is_none() && place_here(other).is_some_and(|place| place.parent_local_item_id == directory))
 }
 
 impl ItemFact {
     /// Whether a caller can say this of `item`: a step runs for any item; a program holds
     /// open a file the folder shows; the quiet time is of a file whose content was changed
-    /// here; a name here is refused; and OneDrive has what the folder cannot show. An
-    /// upload leaves a file the folder never showed; a temporary name is where OneDrive
+    /// here; a name here is refused; and the cloud has what the folder cannot show. An
+    /// upload leaves a file the folder never showed; a temporary name is where the cloud
     /// has an item the folder shows in that directory under another name, and a listed row
     /// is under that of another item of `items`; and an own upload's content is one
-    /// OneDrive has of a file the folder had, that is not the one agreed on.
+    /// the cloud has of a file the folder had, that is not the one agreed on.
     fn can_be_said_of(self, item: &Item, items: &[Item]) -> bool {
         let content_here = item.local.as_ref().and_then(|local| local.content.as_ref());
         match self {
@@ -214,14 +214,14 @@ impl ItemFact {
             ItemFact::OpenForWriting => item.kind == ItemKind::File && item.local.is_some(),
             ItemFact::InQuietTime => content_here.is_some() && content_here != item.synced_content.as_ref(),
             ItemFact::NameRefused => item.local.is_some(),
-            ItemFact::CannotBeShown => item.onedrive.is_some(),
-            ItemFact::SentIntoByRunningStep => item.kind == ItemKind::Directory && item.onedrive.is_some(),
+            ItemFact::CannotBeShown => item.cloud.is_some(),
+            ItemFact::SentIntoByRunningStep => item.kind == ItemKind::Directory && item.cloud.is_some(),
             ItemFact::LeftByUpload => item.kind == ItemKind::File && is_listed_and_never_shown(item),
-            ItemFact::UnderTemporaryName => matches!((place_here(item), place_in_onedrive(item)), (Some(here), Some(in_onedrive)) if here.parent_local_item_id == in_onedrive.parent_local_item_id && here.name != in_onedrive.name),
+            ItemFact::UnderTemporaryName => matches!((place_here(item), place_in_cloud(item)), (Some(here), Some(in_cloud)) if here.parent_local_item_id == in_cloud.parent_local_item_id && here.name != in_cloud.name),
             ItemFact::ListedUnderTemporaryName => is_listed_and_never_shown(item) && find_keeper_of_temporary_name(items, item).is_some(),
             ItemFact::ContentOwnUpload => {
-                let in_onedrive = item.onedrive.as_ref().and_then(|onedrive| onedrive.content.as_ref());
-                item.kind == ItemKind::File && in_onedrive.is_some() && in_onedrive != item.synced_content.as_ref() && (item.local.is_some() || item.synced_place.is_some())
+                let in_cloud = item.cloud.as_ref().and_then(|cloud| cloud.content.as_ref());
+                item.kind == ItemKind::File && in_cloud.is_some() && in_cloud != item.synced_content.as_ref() && (item.local.is_some() || item.synced_place.is_some())
             }
         }
     }
@@ -231,38 +231,38 @@ impl ItemFact {
             ItemFact::StepRunning => drop(given.items_with_running_step.insert(item)),
             ItemFact::LeftByStartUpCheck => drop(given.items_left_by_start_up_check.insert(item)),
             ItemFact::SentIntoByRunningStep => drop(given.destinations_of_running_steps.insert(item)),
-            ItemFact::TriedAgainLater => drop(given.next_tries.insert((item, TriedStep::TowardsOneDrive), NextTry { not_before: given.now + 60, reason: Reason::Network })),
+            ItemFact::TriedAgainLater => drop(given.next_tries.insert((item, TriedStep::TowardsCloud), NextTry { not_before: given.now + 60, reason: Reason::Network })),
             ItemFact::SendingRefused => drop(given.sending_refusals.insert(item, Reason::NotAllowed(None))),
             ItemFact::OpenForWriting => drop(given.items_open_for_writing.insert(item)),
             ItemFact::InQuietTime => drop(given.quiet_until.insert(item, 1000)),
             ItemFact::NameRefused => drop(given.name_refusals.insert(item, Reason::NameCharacters)),
             ItemFact::LeftByUpload => {
-                let file = given.items.iter().find(|other| other.local_item_id != ROOT && other.kind == ItemKind::File && other.onedrive_item.is_none() && other.local.is_some()).map(|other| other.local_item_id);
+                let file = given.items.iter().find(|other| other.local_item_id != ROOT && other.kind == ItemKind::File && other.cloud_item.is_none() && other.local.is_some()).map(|other| other.local_item_id);
                 given.items_left_by_uploads.insert(item, file);
             }
             ItemFact::UnderTemporaryName => {
                 let row = given.items.iter().find(|row| row.local_item_id == item).expect("the item is given");
-                let (here, in_onedrive) = (place_here(row).expect("the folder shows it").clone(), place_in_onedrive(row).expect("OneDrive has it").clone());
-                given.temporary_names.insert(item, crate::TemporaryName { name: in_onedrive.name, toward: here });
+                let (here, in_cloud) = (place_here(row).expect("the folder shows it").clone(), place_in_cloud(row).expect("OneDrive has it").clone());
+                given.temporary_names.insert(item, crate::TemporaryName { name: in_cloud.name, toward: here });
             }
             ItemFact::ListedUnderTemporaryName => {
                 let row = given.items.iter().find(|row| row.local_item_id == item).expect("the item is given");
                 let keeper = find_keeper_of_temporary_name(&given.items, row).expect("an item keeps the name");
-                let (in_onedrive, toward) = (place_in_onedrive(row).expect("OneDrive has it").clone(), place_here(keeper).expect("the folder shows it").clone());
-                given.temporary_names.insert(keeper.local_item_id, crate::TemporaryName { name: in_onedrive.name, toward });
+                let (in_cloud, toward) = (place_in_cloud(row).expect("OneDrive has it").clone(), place_here(keeper).expect("the folder shows it").clone());
+                given.temporary_names.insert(keeper.local_item_id, crate::TemporaryName { name: in_cloud.name, toward });
             }
             ItemFact::ContentOwnUpload => {
                 let row = given.items.iter().find(|row| row.local_item_id == item).expect("the item is given");
                 let content = |version: &Option<ItemVersion>| version.as_ref().and_then(|version| version.content.clone());
-                let onedrive_content = content(&row.onedrive).expect("OneDrive has a content of it");
+                let cloud_content = content(&row.cloud).expect("OneDrive has a content of it");
                 let local_content = content(&row.local).or_else(|| row.synced_content.clone()).unwrap_or_else(written_here);
-                given.own_upload_contents.insert(item, crate::OwnUploadContent { onedrive_content, local_content });
+                given.own_upload_contents.insert(item, crate::OwnUploadContent { cloud_content, local_content });
             }
             ItemFact::CannotBeShown => {
-                // With the item, all OneDrive has in it, as the store answers it.
+                // With the item, all the cloud has in it, as the store answers it.
                 let mut cannot_be_shown = BTreeSet::from([item]);
                 for _ in 0..given.items.len() {
-                    let in_them = given.items.iter().filter(|row| row.onedrive.as_ref().and_then(|onedrive| onedrive.place.as_ref()).is_some_and(|place| cannot_be_shown.contains(&place.parent_local_item_id)));
+                    let in_them = given.items.iter().filter(|row| row.cloud.as_ref().and_then(|cloud| cloud.place.as_ref()).is_some_and(|place| cannot_be_shown.contains(&place.parent_local_item_id)));
                     let in_them: Vec<LocalItemId> = in_them.map(|row| row.local_item_id).collect();
                     cannot_be_shown.extend(in_them);
                 }
@@ -278,16 +278,16 @@ impl ItemFact {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FolderFact {
     ListingUnderWay,
-    OneDriveFull,
+    CloudFull,
 }
 
-const EVERY_FOLDER_FACT: [FolderFact; 2] = [FolderFact::ListingUnderWay, FolderFact::OneDriveFull];
+const EVERY_FOLDER_FACT: [FolderFact; 2] = [FolderFact::ListingUnderWay, FolderFact::CloudFull];
 
 impl FolderFact {
     fn tell(self, given: &mut SyncPlanInput) {
         match self {
             FolderFact::ListingUnderWay => given.is_listing_under_way = true,
-            FolderFact::OneDriveFull => given.is_onedrive_full = true,
+            FolderFact::CloudFull => given.is_cloud_full = true,
         }
     }
 }
@@ -344,7 +344,7 @@ fn every_member() -> Vec<Member> {
 enum Relation {
     /// Both at one name of one directory.
     SameName,
-    /// At two names of one directory that are one name to OneDrive.
+    /// At two names of one directory that are one name to the cloud.
     SameNameByCase,
     /// The second is in the first, a directory.
     Inside,
@@ -412,7 +412,7 @@ impl Relation {
     fn member_sets(self) -> Vec<Vec<Member>> {
         let members = every_member();
         let directory = |shape| Member { shape, kind: ItemKind::Directory };
-        let nesting = [Shape::Agreed, Shape::RemovedHere, Shape::RemovedInOneDrive, Shape::RemovedOnBothSides];
+        let nesting = [Shape::Agreed, Shape::RemovedHere, Shape::RemovedInCloud, Shape::RemovedOnBothSides];
         let mut sets = Vec::new();
         match self {
             Relation::InsideNested | Relation::MovedOutOfNested => {
@@ -427,8 +427,8 @@ impl Relation {
             // showed, or one the user made.
             Relation::InsideTogether => {
                 let file = |shape| Member { shape, kind: ItemKind::File };
-                for first in [Shape::Agreed, Shape::MovedHere, Shape::RemovedHere, Shape::RemovedInOneDrive] {
-                    for third in [Shape::RemovedHere, Shape::NewInOneDrive, Shape::MadeHere] {
+                for first in [Shape::Agreed, Shape::MovedHere, Shape::RemovedHere, Shape::RemovedInCloud] {
+                    for third in [Shape::RemovedHere, Shape::NewInCloud, Shape::MadeHere] {
                         sets.extend(members.iter().map(|second| vec![directory(first), *second, file(third)]));
                     }
                 }
@@ -445,12 +445,12 @@ impl Relation {
 
 /// Whether `items` are rows the rules of the rows allow (`docs/design/sync.md` §2.3): on each side an
 /// item's directory exists there and is a directory, and no item is above itself; the
-/// folder shows one item per name in a directory; OneDrive has one item per name in a
+/// folder shows one item per name in a directory; the cloud has one item per name in a
 /// directory, the names compared as they were given: of two names that fold to one and are
-/// not the same bytes OneDrive is the judge, and a listing that has ended may name both.
+/// not the same bytes the cloud is the judge, and a listing that has ended may name both.
 fn keep_the_rules_of_the_rows(items: &[Item]) -> bool {
     let by_id: BTreeMap<LocalItemId, &Item> = items.iter().map(|item| (item.local_item_id, item)).collect();
-    let sides: [fn(&Item) -> Option<&ItemVersion>; 2] = [|item| item.local.as_ref(), |item| item.onedrive.as_ref()];
+    let sides: [fn(&Item) -> Option<&ItemVersion>; 2] = [|item| item.local.as_ref(), |item| item.cloud.as_ref()];
     for side in sides {
         for item in items {
             let mut above = side(item).and_then(|version| version.place.as_ref()).map(|place| place.parent_local_item_id);
@@ -466,8 +466,8 @@ fn keep_the_rules_of_the_rows(items: &[Item]) -> bool {
         }
     }
     let local_places: Vec<(LocalItemId, &std::ffi::OsStr)> = items.iter().filter_map(|item| item.local.as_ref()?.place.as_ref()).map(|place| (place.parent_local_item_id, place.name.as_os_str())).collect();
-    let onedrive_places: Vec<(LocalItemId, &std::ffi::OsStr)> = items.iter().filter_map(|item| item.onedrive.as_ref()?.place.as_ref()).map(|place| (place.parent_local_item_id, place.name.as_os_str())).collect();
-    local_places.iter().collect::<BTreeSet<_>>().len() == local_places.len() && onedrive_places.iter().collect::<BTreeSet<_>>().len() == onedrive_places.len()
+    let cloud_places: Vec<(LocalItemId, &std::ffi::OsStr)> = items.iter().filter_map(|item| item.cloud.as_ref()?.place.as_ref()).map(|place| (place.parent_local_item_id, place.name.as_os_str())).collect();
+    local_places.iter().collect::<BTreeSet<_>>().len() == local_places.len() && cloud_places.iter().collect::<BTreeSet<_>>().len() == cloud_places.len()
 }
 
 /// What the plan is given for the items of `members`, numbered from 2, at `places`, with
@@ -486,7 +486,7 @@ fn enumerated_input(members: &[Member], places: &[(ItemPlace, ItemPlace)]) -> Op
         let left_here_too: Vec<LocalItemId> = given
             .items
             .iter()
-            .filter(|item| item.onedrive_item.is_none())
+            .filter(|item| item.cloud_item.is_none())
             .filter(|item| item.local.as_ref().and_then(|local| local.place.as_ref()).is_some_and(|place| given.ignored_items.contains(&place.parent_local_item_id)))
             .map(|item| item.local_item_id)
             .collect();
@@ -517,32 +517,32 @@ fn is_to_be_planned(item: &Item) -> bool {
     let place = |version: &Option<ItemVersion>| version.as_ref().and_then(|version| version.place.clone());
     let content = |version: &Option<ItemVersion>| version.as_ref().and_then(|version| version.content.clone());
     item.local_item_id != ROOT
-        && (item.local.is_some() != item.onedrive.is_some() || place(&item.local) != place(&item.onedrive) || place(&item.local) != item.synced_place || content(&item.local) != content(&item.onedrive) || content(&item.local) != item.synced_content)
+        && (item.local.is_some() != item.cloud.is_some() || place(&item.local) != place(&item.cloud) || place(&item.local) != item.synced_place || content(&item.local) != content(&item.cloud) || content(&item.local) != item.synced_content)
 }
 
 /// The first step of `plan` that the rows of `given` refuse, in words: all the steps of one
 /// plan can run now, in any order.
 ///
-/// - A step that sends an item to a name of a directory of OneDrive, while the rows say
-///   OneDrive has another item under that name there, as OneDrive compares names, or
+/// - A step that sends an item to a name of a directory of the cloud, while the rows say
+///   the cloud has another item under that name there, as the cloud compares names, or
 ///   another step of the plan sends one there. What the item's own upload left under the
 ///   name is no other item to it.
 /// - A step that brings an item to a name of a directory of the folder, while the folder
 ///   shows another item under that name, or another step of the plan brings one there.
 /// - A step that moves a directory into what is in it, on the side it moves it on.
-/// - A conflict copy's name that is taken on either side, as OneDrive compares names.
+/// - A conflict copy's name that is taken on either side, as the cloud compares names.
 /// - A move, on either side, of an item both sides have at two places with nothing agreed
 ///   on of it: its binding was a guess, and nobody moved it. Not so of a directory in which
-///   the folder shows what the two sides agreed is in it, nor of an item OneDrive has
+///   the folder shows what the two sides agreed is in it, nor of an item the cloud has
 ///   under its temporary name, where this folder's own request moved it.
 /// - Two steps for one item; the removal of a directory that would remove an item moved out
-///   of it here, or beside the removal of what OneDrive has in it; a directory that gives
+///   of it here, or beside the removal of what the cloud has in it; a directory that gives
 ///   up its binding while the folder shows in it what the two sides agreed on there, unless
 ///   that item waits to be sent into it again; a merge with an item that has a step.
 fn find_step_the_rows_refuse(given: &SyncPlanInput, plan: &SyncPlan) -> Option<String> {
     let folded = |place: &ItemPlace| (place.parent_local_item_id, FoldedName::of(&place.name));
     let local_place = |item: &Item| item.local.as_ref().and_then(|local| local.place.clone());
-    let onedrive_place = |item: &Item| item.onedrive.as_ref().and_then(|onedrive| onedrive.place.clone());
+    let cloud_place = |item: &Item| item.cloud.as_ref().and_then(|cloud| cloud.place.clone());
     let is_in = |directory: LocalItemId, mut above: Option<LocalItemId>, place_of: &dyn Fn(&Item) -> Option<ItemPlace>| {
         for _ in 0..=given.items.len() {
             match above {
@@ -559,8 +559,8 @@ fn find_step_the_rows_refuse(given: &SyncPlanInput, plan: &SyncPlan) -> Option<S
         let number = step.local_item_id();
         let row = given.items.iter().find(|item| item.local_item_id == number)?;
         let sent = match step {
-            SyncStep::OneDrive(OneDriveStep::MakeDirectory { parent, name, .. } | OneDriveStep::SendNewFile { parent, name, .. } | OneDriveStep::SendMove { parent, name, .. }) => {
-                let Some(directory) = given.items.iter().find(|item| item.onedrive_item.as_ref() == Some(parent) && item.onedrive.is_some()) else {
+            SyncStep::Cloud(CloudStep::MakeDirectory { parent, name, .. } | CloudStep::SendNewFile { parent, name, .. } | CloudStep::SendMove { parent, name, .. }) => {
+                let Some(directory) = given.items.iter().find(|item| item.cloud_item.as_ref() == Some(parent) && item.cloud.is_some()) else {
                     return Some(format!("the step of item {number} sends it into a directory OneDrive does not have"));
                 };
                 Some(ItemPlace { parent_local_item_id: directory.local_item_id, name: name.clone() })
@@ -568,26 +568,26 @@ fn find_step_the_rows_refuse(given: &SyncPlanInput, plan: &SyncPlan) -> Option<S
             _ => None,
         };
         let brought = match step {
-            SyncStep::Folder(FolderStep::ShowItem { .. } | FolderStep::MoveItem { .. }) => onedrive_place(row),
+            SyncStep::Folder(FolderStep::ShowItem { .. } | FolderStep::MoveItem { .. }) => cloud_place(row),
             SyncStep::Folder(FolderStep::TakeMoveBack { .. }) => row.synced_place.clone(),
             SyncStep::Folder(FolderStep::RenameToConflictCopy { name, .. }) => local_place(row).map(|place| ItemPlace { name: name.clone(), ..place }),
             SyncStep::Folder(FolderStep::MoveToTemporaryName { place, .. }) => Some(place.clone()),
             _ => None,
         };
         if let Some(sent) = &sent {
-            // Unless OneDrive has the item itself under a name of that fold there: it keeps
+            // Unless the cloud has the item itself under a name of that fold there: it keeps
             // the two apart already.
-            let has_the_name_already = onedrive_place(row).is_some_and(|place| folded(&place) == folded(sent));
+            let has_the_name_already = cloud_place(row).is_some_and(|place| folded(&place) == folded(sent));
             // Nor is what the item's own upload left there another item to it: the step
             // that sends the file again removes it first.
             let is_own_leftover = |item: &Item| given.items_left_by_uploads.get(&item.local_item_id) == Some(&Some(number));
-            if !has_the_name_already && given.items.iter().any(|item| item.local_item_id != number && !is_own_leftover(item) && onedrive_place(item).is_some_and(|place| folded(&place) == folded(sent))) {
+            if !has_the_name_already && given.items.iter().any(|item| item.local_item_id != number && !is_own_leftover(item) && cloud_place(item).is_some_and(|place| folded(&place) == folded(sent))) {
                 return Some(format!("the step of item {number} sends it to a name OneDrive has another item under"));
             }
             if !sent_to.insert(folded(sent)) {
                 return Some(format!("the step of item {number} sends it to a name another step sends an item to"));
             }
-            if is_in(number, Some(sent.parent_local_item_id), &onedrive_place) {
+            if is_in(number, Some(sent.parent_local_item_id), &cloud_place) {
                 return Some(format!("the step of item {number} sends it into what OneDrive has in it"));
             }
         }
@@ -602,13 +602,13 @@ fn find_step_the_rows_refuse(given: &SyncPlanInput, plan: &SyncPlan) -> Option<S
                 return Some(format!("the step of item {number} brings it into what the folder shows in it"));
             }
         }
-        let is_bound_by_guess = row.synced_place.is_none() && row.synced_content.is_none() && local_place(row).is_some() && onedrive_place(row).is_some() && local_place(row).map(|place| folded(&place)) != onedrive_place(row).map(|place| folded(&place));
+        let is_bound_by_guess = row.synced_place.is_none() && row.synced_content.is_none() && local_place(row).is_some() && cloud_place(row).is_some() && local_place(row).map(|place| folded(&place)) != cloud_place(row).map(|place| folded(&place));
         // A directory in which the folder shows what was agreed to be in it is no guess.
-        let holds_what_was_agreed_on = given.items.iter().any(|item| local_place(item).is_some_and(|place| place.parent_local_item_id == number) && (item.synced_place.as_ref().is_some_and(|place| place.parent_local_item_id == number) || onedrive_place(item).is_some_and(|place| place.parent_local_item_id == number)));
-        // Nor of an item OneDrive has under its temporary name: this folder's own request
+        let holds_what_was_agreed_on = given.items.iter().any(|item| local_place(item).is_some_and(|place| place.parent_local_item_id == number) && (item.synced_place.as_ref().is_some_and(|place| place.parent_local_item_id == number) || cloud_place(item).is_some_and(|place| place.parent_local_item_id == number)));
+        // Nor of an item the cloud has under its temporary name: this folder's own request
         // moved it there.
-        let is_under_temporary_name = given.temporary_names.get(&number).zip(onedrive_place(row)).is_some_and(|(temporary_name, place)| temporary_name.is_at(&place));
-        if is_bound_by_guess && !holds_what_was_agreed_on && !is_under_temporary_name && matches!(step, SyncStep::OneDrive(OneDriveStep::SendMove { .. }) | SyncStep::Folder(FolderStep::MoveItem { .. } | FolderStep::TakeMoveBack { .. } | FolderStep::MoveToTemporaryName { .. })) {
+        let is_under_temporary_name = given.temporary_names.get(&number).zip(cloud_place(row)).is_some_and(|(temporary_name, place)| temporary_name.is_at(&place));
+        if is_bound_by_guess && !holds_what_was_agreed_on && !is_under_temporary_name && matches!(step, SyncStep::Cloud(CloudStep::SendMove { .. }) | SyncStep::Folder(FolderStep::MoveItem { .. } | FolderStep::TakeMoveBack { .. } | FolderStep::MoveToTemporaryName { .. })) {
             return Some(format!("item {number}, of which nothing is agreed on, is moved on a side though nobody moved it"));
         }
         if plan.steps.iter().filter(|other| other.local_item_id() == number).count() > 1 {
@@ -616,34 +616,34 @@ fn find_step_the_rows_refuse(given: &SyncPlanInput, plan: &SyncPlan) -> Option<S
         }
         let has_step = |item: LocalItemId| plan.steps.iter().any(|other| other.local_item_id() == item);
         match step {
-            SyncStep::OneDrive(OneDriveStep::SendDirectoryRemoval { .. }) => {
-                let moved_out = |item: &&Item| is_in(number, onedrive_place(item).map(|place| place.parent_local_item_id), &onedrive_place) && item.local.is_some() && local_place(item) != item.synced_place;
+            SyncStep::Cloud(CloudStep::SendDirectoryRemoval { .. }) => {
+                let moved_out = |item: &&Item| is_in(number, cloud_place(item).map(|place| place.parent_local_item_id), &cloud_place) && item.local.is_some() && local_place(item) != item.synced_place;
                 if let Some(moved_out) = given.items.iter().find(moved_out) {
                     return Some(format!("the removal of the directory {number} removes item {}, which was moved out of it here", moved_out.local_item_id));
                 }
             }
             SyncStep::Row(RowStep::GiveUpBinding { .. }) if row.kind == ItemKind::Directory => {
-                let was_agreed_on_in_it = |item: &Item| item.synced_place.as_ref().is_some_and(|place| place.parent_local_item_id == number) || onedrive_place(item).is_some_and(|place| place.parent_local_item_id == number);
+                let was_agreed_on_in_it = |item: &Item| item.synced_place.as_ref().is_some_and(|place| place.parent_local_item_id == number) || cloud_place(item).is_some_and(|place| place.parent_local_item_id == number);
                 let waits_for_it = |item: &Item| plan.waits.iter().any(|wait| wait.item == item.local_item_id && wait.reason == WaitReason::AnotherItem(number));
                 if let Some(shown) = given.items.iter().find(|item| local_place(item).is_some_and(|place| place.parent_local_item_id == number) && was_agreed_on_in_it(item) && !waits_for_it(item)) {
                     return Some(format!("the directory {number} gives up its binding while the folder shows item {} in it, which the two sides agreed on there and which is not sent into it again", shown.local_item_id));
                 }
             }
-            SyncStep::Row(RowStep::MergeItems { onedrive, .. }) if has_step(onedrive.local_item_id) => {
+            SyncStep::Row(RowStep::MergeItems { cloud, .. }) if has_step(cloud.local_item_id) => {
                 return Some(format!("item {number} is merged with an item that has a step of its own"));
             }
             _ => {}
         }
-        if matches!(step, SyncStep::OneDrive(OneDriveStep::SendFileRemoval { .. } | OneDriveStep::SendDirectoryRemoval { .. })) {
-            let has_removal = |directory: LocalItemId| plan.steps.iter().any(|other| other.local_item_id() == directory && matches!(other, SyncStep::OneDrive(OneDriveStep::SendDirectoryRemoval { .. })));
-            let in_removed_directory = |directory: &&Item| has_removal(directory.local_item_id) && is_in(directory.local_item_id, onedrive_place(row).map(|place| place.parent_local_item_id), &onedrive_place);
+        if matches!(step, SyncStep::Cloud(CloudStep::SendFileRemoval { .. } | CloudStep::SendDirectoryRemoval { .. })) {
+            let has_removal = |directory: LocalItemId| plan.steps.iter().any(|other| other.local_item_id() == directory && matches!(other, SyncStep::Cloud(CloudStep::SendDirectoryRemoval { .. })));
+            let in_removed_directory = |directory: &&Item| has_removal(directory.local_item_id) && is_in(directory.local_item_id, cloud_place(row).map(|place| place.parent_local_item_id), &cloud_place);
             if given.items.iter().any(|directory| in_removed_directory(&directory)) {
                 return Some(format!("the removal of item {number} is sent beside that of a directory OneDrive has it in"));
             }
         }
         if let SyncStep::Folder(FolderStep::RenameToConflictCopy { .. }) = step {
             let name = brought.as_ref().map(folded);
-            if given.items.iter().any(|item| item.local_item_id != number && (local_place(item).map(|place| folded(&place)) == name || onedrive_place(item).map(|place| folded(&place)) == name)) {
+            if given.items.iter().any(|item| item.local_item_id != number && (local_place(item).map(|place| folded(&place)) == name || cloud_place(item).map(|place| folded(&place)) == name)) {
                 return Some(format!("the conflict copy's name of item {number} is taken"));
             }
         }
@@ -655,30 +655,30 @@ fn find_step_the_rows_refuse(given: &SyncPlanInput, plan: &SyncPlan) -> Option<S
 ///
 /// - A step of an item a step is running for, that a program holds open for writing or
 ///   that the check at start left; a merge with an item that is held back so. A step
-///   towards OneDrive of an item whose next try is later or that OneDrive refused.
-/// - A removal sent to OneDrive while anything it would take with it has a step running,
-///   is shown by the folder, where it waits to be moved out or is unsent, or was never shown
-///   by the folder and is not what an upload of this folder left: every row the rows say OneDrive has below the removed directory, at any
-///   depth. And the removal of an item that OneDrive has in a directory that was removed
-///   here and whose removal is still to be sent: one removal, of the outermost.
+///   towards the cloud of an item whose next try is later or that the cloud refused.
+/// - A removal sent to the cloud while anything it would take with it has a step running, is shown
+///   by the folder, where it waits to be moved out or is unsent, or was never shown by the folder
+///   and is not what an upload of this folder left: every row the rows say the cloud has below the
+///   removed directory, at any depth. And the removal of an item that the cloud has in a directory
+///   that was removed here and whose removal is still to be sent: one removal, of the outermost.
 /// - The move of a directory the folder cannot show.
 /// - The removal of a directory while a listing is under way.
-/// - While OneDrive is full, or within a file's quiet time, a sending of content;
-///   a sending of a name OneDrive cannot hold.
-/// - What the user made sent into a directory the folder cannot show as OneDrive has it,
+/// - While the cloud is full, or within a file's quiet time, a sending of content;
+///   a sending of a name the cloud cannot hold.
+/// - What the user made sent into a directory the folder cannot show as the cloud has it,
 ///   or merged with an item it cannot show.
-/// - Any step of an item an upload of this folder left in OneDrive: it is never shown. A
+/// - Any step of an item an upload of this folder left in the cloud: it is never shown. A
 ///   merge with such an item, and a conflict copy made of an item for nothing but it.
 /// - A step that brings the folder to a temporary name: a move of an item to the place
-///   OneDrive has it at under its own temporary name, and the showing of a row a listing
+///   the cloud has it at under its own temporary name, and the showing of a row a listing
 ///   made under that of a new item of the folder, which has no binding yet.
-/// - For a file whose content in OneDrive is the folder's own upload: that content taken,
+/// - For a file whose content in the cloud is the folder's own upload: that content taken,
 ///   the file shown again for it after it was removed here, and the local content hashed
-///   or kept beside it as if OneDrive had changed the file.
+///   or kept beside it as if the cloud had changed the file.
 fn find_step_the_callers_facts_refuse(given: &SyncPlanInput, plan: &SyncPlan) -> Option<String> {
     let row_of = |item: LocalItemId| given.items.iter().find(|row| row.local_item_id == item);
-    let directory_in_onedrive = |row: &Item| row.onedrive.as_ref().and_then(|onedrive| onedrive.place.as_ref()).map(|place| place.parent_local_item_id);
-    let is_removed_here = |row: &Item| row.local.is_none() && row.onedrive.is_some() && row.synced_place.is_some();
+    let directory_in_cloud = |row: &Item| row.cloud.as_ref().and_then(|cloud| cloud.place.as_ref()).map(|place| place.parent_local_item_id);
+    let is_removed_here = |row: &Item| row.local.is_none() && row.cloud.is_some() && row.synced_place.is_some();
     let cannot_be_shown = |item: LocalItemId| given.folder_visibility.get(&item) == Some(&FolderVisibility::CannotBeShown);
     for step in &plan.steps {
         let number = step.local_item_id();
@@ -695,80 +695,80 @@ fn find_step_the_callers_facts_refuse(given: &SyncPlanInput, plan: &SyncPlan) ->
         if given.next_tries.contains_key(&(number, TriedStep::of(step))) {
             return Some(format!("item {number} has a step whose own next try is later"));
         }
-        if matches!(step, SyncStep::OneDrive(_)) && given.sending_refusals.contains_key(&number) {
+        if matches!(step, SyncStep::Cloud(_)) && given.sending_refusals.contains_key(&number) {
             return Some(format!("item {number} is sent though OneDrive refused it"));
         }
         if given.items_left_by_uploads.contains_key(&number) {
             return Some(format!("item {number} has a step though an upload of this folder left it"));
         }
-        let (place_here, place_in_onedrive) = (place_here(row), place_in_onedrive(row));
+        let (place_here, place_in_cloud) = (place_here(row), place_in_cloud(row));
         let folded = |place: &ItemPlace| (place.parent_local_item_id, FoldedName::of(&place.name));
         if let SyncStep::Folder(FolderStep::RenameToConflictCopy { .. }) = step {
-            let has_its_name = |other: &&Item| other.local_item_id != number && place_here.is_some_and(|place| [self::place_here(other), self::place_in_onedrive(other)].into_iter().flatten().any(|other_place| folded(other_place) == folded(place)));
+            let has_its_name = |other: &&Item| other.local_item_id != number && place_here.is_some_and(|place| [self::place_here(other), self::place_in_cloud(other)].into_iter().flatten().any(|other_place| folded(other_place) == folded(place)));
             let mut with_its_name = given.items.iter().filter(has_its_name).peekable();
             if with_its_name.peek().is_some() && with_its_name.all(|other| given.items_left_by_uploads.contains_key(&other.local_item_id)) {
                 return Some(format!("item {number} is renamed to a conflict copy for what an upload of this folder left"));
             }
         }
-        let is_under_temporary_name = place_here.is_some() && given.temporary_names.get(&number).zip(place_in_onedrive).is_some_and(|(temporary_name, place)| temporary_name.is_at(place));
-        let is_brought_to_onedrives_place = match step {
+        let is_under_temporary_name = place_here.is_some() && given.temporary_names.get(&number).zip(place_in_cloud).is_some_and(|(temporary_name, place)| temporary_name.is_at(place));
+        let is_brought_to_clouds_place = match step {
             SyncStep::Folder(FolderStep::MoveItem { .. }) => true,
-            SyncStep::Folder(FolderStep::TakeMoveBack { .. }) => row.synced_place.as_ref() == place_in_onedrive,
+            SyncStep::Folder(FolderStep::TakeMoveBack { .. }) => row.synced_place.as_ref() == place_in_cloud,
             _ => false,
         };
-        if is_under_temporary_name && is_brought_to_onedrives_place {
+        if is_under_temporary_name && is_brought_to_clouds_place {
             return Some(format!("item {number} is moved here to its temporary name"));
         }
-        let is_new_here = |keeper: LocalItemId| row_of(keeper).is_some_and(|keeper| keeper.local.is_some() && keeper.onedrive_item.is_none());
-        let is_under_temporary_name_of_another = place_in_onedrive.is_some_and(|place| given.temporary_names.iter().any(|(keeper, temporary_name)| *keeper != number && temporary_name.is_at(place) && is_new_here(*keeper)));
+        let is_new_here = |keeper: LocalItemId| row_of(keeper).is_some_and(|keeper| keeper.local.is_some() && keeper.cloud_item.is_none());
+        let is_under_temporary_name_of_another = place_in_cloud.is_some_and(|place| given.temporary_names.iter().any(|(keeper, temporary_name)| *keeper != number && temporary_name.is_at(place) && is_new_here(*keeper)));
         if is_under_temporary_name_of_another && matches!(step, SyncStep::Folder(FolderStep::ShowItem { .. })) {
             return Some(format!("item {number} is shown under the temporary name of another item"));
         }
-        let content_in_onedrive = row.onedrive.as_ref().and_then(|onedrive| onedrive.content.as_ref());
-        let is_content_own_upload = given.own_upload_contents.get(&number).is_some_and(|upload| content_in_onedrive == Some(&upload.onedrive_content));
+        let content_in_cloud = row.cloud.as_ref().and_then(|cloud| cloud.content.as_ref());
+        let is_content_own_upload = given.own_upload_contents.get(&number).is_some_and(|upload| content_in_cloud == Some(&upload.cloud_content));
         let is_agreed_on = row.synced_place.is_some() || row.synced_content.is_some();
-        let reads_own_upload_as_onedrives_change = match step {
-            SyncStep::Folder(FolderStep::TakeOneDriveContent { .. } | FolderStep::ShowItem { .. }) | SyncStep::Row(RowStep::HashLocalContent { .. }) => true,
+        let reads_own_upload_as_clouds_change = match step {
+            SyncStep::Folder(FolderStep::TakeCloudContent { .. } | FolderStep::ShowItem { .. }) | SyncStep::Row(RowStep::HashLocalContent { .. }) => true,
             // Both are kept: but an item of which nothing is agreed on gives up a binding
             // that was a guess, whatever its content.
             SyncStep::Row(RowStep::GiveUpBinding { .. }) => is_agreed_on && row.local.is_some(),
             _ => false,
         };
-        if is_content_own_upload && reads_own_upload_as_onedrives_change {
+        if is_content_own_upload && reads_own_upload_as_clouds_change {
             return Some(format!("item {number} has a step for the content its own upload left, as if OneDrive had changed it"));
         }
-        let SyncStep::OneDrive(sending) = step else {
-            if let SyncStep::Row(RowStep::MergeItems { onedrive, .. }) = step {
-                if given.items_left_by_uploads.contains_key(&onedrive.local_item_id) {
-                    return Some(format!("item {number} is merged with item {}, which an upload of this folder left", onedrive.local_item_id));
+        let SyncStep::Cloud(sending) = step else {
+            if let SyncStep::Row(RowStep::MergeItems { cloud, .. }) = step {
+                if given.items_left_by_uploads.contains_key(&cloud.local_item_id) {
+                    return Some(format!("item {number} is merged with item {}, which an upload of this folder left", cloud.local_item_id));
                 }
-                if cannot_be_shown(onedrive.local_item_id) {
-                    return Some(format!("item {number} is merged with item {}, which the folder cannot show", onedrive.local_item_id));
+                if cannot_be_shown(cloud.local_item_id) {
+                    return Some(format!("item {number} is merged with item {}, which the folder cannot show", cloud.local_item_id));
                 }
-                if given.items_with_running_step.contains(&onedrive.local_item_id) || given.items_left_by_start_up_check.contains(&onedrive.local_item_id) {
-                    return Some(format!("item {number} is merged with item {}, which a step is running for", onedrive.local_item_id));
+                if given.items_with_running_step.contains(&cloud.local_item_id) || given.items_left_by_start_up_check.contains(&cloud.local_item_id) {
+                    return Some(format!("item {number} is merged with item {}, which a step is running for", cloud.local_item_id));
                 }
             }
             continue;
         };
-        let is_removal = matches!(sending, OneDriveStep::SendFileRemoval { .. } | OneDriveStep::SendDirectoryRemoval { .. });
-        let sends_content = matches!(sending, OneDriveStep::SendNewFile { .. } | OneDriveStep::SendContent { .. });
+        let is_removal = matches!(sending, CloudStep::SendFileRemoval { .. } | CloudStep::SendDirectoryRemoval { .. });
+        let sends_content = matches!(sending, CloudStep::SendNewFile { .. } | CloudStep::SendContent { .. });
         if is_removal {
             // A directory whose removal is of the folder alone is not to be removed.
             let forgets = |directory: LocalItemId| plan.steps.iter().any(|step| matches!(step, SyncStep::Row(RowStep::ForgetSyncedVersion { item }) if item.local_item_id == directory));
-            let mut above = directory_in_onedrive(row);
+            let mut above = directory_in_cloud(row);
             for _ in 0..given.items.len() {
                 let Some(directory) = above.and_then(row_of) else { break };
                 if is_removed_here(directory) && !forgets(directory.local_item_id) {
                     return Some(format!("the removal of item {number} is sent while the directory {} above it in OneDrive is still to be removed", directory.local_item_id));
                 }
-                above = directory_in_onedrive(directory);
+                above = directory_in_cloud(directory);
             }
         }
-        if matches!(sending, OneDriveStep::SendMove { .. }) && row.kind == ItemKind::Directory && cannot_be_shown(number) {
+        if matches!(sending, CloudStep::SendMove { .. }) && row.kind == ItemKind::Directory && cannot_be_shown(number) {
             return Some(format!("the move of the directory {number} is sent, which the folder cannot show"));
         }
-        if let OneDriveStep::SendDirectoryRemoval { .. } = sending {
+        if let CloudStep::SendDirectoryRemoval { .. } = sending {
             if given.is_listing_under_way {
                 return Some(format!("the removal of the directory {number} is sent while a listing is under way"));
             }
@@ -777,7 +777,7 @@ fn find_step_the_callers_facts_refuse(given: &SyncPlanInput, plan: &SyncPlan) ->
             }
             let mut below = vec![number];
             for _ in 0..given.items.len() {
-                let deeper: Vec<LocalItemId> = given.items.iter().filter(|row| directory_in_onedrive(row).is_some_and(|directory| below.contains(&directory)) && !below.contains(&row.local_item_id)).map(|row| row.local_item_id).collect();
+                let deeper: Vec<LocalItemId> = given.items.iter().filter(|row| directory_in_cloud(row).is_some_and(|directory| below.contains(&directory)) && !below.contains(&row.local_item_id)).map(|row| row.local_item_id).collect();
                 below.extend(deeper);
             }
             for taken in below.iter().skip(1).filter_map(|taken| row_of(*taken)) {
@@ -796,18 +796,18 @@ fn find_step_the_callers_facts_refuse(given: &SyncPlanInput, plan: &SyncPlan) ->
                 }
             }
         }
-        if sends_content && given.is_onedrive_full {
+        if sends_content && given.is_cloud_full {
             return Some(format!("content of item {number} is sent while OneDrive is full"));
         }
         if sends_content && given.quiet_until.contains_key(&number) {
             return Some(format!("content of item {number} is sent within its quiet time"));
         }
-        if let OneDriveStep::MakeDirectory { parent, name, .. } | OneDriveStep::SendNewFile { parent, name, .. } | OneDriveStep::SendMove { parent, name, .. } = sending {
+        if let CloudStep::MakeDirectory { parent, name, .. } | CloudStep::SendNewFile { parent, name, .. } | CloudStep::SendMove { parent, name, .. } = sending {
             let name_here = row.local.as_ref().and_then(|local| local.place.as_ref()).map(|place| &place.name);
             if given.name_refusals.contains_key(&number) && name_here == Some(name) {
                 return Some(format!("item {number} is sent under a name OneDrive cannot hold"));
             }
-            if let Some(directory) = given.items.iter().find(|row| row.onedrive_item.as_ref() == Some(parent)).filter(|directory| cannot_be_shown(directory.local_item_id)) {
+            if let Some(directory) = given.items.iter().find(|row| row.cloud_item.as_ref() == Some(parent)).filter(|directory| cannot_be_shown(directory.local_item_id)) {
                 return Some(format!("item {number} is sent into the directory {}, which the folder cannot show", directory.local_item_id));
             }
         }
@@ -896,7 +896,7 @@ pub(crate) fn visit_every_enumerated_input(mut visit: impl FnMut(&str, &SyncPlan
     }
     // Three in a circle. Of names: each is moved to the name the next was moved from. Of
     // directories: each is moved into the next.
-    let movers = [Shape::MovedHere, Shape::MovedInOneDrive];
+    let movers = [Shape::MovedHere, Shape::MovedInCloud];
     let names = [(place(ROOT, "x"), place(ROOT, "y")), (place(ROOT, "y"), place(ROOT, "z")), (place(ROOT, "z"), place(ROOT, "x"))];
     let directories = [(place(ROOT, "a"), place(id(3), "a")), (place(ROOT, "b"), place(id(4), "b")), (place(ROOT, "c"), place(id(2), "c"))];
     for first in movers {
@@ -919,7 +919,7 @@ pub(crate) fn visit_every_enumerated_input(mut visit: impl FnMut(&str, &SyncPlan
 
 /// The gate of the decisions between items: every set of rows of the enumeration, with
 /// what the caller says as facts of any item and of the folder, a directory in a directory,
-/// and two items of OneDrive under names that fold to one.
+/// and two items of the cloud under names that fold to one.
 #[test]
 fn every_set_of_related_items_has_a_plan_that_can_proceed_whatever_the_caller_says() {
     let mut count = 0;
@@ -950,14 +950,14 @@ fn the_enumeration_holds_every_relation_and_no_rows_against_the_rules() {
     let made = Member { shape: Shape::MadeHere, kind: ItemKind::File };
     assert!(enumerated_input(&[made, made], &Relation::SameName.places()).is_none());
     assert!(enumerated_input(&[made, made], &Relation::SameNameByCase.places()).is_some());
-    // Two items OneDrive has at one name are no rows; under two names that fold to one,
-    // they are: OneDrive is the judge.
-    let new_in_onedrive = Member { shape: Shape::NewInOneDrive, kind: ItemKind::File };
-    assert!(enumerated_input(&[new_in_onedrive, new_in_onedrive], &Relation::SameName.places()).is_none());
-    assert!(enumerated_input(&[new_in_onedrive, new_in_onedrive], &Relation::SameNameByCase.places()).is_some());
+    // Two items the cloud has at one name are no rows; under two names that fold to one,
+    // they are: the cloud is the judge.
+    let new_in_cloud = Member { shape: Shape::NewInCloud, kind: ItemKind::File };
+    assert!(enumerated_input(&[new_in_cloud, new_in_cloud], &Relation::SameName.places()).is_none());
+    assert!(enumerated_input(&[new_in_cloud, new_in_cloud], &Relation::SameNameByCase.places()).is_some());
     // A directory moved here into one that was moved here into it is above itself.
     let moved_here = Member { shape: Shape::MovedHere, kind: ItemKind::Directory };
-    let moved_in_onedrive = Member { shape: Shape::MovedInOneDrive, kind: ItemKind::Directory };
+    let moved_in_cloud = Member { shape: Shape::MovedInCloud, kind: ItemKind::Directory };
     assert!(enumerated_input(&[moved_here, moved_here], &Relation::IntoEachOther.places()).is_none());
-    assert!(enumerated_input(&[moved_here, moved_in_onedrive], &Relation::IntoEachOther.places()).is_some());
+    assert!(enumerated_input(&[moved_here, moved_in_cloud], &Relation::IntoEachOther.places()).is_some());
 }

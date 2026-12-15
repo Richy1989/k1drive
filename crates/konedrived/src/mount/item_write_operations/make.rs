@@ -3,7 +3,7 @@
 //! **Decides:** `decide_make`, a pure function of what the rows say at the place.
 //! **Writes:** `LocalVersionChange::Made`, with `replaced` when a file is made where a
 //! file was removed here whose removal is not sent (`docs/design/sync.md` §4: the made file takes the
-//! binding over, and OneDrive sees one item whose content changed); for a created file
+//! binding over, and the cloud sees one item whose content changed); for a created file
 //! `ItemStore::apply_made_open_for_writing`, the making and the first writer's open in
 //! one transaction.
 //!
@@ -25,7 +25,7 @@
 // test: a_name_the_upload_rules_ignore_is_made_with_the_flag
 // test: a_name_of_the_daemons_own_and_the_trash_are_refused
 // test: a_name_that_is_taken_is_refused_before_the_disk_is_touched
-// test: a_name_onedrive_holds_with_an_item_not_shown_is_refused_and_told_once
+// test: a_name_cloud_holds_with_an_item_not_shown_is_refused_and_told_once
 // test: a_name_the_disk_holds_though_no_row_says_so_is_refused_and_nothing_is_replaced
 // test: a_file_created_is_made_and_open_for_writing_in_one_transaction
 // test: a_row_refused_after_the_disk_removes_what_was_made
@@ -99,13 +99,13 @@ pub(super) struct MakeCase {
     pub(super) directory_marks: DirectoryMarks,
     /// What the folder shows under the name there.
     pub(super) holder: Option<Item>,
-    /// What OneDrive has under the name there that the folder cannot show.
+    /// What the cloud has under the name there that the folder cannot show.
     pub(super) holder_not_shown: Option<HolderNotShown>,
     /// The file removed from that place here whose removal is not sent
     /// (`ItemReader::find_removed_file_at_synced_place`).
     pub(super) removed_file: Option<Item>,
     /// Whether a step runs for that file (`RunningSteps::has_running_step`): its removal
-    /// may be at OneDrive already, and nothing is taken over.
+    /// may be at the cloud already, and nothing is taken over.
     pub(super) has_removed_file_a_running_step: bool,
     pub(super) kind: MadeKind,
     /// `folder::disk::is_hidden_name` of the name: an entry no row says, a temporary name.
@@ -125,7 +125,7 @@ pub(super) struct MakeDecision {
 
 /// Whether the make goes ahead, and what it writes; the errno otherwise, in this order:
 /// `ENOENT` for no directory, `EPERM` for a name the mount hides or the trash, `EEXIST`
-/// for a taken name: one the folder shows, or one OneDrive holds with an item the folder
+/// for a taken name: one the folder shows, or one cloud holds with an item the folder
 /// cannot show ([`is_name_taken_by`]). Pure. A directory never
 /// replaces anything; a file replaces a removed file only when its own name is not
 /// ignored and no step runs for that file.
@@ -192,18 +192,18 @@ impl ItemWriteOperations {
     /// has that content again (`ClosedUnchanged`): its writer is not marked as having
     /// written, since an empty new file is unsent as it is.
     ///
-    /// A make refused because OneDrive holds the name with an item the folder cannot show
+    /// A make refused because the cloud holds the name with an item the folder cannot show
     /// tells the user why before it answers `EEXIST`
-    /// ([`tell_name_taken_in_onedrive`](Self::tell_name_taken_in_onedrive)).
+    /// ([`tell_name_taken_in_cloud`](Self::tell_name_taken_in_cloud)).
     ///
     /// Called by the kernel's mkdir, mknod and create, on the write-operation thread.
     pub(in crate::mount) fn make(&self, directory: LocalItemId, name: &OsStr, kind: MadeKind) -> Result<MadeItem, Errno> {
         self.access_mode_switch.check_read_write()?;
         let case = self.read_make_case(directory, name, kind)?;
         let decision = decide_make(&case);
-        // An errno says nothing of why, and the folder shows nothing at the name: what holds it in OneDrive is said to the user.
+        // An errno says nothing of why, and the folder shows nothing at the name: what holds it in the cloud is said to the user.
         if let (Err(Errno::EEXIST), None, Some(holder), Some(directory_path)) = (decision, &case.holder, &case.holder_not_shown, &case.directory_path) {
-            self.tell_name_taken_in_onedrive(directory_path, name, holder);
+            self.tell_name_taken_in_cloud(directory_path, name, holder);
         }
         let decision = decision?;
         let path = case.directory_path.as_ref().ok_or(Errno::ENOENT)?.join(name);
@@ -215,7 +215,7 @@ impl ItemWriteOperations {
         let (made_entry, file) = recorded.change_disk(|change| change.make_entry(&path, kind.to_entry_kind(), &case.directory_marks)).map_err(|refusal| decide_place_errno(&refusal))?;
         // What the row is written from, read from the made file; and the mark of the item
         // whose binding it takes over.
-        let replaced_binding = case.removed_file.as_ref().filter(|removed| decision.replaced == Some(removed.local_item_id)).and_then(|removed| removed.onedrive_item.as_ref());
+        let replaced_binding = case.removed_file.as_ref().filter(|removed| decision.replaced == Some(removed.local_item_id)).and_then(|removed| removed.cloud_item.as_ref());
         let read = (|| -> io::Result<Option<ContentVersion>> {
             let Some(file) = &file else { return Ok(None) };
             if let Some(binding) = replaced_binding {

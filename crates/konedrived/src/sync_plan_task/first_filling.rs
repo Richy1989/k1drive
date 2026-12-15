@@ -2,7 +2,7 @@
 //! item the first listing named is shown.
 //!
 //! While it lasts the activity log gets no event per item shown: nothing was added in
-//! OneDrive, the folder is being filled (`step_settlement::decide_events_to_log`). It gets
+//! the cloud, the folder is being filled (`step_settlement::decide_events_to_log`). It gets
 //! two events of the folder instead, one when the filling begins in this run
 //! (`ActivityKind::FirstSyncBegan`) and one when it ends (`ActivityKind::FirstSyncEnded`).
 //!

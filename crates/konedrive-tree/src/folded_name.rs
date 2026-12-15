@@ -1,13 +1,13 @@
-//! A name as OneDrive compares names: the one place a name is folded.
+//! A name as the cloud compares names: the one place a name is folded.
 
 use std::ffi::{OsStr, OsString};
 
 use icu_normalizer::ComposingNormalizerBorrowed;
 
-/// A name in the form in which two names are one name to OneDrive, by the client's own
-/// cautious rule: lower case, and Unicode's composed form (NFC). OneDrive takes two names
+/// A name in the form in which two names are one name to the cloud, by the client's own
+/// cautious rule: lower case, and Unicode's composed form (NFC). The cloud takes two names
 /// that differ by letters' case for one and does not say by which rule exactly; where this
-/// rule and OneDrive's differ, OneDrive's answer to a request decides, and this rule only
+/// rule and the cloud's differ, the cloud's answer to a request decides, and this rule only
 /// foresees. Two names are compared by comparing what they fold to.
 ///
 /// What it folds: the case of letters, as Unicode lowers it, and the forms Unicode has for

@@ -7,7 +7,7 @@ fn fold(name: &str) -> FoldedName {
     FoldedName::of(OsStr::new(name))
 }
 
-/// What is one name to OneDrive, by the client's rule: names that differ by the case of
+/// What is one name to the cloud, by the client's rule: names that differ by the case of
 /// their letters, in any script, and by the form Unicode has for one composed letter.
 #[test]
 fn names_that_differ_by_case_or_by_the_form_of_a_composed_letter_fold_to_one() {

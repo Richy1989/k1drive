@@ -39,7 +39,7 @@ fn with(change: impl FnOnce(&mut SyncSnapshot)) -> Overall {
     of(&s)
 }
 
-/// OneDrive out of reach, the request having run into `detail`: "cannot reach OneDrive
+/// The cloud out of reach, the request having run into `detail`: "cannot reach the cloud
 /// (timed out); trying again" for "timed out".
 fn unreachable(detail: &str) -> Option<SyncTrouble> {
     Some(SyncTrouble::Cycle(CycleError::Offline(detail.into())))
@@ -50,7 +50,7 @@ fn blocking(said: &str) -> Option<SyncTrouble> {
     Some(SyncTrouble::Cycle(CycleError::Store(said.into())))
 }
 
-/// Trouble that does not stop the folder: what OneDrive answered could not be written,
+/// Trouble that does not stop the folder: what the cloud answered could not be written,
 /// "the folder could not be brought up to date: errno 5" for "errno 5".
 fn not_blocking(detail: &str) -> Option<SyncTrouble> {
     Some(SyncTrouble::Cycle(CycleError::Apply(detail.into())))
@@ -101,7 +101,7 @@ fn an_account_with_no_folder_is_offline() {
 }
 
 #[test]
-fn an_account_that_cannot_reach_onedrive_is_offline_and_says_the_trouble() {
+fn an_account_that_cannot_reach_cloud_is_offline_and_says_the_trouble() {
     let said = "cannot reach OneDrive (timed out); trying again";
     assert_eq!(with(|s| s.cycle.sync_trouble = unreachable("timed out")), about(Reason::Unreachable, said));
     assert_eq!(Reason::Unreachable.state(), State::Offline);
@@ -128,7 +128,7 @@ fn conflicts_are_a_warning() {
 }
 
 #[test]
-fn a_full_onedrive_is_a_warning() {
+fn a_full_cloud_is_a_warning() {
     assert_eq!(with(|s| s.upload_queue.quota_full = true), plain(Reason::QuotaFull));
     assert_eq!(Reason::QuotaFull.state(), State::Warning);
 }
@@ -362,7 +362,7 @@ fn no_trouble_is_published_while_listing_or_starting() {
 }
 
 #[test]
-fn an_account_onedrive_asked_to_wait_is_paused_until_the_wait_is_over() {
+fn an_account_cloud_asked_to_wait_is_paused_until_the_wait_is_over() {
     assert_eq!(with(|s| s.transfers.throughput.retry_after = 300), plain(Reason::Throttled));
     assert_eq!(with(|s| s.transfers.throughput.retry_after = 1), plain(Reason::Throttled), "to its last second");
     assert_eq!(Reason::Throttled.state(), State::Paused);

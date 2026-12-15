@@ -35,13 +35,13 @@
 // test: a_removed_file_is_found_by_the_place_the_two_sides_agreed_on
 // test: a_removed_file_whose_removal_was_sent_is_not_found_by_its_synced_place
 // test: the_shown_files_below_a_directory_are_read_at_any_depth_and_bounded
-// test: the_counts_tell_what_onedrive_has_what_is_shown_and_what_cannot_be_shown
+// test: the_counts_tell_what_cloud_has_what_is_shown_and_what_cannot_be_shown
 // test: of_what_cannot_be_shown_the_top_item_of_each_part_is_listed_with_its_reason
 // test: the_unsent_total_leaves_out_what_is_left_here_and_sums_the_local_content
 // test: the_path_of_an_item_the_folder_does_not_show_is_that_of_its_synced_place
-// test: what_onedrive_has_below_a_directory_that_was_never_shown_is_told_from_what_was_removed_here
+// test: what_cloud_has_below_a_directory_that_was_never_shown_is_told_from_what_was_removed_here
 // test: an_item_an_upload_left_below_a_directory_is_none_the_folder_never_showed
-// test: an_item_not_shown_is_found_at_its_name_as_onedrive_compares_names
+// test: an_item_not_shown_is_found_at_its_name_as_cloud_compares_names
 // test: the_shown_directories_are_read_the_root_first_bounded_and_past_rows_with_no_path
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
@@ -49,8 +49,8 @@ use std::path::{Component, Path, PathBuf};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use super::item_row::{self, item_from, left_here, name_value, CONTENT_COLUMNS, ITEM_COLUMNS};
-use super::{find_folder_visibility, find_path, is_ignored, list_rows_up_in_onedrive, refuse};
-use crate::model::{FolderVisibility, Item, ItemKind, LocalItemId, OneDriveItemId, OneDriveItemReference, Placement, SkipReason};
+use super::{find_folder_visibility, find_path, is_ignored, list_rows_up_in_cloud, refuse};
+use crate::model::{FolderVisibility, Item, ItemKind, LocalItemId, CloudItemId, CloudItemReference, Placement, SkipReason};
 use crate::step_memory::find_mismatched_item;
 use crate::{FoldedName, ListingUnderWay, Store, TreeError, TreeStore, MAX_CHAIN};
 
@@ -67,17 +67,17 @@ pub struct ItemReader<'a> {
     store: &'a TreeStore,
 }
 
-/// What OneDrive has in a directory, at any depth, that the folder never showed
-/// ([`ItemReader::find_onedrive_items_never_shown_below`]).
+/// What the cloud has in a directory, at any depth, that the folder never showed
+/// ([`ItemReader::find_cloud_items_never_shown_below`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ItemsNeverShown {
-    /// Nothing: all OneDrive has in it the folder shows, or showed and removed.
+    /// Nothing: all the cloud has in it the folder shows, or showed and removed.
     Nothing,
     /// Items a listing brought that no step has shown yet, and none the folder cannot
     /// show: they appear by themselves.
     NotShownYet,
     /// At least one item the folder cannot show at all (a name too long, a OneNote
-    /// notebook…): it stays in OneDrive whatever is done here.
+    /// notebook…): it stays in the cloud whatever is done here.
     CannotBeShown,
 }
 
@@ -94,17 +94,17 @@ impl ItemReader<'_> {
         Ok(items)
     }
 
-    /// `row`, an item OneDrive has whose own placement says the folder cannot show it, as
-    /// a line of what is not shown; `None` when a directory above it in OneDrive cannot be
+    /// `row`, an item the cloud has whose own placement says the folder cannot show it, as
+    /// a line of what is not shown; `None` when a directory above it in the cloud cannot be
     /// shown by itself, so that the item is no top of its part.
     fn describe_top_item_not_shown(&self, row: Item) -> Result<Option<ItemNotShown>, TreeError> {
         let Placement::Skipped(reason) = row.placement else { return Ok(None) };
-        let rows_up = list_rows_up_in_onedrive(self.conn(), row.local_item_id)?;
+        let rows_up = list_rows_up_in_cloud(self.conn(), row.local_item_id)?;
         if rows_up.iter().skip(1).any(|above| above.placement != Placement::Placed) {
             return Ok(None);
         }
-        let onedrive_path = rows_up.iter().rev().filter_map(|row| row.onedrive.as_ref()?.place.as_ref()).map(|place| &place.name).collect();
-        Ok(Some(ItemNotShown { item: row, onedrive_path, reason }))
+        let cloud_path = rows_up.iter().rev().filter_map(|row| row.cloud.as_ref()?.place.as_ref()).map(|place| &place.name).collect();
+        Ok(Some(ItemNotShown { item: row, cloud_path, reason }))
     }
 }
 
@@ -112,13 +112,13 @@ impl ItemReader<'_> {
 /// (`ItemsListed`, `ItemsPlaced`, `SkippedCount`, `PinnedCount`, `PinnedBytes`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ItemCounts {
-    /// The items OneDrive has, by their rows: those with an OneDrive version, the root
+    /// The items the cloud has, by their rows: those with a cloud version, the root
     /// left out.
-    pub in_onedrive: u64,
+    pub in_cloud: u64,
     /// The items the folder shows, the user's own unsent ones among them, the root left
     /// out (`ItemStore::count_shown_items`).
     pub shown: u64,
-    /// The items OneDrive has that the folder cannot show: each with all OneDrive has
+    /// The items the cloud has that the folder cannot show: each with all the cloud has
     /// below it.
     pub cannot_be_shown: u64,
     /// The pins there are and what they hold: `Folder.PinnedCount` and `PinnedBytes`,
@@ -160,12 +160,12 @@ pub struct PinnedDownloadTotal {
     pub bytes: u64,
 }
 
-/// An item OneDrive has that the folder cannot show: a line of `Folder.Skipped()`.
+/// An item the cloud has that the folder cannot show: a line of `Folder.Skipped()`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ItemNotShown {
     pub item: Item,
-    /// Where OneDrive has it, relative to the root: the names of its OneDrive places.
-    pub onedrive_path: PathBuf,
+    /// Where the cloud has it, relative to the root: the names of its cloud places.
+    pub cloud_path: PathBuf,
     /// Why, as the listing said of the item itself.
     pub reason: SkipReason,
 }
@@ -239,10 +239,10 @@ impl ItemReader<'_> {
         item_row::find_item_at(self.conn(), directory, name)
     }
 
-    /// The item that has this binding. Called by a step towards OneDrive that asks whether
-    /// an item Graph answered with is known here, and by the bus for a path's web address.
-    pub fn find_bound_item(&self, onedrive_item: &OneDriveItemReference) -> Result<Option<Item>, TreeError> {
-        item_row::find_bound_item(self.conn(), onedrive_item)
+    /// The item that has this binding. Called by a step towards the cloud that asks whether
+    /// an item the cloud answered with is known here, and by the bus for a path's web address.
+    pub fn find_bound_item(&self, cloud_item: &CloudItemReference) -> Result<Option<Item>, TreeError> {
+        item_row::find_bound_item(self.conn(), cloud_item)
     }
 
     /// What the folder shows in `directory`, by name: a directory reading. One read of the
@@ -266,8 +266,8 @@ impl ItemReader<'_> {
         is_ignored(self.conn(), item)
     }
 
-    /// Whether the folder can show `item` as OneDrive has it: its own placement and that
-    /// of every directory above it in OneDrive. Called for the plan's `folder_visibility`
+    /// Whether the folder can show `item` as the cloud has it: its own placement and that
+    /// of every directory above it in the cloud. Called for the plan's `folder_visibility`
     /// and for `Folder.Skipped()`.
     pub fn find_folder_visibility(&self, item: LocalItemId) -> Result<FolderVisibility, TreeError> {
         find_folder_visibility(self.conn(), item)
@@ -286,9 +286,9 @@ impl ItemReader<'_> {
         item_row::list_unsent(self.conn(), after, limit)
     }
 
-    /// The items that have `name`, as OneDrive compares names, in `directory` in the
+    /// The items that have `name`, as the cloud compares names, in `directory` in the
     /// folder. Called by the mount's write operations, which refuse nothing by it, and by
-    /// a step towards OneDrive that looks for the holder of a name.
+    /// a step towards the cloud that looks for the holder of a name.
     pub fn list_children_with_folded_name(&self, directory: LocalItemId, name: &FoldedName) -> Result<Vec<Item>, TreeError> {
         item_row::list_children_with_folded_name(self.conn(), directory, name)
     }
@@ -303,9 +303,9 @@ impl ItemReader<'_> {
 /// The readers nothing had before the mount and the bus read the rows.
 impl ItemReader<'_> {
     /// The file that was removed here from `name` in `directory` and whose removal is not
-    /// sent: a file OneDrive has, which the folder does not show, whose synced place is
+    /// sent: a file the cloud has, which the folder does not show, whose synced place is
     /// that one. `None` when there is none, or the row there is a directory's, or a
-    /// listing said since that OneDrive does not have the file any more: a file made there
+    /// listing said since that the cloud does not have the file any more: a file made there
     /// is then a new item, and the two removals agree.
     ///
     /// Called by the write operation that makes a file (mknod, create), under the tree
@@ -316,21 +316,21 @@ impl ItemReader<'_> {
     pub fn find_removed_file_at_synced_place(&self, directory: LocalItemId, name: &OsStr) -> Result<Option<Item>, TreeError> {
         let sql = format!(
             "SELECT {ITEM_COLUMNS} FROM items INDEXED BY items_synced_place
-             WHERE synced_parent_id = ?1 AND synced_name = ?2 AND local_parent_id IS NULL AND onedrive_parent_id IS NOT NULL AND kind = '{}'
+             WHERE synced_parent_id = ?1 AND synced_name = ?2 AND local_parent_id IS NULL AND cloud_parent_id IS NOT NULL AND kind = '{}'
              ORDER BY unsent_since DESC, local_item_id DESC LIMIT 1",
             ItemKind::File.as_str()
         );
         Ok(self.conn().prepare_cached(&sql)?.query_row(params![directory.as_i64(), name_value(name)], item_from).optional()?)
     }
 
-    /// What OneDrive has in `directory`, at any depth, that the folder NEVER showed: a row
-    /// with an OneDrive place below it, no local place, and nothing agreed on (no synced
+    /// What the cloud has in `directory`, at any depth, that the folder NEVER showed: a row
+    /// with a cloud place below it, no local place, and nothing agreed on (no synced
     /// place) — as `ItemBelowRemovedDirectory::NeverShownHere`. A row the two sides
     /// agreed on that has no local place is an item removed here whose removal is
     /// unsent, and is none of these: the last `rmdir` of an `rm -r` finds none.
     /// `CannotBeShown` when one of them is an item the folder cannot show
     /// (`find_folder_visibility`), else `NotShownYet` when there is any, else `Nothing`.
-    /// By the OneDrive places, as `list_below_in_onedrive`. Called by the mount's `rmdir`,
+    /// By the cloud places, as `list_below_in_cloud`. Called by the mount's `rmdir`,
     /// in the job that reads its case: a directory for which this is not `Nothing` is not
     /// removed here (`ENOTEMPTY`).
     ///
@@ -340,15 +340,15 @@ impl ItemReader<'_> {
     /// the directory, as the removal's own check has it
     /// (`step_commit::is_directory_removal_as_planned`), so it does not make `rmdir`
     /// answer `ENOTEMPTY`.
-    pub fn find_onedrive_items_never_shown_below(&self, directory: LocalItemId) -> Result<ItemsNeverShown, TreeError> {
+    pub fn find_cloud_items_never_shown_below(&self, directory: LocalItemId) -> Result<ItemsNeverShown, TreeError> {
         let mut never_shown = ItemsNeverShown::Nothing;
-        for row in item_row::list_below_in_onedrive(self.conn(), directory)? {
+        for row in item_row::list_below_in_cloud(self.conn(), directory)? {
             // What the folder shows, and what the two sides agreed on (removed here, the removal unsent), was shown.
             if row.local.is_some() || row.synced_place.is_some() || row.synced_content.is_some() {
                 continue;
             }
-            let is_left_by_upload = match row.onedrive_item.as_ref() {
-                Some(onedrive_item) => find_mismatched_item(self.conn(), onedrive_item)?.is_some(),
+            let is_left_by_upload = match row.cloud_item.as_ref() {
+                Some(cloud_item) => find_mismatched_item(self.conn(), cloud_item)?.is_some(),
                 None => false,
             };
             if is_left_by_upload {
@@ -356,20 +356,20 @@ impl ItemReader<'_> {
             }
             match find_folder_visibility(self.conn(), row.local_item_id)? {
                 FolderVisibility::CannotBeShown => return Ok(ItemsNeverShown::CannotBeShown),
-                FolderVisibility::CanBeShown | FolderVisibility::NotKnownYet | FolderVisibility::NotInOneDrive => never_shown = ItemsNeverShown::NotShownYet,
+                FolderVisibility::CanBeShown | FolderVisibility::NotKnownYet | FolderVisibility::NotInCloud => never_shown = ItemsNeverShown::NotShownYet,
             }
         }
         Ok(never_shown)
     }
 
-    /// The items OneDrive has in `directory` under `name`, as OneDrive compares names, that
+    /// The items the cloud has in `directory` under `name`, as the cloud compares names, that
     /// the folder cannot show by their own placement (a OneNote notebook, the Personal
-    /// Vault…), by local item id. Such an item holds its name in OneDrive though the folder
+    /// Vault…), by local item id. Such an item holds its name in the cloud though the folder
     /// shows nothing there. Called by the mount's mkdir, mknod, create and rename, in the
     /// job that reads their case: a name one of these holds is refused (`EEXIST`). One read
-    /// of the index `items_onedrive_folded_place`.
+    /// of the index `items_cloud_folded_place`.
     pub fn list_items_not_shown_at(&self, directory: LocalItemId, name: &FoldedName) -> Result<Vec<Item>, TreeError> {
-        let sql = format!("SELECT {ITEM_COLUMNS} FROM items INDEXED BY items_onedrive_folded_place WHERE onedrive_parent_id = ?1 AND onedrive_folded_name = ?2 AND {NOT_PLACED} ORDER BY local_item_id");
+        let sql = format!("SELECT {ITEM_COLUMNS} FROM items INDEXED BY items_cloud_folded_place WHERE cloud_parent_id = ?1 AND cloud_folded_name = ?2 AND {NOT_PLACED} ORDER BY local_item_id");
         self.list_items(&sql, params![directory.as_i64(), name_value(name.as_os_str())])
     }
 
@@ -415,7 +415,7 @@ impl ItemReader<'_> {
     /// The files the folder shows below `directory`, at any depth, by local item id, after
     /// the item `after`, at most `limit`. Called by free-up of a directory, by a pin's
     /// download of what it holds and by the count of what is downloaded below a path. It
-    /// follows the local places, never OneDrive's. Each call walks all that is below the
+    /// follows the local places, never the cloud's. Each call walks all that is below the
     /// directory: one that reads it in pages walks it once a page.
     pub fn list_shown_files_below(&self, directory: LocalItemId, after: Option<LocalItemId>, limit: usize) -> Result<Vec<Item>, TreeError> {
         let sql = format!(
@@ -430,7 +430,7 @@ impl ItemReader<'_> {
         self.list_items(&sql, params![directory.as_i64(), after.map_or(0, LocalItemId::as_i64), limit as i64])
     }
 
-    /// How many items OneDrive has, the folder shows, and the folder cannot show, and the
+    /// How many items the cloud has, the folder shows, and the folder cannot show, and the
     /// pins with the sizes of what they hold. Called after a listing's page is written and
     /// after a step's commit, for the folder's counts on the bus. Three counts, each over
     /// an index; `cannot_be_shown` walks the rows below each item whose own placement says
@@ -439,28 +439,28 @@ impl ItemReader<'_> {
         let count = |sql: &str| -> Result<u64, TreeError> { Ok(self.conn().prepare_cached(sql)?.query_row([], |row| row.get::<_, i64>(0))?.max(0) as u64) };
         let cannot_be_shown = format!(
             "WITH RECURSIVE hidden(id) AS (
-                 SELECT local_item_id FROM items INDEXED BY items_not_placed WHERE {NOT_PLACED} AND onedrive_parent_id IS NOT NULL
+                 SELECT local_item_id FROM items INDEXED BY items_not_placed WHERE {NOT_PLACED} AND cloud_parent_id IS NOT NULL
                  UNION
-                 SELECT child.local_item_id FROM hidden JOIN items child INDEXED BY items_onedrive_place ON child.onedrive_parent_id = hidden.id)
+                 SELECT child.local_item_id FROM hidden JOIN items child INDEXED BY items_cloud_place ON child.cloud_parent_id = hidden.id)
              SELECT COUNT(*) FROM hidden"
         );
         Ok(ItemCounts {
-            in_onedrive: count("SELECT COUNT(*) FROM items INDEXED BY items_onedrive_place WHERE onedrive_parent_id IS NOT NULL")?,
+            in_cloud: count("SELECT COUNT(*) FROM items INDEXED BY items_cloud_place WHERE cloud_parent_id IS NOT NULL")?,
             shown: item_row::count_shown_items(self.conn())?,
             cannot_be_shown: count(&cannot_be_shown)?,
             pinned: PinnedTotal { count: self.count_pins()?, bytes: self.sum_pinned_file_sizes()? },
         })
     }
 
-    /// The items OneDrive has that the folder cannot show by their own placement — the
+    /// The items the cloud has that the folder cannot show by their own placement — the
     /// top item of each such part, not what is below it — by local item id, after `after`,
-    /// at most `limit`, each with its path in OneDrive and the reason: `Folder.Skipped()`.
+    /// at most `limit`, each with its path in the cloud and the reason: `Folder.Skipped()`.
     /// Whether one of them is still on this computer, and what keeps it, is the plan's
     /// answer for the item, which the caller adds. An item is a top one when no directory
-    /// above it in OneDrive, as far as the rows go, cannot be shown by itself; its path is
+    /// above it in the cloud, as far as the rows go, cannot be shown by itself; its path is
     /// as far as the rows go too, while a listing has not said the rest.
     pub fn list_items_not_shown(&self, after: Option<LocalItemId>, limit: usize) -> Result<Vec<ItemNotShown>, TreeError> {
-        let sql = format!("SELECT {ITEM_COLUMNS} FROM items INDEXED BY items_not_placed WHERE {NOT_PLACED} AND onedrive_parent_id IS NOT NULL AND local_item_id > ?1 ORDER BY local_item_id LIMIT ?2");
+        let sql = format!("SELECT {ITEM_COLUMNS} FROM items INDEXED BY items_not_placed WHERE {NOT_PLACED} AND cloud_parent_id IS NOT NULL AND local_item_id > ?1 ORDER BY local_item_id LIMIT ?2");
         let mut not_shown = Vec::new();
         let mut after = after;
         // The rows that cannot be shown by themselves, a bounded number at a time, until
@@ -563,7 +563,7 @@ impl ItemReader<'_> {
     /// in this reader's one transaction. Called by the write operations' read of their
     /// case, by the steps towards the folder and by a landing, each before it changes a
     /// place (`mount::place_changes`).
-    pub fn find_path_with_marks(&self, item: LocalItemId) -> Result<Option<(PathBuf, Vec<Option<OneDriveItemId>>)>, TreeError> {
+    pub fn find_path_with_marks(&self, item: LocalItemId) -> Result<Option<(PathBuf, Vec<Option<CloudItemId>>)>, TreeError> {
         let mut names_and_marks = Vec::new();
         let mut at = item;
         // One row for each directory above the item.
@@ -574,7 +574,7 @@ impl ItemReader<'_> {
                 let (names, marks): (Vec<_>, Vec<_>) = names_and_marks.into_iter().rev().unzip();
                 return Ok(Some((names.iter().collect(), marks)));
             };
-            let mark = row.onedrive_item.filter(|_| row.kind == ItemKind::Directory).map(|binding| binding.item_id);
+            let mark = row.cloud_item.filter(|_| row.kind == ItemKind::Directory).map(|binding| binding.item_id);
             names_and_marks.push((place.name, mark));
             at = place.parent_local_item_id;
         }

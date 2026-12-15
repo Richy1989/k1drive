@@ -2,13 +2,13 @@ use super::*;
 use crate::item_store::tests::listed_drive::{listed_file, store_with_listed_root, write_listing_of_changes};
 use crate::item_store::tests::shown_items::{listed_content, row, show_listed_file};
 use crate::item_store::tests::{is_refused, make_file};
-use crate::model::{ContentPresence, LocalVersionChange};
+use crate::model::{CloudChange, ContentPresence, LocalVersionChange};
 use crate::sync_plan::ItemVersions;
 use crate::TreeStore;
 
-/// The content OneDrive has after an upload it rewrote: another than `sent`.
+/// The content the cloud has after an upload it rewrote: another than `sent`.
 fn left_by_upload() -> ContentVersion {
-    ContentVersion::Hashed { size: 11, mtime: 300, mtime_nsec: 0, hash: Some("rewritten".into()), ctag: Some("c-rewritten".into()) }
+    ContentVersion::Hashed { size: 11, mtime: 300, mtime_nsec: 0, hash: Some("rewritten".into()), content_tag: Some("c-rewritten".into()) }
 }
 
 fn sent() -> ContentVersion {
@@ -16,24 +16,23 @@ fn sent() -> ContentVersion {
 }
 
 fn fact() -> OwnUploadContent {
-    OwnUploadContent { onedrive_content: left_by_upload(), local_content: sent() }
+    OwnUploadContent { cloud_content: left_by_upload(), local_content: sent() }
 }
 
 fn find(store: &mut TreeStore, item: LocalItemId) -> Option<OwnUploadContent> {
     store.item_store().reader().find_own_upload_content(item).unwrap()
 }
 
-/// OneDrive has `content` of the file `F` in the root, by a listing.
+/// The cloud has `content` of the file `F` in the root, by a listing.
 fn list_content(store: &mut TreeStore, content: &ContentVersion) {
-    let ContentVersion::Hashed { size, hash: Some(hash), .. } = content else { panic!("a content as OneDrive tells one") };
-    write_listing_of_changes(store, &[crate::model::Change::Upsert(match listed_file("F", "R", "f", (*size, hash), "e-F-2") {
-        crate::model::Change::Upsert(listed) => crate::model::Row { mtime: content.mtime().0, ..listed },
-        _ => unreachable!(),
-    })]);
+    let ContentVersion::Hashed { size, hash: Some(hash), .. } = content else { panic!("a content as the cloud tells one") };
+    let CloudChange::Present(mut listed) = listed_file("F", "R", "f", (*size, hash.as_str()), "e-F-2") else { unreachable!() };
+    listed.content.as_mut().unwrap().mtime = content.mtime().0;
+    write_listing_of_changes(store, &[CloudChange::Present(listed)]);
 }
 
-/// The file `F`, shown as `f`, changed here, whose upload OneDrive answered with
-/// [`left_by_upload`]: the row's OneDrive content is that one, and the fact is remembered.
+/// The file `F`, shown as `f`, changed here, whose upload the cloud answered with
+/// [`left_by_upload`]: the row's cloud content is that one, and the fact is remembered.
 fn store_with_own_upload() -> (TreeStore, LocalItemId) {
     let mut store = store_with_listed_root();
     let file = show_listed_file(&mut store, "F", "R", "f", "h1");
@@ -45,9 +44,9 @@ fn store_with_own_upload() -> (TreeStore, LocalItemId) {
 }
 
 #[test]
-fn the_fact_is_answered_while_onedrives_content_is_the_one_the_upload_left() {
+fn the_fact_is_answered_while_clouds_content_is_the_one_the_upload_left() {
     let (mut store, file) = store_with_own_upload();
-    assert_eq!(row(&mut store, file).onedrive.unwrap().content, Some(left_by_upload()));
+    assert_eq!(row(&mut store, file).cloud.unwrap().content, Some(left_by_upload()));
     assert_eq!(find(&mut store, file), Some(fact()));
 
     // Remembered again, of a later upload: the last one counts.
@@ -78,16 +77,16 @@ fn the_fact_goes_with_the_items_row_and_stays_with_the_item_when_its_binding_mov
     let replacing = make_file(&mut store, LocalItemId::ROOT, "f.tmp");
     store.item_store().apply(&LocalVersionChange::SavedOver { replacing, replaced: file }).unwrap();
     assert_eq!(store.item_store().find_item(file).unwrap(), None);
-    assert_eq!(row(&mut store, replacing).onedrive.unwrap().content, Some(left_by_upload()));
+    assert_eq!(row(&mut store, replacing).cloud.unwrap().content, Some(left_by_upload()));
     assert_eq!(find(&mut store, replacing), None);
     assert_eq!(store.conn.query_row("SELECT COUNT(*) FROM own_upload_contents", [], |row| row.get::<_, i64>(0)).unwrap(), 0, "it went with the row");
 
     // The item gives its binding up and keeps its row: the fact stays with it, and is not
-    // answered while the row has no content of OneDrive's.
+    // answered while the row has no content of the cloud's.
     let (mut store, file) = store_with_own_upload();
     let planned = ItemVersions::of(&row(&mut store, file));
     store.item_store().commit_give_up_binding(&planned, false).unwrap();
-    assert!(row(&mut store, file).onedrive.is_none());
+    assert!(row(&mut store, file).cloud.is_none());
     assert_eq!(find(&mut store, file), None);
     assert_eq!(store.conn.query_row("SELECT COUNT(*) FROM own_upload_contents WHERE local_item_id = ?1", [file.as_i64()], |row| row.get::<_, i64>(0)).unwrap(), 1);
 }

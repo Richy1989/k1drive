@@ -2,10 +2,10 @@
 resolver = "2"
 # fuser with FUSE_INTERRUPT handed on (vendor/fuser/README.konedrive.md).
 exclude = ["vendor/fuser"]
-members = ["crates/konedrive-dbus", "crates/konedrived", "crates/konedrivectl", "crates/konedrive-fs", "crates/konedrive-graph", "crates/konedrive-proxy", "crates/konedrive-reason", "crates/konedrive-text", "crates/konedrive-tree", "crates/konedrive-window", "tests/write-account"]
+members = ["crates/konedrive-dbus", "crates/konedrived", "crates/konedrivectl", "crates/konedrive-cloud", "crates/konedrive-fs", "crates/konedrive-onedrive", "crates/konedrive-oauth", "crates/konedrive-proxy", "crates/konedrive-reason", "crates/konedrive-text", "crates/konedrive-tree", "crates/konedrive-window", "tests/write-account"]
 # The test-account harness is built only when asked for (`-p konedrive-write-test`, or
 # `--workspace`): a plain `cargo build --release` builds what ships (safety review m11).
-default-members = ["crates/konedrive-dbus", "crates/konedrived", "crates/konedrivectl", "crates/konedrive-fs", "crates/konedrive-graph", "crates/konedrive-proxy", "crates/konedrive-reason", "crates/konedrive-text", "crates/konedrive-tree", "crates/konedrive-window"]
+default-members = ["crates/konedrive-dbus", "crates/konedrived", "crates/konedrivectl", "crates/konedrive-cloud", "crates/konedrive-fs", "crates/konedrive-onedrive", "crates/konedrive-oauth", "crates/konedrive-proxy", "crates/konedrive-reason", "crates/konedrive-text", "crates/konedrive-tree", "crates/konedrive-window"]
 
 [workspace.package]
 # The version, and the only place it is kept (docs/releasing.md, "The version"): X.Y.99 on main

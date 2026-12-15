@@ -57,7 +57,7 @@ For debug detail, run `systemctl --user edit konedrived`, add these lines, and r
 
 ```
 [Service]
-Environment=RUST_LOG=konedrived=debug,konedrive_graph=debug,konedrive_tree=debug
+Environment=RUST_LOG=konedrived=debug,konedrive_onedrive=debug,konedrive_cloud=debug,konedrive_oauth=debug,konedrive_tree=debug
 ```
 
 The window logs to its terminal: quit it from its tray icon, then start `~/.local/bin/konedrive`

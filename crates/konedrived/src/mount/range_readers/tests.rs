@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use konedrive_graph::pool::{Class, TransferPool};
+use konedrive_cloud::transfer_pool::{Class, TransferPool};
 
 use super::{RangeReaders, READ_LINGERS};
 

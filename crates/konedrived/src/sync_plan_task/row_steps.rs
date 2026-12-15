@@ -18,6 +18,7 @@
 
 use std::sync::Arc;
 
+use konedrive_cloud::CloudDrive;
 use konedrive_tree::{ItemStore, ItemVersions, LocalItemId, RowStep, StepCommitOutcome, Store, TreeError};
 
 use crate::sync_parts::running_steps::RunningSteps;
@@ -31,17 +32,19 @@ pub(crate) struct RowSteps {
     tree_lock: Arc<tokio::sync::Mutex<()>>,
     content_files: Arc<ItemContentFiles>,
     /// The account's list of ignored names: `GiveUpBinding`'s commit asks whether the
-    /// item's name is ignored, now that nothing of OneDrive's keeps it from being left
+    /// item's name is ignored, now that nothing of the cloud's keeps it from being left
     /// here.
     ignore: SharedIgnore,
     /// Told when a step's commit begins: from then on a stop does not abort the step.
     running_steps: Arc<RunningSteps>,
+    /// The folder's drive: a local content is hashed by its hasher, the cloud's kind.
+    drive: Arc<dyn CloudDrive>,
 }
 
 impl RowSteps {
     /// Made by the folder's start (`sync_tasks::start_order::start_sync_tasks`).
-    pub fn new(store: Store, tree_lock: Arc<tokio::sync::Mutex<()>>, content_files: Arc<ItemContentFiles>, ignore: SharedIgnore, running_steps: Arc<RunningSteps>) -> Self {
-        Self { store, tree_lock, content_files, ignore, running_steps }
+    pub fn new(store: Store, tree_lock: Arc<tokio::sync::Mutex<()>>, content_files: Arc<ItemContentFiles>, ignore: SharedIgnore, running_steps: Arc<RunningSteps>, drive: Arc<dyn CloudDrive>) -> Self {
+        Self { store, tree_lock, content_files, ignore, running_steps, drive }
     }
 
     /// The commit of the step of `item`, under the tree lock, as one job of the store's
@@ -76,7 +79,7 @@ impl RowSteps {
     /// row is written by then: a mark that could not be changed is said in the journal,
     /// and the step is done all the same.
     async fn change_marks(&self, item: LocalItemId, change: impl FnOnce(LocalItemId) -> std::io::Result<()> + Send + 'static) {
-        // A mark that fails here, or a stop between the commit and the mark, is not tried again by a plan: the step is written. Nothing is lost or sent twice for it, as the rows decide and a mark is read in three places only (`backing_directory_check`, the download's landing). A copy agreed on that kept the cTag of the copy the change began from reads as changed at the next check at start, is hashed, agrees again, and is marked then (`AgreeOnContent`). One left with no mark, or the id alone, is the row's entry to the check whatever its marks (a row whose content is on disk is compared by size and time), which writes the id; no download lands on a row whose content is on disk. Marks left on an item that gave its binding up stay until its sending writes its own: the check reads no mark of an entry whose row has no binding, and after a rebuilt store such an entry is bound by its mark as a guess, which the plan gives up or agrees by the hash.
+        // A mark that fails here, or a stop between the commit and the mark, is not tried again by a plan: the step is written. Nothing is lost or sent twice for it, as the rows decide and a mark is read in three places only (`backing_directory_check`, the download's landing). A copy agreed on that kept the content tag of the copy the change began from reads as changed at the next check at start, is hashed, agrees again, and is marked then (`AgreeOnContent`). One left with no mark, or the id alone, is the row's entry to the check whatever its marks (a row whose content is on disk is compared by size and time), which writes the id; no download lands on a row whose content is on disk. Marks left on an item that gave its binding up stay until its sending writes its own: the check reads no mark of an entry whose row has no binding, and after a rebuilt store such an entry is bound by its mark as a guess, which the plan gives up or agrees by the hash.
         match tokio::task::spawn_blocking(move || change(item)).await {
             Ok(Ok(())) => {}
             Ok(Err(error)) => tracing::warn!("cannot change the marks of item {item} on disk: {error}"),
@@ -96,7 +99,7 @@ impl RowSteps {
     pub(crate) async fn run(&self, step: RowStep) -> StepOutcome {
         match step {
             RowStep::GiveUpBinding { item } => self.run_give_up_binding(&item).await,
-            RowStep::MergeItems { local, onedrive } => self.run_merge_items(&local, &onedrive).await,
+            RowStep::MergeItems { local, cloud } => self.run_merge_items(&local, &cloud).await,
             RowStep::AgreeOnRemoval { item } => self.run_agree_on_removal(&item).await,
             RowStep::ForgetSyncedVersion { item } => self.run_forget_synced_version(&item).await,
             RowStep::HashLocalContent { item } => self.run_hash_local_content(&item).await,
@@ -106,8 +109,8 @@ impl RowSteps {
     }
 
     /// `GiveUpBinding`: `commit_give_up_binding(item, is_name_ignored)` under the tree
-    /// lock; then the OneDrive marks taken off what the item has on disk
-    /// (`ItemContentFiles::remove_onedrive_marks`). The upload session the item had
+    /// lock; then the cloud marks taken off what the item has on disk
+    /// (`ItemContentFiles::remove_cloud_marks`). The upload session the item had
     /// is abandoned by the store, with the binding.
     async fn run_give_up_binding(&self, item: &ItemVersions) -> StepOutcome {
         let name = item.local.as_ref().and_then(|local| local.place.as_ref()).map(|place| place.name.clone());
@@ -117,16 +120,16 @@ impl RowSteps {
             return outcome;
         }
         let content_files = Arc::clone(&self.content_files);
-        self.change_marks(item.local_item_id, move |item| content_files.remove_onedrive_marks(item)).await;
+        self.change_marks(item.local_item_id, move |item| content_files.remove_cloud_marks(item)).await;
         StepOutcome::Written { events: Vec::new() }
     }
 
     /// `MergeItems`: `commit_merge_items(local, onedrive)`; then what the item has on disk
     /// marked as the whole copy of what the two sides agree on
     /// (`ItemContentFiles::mark_agreed_content`; `docs/design/sync.md` §4).
-    async fn run_merge_items(&self, local: &ItemVersions, onedrive: &ItemVersions) -> StepOutcome {
-        let (local_versions, onedrive_versions) = (local.clone(), onedrive.clone());
-        if let Err(outcome) = self.commit(local.local_item_id, move |items| items.commit_merge_items(&local_versions, &onedrive_versions)).await {
+    async fn run_merge_items(&self, local: &ItemVersions, cloud: &ItemVersions) -> StepOutcome {
+        let (local_versions, cloud_versions) = (local.clone(), cloud.clone());
+        if let Err(outcome) = self.commit(local.local_item_id, move |items| items.commit_merge_items(&local_versions, &cloud_versions)).await {
             return outcome;
         }
         self.mark_agreed_content(local.local_item_id).await;
@@ -147,14 +150,14 @@ impl RowSteps {
 
     /// `HashLocalContent`: with no lock, opens the content the step was planned from
     /// (`ItemContentFiles::open_to_send`) and hashes it off the runtime
-    /// (`LocalContentFile::hash`); then, under the tree lock,
+    /// (`LocalContentFile::hash`, by the drive's `content_hasher`); then, under the tree lock,
     /// `commit_hash_local_content(item, hash)`: the plan made after it can ask whether the
     /// two sides have the same content (`docs/design/sync.md` §6.3). The commit writes the content as
     /// hashed; the check at start tells a clean copy by the local content against the
     /// synced one, not by that.
     async fn run_hash_local_content(&self, item: &ItemVersions) -> StepOutcome {
-        let (content_files, versions) = (Arc::clone(&self.content_files), item.clone());
-        let hash = match tokio::task::spawn_blocking(move || content_files.open_to_send(&versions)?.hash()).await {
+        let (content_files, versions, hasher) = (Arc::clone(&self.content_files), item.clone(), self.drive.content_hasher());
+        let hash = match tokio::task::spawn_blocking(move || content_files.open_to_send(&versions)?.hash(hasher)).await {
             Ok(Ok(hash)) => hash,
             Ok(Err(StepTrouble::Obstacle(obstacle))) => return StepOutcome::NotRun(obstacle),
             Ok(Err(StepTrouble::Failure(failure))) => return StepOutcome::Failed(failure),
@@ -174,7 +177,7 @@ impl RowSteps {
     }
 
     /// `AgreeOnContent`: `commit_agree_on_content(item)`; then the copy on disk marked as
-    /// the whole copy with the cTag it agrees with
+    /// the whole copy with the content tag it agrees with
     /// (`ItemContentFiles::mark_agreed_content`): an id-only mark at a row that became
     /// equal to the synced content would be read as "holds nothing" by the next check.
     async fn run_agree_on_content(&self, item: &ItemVersions) -> StepOutcome {

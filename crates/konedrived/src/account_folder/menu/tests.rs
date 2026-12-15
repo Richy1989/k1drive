@@ -6,7 +6,7 @@ use crate::account_folder::staged_folder::{make_kept_parts, make_service, stage_
 use crate::mount::item_fixture::ItemFixture;
 
 fn taken(is_dir: bool, pinned: bool, hydrated: bool) -> Taken {
-    Taken { is_dir, pinned, hydrated, in_onedrive: true }
+    Taken { is_dir, pinned, hydrated, in_cloud: true }
 }
 
 fn menu_of(paths: &[&str], parts: Vec<(Vec<usize>, Part)>, account_folder: bool) -> Menu {
@@ -53,14 +53,14 @@ fn free_up_is_offered_for_what_has_something_to_free_and_disabled_with_its_reaso
     }
 }
 
-/// "Open in OneDrive" is for one selected path: an item OneDrive has, or an account's
+/// "Open in OneDrive" is for one selected path: an item the cloud has, or an account's
 /// folder itself; never for a selection of several, and hidden for what no folder shows.
 #[test]
-fn open_online_is_for_one_path_that_onedrive_has_or_an_accounts_folder() {
+fn open_online_is_for_one_path_that_cloud_has_or_an_accounts_folder() {
     let item = taken(false, false, false);
     let one = menu_of(&["/f/a"], vec![(vec![0], part(vec![Some(item)]))], false);
     assert_eq!((one.open_online, one.open_online_path.as_str()), (Offer::Enabled, "/f/a"));
-    let not_yet = menu_of(&["/f/a"], vec![(vec![0], part(vec![Some(Taken { in_onedrive: false, ..item })]))], false);
+    let not_yet = menu_of(&["/f/a"], vec![(vec![0], part(vec![Some(Taken { in_cloud: false, ..item })]))], false);
     assert_eq!(not_yet.open_online, Offer::Disabled);
     let two = menu_of(&["/f/a", "/f/b"], vec![(vec![0, 1], part(vec![Some(item), Some(item)]))], false);
     assert_eq!((two.open_online, two.open_online_path.as_str()), (Offer::Hidden, ""));
@@ -70,14 +70,14 @@ fn open_online_is_for_one_path_that_onedrive_has_or_an_accounts_folder() {
     assert_eq!((nobody.open_online, nobody.free_up, nobody.always_keep), (Offer::Hidden, Offer::Hidden, AlwaysKeep::Hidden));
 }
 
-/// "Version History…" is for one selected file: enabled once OneDrive has it; never for a
+/// "Version History…" is for one selected file: enabled once the cloud has it; never for a
 /// folder, a selection of several, an account's folder or what no folder shows.
 #[test]
 fn revision_history_is_for_one_file() {
     let file = taken(false, false, false);
     let one = menu_of(&["/f/a"], vec![(vec![0], part(vec![Some(file)]))], false);
     assert_eq!(one.revision_history, Offer::Enabled);
-    let not_yet = menu_of(&["/f/a"], vec![(vec![0], part(vec![Some(Taken { in_onedrive: false, ..file })]))], false);
+    let not_yet = menu_of(&["/f/a"], vec![(vec![0], part(vec![Some(Taken { in_cloud: false, ..file })]))], false);
     assert_eq!(not_yet.revision_history, Offer::Disabled);
     let folder = menu_of(&["/f/d"], vec![(vec![0], part(vec![Some(Taken { is_dir: true, ..file })]))], false);
     let two = menu_of(&["/f/a", "/f/b"], vec![(vec![0, 1], part(vec![Some(file), Some(file)]))], false);
@@ -103,11 +103,11 @@ fn the_paths_taken_keep_the_order_of_the_selection_across_accounts() {
 #[test]
 fn an_accounts_part_says_each_path_as_the_mount_has_it() {
     let fixture = ItemFixture::new();
-    fixture.show_onedrive_directory("docs");
-    let inside = fixture.show_onedrive_file("docs/a.txt", b"content");
+    fixture.show_cloud_directory("docs");
+    let inside = fixture.show_cloud_file("docs/a.txt", b"content");
     fixture.land_copy(inside.local_item_id, b"content");
-    fixture.show_onedrive_file("online.txt", b"not here");
-    let changed = fixture.show_onedrive_file("changed.txt", b"as in onedrive");
+    fixture.show_cloud_file("online.txt", b"not here");
+    let changed = fixture.show_cloud_file("changed.txt", b"as in onedrive");
     fixture.land_copy(changed.local_item_id, b"as in onedrive");
     fixture.change_file_here(changed.local_item_id, b"changed here");
     let path = |name: &str| fixture.disk_path(name);

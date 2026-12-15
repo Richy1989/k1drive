@@ -1,4 +1,4 @@
-//! A folder an older konedrive kept: it holds placeholders, files that have the name of a OneDrive
+//! A folder an older konedrive kept: it holds placeholders, files that have the name of a cloud
 //! file and none of its content. A mount is never put over one: what it holds would be taken for
 //! downloaded copies or for files of the user's own.
 

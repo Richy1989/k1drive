@@ -157,7 +157,7 @@ fn cloud_side(store: &mut TreeStore) -> BTreeMap<String, String> {
 /// writes that the two sides agree on it. The count the row was stamped with.
 fn confirm(store: &mut TreeStore, item_id: LocalItemId, cloud: Option<ItemVersion>, item_tag: Option<&str>) -> u64 {
     let confirmed = match (cloud, item_tag) {
-        (Some(version), Some(item_tag)) => ConfirmedCloudVersion::Present { version, item_tag: item_tag.into() },
+        (Some(version), Some(item_tag)) => ConfirmedCloudVersion::Present { web_link_extension: None, version, item_tag: item_tag.into() },
         (None, None) => ConfirmedCloudVersion::Removed,
         said => panic!("a confirmation is a version with its item tag, or a removal: {said:?}"),
     };
@@ -283,6 +283,8 @@ fn an_item_the_client_did_not_know_gets_a_row_with_what_the_listing_says() {
             confirmed_at_count: 0,
             unsent_since: None,
             is_executable: false,
+            duplicate_number: None,
+            cloud_web_link_extension: None,
         }
     );
     let a = listed(&mut store, "A");
@@ -699,7 +701,7 @@ fn a_directory_moved_with_ten_thousand_items_below_it_is_one_row_written() {
 }
 
 fn present(parent: LocalItemId, name: &str, content_version: Option<&str>, item_tag: &str) -> ConfirmedCloudVersion {
-    ConfirmedCloudVersion::Present { version: version(parent, name, content_version).unwrap(), item_tag: item_tag.into() }
+    ConfirmedCloudVersion::Present { web_link_extension: None, version: version(parent, name, content_version).unwrap(), item_tag: item_tag.into() }
 }
 
 /// The guard against an outdated listing: a page fetched before a confirmation and written
@@ -1173,7 +1175,7 @@ fn the_items_of_one_folded_name_in_a_directory_of_cloud_are_found() {
     write(&mut store, &[directory("D", "R", "Docs"), file("A", "D", "Report.TXT", "1"), file("B", "D", "report.txt", "1"), file("C", "R", "REPORT.txt", "1"), file("E", "D", "other", "1")]);
     let d = listed(&mut store, "D").local_item_id;
     let found = |store: &mut TreeStore, directory: LocalItemId, name: &str| -> Vec<String> {
-        let items = store.item_store().list_children_in_cloud_with_folded_name(directory, &crate::FoldedName::of(std::ffi::OsStr::new(name))).unwrap();
+        let items = store.item_store().list_children_in_cloud_with_folded_name(directory, &crate::FoldedName::of(std::ffi::OsStr::new(name), crate::folded_name::ONEDRIVES)).unwrap();
         items.into_iter().map(|item| item.cloud_item.unwrap().item_id.as_str().to_owned()).collect()
     };
     assert_eq!(found(&mut store, d, "REPORT.TXT"), ["A", "B"]);
@@ -1333,3 +1335,5 @@ mod confirmed_cloud_version;
 mod listing_under_way;
 /// A row a page leaves to be read again, against all else a page or its end can do.
 mod outdated_row;
+/// The duplicate numbers a listing that ends gives, under Google Drive's rule of names.
+mod duplicate_numbers;

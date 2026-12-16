@@ -93,7 +93,7 @@
          which ends saying nothing. On success config.toml is written, then
          the new refresh token stored (a secret store that does not take it has
          config.toml written back, a write that can fail too), ClientId and
-         Tenant change, and the account goes on with its folder, files, pins
+         Tenant change, AppRegistrationChanges rises, and the account goes on with its folder, files, pins
          and unsent changes as they were; a signed-out account is signed in,
          and what Microsoft granted decides Mode. Otherwise only LastError
          changes, saying why: another drive, a sign-in that failed or timed
@@ -115,16 +115,50 @@
       <arg name="verification_uri" type="s" direction="out"/>
       <arg name="expires_in" type="u" direction="out"/>
     </method>
+    <!-- SetAppRegistration for a Google Drive account, whose app
+         registration is the client ID and the client secret of an OAuth
+         client of type Desktop app in Google Cloud, as
+         Accounts.SignInToService takes them. The secret goes to the secret
+         store with the new refresh token: it comes in this call alone, and
+         is in no property and no log;
+         a secret store that does not take the token gets the secret before
+         back. The same client ID as the account has is signed in with again
+         all the same: it gives a secret the secret store does not keep, as
+         after Accounts.SetSecretStore, which moves no secret. It is
+         SetAppRegistration in everything else. Refused InvalidArgs for a
+         OneDrive account (said to call SetAppRegistration), a client ID that
+         does not end in ".apps.googleusercontent.com" and an empty secret.
+         SetAppRegistration and every ...WithDeviceCode of a Google Drive
+         account are refused, InvalidArgs and Failed, saying what to call
+         instead: Google offers no device code for the access KOneDrive asks.
+         BeginSignIn and a SetMode to read-write of a Google Drive account
+         read the secret from the secret store, and are refused Failed when it
+         is not there, saying to call this. -->
+    <method name="SetAppRegistrationWithSecret">
+      <arg name="client_id" type="s" direction="in"/>
+      <arg name="client_secret" type="s" direction="in"/>
+      <arg name="sign_in_url" type="s" direction="out"/>
+    </method>
     <!-- The last element of this object's path: 12 lowercase hex
          characters, no other account's (a removed account's may come
          again). -->
     <property name="Id" type="s" access="read"/>
     <property name="Label" type="s" access="read"/>
-    <!-- The account's app registration, which only SetAppRegistration changes:
-         ClientId is its own client ID, empty for KOneDrive's; Tenant is the
-         tenant it signs in at, as stored, empty for common. -->
+    <!-- The cloud drive service of the account: "onedrive" or
+         "google-drive". It never changes. -->
+    <property name="Service" type="s" access="read"/>
+    <!-- The account's app registration, which only SetAppRegistration and
+         SetAppRegistrationWithSecret change: ClientId is its own client ID,
+         empty for KOneDrive's; Tenant is the tenant it signs in at, as
+         stored, empty for common and for a Google Drive account. -->
     <property name="ClientId" type="s" access="read"/>
     <property name="Tenant" type="s" access="read"/>
+    <!-- How many changes of the app registration went through since the
+         daemon started, SetAppRegistrationWithSecret's sign-in again with the
+         same client ID among them, which changes neither ClientId nor
+         Tenant: the caller of a change waits for it to rise, or for
+         LastError. -->
+    <property name="AppRegistrationChanges" type="t" access="read"/>
     <!-- The mode the account runs in: "read-only" | "read-write". It is
          "read-write" only while config.toml says so, and its token carries
          Files.ReadWrite and reaches the drive config.toml records for the
@@ -156,7 +190,8 @@
          the bytes uploaded come off QuotaRemaining and are added to
          QuotaUsed. Bytes: used and total; QuotaRemaining is Graph's
          quota.remaining, never total - used. QuotaState is Graph's
-         quota.state: normal, nearing, critical or exceeded. 0 and empty until
+         quota.state: normal, nearing, critical or exceeded; or unlimited, a
+         drive with no storage limit, whose total is 0. 0 and empty until
          read; kept across restarts. -->
     <property name="QuotaUsed" type="t" access="read"/>
     <property name="QuotaTotal" type="t" access="read"/>

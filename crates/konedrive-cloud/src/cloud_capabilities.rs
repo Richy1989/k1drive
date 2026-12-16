@@ -24,6 +24,10 @@ pub struct CloudCapabilities {
 pub enum NameRule {
     /// One item per name, as the fold folds names.
     Unique(NameFold),
+    /// Any number of items under one name, and two names are one only byte for byte: Google
+    /// Drive's. A second item of a name is shown under a duplicate number
+    /// (`docs/design/google-drive.md` §6).
+    NotUnique,
 }
 
 /// How a service folds a name to compare it.
@@ -38,6 +42,9 @@ pub enum NameFold {
 pub enum HashKind {
     /// QuickXorHash: OneDrive's. Taken at offsets too, so a download in parts is hashed.
     QuickXor,
+    /// MD5, in lower-case hexadecimal: Google Drive's `md5Checksum`. Taken from a content's
+    /// start only, so a download is not made in parts.
+    Md5,
 }
 
 /// What an upload session holds at the service while it is not finished.

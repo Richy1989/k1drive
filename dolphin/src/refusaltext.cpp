@@ -66,23 +66,23 @@ QString refusalText(Operation operation, const Failure &failure)
         return alreadyWaitingSentence(file);
     }
     if (name == QLatin1String(TooManyWaitingError)) {
-        return tooManyWaitingSentence(operation, file, SyncClient::MaxCallsInFlight);
+        return tooManyWaitingSentence(operation, file, SyncClient::MaxCallsInFlight, failure.service);
     }
     if (daemonNotRunning(name)) {
-        return notRunningSentence(operation, file);
+        return notRunningSentence(operation, file, failure.service);
     }
     if (daemonStopped(name)) {
-        return stoppedSentence(operation, file);
+        return stoppedSentence(operation, file, failure.service);
     }
     // The name decides, never the message; the message is only what a
     // sentence has a place for.
-    const QString sentence = refusalSentence(operation, name, file, failure.message);
+    const QString sentence = refusalSentence(operation, name, file, failure.message, failure.service);
     if (!sentence.isEmpty()) {
         return sentence;
     }
     // Failed, a name this plugin does not know, or an error from the bus
     // itself: the daemon's message is all there is, so it is kept whole.
-    return failedSentence(operation, file, failure.message.isEmpty() ? name : failure.message);
+    return failedSentence(operation, file, failure.message.isEmpty() ? name : failure.message, failure.service);
 }
 
 QString failureSummary(Operation operation, const QList<Failure> &failures)
@@ -118,7 +118,7 @@ QString failureSummary(Operation operation, const QList<Failure> &failures)
                                 "One more file was not %2 for the same reason.",
                                 "%1 more files were not %2 for the same reason.",
                                 others,
-                                wasNotWords(operation)));
+                                wasNotWords(operation, group.first().service)));
         }
         paragraphs.append(text);
     }

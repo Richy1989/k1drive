@@ -72,7 +72,7 @@ pub struct OpeningWindow {
 /// the request. A record of the item at the same place, as the cloud compares names, keeps
 /// its first time; one at another place names no file from now on, and a new one is made.
 pub(super) fn remember_opening(conn: &Connection, item: LocalItemId, place: &ItemPlace, now: i64) -> Result<OpeningTry, TreeError> {
-    let (directory, folded_name) = (place.parent_local_item_id.as_i64(), folded_name_value(&place.name));
+    let (directory, folded_name) = (place.parent_local_item_id.as_i64(), folded_name_value(&place.name, crate::meta::name_rule(conn)?));
     let carried: Option<i64> = conn
         .prepare_cached("SELECT last_unknown_at FROM upload_session_openings WHERE file_local_item_id = ?1 AND directory_local_item_id = ?2 AND folded_name = ?3")?
         .query_row(params![item.as_i64(), directory, folded_name], |row| row.get(0))
@@ -116,7 +116,7 @@ pub(super) fn forget_opening_of(conn: &Connection, item: LocalItemId) -> Result<
 /// name was found free, or what holds the name is not this folder's.
 pub(crate) fn forget_openings_at(conn: &Connection, place: &ItemPlace) -> Result<(), TreeError> {
     conn.prepare_cached("DELETE FROM upload_session_openings WHERE directory_local_item_id = ?1 AND folded_name = ?2")?
-        .execute(params![place.parent_local_item_id.as_i64(), folded_name_value(&place.name)])?;
+        .execute(params![place.parent_local_item_id.as_i64(), folded_name_value(&place.name, crate::meta::name_rule(conn)?)])?;
     Ok(())
 }
 
@@ -130,7 +130,7 @@ pub(crate) fn list_opening_windows(conn: &Connection, place: &ItemPlace) -> Resu
     let mut statement = conn.prepare_cached(
         "SELECT first_at, last_unknown_at FROM upload_session_openings WHERE directory_local_item_id = ?1 AND folded_name = ?2 ORDER BY first_at, rowid",
     )?;
-    let windows = statement.query_map(params![place.parent_local_item_id.as_i64(), folded_name_value(&place.name)], |row| Ok(OpeningWindow { first_at: row.get(0)?, last_unknown_at: row.get(1)? }))?;
+    let windows = statement.query_map(params![place.parent_local_item_id.as_i64(), folded_name_value(&place.name, crate::meta::name_rule(conn)?)], |row| Ok(OpeningWindow { first_at: row.get(0)?, last_unknown_at: row.get(1)? }))?;
     Ok(windows.collect::<Result<Vec<_>, _>>()?)
 }
 

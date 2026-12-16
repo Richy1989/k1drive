@@ -1,13 +1,17 @@
 # A scenario's folder: a folder served through FUSE by the daemon's service (`fuse-service`),
 # over a fake OneDrive that runs as a process of its own (`fake-onedrive`) and so outlives a
-# service that is killed. Sourced by guest.sh, which gives $W, $U, $bin and `mounted`.
+# service that is killed, or over a fake Google Drive (`fake-google-drive`) likewise. Sourced by
+# guest.sh, which gives $W, $U, $bin and `mounted`.
 #
 # One folder at a time: `start_folder` makes it, `stop_folder` takes it down. $F is the
 # folder, $SRC a directory beside it for what a scenario seeds and compares with.
 
 SERVICE_PID=
-ONEDRIVE_PID=
-ONEDRIVE_ADDRESS=
+# The fake cloud's process, its address, and how the service is told it (`--onedrive` or
+# `--google-drive`).
+CLOUD_PID=
+CLOUD_ADDRESS=
+CLOUD_FLAG=
 
 # converse <fd> <answers file> <command…>: the command sent, and its answer waited for. The
 # answers come in the order of the commands, so a command's answer is the next `done` line.
@@ -28,9 +32,10 @@ converse() {
 }
 
 # A command of the daemon's service (`daemon`, not `ask`, which the `service` group defines
-# for itself), and of the fake OneDrive.
+# for itself), and of the fake OneDrive or the fake Google Drive.
 daemon() { converse 8 "$LOGS/service.out" "$@"; }
 onedrive() { converse 9 "$LOGS/onedrive.out" "$@"; }
+google() { converse 9 "$LOGS/google.out" "$@"; }
 
 # What a person or a program does, as the user, in the folder.
 user() { $U sh -c "cd $F && $1"; }
@@ -99,22 +104,24 @@ state_is() { [ "$(state_of "$1")" = "$2" ]; }
 folder_has() { user "test -e '$1'"; }
 folder_lacks() { user "! test -e '$1'"; }
 
-# The fake OneDrive, empty.
-start_onedrive() {
-    mkfifo "$WORLD/onedrive.in"
-    chown 1000:1000 "$WORLD/onedrive.in"
-    $U "$bin/fake-onedrive" < "$WORLD/onedrive.in" > "$LOGS/onedrive.out" 2> "$LOGS/onedrive.err" &
-    ONEDRIVE_PID=$!
-    exec 9> "$WORLD/onedrive.in"
-    wait_for 10 grep -q '^ready ' "$LOGS/onedrive.out"
-    ONEDRIVE_ADDRESS=$(sed -n 's/^ready //p' "$LOGS/onedrive.out")
+# start_cloud <program> <name> <flag>: the fake cloud, empty, its commands on descriptor 9 and
+# its answers in $LOGS/<name>.out; the service is told it by <flag>.
+start_cloud() {
+    mkfifo "$WORLD/$2.in"
+    chown 1000:1000 "$WORLD/$2.in"
+    $U "$bin/$1" < "$WORLD/$2.in" > "$LOGS/$2.out" 2> "$LOGS/$2.err" &
+    CLOUD_PID=$!
+    exec 9> "$WORLD/$2.in"
+    wait_for 10 grep -q '^ready ' "$LOGS/$2.out"
+    CLOUD_ADDRESS=$(sed -n 's/^ready //p' "$LOGS/$2.out")
+    CLOUD_FLAG=$3
 }
 
 # start_service [--read-write]: the service over the state directory, which brings up the
 # folder its `config.toml` records, if it records one.
 start_service() {
     : > "$LOGS/service.out"
-    $U env RUST_LOG="${SERVICE_LOG:-info}" "$bin/fuse-service" "$WORLD/state" --onedrive "$ONEDRIVE_ADDRESS" "$@" \
+    $U env RUST_LOG="${SERVICE_LOG:-info}" "$bin/fuse-service" "$WORLD/state" "$CLOUD_FLAG" "$CLOUD_ADDRESS" "$@" \
         < "$WORLD/service.in" > "$LOGS/service.out" 2>> "$LOGS/service.err" &
     SERVICE_PID=$!
     exec 8> "$WORLD/service.in"
@@ -131,9 +138,10 @@ wait_for_folder() {
     [ "${1:-}" = read-only ] || wait_for 20 takes_changes
 }
 
-# begin_folder [small-disk]: the directories of the scenario that calls it, and its fake
-# OneDrive, which the scenario seeds before `register_folder`. `small-disk`: the folder is on
-# a filesystem of its own, of 64 MiB, which holds nothing else.
+# begin_folder [small-disk | google-drive]: the directories of the scenario that calls it, and
+# its fake OneDrive, which the scenario seeds before `register_folder`. `small-disk`: the folder
+# is on a filesystem of its own, of 64 MiB, which holds nothing else. `google-drive`: a fake
+# Google Drive in place of the fake OneDrive, its commands given by `google`.
 begin_folder() {
     WORLD=$W/scenarios/${FUNCNAME[1]}
     LOGS=$W/logs/${FUNCNAME[1]}
@@ -151,7 +159,11 @@ begin_folder() {
     mkdir -p "$F"
     mkfifo "$WORLD/service.in"
     chown -R 1000:1000 "$WORLD" "$LOGS"
-    start_onedrive
+    if [ "${1:-}" = google-drive ]; then
+        start_cloud fake-google-drive google --google-drive
+    else
+        start_cloud fake-onedrive onedrive --onedrive
+    fi
 }
 
 # register_folder [read-only]: the service started and the folder registered with it,
@@ -199,9 +211,9 @@ stop_folder() {
     mounted "$F" && tidy_folder
     mountpoint -q "$WORLD/disk" 2> /dev/null && umount "$WORLD/disk"
     exec 9>&-
-    [ -n "$ONEDRIVE_PID" ] && wait "$ONEDRIVE_PID" 2> /dev/null
+    [ -n "$CLOUD_PID" ] && wait "$CLOUD_PID" 2> /dev/null
     SERVICE_PID=
-    ONEDRIVE_PID=
+    CLOUD_PID=
 }
 service_has_ended() { ! [ -d "/proc/$SERVICE_PID" ] || [ "$(awk '{print $3}' "/proc/$SERVICE_PID/stat" 2> /dev/null)" = Z ]; }
 
@@ -210,7 +222,10 @@ service_has_ended() { ! [ -d "/proc/$SERVICE_PID" ] || [ "$(awk '{print $3}' "/p
 print_folder_evidence() {
     echo "    the upload queue: $(daemon upload-queue)"
     echo "    the upload queue's counts: $(daemon upload-queue-status)"
-    echo "    OneDrive holds: $(onedrive paths); its bin: $(onedrive bin)"
+    case $CLOUD_FLAG in
+        --google-drive) echo "    Google Drive holds: $(google paths); its trash: $(google trashed)" ;;
+        *) echo "    OneDrive holds: $(onedrive paths); its bin: $(onedrive bin)" ;;
+    esac
     echo "    the folder: $(listing 2>&1)"
     echo "    the daemon's log, its end:"
     tail -${EVIDENCE_LOG_LINES:-25} "$LOGS/service.err" | sed 's/^/      /'

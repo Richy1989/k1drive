@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use konedrive_cloud::CloudService;
 use konedrive_reason::{Reason, WaitsFor};
 
 use super::reasons::{self, REASONS};
@@ -12,7 +13,11 @@ fn bytes(n: u64) -> String {
 }
 
 fn said(stored: &str, client: Client) -> String {
-    reasons::text(stored, client, &bytes)
+    reasons::text(stored, client, CloudService::OneDrive, &bytes)
+}
+
+fn said_of_google(stored: &str, client: Client) -> String {
+    reasons::text(stored, client, CloudService::GoogleDrive, &bytes)
 }
 
 /// Every key of `konedrive-reason` has an entry, and every entry is a key:
@@ -24,6 +29,12 @@ fn every_key_of_a_reason_has_an_entry() {
     let unique: BTreeSet<&str> = entries.iter().copied().collect();
     assert_eq!(unique.len(), entries.len(), "a key has two entries");
     assert_eq!(unique, keys);
+    // A service's own entry is a key, once.
+    for service in CloudService::ALL {
+        let own: Vec<&str> = reasons::own(service).iter().map(|entry| entry.key).collect();
+        assert_eq!(own.iter().collect::<BTreeSet<_>>().len(), own.len(), "{service:?}: a key has two entries");
+        assert!(own.iter().all(|key| keys.contains(key)), "{service:?}: {own:?}");
+    }
 }
 
 /// One of every variant of `WaitsFor` but `Other`. A new variant does not
@@ -74,12 +85,13 @@ fn every_key_of_what_is_waited_for_has_an_entry() {
 /// filled, and the clients differ only where an entry says so.
 #[test]
 fn the_sentences_are_whole_and_their_places_are_filled() {
-    for entry in REASONS {
-        for (sentence, places) in [(entry.bare, &["key"][..]), (entry.detailed, &["detail", "needs", "free"][..])] {
+    for entry in CloudService::ALL.iter().flat_map(|&service| reasons::own(service)).chain(REASONS) {
+        for (sentence, places) in [(entry.bare, &["key", "service"][..]), (entry.detailed, &["detail", "needs", "free", "service"][..])] {
             let Some(sentence) = sentence else { continue };
             for client in [Client::Desktop, Client::CommandLine] {
                 let text = sentence.of(client).expect("a reason's sentence is every client's");
-                assert!(text.starts_with(char::is_uppercase), "{}: {text}", entry.key);
+                // A capital, or the service's name, which has one.
+                assert!(text.starts_with(char::is_uppercase) || text.starts_with("{service}"), "{}: {text}", entry.key);
                 for piece in pieces(text) {
                     match piece {
                         Ok(written) => assert!(!written.contains(['{', '}', '%']), "{}: {text}", entry.key),
@@ -149,6 +161,23 @@ fn the_clients_differ_only_in_their_own_controls() {
     assert_eq!(said("waiting-for-space", Client::Desktop), "OneDrive is full: free up space in OneDrive, then Refresh.");
     assert_eq!(said("waiting-for-space", Client::CommandLine), "Waiting for space: OneDrive is full.");
     assert_eq!(said("too-big", Client::CommandLine), "Too big for the space left in OneDrive: free up space there, then `sync refresh`.");
+    let differing: Vec<&str> =
+        REASONS.iter().filter(|entry| said_of_google(entry.key, Client::Desktop) != said_of_google(entry.key, Client::CommandLine)).map(|entry| entry.key).collect();
+    assert_eq!(differing, ["waiting-for-space", "too-big"]);
+}
+
+/// A Google Drive account's reasons name Google Drive, and the storage that is full is the Google
+/// account's, which Gmail and Google Photos share.
+#[test]
+fn a_google_drive_accounts_reasons_are_googles() {
+    assert_eq!(said_of_google("refused: bad: name", Client::CommandLine), "Google Drive refused it: bad: name");
+    assert_eq!(said_of_google("network", Client::Desktop), "Google Drive could not be reached: tried again later.");
+    assert!(said_of_google("quota-exceeded", Client::Desktop).contains("Gmail and Google Photos share it"));
+    assert_eq!(said_of_google("waiting-for-space", Client::CommandLine), "Waiting for space: the Google account's storage is full.");
+    assert_eq!(said_of_google("too-big:300:20", Client::Desktop), "Too big: needs 300 B, 20 B free.");
+    for entry in REASONS {
+        assert!(!said_of_google(entry.key, Client::Desktop).replace("KOneDrive", "").contains("OneDrive"), "{}", entry.key);
+    }
 }
 
 /// Each reason an item is not shown has a sentence of its own, and a reason this build does

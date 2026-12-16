@@ -32,3 +32,13 @@ fn a_read_replaces_what_it_gives_and_uploads_move_the_figures() {
     assert_eq!(q.read_within(10), Some(quota(100, 50, Some(50), "nearing")));
     assert_eq!(kept.lock().unwrap().len(), 2, "kept at each read, not at each upload");
 }
+
+/// A drive with no limit gives no total: what it uses is taken all the same, and it is said to
+/// be unlimited.
+#[test]
+fn a_drive_with_no_limit_has_its_used_space_read_without_a_total() {
+    let q = Quota::new(StateHandle::new(AccountSnapshot::default()), None);
+    q.read(&quota(0, 40, None, "unlimited"));
+    let s = q.state().get().quota;
+    assert_eq!((s.used, s.total, s.state.as_str()), (40, 0, "unlimited"));
+}

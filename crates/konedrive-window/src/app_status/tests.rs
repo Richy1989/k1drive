@@ -20,7 +20,7 @@ fn status(state: State, text: &str, attention: &str) -> AccountStatus {
 
 #[test]
 fn no_account_says_whether_the_service_runs() {
-    assert_eq!(AppStatus::of(&[], true), AppStatus { state: State::Offline, tooltip: "No OneDrive account yet".into() });
+    assert_eq!(AppStatus::of(&[], true), AppStatus { state: State::Offline, tooltip: "No account yet".into() });
     assert_eq!(AppStatus::of(&[], false).tooltip, "The KOneDrive service is not running");
 }
 

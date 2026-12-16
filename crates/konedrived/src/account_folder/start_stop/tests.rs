@@ -1,3 +1,5 @@
+use crate::cloud_service::ForService;
+use crate::cloud_service::CloudService;
 use std::path::Path;
 
 use konedrive_tree::RebuildLoss;
@@ -45,7 +47,7 @@ fn a_refused_refresh_of_a_taken_down_folder_leaves_its_count_and_its_next_try() 
 fn a_start_refused_for_no_drive_waits_for_the_account() {
     for before in [Sync::Stopped(Why::NotStarted), Sync::Stopped(Why::Interrupted), Sync::Stopped(Why::CannotStart(the_cause())), Sync::Stopped(Why::DriveNotKnown(the_cause()))] {
         let why = decide_refused_sync(&before, None, &StartRefusal::DriveNotKnown, Path::new(FOLDER), START);
-        assert!(matches!(&why, Why::DriveNotKnown(said) if said.to_string().contains(FOLDER)), "{why:?}");
+        assert!(matches!(&why, Why::DriveNotKnown(said) if said.said(CloudService::OneDrive).to_string().contains(FOLDER)), "{why:?}");
     }
 }
 
@@ -118,7 +120,7 @@ async fn a_refresh_of_a_taken_down_folder_that_is_refused_leaves_it_as_it_was() 
     .await;
     assert!(sync, "the count and the next try are as they were");
     assert_eq!(take_down_try, None, "the user's try is over");
-    assert_eq!(service.last_error(), the_cause().to_string(), "the trouble shown is the take-down's cause");
+    assert_eq!(service.last_error(), the_cause().said(CloudService::OneDrive).to_string(), "the trouble shown is the take-down's cause");
 }
 
 /// A start that is refused says why as the folder's blocking trouble, and `Refresh()`

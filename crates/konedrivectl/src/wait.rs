@@ -27,14 +27,14 @@ pub(crate) async fn wait_for_read_write(proxy: &AccountProxy<'_>) -> anyhow::Res
     }
 }
 
-/// Polls `proxy` until `SetAppRegistration`'s sign-in has ended: `Ok` once `ClientId` and
-/// `Tenant` are no longer `before`, the registration the account had when it was called, `Err`
-/// with `LastError` when the change did not go through. The new registration is not compared
-/// with what was asked: the daemon trims what it was given. `State` cannot tell, as for
+/// Polls `proxy` until `SetAppRegistration`'s sign-in has ended: `Ok` once
+/// `AppRegistrationChanges` is above `before`, what it was when the change was asked for, `Err`
+/// with `LastError` when the change did not go through. Not `ClientId`: a Google Drive account
+/// signs in again with the client ID it has, and another secret. `State` cannot tell, as for
 /// [`wait_for_read_write`].
-pub(crate) async fn wait_for_app_registration(proxy: &AccountProxy<'_>, before: &(String, String)) -> anyhow::Result<()> {
+pub(crate) async fn wait_for_app_registration(proxy: &AccountProxy<'_>, before: u64) -> anyhow::Result<()> {
     loop {
-        if (proxy.client_id().await?, proxy.tenant().await?) != *before {
+        if proxy.app_registration_changes().await? > before {
             return Ok(());
         }
         // `SetAppRegistration` clears `LastError` before it answers, so anything in it now is

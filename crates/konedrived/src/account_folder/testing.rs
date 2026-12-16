@@ -151,12 +151,15 @@ pub fn persist(file: &Path) -> Persist {
     assert_eq!(file.file_name().and_then(|n| n.to_str()), Some("config.toml"));
     let paths = crate::config::Paths::in_dir(file.parent().unwrap());
     let store = ConfigStore::open(&paths);
-    let account = match store.snapshot().accounts.first() {
-        Some(account) => account.id.clone(),
-        None => store.add_account("Personal").map(|a| a.id).unwrap_or_else(|_| crate::config::AccountId::new("0123456789ab")),
+    let (account, service) = match store.snapshot().accounts.first() {
+        Some(account) => (account.id.clone(), account.service),
+        None => (
+            store.add_account("Personal").map(|a| a.id).unwrap_or_else(|_| crate::config::AccountId::new("0123456789ab")),
+            crate::cloud_service::CloudService::OneDrive,
+        ),
     };
     let record = paths.account(&account).map(|paths| paths.folder_record).expect("an account id");
-    Persist { store: Arc::new(store), account, record }
+    Persist { store: Arc::new(store), account, service, record }
 }
 
 /// The content sources of a test: the real ones, until the test puts its own in their

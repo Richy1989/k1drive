@@ -64,6 +64,8 @@ pub(super) struct ListedItem {
     /// The MIME type of a file's content, when the listing gives one.
     pub(super) mime: Option<String>,
     pub(super) placement: Placement,
+    /// The web link extension `name` ends with, of a web link (`CloudItemState::web_link_extension`).
+    pub(super) web_link_extension: Option<String>,
 }
 
 /// Whether what a page says `item` is — a version with the item tag `listed_item_tag` — may be

@@ -57,7 +57,7 @@ fn a_confirmation_that_cannot_be_is_refused_and_raises_no_count() {
     let here = make_file(&mut store, ROOT, "made-here");
     let shown = make_file(&mut store, ROOT, "shown");
     synced(&mut store, shown, "S");
-    let changed_here = ConfirmedCloudVersion::Present { version: ItemVersion { place: Some(place(ROOT, "a")), content: Some(ContentVersion::ChangedHere { size: 1, mtime: 1, mtime_nsec: 0, change_count: 1 }) }, item_tag: "e".into() };
+    let changed_here = ConfirmedCloudVersion::Present { web_link_extension: None, version: ItemVersion { place: Some(place(ROOT, "a")), content: Some(ContentVersion::ChangedHere { size: 1, mtime: 1, mtime_nsec: 0, change_count: 1 }) }, item_tag: "e".into() };
     let rows = every_row(&mut store);
     for (what, item_id, confirmed) in [
         ("an id with no row", LocalItemId::new(999), present(ROOT, "x", Some("1"), "e")),

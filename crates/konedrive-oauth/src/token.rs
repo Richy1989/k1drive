@@ -186,10 +186,12 @@ impl TokenManager {
     /// The account's app registration changes to `oauth`'s, with the refresh token and the
     /// tokens (`response`) of a sign-in made with it, all under the refresh lock, so that no
     /// refresh runs with a refresh token of one registration and the client of another: first
-    /// `write` (the caller's record of the new registration), then `refresh_token` stored,
-    /// then `oauth` installed and `response`'s token cached as asked for with its scope. When
-    /// the store fails, `undo` takes back what `write` did, and the old client and its token
-    /// stay. `write` and `undo` must not ask for a token.
+    /// `write` (the caller's record of the new registration), then `oauth`'s client secret
+    /// stored where it has one, then `refresh_token`, then `oauth` installed without its
+    /// secret, which every refresh reads from the store, and `response`'s token cached as asked
+    /// for with its scope. When the store fails, `undo` takes back what `write` did, the
+    /// secret before is stored back, and the old client and its token stay. `write` and `undo`
+    /// must not ask for a token.
     pub async fn replace_client<R, E: From<SecretError>>(
         &self,
         oauth: OAuthClient,
@@ -200,7 +202,33 @@ impl TokenManager {
     ) -> Result<R, E> {
         let _refreshing = self.refreshing.lock().await;
         let written = write()?;
+        let (client_secret, oauth) = oauth.take_client_secret();
+        let secret_before = match &client_secret {
+            Some(secret) => {
+                let stored = match self.secrets.load_client_secret().await {
+                    Ok(before) => self.secrets.store_client_secret(secret).await.map(|()| before),
+                    Err(e) => Err(e),
+                };
+                match stored {
+                    Ok(before) => before,
+                    Err(e) => {
+                        undo(&written);
+                        return Err(e.into());
+                    }
+                }
+            }
+            None => None,
+        };
         if let Err(e) = self.secrets.store(refresh_token).await {
+            if client_secret.is_some() {
+                let back = match &secret_before {
+                    Some(before) => self.secrets.store_client_secret(before).await,
+                    None => self.secrets.delete_client_secret().await,
+                };
+                if let Err(back) = back {
+                    tracing::error!("the client secret before cannot be stored back: {back}");
+                }
+            }
             undo(&written);
             return Err(e.into());
         }
@@ -320,13 +348,26 @@ impl TokenManager {
     /// refresh token stored, and an `invalid_grant` turned into a sign-out. The response and
     /// what its token is valid for; the cache itself is the caller's to fill.
     async fn refresh_with(&self, oauth: &OAuthClient) -> Result<(TokenResponse, String), AuthError> {
+        let locked = || {
+            self.state.failed(STORE_LOCKED);
+            AuthError::Locked
+        };
         let refresh_token = match self.secrets.load().await {
             Ok(Some(token)) => token,
             Ok(None) => return Err(AuthError::SignedOut),
-            Err(SecretError::Locked) => {
-                self.state.failed(STORE_LOCKED);
-                return Err(AuthError::Locked);
+            Err(SecretError::Locked) => return Err(locked()),
+            Err(e) => return Err(AuthError::Transient(e.to_string())),
+        };
+        // The app registration's secret, where its service has one: read with the token, kept
+        // nowhere else.
+        let with_secret;
+        let oauth = match self.secrets.load_client_secret().await {
+            Ok(Some(secret)) => {
+                with_secret = oauth.clone().with_client_secret(secret);
+                &with_secret
             }
+            Ok(None) => oauth,
+            Err(SecretError::Locked) => return Err(locked()),
             Err(e) => return Err(AuthError::Transient(e.to_string())),
         };
         match oauth.refresh(&refresh_token).await {

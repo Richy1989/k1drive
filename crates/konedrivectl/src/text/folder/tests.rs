@@ -1,3 +1,4 @@
+use konedrive_text::CloudService;
 use super::{activity_text, decide_unsent_answer, decide_unsent_question, needs_attention_text, paused_now_text, unsent_warning_text, UnsentAnswer, UnsentQuestion, NO_TERMINAL_TO_ASK, QUESTION_NOT_ANSWERED};
 use crate::text::files::{folders_unread_text, pin_text, PLAIN_PREFIX};
 use crate::text::formats::{local_time, warning_text};
@@ -39,13 +40,14 @@ fn a_pause_says_when_it_ends() {
 /// with why.
 #[test]
 fn the_unsent_changes_are_said_with_their_count_and_none_is_not_said() {
-    assert_eq!(unsent_warning_text(Ok(0)), None);
-    assert_eq!(unsent_warning_text(Ok(1)).as_deref(), Some("1 change was not sent to OneDrive and will stay only on this computer."));
-    assert_eq!(unsent_warning_text(Ok(12)).as_deref(), Some("12 changes were not sent to OneDrive and will stay only on this computer."));
+    assert_eq!(unsent_warning_text(Ok(0), CloudService::OneDrive), None);
+    assert_eq!(unsent_warning_text(Ok(1), CloudService::OneDrive).as_deref(), Some("1 change was not uploaded to OneDrive and will stay only on this computer."));
+    assert_eq!(unsent_warning_text(Ok(12), CloudService::OneDrive).as_deref(), Some("12 changes were not uploaded to OneDrive and will stay only on this computer."));
     assert_eq!(
-        unsent_warning_text(Err("the daemon does not answer")).as_deref(),
-        Some("Could not read how many changes were not sent to OneDrive (the daemon does not answer); any that were not will stay only on this computer.")
+        unsent_warning_text(Err("the daemon does not answer"), CloudService::OneDrive).as_deref(),
+        Some("Could not read how many changes were not uploaded to OneDrive (the daemon does not answer); any that were not will stay only on this computer.")
     );
+    assert_eq!(unsent_warning_text(Ok(1), CloudService::GoogleDrive).as_deref(), Some("1 change was not uploaded to Google Drive and will stay only on this computer."));
 }
 
 /// `--yes` skips the question whatever the input is; without it the question is asked of a
@@ -78,7 +80,7 @@ fn only_y_and_yes_go_on_and_an_input_that_ended_is_no_answer() {
 #[test]
 fn the_activity_says_why_a_directory_was_not_removed_or_a_name_cannot_be_used_here() {
     let event = |kind: &str, path: &str, detail: &str| konedrive_dbus::rows::Event { at: 0, kind: kind.to_owned(), path: path.to_owned(), detail: detail.to_owned() };
-    let out = activity_text(&[event("not-removed-here", "/r/Notebooks", ""), event("uploaded", "/r/a.txt", "3 KB"), event("removed", "/r/b.txt", "")]);
+    let out = activity_text(&[event("not-removed-here", "/r/Notebooks", ""), event("uploaded", "/r/a.txt", "3 KB"), event("removed", "/r/b.txt", "")], CloudService::OneDrive);
     let lines: Vec<&str> = out.lines().collect();
     assert!(
         lines[0].ends_with("not-removed-here  /r/Notebooks  (cannot be removed here: it holds items that cannot be shown on this computer. Remove it in OneDrive.)"),
@@ -86,7 +88,7 @@ fn the_activity_says_why_a_directory_was_not_removed_or_a_name_cannot_be_used_he
     );
     assert!(lines[1].ends_with("/r/a.txt  (3 KB)"), "{out}");
     // A name OneDrive holds with an item the folder cannot show: why, with the item's reason, and what to do.
-    let taken = activity_text(&[event("name-taken-in-onedrive", "/r/Documents/IT", "onenote")]);
+    let taken = activity_text(&[event("name-taken-in-onedrive", "/r/Documents/IT", "onenote")], CloudService::OneDrive);
     assert!(
         taken.trim_end().ends_with(
             "name-taken-in-onedrive  /r/Documents/IT  (cannot be used here: OneDrive has an item of this name that cannot be shown on this computer. A OneNote notebook, which is not a file. Rename it in OneDrive to use the name.)"
@@ -94,11 +96,11 @@ fn the_activity_says_why_a_directory_was_not_removed_or_a_name_cannot_be_used_he
         "{taken}"
     );
     // A store made anew that lost something: the kind, the folder, and the daemon's sentence.
-    let rebuilt = activity_text(&[event("store-rebuilt", "/r", "The database of this folder was of an older version and was rebuilt; lost with it: 3 pin(s)")]);
+    let rebuilt = activity_text(&[event("store-rebuilt", "/r", "The database of this folder was of an older version and was rebuilt; lost with it: 3 pin(s)")], CloudService::OneDrive);
     assert!(rebuilt.trim_end().ends_with("store-rebuilt  /r  (The database of this folder was of an older version and was rebuilt; lost with it: 3 pin(s))"), "{rebuilt}");
     assert!(lines[2].ends_with("/r/b.txt"), "{out}");
     // A download that failed: why, the code's sentence; one stored before codes, as it was.
-    let failed = activity_text(&[event("failed", "/r/big.iso", "no-disk-space"), event("failed", "/r/old.iso", "not enough disk space")]);
+    let failed = activity_text(&[event("failed", "/r/big.iso", "no-disk-space"), event("failed", "/r/old.iso", "not enough disk space")], CloudService::OneDrive);
     let lines: Vec<&str> = failed.lines().collect();
     assert!(lines[0].ends_with("failed      /r/big.iso  (This computer's disk is full.)"), "{failed}");
     assert!(lines[1].ends_with("failed      /r/old.iso  (not enough disk space)"), "{failed}");

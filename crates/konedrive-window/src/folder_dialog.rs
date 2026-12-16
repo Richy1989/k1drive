@@ -2,6 +2,7 @@
 //! portal, over the window as its parent when the window is shown.
 
 use ashpd::WindowIdentifier;
+use konedrive_text::CloudService;
 
 /// The window as the portal names a parent: its X11 window, or its Wayland surface exported for
 /// the dialog; `None` while the window is hidden, or on a compositor that exports nothing. The
@@ -19,25 +20,27 @@ pub fn parent(window: &slint::Window, runtime: &tokio::runtime::Handle) -> Optio
     runtime.block_on(WindowIdentifier::from_raw_handle(&surface, Some(&display)))
 }
 
-/// The title of the dialog that picks an account's folder.
-const FOLDER_DIALOG_TITLE: &str = "Choose an Empty Folder for OneDrive";
-
 /// How long the portal has to answer that it is there, before it is asked for the dialog: long
 /// enough for its start by D-Bus activation on a slow machine. One that hangs on its start does
 /// not come back, and is taken for none. The dialog itself takes as long as the user does.
 const ANSWER_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// Asks for a folder, starting in `start`, over `parent` when there is one; `None` when the
-/// dialog was cancelled. `Err` when there is no dialog to ask with: no FileChooser portal, one
-/// that fails, or one that does not answer.
-pub async fn choose(start: &str, parent: Option<WindowIdentifier>) -> Result<Option<String>, String> {
+/// The title of the dialog that picks the folder of an account of `service`.
+pub fn title(service: CloudService) -> String {
+    format!("Choose an Empty Folder for {}", service.name())
+}
+
+/// Asks for a folder with the dialog titled `title`, starting in `start`, over `parent` when there
+/// is one; `None` when the dialog was cancelled. `Err` when there is no dialog to ask with: no
+/// FileChooser portal, one that fails, or one that does not answer.
+pub async fn choose(title: &str, start: &str, parent: Option<WindowIdentifier>) -> Result<Option<String>, String> {
     // The request waits for the user's answer: only this first question has a limit.
     let there = tokio::time::timeout(ANSWER_LIMIT, ashpd::desktop::file_chooser::FileChooserProxy::new())
         .await
         .map_err(|_| format!("the FileChooser portal did not answer in {} s", ANSWER_LIMIT.as_secs()))?;
     there.map_err(|error| error.to_string())?;
     let mut request =
-        ashpd::desktop::file_chooser::SelectedFiles::open_file().identifier(parent).title(FOLDER_DIALOG_TITLE).modal(true).directory(true);
+        ashpd::desktop::file_chooser::SelectedFiles::open_file().identifier(parent).title(title).modal(true).directory(true);
     if !start.is_empty() {
         request = request.current_folder(start).map_err(|error| error.to_string())?;
     }

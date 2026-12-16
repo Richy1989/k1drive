@@ -22,7 +22,7 @@ enum class Operation {
     Unpin,
     /// "Free up space": calls FreeUp(paths).
     FreeUpSpace,
-    /// "Open in OneDrive": calls WebUrl(path) for the one path, and the
+    /// "Open in <service>": calls WebUrl(path) for the one path, and the
     /// answer is the address to open.
     OpenOnline,
     /// "Version History…": calls Revisions(path) for the one file, and the
@@ -42,6 +42,9 @@ struct Failure {
     QString path;
     QString errorName;
     QString message;
+    /// The name of the service of the file's account (serviceName()), which
+    /// the sentence names.
+    QString service;
 };
 
 /// One file's refusal, as a sentence naming the file.

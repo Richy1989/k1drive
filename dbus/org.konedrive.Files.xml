@@ -154,13 +154,18 @@
              the accounts' paths first come in the selection.
            open-online (s): "hidden" (not exactly one path selected, or one
              that is neither in paths nor an account's folder itself);
-             "enabled"; "disabled" (the item is not in OneDrive yet).
+             "enabled"; "disabled" (the item is not in its cloud yet).
            open-online-path (s): the path WebUrl is then called with; empty
              when open-online is "hidden".
-           revision-history (s): "hidden" (not exactly one path selected, or
-             one that is no file in paths); "enabled" (Revisions is then
-             called with that path); "disabled" (the file is not in OneDrive
-             yet).
+           revision-history (s): "hidden" (not exactly one path selected,
+             one that is no file in paths, or a file of a Google Drive
+             account, whose versions are not shown yet); "enabled" (Revisions
+             is then called with that path); "disabled" (the file is not in
+             OneDrive yet).
+           service (s): the service of the account of the first path in
+             paths, or of the account's folder itself: "onedrive" or
+             "google-drive", what "Open in …" and the sentences of a refusal
+             name; empty when no path is an account's.
          Never refused for a path it does not take. The answer is about the
          moment it was asked: a call made after it can still be refused. -->
     <method name="Menu">

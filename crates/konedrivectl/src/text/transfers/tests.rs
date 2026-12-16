@@ -1,3 +1,5 @@
+use konedrive_text::CloudService;
+
 /// The pool line: the slots in use of the pool's size, then the large files
 /// and their streams; in use above the size is shown as it is.
 #[test]
@@ -15,7 +17,7 @@ fn transfers_start_with_the_pool_summary() {
         retry_after: 0,
         ..Default::default()
     };
-    let text = super::transfers_text(&summary, &[], &[]);
+    let text = super::transfers_text(&summary, &[], &[], CloudService::OneDrive);
     assert_eq!(
         text,
         "Downloading: 12 now, 8.4 MiB/s\nUploading:    3 now, 1.2 MiB/s\nThumbnails:   0 now\nPool: 7 of 32 · large files: 1 (4 of 4 streams)\nNothing is downloading or uploading.\n"
@@ -23,9 +25,9 @@ fn transfers_start_with_the_pool_summary() {
     let thumbnails = super::TransferSummary { thumbnail_downloads: 2, ..summary };
     assert_eq!(super::thumbnails_line(&thumbnails), "Thumbnails:   2 now");
     let waiting = super::TransferSummary { retry_after: 30, ..summary };
-    assert_eq!(super::pool_text(&waiting), "Pool: 7 of 32 · large files: 1 (4 of 4 streams) — OneDrive asked to wait 30 s");
+    assert_eq!(super::pool_text(&waiting, CloudService::OneDrive), "Pool: 7 of 32 · large files: 1 (4 of 4 streams) — OneDrive asked to wait 30 s");
     let over = super::TransferSummary { pool_in_use: 18, pool_size: 16, ..summary };
-    assert!(super::pool_text(&over).starts_with("Pool: 18 of 16 · "), "{}", super::pool_text(&over));
+    assert!(super::pool_text(&over, CloudService::OneDrive).starts_with("Pool: 18 of 16 · "), "{}", super::pool_text(&over, CloudService::OneDrive));
 }
 
 /// Each summary line says what is left — files down, changes up — its size and
@@ -42,7 +44,7 @@ fn the_summary_lines_say_what_is_left_and_done() {
         uploads: QueueTotals { left_count: 6, left_bytes: 1_825_361_101, done_bytes: 262_144_000, time_left: 120 },
         ..Default::default()
     };
-    let text = super::transfers_text(&summary, &[], &[]);
+    let text = super::transfers_text(&summary, &[], &[], CloudService::OneDrive);
     assert!(
         text.starts_with(
             "Downloading: 12 now, 1 234 files left (48.2 GiB, about 12 min), 3.1 GiB done, 8.4 MiB/s\n\

@@ -1,8 +1,9 @@
 # KOneDrive design
 
-KOneDrive is a OneDrive client for Linux that works like Windows' Files On-Demand. Each account's
-folder is a FUSE mount that `konedrived` serves as the user. Every file of the drive is there at
-its real name, size and time, and a file that is not on disk is fetched when a program reads it.
+KOneDrive is a OneDrive and Google Drive client for Linux that works like Windows' Files
+On-Demand. Each account's folder is a FUSE mount that `konedrived` serves as the user. Every file
+of the drive is there at its real name, size and time, and a file that is not on disk is fetched
+when a program reads it.
 
 These documents are for someone who will review or change the system: what the parts are, what
 holds between them, and why. How one function works is in its module doc.
@@ -201,7 +202,7 @@ schema in `crates/konedrive-tree/src/schema.rs`.
 |---|---|
 | `items` | One row per item: three versions, binding, on disk or not, `unsent_since` |
 | `step_memory` | What a step keeps of an item between tries and across a stop |
-| `request_records` | Each request that changes the cloud, until it is settled |
+| `request_records` | Each request that changes the cloud, until it is settled; a new item's requested id |
 | `upload_session_openings` | Upload sessions about to open for new files |
 | `upload_session_cancellations` | Upload sessions left to cancel |
 | `mismatched_item_removals` | Items an upload left in the cloud with the wrong content, to remove |
@@ -211,7 +212,7 @@ schema in `crates/konedrive-tree/src/schema.rs`.
 | `pins` | Pins and exceptions from a folder's pin, by cloud item id |
 | `activity` | The activity log |
 | `conflicts` | Conflict copies and the files they came from |
-| `meta` | Schema version, drive, the listing under way and its change cursor, counters |
+| `meta` | Schema version, drive, the rule of names, the listing under way and its change cursor, counters |
 
 Triggers keep `unsent_since` and the per-folder counts for emblems, so no writer can forget them.
 
@@ -225,6 +226,7 @@ Triggers keep `unsent_since` and the per-folder counts for emblems, so no writer
 | [pinning.md](pinning.md) | "Always keep on this device" and freeing up around pins |
 | [accounts.md](accounts.md) | Several accounts, the configuration and files, adding and removing |
 | [cloud-services.md](cloud-services.md) | The interface to a cloud drive service, OneDrive's implementation, the capabilities |
+| [google-drive.md](google-drive.md) | Google Drive's implementation: two items under one name, web links, requested ids |
 | [desktop.md](desktop.md) | The D-Bus API, window, tray, notifications, thumbnails, Dolphin |
 | [packaging.md](packaging.md) | The deb and rpm packages, upgrades, the developer install |
 | [`../limitations/`](../limitations/README.md) | Limits we cannot simply remove (K1, F296, …) |
@@ -239,7 +241,7 @@ One word per thing, in these documents, in the code and in the window.
 | backing directory | The directory on disk under the mount: downloaded copies and the user's own |
 | item | One file or directory the folder shows or the cloud has, until it is gone from both sides |
 | local item id | The store's number for an item, never reused; also the kernel's node id |
-| the cloud | The service an account's drive is at, OneDrive, as the code and these documents name its side |
+| the cloud | The service an account's drive is at, OneDrive or Google Drive, as the code and these documents name its side |
 | cloud item reference | A drive id and a cloud item id: the name of one item in the cloud |
 | binding | Which item a cloud item reference belongs to; it can move to another item |
 | place | The directory an item is in, and its name there |
@@ -264,5 +266,7 @@ One word per thing, in these documents, in the code and in the window.
 | pin | "Always keep on this device": a file, or what is in a folder, stays on disk |
 | access mode | Read-only or read-write: whether the folder takes changes and uploads them |
 | conflict copy | The local side of a file changed on both sides, as `<name>-<machine>.<ext>` |
+| duplicate number | The number a second item of one name in a Google Drive folder is shown under, `Report (2).docx` |
+| web link | A Google document with no bytes, shown as a read-only HTML file that opens its page |
 | transfer pool | The account's limit on transfers at once; it adapts to throttling |
 | account | A signed-in Microsoft account with its own folder; identified by its drive |

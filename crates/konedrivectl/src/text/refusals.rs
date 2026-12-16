@@ -1,4 +1,5 @@
 use konedrive_dbus::{Refusal, RefusalValues};
+use konedrive_text::CloudService;
 
 mod account;
 mod folder;
@@ -50,14 +51,14 @@ pub enum SyncAction<'a> {
 
 impl SyncAction<'_> {
     /// "downloading /path", for the one sentence every refusal without a
-    /// name of its own is built from.
-    fn doing(&self) -> String {
+    /// name of its own is built from; `service` is the account's.
+    fn doing(&self, service: CloudService) -> String {
         match self {
             Self::Register(path) => format!("registering {path}"),
             Self::Forget => "forgetting the sync folder".to_owned(),
             Self::Hydrate(path) => format!("downloading {path}"),
             Self::Dehydrate(path) => format!("freeing up {path}"),
-            Self::Refresh => "asking OneDrive for changes".to_owned(),
+            Self::Refresh => format!("asking {} for changes", service.name()),
             Self::Skipped => "listing what is skipped".to_owned(),
             Self::Activity => "reading what happened".to_owned(),
             Self::Conflicts => "listing the conflicts".to_owned(),
@@ -66,7 +67,7 @@ impl SyncAction<'_> {
             Self::Pin(paths) => format!("keeping {paths} on this device"),
             Self::Unpin(paths) => format!("no longer keeping {paths} on this device"),
             Self::Free(paths) => format!("freeing up {paths}"),
-            Self::Open(path) => format!("opening {path} in OneDrive"),
+            Self::Open(path) => format!("opening {path} in {}", service.name()),
             Self::Revisions(path) => format!("reading the versions of {path}"),
             Self::RestoreRevision(path) => format!("restoring a version of {path}"),
             Self::Remove(label) => format!("removing the account {label}"),
@@ -147,7 +148,7 @@ fn message_of(error: &zbus::Error) -> &str {
 /// folder of the account the refusal is about (`Folder.Path`: the chosen
 /// account's, or for a path, the folder that holds it), what it shows
 /// (`RootSource`), and for a path, every account's folder. Any of them may be
-/// empty.
+/// empty. The service is the account's, OneDrive when no account is known.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Context<'a> {
     pub root: &'a str,
@@ -161,6 +162,8 @@ pub struct Context<'a> {
     /// The action's path is several paths joined with ", ", and the refusal
     /// names none of them: a sentence about one file is not said of the list.
     pub several: bool,
+    /// The service of the account the refusal is about.
+    pub service: CloudService,
 }
 
 impl Context<'_> {
@@ -201,6 +204,7 @@ pub fn explain_sync_error(action: SyncAction<'_>, error: &zbus::Error, context: 
         root: context.root,
         prefix: context.prefix(),
         several: context.several,
+        service: context.service,
     };
     text_in(told, refusal.as_ref(), context)
 }
@@ -241,6 +245,7 @@ fn text_in(told: folder::Told<'_>, refusal: Option<&Refusal>, context: Context<'
     let action = told.action;
     let path = action.path();
     let path_command = matches!(action, Hydrate(_) | Dehydrate(_) | Pin(_) | Unpin(_) | Free(_) | Open(_) | Revisions(_) | RestoreRevision(_));
+    let name = context.service.name();
     // An account removed while this command ran: its object is gone.
     if refusal.is_some_and(Refusal::is_gone) && !path_command {
         return folder::text(&told, Some(&Refusal::NoAccount));
@@ -252,18 +257,18 @@ fn text_in(told: folder::Told<'_>, refusal: Option<&Refusal>, context: Context<'
             [] => folder::text(&folder::Told { root: "", ..told }, Some(&Refusal::NoRoot)),
             [one] if matches!(action, Open(_)) => format!(
                 "{path} is not inside the sync folder ({one}). Only what is inside it, and the folder \
-                 itself, has a page in OneDrive"
+                 itself, has a page in {name}"
             ),
             several if matches!(action, Open(_)) => format!(
                 "{path} is not inside any account's sync folder ({}). Only what is inside one, and the \
-                 folder itself, has a page in OneDrive",
+                 folder itself, has a page in its cloud",
                 several.join(", ")
             ),
             [one] if matches!(action, Revisions(_) | RestoreRevision(_)) => {
-                format!("{path} is not inside the sync folder ({one}). Only files inside it have versions in OneDrive")
+                format!("{path} is not inside the sync folder ({one}). Only files inside it have versions in {name}")
             }
             several if matches!(action, Revisions(_) | RestoreRevision(_)) => format!(
-                "{path} is not inside any account's sync folder ({}). Only files inside one have versions in OneDrive",
+                "{path} is not inside any account's sync folder ({}). Only files inside one have versions in its cloud",
                 several.join(", ")
             ),
             [one] => format!(
@@ -279,9 +284,9 @@ fn text_in(told: folder::Told<'_>, refusal: Option<&Refusal>, context: Context<'
     }
     let text = folder::text(&told, refusal);
     match refusal {
-        // A folder that shows OneDrive downloads from OneDrive; it has no
-        // source yet only while it waits to be brought up.
-        Some(Refusal::NoSource) if context.source == "onedrive" => "the folder is not connected yet; try again in a moment".to_owned(),
+        // A folder that shows the cloud downloads from it; it has no source yet only while it
+        // waits to be brought up.
+        Some(Refusal::NoSource) if CloudService::from_word(context.source).is_some() => "the folder is not connected yet; try again in a moment".to_owned(),
         _ => text,
     }
 }
@@ -293,7 +298,16 @@ pub fn refusal_text(action: SyncAction<'_>, name: Option<&str>, message: &str, r
     let error = refused(name, message, &RefusalValues::default());
     let (refusal, detail) = read_error(&error);
     let values = RefusalValues::default();
-    let told = folder::Told { action, detail: &detail, message: message_of(&error), values: &values, root, prefix: "konedrivectl", several: false };
+    let told = folder::Told {
+        action,
+        detail: &detail,
+        message: message_of(&error),
+        values: &values,
+        root,
+        prefix: "konedrivectl",
+        several: false,
+        service: CloudService::OneDrive,
+    };
     folder::text(&told, refusal.as_ref())
 }
 

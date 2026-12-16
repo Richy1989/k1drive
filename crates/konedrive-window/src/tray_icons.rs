@@ -3,6 +3,7 @@
 //! click or a menu item comes back to the program as a [`TrayEvent`].
 
 use konedrive_dbus::overall::State;
+use konedrive_text::CloudService;
 use zbus::zvariant::OwnedObjectPath;
 
 use crate::account_list::AccountList;
@@ -24,8 +25,12 @@ pub struct TrayItemData {
     pub tooltip: String,
     /// The item is for several accounts: Open Folder is a submenu.
     pub several: bool,
-    /// The folders it opens: each account's label and folder.
+    /// The folders it opens: each account's title ([`AccountRecord::title`]) and folder.
+    ///
+    /// [`AccountRecord::title`]: crate::account_record::AccountRecord::title
     pub folders: Vec<(String, String)>,
+    /// What the item of one account's folder says: "Open Google Drive Folder".
+    pub open_folder: String,
     pub refreshable: bool,
     pub pausable: bool,
     pub paused: bool,
@@ -91,10 +96,10 @@ pub fn layout(list: &AccountList, per_account: bool, now: i64) -> Vec<TrayItemDa
             if folder.path.is_empty() {
                 continue;
             }
-            folders.push((records[index].label().to_owned(), folder.path.clone()));
-            let onedrive = folder.source == "onedrive";
-            refreshable |= onedrive;
-            pausable |= onedrive && !folder.paused;
+            folders.push((records[index].title(), folder.path.clone()));
+            let cloud = CloudService::from_word(&folder.source).is_some();
+            refreshable |= cloud;
+            pausable |= cloud && !folder.paused;
         }
         (folders, refreshable, pausable, paused, held)
     };
@@ -115,10 +120,11 @@ pub fn layout(list: &AccountList, per_account: bool, now: i64) -> Vec<TrayItemDa
                     account: Some(record.path.clone()),
                     title: format!("KOneDrive — {}", record.label()),
                     state: status.state,
-                    tooltip_title: record.label().to_owned(),
+                    tooltip_title: record.title(),
                     tooltip,
                     several: false,
                     folders,
+                    open_folder: open_folder_text(record.account.service),
                     refreshable,
                     pausable,
                     paused,
@@ -141,11 +147,17 @@ pub fn layout(list: &AccountList, per_account: bool, now: i64) -> Vec<TrayItemDa
         tooltip: all.tooltip,
         several: records.len() > 1,
         folders,
+        open_folder: open_folder_text(records.first().map(|record| record.account.service).unwrap_or_default()),
         refreshable,
         pausable,
         paused,
         held,
     }]
+}
+
+/// What the item that opens the folder of one account of `service` says.
+fn open_folder_text(service: CloudService) -> String {
+    format!("Open {} Folder", service.name())
 }
 
 /// One item as ksni serves it.
@@ -240,7 +252,7 @@ impl ksni::Tray for Item {
             ksni::menu::StandardItem {
                 visible: !data.several,
                 enabled: !data.several && !data.folders.is_empty(),
-                ..standard("Open OneDrive Folder", "folder-cloud", TrayDeed::OpenFolder(first))
+                ..standard(&data.open_folder, "folder-cloud", TrayDeed::OpenFolder(first))
             }
             .into(),
             ksni::menu::SubMenu {

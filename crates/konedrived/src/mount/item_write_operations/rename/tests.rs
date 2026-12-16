@@ -61,6 +61,11 @@ fn each_case_of_a_rename_is_decided() {
     assert_eq!(decide_rename(&RenameCase { is_displaced_empty: false, ..over(&directory, &other_directory) }), Err(Errno::ENOTEMPTY));
     assert_eq!(decide_rename(&over(&file, &other_directory)), Err(Errno::EISDIR));
     assert_eq!(decide_rename(&over(&directory, &other_file)), Err(Errno::ENOTDIR));
+    // No file replaces a web link: its content is written by no program.
+    let web_link = Item { cloud_web_link_extension: Some(".gsheet.html".into()), ..bind(other_file.clone()) };
+    assert_eq!(decide_rename(&over(&file, &web_link)), Err(Errno::EPERM));
+    assert_eq!(decide_rename(&over(&directory, &web_link)), Err(Errno::ENOTDIR));
+    assert_eq!(decide_rename(&case(web_link.clone())), Ok(RenameDecision::Move { item: web_link.local_item_id, is_name_ignored: false }), "a web link itself moves");
     for (moved, displaced) in [(&file, &other_file), (&file, &other_directory), (&directory, &other_file), (&directory, &other_directory)] {
         assert_eq!(decide_rename(&RenameCase { mode: RenameMode::NoReplace, ..over(moved, displaced) }), Err(Errno::EEXIST), "the mode keeps what is there");
     }

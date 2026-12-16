@@ -11,7 +11,7 @@
 // test: token_requests_go_to_the_tenants_endpoint
 
 use konedrive_oauth::access_scopes::AccessScopes;
-use konedrive_oauth::oauth_client::OAuthEndpoints;
+use konedrive_oauth::oauth_client::{AuthorizationParameters, OAuthEndpoints};
 use url::Url;
 
 /// The host the redirect of a sign-in names, on the loopback listener's port: what a person's
@@ -22,6 +22,13 @@ pub const REDIRECT_HOST: &str = "http://localhost";
 /// Microsoft's scopes and its reading of a granted one, as the token manager and the sign-in
 /// take them.
 pub static ACCESS_SCOPES: AccessScopes = AccessScopes { read_only: SCOPES, read_write: READ_WRITE_SCOPES, grants_writes, is_read_only };
+
+/// Microsoft's own parameters of its authorization address: the code comes back in the query
+/// (`response_mode=query`); a sign-in that is not pinned offers the account picker
+/// (`prompt=select_account`), a pinned one asks for the account's password again
+/// (`prompt=login`).
+pub const AUTHORIZATION_PARAMETERS: AuthorizationParameters =
+    AuthorizationParameters { every: &[("response_mode", "query")], picker: &[("prompt", "select_account")], pinned: &[("prompt", "login")] };
 
 /// What a read-only account asks for: reading its files, its profile, and a refresh token.
 pub const SCOPES: &str = "Files.Read User.Read offline_access";
@@ -101,7 +108,14 @@ impl Endpoints {
     pub fn oauth_endpoints(&self, tenant: &str) -> OAuthEndpoints {
         let authority = self.authority(tenant);
         let under = |endpoint: &str| authority.join(endpoint).expect("an endpoint's name is a relative address");
-        OAuthEndpoints { issuer: "Microsoft", authorization: under("authorize"), token: under("token"), device_authorization: under("devicecode") }
+        OAuthEndpoints {
+            issuer: "Microsoft",
+            authorization: under("authorize"),
+            token: under("token"),
+            device_authorization: Some(under("devicecode")),
+            parameters: AUTHORIZATION_PARAMETERS,
+            refresh_names_scope: true,
+        }
     }
 }
 

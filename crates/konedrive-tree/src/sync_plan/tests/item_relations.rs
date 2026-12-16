@@ -285,6 +285,11 @@ fn of_two_items_the_rows_say_cloud_has_under_one_name_the_second_waits_for_the_l
     assert_eq!(answer(&given, 2), folder_step(FolderStep::MoveItem { item: versions(&given, 2) }));
     assert_eq!(answer(&given, 3), folder_step(FolderStep::MoveItem { item: versions(&given, 3) }));
     assert_eq!(answer(&given, 4), Answer::OtherFault(PlanFault::FullListingNeeded(id(4))));
+
+    // Under a rule that lets the cloud hold two items under one name, the second is one the
+    // cloud has: it waits for the next listing's end, which gives it its number.
+    given.name_rule = konedrive_cloud::NameRule::NotUnique;
+    assert_eq!(answer(&given, 4), Answer::Wait(WaitReason::Listing));
 }
 
 // -- directories

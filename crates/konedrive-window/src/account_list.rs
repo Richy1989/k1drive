@@ -4,6 +4,7 @@
 
 use konedrive_dbus::account_label::{self, LabelProblem, LABEL_MAX_CHARACTERS};
 use konedrive_dbus::version::short;
+use konedrive_text::CloudService;
 use zbus::zvariant::OwnedObjectPath;
 
 use crate::account_connection::AccountEvent;
@@ -425,19 +426,19 @@ impl AccountList {
         }
     }
 
-    /// Adding a OneDrive with `registration`, KOneDrive's own when its client ID is empty, in
-    /// `mode`, read-only or read-write: Microsoft's sign-in in the browser, and a wait for it.
-    pub fn add_account(&mut self, registration: &AppRegistration, mode: &str) -> ListEffects {
+    /// Adding an account of `service` with `registration`, KOneDrive's own when its client ID
+    /// is empty, in `mode`, read-only or read-write: the service's sign-in in the browser, and a
+    /// wait for it.
+    pub fn add_account(&mut self, service: CloudService, registration: &AppRegistration, mode: &str) -> ListEffects {
         if self.adding.is_some() {
             return ListEffects::default();
         }
         self.attempt += 1;
-        let registration =
-            AppRegistration { client_id: registration.client_id.trim().to_owned(), tenant: registration.tenant.trim().to_owned() };
-        let request = SignInRequest { registration: registration.clone(), mode: mode.to_owned() };
+        let registration = registration.trimmed();
+        let request = SignInRequest { service, registration: registration.clone(), mode: mode.to_owned() };
         self.adding = Some(SignInWait::new(self.attempt, request));
         self.failed_sign_in = None;
-        ListEffects::call(DaemonCall::SignIn { attempt: self.attempt, registration, mode: mode.to_owned() })
+        ListEffects::call(DaemonCall::SignIn { attempt: self.attempt, service, registration, mode: mode.to_owned() })
     }
 
     /// Cancel of the adding.

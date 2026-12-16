@@ -7,6 +7,7 @@ fn account(id: &str, label: &str, email: &str) -> AccountInfo {
         id: id.into(),
         label: label.into(),
         email: email.into(),
+        service: konedrive_text::CloudService::OneDrive,
     }
 }
 

@@ -5,12 +5,9 @@ use std::path::PathBuf;
 
 use super::folder::{Down, Record};
 use super::{SyncError, SyncService};
+use crate::cloud_service::CloudService;
 use crate::config::RootConfig;
 use crate::folder::root::{self, SyncRoot};
-
-/// The one word `config.toml` has for what a folder shows (`source`), and `Folder.RootSource`
-/// with it.
-pub(super) const ONEDRIVE: &str = "onedrive";
 
 /// A root as `config.toml` records it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,8 +15,9 @@ pub(super) struct Persisted {
     pub(crate) path: PathBuf,
     /// Empty in a config written before the id was recorded.
     pub(crate) root_id: String,
-    /// What `config.toml` has for `source` when it is not `"onedrive"` (a hand edit:
-    /// `"OneDrive"`; a folder of another kind). Such a folder is never brought up
+    /// What `config.toml` has for `source` when it is not the word of the account's service,
+    /// `"onedrive"` or `"google-drive"` (a hand edit: `"OneDrive"`; a folder of another kind,
+    /// or of another service). Such a folder is never brought up
     /// ([`Down::UnreadSource`]), and is held for a Forget alone. Written back as it was
     /// read.
     pub(crate) source_as_written: Option<String>,
@@ -34,21 +32,23 @@ impl Persisted {
         Self { path: root.path.clone(), root_id: root.root_id.clone(), source_as_written: None, baloo_excluded }
     }
 
-    /// As `config.toml` records it.
-    pub(super) fn to_config(&self) -> RootConfig {
+    /// As `config.toml` records it for an account of `service`: `source` is the service's
+    /// word (`docs/design/cloud-services.md` §8.1).
+    pub(super) fn to_config(&self, service: CloudService) -> RootConfig {
         RootConfig {
             path: self.path.clone(),
             id: self.root_id.clone(),
-            source: self.source_as_written.clone().unwrap_or_else(|| ONEDRIVE.into()),
+            source: self.source_as_written.clone().unwrap_or_else(|| service.as_str().into()),
             baloo_excluded: self.baloo_excluded,
         }
     }
 
-    fn read(root: RootConfig) -> Self {
+    /// `root`, as `config.toml` records it for an account of `service`.
+    fn read(root: RootConfig, service: CloudService) -> Self {
         Self {
             path: root.path,
             root_id: root.id,
-            source_as_written: (root.source != ONEDRIVE).then_some(root.source),
+            source_as_written: (root.source != service.as_str()).then_some(root.source),
             baloo_excluded: root.baloo_excluded,
         }
     }
@@ -68,7 +68,7 @@ impl SyncService {
     /// as it was, and the folder recorded in both.
     pub(super) fn save_root(&self, root: Option<&Persisted>) -> Result<(), SyncError> {
         let persist = &self.wiring.persist;
-        let root = root.map(Persisted::to_config);
+        let root = root.map(|root| root.to_config(persist.service));
         if root.is_none() {
             crate::config::folder_record::write(&persist.record, None).map_err(SyncError::Config)?;
         }
@@ -110,7 +110,7 @@ impl SyncService {
 
     pub(super) fn persisted_root(&self) -> Option<Persisted> {
         let persist = &self.wiring.persist;
-        Some(Persisted::read(persist.store.account(&persist.account)?.root?))
+        Some(Persisted::read(persist.store.account(&persist.account)?.root?, persist.service))
     }
 
     /// [`persisted_root`](Self::persisted_root) from `config.toml` as it is now, read
@@ -119,7 +119,7 @@ impl SyncService {
     pub(super) fn persisted_root_now(&self) -> Option<Option<Persisted>> {
         let persist = &self.wiring.persist;
         let config = persist.store.current()?;
-        Some(config.account(&persist.account).and_then(|account| account.root.clone()).map(Persisted::read))
+        Some(config.account(&persist.account).and_then(|account| account.root.clone()).map(|root| Persisted::read(root, persist.service)))
     }
 
     /// The folder `config.toml` records, as the daemon holds it before it is up, and why

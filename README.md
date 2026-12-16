@@ -1,8 +1,8 @@
 # KOneDrive
 
-A OneDrive client for Linux with Files On-Demand, as on Windows.
+A OneDrive and Google Drive client for Linux with Files On-Demand, as on Windows.
 
-Your OneDrive shows up as an ordinary folder. Every file is there with its real size, but it
+Your OneDrive or Google Drive shows up as an ordinary folder. Every file is there with its real size, but it
 takes no space until you open it: then it downloads by itself. You can keep any file or folder on
 this computer, or free up its space again. It works on KDE Plasma, GNOME and other desktops. In
 Dolphin, KDE's file manager, every file shows whether it is downloaded, and its menu keeps it on
@@ -17,7 +17,8 @@ this computer or frees its space.
 - **Files on demand.** A file downloads when a program opens it.
 - **Keep on this device** or **Free up space**, for any file or folder.
 - **Two-way sync or read-only**, chosen for each account.
-- **Several accounts**, personal or work and school, each with its own folder.
+- **Several accounts**, OneDrive personal or work and school, and Google Drive, each with its own
+  folder.
 - **No lost changes.** A file changed in two places is kept twice.
 - **A window and a tray icon**: what is moving, what needs your attention, and why.
 - **Dolphin emblems and menu**:
@@ -27,8 +28,10 @@ this computer or frees its space.
   <img src="dolphin/icons/syncing.svg" width="18" alt="syncing">
   <img src="dolphin/icons/upload-blocked.svg" width="18" alt="cannot upload">
   ([what they mean](docs/user-guide.md#dolphin)).
-- **Earlier versions of a file**: see them and restore one, in Dolphin or from the command line.
-- **Previews without downloading**: thumbnails of photos, videos and documents come from OneDrive.
+- **Earlier versions of a file** in OneDrive: see them and restore one, in Dolphin or from the
+  command line.
+- **Previews without downloading**: thumbnails of photos, videos and documents come from the
+  cloud.
 - **Pause** for a few hours, or by itself on a metered connection or on battery.
 - **The command line**: `konedrivectl` does everything the window does.
 - **Nothing runs as root.**
@@ -37,6 +40,8 @@ this computer or frees its space.
 
 - Folders other people shared with you, even when added to your files. They are not shown.
 - The Personal Vault and OneNote notebooks. They are not shown.
+- Google Drive's shared drives. Google Docs, Sheets and Slides are links that open them in the
+  browser.
 - Choosing which folders to sync. Everything is in the folder, and only what you open downloads.
 
 ## Install
@@ -99,6 +104,8 @@ see the [user guide](docs/user-guide.md#install).
 - [Command line](docs/command-line.md): `konedrivectl`.
 - [Your own app registration](docs/app-registration.md): when your organization allows only apps
   it approved, or you want an app registration of your own.
+- [Your app registration for Google Drive](docs/google-app-registration.md): made once, before
+  adding a Google Drive.
 - [SECURITY.md](SECURITY.md): what runs with which rights, your credentials, reporting a
   vulnerability.
 - For contributors: [CONTRIBUTING.md](CONTRIBUTING.md), [Developing](docs/developing.md),

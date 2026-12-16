@@ -7,8 +7,8 @@ import { K, Icons } from "theme.slint";
 import { Store, CardData } from "store.slint";
 import { KIcon, Label, DimLabel, SmallLabel, FormCard, FormHeader, FormSeparator, FormButtonRow, FormTextRow, FormPlaceholder, InlineMessage, BusyRow } from "controls.slint";
 
-// The space of the OneDrive in one bar: bright for what is on this device, pale for the rest
-// of what is used in OneDrive, empty for what is free. The legend under it.
+// The space of the drive in one bar: bright for what is on this device, pale for the rest
+// of what is used in the cloud, empty for what is free. The legend under it.
 component StorageBar inherits VerticalLayout {
     spacing: K.small;
     if Store.status.has-total: Rectangle {
@@ -45,9 +45,9 @@ component StorageBar inherits VerticalLayout {
             wrap: word-wrap;
         }
     }
-    if Store.status.has-total: HorizontalLayout {
+    if Store.status.quota-line != "": HorizontalLayout {
         spacing: K.small;
-        VerticalLayout {
+        if Store.status.has-total: VerticalLayout {
             alignment: center;
             Rectangle {
                 width: 0.6 * K.grid;
@@ -225,7 +225,7 @@ component ServiceCard inherits FormCard {
     top-margin: K.large * 2;
     FormTextRow {
         text: Store.service.failed ? "The KOneDrive service couldn't start" : "The KOneDrive service isn't running";
-        description: Store.service.failed ? Store.service.error : "Until it runs, your OneDrive folder shows only the files already downloaded, and nothing syncs.";
+        description: Store.service.failed ? Store.service.error : "Until it runs, your " + Store.window.service + " folder shows only the files already downloaded, and nothing syncs.";
         icon: Store.service.failed ? "error_circle" : "cloud_off";
     }
     FormSeparator { }
@@ -394,7 +394,7 @@ component HeadCard inherits FormCard {
     }
 }
 
-// The space: on this device, used in OneDrive, free; Free Up Space and Unpin All; and what the
+// The space: on this device, used in the cloud, free; Free Up Space and Unpin All; and what the
 // last Free Up did, until it is closed.
 component StorageCard inherits FormCard {
     HorizontalLayout {
@@ -597,7 +597,7 @@ export component StatusPage inherits Rectangle {
                 }
                 if Store.status.history-shown && !Store.status.history-any: FormPlaceholder {
                     text: "Nothing yet";
-                    explanation: "Downloads, uploads, freed-up files and changes from OneDrive appear here.";
+                    explanation: "Downloads, uploads, freed-up files and changes from " + Store.window.service + " appear here.";
                     icon: "history";
                 }
                 if Store.status.history-shown && Store.status.nothing-found != "": FormPlaceholder {

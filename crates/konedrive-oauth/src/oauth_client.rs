@@ -23,8 +23,26 @@ pub struct OAuthEndpoints {
     pub authorization: Url,
     /// The token endpoint: a code exchanged, a refresh, a device code polled.
     pub token: Url,
-    /// Where a device code is asked for.
-    pub device_authorization: Url,
+    /// Where a device code is asked for; `None` where the service offers no sign-in with a
+    /// device code for the drive's scopes (Google's).
+    pub device_authorization: Option<Url>,
+    /// The service's own parameters of the authorization address.
+    pub parameters: AuthorizationParameters,
+    /// Whether a refresh names the scope it asks for. Microsoft narrows the new token to it,
+    /// which a switch to read-only takes; Google refuses a scope narrower than the grant
+    /// (`invalid_scope`), so a refresh of Google's names none and gets the grant whole.
+    pub refresh_names_scope: bool,
+}
+
+/// A service's own parameters of its authorization address, beyond OAuth's, as name and value.
+#[derive(Debug, Clone, Copy)]
+pub struct AuthorizationParameters {
+    /// On every sign-in: Microsoft's `response_mode=query`.
+    pub every: &'static [(&'static str, &'static str)],
+    /// On a sign-in that lets the person pick the account: `prompt=select_account`.
+    pub picker: &'static [(&'static str, &'static str)],
+    /// On a sign-in pinned to one account, beside its `login_hint`: Microsoft's `prompt=login`.
+    pub pinned: &'static [(&'static str, &'static str)],
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -79,6 +97,9 @@ pub struct OAuthClient {
     /// Where the app registration signs in.
     endpoints: OAuthEndpoints,
     client_id: String,
+    /// The app registration's client secret, sent with the code exchange and every refresh:
+    /// Google's. `None` where the service takes none (Microsoft's). Never logged.
+    client_secret: Option<String>,
     /// For the authorization, the code exchange and every refresh alike.
     scope: &'static str,
 }
@@ -88,7 +109,20 @@ impl OAuthClient {
     /// `scope`: the account's mode's
     /// ([`AccessScopes::for_mode`](crate::access_scopes::AccessScopes::for_mode)).
     pub fn new(http: HttpClient, endpoints: OAuthEndpoints, client_id: String, scope: &'static str) -> Self {
-        Self { http, endpoints, client_id, scope }
+        Self { http, endpoints, client_id, client_secret: None, scope }
+    }
+
+    /// The same client sending `secret`, the app registration's client secret, with the code
+    /// exchange and every refresh.
+    pub fn with_client_secret(mut self, secret: String) -> Self {
+        self.client_secret = Some(secret);
+        self
+    }
+
+    /// The client secret it sends, and the same client without it: what a sign-in was made
+    /// with, parted for the secret store and the client every refresh starts from.
+    pub fn take_client_secret(mut self) -> (Option<String>, Self) {
+        (self.client_secret.take(), self)
     }
 
     /// The same client asking for `scope` instead.
@@ -102,26 +136,28 @@ impl OAuthClient {
         self.scope
     }
 
-    /// [`authorize_url`](Self::authorize_url) with the account picker
-    /// (`prompt=select_account`): the sign-in page lists the accounts the browser knows and
-    /// "Use another account", rather than going on silently as whoever the browser is signed in
-    /// as. Every sign-in that is not pinned uses it, so a second account can be added from a
-    /// browser already signed in to the first.
+    /// [`authorize_url`](Self::authorize_url) with the account picker (the service's
+    /// [`picker`](AuthorizationParameters::picker) parameters, `prompt=select_account`): the
+    /// sign-in page lists the accounts the browser knows and "Use another account", rather than
+    /// going on silently as whoever the browser is signed in as. Every sign-in that is not
+    /// pinned uses it, so a second account can be added from a browser already signed in to the
+    /// first.
     pub fn picker_authorize_url(&self, redirect_uri: &str, pkce: &Pkce, state: &str) -> Url {
         let mut url = self.authorize_url(redirect_uri, pkce, state);
-        url.query_pairs_mut().append_pair("prompt", "select_account");
+        url.query_pairs_mut().extend_pairs(self.endpoints.parameters.picker);
         url
     }
 
-    /// [`authorize_url`](Self::authorize_url), pinned to one account: the sign-in
-    /// page asks for that account's password again (`prompt=login`) with its name filled in
-    /// (`login_hint`, when it is known), rather than taking whoever the browser is signed in
-    /// as. Every sign-in that asks for `Files.ReadWrite` is pinned (`docs/design/writes.md` §2.2): a browser
-    /// signed in to another account — the user's real one — cannot consent to write access for
-    /// it with one stray click.
+    /// [`authorize_url`](Self::authorize_url), pinned to one account: the sign-in page has the
+    /// account's name filled in (`login_hint`, when it is known), with the service's
+    /// [`pinned`](AuthorizationParameters::pinned) parameters (Microsoft's `prompt=login` asks
+    /// for its password again), rather than taking whoever the browser is signed in as. Every
+    /// sign-in that asks for writes is pinned (`docs/design/writes.md` §2.2): a browser signed
+    /// in to another account — the user's real one — cannot consent to write access for it
+    /// with one stray click.
     pub fn pinned_authorize_url(&self, redirect_uri: &str, pkce: &Pkce, state: &str, login_hint: Option<&str>) -> Url {
         let mut url = self.authorize_url(redirect_uri, pkce, state);
-        url.query_pairs_mut().append_pair("prompt", "login");
+        url.query_pairs_mut().extend_pairs(self.endpoints.parameters.pinned);
         if let Some(hint) = login_hint.filter(|hint| !hint.is_empty()) {
             url.query_pairs_mut().append_pair("login_hint", hint);
         }
@@ -134,11 +170,11 @@ impl OAuthClient {
             .append_pair("client_id", &self.client_id)
             .append_pair("response_type", "code")
             .append_pair("redirect_uri", redirect_uri)
-            .append_pair("response_mode", "query")
             .append_pair("scope", self.scope)
             .append_pair("state", state)
             .append_pair("code_challenge", &pkce.challenge)
-            .append_pair("code_challenge_method", "S256");
+            .append_pair("code_challenge_method", "S256")
+            .extend_pairs(self.endpoints.parameters.every);
         url
     }
 
@@ -149,7 +185,6 @@ impl OAuthClient {
         redirect_uri: &str,
     ) -> Result<TokenResponse, OAuthError> {
         self.token_request(&[
-            ("client_id", self.client_id.as_str()),
             ("grant_type", "authorization_code"),
             ("code", code),
             ("redirect_uri", redirect_uri),
@@ -159,18 +194,25 @@ impl OAuthClient {
         .await
     }
 
+    /// A refresh with `refresh_token`, asking for the client's scope where the service takes
+    /// one ([`OAuthEndpoints::refresh_names_scope`]).
     pub async fn refresh(&self, refresh_token: &str) -> Result<TokenResponse, OAuthError> {
-        self.token_request(&[
-            ("client_id", self.client_id.as_str()),
-            ("grant_type", "refresh_token"),
-            ("refresh_token", refresh_token),
-            ("scope", self.scope),
-        ])
-        .await
+        let mut form = vec![("grant_type", "refresh_token"), ("refresh_token", refresh_token)];
+        if self.endpoints.refresh_names_scope {
+            form.push(("scope", self.scope));
+        }
+        self.token_request(&form).await
     }
 
+    /// `form` posted to the token endpoint, after the client's ID and, where it has one, its
+    /// secret.
     async fn token_request(&self, form: &[(&str, &str)]) -> Result<TokenResponse, OAuthError> {
-        self.post_form(&self.endpoints.token, "token", form).await
+        let mut sent = vec![("client_id", self.client_id.as_str())];
+        if let Some(secret) = &self.client_secret {
+            sent.push(("client_secret", secret.as_str()));
+        }
+        sent.extend_from_slice(form);
+        self.post_form(&self.endpoints.token, "token", &sent).await
     }
 
     /// The app registration's client ID.

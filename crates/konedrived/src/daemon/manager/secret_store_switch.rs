@@ -145,21 +145,25 @@ impl AccountManager {
         }
     }
 
-    /// Deletes account `id`'s token from the store not in use, where a switch may have left it:
-    /// `Accounts.Remove` and the start's clean-up of the tokens no account owns delete it from
-    /// both stores, and keep the account's directory, the record by which a start finds it,
-    /// until it is gone from both (`docs/design/accounts.md` §4.4). A store that is not there
-    /// has none. No unlock is asked and no prompt shown, and the delete waits at most
-    /// [`STORE_ANSWER`]. `Err` says which store keeps it, and why.
+    /// Deletes account `id`'s token and its app registration's secret from the store not in
+    /// use, where a switch may have left them: `Accounts.Remove` and the start's clean-up of
+    /// the tokens no account owns delete them from both stores, and keep the account's
+    /// directory, the record by which a start finds them, until they are gone from both
+    /// (`docs/design/accounts.md` §4.4). A store that is not there has none. No unlock is
+    /// asked and no prompt shown, and each delete waits at most [`STORE_ANSWER`]. `Err` says
+    /// which store keeps one, and why.
     pub(super) async fn delete_token_from_store_not_in_use(&self, id: &AccountId) -> Result<(), String> {
         let Some(unused) = self.config.secret_store().kind().map(SecretStoreKind::other) else {
             return Err("config.toml names no store this version knows".to_owned());
         };
         let store = unused.open(&self.options.secret_stores);
-        match answered(store.delete_while_open(&SecretId::AccountToken(id.clone()))).await {
-            Ok(()) | Err(SecretError::Unavailable(_)) => Ok(()),
-            Err(e) => Err(format!("{} keeps it: {e}", store_name(unused))),
+        for secret in SecretId::of_account(id) {
+            match answered(store.delete_while_open(&secret)).await {
+                Ok(()) | Err(SecretError::Unavailable(_)) => {}
+                Err(e) => return Err(format!("{} keeps it: {e}", store_name(unused))),
+            }
         }
+        Ok(())
     }
 
     /// The secrets this configuration keeps, by name: its accounts' tokens
@@ -169,13 +173,13 @@ impl AccountManager {
         self.own_tokens().chain(proxy_password).collect()
     }
 
-    /// The token of every account this configuration runs, `config.toml` has or a directory
-    /// is kept of.
+    /// The token and the app registration's secret of every account this configuration runs,
+    /// `config.toml` has or a directory is kept of.
     fn own_tokens(&self) -> impl Iterator<Item = SecretId> {
         let mut accounts: BTreeSet<AccountId> = self.paths.account_directories().into_iter().collect();
         accounts.extend(self.accounts().iter().map(|account| account.id.clone()));
         accounts.extend(self.config.snapshot().accounts.iter().map(|account| account.id.clone()));
-        accounts.into_iter().map(SecretId::AccountToken)
+        accounts.into_iter().flat_map(|id| SecretId::of_account(&id))
     }
 
     /// Deletes `secrets` from the store of `kind`, by name, never searched for: another

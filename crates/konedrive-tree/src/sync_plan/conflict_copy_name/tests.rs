@@ -1,5 +1,6 @@
 use std::ffi::OsStr;
 
+use crate::folded_name::FoldedName;
 use super::*;
 
 fn name_of(name: &str, attempt: u32) -> String {
@@ -32,8 +33,9 @@ fn a_name_that_is_not_utf8_gets_a_conflict_copys_name_too() {
 
 #[test]
 fn the_first_name_that_is_not_taken_as_cloud_compares_names_is_the_free_one() {
-    let taken = [FoldedName::of(OsStr::new("a-pc.txt")), FoldedName::of(OsStr::new("a-pc-2.txt"))];
-    let free = find_free_conflict_copy_name(OsStr::new("A.txt"), "PC", |name| taken.contains(name));
+    let onedrives = crate::folded_name::ONEDRIVES;
+    let taken = [FoldedName::of(OsStr::new("a-pc.txt"), onedrives), FoldedName::of(OsStr::new("a-pc-2.txt"), onedrives)];
+    let free = find_free_conflict_copy_name(OsStr::new("A.txt"), "PC", |name| taken.contains(&FoldedName::of(name, onedrives)));
     assert_eq!(free, Some("A-PC-3.txt".into()));
     assert_eq!(find_free_conflict_copy_name(OsStr::new("A.txt"), "PC", |_| false), Some("A-PC.txt".into()));
     assert_eq!(find_free_conflict_copy_name(OsStr::new("A.txt"), "PC", |_| true), None, "after {CONFLICT_COPY_NAME_TRIES} names");

@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use konedrive_dbus::overall::Reason;
+use konedrive_text::CloudService;
 use zbus::zvariant::OwnedObjectPath;
 
 use crate::account_connection::{AccountEvent, UnsentPurpose};
@@ -19,8 +20,8 @@ use crate::notifier::{Notice, Notifier};
 use crate::transfer_jobs::{Direction, JobCommand, JobIds, TransferEnd, TransferJobs};
 use crate::tray_icons::TrayDeed;
 use crate::window_view::{
-    self, Presence, APP_REGISTRATION, ISSUES, MODE_CHOICE, OWN_APPLICATION, REFUSED_ANOTHER_FOLDER, REFUSED_FOLDER, SIGN_IN, STATUS,
-    TYPED_ANOTHER_FOLDER, TYPED_FOLDER,
+    self, Presence, APP_REGISTRATION, GOOGLE_DRIVE, GOOGLE_REGISTRATION, ISSUES, MODE_CHOICE, OWN_APPLICATION, REFUSED_ANOTHER_FOLDER,
+    REFUSED_FOLDER, SIGN_IN, STATUS, TYPED_ANOTHER_FOLDER, TYPED_FOLDER,
 };
 use crate::{folder_choice, issues_view, settings_view, status_view};
 
@@ -51,12 +52,15 @@ pub enum Message {
 pub enum Action {
     ShowPage(String),
     SelectAccount(usize),
-    /// Add Account…, and Sign In on the page that adds one: the dialog that asks how the
-    /// account syncs; while an adding waits for its browser, its page instead.
+    /// Add OneDrive…, in the sidebar's menu and on the page that adds an account: the dialog
+    /// that asks how the account syncs; while an adding waits for its browser, its page instead.
     AddAccount,
-    /// Add Account with Own Application, and Sign In with Own Application: the dialog that asks
-    /// for the app registration; while an adding waits for its browser, its page instead.
+    /// Add OneDrive with Own Application…: the dialog that asks for the app registration; while
+    /// an adding waits for its browser, its page instead.
     AddWithOwnApplication,
+    /// Add Google Drive…: the dialog that asks for the app registration, Google's always the
+    /// user's own; while an adding waits for its browser, its page instead.
+    AddGoogleDrive,
     /// Sign In… of the dialog that asks how an account being added syncs, with the mode chosen.
     AddInMode(String),
     /// Try Again on the page of an adding that failed: the same sign-in, asked again.
@@ -66,8 +70,8 @@ pub enum Action {
     CloseDialog,
     AcceptDialog,
     Rename(String),
-    /// The dialog of an app registration accepted: Next of an adding, which asks how the
-    /// account syncs, or Sign In… of a change.
+    /// The dialog of an app registration accepted, Microsoft's or Google's: Next of an adding,
+    /// which asks how the account syncs, or Sign In… of a change.
     RegistrationAccepted(AppRegistration),
 
     SyncNow,
@@ -160,6 +164,8 @@ pub enum Command {
 pub struct Dialog {
     pub kind: String,
     pub account: Option<OwnedObjectPath>,
+    /// The service of the account an adding adds, and the app registration it signs in with.
+    pub service: CloudService,
     pub registration: Option<AppRegistration>,
     pub refusal: Option<FolderRefusal>,
 }
@@ -314,7 +320,7 @@ impl App {
         for path in paths {
             let Some(record) = self.list.record_mut(path.as_str()) else { continue };
             let folder = &record.folder;
-            let syncs = !folder.path.is_empty() && folder.source == "onedrive";
+            let syncs = !folder.path.is_empty() && CloudService::from_word(&folder.source).is_some();
             let effects = match *deed {
                 TrayDeed::SyncNow if syncs => record.refresh(),
                 TrayDeed::Pause(seconds) if syncs && !folder.paused => record.pause(seconds),
@@ -413,6 +419,7 @@ impl App {
                 let jobs = self.jobs.entry((record.path.clone(), direction)).or_insert_with(|| TransferJobs::new(direction));
                 let end = ended.filter(|(path, end)| **path == record.path && end.direction == direction).map(|(_, end)| end);
                 jobs.follow_service(record.service_departures);
+                jobs.follow_account(record.account.service);
                 if !record.sync_available || !self.desktop.show_progress {
                     // The service not read, or gone: every job shown fails, rather than freeze. The setting off: they go without a word.
                     out.extend(if record.sync_available { jobs.kill_all() } else { jobs.fail_all("the KOneDrive service stopped") });
@@ -430,8 +437,8 @@ impl App {
                 if let Some(end) = end {
                     // The reason is a code: the job says it in words.
                     let why = match direction {
-                        Direction::Upload => status_view::upload_reason_text(&end.reason),
-                        Direction::Download => konedrive_text::download_failures::text(&end.reason),
+                        Direction::Upload => status_view::upload_reason_text(&end.reason, record.account.service),
+                        Direction::Download => konedrive_text::download_failures::text(&end.reason, record.account.service),
                     };
                     out.extend(jobs.end(end.id, end.outcome, &why, account, &mut self.job_ids, now));
                 }
@@ -477,6 +484,12 @@ impl App {
         }
     }
 
+    /// The service of the account the dialog that picks a folder picks for.
+    pub fn folder_dialog_service(&self) -> CloudService {
+        let account = self.folder_dialog.as_ref().and_then(|dialog| self.list.record(dialog.account.as_str()));
+        account.map(|record| record.account.service).unwrap_or_default()
+    }
+
     /// The dialog that picks the folder of `account`, in place of the one it has when `replace`;
     /// one already open picks it for `account` now.
     fn choose_folder(&mut self, account: OwnedObjectPath, replace: bool, commands: &mut Vec<Command>) {
@@ -515,7 +528,7 @@ impl App {
     /// the one typed before.
     fn type_folder(&mut self, account: OwnedObjectPath, replace: bool, refusal: Option<FolderRefusal>) {
         let kind = if replace { TYPED_ANOTHER_FOLDER } else { TYPED_FOLDER };
-        self.dialog = Some(Dialog { kind: kind.to_owned(), account: Some(account), registration: None, refusal });
+        self.dialog = Some(Dialog { kind: kind.to_owned(), account: Some(account), refusal, ..Dialog::default() });
     }
 
     /// A folder typed: as one picked, once it is a full path; `~` is the home folder. The dialog
@@ -623,19 +636,14 @@ impl App {
                     self.list_effects(effects, &mut commands);
                 }
             }
-            Action::AddAccount => self.choose_mode(AppRegistration::default()),
-            Action::AddWithOwnApplication => {
-                if self.list.adding.is_some() {
-                    self.show_page(SIGN_IN);
-                } else {
-                    self.dialog = Some(Dialog { kind: OWN_APPLICATION.to_owned(), ..Dialog::default() });
-                }
-            }
+            Action::AddAccount => self.choose_mode(CloudService::OneDrive, AppRegistration::default()),
+            Action::AddWithOwnApplication => self.ask_registration(OWN_APPLICATION),
+            Action::AddGoogleDrive => self.ask_registration(GOOGLE_DRIVE),
             Action::AddInMode(mode) => {
                 if mode == READ_ONLY || mode == READ_WRITE {
                     match self.dialog.take() {
-                        Some(Dialog { kind, registration: Some(registration), .. }) if kind == MODE_CHOICE => {
-                            self.add_account(&registration, &mode, &mut commands);
+                        Some(Dialog { kind, service, registration: Some(registration), .. }) if kind == MODE_CHOICE => {
+                            self.add_account(service, &registration, &mode, &mut commands);
                         }
                         other => self.dialog = other,
                     }
@@ -643,7 +651,8 @@ impl App {
             }
             Action::RetrySignIn => {
                 if let Some(failed) = self.list.failed_sign_in.clone() {
-                    self.add_account(&failed.request.registration, &failed.request.mode, &mut commands);
+                    let request = failed.request;
+                    self.add_account(request.service, &request.registration, &request.mode, &mut commands);
                 }
             }
             Action::OpenUrl(url) => commands.push(Command::OpenUrl(url)),
@@ -659,8 +668,9 @@ impl App {
             Action::RegistrationAccepted(typed) => {
                 if self.registration_check(&typed).ready {
                     match self.dialog.take() {
-                        Some(dialog) if dialog.kind == OWN_APPLICATION => self.choose_mode(typed),
-                        Some(Dialog { kind, account: Some(path), .. }) if kind == APP_REGISTRATION => {
+                        Some(dialog) if dialog.kind == OWN_APPLICATION => self.choose_mode(CloudService::OneDrive, typed),
+                        Some(dialog) if dialog.kind == GOOGLE_DRIVE => self.choose_mode(CloudService::GoogleDrive, typed),
+                        Some(Dialog { kind, account: Some(path), .. }) if kind == APP_REGISTRATION || kind == GOOGLE_REGISTRATION => {
                             self.on_account(&path, &mut commands, |record| record.set_app_registration(&typed));
                         }
                         other => self.dialog = other,
@@ -807,20 +817,30 @@ impl App {
 
     /// The dialog that asks how an account added with `registration` syncs, before its sign-in.
     /// While another adding waits, its page.
-    fn choose_mode(&mut self, registration: AppRegistration) {
+    fn choose_mode(&mut self, service: CloudService, registration: AppRegistration) {
         if self.list.adding.is_some() {
             self.show_page(SIGN_IN);
         } else {
-            self.dialog = Some(Dialog { kind: MODE_CHOICE.to_owned(), registration: Some(registration), ..Dialog::default() });
+            self.dialog = Some(Dialog { kind: MODE_CHOICE.to_owned(), service, registration: Some(registration), ..Dialog::default() });
         }
     }
 
-    /// Adding an account with `registration` in `mode`: Microsoft's sign-in in the browser at
-    /// once, and the page that waits for it. While another adding waits, its page.
-    fn add_account(&mut self, registration: &AppRegistration, mode: &str, commands: &mut Vec<Command>) {
+    /// The dialog `kind` that asks for the app registration an account being added signs in
+    /// with; while an adding waits for its browser, its page instead.
+    fn ask_registration(&mut self, kind: &str) {
+        if self.list.adding.is_some() {
+            self.show_page(SIGN_IN);
+        } else {
+            self.dialog = Some(Dialog { kind: kind.to_owned(), ..Dialog::default() });
+        }
+    }
+
+    /// Adding an account of `service` with `registration` in `mode`: the service's sign-in in
+    /// the browser at once, and the page that waits for it. While another adding waits, its page.
+    fn add_account(&mut self, service: CloudService, registration: &AppRegistration, mode: &str, commands: &mut Vec<Command>) {
         if self.list.adding.is_none() {
             self.list.clear_failed_sign_in();
-            let effects = self.list.add_account(registration, mode);
+            let effects = self.list.add_account(service, registration, mode);
             self.list_effects(effects, commands);
         }
         self.show_page(SIGN_IN);
@@ -851,8 +871,12 @@ impl App {
         commands.push(Command::Save(self.desktop.clone()));
     }
 
-    fn open_dialog(&mut self, kind: String, commands: &mut Vec<Command>) {
+    fn open_dialog(&mut self, mut kind: String, commands: &mut Vec<Command>) {
         let account = self.current_path();
+        // Change… of an account whose app registration has a secret asks for it too.
+        if kind == APP_REGISTRATION && self.current().is_some_and(|record| app_registration::has_secret(record.account.service)) {
+            kind = GOOGLE_REGISTRATION.to_owned();
+        }
         // A question about what leaves the folder behind first reads what is not uploaded.
         if kind == "anotherFolder" || kind == "disconnect" {
             self.on_current(commands, |record| record.read_unsent(UnsentPurpose::Prompt));
@@ -907,9 +931,10 @@ impl App {
     pub fn registration_check(&self, typed: &AppRegistration) -> app_registration::Check {
         let Some(dialog) = &self.dialog else { return app_registration::Check::default() };
         match dialog.kind.as_str() {
-            OWN_APPLICATION => app_registration::check(typed, None),
-            APP_REGISTRATION => match dialog.account.as_ref().and_then(|path| self.list.record(path.as_str())) {
-                Some(record) => app_registration::check(typed, Some(&record.account.registration)),
+            OWN_APPLICATION => app_registration::check(typed, None, CloudService::OneDrive),
+            GOOGLE_DRIVE => app_registration::check(typed, None, CloudService::GoogleDrive),
+            APP_REGISTRATION | GOOGLE_REGISTRATION => match dialog.account.as_ref().and_then(|path| self.list.record(path.as_str())) {
+                Some(record) => app_registration::check(typed, Some(&record.account.registration), record.account.service),
                 None => app_registration::Check::default(),
             },
             _ => app_registration::Check::default(),

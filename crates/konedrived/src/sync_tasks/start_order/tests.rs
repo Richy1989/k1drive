@@ -14,7 +14,7 @@ use crate::mount::item_fixture::{ItemFixture, DRIVE_ID};
 use crate::status::snapshot::ScanState;
 use crate::sync_parts::running_steps::StepClass;
 use crate::sync_parts::sending_holds::SendingHold;
-use crate::sync_tasks::tests::{block_on_paused_clock, make_kept_parts, make_start_input, stop, wait_until};
+use crate::sync_tasks::tests::{block_on_paused_clock, make_kept_parts, make_start_input, make_start_input_over, stop, wait_until};
 
 fn drive(id: &str) -> DriveId {
     DriveId::new(id).expect("a drive id")
@@ -396,6 +396,26 @@ fn a_folder_whose_drive_is_not_known_is_not_mounted() {
         let (store, origin) = open_folder_store(&path).await.unwrap();
         assert_eq!(origin, StoreOrigin::Kept, "it was made by the refused start");
         tokio::time::timeout(std::time::Duration::from_secs(10), store.close()).await.expect("nobody else holds it");
+    });
+}
+
+/// Google Drive's rule, in a store made now: the start is refused at the drive's check, which
+/// comes after the rule is written.
+#[test]
+fn the_store_takes_the_drives_rule_of_names_at_the_start_before_the_drive_is_checked() {
+    let fixture = ItemFixture::new();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("tree.db");
+    fixture.runtime().block_on(async {
+        let google = crate::fake_google_drive::FakeGoogleDrive::start().await;
+        let mut input = make_start_input_over(&fixture, crate::cloud_service::DriveConnection::GoogleDrive(google.client()));
+        input.tree_db = path.clone();
+
+        let refused = start_folder_sync(input).await.err().expect("the start is refused");
+
+        assert!(matches!(refused.refusal, StartRefusal::DriveNotKnown), "{:?}", refused.refusal);
+        let rule = TreeStore::open(&path).unwrap().name_rule().unwrap();
+        assert_eq!(rule, konedrive_cloud::NameRule::NotUnique);
     });
 }
 

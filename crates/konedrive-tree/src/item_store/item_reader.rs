@@ -286,6 +286,16 @@ impl ItemReader<'_> {
         item_row::list_unsent(self.conn(), after, limit)
     }
 
+    /// The rule the store folds names by.
+    pub fn name_rule(&self) -> Result<konedrive_cloud::NameRule, TreeError> {
+        crate::meta::name_rule(self.conn())
+    }
+
+    /// `name` folded by the store's rule: what the rows of a name are found by.
+    pub fn fold(&self, name: &OsStr) -> Result<FoldedName, TreeError> {
+        Ok(FoldedName::of(name, self.name_rule()?))
+    }
+
     /// The items that have `name`, as the cloud compares names, in `directory` in the
     /// folder. Called by the mount's write operations, which refuse nothing by it, and by
     /// a step towards the cloud that looks for the holder of a name.

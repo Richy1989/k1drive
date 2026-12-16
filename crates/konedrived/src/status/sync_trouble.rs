@@ -28,8 +28,6 @@ pub(crate) enum CycleError {
     Cancelled,
 }
 
-impl std::error::Error for CycleError {}
-
 impl CycleError {
     /// Trouble that stops the folder until someone acts.
     pub(crate) fn blocking(&self) -> bool {

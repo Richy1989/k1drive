@@ -42,7 +42,7 @@ mod window_view;
 slint::include_modules!();
 
 const HELP: &str = "Usage: konedrive [--background]\n\n\
-    KOneDrive: OneDrive in your file manager.\n\n\
+    KOneDrive: OneDrive and Google Drive in your file manager.\n\n\
     Options:\n  --background  Start in the system tray without showing the window.\n  --version     Show the version.\n  --help        Show this help.\n";
 
 fn main() -> std::process::ExitCode {

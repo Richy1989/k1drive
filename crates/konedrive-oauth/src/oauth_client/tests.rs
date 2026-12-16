@@ -14,7 +14,8 @@ fn endpoints_under(base: &str) -> OAuthEndpoints {
         issuer: "Microsoft",
         authorization: base.join("authorize").unwrap(),
         token: base.join("token").unwrap(),
-        device_authorization: base.join("devicecode").unwrap(),
+        device_authorization: Some(base.join("devicecode").unwrap()),
+        parameters: AuthorizationParameters { every: &[("response_mode", "query")], picker: &[("prompt", "select_account")], pinned: &[("prompt", "login")] }, refresh_names_scope: true,
     }
 }
 
@@ -136,4 +137,56 @@ async fn server_errors_are_transient() {
 async fn a_token_endpoint_that_does_not_answer_is_unreachable() {
     let client = OAuthClient::new(HttpClient::direct(), endpoints_under("http://127.0.0.1:9/common/oauth2/v2.0/"), "cid".into(), READ_ONLY);
     assert!(matches!(client.refresh("RT").await, Err(OAuthError::Unreachable(message)) if message.starts_with("cannot reach Microsoft")));
+}
+
+/// A client secret, where the app registration has one, goes with the code exchange and every
+/// refresh; a client without one sends none.
+#[tokio::test]
+async fn a_client_secret_goes_with_the_exchange_and_the_refresh() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/common/oauth2/v2.0/token"))
+        .and(body_string_contains("client_secret=the-secret"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"access_token": "AT", "expires_in": 3600, "refresh_token": "RT"})))
+        .expect(2)
+        .mount(&server)
+        .await;
+    let client = mock_client(&server).with_client_secret("the-secret".into());
+    client.exchange_code("code", "verifier", "http://127.0.0.1:1").await.unwrap();
+    client.refresh("RT").await.unwrap();
+
+    let without = MockServer::start().await;
+    mock_token(&without, 200, json!({"access_token": "AT", "expires_in": 3600})).await;
+    mock_client(&without).refresh("RT").await.unwrap();
+    let sent = without.received_requests().await.unwrap();
+    assert!(!String::from_utf8_lossy(&sent[0].body).contains("client_secret"), "no secret is sent without one");
+}
+
+/// A refresh names the client's scope where the service takes one, and none where it does
+/// not (Google's).
+#[tokio::test]
+async fn a_refresh_names_the_scope_only_where_the_service_takes_one() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/common/oauth2/v2.0/token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"access_token": "AT", "expires_in": 3600})))
+        .expect(2)
+        .mount(&server)
+        .await;
+    mock_client(&server).refresh("RT").await.unwrap();
+    let mut endpoints = endpoints_under(&format!("{}/common/oauth2/v2.0/", server.uri()));
+    endpoints.refresh_names_scope = false;
+    OAuthClient::new(HttpClient::direct(), endpoints, "cid".into(), READ_ONLY).refresh("RT").await.unwrap();
+    let sent = server.received_requests().await.unwrap();
+    let bodies: Vec<bool> = sent.iter().map(|request| String::from_utf8_lossy(&request.body).contains("scope=")).collect();
+    assert_eq!(bodies, [true, false]);
+}
+
+/// A service that offers no device code refuses one with no request.
+#[tokio::test]
+async fn a_service_with_no_device_code_refuses_one_unasked() {
+    let mut endpoints = endpoints_under("http://127.0.0.1:9/common/oauth2/v2.0/");
+    endpoints.device_authorization = None;
+    let client = OAuthClient::new(HttpClient::direct(), endpoints, "cid".into(), READ_ONLY);
+    assert!(matches!(client.request_device_code().await, Err(OAuthError::Rejected { error, .. }) if error == "unsupported_grant_type"));
 }

@@ -6,6 +6,8 @@
 use std::collections::HashMap;
 use std::ffi::OsStr;
 
+use konedrive_cloud::NameRule;
+
 use crate::folded_name::FoldedName;
 use crate::model::{Item, ItemPlace, LocalItemId};
 
@@ -18,6 +20,8 @@ pub(crate) struct PlanItems<'a> {
     shown_in: HashMap<LocalItemId, Vec<LocalItemId>>,
     /// What the cloud has in each directory, by id.
     in_cloud_in: HashMap<LocalItemId, Vec<LocalItemId>>,
+    /// What every name is folded by.
+    rule: NameRule,
 }
 
 fn local_place(item: &Item) -> Option<&ItemPlace> {
@@ -29,8 +33,9 @@ fn cloud_place(item: &Item) -> Option<&ItemPlace> {
 }
 
 impl<'a> PlanItems<'a> {
-    pub(crate) fn of(items: &'a [Item]) -> Self {
-        let mut items_of_plan = Self { by_id: HashMap::new(), by_local_place: HashMap::new(), shown_in: HashMap::new(), in_cloud_in: HashMap::new() };
+    /// The rows `items`, whose names are folded by `rule`.
+    pub(crate) fn of(items: &'a [Item], rule: NameRule) -> Self {
+        let mut items_of_plan = Self { by_id: HashMap::new(), by_local_place: HashMap::new(), shown_in: HashMap::new(), in_cloud_in: HashMap::new(), rule };
         for item in items {
             items_of_plan.by_id.insert(item.local_item_id, item);
             if let Some(place) = local_place(item) {
@@ -43,6 +48,16 @@ impl<'a> PlanItems<'a> {
         }
         items_of_plan.shown_in.values_mut().chain(items_of_plan.in_cloud_in.values_mut()).for_each(|in_directory| in_directory.sort());
         items_of_plan
+    }
+
+    /// `name` folded by the rule of the store the rows are of.
+    pub(crate) fn fold(&self, name: &std::ffi::OsStr) -> FoldedName {
+        FoldedName::of(name, self.rule)
+    }
+
+    /// The rule every name is folded by.
+    pub(crate) fn name_rule(&self) -> NameRule {
+        self.rule
     }
 
     /// How many rows were given.
@@ -78,13 +93,13 @@ impl<'a> PlanItems<'a> {
 
     /// The items the folder shows in `directory` under a name that folds to `name`, by id.
     pub(crate) fn list_shown_with_name(&self, directory: LocalItemId, name: &FoldedName) -> Vec<LocalItemId> {
-        let has_name = |item: &LocalItemId| self.find(*item).and_then(local_place).is_some_and(|place| FoldedName::of(&place.name) == *name);
+        let has_name = |item: &LocalItemId| self.find(*item).and_then(local_place).is_some_and(|place| self.fold(&place.name) == *name);
         self.list_shown_in(directory).iter().copied().filter(has_name).collect()
     }
 
     /// The items the cloud has in `directory` under a name that folds to `name`, by id.
     pub(crate) fn list_in_cloud_with_name(&self, directory: LocalItemId, name: &FoldedName) -> Vec<LocalItemId> {
-        let has_name = |item: &LocalItemId| self.find(*item).and_then(cloud_place).is_some_and(|place| FoldedName::of(&place.name) == *name);
+        let has_name = |item: &LocalItemId| self.find(*item).and_then(cloud_place).is_some_and(|place| self.fold(&place.name) == *name);
         self.list_in_cloud_in(directory).iter().copied().filter(has_name).collect()
     }
 

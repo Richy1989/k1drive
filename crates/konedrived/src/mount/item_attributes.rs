@@ -3,15 +3,17 @@
 //!
 //! **State owned:** none.
 //!
-//! **Answers for:** names, places and attributes are the local version's, with three
-//! exceptions (`docs/design/sync.md` §3): the sync state is a function of the row, and two
+//! **Answers for:** names, places and attributes are the local version's, with four
+//! exceptions (`docs/design/sync.md` §3): the sync state is a function of the row, two
 //! are the backing file's — the blocks a file takes on disk, always, and the size and the
-//! times of a file a program holds open for writing. And the kernel's node id is the local
+//! times of a file a program holds open for writing —, and a web link of the cloud is shown
+//! with no write bit (`docs/design/google-drive.md` §5.3). And the kernel's node id is the local
 //! item id (`docs/design/sync.md` §2.4).
 //!
 //! **Tested without the rest**, the mode and the time; the cases of [`SizeAndTimes`] are
 //! tested through `item_lookup`:
 // test: a_read_only_folder_shows_no_write_bit
+// test: a_web_link_shows_no_write_bit_in_a_folder_that_writes
 // test: a_file_with_its_executable_bit_is_shown_executable_and_a_directory_as_ever
 // test: the_owners_executable_bit_is_all_of_a_mode_that_is_kept
 // test: a_time_before_1970_is_shown_as_it_is
@@ -163,6 +165,8 @@ pub(super) fn to_item_attributes(item: &Item, access_mode: AccessMode, facts: &B
         // A file with no content is a row against the rules: shown empty, never refused.
         (ItemKind::File, SizeAndTimes::OfLocalContent, None) => (0, facts.blocks, (mount_started_at, 0)),
     };
+    // A web link is shown with no write bit: its content is written by no program (`docs/design/google-drive.md` §5.3).
+    let access_mode = if item.is_web_link() { AccessMode::ReadOnly } else { access_mode };
     Some(make_attributes(item.local_item_id, item.kind, access_mode, item.is_executable, size, blocks, to_time(mtime, mtime_nsec)))
 }
 

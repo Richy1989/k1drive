@@ -30,7 +30,7 @@ impl AppStatus {
         match accounts {
             [] => Self {
                 state: State::Offline,
-                tooltip: if service { "No OneDrive account yet" } else { konedrive_text::service::NOT_RUNNING }.to_owned(),
+                tooltip: if service { "No account yet" } else { konedrive_text::service::NOT_RUNNING }.to_owned(),
             },
             [(_, status)] => {
                 let mut tooltip = status.text.clone();

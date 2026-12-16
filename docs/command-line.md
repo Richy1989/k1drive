@@ -20,7 +20,7 @@ the new folder, so it takes the account like any other command.
 ```
 konedrivectl account add --mode read-only       # sign in, in the browser; named by its email
 konedrivectl account add --mode read-write      # the same, for two-way sync
-konedrivectl account list                       # each account's state, mode, registration, folder
+konedrivectl account list                       # each account's service, state, mode, registration, folder
 konedrivectl account rename bob@outlook.com Family
 konedrivectl account remove Family [--yes]      # says what it deleted and what it kept
 konedrivectl status                             # the sign-in state
@@ -30,9 +30,9 @@ konedrivectl login --device-code                # sign in with a code, on any de
 ```
 
 - `account add` needs `--mode`: `read-only`, or `read-write` for two-way sync. The sign-in asks
-  Microsoft for that permission alone. `account mode` changes it later.
-- `account remove` forgets the folder, signs the account out, and deletes its token and its data
-  on this computer. The folder keeps the downloaded files and your own. If changes were not
+  Microsoft or Google for that permission alone. `account mode` changes it later.
+- `account remove` forgets the folder, signs the account out, and deletes its token, a Google
+  Drive's client secret, and its data on this computer. The folder keeps the downloaded files and your own. If changes were not
   uploaded, it says how many and asks first. `--yes` skips the question.
 - Over SSH or without a browser here, add `--device-code` to `account add`, `login`,
   `account mode read-write` or `account app-registration`. The command prints a code and an
@@ -48,12 +48,26 @@ konedrivectl account app-registration --client-id <id> [--tenant <tenant>]   # c
 konedrivectl account app-registration --konedrive          # back to KOneDrive's own
 ```
 
+**Google Drive** signs in with your own app registration alone
+([google-app-registration.md](google-app-registration.md)):
+
+```
+konedrivectl account add --service google-drive --client-id <id> --mode <mode>
+konedrivectl account app-registration --client-id <id>     # another client, or a new secret
+```
+
+Each asks for the client secret without showing it, or reads it as the first line of standard
+input when that is no terminal. `--tenant`, `--device-code` and `--konedrive` are OneDrive's.
+Its sign-in ends at this computer's `127.0.0.1`: over SSH, see
+[Without a desktop](user-guide.md#without-a-desktop). `account list` names each account's
+service, and `status` has a `Service:` line.
+
 ## The folder
 
 ```
 konedrivectl sync register ~/OneDrive           # bind an empty folder to the account
 konedrivectl sync status                        # the folder and its state
-konedrivectl sync refresh                       # ask OneDrive for changes now
+konedrivectl sync refresh                       # ask the cloud for changes now
 konedrivectl sync forget [--yes]                # unbind it; the files stay as they are
 ```
 
@@ -165,7 +179,8 @@ password. `secret-service`, the default, is the desktop's wallet, such as KWalle
 without a desktop, which has no wallet ([user-guide.md](user-guide.md#without-a-desktop)). A
 switch moves nothing: it deletes the secrets from where they were, every account is signed out and
 signs in again with `login`, and the manual proxy's password is given again with
-`settings proxy manual --user <name>`. What it could not delete, it says, and the service tries
+`settings proxy manual --user <name>`. A Google Drive account gives its client secret again with
+`account app-registration --client-id <its client ID>`, which signs it in. What it could not delete, it says, and the service tries
 again at its next start. A switch to a Secret Service that does not answer is refused, and nothing
 changes.
 

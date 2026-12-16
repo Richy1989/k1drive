@@ -1,12 +1,13 @@
 # Using KOneDrive
 
-KOneDrive shows your OneDrive as a folder. Every file is there at its real size, and downloads
-when you open it. To do the same tasks in a terminal, see [command-line.md](command-line.md).
+KOneDrive shows your OneDrive or Google Drive as a folder. Every file is there at its real size,
+and downloads when you open it. To do the same tasks in a terminal, see [command-line.md](command-line.md).
 
 ## Quick start
 
 1. [Install](#install) the packages, or run the AppImage.
-2. Open **KOneDrive** from the launcher, and choose **Sign In…**.
+2. Open **KOneDrive** from the launcher, and choose **Add OneDrive…**. For a Google Drive, see
+   [Google Drive](#google-drive) first.
 3. Choose **Read-only** or **Two-way sync**. Read-only never changes your OneDrive. Two-way sync
    uploads what you change in the folder. You can switch later.
 4. Choose **Sign In…**, and sign in to Microsoft in your browser.
@@ -218,7 +219,11 @@ nothing of a desktop. [`konedrivectl`](command-line.md) does what the window doe
    konedrivectl sync register ~/OneDrive
    ```
 
-   For two-way sync, use `--mode read-write`.
+   For two-way sync, use `--mode read-write`. A Google Drive has no code: its sign-in ends at
+   this machine's `127.0.0.1`, at the port the printed address names
+   (`redirect_uri=http%3A%2F%2F127.0.0.1%3A<port>`). Over SSH, forward that port with
+   `ssh -L <port>:127.0.0.1:<port>`, then open the address in your browser
+   ([Google Drive](#google-drive)).
 4. See what the service does: `konedrivectl status`, `konedrivectl sync activity`,
    `konedrivectl sync upload-queue`, `konedrivectl sync conflicts`, and its log,
    `journalctl --user -u konedrived`.
@@ -226,9 +231,9 @@ nothing of a desktop. [`konedrivectl`](command-line.md) does what the window doe
 **Where the sign-in is kept.** On a desktop, in its wallet, such as KWallet or GNOME Keyring.
 After `konedrivectl settings secret-store files`, the service keeps each account's sign-in, and the
 manual proxy's password, in files only you can read, under `~/.local/state/konedrive/`. Root, and
-anyone who can read your files, can use them to reach your OneDrive: on a machine you share, keep
-that in mind. A switch moves nothing: each account signs in again, and the manual proxy's password
-is given again ([the command line](command-line.md#where-the-sign-in-is-kept)). If you edit
+anyone who can read your files, can use them to reach your OneDrive or Google Drive: on a machine
+you share, keep that in mind. A switch moves nothing: each account signs in again, a Google Drive
+with its client secret, and the manual proxy's password is given again ([the command line](command-line.md#where-the-sign-in-is-kept)). If you edit
 `secret_store` in `~/.config/konedrive/config.toml` by hand and the service does not know the
 value, it reads and deletes no sign-in until you choose the store your sign-ins are in:
 `konedrivectl settings secret-store files` on a machine without a desktop, or `secret-service` on
@@ -243,9 +248,11 @@ space. Closing the window does not stop syncing: the service syncs without it.
 
 ![The Status page](screenshots/status.png)
 
-The sidebar lists your accounts. Each shows its state, the number of issues, and how full its
-OneDrive is: the bar turns amber at 90% and red when it is full. Click an account to show it.
-**Add Account** under the list adds one more, with KOneDrive's app registration or with your own.
+The sidebar lists your accounts, each named by its service and its name, such as "OneDrive —
+Personal". Each shows its state, the number of issues, and how full its drive is: the bar turns
+amber at 90% and red when it is full. Click an account to show it. **Add Account** under the list
+adds one more: **Add OneDrive…**, **Add OneDrive with Own Application…**, or **Add Google
+Drive…**.
 Each account needs its own empty folder, and one folder cannot be inside another.
 
 Above the page are the account's **Sync Now**, **Pause** and **Open Folder**, and its tabs:
@@ -315,35 +322,37 @@ Kerberos are not supported.
 
 ![The Account Settings page](screenshots/account-settings.png)
 
-On Account Settings, **Use Another Folder…** moves your OneDrive to a new empty folder.
+On Account Settings, **Use Another Folder…** moves the account to a new empty folder.
 **Disconnect This Account…** also signs the account out and forgets it here. Either way, the old
-folder keeps the downloaded files and your own, as plain files. Nothing in OneDrive is deleted.
+folder keeps the downloaded files and your own, as plain files. Nothing in the cloud is deleted.
 Changes not uploaded yet stay only on this computer, and the window says how many first.
 
 ## Dolphin
 
-Every file and folder in the OneDrive folder has an emblem. A folder's emblem covers everything
+Every file and folder in an account's folder has an emblem. A folder's emblem covers everything
 in it, at any depth.
 
 | Emblem | A file | A folder |
 |---|---|---|
-| <img src="../dolphin/icons/online-only.svg" width="20" alt="Cloud"> | Only in OneDrive | Something in it is only in OneDrive, or it is empty |
+| <img src="../dolphin/icons/online-only.svg" width="20" alt="Cloud"> | Only in the cloud | Something in it is only in the cloud, or it is empty |
 | <img src="../dolphin/icons/locally-available.svg" width="20" alt="Check"> | Downloaded | Everything in it is downloaded |
 | <img src="../dolphin/icons/kept-on-device.svg" width="20" alt="Filled check"> | Always kept here | Always kept here, with everything in it |
 | <img src="../dolphin/icons/partly-kept.svg" width="20" alt="Half-filled check"> | — | Kept, except some items, and all downloaded |
-| <img src="../dolphin/icons/partly-kept-online-only.svg" width="20" alt="Cloud half filled green"> | — | Kept, except some items, and something is only in OneDrive |
+| <img src="../dolphin/icons/partly-kept-online-only.svg" width="20" alt="Cloud half filled green"> | — | Kept, except some items, and something is only in the cloud |
 | <img src="../dolphin/icons/syncing.svg" width="20" alt="Arrows"> | Downloading or uploading, or waiting to | Something in it is downloading or uploading |
 | <img src="../dolphin/icons/upload-blocked.svg" width="20" alt="Red cross"> | Cannot be uploaded | Something in it cannot be uploaded |
 
-Right-click a file or folder. Under **OneDrive**:
+Right-click a file or folder. Under **OneDrive**, or **Google Drive**:
 
 - **Always Keep on This Device** downloads it and keeps it, with what comes into a folder later.
   Untick it to stop keeping the item. What is downloaded stays.
 - **Free Up Space** makes it online-only again, and stops keeping it.
-- **Open in OneDrive** opens its page on the web, to share it or see its versions.
+- **Open in OneDrive**, or **Open in Google Drive**, opens its page on the web, to share it or see
+  its versions.
 - **Version History…** lists the earlier versions OneDrive keeps of one file, and restores one.
+  It is not offered for a Google Drive file: see its versions on the web.
 
-Previews of images, videos, PDFs, office documents and EPUB books come from OneDrive, and download
+Previews of images, videos, PDFs, office documents and EPUB books come from the cloud, and download
 nothing. This needs **Previews without downloading** on Account Settings, which is on at first.
 Other previews, and any at the largest zoom, download the file. To avoid that, turn previews off
 in the folder: **View → Show Previews**.
@@ -360,7 +369,7 @@ in the folder: **View → Show Previews**.
 
 ## Uploading and deleting
 
-A read-only account refuses changes. To upload them, turn on **Two-way sync** on OneDrive
+A read-only account refuses changes. To upload them, turn on **Two-way sync** on Account
 Settings, and allow it in your browser. If your organization does not allow it, the account stays
 read-only, and Status says why. With two-way sync, what you add, change, rename, move or delete in
 the folder happens in OneDrive too.
@@ -446,6 +455,20 @@ open for writing goes up once the program closes it.
 - **An edit made on another device, or saved here, just as you restore a version is not the file's
   content.** When OneDrive keeps a version of each save, the edit is among the file's versions:
   restore it from there. [F305](limitations/F305.md)
+- **A Google Docs, Sheets or Slides file opens in the browser, and refuses changes.** It is a link
+  to its page: the content stays in Google Drive. Edit it there; rename, move or delete it here as
+  any file. [F307](limitations/F307.md)
+- **A file shows as `Report (2).docx` though Google Drive names it `Report.docx`.** Google Drive
+  holds two items of that name in that folder. Rename one, here or in Google Drive.
+  [F308](limitations/F308.md)
+- **A change made in Google Drive takes up to a minute to come here.** Google tells changes at once
+  only to a server on the internet or to a Google Cloud project of your own with billing turned on.
+  **Sync Now** on Status brings it at once. [F309](limitations/F309.md)
+- **An edit made in Google Drive just as you save the file here is overwritten.** Find it among
+  the file's versions in Google Drive on the web. [F306](limitations/F306.md)
+- **Something in Google Drive is not in the folder**: shared drives, "Shared with me", names with a
+  `/`, very long names. Issues lists what it found. Use Google Drive on the web.
+  [F310](limitations/F310.md)
 
 ## Troubleshooting
 
@@ -486,6 +509,30 @@ Look in [Known problems](#known-problems) first. Then open an
 For a problem with the window, choose **Quit KOneDrive** in Settings, run `konedrive` in a
 terminal, and copy what it prints. Logs name your files: check what you paste. Report a security
 problem privately, as [SECURITY.md](../SECURITY.md) says.
+
+## Google Drive
+
+KOneDrive signs in to Google Drive only with an app registration you make yourself, once, in
+Google Cloud: [google-app-registration.md](google-app-registration.md) says how, in four steps.
+Then choose **Add Google Drive…** under **Add Account**, or on the first page, and fill in its
+**Client ID** and **Client secret**. From a terminal:
+`konedrivectl account add --service google-drive --client-id <id> --mode <mode>`.
+
+The folder is your **My Drive**. Everything this guide says of OneDrive holds for it, but:
+
+- **Google Docs, Sheets and Slides** are links: opening one opens it in the browser.
+  [F307](limitations/F307.md)
+- **Deleting** sends the item to Google Drive's trash. Restore it from there.
+- **Version History…** is not offered: see a file's versions on the web.
+- **The space shown** is your Google account's, Gmail and Google Photos included.
+- **A change made in Google Drive** comes within a minute. [F309](limitations/F309.md)
+- **Shared drives and "Shared with me"** are not in the folder. [F310](limitations/F310.md)
+
+If Google shows an error instead of its sign-in, or Status says the Google Drive API is not
+enabled, see [If the sign-in fails](google-app-registration.md#if-the-sign-in-fails). After a
+change of the secret store, a Google Drive account asks for its client secret again: choose
+**Change…** beside **App registration** on Account Settings, and give the same client ID and
+secret.
 
 ## Your own app registration
 

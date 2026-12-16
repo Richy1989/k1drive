@@ -4,7 +4,7 @@ use std::time::Duration;
 use konedrived::account::secret::SecretStores;
 use konedrived::daemon::manager::Options;
 use konedrived::config::Paths;
-use konedrive_onedrive::sign_in::Endpoints;
+use konedrived::cloud_service::ServiceEndpoints;
 use konedrived::daemon::stop;
 use konedrived::desktop::baloo::Baloo;
 use futures_util::FutureExt;
@@ -40,7 +40,7 @@ async fn main() -> anyhow::Result<()> {
     let mut signals = stop::Signals::install()?;
     let paths = Paths::from_xdg()?;
     let options = Options {
-        endpoints: Endpoints::microsoft(),
+        endpoints: ServiceEndpoints::real(),
         // The Secret Service and the files: `config.toml` says which (`docs/design/accounts.md` §9).
         secret_stores: SecretStores::new(&paths),
         sign_in_timeout: SIGN_IN_TIMEOUT,

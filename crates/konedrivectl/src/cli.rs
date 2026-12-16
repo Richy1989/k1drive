@@ -42,12 +42,12 @@ pub(crate) enum Cmd {
         #[command(subcommand)]
         command: SettingsCmd,
     },
-    /// Sign an account that is signed out in again with its Microsoft account
+    /// Sign an account that is signed out in again with its Microsoft or Google account
     ///
     /// It adds no account: `account add` does. The sign-in page's address is
     /// printed; it is also opened in the browser with xdg-open, but only when stdout is a
     /// terminal and KONEDRIVE_NO_BROWSER is not set. With --device-code the sign-in is on
-    /// any device, with a code.
+    /// any device, with a code, for a OneDrive account alone.
     Login {
         #[arg(long, help = DEVICE_CODE_HELP)]
         device_code: bool,
@@ -74,28 +74,38 @@ pub(crate) enum Cmd {
 pub(crate) enum AccountCmd {
     /// List every account: id, label, email, sign-in state, mode, and folder with its state
     List,
-    /// Add an account by signing in to OneDrive; it is named by its email
+    /// Add an account by signing in to OneDrive or Google Drive; it is named by its email
     ///
     /// --mode says how the account syncs: read-only, or read-write, which uploads what is
-    /// changed in its folder. The sign-in asks Microsoft for that permission alone; `account
-    /// mode` changes it later.
+    /// changed in its folder. The sign-in asks Microsoft or Google for that permission alone;
+    /// `account mode` changes it later.
     ///
     /// The sign-in page's address is printed; it is also opened in the browser with xdg-open,
     /// but only when stdout is a terminal and KONEDRIVE_NO_BROWSER is not set. With
     /// --device-code the sign-in is on any device, with a code: over SSH, or with no browser
-    /// here. Nothing is added unless the sign-in succeeds, and a OneDrive account that is
-    /// added already is not added again. `account rename` gives the account another label.
+    /// here. Nothing is added unless the sign-in succeeds, and an account that is added
+    /// already is not added again. `account rename` gives the account another label.
     ///
     /// With --client-id the account signs in with your own app registration until `account
     /// app-registration` changes it; making one: docs/user-guide.md, "Your own app
     /// registration".
+    ///
+    /// --service google-drive adds a Google Drive account, which signs in with your own app
+    /// registration alone, an OAuth client of type Desktop app made in Google Cloud's console
+    /// (docs/google-app-registration.md): --client-id is its client ID, and its client secret
+    /// is asked for in the terminal without being shown, or read as the first line of
+    /// standard input when that is no terminal. --tenant and --device-code are Microsoft's.
     Add {
         /// How the account syncs: read-only, or read-write
         #[arg(long, value_parser = ["read-only", "read-write"])]
         mode: String,
-        /// Add the account with your own app registration in Microsoft Entra: its Application
-        /// (client) ID. The account keeps it until `account app-registration` changes it;
-        /// without it, KOneDrive's own
+        /// The account's cloud drive service
+        #[arg(long, value_parser = ["onedrive", "google-drive"], default_value = "onedrive")]
+        service: String,
+        /// Add the account with your own app registration: for OneDrive, its Application
+        /// (client) ID in Microsoft Entra, and the account keeps it until `account
+        /// app-registration` changes it, KOneDrive's own without it; for Google Drive, the client
+        /// ID of its OAuth client
         #[arg(long, value_name = "ID")]
         client_id: Option<String>,
         #[arg(long, value_name = "TENANT", requires = "client_id", help = TENANT_HELP)]
@@ -115,23 +125,24 @@ pub(crate) enum AccountCmd {
     },
     /// Remove an account: forget its folder, sign it out, delete its token and cached data
     ///
-    /// Asks only when changes were not sent to OneDrive: they stay only on this computer
-    /// (`--yes` skips the question). Deleted: the refresh token, the cached name and quota, the list of
-    /// OneDrive items, the activity and the conflicts list. Kept: what the folder holds on
+    /// Asks only when changes were not sent to the cloud: they stay only on this computer
+    /// (`--yes` skips the question). Deleted: the refresh token, a Google Drive account's client
+    /// secret, the cached name and quota, the list of the cloud's items, the activity and the
+    /// conflicts list. Kept: what the folder holds on
     /// this computer — the files that were downloaded and your own (a file that was never
     /// downloaded is not there).
     Remove {
         /// The account: its id, label or email
         #[arg(value_name = "ACCOUNT", allow_hyphen_values = true)]
         named: String,
-        /// Do not ask: go on also with changes that were not sent to OneDrive
+        /// Do not ask: go on also with changes that were not sent to the cloud
         #[arg(long)]
         yes: bool,
     },
     /// Show the account's mode, or switch it to read-only or read-write
     ///
     /// read-write signs in again, in the browser as `login` does or with --device-code on any
-    /// device, asking Microsoft for permission to change the account's files, and waits;
+    /// device, asking Microsoft or Google for permission to change the account's files, and waits;
     /// nothing changes until that permission is granted. read-only needs no sign-in; while
     /// changes made here are not sent, the account sends them first and switches by itself,
     /// unless --force. read-write cancels a switch to read-only that waits.
@@ -149,11 +160,14 @@ pub(crate) enum AccountCmd {
     /// Show the app registration the account signs in with, or change it
     ///
     /// A change signs in again, in the browser as `login` does or with --device-code on any
-    /// device, with the new registration, and waits. Nothing changes unless that sign-in reaches this account's own OneDrive; its
-    /// folder, its files and the changes not yet sent stay as they are.
+    /// device, with the new registration, and waits. Nothing changes unless that sign-in
+    /// reaches this account's own drive; its folder, its files and the changes not yet sent
+    /// stay as they are. A Google Drive account changes to another OAuth client of its own
+    /// alone: --client-id, and its client secret, asked for as `account add` asks.
     #[command(group = clap::ArgGroup::new("change").args(["client_id", "konedrive"]))]
     AppRegistration {
-        /// Change to your own app registration in Microsoft Entra: its Application (client) ID
+        /// Change to your own app registration: its Application (client) ID in Microsoft Entra,
+        /// or the client ID of a Google Drive account's OAuth client
         #[arg(long, value_name = "ID", conflicts_with = "konedrive")]
         client_id: Option<String>,
         #[arg(long, value_name = "TENANT", requires = "client_id", help = TENANT_HELP)]
@@ -260,19 +274,19 @@ pub(crate) enum FolderCmd {
     Register { path: String },
     /// Forget the account's folder (local files are left as they are)
     ///
-    /// Changes that were not sent to OneDrive stay only on this computer: with any, it
+    /// Changes that were not sent to the cloud stay only on this computer: with any, it
     /// says how many and asks whether to go on.
     Forget {
         /// Do not ask: go on also with changes that were not sent
         #[arg(long)]
         yes: bool,
     },
-    /// List what is in OneDrive but not in the folder, and why
+    /// List what is in the cloud but not in the folder, and why
     Skipped,
-    /// Ask OneDrive for changes now
+    /// Ask the cloud for changes now
     Refresh,
     /// Show what happened lately, newest first: downloads, free-ups, changes
-    /// from OneDrive, conflicts, failures
+    /// from the cloud, conflicts, failures
     Activity {
         /// How many events to show (the daemon keeps the last 200)
         #[arg(long, default_value_t = 20)]
@@ -286,7 +300,7 @@ pub(crate) enum FolderCmd {
         #[arg(long)]
         all: bool,
     },
-    /// Pause syncing: nothing is uploaded and OneDrive is not asked for changes.
+    /// Pause syncing: nothing is uploaded and the cloud is not asked for changes.
     /// Opening a file still downloads it
     Pause {
         /// How long: `30m`, `2h`, `1d`, `1h30m`; until `sync resume` without it
@@ -303,7 +317,7 @@ pub(crate) enum FolderCmd {
         #[arg(long)]
         all: bool,
     },
-    /// Show or change whether OneDrive's thumbnails of images, videos, PDFs and office
+    /// Show or change whether the cloud's thumbnails of images, videos, PDFs and office
     /// documents are downloaded. Off, Dolphin downloads a cloud-only file in full to show its
     /// preview while its previews are on
     Thumbnails {
@@ -330,7 +344,7 @@ pub(crate) enum FolderCmd {
         all: bool,
     },
     /// List your changed versions that were kept when the file changed or was
-    /// removed in OneDrive: moved out of the way, or kept as a copy beside it
+    /// removed in the cloud: moved out of the way, or kept as a copy beside it
     Conflicts,
     /// Take a conflict off the list; the file itself stays where it is
     Dismiss {
@@ -377,7 +391,7 @@ pub(crate) enum PathCmd {
         #[arg(required = true)]
         paths: Vec<String>,
     },
-    /// Open the page of a file or folder in OneDrive's web interface, where it can be
+    /// Open the page of a file or folder in its cloud's web interface, where it can be
     /// shared and its versions seen; the account's folder itself opens the drive. The
     /// address is printed either way. The path decides the account
     Open {
@@ -387,7 +401,7 @@ pub(crate) enum PathCmd {
         print: bool,
     },
     /// List the versions OneDrive keeps of a file, newest first: the first is its current
-    /// content. The path decides the account
+    /// content. The path decides the account; a Google Drive file's are not shown yet
     // A revision is what OneDrive, and every text here, calls a version: `version` names a
     // version of an item in the store.
     #[command(name = "versions")]

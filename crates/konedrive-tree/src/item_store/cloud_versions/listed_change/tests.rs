@@ -26,6 +26,8 @@ fn stamped(confirmed_at_count: u64, cloud_item_tag: Option<&str>) -> Item {
         confirmed_at_count,
         unsent_since: None,
         is_executable: false,
+        duplicate_number: None,
+        cloud_web_link_extension: None,
     }
 }
 
@@ -56,6 +58,7 @@ fn listed_file(item_id: &str, parent_id: Option<&str>, item_tag: &str) -> Listed
         item_tag: Some(item_tag.into()),
         mime: None,
         placement: Placement::Placed,
+        web_link_extension: None,
     }
 }
 

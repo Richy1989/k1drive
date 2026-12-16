@@ -4,6 +4,8 @@ use konedrive_dbus::overall::{Reason, State};
 use konedrive_dbus::rows::Conflict;
 use zbus::zvariant::{OwnedObjectPath, Value};
 
+use konedrive_text::CloudService;
+
 use super::*;
 use crate::account_connection::{AccountCall, AccountEvent};
 use crate::app_registration::AppRegistration;
@@ -80,6 +82,7 @@ fn an_account_added_is_shown_with_the_dialog_that_picks_its_folder() {
     assert!(app.action(Action::AddAccount, Instant::now()).is_empty());
     let commands = app.action(Action::AddInMode(READ_WRITE.into()), Instant::now());
     assert!(commands.contains(&Command::Call(Call::Daemon(DaemonCall::SignIn {
+        service: CloudService::OneDrive,
         attempt: 1,
         registration: AppRegistration::default(),
         mode: READ_WRITE.into()
@@ -99,7 +102,7 @@ fn an_account_added_is_shown_with_the_dialog_that_picks_its_folder() {
 const OWN: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
 
 fn own(tenant: &str) -> AppRegistration {
-    AppRegistration { client_id: OWN.into(), tenant: tenant.into() }
+    AppRegistration { client_id: OWN.into(), tenant: tenant.into(), secret: String::new() }
 }
 
 /// Adding an account asks how it syncs before its sign-in: Sign In… starts the sign-in in the mode
@@ -108,7 +111,7 @@ fn own(tenant: &str) -> AppRegistration {
 #[test]
 fn a_onedrive_is_added_in_the_mode_chosen() {
     let fresh = || app(&[FIRST]);
-    let sign_in = |mode: &str| vec![Command::Call(Call::Daemon(DaemonCall::SignIn { attempt: 1, registration: AppRegistration::default(), mode: mode.into() }))];
+    let sign_in = |mode: &str| vec![Command::Call(Call::Daemon(DaemonCall::SignIn { service: CloudService::OneDrive, attempt: 1, registration: AppRegistration::default(), mode: mode.into() }))];
     let asked = Dialog { kind: MODE_CHOICE.into(), registration: Some(AppRegistration::default()), ..Dialog::default() };
     // Sign In… of no open question starts nothing.
     let mut app = fresh();
@@ -166,6 +169,7 @@ fn a_onedrive_is_added_with_an_app_registration_of_the_users_own() {
     assert_eq!(
         commands,
         vec![Command::Call(Call::Daemon(DaemonCall::SignIn {
+            service: CloudService::OneDrive,
             attempt: 1,
             registration: own("contoso.onmicrosoft.com"),
             mode: READ_WRITE.into()
@@ -211,7 +215,7 @@ fn try_again_asks_the_failed_sign_in_again() {
     let commands = app.action(Action::RetrySignIn, Instant::now());
     assert_eq!(
         commands,
-        vec![Command::Call(Call::Daemon(DaemonCall::SignIn { attempt: 2, registration: own("contoso.onmicrosoft.com"), mode: READ_ONLY.into() }))]
+        vec![Command::Call(Call::Daemon(DaemonCall::SignIn { service: CloudService::OneDrive, attempt: 2, registration: own("contoso.onmicrosoft.com"), mode: READ_ONLY.into() }))]
     );
     assert_eq!(app.dialog, None);
     assert!(app.list.failed_sign_in.is_none());

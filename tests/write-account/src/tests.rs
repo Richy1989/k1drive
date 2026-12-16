@@ -9,6 +9,7 @@ use konedrived::config::{Config, DriveId};
 use konedrive_onedrive::drive::{DriveClient, UploadTarget};
 use konedrive_oauth::token::StaticToken;
 use konedrive_proxy::http_client::HttpClient;
+use reqwest::header::{self as http_header, HeaderMap};
 use reqwest::Method;
 use serde_json::{json, Value};
 use url::Url;
@@ -16,7 +17,8 @@ use wiremock::matchers::{header, method, path, query_param, query_param_is_missi
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::args::{read_config, read_token, Args};
-use crate::guard::{Caps, Forward, Guard, Request, Target, CLEANUP_RESERVE, MIB, TOP};
+use crate::guard::{Caps, Guard, CLEANUP_RESERVE, MIB, TOP};
+use crate::proxy::{Forward, Request, Target};
 use crate::harness::{self, Ended, Options};
 use crate::{checks, proxy};
 
@@ -277,11 +279,13 @@ async fn a_large_test_drive_is_still_held_to_guard_1() {
 // Guards 3 and 4, on the guard itself.
 
 fn graph<'a>(method: &'a Method, rel: &'a str, query: Option<&'a str>, body: &'a [u8]) -> Request<'a> {
-    Request { method, target: Target::Graph { rel, query }, body, content_range: None }
+    Request { method, target: Target::Api { rel, query }, body, headers: Box::leak(Box::default()) }
 }
 
 fn fragment<'a>(key: &'a str, range: &'a str, body: &'a [u8]) -> Request<'a> {
-    Request { method: &Method::PUT, target: Target::Upload { key }, body, content_range: Some(range) }
+    let mut headers = HeaderMap::new();
+    headers.insert(http_header::CONTENT_RANGE, range.parse().unwrap());
+    Request { method: &Method::PUT, target: Target::Upload { key }, body, headers: Box::leak(Box::new(headers)) }
 }
 
 fn folder_body(name: &str, behaviour: &str) -> String {
@@ -296,11 +300,11 @@ fn armed(caps: Caps) -> Guard {
     guard.learn(&Method::GET, Some("me/drive/items/OUT"), 200, &json!({ "id": "OUT", "file": {}, "parentReference": { "id": "ROOT" } }));
     guard.arm();
     let top = folder_body(TOP, "fail");
-    assert_eq!(guard.admit(&graph(&Method::POST, "me/drive/items/ROOT/children", None, top.as_bytes())), Ok(Forward::Graph));
+    assert_eq!(guard.admit(&graph(&Method::POST, "me/drive/items/ROOT/children", None, top.as_bytes())), Ok(Forward::Api));
     let answer = json!({ "id": "TOP", "name": TOP, "folder": {}, "parentReference": { "id": "ROOT" } });
     guard.learn(&Method::POST, Some("me/drive/items/ROOT/children"), 201, &answer);
     let run = folder_body("run-1", "fail");
-    assert_eq!(guard.admit(&graph(&Method::POST, "me/drive/items/TOP/children", None, run.as_bytes())), Ok(Forward::Graph));
+    assert_eq!(guard.admit(&graph(&Method::POST, "me/drive/items/TOP/children", None, run.as_bytes())), Ok(Forward::Api));
     let answer = json!({ "id": "RUN", "name": "run-1", "folder": {}, "parentReference": { "id": "TOP" } });
     guard.learn(&Method::POST, Some("me/drive/items/TOP/children"), 201, &answer);
     guard.learn(&Method::PUT, None, 201, &json!({ "id": "IN", "name": "a.txt", "file": {}, "parentReference": { "id": "RUN" } }));
@@ -384,7 +388,7 @@ fn what_stays_inside_the_run_folder_is_admitted() {
         (&Method::DELETE, "me/drive/items/IN", None, String::new()),
     ];
     for (method, rel, query, body) in cases {
-        assert_eq!(guard.admit(&graph(method, rel, query, body.as_bytes())), Ok(Forward::Graph), "{method} {rel}");
+        assert_eq!(guard.admit(&graph(method, rel, query, body.as_bytes())), Ok(Forward::Api), "{method} {rel}");
     }
     assert_eq!(guard.refused(), None);
 }
@@ -392,7 +396,7 @@ fn what_stays_inside_the_run_folder_is_admitted() {
 #[test]
 fn nothing_but_reads_before_the_preflight_passes() {
     let guard = Guard::new(Caps::default(), "run-1".into());
-    assert_eq!(guard.admit(&graph(&Method::GET, "me/drive", None, b"")), Ok(Forward::Graph));
+    assert_eq!(guard.admit(&graph(&Method::GET, "me/drive", None, b"")), Ok(Forward::Api));
     let top = folder_body(TOP, "fail");
     assert!(guard.admit(&graph(&Method::POST, "me/drive/items/root/children", None, top.as_bytes())).is_err());
 }
@@ -449,11 +453,11 @@ fn a_session_without_a_declared_size_takes_its_first_fragments() {
 fn the_run_stops_at_its_request_cap_and_keeps_some_for_the_cleanup() {
     let guard = Guard::new(Caps { requests: CLEANUP_RESERVE + 3, ..Caps::default() }, "run-1".into());
     for _ in 0..3 {
-        assert_eq!(guard.admit(&graph(&Method::GET, "me/drive", None, b"")), Ok(Forward::Graph));
+        assert_eq!(guard.admit(&graph(&Method::GET, "me/drive", None, b"")), Ok(Forward::Api));
     }
     assert!(guard.admit(&graph(&Method::GET, "me/drive", None, b"")).unwrap_err().contains("used up"));
     guard.begin_cleanup();
-    assert_eq!(guard.admit(&graph(&Method::GET, "me/drive", None, b"")), Ok(Forward::Graph));
+    assert_eq!(guard.admit(&graph(&Method::GET, "me/drive", None, b"")), Ok(Forward::Api));
 }
 
 #[test]
@@ -462,7 +466,7 @@ fn the_cleanup_deletes_the_run_folder_and_nothing_else() {
     guard.begin_cleanup();
     assert!(guard.admit(&graph(&Method::DELETE, "me/drive/items/IN", None, b"")).is_err());
     assert!(guard.admit(&graph(&Method::PATCH, "me/drive/items/IN", None, br#"{"name":"x"}"#)).is_err());
-    assert_eq!(guard.admit(&graph(&Method::DELETE, "me/drive/items/RUN", None, b"")), Ok(Forward::Graph));
+    assert_eq!(guard.admit(&graph(&Method::DELETE, "me/drive/items/RUN", None, b"")), Ok(Forward::Api));
 }
 
 // Guards 3 and 4 at the wire: konedrive's own client, through the proxy, against wiremock.
@@ -481,7 +485,7 @@ async fn bootstrapped(server: &MockServer) -> (Arc<Guard>, proxy::Proxy, DriveCl
     Mock::given(method("POST")).and(path("/me/drive/items/TOP/children")).respond_with(folder("RUN", "run-1", "TOP")).mount(server).await;
     let guard = Arc::new(Guard::new(Caps::default(), "run-1".into()));
     let upstream = Url::parse(&format!("{}/", server.uri())).unwrap();
-    let proxy = proxy::start(upstream, Arc::clone(&guard)).await.unwrap();
+    let proxy = proxy::start(upstream, guard.clone()).await.unwrap();
     let drive = DriveClient::new(proxy.base.clone(), Arc::new(StaticToken::new("RW")), &HttpClient::direct());
     assert_eq!(drive.item("root").await.unwrap().id, "ROOT");
     guard.arm();
@@ -498,7 +502,7 @@ async fn nothing_is_written_through_the_proxy_before_the_preflight_passes() {
     let server = MockServer::start().await;
     Mock::given(method("POST")).respond_with(ResponseTemplate::new(201)).mount(&server).await;
     let guard = Arc::new(Guard::new(Caps::default(), "run-1".into()));
-    let proxy = proxy::start(Url::parse(&format!("{}/", server.uri())).unwrap(), Arc::clone(&guard)).await.unwrap();
+    let proxy = proxy::start(Url::parse(&format!("{}/", server.uri())).unwrap(), guard.clone()).await.unwrap();
     let drive = DriveClient::new(proxy.base.clone(), Arc::new(StaticToken::new("RW")), &HttpClient::direct());
     assert!(drive.create_folder("root", TOP).await.is_err());
     assert!(guard.refused().is_some());

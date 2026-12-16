@@ -12,7 +12,7 @@ import { PageHeader } from "page_header.slint";
 import { StatusPage } from "status.slint";
 import { IssuesPage } from "issues.slint";
 import { AccountSettingsPage, SettingsPage, SignInPage } from "settings.slint";
-import { AppRegistrationDialog, FolderDialogSmoke, ModeChoiceDialog, PromptDialog, RenameDialog, ServiceLogDialog, TypedFolderDialog } from "dialogs.slint";
+import { AppRegistrationDialog, FolderDialogSmoke, GoogleRegistrationDialog, ModeChoiceDialog, PromptDialog, RenameDialog, ServiceLogDialog, TypedFolderDialog } from "dialogs.slint";
 
 export { K, Icons, Store, AccountSummary, QuotaLevel, WindowData, CardData, HistoryRow, ServiceData, StatusData, ReasonRow, FileRow, PerFileRow, ConflictRow, IssuesData, AccountSettingsData, AppSettingsData, SignInData, RegistrationCheck }
 
@@ -94,6 +94,9 @@ export component MainWindow inherits Window {
             add-own-application-requested => {
                 Store.add-own-application();
             }
+            add-google-drive-requested => {
+                Store.add-google-drive();
+            }
         }
         if root.sidebar-fits: VSeparator { }
         VerticalLayout {
@@ -160,12 +163,16 @@ export component MainWindow inherits Window {
                 root.drawer-open = false;
                 Store.add-own-application();
             }
+            add-google-drive-requested => {
+                root.drawer-open = false;
+                Store.add-google-drive();
+            }
         }
     }
 
     if Store.window.dialog == "freeUp": PromptDialog {
         title: "Free Up Space?";
-        text: "Every downloaded file in the folder that is not open right now becomes online-only again, except what is always kept on this device and what waits to upload. Nothing is deleted from OneDrive; a file downloads again when you open it.";
+        text: "Every downloaded file in the folder that is not open right now becomes online-only again, except what is always kept on this device and what waits to upload. Nothing is deleted from " + Store.window.service + "; a file downloads again when you open it.";
         accept-text: "Free Up Space";
         accepted => {
             Store.accept-dialog();
@@ -236,6 +243,22 @@ export component MainWindow inherits Window {
         init => {
             self.client-id = Store.window.registration-client-id;
             self.tenant = Store.window.registration-tenant;
+        }
+        rejected => {
+            Store.close-dialog();
+        }
+    }
+    // The client ID typed stays for the next try; the secret is typed each time.
+    if Store.window.dialog == "googleDrive": GoogleRegistrationDialog {
+        client-id <=> Store.google-client-id;
+        rejected => {
+            Store.close-dialog();
+        }
+    }
+    if Store.window.dialog == "googleRegistration": GoogleRegistrationDialog {
+        change: true;
+        init => {
+            self.client-id = Store.window.registration-client-id;
         }
         rejected => {
             Store.close-dialog();

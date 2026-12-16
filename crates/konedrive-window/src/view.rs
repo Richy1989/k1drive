@@ -5,14 +5,13 @@ use std::rc::Rc;
 
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
-use crate::account_summary;
 use crate::app::{App, Dialog};
 use crate::settings_view::{account_settings, app_settings, sign_in};
 use crate::status_view::{self, StatusInput};
 use crate::window_view::{self, Presence};
 use crate::{
-    issues_view, AccountSettingsData, AccountSummary, AppSettingsData, ConflictRow, FileRow, HistoryRow, IssuesData, MainWindow,
-    PerFileRow, ReasonRow, ServiceData, SignInData, StatusData, Store, WindowData,
+    account_summary, app_registration, issues_view, AccountSettingsData, AccountSummary, AppSettingsData, ConflictRow, FileRow,
+    HistoryRow, IssuesData, MainWindow, PerFileRow, ReasonRow, ServiceData, SignInData, StatusData, Store, WindowData,
 };
 
 /// KOneDrive's releases.
@@ -57,6 +56,8 @@ impl View {
         let index_of = |path: &zbus::zvariant::OwnedObjectPath| list.records().iter().position(|other| &other.path == path);
         let current_index = record.and_then(|record| index_of(&record.path));
         let dialog_index = app.dialog.as_ref().and_then(|dialog| dialog.account.as_ref()).and_then(index_of);
+        // The service of the account the dialog that asks how it syncs adds.
+        let adding = app.dialog.as_ref().map(|dialog| dialog.service).unwrap_or_default();
         let window = WindowData {
             page: app.page.into(),
             has_service: presence.has_service,
@@ -70,6 +71,10 @@ impl View {
             newer_release: list.newer_release.0.as_str().into(),
             release_url: RELEASES_PAGE.into(),
             service_version_line: list.daemon_build_mismatch().into(),
+            service: record.map(|record| record.account.service).unwrap_or_default().name().into(),
+            adding_service: adding.name().into(),
+            adding_company: adding.company().into(),
+            google_app_page: app_registration::GOOGLE_APP_PAGE.into(),
             dialog: match &app.dialog {
                 Some(dialog) => dialog.kind.as_str(),
                 None if app.folder_dialog_open() => "chooseFolder",

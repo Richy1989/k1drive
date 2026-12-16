@@ -6,7 +6,7 @@ use konedrive_dbus::overall::Reason;
 use crate::account_list::AccountList;
 use crate::account_record::{AccountRecord, FREE_SPACE_RESERVE_LIMIT, READ_ONLY, READ_WRITE, SIGNED_IN, SIGNING_IN};
 use crate::account_status::plural;
-use crate::app_registration::{self, OWN_REGISTRATION_HINT};
+use crate::app_registration::{self, own_registration_hint};
 use crate::{folder_text, AccountSettingsData, AppSettingsData, SignInData};
 
 /// The whole app's own settings, kept by the window.
@@ -33,6 +33,7 @@ pub fn account_settings(list: &AccountList, record: Option<&AccountRecord>, home
     let Some(record) = record else { return AccountSettingsData { remove_enabled: true, ..AccountSettingsData::default() } };
     let account = &record.account;
     let folder = &record.folder;
+    let cloud = account.service.name();
     let available = record.available();
     let signed_in = available && account.state == SIGNED_IN;
     let on = account.mode == READ_WRITE;
@@ -40,9 +41,9 @@ pub fn account_settings(list: &AccountList, record: Option<&AccountRecord>, home
     let toward_read_only = record.switching_to == READ_ONLY || account.read_only_wanted;
     let shown = toward_two_way || (on && !toward_read_only);
     let two_way_description = if !shown {
-        let read_only = "Files from OneDrive arrive and open as usual, but can't be changed here, and nothing is uploaded.";
+        let read_only = format!("Files from {cloud} arrive and open as usual, but can't be changed here, and nothing is uploaded.");
         if on {
-            read_only.to_owned()
+            read_only
         } else {
             format!("{read_only} Turning it on opens your browser once more to allow KOneDrive to change your files.")
         }
@@ -50,8 +51,7 @@ pub fn account_settings(list: &AccountList, record: Option<&AccountRecord>, home
         "Two-way sync is on, but the folder can't be watched right now, so nothing is uploaded. If it stays so, Status says why."
             .to_owned()
     } else {
-        "What you add, change, rename, move or delete in the folder is uploaded to OneDrive and shows on your other devices."
-            .to_owned()
+        format!("What you add, change, rename, move or delete in the folder is uploaded to {cloud} and shows on your other devices.")
     };
     let mode_line = if !(toward_two_way || toward_read_only) {
         String::new()
@@ -83,12 +83,13 @@ pub fn account_settings(list: &AccountList, record: Option<&AccountRecord>, home
             _ => Default::default(),
         },
         label: record.label().into(),
-        person: if account.display_name.is_empty() { "Microsoft account" } else { &account.display_name }.into(),
+        person: if account.display_name.is_empty() { format!("{} account", account.service.company()) } else { account.display_name.clone() }
+            .into(),
         email: account.email.as_str().into(),
-        registration: app_registration::line(&account.registration).into(),
+        registration: app_registration::line(&account.registration, account.service).into(),
         change_registration_enabled: !changing_registration && !toward_two_way && account.state != SIGNING_IN,
         registration_sign_in_pending: record.registration_sign_in_pending(),
-        registration_hint: if record.changing_to_own_registration() { OWN_REGISTRATION_HINT } else { "" }.into(),
+        registration_hint: if record.changing_to_own_registration() { own_registration_hint(account.service) } else { String::new() }.into(),
         two_way: shown,
         two_way_description: two_way_description.into(),
         two_way_enabled: signed_in && !toward_two_way && !toward_read_only && !changing_registration,
@@ -139,7 +140,7 @@ pub fn app_settings(list: &AccountList, desktop: &DesktopSettings) -> AppSetting
     }
 }
 
-/// The page that adds a OneDrive.
+/// The page that adds an account.
 pub fn sign_in(list: &AccountList) -> SignInData {
     let no_browser = "If no browser opened, copy the link and open it in one.";
     SignInData {
@@ -147,7 +148,7 @@ pub fn sign_in(list: &AccountList) -> SignInData {
         add_error: list.failed_sign_in.as_ref().map(|failed| failed.why.as_str()).unwrap_or_default().into(),
         adding: list.adding.is_some(),
         wait_description: match &list.adding {
-            Some(wait) if wait.own_application() => format!("{no_browser} {OWN_REGISTRATION_HINT}"),
+            Some(wait) if wait.own_application() => format!("{no_browser} {}", own_registration_hint(wait.request.service)),
             _ => no_browser.to_owned(),
         }
         .into(),

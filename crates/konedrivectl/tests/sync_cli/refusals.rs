@@ -83,7 +83,7 @@ async fn binary_register_of_another_accounts_folder_says_whose_it_is() {
     xattr::set(&root, "user.konedrive.drive", b"D-OTHER").unwrap();
 
     let told = refused(f._bus.address(), &["sync", "register", root.to_str().unwrap()]);
-    assert!(told.contains("holds the files of another OneDrive account's folder"), "{told}");
+    assert!(told.contains("holds the files of another account's folder"), "{told}");
     assert!(told.contains("sign the account in first (`konedrivectl login`)"), "{told}");
 }
 

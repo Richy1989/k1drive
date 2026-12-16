@@ -33,7 +33,8 @@ fn one_account_has_one_item_whatever_the_setting() {
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].id, "konedrive");
     assert!(!items[0].several);
-    assert_eq!(items[0].folders, vec![("aaaa".to_owned(), "/home/u/aaaa".to_owned())]);
+    assert_eq!(items[0].folders, vec![("OneDrive — aaaa".to_owned(), "/home/u/aaaa".to_owned())]);
+    assert_eq!(items[0].open_folder, "Open OneDrive Folder");
     assert!(items[0].refreshable && items[0].pausable && !items[0].paused);
 }
 

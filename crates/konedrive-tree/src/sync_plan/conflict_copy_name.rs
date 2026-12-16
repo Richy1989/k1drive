@@ -5,7 +5,6 @@
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 
-use crate::folded_name::FoldedName;
 
 /// How many names are tried for one conflict copy before the plan says none is free.
 const CONFLICT_COPY_NAME_TRIES: u32 = 100;
@@ -42,8 +41,8 @@ pub(crate) fn list_conflict_copy_names<'a>(name: &'a OsStr, computer_name: &'a s
 
 /// The first conflict copy's name of `name` that `is_taken` does not say is taken, as
 /// the cloud compares names; `None` when [`CONFLICT_COPY_NAME_TRIES`] names are all taken.
-pub(crate) fn find_free_conflict_copy_name(name: &OsStr, computer_name: &str, is_taken: impl Fn(&FoldedName) -> bool) -> Option<OsString> {
-    list_conflict_copy_names(name, computer_name).find(|candidate| !is_taken(&FoldedName::of(candidate)))
+pub(crate) fn find_free_conflict_copy_name(name: &OsStr, computer_name: &str, is_taken: impl Fn(&OsStr) -> bool) -> Option<OsString> {
+    list_conflict_copy_names(name, computer_name).find(|candidate| !is_taken(candidate))
 }
 
 #[cfg(test)]

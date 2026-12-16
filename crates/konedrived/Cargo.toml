@@ -33,6 +33,7 @@ getrandom.workspace = true
 image.workspace = true
 konedrive-dbus = { path = "../konedrive-dbus" }
 konedrive-cloud = { path = "../konedrive-cloud" }
+konedrive-google-drive = { path = "../konedrive-google-drive" }
 konedrive-fs = { path = "../konedrive-fs" }
 konedrive-onedrive = { path = "../konedrive-onedrive" }
 konedrive-oauth = { path = "../konedrive-oauth" }

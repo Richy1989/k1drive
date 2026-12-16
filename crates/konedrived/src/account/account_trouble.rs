@@ -21,8 +21,8 @@ pub enum SignInFailure {
     Browser { detail: String },
     /// Access was denied in the browser.
     AccessDenied,
-    /// Microsoft answered the browser with an error.
-    MicrosoftRefused { error: String, description: String },
+    /// The service answered the browser with an error.
+    ServiceRefused { error: String, description: String },
     /// The code could not be exchanged for tokens.
     CodeNotExchanged { detail: String },
     /// The token response carries no refresh token.
@@ -49,8 +49,8 @@ pub enum Refused {
     NotToldApart,
     /// The account was removed meanwhile.
     Removed,
-    /// The account is `who`, and the browser signed in as another Microsoft account.
-    OtherMicrosoftAccount { who: String },
+    /// The account is `who`, and the browser signed in as another account of the service.
+    OtherAccount { who: String },
     /// The secret store did not take the refresh token.
     NotStored { detail: String },
     /// `config.toml` could not be read or written.
@@ -81,8 +81,8 @@ pub enum ReadWriteFailure {
     Removed,
     /// `config.toml` records no drive for the account, and the service does not say which it is.
     DriveNotKnown,
-    /// The account is `who`, and the browser signed in as another Microsoft account.
-    OtherMicrosoftAccount { who: String },
+    /// The account is `who`, and the browser signed in as another account of the service.
+    OtherAccount { who: String },
     /// `config.toml` cannot be read now.
     ConfigUnreadable,
     /// The secret store did not take the refresh token.

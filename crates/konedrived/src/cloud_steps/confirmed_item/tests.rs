@@ -28,6 +28,7 @@ pub(in crate::cloud_steps) fn answered_item(id: &str, parent: Option<&str>, name
         placement: Placement::Placed,
         child_count: None,
         created_at: None,
+        web_link_extension: None,
     }
 }
 

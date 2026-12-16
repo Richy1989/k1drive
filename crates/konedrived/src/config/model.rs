@@ -296,6 +296,18 @@ impl AccountConfig {
         AppRegistration::read(&self.client_id, &self.tenant)
     }
 
+    /// Whether its app registration is one its service signs in with: a OneDrive account's
+    /// is any ([`AppRegistration::read`] takes every pair); a Google Drive account's is a
+    /// client ID of Google's, with no tenant (`docs/design/google-drive.md` §7.2).
+    pub(crate) fn registration_fits_service(&self) -> bool {
+        match self.service {
+            crate::cloud_service::CloudService::OneDrive => true,
+            crate::cloud_service::CloudService::GoogleDrive => {
+                self.tenant.trim().is_empty() && konedrive_dbus::app_registration::check_google_registration(&self.client_id, "-").is_ok()
+            }
+        }
+    }
+
     /// The account signs in with `registration` from now on: both keys written, or both gone
     /// for konedrive's own.
     pub fn set_app_registration(&mut self, registration: &AppRegistration) {
@@ -622,7 +634,9 @@ impl Config {
         let key = self.old_client_id.take()?;
         let id = AppRegistration::read(&key, "").own_client_id().to_owned();
         if !id.is_empty() {
-            for account in self.accounts.iter_mut().filter(|a| a.client_id.trim().is_empty()) {
+            // A Google Drive account never signed in with it: Microsoft's alone did.
+            let onedrive = |a: &&mut AccountConfig| a.service == crate::cloud_service::CloudService::OneDrive;
+            for account in self.accounts.iter_mut().filter(onedrive).filter(|a| a.client_id.trim().is_empty()) {
                 account.client_id = id.clone();
                 account.tenant.clear();
             }
@@ -678,7 +692,9 @@ impl Config {
 
     /// The validation at load (`docs/design/accounts.md` §4.2): one entry per account, in file order, `Some`
     /// with the reason when the account is *held*. An account is held when its id is not
-    /// an account id (it would not fit an object path or a file path), or when it repeats
+    /// an account id (it would not fit an object path or a file path), when its app
+    /// registration is not one of its service's (a Google Drive account's needs a client ID of
+    /// Google's, and takes no tenant), or when it repeats
     /// an earlier account's id, label (whatever the case) or drive, or its folder has an
     /// earlier folder's root id, or is, is inside or contains an earlier folder. One held
     /// for its id is not loaded at all; any other is loaded, but its folder is not brought
@@ -690,6 +706,9 @@ impl Config {
             .map(|(i, account)| {
                 if !account.id.is_valid() {
                     return Some(AccountHold::BadId { id: account.id.clone() });
+                }
+                if !account.registration_fits_service() {
+                    return Some(AccountHold::NotGoogleRegistration);
                 }
                 self.accounts[..i].iter().find_map(|earlier| conflict(earlier, account))
             })
@@ -706,8 +725,8 @@ fn conflict(earlier: &AccountConfig, later: &AccountConfig) -> Option<AccountHol
     if earlier.label.to_lowercase() == later.label.to_lowercase() {
         return Some(AccountHold::SameLabel { other });
     }
-    if later.drive_id.is_some() && earlier.drive_id == later.drive_id {
-        return Some(AccountHold::SameDrive { other });
+    if later.drive_id.is_some() && earlier.service == later.service && earlier.drive_id == later.drive_id {
+        return Some(AccountHold::SameDrive { other, service: later.service });
     }
     let (Some(a), Some(b)) = (&earlier.root, &later.root) else {
         return None;

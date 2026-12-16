@@ -9,6 +9,7 @@ use slint::ComponentHandle;
 use zbus::zvariant::{OwnedObjectPath, Value};
 
 use konedrive_dbus::overall::{Reason, State};
+use konedrive_text::CloudService;
 
 use super::*;
 use crate::account_list::{AccountList, ManualProxyEdit};
@@ -237,12 +238,13 @@ fn with_no_account_the_page_that_adds_one_signs_in() {
     let mut app = App::new(list, DesktopSettings::default(), "/home/u".into());
     app.show_page("signIn");
     let (window, recorder) = show(&app);
-    click(&window, "Sign In…");
-    assert_eq!(*recorder.actions.borrow(), [Action::AddAccount]);
-    // The sidebar's Add Account offers both ways also here, for a page that offers only Try Again.
+    click(&window, "Add OneDrive…");
+    click(&window, "Add Google Drive…");
+    assert_eq!(*recorder.actions.borrow(), [Action::AddAccount, Action::AddGoogleDrive]);
+    // The sidebar's Add Account offers every way also here, for a page that offers only Try Again.
     click(&window, "Add Account");
-    click(&window, "Add Account with Own Application…");
-    assert_eq!(*recorder.actions.borrow(), [Action::AddAccount, Action::AddWithOwnApplication]);
+    click(&window, "Add OneDrive with Own Application…");
+    assert_eq!(*recorder.actions.borrow(), [Action::AddAccount, Action::AddGoogleDrive, Action::AddWithOwnApplication]);
 }
 
 /// The window as the program runs it: an action goes to `App`, whose view is shown again, and
@@ -416,6 +418,7 @@ fn radio(window: &MainWindow, label: &str) -> ElementHandle {
 /// The `SignIn` of the first adding, with KOneDrive's own registration, in `mode`.
 fn sign_in(mode: &str) -> crate::daemon_connection::Call {
     crate::daemon_connection::Call::Daemon(crate::daemon_connection::DaemonCall::SignIn {
+        service: CloudService::OneDrive,
         attempt: 1,
         registration: AppRegistration::default(),
         mode: mode.into(),
@@ -429,7 +432,7 @@ fn adding_an_account_asks_how_it_syncs() {
     let (window, live) = live(one_account());
     let open = || {
         click(&window, "Add Account");
-        click(&window, "Add Account…");
+        click(&window, "Add OneDrive…");
         assert!(!labelled(&window, "How should this OneDrive sync?").is_empty(), "the question is asked");
         for choice in ["Read-only", "Two-way sync"] {
             assert_eq!(radio(&window, choice).accessible_checked(), Some(false), "{choice} is not chosen for the user");
@@ -496,7 +499,7 @@ fn how_a_onedrive_syncs_is_chosen_with_the_keys() {
 fn an_account_is_added_with_an_app_registration_typed_in_its_dialog() {
     let (window, live) = live(one_account());
     click(&window, "Add Account");
-    click(&window, "Add Account with Own Application…");
+    click(&window, "Add OneDrive with Own Application…");
     field(&window, "Application (client) ID").set_accessible_value("0f8fad5b");
     assert!(!labelled(&window, "An Application (client) ID looks like 00000000-0000-0000-0000-000000000000.").is_empty());
     click(&window, "Next");
@@ -507,10 +510,11 @@ fn an_account_is_added_with_an_app_registration_typed_in_its_dialog() {
     assert_eq!(live.calls(), [], "nothing starts before the mode is chosen");
     radio(&window, "Two-way sync").invoke_accessible_default_action();
     click(&window, "Sign In…");
-    let registration = AppRegistration { client_id: OWN.into(), tenant: "consumers".into() };
+    let registration = AppRegistration { client_id: OWN.into(), tenant: "consumers".into(), secret: String::new() };
     assert_eq!(
         live.calls(),
         [crate::daemon_connection::Call::Daemon(crate::daemon_connection::DaemonCall::SignIn {
+            service: CloudService::OneDrive,
             attempt: 1,
             registration,
             mode: READ_WRITE.into()
@@ -555,6 +559,77 @@ fn the_app_registration_is_changed_from_account_settings() {
     click(&window, "Cancel");
     assert_eq!(live.calls(), [account_call(crate::account_connection::AccountCall::CancelSignIn)]);
     assert!(labelled(&window, "Waiting for you to sign in with the new app registration in your browser…").is_empty());
+}
+
+const GOOGLE_CLIENT: &str = "1234-abc.apps.googleusercontent.com";
+
+/// Add Google Drive…: the dialog checks the client ID as it is typed and takes the secret hidden;
+/// Next asks how the Google Drive syncs, and Sign In… signs in to Google with both. The client ID
+/// is kept for the next try, the secret is not.
+#[test]
+fn a_google_drive_is_added_with_its_client_id_and_secret() {
+    let (window, live) = live(one_account());
+    click(&window, "Add Account");
+    click(&window, "Add Google Drive…");
+    assert!(!labelled(&window, "How?").is_empty(), "the page that says how to make the app is offered");
+    field(&window, "Client ID").set_accessible_value("0f8fad5b-d9cb-469f-a165-70867728950e");
+    assert!(!labelled(&window, "A client ID of Google's ends in .apps.googleusercontent.com.").is_empty());
+    field(&window, "Client ID").set_accessible_value(GOOGLE_CLIENT);
+    click(&window, "Next");
+    assert!(labelled(&window, "How should this Google Drive sync?").is_empty(), "no secret, no further");
+    field(&window, "Client secret").set_accessible_value("GOCSPX-secret");
+    click(&window, "Next");
+    assert!(!labelled(&window, "How should this Google Drive sync?").is_empty());
+    assert!(!labelled(&window, "You can change this later with Two-way sync in Account Settings. Sign In… opens Google's sign-in in your browser.").is_empty());
+    radio(&window, "Read-only").invoke_accessible_default_action();
+    click(&window, "Sign In…");
+    let registration = AppRegistration { client_id: GOOGLE_CLIENT.into(), tenant: String::new(), secret: "GOCSPX-secret".into() };
+    assert_eq!(
+        live.calls(),
+        [crate::daemon_connection::Call::Daemon(crate::daemon_connection::DaemonCall::SignIn {
+            service: CloudService::GoogleDrive,
+            attempt: 1,
+            registration,
+            mode: READ_ONLY.into()
+        })]
+    );
+    let told = |event: DaemonEvent| {
+        let message = crate::app::Message::Bus(crate::daemon_connection::Event::Daemon(event));
+        live.app.borrow_mut().message(message, std::time::Instant::now());
+    };
+    told(DaemonEvent::SignInStarted { attempt: 1, answer: Ok((3, "https://accounts.google.com".into())) });
+    live.act(Action::CancelAdd);
+    told(DaemonEvent::SignInCancelled { number: 3, answer: Err("gone".into()) });
+    live.act(Action::AddGoogleDrive);
+    assert_eq!(field(&window, "Client ID").accessible_value().unwrap_or_default(), GOOGLE_CLIENT);
+    assert_eq!(field(&window, "Client secret").accessible_value().unwrap_or_default(), "");
+}
+
+/// A Google Drive account: the sidebar and the head name its service, Account Settings says its
+/// client ID, and Change… asks for the client ID and the secret, which go by
+/// `SetAppRegistrationWithSecret`.
+#[test]
+fn a_google_drive_accounts_registration_is_changed_with_its_secret() {
+    let mut app = one_account();
+    let record = app.list.record_mut(PATH).unwrap();
+    record.account.service = CloudService::GoogleDrive;
+    record.account.registration.client_id = GOOGLE_CLIENT.into();
+    record.folder.source = "google-drive".into();
+    app.show_page("accountSettings");
+    let (window, live) = live(app);
+    assert!(!labelled(&window, "Google Drive — Personal").is_empty());
+    assert!(!labelled(&window, &format!("Your own: {GOOGLE_CLIENT}")).is_empty());
+    click(&window, "Change…");
+    assert_eq!(field(&window, "Client ID").accessible_value().unwrap_or_default(), GOOGLE_CLIENT);
+    field(&window, "Client secret").set_accessible_value("GOCSPX-new");
+    click(&window, "Sign In…");
+    assert_eq!(
+        live.calls(),
+        [account_call(crate::account_connection::AccountCall::SetAppRegistrationWithSecret {
+            registration: AppRegistration { client_id: GOOGLE_CLIENT.into(), secret: "GOCSPX-new".into(), ..AppRegistration::default() },
+            call: 1
+        })]
+    );
 }
 
 #[test]
@@ -698,7 +773,7 @@ fn the_window_waits_for_a_folder_dialog_on_its_own() {
     let (window, live) = live(two_accounts());
     let shown = || live.app.borrow().current().map(|record| record.account.label.clone());
     let work = || {
-        labelled(&window, "Work")
+        labelled(&window, "OneDrive — Work")
             .into_iter()
             .find(|element| element.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Tab))
             .expect("Work in the sidebar")
@@ -754,7 +829,8 @@ fn a_taller_window_leaves_room_under_the_page() {
 }
 
 /// The sidebar lists every account with the state of its sync and its space, the one shown
-/// chosen; a click shows another. Add Account's menu, as KDE's: a click or the arrows and Return choose one of its two lines.
+/// chosen; a click shows another. Add Account's menu, as KDE's: a click or the arrows, which go round, and Return choose one
+/// of its three lines.
 #[test]
 fn the_sidebar_lists_the_accounts_and_adds_one_from_its_menu() {
     use slint::platform::Key;
@@ -765,17 +841,17 @@ fn the_sidebar_lists_the_accounts_and_adds_one_from_its_menu() {
             .find(|element| element.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Tab))
             .unwrap_or_else(|| panic!("{label} in the sidebar"))
     };
-    assert_eq!(tab("Personal").accessible_item_selected(), Some(true));
-    assert_eq!(tab("Personal").accessible_description().unwrap_or_default(), "Up to date");
-    assert_eq!(tab("Work").accessible_item_selected(), Some(false));
+    assert_eq!(tab("OneDrive — Personal").accessible_item_selected(), Some(true));
+    assert_eq!(tab("OneDrive — Personal").accessible_description().unwrap_or_default(), "Up to date");
+    assert_eq!(tab("OneDrive — Work").accessible_item_selected(), Some(false));
     assert!(!labelled(&window, "412.00 GiB used").is_empty() && !labelled(&window, "612.00 GiB left").is_empty());
-    tab("Work").invoke_accessible_default_action();
+    tab("OneDrive — Work").invoke_accessible_default_action();
 
     let open = || click(&window, "Add Account");
     open();
     press(&window, Key::DownArrow);
     press(&window, Key::Return);
-    assert!(labelled(&window, "Add Account…").is_empty(), "the menu closed");
+    assert!(labelled(&window, "Add OneDrive…").is_empty(), "the menu closed");
     open();
     press(&window, Key::DownArrow);
     press(&window, Key::DownArrow);
@@ -784,10 +860,23 @@ fn the_sidebar_lists_the_accounts_and_adds_one_from_its_menu() {
     press(&window, Key::UpArrow);
     press(&window, Key::Return);
     open();
-    click(&window, "Add Account with Own Application…");
+    press(&window, Key::DownArrow);
+    press(&window, Key::DownArrow);
+    press(&window, Key::DownArrow);
+    press(&window, Key::DownArrow);
+    press(&window, Key::Return);
+    open();
+    click(&window, "Add OneDrive with Own Application…");
     assert_eq!(
         *recorder.actions.borrow(),
-        [Action::SelectAccount(1), Action::AddAccount, Action::AddWithOwnApplication, Action::AddAccount, Action::AddWithOwnApplication]
+        [
+            Action::SelectAccount(1),
+            Action::AddAccount,
+            Action::AddWithOwnApplication,
+            Action::AddGoogleDrive,
+            Action::AddAccount,
+            Action::AddWithOwnApplication
+        ]
     );
 }
 
@@ -797,7 +886,7 @@ fn an_account_chosen_over_settings_shows_its_status() {
     let mut app = two_accounts();
     app.show_page("settings");
     let (window, recorder) = show(&app);
-    let personal = labelled(&window, "Personal")
+    let personal = labelled(&window, "OneDrive — Personal")
         .into_iter()
         .find(|element| element.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Tab))
         .expect("Personal in the sidebar");
@@ -817,9 +906,9 @@ fn the_keyboard_reaches_the_sidebar_the_head_and_the_tabs() {
     press(&window, Key::Tab);
     press(&window, Key::Tab);
     press(&window, Key::Return);
-    assert!(!labelled(&window, "Add Account…").is_empty(), "Add Account's menu is open");
+    assert!(!labelled(&window, "Add OneDrive…").is_empty(), "Add Account's menu is open");
     press(&window, Key::Escape);
-    assert!(labelled(&window, "Add Account…").is_empty(), "the menu closed");
+    assert!(labelled(&window, "Add OneDrive…").is_empty(), "the menu closed");
     // Settings; the foot's version, its link and the service's other build; Sync Now, Pause
     // and Open Folder; Status, then Issues.
     for _ in 0..9 {
@@ -963,7 +1052,7 @@ fn type_the_path_instead_is_pressed_from_the_keyboard() {
 fn a_dialogs_buttons_stay_in_the_least_window() {
     let (window, live) = live(one_account());
     window.window().set_size(slint::LogicalSize::new(320.0, 320.0));
-    for (opening, accept) in [(Action::AddWithOwnApplication, "Next"), (Action::AddAccount, "Sign In…")] {
+    for (opening, accept) in [(Action::AddWithOwnApplication, "Next"), (Action::AddGoogleDrive, "Next"), (Action::AddAccount, "Sign In…")] {
         live.act(Action::CloseDialog);
         live.act(opening);
         live.show();
@@ -1011,7 +1100,7 @@ fn the_window_opens_with_history_in_sight() {
 fn a_failed_sign_in_offers_to_try_again() {
     let (window, live) = live(one_account());
     click(&window, "Add Account");
-    click(&window, "Add Account…");
+    click(&window, "Add OneDrive…");
     radio(&window, "Read-only").invoke_accessible_default_action();
     click(&window, "Sign In…");
     assert_eq!(live.calls(), [sign_in(READ_ONLY)]);
@@ -1022,9 +1111,10 @@ fn a_failed_sign_in_offers_to_try_again() {
     let why = live.app.borrow().list.failed_sign_in.as_ref().unwrap().why.clone();
     assert!(why.starts_with("The KOneDrive service is another build"), "{why}");
     assert!(!labelled(&window, &why).is_empty());
-    assert!(labelled(&window, "Sign In…").is_empty() && labelled(&window, "Sign In with Own Application…").is_empty());
+    assert!(labelled(&window, "Add OneDrive…").is_empty() && labelled(&window, "Add Google Drive…").is_empty());
     click(&window, "Try Again");
     let again = crate::daemon_connection::Call::Daemon(crate::daemon_connection::DaemonCall::SignIn {
+        service: CloudService::OneDrive,
         attempt: 2,
         registration: AppRegistration::default(),
         mode: READ_ONLY.into(),

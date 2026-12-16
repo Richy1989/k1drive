@@ -69,6 +69,8 @@ pub(crate) fn blank(number: i64, kind: ItemKind) -> Item {
         confirmed_at_count: 0,
         unsent_since: None,
         is_executable: false,
+        duplicate_number: None,
+        cloud_web_link_extension: None,
     }
 }
 
@@ -208,13 +210,14 @@ pub(crate) fn input(items: Vec<Item>) -> SyncPlanInput {
         items_left_by_start_up_check: BTreeSet::new(),
         cloud_item_count_below,
         shown_item_count_in,
+        name_rule: crate::folded_name::ONEDRIVES,
     }
 }
 
 /// For every directory of `items`: how many of `items` the cloud has in it and below it, and
 /// how many the folder shows in it. What a caller that gave all of them says.
 pub(crate) fn count_items_in_directories(items: &[Item]) -> (BTreeMap<LocalItemId, u64>, BTreeMap<LocalItemId, u64>) {
-    let rows = plan_items::PlanItems::of(items);
+    let rows = plan_items::PlanItems::of(items, crate::folded_name::ONEDRIVES);
     let directories = || items.iter().filter(|item| item.kind == ItemKind::Directory).map(|item| item.local_item_id);
     (directories().map(|directory| (directory, rows.list_below_in_cloud(directory).len() as u64)).collect(), directories().map(|directory| (directory, rows.list_shown_in(directory).len() as u64)).collect())
 }

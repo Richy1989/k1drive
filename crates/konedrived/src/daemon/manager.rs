@@ -8,7 +8,7 @@ use konedrive_dbus::account_path;
 use tokio::task::JoinHandle;
 use zbus::zvariant::{ObjectPath, OwnedObjectPath};
 use zbus::Connection;
-use konedrive_onedrive::sign_in::Endpoints;
+use crate::cloud_service::ServiceEndpoints;
 use konedrive_proxy::http_client::HttpClient;
 use konedrive_proxy::proxy_resolver::ProxyResolver;
 use konedrive_proxy::system_proxy::ProxyEnvironment;
@@ -51,7 +51,7 @@ pub fn no_drive() -> DriveOf {
 /// (`account::testing::SecretMemoryStore`), [`Baloo::disabled`], no thumbnails, the drive its
 /// folders show, or none, no proxy variables, and no check for a newer release.
 pub struct Options {
-    pub endpoints: Endpoints,
+    pub endpoints: ServiceEndpoints,
     /// The Secret Service and the files; `config.toml`'s `secret_store` says which one keeps
     /// the secrets.
     pub secret_stores: SecretStores,
@@ -344,7 +344,12 @@ impl AccountManager {
             &self.http,
         );
         self.siblings.add(&account);
-        let persist = Persist { store: Arc::clone(&self.config), account: entry.id.clone(), record: paths.folder_record.clone() };
+        let persist = Persist {
+            store: Arc::clone(&self.config),
+            account: entry.id.clone(),
+            service: entry.service,
+            record: paths.folder_record.clone(),
+        };
         let config = self.config.snapshot();
         // The folder asks its account for the sign-in, the one quota, the mode
         // worked out again when the folder finds that the account may not write, and tells it
@@ -597,8 +602,8 @@ impl AccountManager {
     /// ([`menu::decide`]). Each path is routed as `Pin` routes
     /// it, and each account says what it would take and refuse of its own
     /// ([`SyncService::menu_part`]); a path in no account's folder is in nobody's share,
-    /// and neither is an account's folder itself, which is offered "Open in OneDrive"
-    /// alone. Nothing is changed and no file is opened.
+    /// and neither is an account's folder itself, which is offered "Open in …" alone.
+    /// Nothing is changed and no file is opened.
     ///
     /// One pass: the accounts' folders are resolved once for the call, and one blocking
     /// task places every path — an account's folder itself is looked for first, since
@@ -609,11 +614,11 @@ impl AccountManager {
         let placed = tokio::task::spawn_blocking(move || {
             let real = real_folders(&folders);
             let mut groups: Vec<(Arc<Account>, Vec<usize>)> = Vec::new();
-            let mut account_folder = false;
+            let mut account_folder = None;
             for (index, path) in given.iter().enumerate() {
                 let resolved = resolve_parent(path);
-                if resolved.as_deref().is_some_and(|resolved| itself(&folders, &real, resolved).is_some()) {
-                    account_folder = given.len() == 1;
+                if let Some(account) = resolved.as_deref().and_then(|resolved| itself(&folders, &real, resolved)) {
+                    account_folder = (given.len() == 1).then(|| account.sync.service());
                     continue;
                 }
                 let Some(account) = holder(&folders, path, resolved.as_deref()) else { continue };
@@ -625,7 +630,7 @@ impl AccountManager {
             (groups, account_folder)
         })
         .await;
-        let Ok((groups, account_folder)) = placed else { return menu::decide(paths, &[], false) };
+        let Ok((groups, account_folder)) = placed else { return menu::decide(paths, &[], None) };
         let mut parts = Vec::new();
         for (account, indices) in groups {
             let own: Vec<PathBuf> = indices.iter().map(|index| PathBuf::from(&paths[*index])).collect();

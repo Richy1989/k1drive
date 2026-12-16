@@ -250,6 +250,35 @@ private Q_SLOTS:
         QTRY_COMPARE(m_fake->calls(), QStringList{QStringLiteral("FreeUp ") + doc});
     }
 
+    /// The heading, "Open in …" and its tooltip name the service the answer
+    /// names; the next menu names it while it waits for its own answer.
+    void theEntriesNameTheServiceOfTheAnswer()
+    {
+        Tree tree;
+        QVERIFY(tree.root(QStringLiteral("Google Drive")));
+        QVERIFY(tree.file(QStringLiteral("Google Drive/doc.bin"), "online-only"));
+        const QString doc = tree.path(QStringLiteral("Google Drive/doc.bin"));
+        QVERIFY(startFake());
+        QVariantMap answer = FakeSync::menuOf({doc}, QStringLiteral("off"), QStringLiteral("hidden"), QStringLiteral("disabled"), doc);
+        answer.insert(QStringLiteral("service"), QStringLiteral("google-drive"));
+        m_fake->menuAnswer = answer;
+
+        KAbstractFileItemActionPlugin *plugin = createPlugin();
+        const QList<QAction *> actions = answered(plugin->actions(selection({doc}), nullptr));
+        QCOMPARE(actions.first()->text(), QStringLiteral("Google Drive"));
+        QAction *online = find(actions, OpenOnline);
+        QVERIFY(online);
+        QCOMPARE(online->text(), QStringLiteral("Open in Google Drive"));
+        QCOMPARE(online->toolTip(), QStringLiteral("Not in Google Drive yet."));
+
+        m_fake->menuDelayMs = 300;
+        const QList<QAction *> next = plugin->actions(selection({doc}), nullptr);
+        QVERIFY(waiting(next));
+        QCOMPARE(next.first()->text(), QStringLiteral("Google Drive"));
+        QCOMPARE(find(next, OpenOnline)->text(), QStringLiteral("Open in Google Drive"));
+        answered(next);
+    }
+
     /// The entries of a menu can be gone before its answer comes -- the
     /// window closed, the next menu built, the plugin unloaded: the answer
     /// then touches nothing, and the next menu is set from its own.
@@ -502,7 +531,7 @@ private Q_SLOTS:
             ++answers;
             notRestored = why;
         });
-        client.start(konedrive::Operation::AlwaysKeep, {file});
+        client.start(konedrive::Operation::AlwaysKeep, {file}, QStringLiteral("OneDrive"));
         QCOMPARE(answers, 0);
         QTRY_COMPARE(answers, 2);
         QVERIFY(!listed);
@@ -511,7 +540,7 @@ private Q_SLOTS:
         QTRY_COMPARE(failed.size(), 1);
         QCOMPARE(failed.first().first().toString(), QStringLiteral("Keeping “doc.bin” on this device failed: there is no session bus, so KOneDrive was not asked"));
         // The path waits no more: asked again, it is sent again, and refused the same way.
-        client.start(konedrive::Operation::AlwaysKeep, {file});
+        client.start(konedrive::Operation::AlwaysKeep, {file}, QStringLiteral("OneDrive"));
         QTRY_COMPARE(failed.size(), 2);
         QCOMPARE(failed.last().first().toString(), failed.first().first().toString());
     }

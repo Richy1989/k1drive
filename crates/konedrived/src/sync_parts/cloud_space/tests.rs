@@ -46,6 +46,7 @@ fn a_quota_that_says_exceeded_or_less_than_a_mebibyte_left_is_full() {
     assert_eq!(decide_is_full(&quota(Some(MEBIBYTE), "critical")), Some(false));
     assert_eq!(decide_is_full(&quota(None, "normal")), Some(false));
     assert_eq!(decide_is_full(&quota(None, "")), None, "no remaining and no state say nothing");
+    assert_eq!(decide_is_full(&quota(None, "unlimited")), Some(false), "a drive with no limit is never full");
 }
 
 #[test]

@@ -183,7 +183,7 @@ impl ListedFolder {
     fn confirm_rename(&self, cloud_id: &str, name: &str) -> u64 {
         let item = self.item(cloud_id).expect("the item");
         let place = item.cloud.as_ref().and_then(|cloud| cloud.place.clone()).expect("its place in OneDrive");
-        let confirmed = ConfirmedCloudVersion::Present { version: ItemVersion { place: Some(ItemPlace { parent_local_item_id: place.parent_local_item_id, name: name.into() }), content: item.cloud.and_then(|cloud| cloud.content) }, item_tag: format!("e-ours-{name}").into() };
+        let confirmed = ConfirmedCloudVersion::Present { web_link_extension: None, version: ItemVersion { place: Some(ItemPlace { parent_local_item_id: place.parent_local_item_id, name: name.into() }), content: item.cloud.and_then(|cloud| cloud.content) }, item_tag: format!("e-ours-{name}").into() };
         self.fixture.write_rows(move |store| store.item_store().confirm_cloud_version(item.local_item_id, &confirmed))
     }
 
@@ -355,7 +355,7 @@ async fn each_page_is_written_with_the_count_read_before_its_fetch() {
     let stale_page = folder.page_answer(&["a.txt"], None);
     folder.graph.with(|cloud| cloud.rename("a.txt", "R", "ours.txt"));
     let place = item.cloud.as_ref().and_then(|cloud| cloud.place.clone()).expect("its place");
-    let confirmed = ConfirmedCloudVersion::Present { version: ItemVersion { place: Some(ItemPlace { parent_local_item_id: place.parent_local_item_id, name: "ours.txt".into() }), content: item.cloud.and_then(|cloud| cloud.content) }, item_tag: "e-ours".into() };
+    let confirmed = ConfirmedCloudVersion::Present { web_link_extension: None, version: ItemVersion { place: Some(ItemPlace { parent_local_item_id: place.parent_local_item_id, name: "ours.txt".into() }), content: item.cloud.and_then(|cloud| cloud.content) }, item_tag: "e-ours".into() };
     Mock::given(method("GET")).and(path("/me/drive/root/delta")).respond_with(ConfirmedWhileFetched { store: folder.fixture.store.clone(), item: item.local_item_id, confirmed, stale_page }).up_to_n_times(1).mount(&folder.graph.server).await;
 
     let report = folder.run().await.expect("the cycle");
@@ -411,7 +411,7 @@ async fn no_next_page_is_asked_before_the_cursor_was_written() {
     let first_page = folder.page_answer(&["R", "a.txt"], Some(2));
     folder.graph.with(|cloud| cloud.rename("a.txt", "R", "ours.txt"));
     let place = item.cloud.as_ref().and_then(|cloud| cloud.place.clone()).expect("its place");
-    let confirmed = ConfirmedCloudVersion::Present { version: ItemVersion { place: Some(ItemPlace { parent_local_item_id: place.parent_local_item_id, name: "ours.txt".into() }), content: item.cloud.and_then(|cloud| cloud.content) }, item_tag: "e-ours".into() };
+    let confirmed = ConfirmedCloudVersion::Present { web_link_extension: None, version: ItemVersion { place: Some(ItemPlace { parent_local_item_id: place.parent_local_item_id, name: "ours.txt".into() }), content: item.cloud.and_then(|cloud| cloud.content) }, item_tag: "e-ours".into() };
     Mock::given(method("GET")).and(path("/me/drive/root/delta")).respond_with(ConfirmedWhileFetched { store: folder.fixture.store.clone(), item: item.local_item_id, confirmed, stale_page: first_page }).up_to_n_times(1).mount(&folder.graph.server).await;
     folder.script_pages(&[&["b.txt", "docs", "docs!c.txt"]]);
 
@@ -671,7 +671,7 @@ async fn a_full_listing_stopped_before_its_first_cursor_was_written_is_begun_ane
     let first_page = folder.page_answer(&["R", "a.txt", "b.txt"], Some(2));
     folder.graph.with(|cloud| cloud.rename("a.txt", "R", "ours.txt"));
     let place = item.cloud.as_ref().and_then(|cloud| cloud.place.clone()).expect("its place");
-    let confirmed = ConfirmedCloudVersion::Present { version: ItemVersion { place: Some(ItemPlace { parent_local_item_id: place.parent_local_item_id, name: "ours.txt".into() }), content: item.cloud.and_then(|cloud| cloud.content) }, item_tag: "e-ours".into() };
+    let confirmed = ConfirmedCloudVersion::Present { web_link_extension: None, version: ItemVersion { place: Some(ItemPlace { parent_local_item_id: place.parent_local_item_id, name: "ours.txt".into() }), content: item.cloud.and_then(|cloud| cloud.content) }, item_tag: "e-ours".into() };
     Mock::given(method("GET")).and(path("/me/drive/root/delta")).respond_with(ConfirmedWhileFetched { store: folder.fixture.store.clone(), item: item.local_item_id, confirmed, stale_page: first_page }).up_to_n_times(1).mount(&folder.graph.server).await;
     // The reading again fails: the cycle ends there.
     folder.graph.with(|cloud| cloud.script("GET", "items/a.txt", ResponseTemplate::new(400), 1));
@@ -736,7 +736,7 @@ impl wiremock::Respond for ConfirmedAtEachRead {
         let read = self.read_count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let cloud = self.item.cloud.clone().expect("what OneDrive has of it");
         let place = cloud.place.expect("its place");
-        let confirmed = ConfirmedCloudVersion::Present { version: ItemVersion { place: Some(ItemPlace { parent_local_item_id: place.parent_local_item_id, name: format!("ours-{read}.txt").into() }), content: cloud.content }, item_tag: format!("e-ours-{read}").into() };
+        let confirmed = ConfirmedCloudVersion::Present { web_link_extension: None, version: ItemVersion { place: Some(ItemPlace { parent_local_item_id: place.parent_local_item_id, name: format!("ours-{read}.txt").into() }), content: cloud.content }, item_tag: format!("e-ours-{read}").into() };
         let (store, item) = (self.store.clone(), self.item.local_item_id);
         std::thread::scope(|scope| scope.spawn(move || store.call_blocking(move |store| store.item_store().confirm_cloud_version(item, &confirmed))).join()).expect("the thread").expect("the confirmation");
         ResponseTemplate::new(200).set_body_json(self.stale_item.clone())

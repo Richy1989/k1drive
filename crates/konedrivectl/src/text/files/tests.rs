@@ -1,3 +1,4 @@
+use konedrive_text::CloudService;
 use crate::text::accounts::removed_text;
 use konedrive_dbus::rows::{Conflict, Freed};
 
@@ -6,11 +7,11 @@ use konedrive_dbus::rows::{Conflict, Freed};
 #[test]
 fn a_conflict_is_listed_with_the_copy_kept_beside_the_file() {
     let conflicts = [Conflict { at: 0, original: "/home/u/OneDrive/d.txt".to_owned(), kept: "/home/u/OneDrive/d-fedora.txt".to_owned(), how: "copy".to_owned() }];
-    let listed = super::conflicts_text(&conflicts);
+    let listed = super::conflicts_text(&conflicts, CloudService::OneDrive);
     assert!(listed.starts_with("/home/u/OneDrive/d.txt\n    changed here and in OneDrive: yours is kept beside it as /home/u/OneDrive/d-fedora.txt, "), "{listed}");
-    assert_eq!(super::conflicts_text(&[]), "No conflicts.\n");
-    assert!(removed_text("Home", "").contains("It had no folder."));
-    assert!(removed_text("Home", "/home/u/OneDrive").contains("Kept: the folder /home/u/OneDrive"));
+    assert_eq!(super::conflicts_text(&[], CloudService::OneDrive), "No conflicts.\n");
+    assert!(removed_text("Home", "", CloudService::OneDrive).contains("It had no folder."));
+    assert!(removed_text("Home", "/home/u/OneDrive", CloudService::OneDrive).contains("Kept: the folder /home/u/OneDrive"));
 }
 
 /// `sync skipped` says of an item that is still on this computer that it
@@ -25,7 +26,7 @@ fn an_item_that_is_still_here_says_what_keeps_it() {
         waits: waits.to_owned(),
         here: if waits.is_empty() { String::new() } else { "/home/u/OneDrive/docs-fedora".to_owned() },
     };
-    let listed = crate::text::folder::skipped_text(&[line("/home/u/OneDrive/gone", ""), line("/home/u/OneDrive/long", "uploads:2")], false);
+    let listed = crate::text::folder::skipped_text(&[line("/home/u/OneDrive/gone", ""), line("/home/u/OneDrive/long", "uploads:2")], false, CloudService::OneDrive);
     assert_eq!(
         listed,
         "/home/u/OneDrive/gone\n    The name is longer than Linux allows (255 bytes; a Cyrillic letter takes two).\n\

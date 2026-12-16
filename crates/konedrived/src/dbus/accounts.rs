@@ -85,9 +85,12 @@ crate::dbus::properties::properties! {
 /// `tenant`, and `mode`. Refused `InvalidArgs` for what is no registration or no mode.
 fn new_account(client_id: &str, tenant: &str, mode: &str) -> Result<(AppRegistration, Mode), Fault> {
     let registration = AppRegistration::parse(client_id, tenant).map_err(|why| Fault::refused(Refusal::InvalidArgs, why))?;
-    let mode = Mode::parse(mode)
-        .ok_or_else(|| Fault::refused(Refusal::InvalidArgs, format!("{mode:?} is not a mode: read-only or read-write")))?;
-    Ok((registration, mode))
+    Ok((registration, read_mode(mode)?))
+}
+
+/// The mode a new account is asked for. Refused `InvalidArgs` for any other word.
+fn read_mode(mode: &str) -> Result<Mode, Fault> {
+    Mode::parse(mode).ok_or_else(|| Fault::refused(Refusal::InvalidArgs, format!("{mode:?} is not a mode: read-only or read-write")))
 }
 
 #[interface(name = "org.konedrive.Accounts")]
@@ -106,6 +109,22 @@ impl Accounts {
     ) -> Result<(u32, String), Fault> {
         let (registration, mode) = new_account(client_id, tenant, mode)?;
         Ok(self.manager.sign_in(connection, registration, mode).await?)
+    }
+
+    /// [`sign_in`](Self::sign_in) for a new account of `service`, `google-drive`, with the app
+    /// registration of the person's own `client_id` and `client_secret`: the sign-in's number
+    /// and the URL to open.
+    #[zbus(out_args("sign_in", "url"))]
+    async fn sign_in_to_service(
+        &self,
+        service: &str,
+        client_id: &str,
+        client_secret: &str,
+        mode: &str,
+        #[zbus(connection)] connection: &Connection,
+    ) -> Result<(u32, String), Fault> {
+        let mode = read_mode(mode)?;
+        Ok(self.manager.sign_in_to_service(connection, service, client_id, client_secret, mode).await?)
     }
 
     /// [`sign_in`](Self::sign_in) with a device code: the sign-in's number, the code to enter,

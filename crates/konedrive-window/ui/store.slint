@@ -2,20 +2,23 @@
 // *_view.rs modules): every account as it is now, the account shown in full, and the app's own
 // state. Where each thing goes, and the words around it, are the pages' to choose.
 
-// How full an account's OneDrive is: not known yet; room left; 90 % or more used; full, or an
-// upload found no room.
+// How full an account's drive is: not known yet; room left; 90 % or more used; full, or an
+// upload found no room; no storage limit, the space used alone said.
 export enum QuotaLevel {
     unknown,
     normal,
     nearly-full,
     full,
+    unlimited,
 }
 
 // One account as it is now: who it is, the state of its sync, what needs the user, and the
-// space of its OneDrive.
+// space of its drive.
 export struct AccountSummary {
     id: string,
     label: string,
+    // Its service, by name: it goes before the label, "Google Drive — label".
+    service: string,
     email: string,
     // Its avatar: its initials on a colour of its own.
     initial: string,
@@ -28,7 +31,7 @@ export struct AccountSummary {
     // What Issues lists that needs the user.
     issues: int,
     // The space: how full, the part used, and the sizes used and left; the sizes are empty while
-    // the total is not known.
+    // the total is not known, and a drive with no limit has the size used alone.
     quota-level: QuotaLevel,
     quota-part: float,
     quota-used: string,
@@ -57,9 +60,18 @@ export struct WindowData {
     newer-release: string,
     release-url: string,
     service-version-line: string,
+    // The service of the account shown, by name: OneDrive with none.
+    service: string,
+    // The service of the account being added, by name, and its company: Google Drive and Google.
+    adding-service: string,
+    adding-company: string,
+    // The page that says how to make the app registration a Google Drive signs in with.
+    google-app-page: string,
     // The dialog open: freeUp, unpinAll, rename, anotherFolder, disconnect, serviceLog,
-    // modeChoice (how an account being added syncs), ownApplication (adding an account with the
-    // user's own app registration), appRegistration (changing it), typedFolder or
+    // modeChoice (how an account being added syncs), ownApplication (adding a OneDrive with the
+    // user's own app registration), appRegistration (changing it), googleDrive (adding a Google
+    // Drive, with the app registration it signs in with), googleRegistration (changing that
+    // registration), typedFolder or
     // typedAnotherFolder (a folder typed, with no dialog of the desktop), refusedFolder or
     // refusedAnotherFolder (a folder picked that cannot be the account's); or chooseFolder, while
     // the desktop's dialog that picks a folder is open, over the window or on its own; or none.
@@ -153,6 +165,7 @@ export struct StatusData {
     used-part: float,
     local-part: float,
     local-line: string,
+    // The space used of the drive's total, or of no limit; empty while not known.
     quota-line: string,
     freeing-up: bool,
     pinned: bool,
@@ -178,7 +191,7 @@ export struct StatusData {
 export struct ReasonRow {
     text: string,
     size: string,
-    // OneDrive has no room: its website is where space is made.
+    // The cloud has no room: its website is where space is made.
     space: bool,
     forbidden: bool,
 }
@@ -207,6 +220,9 @@ export struct ConflictRow {
 }
 
 export struct IssuesData {
+    // What Can't Be Shown in the Folder says first: what the account's service has that cannot be
+    // shown.
+    skipped-intro: string,
     sync-error: string,
     nothing: bool,
     conflicts-more: string,
@@ -229,7 +245,8 @@ export struct AccountSettingsData {
     registration: string,
     change-registration-enabled: bool,
     registration-sign-in-pending: bool,
-    // What to do when Microsoft refuses the user's own registration; empty for KOneDrive's.
+    // What to do when the service's company refuses the user's own registration; empty for
+    // KOneDrive's.
     registration-hint: string,
 
     // What the switch shows: the mode asked for while a switch is under way.
@@ -341,6 +358,14 @@ export global Store {
     // own: it stays for the next try while the window runs.
     in-out property <string> own-client-id;
     in-out property <string> own-tenant;
+    // Add Google Drive…: the dialog of the app registration it signs in with.
+    callback add-google-drive();
+    // The dialog of a Google app registration accepted, with its client ID and its client
+    // secret: Next of an adding, Sign In… of a change.
+    callback google-registration-accepted(string, string);
+    pure callback google-registration-check(string, string) -> RegistrationCheck;
+    // The client ID typed to add a Google Drive, kept as own-client-id is; never the secret.
+    in-out property <string> google-client-id;
 
     // Status.
     callback sync-now();

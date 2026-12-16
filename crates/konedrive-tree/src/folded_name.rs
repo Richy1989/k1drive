@@ -3,9 +3,13 @@
 use std::ffi::{OsStr, OsString};
 
 use icu_normalizer::ComposingNormalizerBorrowed;
+use konedrive_cloud::{NameFold, NameRule};
 
-/// A name in the form in which two names are one name to the cloud, by the client's own
-/// cautious rule: lower case, and Unicode's composed form (NFC). The cloud takes two names
+/// A name in the form in which two names are one name to the cloud, by the store's
+/// [`NameRule`]: a service that holds two items under one name (`NameRule::NotUnique`)
+/// tells names apart byte for byte, and a name folds to itself. Under
+/// `NameRule::Unique(NameFold::LowerCaseComposed)`, the client's own cautious rule: lower
+/// case, and Unicode's composed form (NFC). The cloud takes two names
 /// that differ by letters' case for one and does not say by which rule exactly; where this
 /// rule and the cloud's differ, the cloud's answer to a request decides, and this rule only
 /// foresees. Two names are compared by comparing what they fold to.
@@ -28,8 +32,15 @@ use icu_normalizer::ComposingNormalizerBorrowed;
 pub struct FoldedName(OsString);
 
 impl FoldedName {
-    /// `name`, folded.
-    pub fn of(name: &OsStr) -> Self {
+    /// `name`, folded by `rule`.
+    pub fn of(name: &OsStr, rule: NameRule) -> Self {
+        match rule {
+            NameRule::NotUnique => Self(name.to_owned()),
+            NameRule::Unique(NameFold::LowerCaseComposed) => Self::lower_case_composed(name),
+        }
+    }
+
+    fn lower_case_composed(name: &OsStr) -> Self {
         let Some(text) = name.to_str() else { return Self(name.to_owned()) };
         // Composed before it is lowered and after: lowering reads one letter at a time, and
         // may leave a letter and its mark apart.
@@ -42,6 +53,10 @@ impl FoldedName {
         &self.0
     }
 }
+
+/// OneDrive's rule: what the tests of a store with no rule set fold names by.
+#[cfg(test)]
+pub(crate) const ONEDRIVES: NameRule = NameRule::Unique(NameFold::LowerCaseComposed);
 
 #[cfg(test)]
 mod tests;

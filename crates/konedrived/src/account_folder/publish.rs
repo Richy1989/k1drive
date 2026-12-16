@@ -6,6 +6,7 @@
 //! this, in the snapshot, written by the parts that run; `status::snapshot` puts the two
 //! together (`published_state`, `published_error`).
 
+use crate::cloud_service::ForService;
 use std::sync::Arc;
 
 use super::folder::{Folder, Is, Record, Standing, Sync, SyncView, View, Why};
@@ -33,9 +34,9 @@ pub(super) struct Published {
     pub(crate) view: View,
 }
 
-/// What `folder` comes to. It reads the folder's state, and of its mount whether it takes
-/// changes now.
-pub(super) fn publish(folder: &Folder) -> Published {
+/// What `folder`, of an account of `service`, comes to. It reads the folder's state, and of
+/// its mount whether it takes changes now.
+pub(super) fn publish(folder: &Folder, service: crate::cloud_service::CloudService) -> Published {
     let path = folder.record().map(|record| record.root.path.display().to_string()).unwrap_or_default();
     // An account held back says so over whatever its folder is: nothing acts on the
     // folder but a Forget.
@@ -84,7 +85,7 @@ pub(super) fn publish(folder: &Folder) -> Published {
             // Nothing is known to be wrong with a folder that only waits: it is brought up
             // in a moment.
             let state = if down.waits_for().is_some() { RootState::Waiting } else { RootState::Error };
-            let why = down.waits_for().map(str::to_owned).or_else(|| error.as_ref().map(ToString::to_string)).unwrap_or_default();
+            let why = down.waits_for().map(str::to_owned).or_else(|| error.as_ref().map(|t| t.said(service).to_string())).unwrap_or_default();
             (state, error, Some(why))
         }
         Is::Up(_) => (RootState::Ready, None, None),
@@ -94,7 +95,7 @@ pub(super) fn publish(folder: &Folder) -> Published {
         _ => None,
     };
     let writable = folder.up().is_some() && folder.mount().is_some_and(|mount| mount.access_mode_switch().is_read_write());
-    let source = folder.acted_on().map(|_| super::persisted::ONEDRIVE.to_owned()).unwrap_or_default();
+    let source = folder.acted_on().map(|_| service.as_str().to_owned()).unwrap_or_default();
     Published { path, source, state, error, writable, cannot_start, view: view(down) }
 }
 
@@ -102,7 +103,7 @@ impl SyncService {
     /// Publishes `folder`: the view for the readers first, then what the bus shows, with
     /// `also` applied in the same update. Called by a [`Stopped`](super::folder::Stopped).
     pub(super) fn publish(&self, folder: &Folder, also: impl FnOnce(&mut SyncSnapshot)) {
-        let published = publish(folder);
+        let published = publish(folder, self.wiring.persist.service);
         self.view.send_replace(published.view);
         self.state.update_if_changed(|s| {
             s.folder.root_path = published.path;

@@ -24,7 +24,8 @@ pub mod dbus;
 /// Not a layer: the wall clock, read in one place.
 pub(crate) mod clock;
 
-/// Not a layer: the cloud services built into the program, which every layer may name.
+/// Not a layer: the cloud services built into the program, and the trait a sentence in a
+/// service's words is said by, which every layer may name.
 pub mod cloud_service;
 
 /// Not a layer: what a caught panic said, and a lock taken after one.
@@ -35,3 +36,9 @@ pub mod panic;
 #[cfg(any(test, feature = "fault-injection"))]
 #[path = "tests/fake_onedrive/mod.rs"]
 pub mod fake_onedrive;
+
+/// A fake Google Drive on wiremock: the tests of Google Drive's cases, and the VM suite
+/// (`fault-injection`).
+#[cfg(any(test, feature = "fault-injection"))]
+#[path = "tests/fake_google_drive/mod.rs"]
+pub mod fake_google_drive;

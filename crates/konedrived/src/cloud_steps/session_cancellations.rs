@@ -168,7 +168,7 @@ impl SessionCancellations {
         let cancelled = {
             let _slot = self.cloud.pool.acquire(Class::Metadata).await;
             // The cloud cancels by the address alone: when the session expires is not asked.
-            self.cloud.drive.cancel_upload(&UploadSession { address: address.as_str().to_owned(), expires_at: None }).await
+            self.cloud.drive.cancel_upload(&UploadSession { address: address.as_str().to_owned(), expires_at: None, size: None }).await
         };
         if let Err(error) = cancelled {
             tracing::info!("an upload session nothing goes on with is not cancelled yet: {error}");

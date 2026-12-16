@@ -1,5 +1,3 @@
-use konedrive_onedrive::sign_in::{READ_WRITE_SCOPES, SCOPES};
-
 use super::*;
 
 /// What the identity guard refuses whichever account signs in (`docs/design/accounts.md` §6.2): a drive that an
@@ -36,19 +34,63 @@ pub(crate) struct NewAccountAccess {
     pub(crate) mode: Mode,
 }
 
-/// The [`NewAccountAccess`] of the mode `chosen`.
-pub(crate) fn new_account_access(chosen: Mode) -> NewAccountAccess {
-    match chosen {
-        Mode::ReadOnly => NewAccountAccess { scope: SCOPES, mode: Mode::ReadOnly },
-        Mode::ReadWrite => NewAccountAccess { scope: READ_WRITE_SCOPES, mode: Mode::ReadWrite },
+/// The [`NewAccountAccess`] of the mode `chosen`, for an account of `service`.
+pub(crate) fn new_account_access(service: CloudService, chosen: Mode) -> NewAccountAccess {
+    NewAccountAccess { scope: access_scopes(service).for_mode(chosen == Mode::ReadWrite), mode: chosen }
+}
+
+/// What a new account signs in with: its service and its app registration, with the
+/// registration's secret where the service has one. The secret goes to the secret store once
+/// the account is made, and nowhere else; so this has no `Debug`.
+#[derive(Clone)]
+pub(crate) struct NewAccountRegistration {
+    pub(crate) service: CloudService,
+    pub(crate) registration: AppRegistration,
+    pub(crate) client_secret: Option<String>,
+}
+
+impl NewAccountRegistration {
+    /// A OneDrive account's: `Accounts.SignIn`'s.
+    pub(crate) fn onedrive(registration: AppRegistration) -> Self {
+        Self { service: CloudService::OneDrive, registration, client_secret: None }
+    }
+}
+
+/// What a client ID that is not Google's is refused with.
+pub const INVALID_GOOGLE_CLIENT_ID: &str = "invalid client ID: Google's ends in .apps.googleusercontent.com";
+
+/// What an app registration with no secret is refused with.
+pub const NO_CLIENT_SECRET: &str = "the client secret is empty: Google Cloud's console shows it when the client is made";
+
+/// The app registration of `client_id` and `client_secret` for an account of the service
+/// called `service`, one whose app registration is the person's own alone
+/// (`Accounts.SignInToService`, `Account.SetAppRegistrationWithSecret`). `Err` is the sentence
+/// `InvalidArgs` says, of the first problem.
+pub(crate) fn own_registration(service: &str, client_id: &str, client_secret: &str) -> Result<NewAccountRegistration, String> {
+    let Some(service) = CloudService::from_word(service) else {
+        return Err(format!("{service:?} is no cloud service KOneDrive knows"));
+    };
+    match service {
+        CloudService::OneDrive => Err("a OneDrive account is added with Accounts.SignIn, and its app registration changed with Account.SetAppRegistration".into()),
+        CloudService::GoogleDrive => {
+            let (client_id, client_secret) = konedrive_dbus::app_registration::check_google_registration(client_id, client_secret).map_err(|problems| {
+                match problems[0] {
+                    konedrive_dbus::app_registration::GoogleRegistrationProblem::ClientIdNotGoogles => INVALID_GOOGLE_CLIENT_ID,
+                    konedrive_dbus::app_registration::GoogleRegistrationProblem::NoClientSecret => NO_CLIENT_SECRET,
+                }
+                .to_owned()
+            })?;
+            let registration = AppRegistration::Own { client_id: client_id.to_owned(), tenant: crate::config::Tenant::Common };
+            Ok(NewAccountRegistration { service, registration, client_secret: Some(client_secret.to_owned()) })
+        }
     }
 }
 
 /// The identity guard for a sign-in that belongs to no account yet (`Accounts.SignIn`),
 /// and the account it allows, in one change of `config` — so one `ConfigStore` update, as
 /// [`AccountService::claim`] is: when no other account has `drive`, a new account after
-/// every other, under a fresh id, with the drive, the `email` as its `login_hint`, the app
-/// `registration` it signed in with, the `mode` chosen for it, and its label
+/// every other, under a fresh id, with the drive, the `email` as its `login_hint`, the service
+/// and the app registration it signed in with (`new`), the `mode` chosen for it, and its label
 /// ([`crate::config::signed_in_label`]). A top-level client ID not moved yet goes first to the
 /// accounts that sign in with it ([`Config::take_old_client_id`]), so that the new account does
 /// not take it too. `Err` says why the sign-in is refused, and nothing was added.
@@ -56,7 +98,7 @@ pub fn claim_new(
     config: &mut Config,
     drive: &DriveId,
     email: Option<&str>,
-    registration: &AppRegistration,
+    new: &NewAccountRegistration,
     mode: Mode,
     unsettled: &[AccountId],
 ) -> Result<AccountConfig, Refused> {
@@ -67,7 +109,8 @@ pub fn claim_new(
     let mut account = AccountConfig::new(id, label);
     account.drive_id = Some(drive.clone());
     account.mode = mode;
-    account.set_app_registration(registration);
+    account.service = new.service;
+    account.set_app_registration(&new.registration);
     if let Some(email) = email.filter(|email| !email.is_empty()) {
         account.login_hint = email.to_owned();
     }
@@ -111,6 +154,7 @@ impl AccountService {
     /// long it works ([`begin`](Self::begin)): it ends as [`begin_sign_in`](Self::begin_sign_in)'s
     /// does.
     pub async fn begin_sign_in_with_device_code(self: &Arc<Self>) -> Result<UserCode, AccountError> {
+        self.offers_device_code().map_err(AccountError::Failed)?;
         self.begin(async |oauth| Self::start_with_device_code(oauth).await).await
     }
 
@@ -136,6 +180,8 @@ impl AccountService {
         if self.state.get().state != SignInState::SignedOut {
             return Err(AccountError::Busy);
         }
+        // Read before the lock: the secret store may prompt the user to unlock it.
+        let client_secret = self.kept_client_secret().await.map_err(AccountError::Failed)?;
         let mut session = self.session.lock().await;
         // Asked again under the lock: a removal's sign-out, a sign-in or a restored session
         // that came first leaves no attempt behind.
@@ -145,11 +191,11 @@ impl AccountService {
         }
         self.state.update(|s| s.clear_error());
         // A read-write account signing in again asks for Files.ReadWrite again (§10).
-        let (attempt, told) = match start(self.oauth_client(&registration, self.sign_in_mode())).await {
+        let (attempt, told) = match start(self.oauth_client(&registration, self.sign_in_mode(), client_secret)).await {
             Ok(started) => started,
             Err(failure) => {
                 let trouble = AccountTrouble::SignIn(Refused::Failed(failure));
-                let message = trouble.to_string();
+                let message = trouble.said(self.service).to_string();
                 self.state.update(|s| {
                     s.state = SignInState::SignedOut;
                     s.set_error(trouble);
@@ -170,7 +216,7 @@ impl AccountService {
 
     /// An attempt in the browser with `oauth`, and the URL to open ([`authorize_url`](Self::authorize_url)).
     pub(super) async fn start_in_browser(&self, oauth: OAuthClient) -> Result<(Attempt, String), SignInFailure> {
-        let browser = BrowserAttempt::bind(oauth).await?;
+        let browser = BrowserAttempt::bind(oauth, self.service).await?;
         let url = self.authorize_url(&browser);
         Ok((browser.into(), url))
     }
@@ -199,7 +245,7 @@ impl AccountService {
     /// filled in when it is known: from the state, `account.json`, or — after a sign-out,
     /// which forgets both — the `login_hint` `config.toml` keeps.
     pub(super) fn authorize_url(&self, browser: &BrowserAttempt) -> String {
-        if !grants_writes(browser.scope()) {
+        if !(self.scopes().grants_writes)(browser.scope()) {
             return browser.picker_url();
         }
         let email = [
@@ -237,7 +283,10 @@ impl AccountService {
     /// [`sign_out`](Self::sign_out) signs out.
     pub async fn retire(&self) -> Result<(), AccountError> {
         self.retired.store(true, std::sync::atomic::Ordering::SeqCst);
-        self.sign_out().await
+        self.sign_out().await?;
+        // The app registration's secret goes with the account: a sign-out keeps it, for the
+        // next sign-in.
+        self.secrets.delete_client_secret().await.map_err(|e| AccountError::Failed(e.to_string()))
     }
 
     /// Takes [`retire`](Self::retire) back, for an `Accounts.Remove` that failed: the
@@ -486,7 +535,7 @@ impl AccountService {
         self.config.update(|config| -> Result<bool, Refused> {
             let mine = config.account(&self.id).ok_or(Refused::Removed)?;
             if mine.drive_id.as_ref().is_some_and(|recorded| recorded != drive) {
-                return Err(Refused::OtherMicrosoftAccount { who: who.clone() });
+                return Err(Refused::OtherAccount { who: who.clone() });
             }
             drive_is_free(config, Some(&self.id), drive, unsettled)?;
             let mine = config.account_mut(&self.id).expect("found above");
@@ -602,6 +651,12 @@ impl AccountService {
     /// drive the identity guard let in as the entry in `config.toml` was written
     /// ([`claim_new`]); it is signed in with it, as an account's own sign-in leaves it.
     /// `Err`: the secret store did not take the token, and the account is signed out.
+    /// Keeps `secret` as the account's app registration's secret: a new account's, before its
+    /// token is stored. Refused [`Refused::NotStored`] when the secret store does not take it.
+    pub(crate) async fn keep_client_secret(&self, secret: &str) -> Result<(), Refused> {
+        self.secrets.store_client_secret(secret).await.map_err(|e| Refused::NotStored { detail: e.to_string() })
+    }
+
     pub(crate) async fn start_signed_in(&self, signed_in: &SignedIn, asked: &'static str) -> Result<(), Refused> {
         let _session = self.session.lock().await;
         self.keep_sign_in(signed_in, asked).await
@@ -617,7 +672,7 @@ impl AccountService {
             return;
         }
         let trouble = AccountTrouble::SignIn(refused);
-        let message = trouble.to_string();
+        let message = trouble.said(self.service).to_string();
         self.state.update(|s| {
             s.state = SignInState::SignedOut;
             s.set_error(trouble);

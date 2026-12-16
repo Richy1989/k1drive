@@ -29,11 +29,15 @@ use crate::sync_plan_task::plan_input::PlanSettings;
 const LONG: Duration = Duration::from_secs(3600);
 
 /// What a start over the fixture's folder is given: the fixture's store file, tree lock,
-/// ignore list, pool and clock, the cloud over `client` opened as an account opens it (with
+/// ignore list, pool and clock, OneDrive over `client` opened as an account opens it (with
 /// the fixture's pool and a reachability of its own), a lease on a lock nobody holds,
 /// read-write wanted, nothing held, nothing kept, no thumbnail cache.
 pub(crate) fn make_start_input(fixture: &ItemFixture, client: DriveClient) -> FolderStartInput {
-    let connection = DriveConnection::OneDrive(client);
+    make_start_input_over(fixture, DriveConnection::OneDrive(client))
+}
+
+/// As [`make_start_input`], over the drive of `connection`, of any service.
+pub(crate) fn make_start_input_over(fixture: &ItemFixture, connection: DriveConnection) -> FolderStartInput {
     let reachability = Reachability::new();
     let drive = connection.open(Arc::clone(&fixture.pool), Arc::clone(&reachability));
     FolderStartInput {

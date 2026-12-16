@@ -19,9 +19,9 @@ use super::unowned_tokens::STORE_ANSWER;
 use super::{follow_mode, remove_account_dir, Account, AccountManager, ManagerError};
 use crate::account::account_trouble::SignInFailure;
 use crate::account::attempt::{self, Attempt, BrowserAttempt, DeviceCodeAttempt, SignedIn, UserCode};
-use crate::account::{claim_new, new_account_access, signed_in_sentence, NewAccountAccess, Refused};
+use crate::cloud_service::ForService;
+use crate::account::{claim_new, new_account_access, own_registration, signed_in_sentence, NewAccountAccess, NewAccountRegistration, Refused};
 use crate::account::secret::SecretId;
-use crate::cloud_service::CloudService;
 use crate::config::{AccountId, AppRegistration, Mode};
 
 /// The sign-ins `Accounts.SignIn` and `Accounts.SignInWithDeviceCode` answered: the number of
@@ -65,7 +65,7 @@ impl End {
 }
 
 impl AccountManager {
-    /// `Accounts.SignIn`: starts a sign-in in the browser for a new account with
+    /// `Accounts.SignIn`: starts a sign-in in the browser for a new OneDrive account with
     /// `registration`, the app registration the account keeps, asking for the scope of `mode`,
     /// the mode chosen for it ([`new_account_access`]), with Microsoft's account picker: a new
     /// account is any account. Its number and the URL to open ([`start_sign_in`](Self::start_sign_in)).
@@ -75,12 +75,34 @@ impl AccountManager {
         registration: AppRegistration,
         mode: Mode,
     ) -> Result<(u32, String), ManagerError> {
-        let start = async |oauth| {
-            let browser = BrowserAttempt::bind(oauth).await?;
+        self.sign_in_in_browser(connection, NewAccountRegistration::onedrive(registration), mode).await
+    }
+
+    /// `Accounts.SignInToService`: [`sign_in`](Self::sign_in) for a new account of `service`,
+    /// whose app registration is the person's own alone (`docs/design/google-drive.md` §7.4):
+    /// its `client_id` and `client_secret`, kept with the account. Refused `InvalidArgs` for a
+    /// service that is not one, a client ID the service does not take, or an empty secret.
+    pub(crate) async fn sign_in_to_service(
+        self: &Arc<Self>,
+        connection: &Connection,
+        service: &str,
+        client_id: &str,
+        client_secret: &str,
+        mode: Mode,
+    ) -> Result<(u32, String), ManagerError> {
+        let new = own_registration(service, client_id, client_secret).map_err(ManagerError::InvalidArgs)?;
+        self.sign_in_in_browser(connection, new, mode).await
+    }
+
+    /// A sign-in in the browser for a new account with `new`: the service's account picker.
+    async fn sign_in_in_browser(self: &Arc<Self>, connection: &Connection, new: NewAccountRegistration, mode: Mode) -> Result<(u32, String), ManagerError> {
+        let service = new.service;
+        let start = async move |oauth| {
+            let browser = BrowserAttempt::bind(oauth, service).await?;
             let url = browser.picker_url();
             Ok((Attempt::from(browser), url))
         };
-        self.start_sign_in(connection, registration, mode, start).await
+        self.start_sign_in(connection, new, mode, start).await
     }
 
     /// `Accounts.SignInWithDeviceCode`: [`sign_in`](Self::sign_in) with a device code. Its
@@ -96,10 +118,10 @@ impl AccountManager {
             let code = attempt.user_code();
             Ok((Attempt::from(attempt), code))
         };
-        self.start_sign_in(connection, registration, mode, start).await
+        self.start_sign_in(connection, NewAccountRegistration::onedrive(registration), mode, start).await
     }
 
-    /// A sign-in for a new account with `registration`, asking for the scope of `mode`, which
+    /// A sign-in for a new account with `new`, asking for the scope of `mode`, which
     /// `start` starts: its number, and what `start` gave to tell the user. Refused, with
     /// nothing started, when `config.toml` cannot be read or `start` cannot start it (the
     /// listener cannot be bound, Microsoft gives no device code). One under way is ended as
@@ -112,16 +134,19 @@ impl AccountManager {
     async fn start_sign_in<A>(
         self: &Arc<Self>,
         connection: &Connection,
-        registration: AppRegistration,
+        new: NewAccountRegistration,
         mode: Mode,
         start: impl AsyncFnOnce(OAuthClient) -> Result<(Attempt, A), SignInFailure>,
     ) -> Result<(u32, A), ManagerError> {
         // The account could not be written at the end: said before the sign-in is started.
         self.config.check_writable().map_err(|e| ManagerError::Failed(e.to_string()))?;
         let (endpoints, http) = (self.options.endpoints.clone(), self.http.clone());
-        let access = new_account_access(mode);
-        let oauth = attempt::oauth_client(self.http.clone(), &self.options.endpoints, &registration, access.scope);
-        let (attempt, told) = start(oauth).await.map_err(|failure| ManagerError::Failed(failure.to_string()))?;
+        let access = new_account_access(new.service, mode);
+        let mut oauth = attempt::oauth_client(self.http.clone(), new.service, &self.options.endpoints, &new.registration, access.scope);
+        if let Some(secret) = &new.client_secret {
+            oauth = oauth.with_client_secret(secret.clone());
+        }
+        let (attempt, told) = start(oauth).await.map_err(|failure| ManagerError::Failed(failure.said(new.service).to_string()))?;
         let _changing = self.changing.lock().await;
         // Nothing refuses this one from here on: the one under way gives way to it.
         self.end_sign_in(None).await;
@@ -134,17 +159,17 @@ impl AccountManager {
         };
         // Weak: the task waits for the tokens, and holds nothing of the daemon meanwhile.
         let (manager, timeout) = (Arc::downgrade(self), self.options.sign_in_timeout);
+        let service = new.service;
         tokio::spawn(async move {
             // The browser's request stays unanswered until the account is made or refused.
             let (signed_in, browser) = match attempt.tokens(timeout, cancelled).await {
-                // A new account is made by Microsoft's sign-in (`Accounts.SignIn`): the cloud.
-                Ok((tokens, browser)) => (attempt::confirm(tokens, CloudService::OneDrive, &endpoints, &http).await, browser),
+                Ok((tokens, browser)) => (attempt::confirm(tokens, new.service, &endpoints, &http).await, browser),
                 Err(why) => (Err(why), None),
             };
             let Some(manager) = manager.upgrade() else { return };
-            manager.finish_sign_in(number, access, &registration, signed_in, browser).await;
+            manager.finish_sign_in(number, access, &new, signed_in, browser).await;
         });
-        tracing::info!("signing a new account in, {} (sign-in {number})", mode.as_str());
+        tracing::info!("signing a new {} account in, {} (sign-in {number})", service.as_str(), mode.as_str());
         Ok((number, told))
     }
 
@@ -192,7 +217,7 @@ impl AccountManager {
         &self,
         number: u32,
         access: NewAccountAccess,
-        registration: &AppRegistration,
+        new: &NewAccountRegistration,
         signed_in: Result<SignedIn, SignInFailure>,
         browser: Option<Answer>,
     ) {
@@ -206,8 +231,11 @@ impl AccountManager {
         let (end, sentence) = match signed_in {
             // Not reached: a wait that was cancelled is under way no longer.
             Err(SignInFailure::Cancelled) => (End { outcome: CANCELLED, message: String::new(), account: None }, String::new()),
-            Err(why) => (End::failed(why.to_string()), why.to_string()),
-            Ok(signed_in) => match self.make_signed_in(&connection, &signed_in, access, registration, &unsettled).await {
+            Err(why) => {
+                let sentence = why.said(new.service).to_string();
+                (End::failed(sentence.clone()), sentence)
+            }
+            Ok(signed_in) => match self.make_signed_in(&connection, &signed_in, access, new, &unsettled).await {
                 Ok(account) => {
                     let label = account.account.state().get().label;
                     tracing::info!("added the account {label:?} ({})", account.id);
@@ -215,7 +243,7 @@ impl AccountManager {
                     (End { outcome: SIGNED_IN, message: label, account: Some(account.path.clone()) }, sentence)
                 }
                 Err(refused) => {
-                    let sentence = refused.to_string();
+                    let sentence = refused.said(new.service).to_string();
                     let end = match refused {
                         Refused::AlreadyConnected { id, label } => End { outcome: ALREADY_ADDED, message: label, account: account_path(&id) },
                         _ => End::failed(sentence.clone()),
@@ -238,11 +266,12 @@ impl AccountManager {
     ///
     /// 1. The identity guard, as an account's own sign-in asks it, with `unsettled`, the
     ///    other accounts whose drive could not be learnt: in one write of `config.toml`,
-    ///    the check, and the entry it allows, with its label, drive, `login_hint`, app
-    ///    registration and the mode of `access`.
+    ///    the check, and the entry it allows, with its label, drive, `login_hint`, service,
+    ///    app registration and the mode of `access`.
     ///    Refused, nothing was made.
-    /// 2. The account built, its token stored and its session signed in. The secret store is
-    ///    asked with `changing` held (limitations log A31).
+    /// 2. The account built, its app registration's secret stored where its service has one,
+    ///    then its token, and its session signed in. The secret store is asked with
+    ///    `changing` held (limitations log A31).
     /// 3. Listed, and put on the bus.
     ///
     /// A step that fails takes back what the steps before it made. The entry is written
@@ -254,13 +283,11 @@ impl AccountManager {
         connection: &Connection,
         signed_in: &SignedIn,
         access: NewAccountAccess,
-        registration: &AppRegistration,
+        new: &NewAccountRegistration,
         unsettled: &[AccountId],
     ) -> Result<Arc<Account>, Refused> {
         let identity = &signed_in.identity;
-        let entry = self
-            .config
-            .update(|config| claim_new(config, &identity.drive, identity.email.as_deref(), registration, access.mode, unsettled))?;
+        let entry = self.config.update(|config| claim_new(config, &identity.drive, identity.email.as_deref(), new, access.mode, unsettled))?;
         let account = match self.build(&entry) {
             Ok(account) => account,
             Err(e) => {
@@ -276,6 +303,12 @@ impl AccountManager {
                 return Err(Refused::NotMade { detail: e.to_string() });
             }
         };
+        if let Some(secret) = &new.client_secret {
+            if let Err(e) = account.account.keep_client_secret(secret).await {
+                self.unmake(&account, connection, Unfinished::TokenNotStored).await;
+                return Err(e);
+            }
+        }
         if let Err(e) = account.account.start_signed_in(signed_in, access.scope).await {
             self.unmake(&account, connection, Unfinished::TokenNotStored).await;
             return Err(e);
@@ -309,8 +342,11 @@ impl AccountManager {
             // is asked, with no unlock, and only one that says it has the token keeps the
             // directory. One that cannot say failed the store the same way.
             Unfinished::TokenNotStored => {
-                let slot = SecretId::AccountToken(account.id.clone());
-                let stored = matches!(tokio::time::timeout(STORE_ANSWER, self.secret_store().exists(&slot)).await, Ok(Ok(true)));
+                let store = self.secret_store();
+                let mut stored = false;
+                for slot in SecretId::of_account(&account.id) {
+                    stored |= matches!(tokio::time::timeout(STORE_ANSWER, store.exists(&slot)).await, Ok(Ok(true)));
+                }
                 if stored {
                     tracing::warn!(
                         "the secret store kept the refresh token of the account {}, which could not be added, though it refused \

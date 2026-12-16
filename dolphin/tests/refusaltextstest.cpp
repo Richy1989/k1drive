@@ -65,7 +65,7 @@ private Q_SLOTS:
         for (const auto &[word, operation] : operations) {
             for (const QString &name : names()) {
                 for (const QString &message : messages) {
-                    const konedrive::Failure failure{QStringLiteral("/home/u/OneDrive/Docs/doc.bin"), name, message};
+                    const konedrive::Failure failure{QStringLiteral("/home/u/OneDrive/Docs/doc.bin"), name, message, QStringLiteral("OneDrive")};
                     lines.append(QStringList{word, name, message, konedrive::refusalText(operation, failure)}.join(QLatin1Char('|')));
                 }
             }

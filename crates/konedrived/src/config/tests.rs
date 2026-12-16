@@ -3,6 +3,7 @@ use std::path::Path;
 use konedrive_proxy::proxy_setting::{ProxyAddress, ProxyLogin, ProxyServer, ProxySetting};
 
 use super::*;
+use crate::cloud_service::CloudService;
 
 const CLIENT: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
 
@@ -192,7 +193,8 @@ async fn the_proxy_is_a_choice_and_an_address_kept() {
 }
 
 /// `docs/design/accounts.md` §4.2: a hand-edited file whose accounts collide loads every account, holds each
-/// later one that collides, and is not rewritten.
+/// later one that collides, and is not rewritten. A drive id collides only within a service; a
+/// Google Drive account with a tenant or another client ID than Google's is held.
 #[tokio::test]
 async fn colliding_accounts_are_held_and_the_file_is_not_rewritten() {
     let dir = tempfile::tempdir().unwrap();
@@ -246,13 +248,34 @@ drive_id = "D7"
 [accounts.root]
 path = "/home/ann/OneDrive-Fine"
 id = "R7"
+
+[[accounts]]
+id = "000000000008"
+label = "Google, same drive id as Fine"
+service = "google-drive"
+drive_id = "D7"
+client_id = "1-a.apps.googleusercontent.com"
+
+[[accounts]]
+id = "000000000009"
+label = "Google with a tenant"
+service = "google-drive"
+client_id = "1-a.apps.googleusercontent.com"
+tenant = "contoso.com"
+
+[[accounts]]
+id = "00000000000a"
+label = "Google with Microsoft's client ID"
+service = "google-drive"
+client_id = "0f8fad5b-d9cb-469f-a165-70867728950e"
 "#;
     std::fs::write(&paths.config_file, text).unwrap();
     let store = open(&paths);
     let config = store.snapshot();
-    assert_eq!(config.accounts.len(), 8, "every account is loaded");
+    assert_eq!(config.accounts.len(), 11, "every account is loaded");
     let holds = config.holds();
-    let expected = [None, Some("id is also"), Some("label"), Some("same Microsoft account"), Some("root id"), Some("inside"), Some("not 12"), None];
+    let google = Some("OAuth client of Google's");
+    let expected = [None, Some("id is also"), Some("label"), Some("same Microsoft account"), Some("root id"), Some("inside"), Some("not 12"), None, None, google, google];
     for ((account, held), expected) in config.accounts.iter().zip(&holds).zip(expected) {
         match (held, expected) {
             (None, None) => {}
@@ -321,11 +344,11 @@ async fn the_list_refuses_the_read_write_token_export_and_nothing_else() {
     }
     // The mode is the user's choice, whatever the list says: an unlisted drive may be written to.
     let standing = |id: &AccountId| store.write_standing(id);
-    assert_eq!(standing(&real), Some(WriteStanding { mode: Mode::ReadWrite, recorded_drive: Some(drive("A1B2C3")) }));
+    assert_eq!(standing(&real), Some(WriteStanding { mode: Mode::ReadWrite, recorded_drive: Some(drive("A1B2C3")), service: CloudService::OneDrive }));
     assert!(standing(&real).unwrap().allows_writes());
-    assert_eq!(standing(&test), Some(WriteStanding { mode: Mode::ReadOnly, recorded_drive: Some(drive("7E57AB")) }));
+    assert_eq!(standing(&test), Some(WriteStanding { mode: Mode::ReadOnly, recorded_drive: Some(drive("7E57AB")), service: CloudService::OneDrive }));
     assert!(!standing(&test).unwrap().allows_writes(), "read-only is read-only");
-    assert_eq!(standing(&fresh), Some(WriteStanding { mode: Mode::ReadWrite, recorded_drive: None }));
+    assert_eq!(standing(&fresh), Some(WriteStanding { mode: Mode::ReadWrite, recorded_drive: None, service: CloudService::OneDrive }));
     assert!(!standing(&fresh).unwrap().allows_writes(), "an account with no recorded drive is read-only");
     assert_eq!(standing(&id("000000000000")), None, "no such account");
 
@@ -376,7 +399,7 @@ async fn a_drive_another_account_has_is_not_recorded_again() {
     let store = open(&Paths::in_dir(dir.path()));
     let (a, b) = (store.add_account("A").unwrap().id, store.add_account("B").unwrap().id);
     assert_eq!(store.record_drive(&a, &drive("DA")).unwrap(), "DA");
-    assert_eq!(store.record_drive(&b, &drive("DA")), Err(ConfigError::DriveTaken("A".into())));
+    assert_eq!(store.record_drive(&b, &drive("DA")), Err(ConfigError::DriveTaken { label: "A".into(), service: CloudService::OneDrive }));
     assert_eq!(store.account(&b).unwrap().drive_id, None, "nothing recorded");
     assert_eq!(store.record_drive(&a, &drive("DB")).unwrap(), "DA", "the drive recorded first stays");
 }

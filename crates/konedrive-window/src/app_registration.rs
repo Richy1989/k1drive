@@ -1,16 +1,47 @@
-//! An app registration of the user's own in Microsoft Entra, as the window asks for one and
-//! shows it ([`AppRegistration`]): its Application (client) ID and its Directory (tenant) ID
+//! An app registration of the user's own, as the window asks for one and shows it
+//! ([`AppRegistration`]): in Microsoft Entra its Application (client) ID and its Directory
+//! (tenant) ID, in Google's console (an OAuth client) its client ID and its client secret;
 //! checked by the daemon's rule as they are typed ([`check`]), and the line Account Settings
 //! shows ([`line()`]). Pure.
 
-use konedrive_dbus::app_registration::{check_app_registration, AppRegistrationProblem};
+use konedrive_dbus::app_registration::{check_app_registration, check_google_registration, AppRegistrationProblem, GoogleRegistrationProblem};
+use konedrive_text::CloudService;
 
-/// An app registration: its client ID, empty for KOneDrive's own; and its tenant, empty for
-/// `common`. As an account has it (`Account.ClientId`, `Account.Tenant`), or as it is typed.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// The page that says how to make the app registration a Google Drive account signs in with.
+pub const GOOGLE_APP_PAGE: &str = "https://github.com/kartas39/konedrive/blob/main/docs/google-app-registration.md";
+
+/// An app registration: its client ID, empty for KOneDrive's own; its tenant, empty for
+/// `common` and for Google's; and its client secret, Google's alone. As an account has it
+/// (`Account.ClientId`, `Account.Tenant`; the secret is never said, so empty), or as it is typed.
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct AppRegistration {
     pub client_id: String,
     pub tenant: String,
+    pub secret: String,
+}
+
+/// Says whether there is a secret, never the secret: a value may reach a log or a test's output.
+impl std::fmt::Debug for AppRegistration {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let secret = if self.secret.is_empty() { "" } else { "(hidden)" };
+        f.debug_struct("AppRegistration").field("client_id", &self.client_id).field("tenant", &self.tenant).field("secret", &secret).finish()
+    }
+}
+
+impl AppRegistration {
+    /// What is typed, trimmed, as it is asked for.
+    pub fn trimmed(&self) -> Self {
+        Self { client_id: self.client_id.trim().to_owned(), tenant: self.tenant.trim().to_owned(), secret: self.secret.trim().to_owned() }
+    }
+}
+
+/// Whether the app registration of an account of `service` has a client secret: signed in with
+/// `SignInToService` and changed with `SetAppRegistrationWithSecret`.
+pub fn has_secret(service: CloudService) -> bool {
+    match service {
+        CloudService::OneDrive => false,
+        CloudService::GoogleDrive => true,
+    }
 }
 
 /// What the dialog says of what is typed in it: why the client ID or the tenant cannot be one,
@@ -22,10 +53,13 @@ pub struct Check {
     pub ready: bool,
 }
 
-/// `typed` for adding an account (`has` is `None`), or for changing the registration the account
-/// `has`, by the daemon's rule ([`check_app_registration`]), in the window's words. A problem is
-/// said only for what is typed: an add with nothing typed is not ready, and says nothing.
-pub fn check(typed: &AppRegistration, has: Option<&AppRegistration>) -> Check {
+/// `typed` for adding an account of `service` (`has` is `None`), or for changing the
+/// registration the account `has`, by the daemon's rule, in the window's words. A problem is said
+/// only for what is typed: an add with nothing typed is not ready, and says nothing.
+pub fn check(typed: &AppRegistration, has: Option<&AppRegistration>, service: CloudService) -> Check {
+    if has_secret(service) {
+        return check_google(typed);
+    }
     let (arguments, problems) = match check_app_registration(&typed.client_id, &typed.tenant) {
         Ok(arguments) => (Some(arguments), Vec::new()),
         Err(problems) => (None, problems),
@@ -51,9 +85,25 @@ pub fn check(typed: &AppRegistration, has: Option<&AppRegistration>) -> Check {
     Check { client_id_problem, tenant_problem, ready }
 }
 
-/// What Account Settings says under App registration, for the registration an account `has`.
-pub fn line(has: &AppRegistration) -> String {
-    if has.client_id.is_empty() {
+/// `typed` for Google, by [`check_google_registration`]: a client ID of Google's and a secret.
+/// A change signs in again with any such, the registration the account has too: so is a new
+/// secret of the same client taken.
+fn check_google(typed: &AppRegistration) -> Check {
+    let problems = check_google_registration(&typed.client_id, &typed.secret).err().unwrap_or_default();
+    let client_id_problem = if !typed.client_id.trim().is_empty() && problems.contains(&GoogleRegistrationProblem::ClientIdNotGoogles) {
+        "A client ID of Google's ends in .apps.googleusercontent.com."
+    } else {
+        ""
+    };
+    Check { client_id_problem, tenant_problem: "", ready: problems.is_empty() }
+}
+
+/// What Account Settings says under App registration, for the registration an account of
+/// `service` `has`.
+pub fn line(has: &AppRegistration, service: CloudService) -> String {
+    if has_secret(service) {
+        format!("Your own: {}", has.client_id)
+    } else if has.client_id.is_empty() {
         "KOneDrive's own".to_owned()
     } else if has.tenant.is_empty() {
         format!("Your own: {}, tenant common (any organization and personal accounts)", has.client_id)
@@ -63,9 +113,14 @@ pub fn line(has: &AppRegistration) -> String {
 }
 
 /// What the wait for a sign-in with an app registration of the user's own adds: what to do when
-/// Microsoft refuses it.
-pub const OWN_REGISTRATION_HINT: &str = "If Microsoft shows an error instead of its sign-in, the app registration does not fit: see \
-                                         “Your own app registration” in the user guide, then Cancel.";
+/// the company of `service` refuses it.
+pub fn own_registration_hint(service: CloudService) -> String {
+    let (company, section) = match service {
+        CloudService::OneDrive => ("Microsoft", "Your own app registration"),
+        CloudService::GoogleDrive => ("Google", "Google Drive"),
+    };
+    format!("If {company} shows an error instead of its sign-in, the app registration does not fit: see “{section}” in the user guide, then Cancel.")
+}
 
 #[cfg(test)]
 mod tests;

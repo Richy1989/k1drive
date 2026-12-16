@@ -120,7 +120,7 @@ function uses(file, number, line, own, top,    text, name) {
 # function and not of test doubles (`testing.rs`, `testing/`):
 # CONTRIBUTING.md, rule 7.
 function locks_checked(file) {
-    if (file == DAEMON "panic.rs" || file == "crates/konedrive-cloud/src/lib.rs" || file == "crates/konedrive-oauth/src/lib.rs" || file == "crates/konedrive-onedrive/src/lib.rs" || file == "crates/konedrive-proxy/src/lib.rs")
+    if (file == DAEMON "panic.rs" || file == "crates/konedrive-cloud/src/lib.rs" || file == "crates/konedrive-google-drive/src/lib.rs" || file == "crates/konedrive-oauth/src/lib.rs" || file == "crates/konedrive-onedrive/src/lib.rs" || file == "crates/konedrive-proxy/src/lib.rs")
         return 0
     return file !~ /(^|\/)testing(\.rs$|\/)/
 }

@@ -12,14 +12,13 @@
 //! wait Graph asked for: every step towards OneDrive of the folder waits it out
 //! (`docs/design/writes.md` §6.2), so nothing here sleeps ([`Throttle::Return`]).
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime};
 
-use konedrive_cloud::MAX_RETRY_AFTER;
+use konedrive_cloud::timestamps::{format_rfc3339, read_retry_after};
 use reqwest::header;
 use serde_json::{json, Map, Value};
 
 use super::error::{classify, graph_error, Detail, Kind, Status};
-use super::item::{days_from_civil, format_graph_time};
 use super::send::{Auth, Bound, Throttle};
 use super::{DriveClient, DriveError, DriveItem, API_TIMEOUT};
 
@@ -48,7 +47,7 @@ pub enum WriteError {
     QuotaExceeded,
     /// `429` or `503`: wait, for the whole account, at least `retry_after`
     /// when the answer said how long (seconds or an HTTP date, bounded by
-    /// [`MAX_RETRY_AFTER`]), else by the plan's task's own backoff.
+    /// [`MAX_RETRY_AFTER`](konedrive_cloud::MAX_RETRY_AFTER)), else by the plan's task's own backoff.
     #[error("OneDrive asked to wait before the next request")]
     Throttled { retry_after: Option<Duration> },
     /// `423`: locked, most likely open for co-authoring. Retry later.
@@ -168,7 +167,7 @@ pub(super) async fn done(response: reqwest::Response) -> Result<(), WriteError> 
 
 /// `{"lastModifiedDateTime": …}` for `modified`, in Unix seconds.
 pub(super) fn file_system_info(modified: i64) -> Value {
-    json!({ "lastModifiedDateTime": format_graph_time(modified) })
+    json!({ "lastModifiedDateTime": format_rfc3339(modified) })
 }
 
 /// The item a successful answer carries, or the error an unsuccessful one
@@ -208,51 +207,11 @@ pub(super) async fn error_from(response: reqwest::Response) -> WriteError {
     }
 }
 
-/// How long `Retry-After` asks to wait, given as seconds or as an HTTP date
-/// (RFC 9110 §10.2.3), from `now`, at most [`MAX_RETRY_AFTER`]. A date already
-/// past is no wait. `None` when the header is missing or unreadable.
+/// How long `Retry-After` asks to wait, from `now`
+/// ([`konedrive_cloud::timestamps::read_retry_after`]). `None` when the header is missing or
+/// unreadable.
 pub(super) fn retry_after(headers: &header::HeaderMap, now: SystemTime) -> Option<Duration> {
-    let value = headers.get(header::RETRY_AFTER)?.to_str().ok()?.trim();
-    let wait = match value.parse::<u64>() {
-        Ok(seconds) => Duration::from_secs(seconds),
-        Err(_) => parse_http_date(value)?.duration_since(now).unwrap_or(Duration::ZERO),
-    };
-    Some(wait.min(MAX_RETRY_AFTER))
-}
-
-const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-/// An HTTP date in any of the three forms RFC 9110 has recipients accept:
-/// `Sun, 06 Nov 1994 08:49:37 GMT`, `Sunday, 06-Nov-94 08:49:37 GMT` and
-/// `Sun Nov  6 08:49:37 1994`. In all three the day comes before the year and
-/// the words other than the month (the weekday, `GMT`) say nothing.
-fn parse_http_date(value: &str) -> Option<SystemTime> {
-    let (mut month, mut time, mut numbers) = (None, None, Vec::new());
-    for token in value.split([' ', ',', '-']).filter(|token| !token.is_empty()) {
-        if let Some(index) = MONTHS.iter().position(|m| m.eq_ignore_ascii_case(token)) {
-            month = Some(index as i64 + 1);
-        } else if token.contains(':') {
-            time = Some(token);
-        } else if token.bytes().all(|b| b.is_ascii_digit()) {
-            numbers.push(token.parse::<i64>().ok()?);
-        } else if !token.bytes().all(|b| b.is_ascii_alphabetic()) {
-            return None;
-        }
-    }
-    let [day, year] = numbers[..] else { return None };
-    // RFC 850's two-digit year.
-    let year = match year {
-        0..=69 => year + 2000,
-        70..=99 => year + 1900,
-        _ => year,
-    };
-    let mut clock = time?.splitn(3, ':').map(|part| part.parse::<i64>().ok());
-    let (hour, minute, second) = (clock.next()??, clock.next()??, clock.next()??);
-    if !(1..=31).contains(&day) || hour > 23 || minute > 59 || second > 60 {
-        return None;
-    }
-    let seconds = days_from_civil(year, month?, day) * 86_400 + hour * 3_600 + minute * 60 + second;
-    Some(UNIX_EPOCH + Duration::from_secs(u64::try_from(seconds).ok()?))
+    read_retry_after(headers.get(header::RETRY_AFTER)?.to_str().ok()?, now)
 }
 
 #[cfg(test)]

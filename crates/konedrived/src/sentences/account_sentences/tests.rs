@@ -1,3 +1,5 @@
+use crate::cloud_service::ForService;
+use crate::cloud_service::CloudService;
 use super::say_writes_refusal;
 use crate::account::account_trouble::{AccountTrouble, AppRegistrationFailure, ReadWriteFailure, Refused, SignInFailure};
 use crate::account::state::{ModeNote, WritesRefusal};
@@ -19,7 +21,7 @@ fn each_failure_of_a_sign_in_says_what_happened() {
         (SignInFailure::Browser { detail: detail() }, "connection reset"),
         (SignInFailure::AccessDenied, "Access was denied in the browser."),
         (
-            SignInFailure::MicrosoftRefused { error: "invalid_request".into(), description: "bad scope".into() },
+            SignInFailure::ServiceRefused { error: "invalid_request".into(), description: "bad scope".into() },
             "Microsoft reported an error: invalid_request: bad scope",
         ),
         (SignInFailure::CodeNotExchanged { detail: detail() }, "Sign-in failed: connection reset"),
@@ -33,7 +35,7 @@ fn each_failure_of_a_sign_in_says_what_happened() {
         (SignInFailure::DeviceCodeExpired, "The code expired before the sign-in was finished."),
     ];
     for (failure, sentence) in said {
-        assert_eq!(failure.to_string(), sentence);
+        assert_eq!(failure.said(CloudService::OneDrive).to_string(), sentence);
     }
 }
 
@@ -47,7 +49,7 @@ fn each_refusal_of_a_sign_in_says_why() {
         (Refused::NotToldApart, "Could not check which account this is; try again."),
         (Refused::Removed, "This account was removed."),
         (
-            Refused::OtherMicrosoftAccount { who: "'Work' (w@example.com)".into() },
+            Refused::OtherAccount { who: "'Work' (w@example.com)".into() },
             "This account is 'Work' (w@example.com). You signed in as a different Microsoft account; to connect that one, \
              add a new account.",
         ),
@@ -57,7 +59,7 @@ fn each_refusal_of_a_sign_in_says_why() {
         (Refused::NotOnBus { detail: "name taken".into() }, "cannot put the account on the bus: name taken"),
     ];
     for (refused, sentence) in said {
-        assert_eq!(refused.to_string(), sentence);
+        assert_eq!(refused.said(CloudService::OneDrive).to_string(), sentence);
     }
 }
 
@@ -79,9 +81,9 @@ fn each_failure_of_a_switch_to_read_write_says_the_account_stays_read_only() {
             "Could not check which account this is (timed out); the account stays read-only.".to_owned(),
         ),
         (ReadWriteFailure::Removed, "This account was removed.".to_owned()),
-        (ReadWriteFailure::DriveNotKnown, format!("{}; the account stays read-only.", crate::account::DRIVE_NOT_KNOWN)),
+        (ReadWriteFailure::DriveNotKnown, format!("{}; the account stays read-only.", crate::account::drive_not_known(CloudService::OneDrive))),
         (
-            ReadWriteFailure::OtherMicrosoftAccount { who: "'Work'".into() },
+            ReadWriteFailure::OtherAccount { who: "'Work'".into() },
             "This account is 'Work', and the browser signed in as a different Microsoft account; the account stays read-only."
                 .to_owned(),
         ),
@@ -93,7 +95,7 @@ fn each_failure_of_a_switch_to_read_write_says_the_account_stays_read_only() {
         (ReadWriteFailure::NotSaved { detail: "config.toml cannot be written".into() }, "config.toml cannot be written".to_owned()),
     ];
     for (failure, sentence) in said {
-        assert_eq!(failure.to_string(), sentence);
+        assert_eq!(failure.said(CloudService::OneDrive).to_string(), sentence);
     }
 }
 
@@ -107,7 +109,7 @@ fn each_failure_of_a_change_of_registration_says_the_registration_was_not_change
             "Access was denied in the browser. The app registration was not changed.",
         ),
         (
-            AppRegistrationFailure::Failed(SignInFailure::MicrosoftRefused { error: "invalid_request".into(), description: "bad".into() }),
+            AppRegistrationFailure::Failed(SignInFailure::ServiceRefused { error: "invalid_request".into(), description: "bad".into() }),
             "Microsoft reported an error: invalid_request: bad. The app registration was not changed.",
         ),
         (AppRegistrationFailure::Removed, "This account was removed."),
@@ -135,7 +137,7 @@ fn each_failure_of_a_change_of_registration_says_the_registration_was_not_change
         ),
     ];
     for (failure, sentence) in said {
-        assert_eq!(failure.to_string(), sentence);
+        assert_eq!(failure.said(CloudService::OneDrive).to_string(), sentence);
     }
 }
 
@@ -151,7 +153,7 @@ fn each_trouble_of_an_account_says_what_went_wrong() {
         (AccountTrouble::Token { detail: "the session expired".into() }, "the session expired"),
     ];
     for (trouble, sentence) in said {
-        assert_eq!(trouble.to_string(), sentence);
+        assert_eq!(trouble.said(CloudService::OneDrive).to_string(), sentence);
     }
 }
 
@@ -187,9 +189,37 @@ fn each_note_of_the_mode_says_why_the_account_runs_read_only_and_why_nothing_is_
         ),
     ];
     for (why, last_error, refusal) in said {
-        assert_eq!(ModeNote::WritesRefused(why.clone()).to_string(), last_error);
-        assert_eq!(say_writes_refusal(&why), refusal);
+        assert_eq!(ModeNote::WritesRefused(why.clone()).said(CloudService::OneDrive).to_string(), last_error);
+        assert_eq!(say_writes_refusal(&why, CloudService::OneDrive), refusal);
     }
-    let wider = ModeNote::WiderGrant("Files.ReadWrite".into()).to_string();
+    let wider = ModeNote::WiderGrant("Files.ReadWrite".into()).said(CloudService::OneDrive).to_string();
     assert!(wider.starts_with("Microsoft answered a request for read-only access with a token that can also change files (Files.ReadWrite)"), "{wider}");
+}
+
+/// What names the service says Google and Google Drive for a Google Drive account, and the
+/// mends a Google client needs.
+#[test]
+fn a_google_drive_accounts_troubles_name_google() {
+    let google = CloudService::GoogleDrive;
+    let said = [
+        (AccountTrouble::SignIn(Refused::Failed(SignInFailure::ServiceRefused { error: "invalid_client".into(), description: "The OAuth client was not found.".into() })),
+         "Google reported an error: invalid_client: The OAuth client was not found."),
+        (AccountTrouble::SignIn(Refused::Failed(SignInFailure::NoRefreshToken)), "Google did not return a refresh token."),
+        (AccountTrouble::SignIn(Refused::AlreadyConnected { id: crate::config::AccountId::new("0123456789ab"), label: "Home".into() }),
+         "This Google account is already connected as 'Home'."),
+        (AccountTrouble::SignIn(Refused::OtherAccount { who: "'Home'".into() }),
+         "This account is 'Home'. You signed in as a different Google account; to connect that one, add a new account."),
+        (AccountTrouble::ReadWrite(ReadWriteFailure::NotGranted { granted: "https://www.googleapis.com/auth/drive.readonly".into() }),
+         "Google did not allow konedrive to change files in Google Drive (the sign-in granted \"https://www.googleapis.com/auth/drive.readonly\"); the account stays read-only."),
+        (AccountTrouble::AppRegistration(AppRegistrationFailure::OtherCloud { who: "'Home'".into() }),
+         "The browser signed in to a different Google Drive than 'Home', so the app registration was not changed. Another Google account is a different Google Drive: add it as one more, or remove this one and add that one."),
+    ];
+    for (trouble, sentence) in said {
+        assert_eq!(trouble.said(google).to_string(), sentence);
+    }
+    let timed_out = SignInFailure::BrowserTimedOut.said(google).to_string();
+    assert!(timed_out.contains("If Google showed an error page") && timed_out.contains("Desktop app") && !timed_out.contains("tenant"), "{timed_out}");
+    let wider = ModeNote::WiderGrant("https://www.googleapis.com/auth/drive".into()).said(google).to_string();
+    assert!(wider.starts_with("Google keeps this account's permission to change files") && wider.ends_with("https://myaccount.google.com/connections"), "{wider}");
+    assert_eq!(say_writes_refusal(&WritesRefusal::DriveNotSeen, google), "which Google Drive the account's sign-in reaches has not been seen yet");
 }

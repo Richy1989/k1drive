@@ -509,7 +509,7 @@ fn listed(kind: ItemKind, id: &str, name: &str, item_tag: &str) -> CloudChange {
 }
 
 fn confirmed(kind: ItemKind, item_id: &str, name: &str, content: ContentVersion) -> ConfirmedItem {
-    ConfirmedItem { item: reference(item_id), parent: reference("D"), name: name.into(), content: (kind == ItemKind::File).then_some(content), item_tag: format!("e-{item_id}-confirmed").into() }
+    ConfirmedItem { web_link_extension: None, item: reference(item_id), parent: reference("D"), name: name.into(), content: (kind == ItemKind::File).then_some(content), item_tag: format!("e-{item_id}-confirmed").into() }
 }
 
 fn apply(store: &mut TreeStore, change: LocalVersionChange) -> LocalItemId {
@@ -1131,7 +1131,7 @@ fn read_rows_after(scene: &mut Scene) -> RowsAfter {
     let item = scene.item;
     let sent_at = scene.learnt.as_ref().and_then(|learnt| learnt.local.as_ref()).and_then(|local| local.place.clone());
     let is_taken_name_held_in_cloud = sent_at.is_some_and(|at| {
-        let holders = store.item_store().list_children_in_cloud_with_folded_name(at.parent_local_item_id, &crate::FoldedName::of(OsStr::new(&holder_name(&at)))).unwrap();
+        let holders = store.item_store().list_children_in_cloud_with_folded_name(at.parent_local_item_id, &crate::FoldedName::of(OsStr::new(&holder_name(&at)), crate::folded_name::ONEDRIVES)).unwrap();
         holders.iter().any(|holder| holder.local_item_id != item)
     });
     RowsAfter { row, holder_of_learnt_binding, is_mismatched_item_of_the_folder: mismatched.is_some_and(|holder| holder.local.is_some() || holder.synced_place.is_some()), is_taken_name_held_in_cloud }

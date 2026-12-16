@@ -278,6 +278,16 @@ pub struct Item {
     /// it by itself. An item that is left here has it too: the stamp says what differs, and
     /// the reader of what is unsent leaves such an item out.
     pub unsent_since: Option<u64>,
+    /// The number the folder shows the cloud's item under, where another item of the
+    /// directory has its name in the cloud (`duplicate_number::show_with_number`): the row's
+    /// cloud name is the name shown, number and all. `None` for an item shown under the
+    /// cloud's own name, and for one the cloud does not have.
+    pub duplicate_number: Option<u32>,
+    /// The web link extension the cloud name ends with (`.gsheet.html`): the item is a web
+    /// link, a file of a few hundred bytes that opens its page, whose content no step
+    /// writes (`docs/design/google-drive.md` §5). `None` for every other item, and for one
+    /// the cloud does not have.
+    pub cloud_web_link_extension: Option<String>,
 }
 
 /// Whether the folder can show an item as the cloud has it
@@ -311,6 +321,12 @@ pub enum FileSyncState {
 }
 
 impl Item {
+    /// Whether the cloud has the item as a web link ([`Item::cloud_web_link_extension`]):
+    /// a file whose content no program writes.
+    pub fn is_web_link(&self) -> bool {
+        self.cloud_web_link_extension.is_some()
+    }
+
     /// The sync state of the file the folder shows as this item: the first that holds of no
     /// binding, content not on disk, local content that is not the synced one, and synced.
     /// `None` for an item the folder does not show as a file.

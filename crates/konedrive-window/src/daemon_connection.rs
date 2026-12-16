@@ -14,13 +14,14 @@ use futures_util::StreamExt;
 use konedrive_dbus::accounts::AccountsProxy;
 use konedrive_dbus::rows::Event as ActivityEvent;
 use konedrive_dbus::{TransferOutcome, ACCOUNTS_INTERFACE_NAME, ACCOUNTS_PATH, ACTIVITY_LOG_INTERFACE_NAME, ANSWER_LIMIT, SERVICE_NAME, TRANSFERS_INTERFACE_NAME};
+use konedrive_text::CloudService;
 use zbus::message::Type as MessageType;
 use zbus::proxy::CacheProperties;
 use zbus::zvariant::{ObjectPath, OwnedObjectPath};
 use zbus::{MatchRule, MessageStream};
 
 use crate::account_connection::{get_all, AccountCall, AccountEvent};
-use crate::app_registration::AppRegistration;
+use crate::app_registration::{self, AppRegistration};
 use crate::transfer_jobs::{Direction, TransferEnd};
 use crate::properties::Properties;
 
@@ -66,8 +67,9 @@ pub fn error_text(error: &zbus::Error) -> String {
 pub enum DaemonCall {
     /// `GetAll` of `Accounts`.
     Fetch,
-    /// `SignIn` with `registration` in `mode`, for the adding numbered `attempt`.
-    SignIn { attempt: u64, registration: AppRegistration, mode: String },
+    /// `SignIn` with `registration` in `mode`, for the adding numbered `attempt`; for a
+    /// `service` whose app registration has a secret, `SignInToService`.
+    SignIn { attempt: u64, service: CloudService, registration: AppRegistration, mode: String },
     CancelSignIn { number: u32 },
     SetPauseOnMetered(bool),
     SetOnBattery(String),
@@ -138,9 +140,19 @@ impl DaemonCall {
                 let path = OwnedObjectPath::try_from(ACCOUNTS_PATH).expect("a valid path");
                 DaemonEvent::Fetched(text(get_all(limited, &path, ACCOUNTS_INTERFACE_NAME).await))
             }
-            Self::SignIn { attempt, registration, mode } => DaemonEvent::SignInStarted {
+            Self::SignIn { attempt, service, registration, mode } => DaemonEvent::SignInStarted {
                 attempt,
-                answer: text(async { manager(limited).await?.sign_in(&registration.client_id, &registration.tenant, &mode).await }.await),
+                answer: text(
+                    async {
+                        let manager = manager(limited).await?;
+                        if app_registration::has_secret(service) {
+                            manager.sign_in_to_service(service.as_str(), &registration.client_id, &registration.secret, &mode).await
+                        } else {
+                            manager.sign_in(&registration.client_id, &registration.tenant, &mode).await
+                        }
+                    }
+                    .await,
+                ),
             },
             Self::CancelSignIn { number } => DaemonEvent::SignInCancelled {
                 number,

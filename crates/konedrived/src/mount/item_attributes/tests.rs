@@ -29,6 +29,8 @@ pub(in crate::mount) fn shown_item(number: i64, kind: ItemKind, content: Option<
         confirmed_at_count: 0,
         unsent_since: None,
         is_executable: false,
+        duplicate_number: None,
+        cloud_web_link_extension: None,
     }
 }
 
@@ -42,6 +44,15 @@ fn a_read_only_folder_shows_no_write_bit() {
     let perm = |kind, access_mode| to_item_attributes(&shown_item(7, kind, None), access_mode, &no_facts, MOUNT_STARTED_AT).unwrap().perm;
     assert_eq!((perm(ItemKind::File, AccessMode::ReadOnly), perm(ItemKind::Directory, AccessMode::ReadOnly)), (0o444, 0o555));
     assert_eq!((perm(ItemKind::File, AccessMode::ReadWrite), perm(ItemKind::Directory, AccessMode::ReadWrite)), (0o644, 0o755));
+}
+
+#[test]
+fn a_web_link_shows_no_write_bit_in_a_folder_that_writes() {
+    let no_facts = facts(SizeAndTimes::OfLocalContent, 0, None);
+    let web_link = Item { cloud_web_link_extension: Some(".gdoc.html".into()), ..shown_item(7, ItemKind::File, None) };
+    for access_mode in [AccessMode::ReadWrite, AccessMode::ReadOnly] {
+        assert_eq!(to_item_attributes(&web_link, access_mode, &no_facts, MOUNT_STARTED_AT).unwrap().perm, 0o444, "{access_mode:?}");
+    }
 }
 
 #[test]

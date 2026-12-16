@@ -1,4 +1,6 @@
 
+use konedrive_text::CloudService;
+
 use super::formats::shell_word;
 
 /// What a command prints to start a sign-in with a device code: `to` says what the sign-in is
@@ -24,6 +26,8 @@ fn count(n: u32, unit: &str) -> String {
 /// One line of `account list`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AccountRow {
+    /// The account's service (`Account.Service`).
+    pub service: CloudService,
     pub id: String,
     pub label: String,
     pub email: String,
@@ -40,15 +44,15 @@ pub struct AccountRow {
 /// What `account add` says once its sign-in has ended (`Accounts.SignInFinished`, with
 /// `konedrive_dbus::sign_in`'s outcomes): `Ok` is printed, `Err` is what the command fails
 /// with. A `cancelled` reaches here only when the command did not cancel: a newer sign-in
-/// ended this one.
-pub fn added_text(outcome: &str, message: &str) -> Result<String, String> {
+/// ended this one. `service` is the account's.
+pub fn added_text(outcome: &str, message: &str, service: CloudService) -> Result<String, String> {
     use konedrive_dbus::sign_in::{ALREADY_ADDED, CANCELLED, FAILED, SIGNED_IN};
     match outcome {
         SIGNED_IN => Ok(format!(
             "Signed in. The account is called {message} (`konedrivectl account rename {} <label>` renames it).\n",
             shell_word(message)
         )),
-        ALREADY_ADDED => Err(format!("this OneDrive account is already added, as {message}. Nothing was added")),
+        ALREADY_ADDED => Err(format!("this {} account is already added, as {message}. Nothing was added", service.name())),
         CANCELLED => Err("another sign-in replaced this one. Nothing was added".to_owned()),
         FAILED if !message.is_empty() => Err(format!("the account was not added: {message}")),
         FAILED => Err("the account was not added".to_owned()),
@@ -57,13 +61,14 @@ pub fn added_text(outcome: &str, message: &str) -> Result<String, String> {
 }
 
 /// `account list` (`docs/design/desktop.md` §3): a table of every account, in the order they were added —
-/// id, label, email, sign-in state, mode, app registration, and the folder with its `Folder.State`.
+/// id, label, service, email, sign-in state, mode, app registration, and the folder with its
+/// `Folder.State`.
 pub fn account_list_text(rows: &[AccountRow]) -> String {
     if rows.is_empty() {
-        return "No accounts yet. `konedrivectl account add` signs in to OneDrive and adds one.\n".to_owned();
+        return "No accounts yet. `konedrivectl account add` signs in to OneDrive or Google Drive and adds one.\n".to_owned();
     }
     let none = || "\u{2014}".to_owned();
-    let mut table = vec![["ID", "LABEL", "EMAIL", "STATE", "MODE", "APP REGISTRATION", "FOLDER"].map(str::to_owned)];
+    let mut table = vec![["ID", "LABEL", "SERVICE", "EMAIL", "STATE", "MODE", "APP REGISTRATION", "FOLDER"].map(str::to_owned)];
     for row in rows {
         let email = if row.email.is_empty() { none() } else { row.email.clone() };
         let registration = match row.client_id.as_deref() {
@@ -72,9 +77,9 @@ pub fn account_list_text(rows: &[AccountRow]) -> String {
             Some(_) => "your own".to_owned(),
         };
         let folder = if row.folder.is_empty() { none() } else { format!("{} ({})", row.folder, row.root_state) };
-        table.push([row.id.clone(), row.label.clone(), email, row.state.clone(), row.mode.clone(), registration, folder]);
+        table.push([row.id.clone(), row.label.clone(), row.service.name().to_owned(), email, row.state.clone(), row.mode.clone(), registration, folder]);
     }
-    let mut widths = [0; 7];
+    let mut widths = [0; 8];
     for line in &table {
         for (width, cell) in widths.iter_mut().zip(line) {
             *width = (*width).max(cell.chars().count());
@@ -91,11 +96,12 @@ pub fn account_list_text(rows: &[AccountRow]) -> String {
 
 /// What `account remove` says it did: what was deleted, and what was kept — the folder, as
 /// it is. The copies kept of files changed on both sides are files of the folder, and stay
-/// with it.
-pub fn removed_text(label: &str, folder: &str) -> String {
+/// with it. `service` is the account's.
+pub fn removed_text(label: &str, folder: &str, service: CloudService) -> String {
     let mut out = format!(
         "Removed the account {label}: it is signed out, and its token, cached name and quota, list of \
-         OneDrive items, activity and conflicts list are deleted.\n"
+         {} items, activity and conflicts list are deleted.\n",
+        service.name()
     );
     if folder.is_empty() {
         out.push_str("It had no folder.\n");

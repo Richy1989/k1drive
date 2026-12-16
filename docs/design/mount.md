@@ -180,7 +180,7 @@ Dolphin's emblems read them.
 
 ### 4.1 The requests
 
-A node id is the local item id. Every answer comes from the local version, with the three
+A node id is the local item id. Every answer comes from the local version, with the four
 exceptions of [sync.md](sync.md) §3. `item_kernel_requests.rs` maps each request to its function.
 
 | Request | Threads | Does | Row change |
@@ -200,7 +200,7 @@ exceptions of [sync.md](sync.md) §3. `item_kernel_requests.rs` maps each reques
 
 An open with `O_TRUNC` and a truncation to zero download nothing. `fsyncdir` syncs the directory
 and the database log. Attributes come from one function (`item_attributes::to_item_attributes`):
-`0644` or `0755`, no write bit when read-only, and the backing file's blocks. The kernel caches
+`0644` or `0755`, no write bit when read-only or for a web link, and the backing file's blocks. The kernel caches
 attributes and names for one second.
 
 **One content per handle.** A handle on a file not on disk reads only the content it was opened as
@@ -231,6 +231,8 @@ The trash is refused so that removals go to OneDrive's recycle bin.
 | `ESTALE` | the row is gone, or the handle's content is outdated (§5.5) |
 | `EEXIST` | the place is taken in the rows, on disk, or in OneDrive ([F304](../limitations/F304.md)) |
 | `ENOTEMPTY`, `ENOENT` | the database refuses a removal or a make ([F299](../limitations/F299.md)) |
+| `EACCES` | an open to write or a truncation of a web link ([F307](../limitations/F307.md)) |
+| `EPERM` | a rename onto a web link ([F307](../limitations/F307.md)) |
 | `EAGAIN` | OneDrive asks the account to wait (§5.6) |
 | `ENOSPC`, `EDQUOT` | out of space |
 | `EIO` | the database or a download failed; a row breaks the rules |

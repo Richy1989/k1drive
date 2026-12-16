@@ -11,7 +11,10 @@ use konedrivectl::text::status::{
     REGISTRATION_CHANGED, SWITCH_CANCELLED,
 };
 
+use konedrive_text::CloudService;
+
 use super::browser::{device_code_wait, open_browser, spawn_browser};
+use super::hidden_line::read_hidden_line;
 use super::login::SIGN_IN_WAIT;
 use crate::cli::AccountCmd;
 use crate::daemon::Daemon;
@@ -46,8 +49,9 @@ pub(crate) async fn account(daemon: &Daemon, option: Option<&str>, command: Acco
                 eprintln!("{}", warning_text(&trouble));
             }
         }
-        AccountCmd::Add { mode, client_id, tenant, device_code } => {
-            return super::add::add(daemon, &mode, client_id.as_deref(), tenant.as_deref(), device_code).await;
+        AccountCmd::Add { mode, service, client_id, tenant, device_code } => {
+            let service = CloudService::from_word(&service).context("a service --service does not take")?;
+            return super::add::add(daemon, &mode, service, client_id.as_deref(), tenant.as_deref(), device_code).await;
         }
         AccountCmd::Rename { named, label } => {
             let accounts = daemon.accounts().await?;
@@ -66,16 +70,16 @@ pub(crate) async fn account(daemon: &Daemon, option: Option<&str>, command: Acco
             let sync = daemon.sync(&target.path).await?;
             let folder = sync.folder.path().await.unwrap_or_default();
             // Never refused for what is unsent: the user is told what stays only here, and may leave it.
-            super::sync::folder::warn_of_unsent_changes(&sync, yes).await?;
+            super::sync::folder::warn_of_unsent_changes(&sync, yes, target.service).await?;
             // Without the answer limit: answered once the account's folder is forgotten.
             let result = daemon.unlimited_manager().await?.remove(&target.path.as_ref()).await;
             if let Err(error) = result {
                 let source = sync.folder.source().await.unwrap_or_default();
-                let context = Context { root: &folder, source: &source, ..Default::default() };
+                let context = Context { root: &folder, source: &source, service: target.service, ..Default::default() };
                 let action = SyncAction::Remove(&target.label);
                 bail!("{}", explain_sync_error(action, &error, context));
             }
-            print!("{}", removed_text(&target.label, &folder));
+            print!("{}", removed_text(&target.label, &folder, target.service));
         }
     }
     Ok(())
@@ -86,7 +90,7 @@ pub(crate) async fn account(daemon: &Daemon, option: Option<&str>, command: Acco
 /// a sign-in on any device — and waits until the account is read-write or says why it is not.
 async fn account_mode(daemon: &Daemon, option: Option<&str>, mode: Option<&str>, force: bool, device_code: bool) -> anyhow::Result<()> {
     let chosen = daemon.chosen(option).await?;
-    let (label, tag, prefix) = (chosen.account.label.clone(), chosen.tag(), chosen.prefix());
+    let (label, tag, prefix, service) = (chosen.account.label.clone(), chosen.tag(), chosen.prefix(), chosen.account.service);
     let proxy = daemon.account(&chosen.account.path).await?;
     let Some(mode) = mode else {
         print!("{}", mode_shown_text(&tag, &prefix, &proxy.mode().await?, crate::read::read_only_wish(&proxy).await?, &proxy.last_error().await?));
@@ -99,11 +103,11 @@ async fn account_mode(daemon: &Daemon, option: Option<&str>, mode: Option<&str>,
     // long the command waits.
     let sign_in = if device_code {
         let (code, address, expires_in) = proxy.set_mode_with_device_code(mode, force).await.map_err(explain)?;
-        let to = format!("To allow konedrive to change the files of {label} in OneDrive");
+        let to = format!("To allow konedrive to change the files of {label} in {}", service.name());
         (!code.is_empty()).then(|| (device_code_text(&to, &code, &address, expires_in), device_code_wait(expires_in)))
     } else {
         let url = proxy.set_mode(mode, force).await.map_err(explain)?;
-        (!url.is_empty()).then(|| (read_write_sign_in_page(&label, &url), SIGN_IN_WAIT))
+        (!url.is_empty()).then(|| (read_write_sign_in_page(&label, &url, service), SIGN_IN_WAIT))
     };
     if mode == "read-only" {
         // Not refused while changes are unsent: the account says whether it switched or waits.
@@ -142,18 +146,19 @@ async fn account_mode(daemon: &Daemon, option: Option<&str>, mode: Option<&str>,
 }
 
 /// What `account mode read-write` prints for its sign-in in the browser at `url`, for the
-/// account `label`; the page is opened in the browser here too when one is
+/// account `label` of `service`; the page is opened in the browser here too when one is
 /// ([`open_browser`]).
-fn read_write_sign_in_page(label: &str, url: &str) -> String {
+fn read_write_sign_in_page(label: &str, url: &str, service: CloudService) -> String {
+    let (name, company) = (service.name(), service.company());
     if open_browser() {
         spawn_browser(url);
         format!(
-            "Opening the Microsoft sign-in page in your browser, to allow konedrive to change the files \
-             of {label} in OneDrive. If it does not open, visit:\n\n  {url}\n\n"
+            "Opening the {company} sign-in page in your browser, to allow konedrive to change the files \
+             of {label} in {name}. If it does not open, visit:\n\n  {url}\n\n"
         )
     } else {
         format!(
-            "To allow konedrive to change the files of {label} in OneDrive, sign in on the Microsoft \
+            "To allow konedrive to change the files of {label} in {name}, sign in on the {company} \
              sign-in page. Open this address in a browser:\n\n  {url}\n\n"
         )
     }
@@ -166,20 +171,27 @@ fn read_write_sign_in_page(label: &str, url: &str) -> String {
 /// registration or says why it has not.
 async fn app_registration(daemon: &Daemon, option: Option<&str>, asked: Option<(String, String)>, device_code: bool) -> anyhow::Result<()> {
     let chosen = daemon.chosen(option).await?;
-    let (label, tag) = (chosen.account.label.clone(), chosen.tag());
-    // Uncached: the wait polls `ClientId`, `Tenant` and `LastError` directly.
+    let (label, tag, service) = (chosen.account.label.clone(), chosen.tag(), chosen.account.service);
+    // Uncached: the wait polls `AppRegistrationChanges` and `LastError` directly.
     let proxy = AccountProxy::builder(&daemon.connection)
         .path(chosen.account.path.clone())?
         .cache_properties(zbus::proxy::CacheProperties::No)
         .build()
         .await?;
-    let before = (proxy.client_id().await?, proxy.tenant().await?);
     let Some((client_id, tenant)) = asked else {
-        print!("{}", registration_shown_text(&tag, &before.0, &before.1));
+        print!("{}", registration_shown_text(&tag, &proxy.client_id().await?, &proxy.tenant().await?, service));
         return Ok(());
     };
+    let changes_before = proxy.app_registration_changes().await?;
     let explain = |e: zbus::Error| anyhow!(explain_account_error(AccountAction::SetAppRegistration(&label), &e));
-    let wait = if device_code {
+    let company = service.company();
+    let wait = if service == CloudService::GoogleDrive {
+        super::add::check_google_asked(&client_id, &tenant, device_code)?;
+        let secret = read_hidden_line("The client secret of the app registration: ", "the client secret")?;
+        let url = proxy.set_app_registration_with_secret(&client_id, &secret).await.map_err(explain)?;
+        print!("{}", app_registration_sign_in_page(&label, &url, company));
+        SIGN_IN_WAIT
+    } else if device_code {
         let (code, address, expires_in) = proxy.set_app_registration_with_device_code(&client_id, &tenant).await.map_err(explain)?;
         if code.is_empty() {
             println!("{tag}{ALREADY_ON_REGISTRATION}");
@@ -194,22 +206,11 @@ async fn app_registration(daemon: &Daemon, option: Option<&str>, asked: Option<(
             println!("{tag}{ALREADY_ON_REGISTRATION}");
             return Ok(());
         }
-        if open_browser() {
-            println!(
-                "Opening the Microsoft sign-in page in your browser, to sign {label} in with the new app registration. \
-                 If it does not open, visit:\n\n  {url}\n"
-            );
-            spawn_browser(&url);
-        } else {
-            println!(
-                "To change the app registration of {label}, sign in on the Microsoft sign-in page. Open this address \
-                 in a browser:\n\n  {url}\n"
-            );
-        }
+        print!("{}", app_registration_sign_in_page(&label, &url, company));
         SIGN_IN_WAIT
     };
     tokio::select! {
-        result = tokio::time::timeout(wait, wait::wait_for_app_registration(&proxy, &before)) => {
+        result = tokio::time::timeout(wait, wait::wait_for_app_registration(&proxy, changes_before)) => {
             result.context("timed out")??;
         }
         _ = tokio::signal::ctrl_c() => {
@@ -219,4 +220,22 @@ async fn app_registration(daemon: &Daemon, option: Option<&str>, asked: Option<(
     }
     println!("{tag}{REGISTRATION_CHANGED}");
     Ok(())
+}
+
+/// What `account app-registration` prints for its sign-in in the browser at `url`, for the
+/// account `label`, on the sign-in page of `company`; the page is opened in the browser here
+/// too when one is ([`open_browser`]).
+fn app_registration_sign_in_page(label: &str, url: &str, company: &str) -> String {
+    if open_browser() {
+        spawn_browser(url);
+        format!(
+            "Opening the {company} sign-in page in your browser, to sign {label} in with the new app registration. \
+             If it does not open, visit:\n\n  {url}\n\n"
+        )
+    } else {
+        format!(
+            "To change the app registration of {label}, sign in on the {company} sign-in page. Open this address \
+             in a browser:\n\n  {url}\n\n"
+        )
+    }
 }

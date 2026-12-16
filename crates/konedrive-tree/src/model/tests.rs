@@ -40,6 +40,8 @@ fn file_item(cloud_item: bool, presence: ContentPresence, local: &str, synced: O
         confirmed_at_count: 0,
         unsent_since: None,
         is_executable: false,
+        duplicate_number: None,
+        cloud_web_link_extension: None,
     }
 }
 

@@ -14,10 +14,15 @@
 //! 5. the write token comes from `konedrivectl dev export-access-token --read-write`, which the
 //!    daemon hands out only for a drive on the same list ([`args`]).
 //!
+//! With `--service google-drive` it checks Google Drive's test account by the same guards, in
+//! Google's terms ([`google`]): the drive is My Drive of `--google-test-drive`, every write stays
+//! in its own run folder, which the run deletes at the end, and the run signs in by itself.
+//!
 //! How to run it: `docs/developing.md`, "The guarded upload harness".
 
 mod args;
 mod checks;
+mod google;
 mod guard;
 mod harness;
 mod proxy;
@@ -32,17 +37,28 @@ use crate::harness::Ended;
 
 fn main() -> ExitCode {
     let args = args::Args::parse();
-    let options = match args::options(&args) {
-        Ok(options) => options,
-        Err(why) => {
-            println!("REFUSED: {why}");
-            return ExitCode::from(2);
+    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a runtime");
+    let (ended, caps, run_id) = match args.service {
+        args::Service::Onedrive => {
+            let options = match args::options(&args) {
+                Ok(options) => options,
+                Err(why) => return refused(&why),
+            };
+            println!("konedrive write test {} against drive {}", options.run_id, options.test_drive.as_str());
+            let (caps, run_id) = (options.caps, options.run_id.clone());
+            (runtime.block_on(harness::run(options)), caps, run_id)
+        }
+        args::Service::GoogleDrive => {
+            let options = match runtime.block_on(google::options(&args, args::run_id())) {
+                Ok(options) => options,
+                Err(why) => return refused(&why),
+            };
+            println!("konedrive write test {} against Google Drive {}", options.run_id, options.test_drive.as_str());
+            let (caps, run_id) = (options.caps, options.run_id.clone());
+            (runtime.block_on(google::run(options)), caps, run_id)
         }
     };
-    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a runtime");
-    println!("konedrive write test {} against drive {}", options.run_id, options.test_drive.as_str());
-    let (caps, run_id) = (options.caps, options.run_id.clone());
-    match runtime.block_on(harness::run(options)) {
+    match ended {
         Ended::Refused(why) => {
             println!("REFUSED: {why}");
             println!("Nothing was written.");
@@ -68,4 +84,10 @@ fn main() -> ExitCode {
             }
         }
     }
+}
+
+/// A run refused before it began: nothing was written.
+fn refused(why: &str) -> ExitCode {
+    println!("REFUSED: {why}");
+    ExitCode::from(2)
 }

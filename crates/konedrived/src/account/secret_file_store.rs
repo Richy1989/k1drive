@@ -36,6 +36,9 @@ use crate::config::{write_atomic, Paths};
 /// An account's refresh token, in its directory.
 const REFRESH_TOKEN: &str = "refresh-token";
 
+/// The client secret of an account's own app registration, in its directory.
+const CLIENT_SECRET: &str = "client-secret";
+
 /// The directory of the manual proxy's passwords, in the state directory.
 const PROXY_PASSWORDS: &str = "proxy-passwords";
 
@@ -58,6 +61,7 @@ impl SecretFileStore {
     fn file(&self, slot: &SecretId) -> Option<PathBuf> {
         match slot {
             SecretId::AccountToken(id) => self.paths.account(id).map(|account| account.dir.join(REFRESH_TOKEN)),
+            SecretId::AccountClientSecret(id) => self.paths.account(id).map(|account| account.dir.join(CLIENT_SECRET)),
             SecretId::ProxyPassword { address, user } => {
                 let mut key = Sha256::new();
                 // The address's length first, so that no other address and user name give the

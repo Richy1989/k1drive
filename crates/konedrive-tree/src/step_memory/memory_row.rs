@@ -6,6 +6,7 @@ use crate::model::{ContentHash, ContentTag, ItemTag};
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
 
+use konedrive_cloud::NameRule;
 use konedrive_reason::Reason;
 use rusqlite::types::{FromSql, Value};
 use rusqlite::{Connection, OptionalExtension};
@@ -125,9 +126,9 @@ pub(super) fn name_value(name: &OsStr) -> Value {
     path_value(Path::new(name))
 }
 
-/// A name folded as the cloud compares names, as the tables keep it.
-pub(super) fn folded_name_value(name: &OsStr) -> Value {
-    name_value(FoldedName::of(name).as_os_str())
+/// A name folded by the store's rule (`rule`), as the tables keep it.
+pub(super) fn folded_name_value(name: &OsStr, rule: NameRule) -> Value {
+    name_value(FoldedName::of(name, rule).as_os_str())
 }
 
 /// The columns of a row, read one after the other in the order of [`columns`].
@@ -241,8 +242,8 @@ fn optional<T: Into<Value>>(value: Option<T>) -> Value {
     value.map_or(Value::Null, Into::into)
 }
 
-/// The values of [`columns`], in their order.
-fn values_of(memory: &ItemMemory) -> Vec<Value> {
+/// The values of [`columns`], in their order, names folded by `rule`.
+fn values_of(memory: &ItemMemory, rule: NameRule) -> Vec<Value> {
     let mut values: Vec<Value> = vec![optional(memory.unsent_since.map(|unsent_since| unsent_since as i64))];
     let session = memory.upload_session.as_ref();
     values.push(optional(session.map(|session| session.address.as_str().to_owned())));
@@ -251,7 +252,7 @@ fn values_of(memory: &ItemMemory) -> Vec<Value> {
     values.extend(content_values(session.map(|session| &session.content)));
     let empty_file_place = session.and_then(|session| session.empty_file_place.as_ref());
     values.extend(place_values(empty_file_place));
-    values.push(empty_file_place.map_or(Value::Null, |place| folded_name_value(&place.name)));
+    values.push(empty_file_place.map_or(Value::Null, |place| folded_name_value(&place.name, rule)));
     let mismatched = memory.mismatched_item.as_ref();
     values.push(optional(mismatched.map(|upload| upload.item.drive_id.as_str().to_owned())));
     values.push(optional(mismatched.map(|upload| upload.item.item_id.as_str().to_owned())));
@@ -277,7 +278,7 @@ fn values_of(memory: &ItemMemory) -> Vec<Value> {
     let taken = memory.taken_name.as_ref();
     values.extend(place_values(taken.map(|taken| &taken.place)));
     values.push(taken.map_or(Value::Null, |taken| name_value(&taken.holder_name)));
-    values.push(taken.map_or(Value::Null, |taken| folded_name_value(&taken.holder_name)));
+    values.push(taken.map_or(Value::Null, |taken| folded_name_value(&taken.holder_name, rule)));
     values
 }
 
@@ -303,7 +304,7 @@ pub(super) fn write_memory(conn: &Connection, item: LocalItemId, memory: &ItemMe
         return Ok(());
     }
     let mut values = vec![Value::from(item.as_i64())];
-    values.extend(values_of(memory));
+    values.extend(values_of(memory, crate::meta::name_rule(conn)?));
     let marks = (1..=values.len()).map(|n| format!("?{n}")).collect::<Vec<_>>().join(", ");
     let sql = format!("INSERT OR REPLACE INTO step_memory (local_item_id, {}) VALUES ({marks})", column_names());
     conn.prepare_cached(&sql)?.execute(rusqlite::params_from_iter(values))?;

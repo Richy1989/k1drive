@@ -1,3 +1,4 @@
+use konedrive_text::CloudService;
 use konedrive_dbus::sign_in::{ALREADY_ADDED, CANCELLED, FAILED, SIGNED_IN};
 
 use super::*;
@@ -26,16 +27,16 @@ fn a_sign_in_with_a_device_code_prints_the_code_and_its_address() {
 #[test]
 fn each_end_of_account_add_is_said() {
     assert_eq!(
-        added_text(SIGNED_IN, "ann@outlook.com"),
+        added_text(SIGNED_IN, "ann@outlook.com", CloudService::OneDrive),
         Ok("Signed in. The account is called ann@outlook.com (`konedrivectl account rename 'ann@outlook.com' <label>` \
             renames it).\n"
             .to_owned())
     );
     assert_eq!(
-        added_text(FAILED, "The code expired before the sign-in was finished."),
+        added_text(FAILED, "The code expired before the sign-in was finished.", CloudService::OneDrive),
         Err("the account was not added: The code expired before the sign-in was finished.".to_owned())
     );
-    assert_eq!(added_text(FAILED, "The sign-in was declined."), Err("the account was not added: The sign-in was declined.".to_owned()));
-    assert_eq!(added_text(CANCELLED, ""), Err("another sign-in replaced this one. Nothing was added".to_owned()));
-    assert_eq!(added_text(ALREADY_ADDED, "Home"), Err("this OneDrive account is already added, as Home. Nothing was added".to_owned()));
+    assert_eq!(added_text(FAILED, "The sign-in was declined.", CloudService::OneDrive), Err("the account was not added: The sign-in was declined.".to_owned()));
+    assert_eq!(added_text(CANCELLED, "", CloudService::OneDrive), Err("another sign-in replaced this one. Nothing was added".to_owned()));
+    assert_eq!(added_text(ALREADY_ADDED, "Home", CloudService::OneDrive), Err("this OneDrive account is already added, as Home. Nothing was added".to_owned()));
 }

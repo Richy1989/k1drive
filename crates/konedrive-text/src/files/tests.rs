@@ -37,9 +37,9 @@ fn the_sentences_are_whole_and_their_places_are_filled() {
     for entry in &REFUSALS {
         for operation in Operation::ALL {
             let Some(sentence) = entry.sentence.of(operation) else { continue };
-            whole(sentence.of(Client::Desktop).expect("the plugin has every sentence there is"), &["file", "detail"]);
+            whole(sentence.of(Client::Desktop).expect("the plugin has every sentence there is"), &["file", "detail", "service"]);
             if let Some(command_line) = sentence.of(Client::CommandLine) {
-                whole(command_line, &["file", "detail", "prefix", "folder"]);
+                whole(command_line, &["file", "detail", "prefix", "folder", "service"]);
             }
             if let Sentence::Each { desktop, command_line } = sentence {
                 assert_ne!(desktop, command_line, "{}: one sentence is enough", entry.refusal);
@@ -50,13 +50,13 @@ fn the_sentences_are_whole_and_their_places_are_filled() {
             }
         }
         if let Some(bare) = entry.without_detail {
-            whole(bare, &[]);
+            whole(bare, &["service"]);
         }
     }
     for operation in Operation::ALL {
-        whole(FAILED.of(operation), &["file", "detail"]);
-        whole(STOPPED.of(operation), &["file"]);
-        assert!(pieces(WAS_NOT.of(operation)).iter().all(Result::is_ok));
+        whole(FAILED.of(operation), &["file", "detail", "service"]);
+        whole(STOPPED.of(operation), &["file", "service"]);
+        assert!(pieces(WAS_NOT.of(operation)).iter().all(|piece| piece.is_ok() || *piece == Err("service")));
     }
     whole(NOT_RUNNING, &["file", "was not"]);
     whole(ALREADY_WAITING, &["file"]);
@@ -67,7 +67,7 @@ fn the_sentences_are_whole_and_their_places_are_filled() {
 /// plugin's alone, none.
 #[test]
 fn a_refusal_is_worded_for_its_client() {
-    let told = Told { file: "/r/a.bin", detail: "the daemon's words", prefix: "konedrivectl --account Test", folder: " (/r)" };
+    let told = Told { file: "/r/a.bin", detail: "the daemon's words", prefix: "konedrivectl --account Test", folder: " (/r)", service: "OneDrive" };
     let said = |operation, refusal: Refusal, client| text(operation, &refusal, client, &told);
     // One for every client.
     for client in [Client::Desktop, Client::CommandLine] {
@@ -98,6 +98,10 @@ fn a_refusal_is_worded_for_its_client() {
     assert_eq!(text(Operation::Keep, &Refusal::Unreachable, Client::Desktop, &bare).unwrap(), "OneDrive could not be reached.");
     let braces = Told { file: "{detail}", ..told };
     assert_eq!(failed(Operation::FreeUp, &braces), "Freeing up “{detail}” failed: the daemon's words");
+    // The service the file's account is of.
+    let google = Told { service: "Google Drive", ..told };
+    assert_eq!(text(Operation::OpenOnline, &Refusal::NotUploaded, Client::Desktop, &google).unwrap(), "“/r/a.bin” is not uploaded yet, so it has no page in Google Drive.");
+    assert_eq!(text(Operation::Keep, &Refusal::Unreachable, Client::Desktop, &Told { detail: "", ..google }).unwrap(), "Google Drive could not be reached.");
 }
 
 /// A sentence that puts one file in quotes is never said of a list: every
@@ -106,7 +110,7 @@ fn a_refusal_is_worded_for_its_client() {
 #[test]
 fn a_sentence_with_a_file_in_quotes_has_a_list_form() {
     let listed = |sentence: &str| {
-        whole(sentence, &["files", "detail", "prefix", "folder"]);
+        whole(sentence, &["files", "detail", "prefix", "folder", "service"]);
         assert!(sentence.starts_with("{files}: ") || sentence.contains(" {files} "), "{sentence}");
     };
     for entry in &REFUSALS {
@@ -126,7 +130,7 @@ fn a_sentence_with_a_file_in_quotes_has_a_list_form() {
     for operation in [Operation::Keep, Operation::Unpin, Operation::FreeUp] {
         listed(FAILED_SEVERAL.of(operation).expect("an operation on several paths"));
     }
-    let told = Told { file: "/r/a, /r/own.txt", detail: "disk full", ..Told::default() };
+    let told = Told { file: "/r/a, /r/own.txt", detail: "disk full", service: "OneDrive", ..Told::default() };
     assert_eq!(
         text_of_several(Operation::Unpin, &Refusal::NotManaged, &told).unwrap(),
         "/r/a, /r/own.txt: one of these is not a OneDrive file but a file of your own in the sync folder, so it was never pinned."

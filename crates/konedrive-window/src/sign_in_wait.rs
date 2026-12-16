@@ -1,17 +1,20 @@
-//! Adding a OneDrive while its sign-in waits in the browser: [`SignInWait`], from
-//! `Accounts.SignIn` to the `SignInFinished` of its number, and how it ended ([`SignInEnd`]); and
-//! one that added nothing ([`FailedSignIn`]), with what it asked, to ask it again.
+//! Adding an account while its sign-in waits in the browser: [`SignInWait`], from
+//! `Accounts.SignIn` (`SignInToService` for a service whose app registration has a secret) to the
+//! `SignInFinished` of its number, and how it ended ([`SignInEnd`]); and one that added nothing
+//! ([`FailedSignIn`]), with what it asked, to ask it again.
 
 use std::collections::HashMap;
 
 use konedrive_dbus::sign_in;
+use konedrive_text::CloudService;
 
 use crate::app_registration::AppRegistration;
 
-/// What an adding asks `Accounts.SignIn` for: the app registration, KOneDrive's own when its
-/// client ID is empty, and the mode, read-only or read-write.
+/// What an adding asks `Accounts.SignIn` for: the service, the app registration, KOneDrive's
+/// own when its client ID is empty, and the mode, read-only or read-write.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SignInRequest {
+    pub service: CloudService,
     pub registration: AppRegistration,
     pub mode: String,
 }

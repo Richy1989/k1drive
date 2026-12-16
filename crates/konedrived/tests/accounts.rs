@@ -14,7 +14,7 @@ use konedrive_dbus::accounts::{AccountProxy, AccountsProxy, FilesProxy};
 use konedrive_dbus::testing::TestBus;
 use konedrive_dbus::{error_name, ACCOUNTS_INTERFACE_NAME, ACCOUNTS_PATH, ACCOUNT_INTERFACE_NAME, FILES_INTERFACE_NAME};
 use konedrived::config::Paths;
-use konedrive_onedrive::sign_in::Endpoints;
+use konedrived::cloud_service::ServiceEndpoints;
 use konedrived::account::testing::SecretMemoryStore;
 use zbus::zvariant::OwnedObjectPath;
 
@@ -49,7 +49,7 @@ impl Daemon {
     async fn start_with(config: tempfile::TempDir, dir: tempfile::TempDir, secret_store: Arc<SecretMemoryStore>) -> Self {
         let bus = TestBus::start();
         let daemon =
-            start_daemon(&bus, config.path(), Endpoints::microsoft(), Arc::clone(&secret_store), Duration::from_secs(5)).await;
+            start_daemon(&bus, config.path(), ServiceEndpoints::real(), Arc::clone(&secret_store), Duration::from_secs(5)).await;
         let client = bus.connect().await;
         let manager =
             AccountsProxy::builder(&client).cache_properties(zbus::proxy::CacheProperties::No).build().await.unwrap();
@@ -360,7 +360,7 @@ async fn a_newer_release_is_said_and_announced() {
     let bus = TestBus::start();
     let config = tempfile::tempdir().unwrap();
     let options = konedrived::daemon::manager::Options {
-        endpoints: Endpoints::microsoft(),
+        endpoints: ServiceEndpoints::real(),
         secret_stores: Arc::new(SecretMemoryStore::default()).as_secret_service(),
         sign_in_timeout: Duration::from_secs(5),
         baloo: konedrived::desktop::baloo::Baloo::disabled,
@@ -420,7 +420,7 @@ async fn a_second_daemon_on_the_same_configuration_is_refused() {
     let d = Daemon::start().await;
     let other_bus = TestBus::start();
     let options = konedrived::daemon::manager::Options {
-        endpoints: Endpoints::microsoft(),
+        endpoints: ServiceEndpoints::real(),
         secret_stores: Arc::new(SecretMemoryStore::default()).as_secret_service(),
         sign_in_timeout: Duration::from_secs(5),
         baloo: konedrived::desktop::baloo::Baloo::disabled,
@@ -482,7 +482,7 @@ async fn an_add_that_cannot_be_put_on_the_bus_leaves_nothing_behind() {
     let bus = TestBus::start();
     let exports = Arc::new(FailingExports { failing: true.into() });
     let options = konedrived::daemon::manager::Options {
-        endpoints: Endpoints::microsoft(),
+        endpoints: ServiceEndpoints::real(),
         secret_stores: Arc::new(SecretMemoryStore::default()).as_secret_service(),
         sign_in_timeout: Duration::from_secs(5),
         baloo: konedrived::desktop::baloo::Baloo::disabled,
@@ -568,7 +568,7 @@ async fn a_call_that_reaches_the_daemon_before_its_objects_is_answered() {
     let (reached, at_serve) = tokio::sync::oneshot::channel();
     let held = Arc::new(HeldServe { reached: Mutex::new(Some(reached)), release: tokio::sync::Notify::new() });
     let options = konedrived::daemon::manager::Options {
-        endpoints: Endpoints::microsoft(),
+        endpoints: ServiceEndpoints::real(),
         secret_stores: Arc::new(SecretMemoryStore::default()).as_secret_service(),
         sign_in_timeout: Duration::from_secs(5),
         baloo: konedrived::desktop::baloo::Baloo::disabled,

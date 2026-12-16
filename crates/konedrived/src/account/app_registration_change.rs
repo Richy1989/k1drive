@@ -4,11 +4,6 @@
 
 use super::*;
 
-/// What a change of registration is refused with, before any sign-in, for an account with no
-/// drive recorded whose drive cannot be learned now: the sign-in is taken only for the
-/// account's own drive, and there would be none to compare with.
-const DRIVE_NOT_KNOWN_FOR_CHANGE: &str = "This account's OneDrive drive is not known yet, so its app registration \
-     cannot be changed now; try again once konedrive has reached OneDrive";
 
 /// What the browser reads when a change of registration went through.
 const CHANGED: &str = "Signed in with the new app registration.";
@@ -31,32 +26,62 @@ impl AccountService {
     /// `SetAppRegistration`, a `SetMode` that starts a sign-in or makes a signed-in account
     /// read-only, or `CancelSignIn` gives it up: then it ends saying nothing.
     pub async fn set_app_registration(self: &Arc<Self>, client_id: &str, tenant: &str) -> Result<String, AccountError> {
-        let started = self.change_app_registration(client_id, tenant, async |oauth| self.start_in_browser(oauth).await).await?;
+        let registration = self.microsoft_registration(client_id, tenant)?;
+        let started = self.change_app_registration(registration, None, async |oauth| self.start_in_browser(oauth).await).await?;
         Ok(started.unwrap_or_default())
     }
 
     /// [`set_app_registration`](Self::set_app_registration), whose sign-in is with a device
     /// code: the code, where to enter it and how long it works; `None` for the registration
     /// the account has already. Refused `Failed` when Microsoft gives no code for the new
-    /// registration, which then needs "Allow public client flows".
+    /// registration, which then needs "Allow public client flows", and for an account of a
+    /// service that offers no device code.
     pub async fn set_app_registration_with_device_code(self: &Arc<Self>, client_id: &str, tenant: &str) -> Result<Option<UserCode>, AccountError> {
-        self.change_app_registration(client_id, tenant, async |oauth| Self::start_with_device_code(oauth).await).await
+        self.offers_device_code().map_err(AccountError::Failed)?;
+        let registration = self.microsoft_registration(client_id, tenant)?;
+        self.change_app_registration(registration, None, async |oauth| Self::start_with_device_code(oauth).await).await
     }
 
-    /// [`set_app_registration`](Self::set_app_registration), whose sign-in `start` starts: what
-    /// it gave to tell the user, `None` for the registration the account has already.
+    /// `Account.SetAppRegistrationWithSecret`: [`set_app_registration`](Self::set_app_registration)
+    /// for an account whose service's app registration is a client ID and a client secret
+    /// (`docs/design/google-drive.md` §7.4). The secret goes to the secret store with the
+    /// sign-in's refresh token, once the sign-in reached the account's own drive. Refused
+    /// `InvalidAppRegistration` for a OneDrive account, a client ID that is not Google's and an
+    /// empty secret.
+    pub async fn set_app_registration_with_secret(self: &Arc<Self>, client_id: &str, client_secret: &str) -> Result<String, AccountError> {
+        if self.service.sign_in_rule().client_secret != konedrive_cloud::Use::Used {
+            return Err(AccountError::InvalidAppRegistration(ONEDRIVE_REGISTRATION_CHANGE.into()));
+        }
+        let new = own_registration(self.service.as_str(), client_id, client_secret).map_err(AccountError::InvalidAppRegistration)?;
+        let started = self.change_app_registration(new.registration, new.client_secret, async |oauth| self.start_in_browser(oauth).await).await?;
+        Ok(started.unwrap_or_default())
+    }
+
+    /// `client_id` at `tenant` as the app registration of a OneDrive account. Refused
+    /// `InvalidAppRegistration` for what [`AppRegistration::parse`] refuses, and for an account
+    /// of a service whose registration has a secret.
+    fn microsoft_registration(&self, client_id: &str, tenant: &str) -> Result<AppRegistration, AccountError> {
+        if self.service.sign_in_rule().client_secret == konedrive_cloud::Use::Used {
+            return Err(AccountError::InvalidAppRegistration(GOOGLE_REGISTRATION_CHANGE.into()));
+        }
+        AppRegistration::parse(client_id, tenant).map_err(|why| AccountError::InvalidAppRegistration(why.into()))
+    }
+
+    /// A change to `registration`, signing in with its `client_secret` where its service has
+    /// one, whose sign-in `start` starts: what it gave to tell the user, `None` for the
+    /// registration the account has already.
     async fn change_app_registration<A>(
         self: &Arc<Self>,
-        client_id: &str,
-        tenant: &str,
+        registration: AppRegistration,
+        client_secret: Option<String>,
         start: impl AsyncFnOnce(OAuthClient) -> Result<(Attempt, A), SignInFailure>,
     ) -> Result<Option<A>, AccountError> {
-        let registration =
-            AppRegistration::parse(client_id, tenant).map_err(|why| AccountError::InvalidAppRegistration(why.into()))?;
         if self.is_retired() {
             return Err(AccountError::Failed(RETIRED.into()));
         }
-        if self.state.get().registration == registration {
+        // A registration with a secret is signed in with again all the same: the secret given
+        // may be one the secret store does not keep (`NO_CLIENT_SECRET_KEPT`).
+        if client_secret.is_none() && self.state.get().registration == registration {
             // Asked last, it is what the account keeps: a change to another one that waits
             // for its browser is given up. One that was being taken meanwhile went through
             // first, so the registration is asked again: then this is a change like any other.
@@ -69,7 +94,13 @@ impl AccountService {
         // could only fail, after the trip through the browser. So the drive is asked for now.
         if self.config.account(&self.id).is_some_and(|mine| mine.drive_id.is_none()) {
             if let Err(e) = self.learn_drive().await {
-                return Err(AccountError::Failed(format!("{DRIVE_NOT_KNOWN_FOR_CHANGE} ({e})")));
+                // The sign-in is taken only for the account's own drive, and there would be none
+                // to compare with.
+                let (drive, name) = (super::drive_of(self.service), self.service.name());
+                return Err(AccountError::Failed(format!(
+                    "This account's {drive} is not known yet, so its app registration cannot be changed now; try again \
+                     once konedrive has reached {name} ({e})"
+                )));
             }
         }
         let (cancel_tx, cancel_rx) = oneshot::channel();
@@ -81,9 +112,9 @@ impl AccountService {
             // Started under the lock, as `begin` starts a sign-in: a cancel, a sign-out or a
             // switch of the mode that comes while Microsoft is asked for a device code waits
             // for the start, and then ends what it started.
-            let (attempt, told) = start(self.oauth_client(&registration, self.sign_in_mode()))
+            let (attempt, told) = start(self.oauth_client(&registration, self.sign_in_mode(), client_secret))
                 .await
-                .map_err(|failure| AccountError::Failed(failure.to_string()))?;
+                .map_err(|failure| AccountError::Failed(failure.said(self.service).to_string()))?;
             // One sign-in at a time: the one waiting for its tokens gives way to this one,
             // and a sign-in of a signed-out account leaves it signed out, as a cancel does.
             session.generation += 1;
@@ -197,6 +228,7 @@ impl AccountService {
         self.record_granted(asked, &tokens.granted(asked));
         self.update_with_mode(|s| {
             s.registration = registration;
+            s.registration_changes += 1;
             s.state = SignInState::SignedIn;
             s.clear_error();
         });
@@ -218,7 +250,7 @@ impl AccountService {
         }
         let trouble = AccountTrouble::AppRegistration(failure);
         if let Some(browser) = browser {
-            browser.say(&trouble.to_string());
+            browser.say(&trouble.said(self.service).to_string());
         }
         self.state.update(|s| s.set_error(trouble));
     }

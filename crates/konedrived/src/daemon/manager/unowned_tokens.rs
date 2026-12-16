@@ -10,7 +10,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use super::{remove_account_dir, AccountManager};
-use crate::account::secret::{SecretError, SecretId};
+use crate::account::secret::{SecretError, SecretId, SecretStore};
 use crate::account::unowned_token::{decide, decide_at_path, decide_folder, unowned_tokens, AtPath, Cleanup, FolderCleanup, ItemPresence, Recorded};
 use crate::config::{folder_record, AccountId, RootConfig};
 
@@ -68,11 +68,14 @@ impl AccountManager {
             match decide(item) {
                 // The store does not answer: neither would it for the next one.
                 Cleanup::Wait => return,
-                Cleanup::RemoveDirectory => self.remove_what_is_left(&id, &folders).await,
+                Cleanup::RemoveDirectory if self.unowned_client_secret_gone(store.as_ref(), &id).await => self.remove_what_is_left(&id, &folders).await,
+                Cleanup::RemoveDirectory => {}
                 Cleanup::DeleteToken => match tokio::time::timeout(STORE_ANSWER, store.delete_while_open(&slot)).await {
                     Ok(Ok(())) => {
                         tracing::info!("deleted {token}, which no account in config.toml owns");
-                        self.remove_what_is_left(&id, &folders).await;
+                        if self.unowned_client_secret_gone(store.as_ref(), &id).await {
+                            self.remove_what_is_left(&id, &folders).await;
+                        }
                     }
                     Ok(Err(SecretError::Locked)) => {
                         tracing::info!("{token} is owned by no account, and the secret store is locked; it is deleted at a start that finds it open");
@@ -85,6 +88,24 @@ impl AccountManager {
                         return;
                     }
                 },
+            }
+        }
+    }
+
+    /// Whether the app registration's secret of account `id`, which no account owns, is gone
+    /// from `store`, the store in use: deleted now, with no unlock and no prompt, or never
+    /// kept. One that stays keeps the directory, the record by which the next start tries
+    /// again.
+    async fn unowned_client_secret_gone(&self, store: &dyn SecretStore, id: &AccountId) -> bool {
+        match tokio::time::timeout(STORE_ANSWER, store.delete_while_open(&SecretId::AccountClientSecret(id.clone()))).await {
+            Ok(Ok(())) => true,
+            Ok(Err(e)) => {
+                tracing::warn!("cannot delete the app registration's secret of the account {id}, which no account owns: {e}; it is tried again at the next start");
+                false
+            }
+            Err(_) => {
+                tracing::warn!("the secret store did not delete the app registration's secret of the account {id}, which no account owns, in time; it is tried again at the next start");
+                false
             }
         }
     }

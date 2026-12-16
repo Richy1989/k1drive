@@ -27,6 +27,13 @@ fn each_case_of_what_is_downloaded_before_a_write_is_decided() {
     assert_eq!(decide_file_to_fill(&empty, None), Ok(FileToFill::Nothing), "an empty file has nothing to download");
     assert_eq!(decide_file_to_fill(&Item { local: None, ..not_on_disk.clone() }, None), Err(Errno::ESTALE), "the folder does not show it");
     assert_eq!(decide_file_to_fill(&make_row(8, ItemKind::Directory), None), Err(Errno::EISDIR));
+    // A web link is written by no program, on disk or not, cut to nothing or not.
+    for row in [on_disk, not_on_disk] {
+        let web_link = Item { cloud_web_link_extension: Some(".gdoc.html".into()), ..row };
+        for new_size in [None, Some(0), Some(5)] {
+            assert_eq!(decide_file_to_fill(&web_link, new_size), Err(Errno::EACCES), "a web link");
+        }
+    }
 }
 
 /// A file of the cloud at `path` with its clean copy on disk.

@@ -1,6 +1,7 @@
-# The guarded harness for the write phase's test account (`docs/design/writes.md` §8.1). It writes to a
-# real OneDrive, so it is never run by `cargo test`: only its guards' tests are, against
-# wiremock. How to run it: docs/developing.md, "The guarded upload harness".
+# The guarded harness for the test accounts (`docs/design/writes.md` §8.1, `docs/design/google-drive.md`
+# §9.4). It writes to a real OneDrive or Google Drive, so it is never run by `cargo test`: only its
+# guards' tests are, against wiremock. How to run it: docs/developing.md, "The guarded upload
+# harness".
 [package]
 name = "konedrive-write-test"
 version.workspace = true
@@ -15,6 +16,8 @@ http-body-util.workspace = true
 hyper = { workspace = true, features = ["server", "http1"] }
 hyper-util = { workspace = true, features = ["tokio"] }
 konedrived = { path = "../../crates/konedrived" }
+konedrive-cloud = { path = "../../crates/konedrive-cloud" }
+konedrive-google-drive = { path = "../../crates/konedrive-google-drive" }
 konedrive-onedrive = { path = "../../crates/konedrive-onedrive" }
 konedrive-oauth = { path = "../../crates/konedrive-oauth" }
 konedrive-proxy = { path = "../../crates/konedrive-proxy" }

@@ -26,7 +26,7 @@ use tokio_tungstenite::tungstenite::{self, Message};
 use tokio_tungstenite::WebSocketStream;
 use url::Url;
 
-use super::item::parse_graph_time;
+use konedrive_cloud::timestamps::parse_rfc3339;
 use super::{DriveClient, DriveError};
 
 /// How long an endpoint is taken to live when Graph leaves `expirationDateTime` out. A
@@ -102,7 +102,7 @@ impl DriveClient {
         let given = body
             .expiration_date_time
             .as_deref()
-            .and_then(parse_graph_time)
+            .and_then(parse_rfc3339)
             .and_then(|seconds| u64::try_from(seconds).ok())
             .map(|seconds| UNIX_EPOCH + Duration::from_secs(seconds));
         Ok(SocketEndpoint {

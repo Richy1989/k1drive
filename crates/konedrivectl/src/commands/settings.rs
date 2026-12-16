@@ -1,9 +1,8 @@
-use std::io::{BufRead, IsTerminal, Write};
-
-use anyhow::{anyhow, bail, Context};
+use anyhow::{anyhow, bail};
 use konedrivectl::text::refusals::{explain_account_error, AccountAction};
 use konedrivectl::text::settings::{on_battery_text, on_metered_text, proxy_text, secret_store_text};
 
+use super::hidden_line::read_hidden_line;
 use crate::cli::SettingsCmd;
 use crate::daemon::Daemon;
 
@@ -37,7 +36,7 @@ pub(crate) async fn settings(daemon: &Daemon, command: SettingsCmd) -> anyhow::R
                     }
                     let (user, password) = match user {
                         Some(user) => {
-                            let password = read_password(&format!("The password for {user} at {}: ", address.trim()))?;
+                            let password = read_hidden_line(&format!("The password for {user} at {}: ", address.trim()), "the password")?;
                             (user, password)
                         }
                         None => (String::new(), String::new()),
@@ -59,36 +58,3 @@ pub(crate) async fn settings(daemon: &Daemon, command: SettingsCmd) -> anyhow::R
     Ok(())
 }
 
-/// The password of a proxy: typed in the terminal after `prompt`, which is not shown as it is
-/// typed; or, when stdin is not a terminal, its first line. Never an argument, which other
-/// users' `ps` would read. Empty: the one kept for the same address and user name.
-fn read_password(prompt: &str) -> anyhow::Result<String> {
-    let stdin = std::io::stdin();
-    let mut line = String::new();
-    if stdin.is_terminal() {
-        eprint!("{prompt}");
-        std::io::stderr().flush().context("cannot ask for the password")?;
-        let fd = libc::STDIN_FILENO;
-        // SAFETY: `termios` is plain data, filled by `tcgetattr` before it is read.
-        let mut shown: libc::termios = unsafe { std::mem::zeroed() };
-        // SAFETY: `fd` is open, and `shown` is a `termios` to fill.
-        if unsafe { libc::tcgetattr(fd, &mut shown) } != 0 {
-            bail!("cannot ask for the password: {}", std::io::Error::last_os_error());
-        }
-        let mut hidden = shown;
-        // Not shown as typed; the newline that ends it still is.
-        hidden.c_lflag &= !libc::ECHO;
-        hidden.c_lflag |= libc::ECHONL;
-        // SAFETY: as above; `hidden` is `shown` with two flags changed.
-        if unsafe { libc::tcsetattr(fd, libc::TCSANOW, &hidden) } != 0 {
-            bail!("cannot ask for the password: {}", std::io::Error::last_os_error());
-        }
-        let read = stdin.lock().read_line(&mut line);
-        // SAFETY: as above: the terminal as it was.
-        unsafe { libc::tcsetattr(fd, libc::TCSANOW, &shown) };
-        read.context("cannot read the password")?;
-    } else {
-        stdin.lock().read_line(&mut line).context("cannot read the password")?;
-    }
-    Ok(line.trim_end_matches(['\n', '\r']).to_owned())
-}

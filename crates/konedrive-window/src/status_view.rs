@@ -4,7 +4,7 @@
 use konedrive_dbus::overall::Reason;
 use konedrive_dbus::rows::Event;
 use konedrive_reason::Group;
-use konedrive_text::Client;
+use konedrive_text::{Client, CloudService};
 use slint::SharedString;
 
 use crate::account_connection::UnsentPurpose;
@@ -69,9 +69,9 @@ pub fn time_left_text(seconds: u32) -> String {
     }
 }
 
-/// Why a change is not uploaded, in the window's words.
-pub fn upload_reason_text(reason: &str) -> String {
-    konedrive_text::reasons::text(reason, Client::Desktop, &data_size::text)
+/// Why a change is not uploaded, in the window's words and those of the account's `service`.
+pub fn upload_reason_text(reason: &str, service: CloudService) -> String {
+    konedrive_text::reasons::text(reason, Client::Desktop, service, &data_size::text)
 }
 
 /// What one way's card says.
@@ -191,8 +191,15 @@ pub fn data(input: &StatusInput<'_>) -> StatusData {
         format!("{local} on this device")
     }
     .into();
-    data.quota_line =
-        format!("{} used in OneDrive of {}", data_size::text(record.account.quota_used), data_size::text(total)).into();
+    let used = data_size::text(record.account.quota_used);
+    data.quota_line = if total > 0 {
+        format!("{used} used in {} of {}", record.account.service.name(), data_size::text(total))
+    } else if record.account.quota_state == crate::account_summary::UNLIMITED {
+        format!("{used} used, with no storage limit")
+    } else {
+        String::new()
+    }
+    .into();
     data.freeing_up = record.freeing_up;
     data.pinned = folder.pinned_count > 0;
     data.free_up_result = record.free_up_result.as_str().into();
@@ -235,7 +242,7 @@ pub fn data(input: &StatusInput<'_>) -> StatusData {
         transfers.pool_in_use, transfers.pool_size, transfers.large_files, transfers.large_streams, transfers.large_stream_limit
     );
     data.pool_line = if transfers.retry_after > 0 {
-        format!("{pool} — OneDrive asked to wait {} s", transfers.retry_after)
+        format!("{pool} — {} asked to wait {} s", record.account.service.name(), transfers.retry_after)
     } else {
         pool
     }
@@ -267,7 +274,7 @@ pub fn waiting_lines(record: Option<&AccountRecord>) -> Vec<SharedString> {
         .iter()
         .filter(|row| Group::parse(&row.group) == Some(Group::Waiting))
         .map(|row| {
-            let why = upload_reason_text(&row.reason);
+            let why = upload_reason_text(&row.reason, record.account.service);
             if row.count == 1 { format!("1 waits: {why}") } else { format!("{} wait: {why}", row.count) }.into()
         })
         .collect()
@@ -278,43 +285,53 @@ fn matches(event: &Event, search: &str) -> bool {
     search.is_empty() || event.path.to_lowercase().contains(&search.to_lowercase())
 }
 
-/// What happened, in words.
-pub fn what(kind: &str) -> &str {
+/// What happened, in words; `service` is the account's.
+pub fn what(kind: &str, service: CloudService) -> String {
+    let name = service.name();
     match kind {
-        "downloaded" => "Downloaded",
-        "freed" => "Freed up",
-        "added" => "Added in OneDrive",
-        "updated" => "Updated from OneDrive",
-        "removed" => "Removed in OneDrive",
-        "moved" => "Moved in OneDrive",
-        "first-sync-began" => "First sync started",
-        "first-sync-ended" => "First sync finished",
-        "store-rebuilt" => "KOneDrive's records of this folder were made anew",
-        "not-removed-here" => "Cannot be removed here",
-        "name-taken-in-onedrive" => "Name taken in OneDrive",
-        "conflict" => "Changed on both sides: both versions kept",
-        "uploaded" => "Uploaded",
-        "cloud-moved" => "Moved in OneDrive too",
-        "cloud-deleted" => "Moved to OneDrive's recycle bin",
-        "upload-failed" => "Could not be uploaded",
-        "restored" => "Restored",
-        "not-uploaded" => "Not uploaded",
-        "failed" => "Could not be downloaded",
-        other => other,
+        "downloaded" => "Downloaded".to_owned(),
+        "freed" => "Freed up".to_owned(),
+        "added" => format!("Added in {name}"),
+        "updated" => format!("Updated from {name}"),
+        "removed" => format!("Removed in {name}"),
+        "moved" => format!("Moved in {name}"),
+        "first-sync-began" => "First sync started".to_owned(),
+        "first-sync-ended" => "First sync finished".to_owned(),
+        "store-rebuilt" => "KOneDrive's records of this folder were made anew".to_owned(),
+        "not-removed-here" => "Cannot be removed here".to_owned(),
+        "name-taken-in-onedrive" => format!("Name taken in {name}"),
+        "conflict" => "Changed on both sides: both versions kept".to_owned(),
+        "uploaded" => "Uploaded".to_owned(),
+        "cloud-moved" => format!("Moved in {name} too"),
+        "cloud-deleted" => bin_text(service).to_owned(),
+        "upload-failed" => "Could not be uploaded".to_owned(),
+        "restored" => "Restored".to_owned(),
+        "not-uploaded" => "Not uploaded".to_owned(),
+        "failed" => "Could not be downloaded".to_owned(),
+        other => other.to_owned(),
     }
 }
 
-/// What more there is to say of an event.
-pub fn detail_text(event: &Event) -> String {
+/// Where a file deleted here went in the cloud of `service`.
+fn bin_text(service: CloudService) -> &'static str {
+    match service {
+        CloudService::OneDrive => "Moved to OneDrive's recycle bin",
+        CloudService::GoogleDrive => "Moved to Google Drive's trash",
+    }
+}
+
+/// What more there is to say of an event, in the words of the account's `service`.
+pub fn detail_text(event: &Event, service: CloudService) -> String {
+    let name = service.name();
     match event.kind.as_str() {
         "cloud-moved" if !event.detail.is_empty() => format!("was {}", event.detail),
-        "not-removed-here" => "It holds items that can't be shown in the folder. Remove it in OneDrive.".to_owned(),
+        "not-removed-here" => format!("It holds items that can't be shown in the folder. Remove it in {name}."),
         "name-taken-in-onedrive" => format!(
-            "OneDrive has an item of this name that can't be shown in the folder. {} Rename it in OneDrive to use the name.",
+            "{name} has an item of this name that can't be shown in the folder. {} Rename it in {name} to use the name.",
             skip_reason::text(&event.detail)
         ),
-        "upload-failed" => upload_reason_text(&event.detail),
-        "failed" => konedrive_text::download_failures::text(&event.detail),
+        "upload-failed" => upload_reason_text(&event.detail, service),
+        "failed" => konedrive_text::download_failures::text(&event.detail, service),
         _ => event.detail.clone(),
     }
 }
@@ -342,9 +359,9 @@ pub fn history_rows(record: Option<&AccountRecord>, shown: bool, search: &str, n
         .iter()
         .filter(|event| matches(event, search))
         .map(|event| {
-            let detail = detail_text(event);
+            let detail = detail_text(event, record.account.service);
             let when = time_text::text(event.at, now);
-            let what = what(&event.kind);
+            let what = what(&event.kind, record.account.service);
             HistoryRow {
                 name: folder_text::name(&event.path).into(),
                 path: event.path.as_str().into(),

@@ -1,9 +1,14 @@
 //! Why a change is not uploaded: the sentence of every key of `Reason`.
 //!
 //! The places of a sentence: `{key}` (the key itself), `{detail}` (what
-//! stands behind `<key>: `), and `{needs}` and `{free}` (the sizes of
-//! `too-big:<needs>:<free>`, as the client writes sizes).
+//! stands behind `<key>: `), `{service}` (the name of the account's service),
+//! and `{needs}` and `{free}` (the sizes of `too-big:<needs>:<free>`, as the
+//! client writes sizes).
+//!
+//! The sentences are every service's, naming it by `{service}`; a service
+//! whose meaning differs has its own entry of the key ([`own`]).
 
+use konedrive_cloud::CloudService;
 use konedrive_reason::key_of;
 
 use crate::Sentence::{Each, Same};
@@ -35,55 +40,85 @@ const INCOMPLETE: &str = "KOneDrive's record of this change is incomplete ({key}
 /// Every key of `Reason`, in its order.
 pub const REASONS: &[ReasonText] = &[
     bare("open-for-writing", "Open for writing in another program: it goes up once closed."),
-    bare("name-characters", "A name OneDrive refuses (it holds one of \" * : < > ? \\ |): rename it to upload it."),
-    bare("name-spaces", "A name that starts or ends with a space, which OneDrive refuses: rename it to upload it."),
-    bare("name-reserved", "A name OneDrive reserves: rename it to upload it."),
+    bare("name-characters", "A name {service} refuses (it holds one of \" * : < > ? \\ |): rename it to upload it."),
+    bare("name-spaces", "A name that starts or ends with a space, which {service} refuses: rename it to upload it."),
+    bare("name-reserved", "A name {service} reserves: rename it to upload it."),
     bare("name-not-utf8", "A name that is not valid UTF-8: rename it to upload it."),
-    bare("too-large", "Larger than OneDrive takes."),
-    bare("quota-exceeded", "OneDrive is full: free some space in OneDrive."),
-    bare("forbidden", "OneDrive does not allow this change, for example in a folder shared with you to view only: a refresh tries it again."),
-    detailed("refused", "Refused by OneDrive.", "OneDrive refused it: {detail}"),
-    bare("locked", "Locked in OneDrive (open for co-authoring): tried again later."),
-    bare("not-found", "OneDrive could not find the item or its destination folder, so KOneDrive will check for changes."),
-    bare("changed-while-sending", "The local file changed before or during upload, so KOneDrive will try again."),
+    bare("too-large", "Larger than {service} takes."),
+    bare("quota-exceeded", "{service} is full: free some space in {service}."),
+    bare("forbidden", "{service} does not allow this change, for example in a folder shared with you to view only: a refresh tries it again."),
+    detailed("refused", "Refused by {service}.", "{service} refused it: {detail}"),
+    bare("locked", "Locked in {service} (open for co-authoring): tried again later."),
+    bare("not-found", "{service} could not find the item or its destination folder, so K{service} will check for changes."),
+    bare("changed-while-sending", "The local file changed before or during upload, so K{service} will try again."),
     bare(
         "parent-not-in-onedrive",
-        "KOneDrive cannot send this change because the destination folder is missing from OneDrive or is never uploaded; it will be sent once that folder is uploaded.",
+        "K{service} cannot send this change because the destination folder is missing from {service} or is never uploaded; it will be sent once that folder is uploaded.",
     ),
-    bare("hash-mismatch", "The file contents in OneDrive did not match what was sent, so KOneDrive will retry the upload from the beginning."),
+    bare("hash-mismatch", "The file contents in {service} did not match what was sent, so K{service} will retry the upload from the beginning."),
     bare("paused", "Paused with the account: it goes on when the pause ends."),
-    bare("upload-session-open", "Its name in OneDrive is held by an upload of this folder that has not ended: tried again later."),
-    bare("name-held-by-an-upload", "Its name in OneDrive is held by an unfinished upload (another device, or one abandoned): tried again later."),
-    bare("changed in OneDrive again and again", "It keeps changing in OneDrive: tried again later."),
-    bare("the upload session ended twice", "OneDrive ended the upload twice: tried again later."),
+    bare("upload-session-open", "Its name in {service} is held by an upload of this folder that has not ended: tried again later."),
+    bare("name-held-by-an-upload", "Its name in {service} is held by an unfinished upload (another device, or one abandoned): tried again later."),
+    bare("changed in OneDrive again and again", "It keeps changing in {service}: tried again later."),
+    bare("the upload session ended twice", "{service} ended the upload twice: tried again later."),
     detailed("not allowed now", "Uploads are not allowed now: it goes on when they are.", "Uploads are not allowed now: it goes on when they are ({detail})."),
     bare("blocked", INCOMPLETE),
-    bare("not-read-on-disk", "KOneDrive could not read this on disk when it started: nothing of it is uploaded until it can be read at a start."),
-    bare("being-checked", "Being checked: KOneDrive is asking OneDrive for the whole folder again, and goes on by itself."),
+    bare("not-read-on-disk", "K{service} could not read this on disk when it started: nothing of it is uploaded until it can be read at a start."),
+    bare("being-checked", "Being checked: K{service} is asking {service} for the whole folder again, and goes on by itself."),
     bare("quiet-time", "Changed a moment ago: it goes up once it has been left alone for a moment."),
-    bare("network", "OneDrive could not be reached: tried again later."),
+    bare("network", "{service} could not be reached: tried again later."),
     bare("local-error", "The local file could not be read: tried again later."),
-    bare("index-error", "KOneDrive's local index failed: tried again later."),
+    bare("index-error", "K{service}'s local index failed: tried again later."),
     bare("upload-error", "The upload failed: tried again later."),
     ReasonText {
         key: "waiting-for-space",
         // The window says what to do, with its button; the command line only what is waited for.
-        bare: Some(Each { desktop: "OneDrive is full: free up space in OneDrive, then Refresh.", command_line: "Waiting for space: OneDrive is full." }),
+        bare: Some(Each { desktop: "{service} is full: free up space in {service}, then Refresh.", command_line: "Waiting for space: {service} is full." }),
         detailed: None,
     },
     ReasonText {
         key: "too-big",
         bare: Some(Each {
-            desktop: "Too big for the space left in OneDrive: free up space there, then Refresh.",
-            command_line: "Too big for the space left in OneDrive: free up space there, then `sync refresh`.",
+            desktop: "Too big for the space left in {service}: free up space there, then Refresh.",
+            command_line: "Too big for the space left in {service}: free up space there, then `sync refresh`.",
         }),
         detailed: Some(Same("Too big: needs {needs}, {free} free.")),
     },
 ];
 
-/// The entry of a key.
-pub fn entry(key: &str) -> Option<&'static ReasonText> {
-    REASONS.iter().find(|entry| entry.key == key)
+/// Google's own words: the storage that is full is the Google account's, which Google Drive,
+/// Gmail and Google Photos share, not Google Drive's alone.
+const GOOGLE_DRIVE: &[ReasonText] = &[
+    bare("quota-exceeded", "The Google account's storage is full (Google Drive, Gmail and Google Photos share it): free some space in it."),
+    ReasonText {
+        key: "waiting-for-space",
+        bare: Some(Each {
+            desktop: "The Google account's storage is full: free up space in it, then Refresh.",
+            command_line: "Waiting for space: the Google account's storage is full.",
+        }),
+        detailed: None,
+    },
+    ReasonText {
+        key: "too-big",
+        bare: Some(Each {
+            desktop: "Too big for the space left in the Google account's storage: free up space there, then Refresh.",
+            command_line: "Too big for the space left in the Google account's storage: free up space there, then `sync refresh`.",
+        }),
+        detailed: Some(Same("Too big: needs {needs}, {free} free.")),
+    },
+];
+
+/// The entries of `service` that differ from [`REASONS`].
+pub fn own(service: CloudService) -> &'static [ReasonText] {
+    match service {
+        CloudService::OneDrive => &[],
+        CloudService::GoogleDrive => GOOGLE_DRIVE,
+    }
+}
+
+/// The entry of a key for an account of `service`: its own, or the one of every service.
+pub fn entry(key: &str, service: CloudService) -> Option<&'static ReasonText> {
+    own(service).iter().chain(REASONS).find(|entry| entry.key == key)
 }
 
 /// The key a stored reason is listed under (`konedrive-reason`'s [`key_of`])
@@ -107,11 +142,12 @@ pub fn takes_sizes(sentence: &str) -> bool {
 
 /// What a reason as the daemon sent it — a row's, an `upload-failed`
 /// event's, a `NotUploaded()` one, or the key a summary lists it under —
-/// means to a person, as `client` says it; `size` writes a number of bytes
-/// as the client does. A reason with no sentence is given back as it came.
-pub fn text(stored: &str, client: Client, size: &dyn Fn(u64) -> String) -> String {
+/// means to a person, as `client` says it of an account of `service`; `size`
+/// writes a number of bytes as the client does. A reason with no sentence is
+/// given back as it came.
+pub fn text(stored: &str, client: Client, service: CloudService, size: &dyn Fn(u64) -> String) -> String {
     let (key, detail) = split(stored);
-    let Some(entry) = entry(key) else { return stored.to_owned() };
+    let Some(entry) = entry(key, service) else { return stored.to_owned() };
     let sentence = match detail {
         None => entry.bare,
         Some(_) => entry.detailed,
@@ -124,5 +160,5 @@ pub fn text(stored: &str, client: Client, size: &dyn Fn(u64) -> String) -> Strin
             None => stored.to_owned(),
         };
     }
-    fill(sentence, &[("key", key), ("detail", detail)])
+    fill(sentence, &[("key", key), ("detail", detail), ("service", service.name())])
 }

@@ -11,7 +11,7 @@ use common::*;
 use konedrive_dbus::accounts::AccountsProxy;
 use konedrive_dbus::error_name;
 use konedrive_dbus::testing::TestBus;
-use konedrive_onedrive::sign_in::Endpoints;
+use konedrived::cloud_service::ServiceEndpoints;
 use konedrive_proxy::proxy_setting::{ProxyAddress, ProxyLogin, ProxyServer, ProxySetting};
 use konedrived::account::secret::{SecretError, SecretId, SecretStore, SecretStores};
 use konedrived::account::state::SignInState;
@@ -58,7 +58,7 @@ impl Daemon {
         }
         let bus = TestBus::start();
         let options = konedrived::daemon::manager::Options {
-            endpoints: Endpoints::microsoft(),
+            endpoints: ServiceEndpoints::real(),
             secret_stores: SecretStores { secret_service, files },
             sign_in_timeout: Duration::from_secs(5),
             baloo: konedrived::desktop::baloo::Baloo::disabled,

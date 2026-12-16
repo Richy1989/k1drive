@@ -9,7 +9,7 @@ use wiremock::matchers::{body_string_contains, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
-use crate::oauth_client::OAuthEndpoints;
+use crate::oauth_client::{AuthorizationParameters, OAuthEndpoints};
 use crate::secret::RefreshTokenMemoryStore;
 
 /// A service's scopes as OneDrive's are: `Files.Read` for a read-only account, and a scope that
@@ -27,7 +27,8 @@ fn endpoints_under(base: Url) -> OAuthEndpoints {
         issuer: "Microsoft",
         authorization: base.join("authorize").unwrap(),
         token: base.join("token").unwrap(),
-        device_authorization: base.join("devicecode").unwrap(),
+        device_authorization: Some(base.join("devicecode").unwrap()),
+        parameters: AuthorizationParameters { every: &[], picker: &[], pinned: &[] }, refresh_names_scope: true,
     }
 }
 
@@ -79,6 +80,47 @@ fn client(server: &MockServer, tenant: &str, client_id: &str) -> OAuthClient {
 
 fn response(access: &str, expires_in: u64) -> TokenResponse {
     TokenResponse { access_token: access.into(), expires_in, refresh_token: None, scope: None }
+}
+
+/// The client secret of the account's app registration is read from the store at each
+/// refresh and sent with it; the client installed keeps none.
+#[tokio::test]
+async fn a_refresh_sends_the_client_secret_the_store_keeps() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/common/oauth2/v2.0/token"))
+        .and(body_string_contains("client_secret=S1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "access_token": "AT", "expires_in": 3600 })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let store = Arc::new(RefreshTokenMemoryStore::with_token("RT0"));
+    store.store_client_secret("S1").await.unwrap();
+    let (tokens, _) = manager(&server, store);
+    assert_eq!(tokens.access_token().await.unwrap(), "AT");
+}
+
+/// A change of the app registration stores the new client secret with the new refresh token,
+/// and installs the client without it; a store that does not take the token gets the secret
+/// before back.
+#[tokio::test]
+async fn a_change_of_registration_stores_its_secret_and_takes_it_back_when_the_token_is_not_stored() {
+    let server = MockServer::start().await;
+    let store = Arc::new(RefreshTokenMemoryStore::with_token("RT0"));
+    store.store_client_secret("OLD").await.unwrap();
+    let (tokens, _) = manager(&server, Arc::clone(&store));
+    let changed = client(&server, "common", "cid2").with_client_secret("NEW".into());
+    tokens.replace_client(changed, "RT1", &response("AT", 3600), || Ok::<_, SecretError>(()), |_| {}).await.unwrap();
+    assert_eq!((store.current().as_deref(), store.current_client_secret().as_deref()), (Some("RT1"), Some("NEW")));
+    assert_eq!(tokens.oauth.lock().unwrap().clone().unwrap().take_client_secret().0, None);
+
+    store.refuse_token_stores();
+    let undone = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let again = client(&server, "common", "cid3").with_client_secret("THIRD".into());
+    let result = tokens.replace_client(again, "RT2", &response("AT2", 3600), || Ok::<_, SecretError>(()), |_| undone.store(true, std::sync::atomic::Ordering::SeqCst)).await;
+    assert!(result.is_err());
+    assert!(undone.load(std::sync::atomic::Ordering::SeqCst));
+    assert_eq!((store.current().as_deref(), store.current_client_secret().as_deref()), (Some("RT1"), Some("NEW")));
 }
 
 /// Every refresh asks for the installed client's scope, and what it grants is told to

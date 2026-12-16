@@ -12,11 +12,11 @@
 //! **Tested without the rest**, a case each, and a listing of the fake OneDrive into the rows:
 // test: the_folders_reasons_are_added_to_the_services_own
 // test: an_id_that_cannot_be_a_file_name_is_not_placed
+// test: a_web_links_name_is_too_long_with_its_extension
 // test: the_root_and_a_removal_are_left_as_the_service_said_them
 // test: a_notebook_the_fake_onedrive_lists_is_not_placed_as_a_onenote_notebook
 // test: the_rows_of_items_say_what_the_fake_onedrive_has_after_a_full_listing_and_after_its_changes
 
-use std::ffi::OsStr;
 
 use konedrive_fs::directory_entry_name::{check_directory_entry_name, DirectoryEntryNameProblem};
 use konedrive_tree::{usable_id, CloudChange, CloudItemState, Placement, SkipReason};
@@ -30,10 +30,12 @@ pub(crate) fn place_in_folder(change: CloudChange) -> CloudChange {
 }
 
 /// Where `state` stands in the folder. The first that holds: an id the folder cannot take;
-/// the service's own reason; a name no directory entry can have, or one too long; a name the
-/// folder keeps for itself. Placed otherwise.
+/// the service's own reason; a name no directory entry can have, or one too long, a web
+/// link's with its extension, as the folder shows it; a name the folder keeps for itself.
+/// Placed otherwise.
 fn decide_placement(state: &CloudItemState) -> Placement {
-    let name = OsStr::new(&state.name);
+    let shown = konedrive_tree::name_in_store_of(state);
+    let name = shown.as_os_str();
     let reason = match state.placement {
         _ if !usable_id(state.item.item_id.as_str()) => SkipReason::Unsupported,
         Placement::Skipped(reason) => reason,

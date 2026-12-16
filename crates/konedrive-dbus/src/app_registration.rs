@@ -1,8 +1,10 @@
 //! The rule of an app registration of the user's own in Microsoft Entra, as `Accounts.SignIn`
 //! and `Account.SetAppRegistration` take it: its Application (client) ID and the Directory
 //! (tenant) ID it signs in at, read and checked as a pair ([`check_app_registration`]), and how
-//! a tenant is read ([`read_tenant`]). The daemon refuses what breaks the rule, and the window
-//! says so as it is typed: each in its own words, and the window when it chooses to.
+//! a tenant is read ([`read_tenant`]); and of one in Google Cloud, as
+//! `Accounts.SignInToService` and `Account.SetAppRegistrationWithSecret` take it: its client ID
+//! and its secret ([`check_google_registration`]). The daemon refuses what breaks the rule, and
+//! the window says so as it is typed: each in its own words, and the window when it chooses to.
 
 /// What is wrong with an app registration as given.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,6 +54,38 @@ pub fn check_app_registration<'a>(client_id: &'a str, tenant: &'a str) -> Result
     }
     if problems.is_empty() {
         Ok(AppRegistrationArguments { client_id, tenant })
+    } else {
+        Err(problems)
+    }
+}
+
+/// What every client ID of Google's ends in.
+pub const GOOGLE_CLIENT_ID_END: &str = ".apps.googleusercontent.com";
+
+/// What is wrong with an app registration of Google's as given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GoogleRegistrationProblem {
+    /// A client ID that does not end in [`GOOGLE_CLIENT_ID_END`] after a name of letters,
+    /// digits, `-` and `.`.
+    ClientIdNotGoogles,
+    /// No client secret.
+    NoClientSecret,
+}
+
+/// `client_id` and `client_secret`, each trimmed, when they are an app registration of
+/// Google's; otherwise every problem, never none, in the order of [`GoogleRegistrationProblem`].
+pub fn check_google_registration<'a>(client_id: &'a str, client_secret: &'a str) -> Result<(&'a str, &'a str), Vec<GoogleRegistrationProblem>> {
+    let (client_id, client_secret) = (client_id.trim(), client_secret.trim());
+    let mut problems = Vec::new();
+    let name = client_id.strip_suffix(GOOGLE_CLIENT_ID_END).unwrap_or_default();
+    if name.is_empty() || !name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'.') {
+        problems.push(GoogleRegistrationProblem::ClientIdNotGoogles);
+    }
+    if client_secret.is_empty() {
+        problems.push(GoogleRegistrationProblem::NoClientSecret);
+    }
+    if problems.is_empty() {
+        Ok((client_id, client_secret))
     } else {
         Err(problems)
     }

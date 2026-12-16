@@ -104,8 +104,11 @@ pub struct ConfirmedItem {
     pub item: CloudItemReference,
     /// The directory the cloud has the item in.
     pub parent: CloudItemReference,
-    /// The name the cloud stored, which may be another than was sent.
+    /// The name the cloud stored, which may be another than was sent, with the web link
+    /// extension the folder shows it with ([`name_in_store_of`](crate::name_in_store_of)).
     pub name: OsString,
+    /// The web link extension `name` ends with, of a web link.
+    pub web_link_extension: Option<String>,
     /// A file's content, told as the cloud tells one ([`ContentVersion::Hashed`]); `None` for
     /// a directory.
     pub content: Option<ContentVersion>,
@@ -446,7 +449,7 @@ fn read_row(conn: &Connection, item: LocalItemId) -> Result<Item, TreeError> {
 fn confirm_item(tx: &Transaction<'_>, item: LocalItemId, confirmed: &ConfirmedItem) -> Result<bool, TreeError> {
     let Some(directory) = find_bound_directory(tx, &confirmed.parent)? else { return Ok(false) };
     let version = ItemVersion { place: Some(ItemPlace { parent_local_item_id: directory, name: confirmed.name.clone() }), content: confirmed.content.clone() };
-    confirm_cloud_version(tx, item, &ConfirmedCloudVersion::Present { version, item_tag: confirmed.item_tag.clone() })?;
+    confirm_cloud_version(tx, item, &ConfirmedCloudVersion::Present { version, item_tag: confirmed.item_tag.clone(), web_link_extension: confirmed.web_link_extension.clone() })?;
     Ok(true)
 }
 
@@ -763,10 +766,11 @@ pub(crate) fn commit_merge_items(tx: &Transaction<'_>, local: &ItemVersions, clo
     merge_items(tx, local.local_item_id, cloud.local_item_id)?;
     let mut row = read_row(tx, local.local_item_id)?;
     let (here, in_cloud) = (row.local.clone(), row.cloud.clone());
+    let rule = crate::meta::name_rule(tx)?;
     let place_of = |version: &Option<ItemVersion>| version.as_ref().and_then(|version| version.place.clone());
     let content_of = |version: &Option<ItemVersion>| version.as_ref().and_then(|version| version.content.clone());
     if let (Some(here), Some(in_cloud)) = (place_of(&here), place_of(&in_cloud)) {
-        if here.parent_local_item_id == in_cloud.parent_local_item_id && FoldedName::of(&here.name) == FoldedName::of(&in_cloud.name) {
+        if here.parent_local_item_id == in_cloud.parent_local_item_id && FoldedName::of(&here.name, rule) == FoldedName::of(&in_cloud.name, rule) {
             row.synced_place = Some(here);
         }
     }

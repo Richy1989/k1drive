@@ -114,7 +114,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use konedrive_cloud::transfer_pool::{Class, TransferPool};
-use konedrive_cloud::{CloudDrive, CloudError, ItemMove, WriteKind, WritePrecondition};
+use konedrive_cloud::{CloudDrive, CloudError, CloudItemId, ItemMove, WriteKind, WritePrecondition};
 use konedrive_tree::{ActivityKind, ConfirmedItem, ItemPlace, ItemVersions, LocalItemId, CloudItemReference, CloudStep, RecordedRequest, RequestRecord, StepCommitOutcome, Store, TemporaryName, TreeError, TreeStore};
 
 use crate::mount::{ItemContentFiles, LocalContentFile};
@@ -404,7 +404,9 @@ impl CloudSteps {
     /// `MakeDirectory`: a directory made here is made in the cloud in `parent` under
     /// `name`.
     ///
-    /// Request: `make_directory`. Answer: the made item's state as a `ConfirmedItem`. `NameTaken`:
+    /// Request: `make_directory`, with the id asked for first where the service takes one
+    /// (`request_item_id`), which the record keeps and a lost answer is read by. Answer: the
+    /// made item's state as a `ConfirmedItem`. `NameTaken`:
     /// one read of the place (`LostAnswers::read_request_outcome` with
     /// `SentRequest::MakeDirectory`): an EMPTY directory there that no row is bound to is this
     /// step's own earlier request, and is adopted (`WentThrough`); another item — a directory with
@@ -425,14 +427,18 @@ impl CloudSteps {
             Ok(cloud_name) => cloud_name,
             Err(refusal) => return StepOutcome::Refused(refusal),
         };
-        let recorded = RecordedRequest::MakeDirectory { parent: parent.clone(), name: name.to_owned() };
+        let requested_id = match request_item_id(self.cloud.drive.as_ref()).await {
+            Ok(requested_id) => requested_id,
+            Err(outcome) => return outcome,
+        };
+        let recorded = RecordedRequest::MakeDirectory { parent: parent.clone(), name: name.to_owned(), requested_id: requested_id.clone() };
         if let Err(outcome) = self.remember_before_request(item, Some(name), Some(recorded)).await {
             return outcome;
         }
-        let request = SentRequest::MakeDirectory { parent, name };
+        let request = SentRequest::MakeDirectory { parent, name, requested_id: requested_id.as_ref() };
         let answered = {
             let _slot = self.cloud.pool.acquire(Class::Metadata).await;
-            self.cloud.drive.make_directory(&parent.item_id, cloud_name).await
+            self.cloud.drive.make_directory(&parent.item_id, cloud_name, requested_id.as_ref()).await
         };
         let made = match answered {
             Ok(answer) => match to_confirmed_item(&answer, &self.cloud.drive_id) {
@@ -871,5 +877,14 @@ impl CloudSteps {
     }
 }
 
+
+/// The id a new item is asked to be made with, where the service takes one
+/// (`CloudDrive::request_item_id`; none, with no request, where it does not): asked before
+/// the request is on record, which keeps it, so that a lost answer is read by it. A refusal
+/// is the step's, as a read's. No slot of the pool is taken: most calls send no request
+/// (OneDrive's none, Google's one in ten, which asks for ids in tens).
+async fn request_item_id(drive: &dyn CloudDrive) -> Result<Option<CloudItemId>, StepOutcome> {
+    drive.request_item_id().await.map_err(|error| StepOutcome::Refused(decide_read_refusal(error)))
+}
 #[cfg(test)]
 pub(in crate::cloud_steps) mod tests;

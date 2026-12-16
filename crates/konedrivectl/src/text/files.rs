@@ -1,4 +1,5 @@
 use konedrive_dbus::rows::{Conflict, FileRevision, Freed, FreedSpace};
+use konedrive_text::CloudService;
 
 use super::formats::{human_bytes, local_time};
 
@@ -22,15 +23,15 @@ pub fn where_here_text(here: &str) -> String {
     format!("It is at {here}.")
 }
 
-/// `sync conflicts`: each file changed here and in OneDrive, the copy kept of the local
-/// version beside it, and when.
-pub fn conflicts_text(conflicts: &[Conflict]) -> String {
+/// `sync conflicts`: each file changed here and in the account's `service`, the copy kept of
+/// the local version beside it, and when.
+pub fn conflicts_text(conflicts: &[Conflict], service: CloudService) -> String {
     if conflicts.is_empty() {
         return "No conflicts.\n".to_owned();
     }
     let mut out = String::new();
     for Conflict { at, original, kept, .. } in conflicts {
-        out.push_str(&format!("{original}\n    changed here and in OneDrive: yours is kept beside it as {kept}, {}\n", local_time(*at)));
+        out.push_str(&format!("{original}\n    changed here and in {}: yours is kept beside it as {kept}, {}\n", service.name(), local_time(*at)));
     }
     out
 }
@@ -158,7 +159,7 @@ pub fn unpin_text(unpinned: u32) -> String {
 }
 
 /// The keys of `Files.Menu`'s answer, in the order `sync menu` prints them.
-const MENU_KEYS: [&str; 7] = ["paths", "always-keep", "free-up", "free-up-why", "open-online", "open-online-path", "revision-history"];
+const MENU_KEYS: [&str; 8] = ["paths", "always-keep", "free-up", "free-up-why", "open-online", "open-online-path", "revision-history", "service"];
 
 /// `sync menu`: the answer of `Files.Menu`, one line per key, `key: value`. A list is
 /// its entries, each quoted, with a space between; an empty value leaves the line at

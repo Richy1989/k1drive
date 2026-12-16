@@ -40,7 +40,7 @@ use std::ffi::OsStr;
 use std::path::PathBuf;
 
 use fuser::Errno;
-use konedrive_tree::{ContentPresence, FoldedName, Item, ItemKind, ItemPlace, LocalItemId, LocalVersionChange, PlaceChangeRecord, PlaceChangeRowWrite};
+use konedrive_tree::{ContentPresence, Item, ItemKind, ItemPlace, LocalItemId, LocalVersionChange, PlaceChangeRecord, PlaceChangeRowWrite};
 
 use super::super::place_changes::{DirectoryMarks, PlaceUndo};
 use super::{decide_place_errno, find_holder_not_shown, is_name_taken_by, HolderNotShown, ItemWriteOperations, NameMatch};
@@ -112,7 +112,8 @@ pub(super) enum RenameDecision {
 /// cannot show ([`find_holder_taking_new_name`]), in every mode, there being nothing shown
 /// to replace; over an entry `EEXIST` when the mode keeps it, `EISDIR` for a
 /// file over a directory, `ENOTDIR` for a directory over a file, `ENOTEMPTY` for a
-/// directory the folder shows something in. Pure.
+/// directory the folder shows something in, `EPERM` for a web link, whose content no file
+/// replaces (`docs/design/google-drive.md` §5.3). Pure.
 ///
 /// - `RENAME_EXCHANGE` is refused (`EINVAL`), though the store could exchange.
 /// - An item the cloud has, moved into a directory that is left here, is TAKEN, not refused
@@ -148,6 +149,7 @@ pub(super) fn decide_rename(case: &RenameCase) -> Result<RenameDecision, Errno> 
         (ItemKind::File, ItemKind::Directory) => Err(Errno::EISDIR),
         (ItemKind::Directory, ItemKind::File) => Err(Errno::ENOTDIR),
         (ItemKind::Directory, ItemKind::Directory) if !case.is_displaced_empty => Err(Errno::ENOTEMPTY),
+        (ItemKind::File, ItemKind::File) if displaced.is_web_link() => Err(Errno::EPERM),
         (ItemKind::File, ItemKind::File) | (ItemKind::Directory, ItemKind::Directory) => Ok(RenameDecision::SaveOver { replacing: moved.local_item_id, replaced: displaced.local_item_id }),
     }
 }
@@ -219,8 +221,8 @@ impl ItemWriteOperations {
                 }
                 None => (None, Vec::new(), None, None),
             };
-            let new_folded_name = FoldedName::of(&new_name_read);
-            let has_the_name_in_cloud = moved.as_ref().and_then(|moved| moved.cloud.as_ref()).and_then(|cloud| cloud.place.as_ref()).is_some_and(|place| place.parent_local_item_id == new_directory && FoldedName::of(&place.name) == new_folded_name);
+            let new_folded_name = reader.fold(&new_name_read)?;
+            let has_the_name_in_cloud = moved.as_ref().and_then(|moved| moved.cloud.as_ref()).and_then(|cloud| cloud.place.as_ref()).map(|place| Ok::<_, konedrive_tree::TreeError>(place.parent_local_item_id == new_directory && reader.fold(&place.name)? == new_folded_name)).transpose()?.unwrap_or(false);
             let is_displaced_empty = match &displaced {
                 Some(displaced) if displaced.kind == ItemKind::Directory => reader.list_children(displaced.local_item_id)?.is_empty(),
                 _ => true,

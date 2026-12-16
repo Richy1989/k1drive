@@ -6,7 +6,7 @@ use crate::model::{ItemTag};
 use rusqlite::{Connection, Transaction};
 
 use crate::item_store::item_pins::forget_pin_of_binding;
-use crate::item_store::item_row::{find_item, write_item};
+use crate::item_store::item_row::{find_item, shown_cloud_version, write_item};
 use crate::item_store::{refuse, ItemStore};
 use crate::model::{ContentVersion, Item, ItemKind, ItemVersion, LocalItemId, Placement};
 use crate::{meta, TreeError};
@@ -29,8 +29,11 @@ impl ItemStore<'_> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfirmedCloudVersion {
     /// The cloud has the item, as this version, under this item tag: the answer to an
-    /// upload, a move or a rename.
-    Present { version: ItemVersion, item_tag: ItemTag },
+    /// upload, a move or a rename. Its name is the one the store keeps, with the web link
+    /// extension `web_link_extension` of a web link
+    /// ([`name_in_store_of`](crate::name_in_store_of)), and is written as the folder shows
+    /// it (`item_row::shown_cloud_version`).
+    Present { version: ItemVersion, item_tag: ItemTag, web_link_extension: Option<String> },
     /// The cloud does not have the item any more: the answer to a removal.
     Removed,
 }
@@ -68,10 +71,14 @@ pub(crate) fn confirm_cloud_version(tx: &Transaction<'_>, item: LocalItemId, con
         return Err(refuse(format!("item {item} has no binding: the cloud confirms nothing of it")));
     };
     match confirmed {
-        ConfirmedCloudVersion::Present { version, item_tag } => {
+        ConfirmedCloudVersion::Present { version, item_tag, web_link_extension } => {
             check_confirmed_version(tx, &row, version)?;
-            row.cloud = Some(version.clone());
+            let web_link_extension = web_link_extension.clone().filter(|_| row.kind == ItemKind::File);
+            let (shown, duplicate_number) = shown_cloud_version(Some(&row), version, web_link_extension.as_deref());
+            row.cloud = Some(shown);
             row.cloud_item_tag = Some(item_tag.clone());
+            row.duplicate_number = duplicate_number;
+            row.cloud_web_link_extension = web_link_extension;
         }
         ConfirmedCloudVersion::Removed => {
             if item == LocalItemId::ROOT || row.local.is_some() {
@@ -79,6 +86,8 @@ pub(crate) fn confirm_cloud_version(tx: &Transaction<'_>, item: LocalItemId, con
             }
             row.cloud = None;
             row.cloud_item_tag = None;
+            row.duplicate_number = None;
+            row.cloud_web_link_extension = None;
             row.placement = Placement::Placed;
             row.synced_place = None;
             row.synced_content = None;

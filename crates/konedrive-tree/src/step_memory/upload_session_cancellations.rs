@@ -44,10 +44,11 @@ pub(super) const ITEM_GONE_STATEMENTS: &str = "
 /// The session at `address` is abandoned: its cancel is left to send, with the place its
 /// empty file holds. One that is kept already stays as it is.
 pub(super) fn abandon_address(conn: &Connection, address: &UploadSessionAddress, empty_file_place: Option<&ItemPlace>) -> Result<(), TreeError> {
+    let rule = crate::meta::name_rule(conn)?;
     conn.prepare_cached("INSERT OR IGNORE INTO upload_session_cancellations (address, empty_file_parent_id, empty_file_folded_name) VALUES (?1, ?2, ?3)")?.execute(params![
         address.as_str(),
         empty_file_place.map(|place| place.parent_local_item_id.as_i64()),
-        empty_file_place.map(|place| folded_name_value(&place.name)),
+        empty_file_place.map(|place| folded_name_value(&place.name, rule)),
     ])?;
     Ok(())
 }
@@ -68,7 +69,7 @@ pub(crate) fn list_cancellations(conn: &Connection, limit: usize) -> Result<Vec<
 pub(super) fn list_cancellations_at(conn: &Connection, place: &ItemPlace) -> Result<Vec<UploadSessionAddress>, TreeError> {
     let mut statement =
         conn.prepare_cached("SELECT address FROM upload_session_cancellations WHERE empty_file_parent_id = ?1 AND empty_file_folded_name = ?2 ORDER BY cancellation_order")?;
-    let addresses = statement.query_map(params![place.parent_local_item_id.as_i64(), folded_name_value(&place.name)], |row| row.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+    let addresses = statement.query_map(params![place.parent_local_item_id.as_i64(), folded_name_value(&place.name, crate::meta::name_rule(conn)?)], |row| row.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
     Ok(addresses.into_iter().map(UploadSessionAddress::new).collect())
 }
 

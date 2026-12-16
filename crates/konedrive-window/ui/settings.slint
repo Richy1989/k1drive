@@ -180,7 +180,7 @@ component ManualProxyFields inherits VerticalLayout {
 }
 
 // The settings of the account chosen in the sidebar — its folder and how it
-// syncs, as one: its name and Microsoft account, two-way sync, its folder (or another one), its
+// syncs, as one: its name and the account of its service, two-way sync, its folder (or another one), its
 // previews and the free space its downloads leave, what is never uploaded, signing out, and
 // disconnecting it. Signing in again and opening the folder are on Status.
 export component AccountSettingsPage inherits Rectangle {
@@ -200,7 +200,7 @@ export component AccountSettingsPage inherits Rectangle {
             if Store.account-settings.available && Store.account-settings.remove-error != "": InlineMessage {
                 text: Store.account-settings.remove-error;
             }
-            // The account: its name here, and the Microsoft account behind it.
+            // The account: its name here, and the account of its service behind it.
             if Store.account-settings.available: FormHeader {
                 title: "Account";
             }
@@ -328,20 +328,20 @@ export component AccountSettingsPage inherits Rectangle {
                     }
                 }
             }
-            // The folder: where the OneDrive shows up on this device.
+            // The folder: where the drive shows up on this device.
             if Store.account-settings.has-folder: FormHeader {
                 title: "Folder";
             }
             if Store.account-settings.has-folder: FormCard {
                 FormTextRow {
                     text: Store.account-settings.folder-text;
-                    description: "Your OneDrive on this device";
+                    description: "Your " + Store.window.service + " on this device";
                     icon: "cloud";
                 }
                 // A folder that stopped is given another on Status, by its own Use Another Folder….
                 if Store.account-settings.another-folder: FormButtonRow {
                     text: "Use Another Folder…";
-                    description: "Your OneDrive moves to another empty folder; this one keeps its files as plain files.";
+                    description: "Your " + Store.window.service + " moves to another empty folder; this one keeps its files as plain files.";
                     icon: "folder_open";
                     clicked => {
                         Store.open-dialog("anotherFolder");
@@ -356,14 +356,14 @@ export component AccountSettingsPage inherits Rectangle {
             if Store.account-settings.has-folder: FormCard {
                 FormSwitchRow {
                     text: "Previews without downloading";
-                    description: "Dolphin shows previews of images, videos, PDFs and office documents from the small thumbnails OneDrive makes.";
+                    description: "Dolphin shows previews of images, videos, PDFs and office documents from the small thumbnails " + Store.window.service + " makes.";
                     checked: Store.account-settings.thumbnails;
                     toggled(on) => {
                         Store.set-thumbnails(on);
                     }
                 }
                 if !Store.account-settings.thumbnails: FormTextRow {
-                    text: "While Dolphin shows previews, it downloads a file that is only in OneDrive in full to make its preview.";
+                    text: "While Dolphin shows previews, it downloads a file that is only in " + Store.window.service + " in full to make its preview.";
                     icon: "warning";
                 }
                 FormSeparator { }
@@ -379,7 +379,7 @@ export component AccountSettingsPage inherits Rectangle {
             if Store.account-settings.available: FormCard {
                 if Store.account-settings.has-folder: FormTextRow {
                     text: "Never uploaded";
-                    description: "Files of your own whose names match one of these stay on this device and are never uploaded. A pattern matches a name, not a path: * stands for anything, ? for one character. Files that came from OneDrive are not affected.";
+                    description: "Files of your own whose names match one of these stay on this device and are never uploaded. A pattern matches a name, not a path: * stands for anything, ? for one character. Files that came from " + Store.window.service + " are not affected.";
                 }
                 for pattern in Store.patterns: FormTextRow {
                     text: pattern;
@@ -517,7 +517,7 @@ export component SettingsPage inherits Rectangle {
                 FormSeparator { }
                 FormSwitchRow {
                     text: "Show in Places";
-                    description: "Each account's OneDrive folder gets an entry named after the account in the file manager's Places and in file dialogs.";
+                    description: "Each account's folder gets an entry named after the account and its service in the file manager's Places and in file dialogs.";
                     checked: Store.app-settings.show-in-places;
                     toggled(on) => {
                         Store.set-show-in-places(on);
@@ -620,9 +620,10 @@ export component SettingsPage inherits Rectangle {
     }
 }
 
-// Adding an account. With no account yet, what adding one means, and Sign In, which asks how the
-// account syncs and then opens Microsoft's sign-in in the browser, or Sign In with Own
-// Application, which asks for the user's own app registration first; one more is added from the
+// Adding an account. With no account yet, what adding one means, and Add OneDrive…, which asks how
+// the account syncs and then opens Microsoft's sign-in in the browser, Add OneDrive with Own
+// Application…, which asks for the user's own app registration first, or Add Google Drive…,
+// which asks for the user's own Google app registration first; one more is added from the
 // sidebar's Add Account, whose menu asks the same. While it waits, its link can be copied and the
 // sign-in given up; a sign-in that adds nothing says why, and Try Again asks it again as it was
 // asked. Once the account is added, the window shows its Status and the dialog that picks its
@@ -637,7 +638,7 @@ export component SignInPage inherits Rectangle {
                 top-margin: K.large * 2;
                 if Store.sign-in.intro: FormPlaceholder {
                     text: "Add your account";
-                    explanation: "Sign in with your Microsoft account in the browser, then choose an empty folder: your OneDrive shows up in it, and files download when you open them.";
+                    explanation: "Sign in with your Microsoft or Google account in the browser, then choose an empty folder: your OneDrive or Google Drive shows up in it, and files download when you open them.";
                     icon: "cloud";
                 }
                 if Store.sign-in.intro: FormSeparator { }
@@ -653,17 +654,24 @@ export component SignInPage inherits Rectangle {
                     }
                 }
                 if Store.sign-in.add-error == "" && !Store.sign-in.adding: FormButtonRow {
-                    text: "Sign In…";
+                    text: "Add OneDrive…";
                     icon: "arrow_right";
                     clicked => {
                         Store.add-account();
                     }
                 }
                 if Store.sign-in.add-error == "" && !Store.sign-in.adding: FormButtonRow {
-                    text: "Sign In with Own Application…";
+                    text: "Add OneDrive with Own Application…";
                     icon: "arrow_right";
                     clicked => {
                         Store.add-own-application();
+                    }
+                }
+                if Store.sign-in.add-error == "" && !Store.sign-in.adding: FormButtonRow {
+                    text: "Add Google Drive…";
+                    icon: "arrow_right";
+                    clicked => {
+                        Store.add-google-drive();
                     }
                 }
                 if Store.sign-in.adding: FormTextRow {

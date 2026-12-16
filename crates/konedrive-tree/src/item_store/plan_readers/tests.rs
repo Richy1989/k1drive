@@ -73,7 +73,7 @@ fn rows() -> Rows {
 #[test]
 fn each_plan_reader_answers_what_the_item_stores_reader_of_the_same_name_answers() {
     let Rows { mut store, a, sub, f, g, p, d, in_d, moved, hidden, new } = rows();
-    let folded = FoldedName::of("f".as_ref());
+    let folded = FoldedName::of("f".as_ref(), crate::folded_name::ONEDRIVES);
     let items = store.item_store();
     let reader = items.reader();
 

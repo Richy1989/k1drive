@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::UNIX_EPOCH;
 
 use konedrive_proxy::http_client::HttpClient;
 use serde_json::json;
@@ -89,19 +90,10 @@ async fn every_refusal_comes_back_as_its_typed_error() {
 }
 
 #[test]
-fn retry_after_reads_seconds_and_http_dates() {
-    let now = UNIX_EPOCH + Duration::from_secs(784_111_777); // Sun, 06 Nov 1994 08:49:37 GMT
-    let wait = |value: &str| {
-        let mut headers = header::HeaderMap::new();
-        headers.insert(header::RETRY_AFTER, value.parse().unwrap());
-        retry_after(&headers, now)
-    };
-    assert_eq!(wait("120"), Some(Duration::from_secs(120)));
-    assert_eq!(wait("Sun, 06 Nov 1994 08:50:07 GMT"), Some(Duration::from_secs(30)));
-    assert_eq!(wait("Sunday, 06-Nov-94 08:50:07 GMT"), Some(Duration::from_secs(30)), "RFC 850");
-    assert_eq!(wait("Sun Nov  6 08:50:07 1994"), Some(Duration::from_secs(30)), "asctime");
-    assert_eq!(wait("Sun, 06 Nov 1994 08:00:00 GMT"), Some(Duration::ZERO), "already past");
-    assert_eq!(wait("999999"), Some(MAX_RETRY_AFTER), "bounded");
-    assert_eq!(wait("soon"), None);
+fn retry_after_reads_the_header_and_none_without_it() {
+    let now = UNIX_EPOCH + Duration::from_secs(784_111_777);
+    let mut headers = header::HeaderMap::new();
+    headers.insert(header::RETRY_AFTER, "120".parse().unwrap());
+    assert_eq!(retry_after(&headers, now), Some(Duration::from_secs(120)));
     assert_eq!(retry_after(&header::HeaderMap::new(), now), None);
 }

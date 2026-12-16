@@ -3,9 +3,10 @@ cmake_minimum_required(VERSION 3.24)
 project(konedrive-dolphin VERSION 0.1.0 LANGUAGES CXX)
 
 # Dolphin integration: an overlay emblem for each file's state and pin, and
-# "Always keep on this device" / "Free up space" / "Open in OneDrive" /
-# "Version History…" in the context menu. Neither plugin ever opens a file in
-# the sync folder -- reading one that is not on this computer downloads it.
+# "Always keep on this device" / "Free up space" / "Open in OneDrive" or
+# "Open in Google Drive" / "Version History…" of a OneDrive file in the context
+# menu. Neither plugin ever opens a file in the sync folder -- reading one that
+# is not on this computer downloads it.
 
 set(QT_MIN_VERSION "6.8.0")
 # Debian 13's, the oldest of the releases with packages (docs/design/packaging.md). Below 6.21

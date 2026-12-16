@@ -1,3 +1,5 @@
+use crate::cloud_service::ForService;
+use crate::cloud_service::CloudService;
 use super::*;
 use crate::account::account_trouble::AccountTrouble;
 use crate::config::Tenant;
@@ -54,7 +56,7 @@ fn an_error_and_the_mode_note_take_each_others_place() {
     let mut s = AccountSnapshot::default();
     s.set_error(AccountTrouble::ProfileNotRead { detail: "no network".into() });
     s.set_mode_note(Some(ModeNote::WritesRefused(WritesRefusal::SignInToWrite)));
-    assert_eq!(s.published_error(), ModeNote::WritesRefused(WritesRefusal::SignInToWrite).to_string(), "a note replaces an error");
+    assert_eq!(s.published_error(), ModeNote::WritesRefused(WritesRefusal::SignInToWrite).said(CloudService::OneDrive).to_string(), "a note replaces an error");
     s.set_mode_note(None);
     assert_eq!(s.published_error(), "", "and the error it replaced does not come back");
 

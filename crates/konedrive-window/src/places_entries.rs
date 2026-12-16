@@ -1,11 +1,13 @@
-//! Each account's folder in the file manager's places, named "OneDrive — `label`"
-//! ([`PlacesEntries`]): in KDE's `user-places.xbel` (Dolphin, KDE's file dialogs) and in GTK's
+//! Each account's folder in the file manager's places, named "OneDrive — `label`" or "Google
+//! Drive — `label`" by the account's service ([`PlacesEntries`]): in KDE's `user-places.xbel` (Dolphin, KDE's file dialogs) and in GTK's
 //! bookmarks (Nautilus, Nemo, Thunar, the GTK file dialogs), both written on every desktop. The
 //! user's own entries stay exactly as they are; KDE's file is changed only where it exists, since
 //! a file made here would keep KDE from adding its own places to it.
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+
+use konedrive_text::CloudService;
 
 use crate::account_list::AccountList;
 use crate::konedriverc;
@@ -16,7 +18,10 @@ pub const ACCOUNT_KEY: &str = "konedrive-account";
 const OLD_KEY: &str = "konedrive";
 const KDE_OWNER: &str = "http://www.kde.org";
 const FREEDESKTOP_OWNER: &str = "http://freedesktop.org";
-const NAME_PREFIX: &str = "OneDrive — ";
+/// Whether `name` is the name of an entry of ours: "OneDrive — …", "Google Drive — …".
+fn is_ours(name: &str) -> bool {
+    CloudService::ALL.iter().any(|service| name.strip_prefix(service.name()).is_some_and(|rest| rest.starts_with(" — ")))
+}
 
 /// An entry an account wants.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,7 +39,7 @@ pub fn wanted(list: &AccountList) -> Option<Vec<Wanted>> {
         list.records()
             .iter()
             .filter(|record| !record.folder.path.is_empty())
-            .map(|record| Wanted { id: record.id.clone(), text: format!("{NAME_PREFIX}{}", record.label()), path: record.folder.path.clone() })
+            .map(|record| Wanted { id: record.id.clone(), text: record.title(), path: record.folder.path.clone() })
             .collect()
     })
 }
@@ -200,14 +205,14 @@ pub fn xbel(text: &str, enabled: bool, wanted: Option<&[Wanted]>, icon: &str) ->
 }
 
 /// GTK's bookmarks with our lines as `wanted` says; `None` when nothing changes. Ours are the
-/// lines named "OneDrive — …", matched to their account by the folder.
+/// lines named "OneDrive — …" or "Google Drive — …", matched to their account by the folder.
 pub fn gtk(text: &str, enabled: bool, wanted: Option<&[Wanted]>) -> Option<String> {
     let wanted: &[Wanted] = if enabled { wanted? } else { &[] };
     let mut used = vec![false; wanted.len()];
     let mut lines: Vec<String> = Vec::new();
     for line in text.lines() {
         let (uri, name) = line.split_once(' ').unwrap_or((line, ""));
-        if !name.starts_with(NAME_PREFIX) {
+        if !is_ours(name) {
             lines.push(line.to_owned());
             continue;
         }

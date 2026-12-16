@@ -86,6 +86,19 @@ fn gtk_lines_of_ours_are_matched_by_folder_and_the_users_stay() {
     assert_eq!(gtk("", true, Some(&[])), None);
 }
 
+/// A Google Drive's line is ours as a OneDrive's is; a name that only starts as a service's is
+/// the user's.
+#[test]
+fn gtk_lines_of_a_google_drive_are_ours_too() {
+    let text = "file:///home/u/G Google Drive — Old
+file:///home/u/H Google Drive notes
+";
+    let accounts = [Wanted { id: "g".into(), text: "Google Drive — me@gmail.com".into(), path: "/home/u/G".into() }];
+    assert_eq!(gtk(text, true, Some(&accounts)).unwrap(), "file:///home/u/G Google Drive — me@gmail.com
+file:///home/u/H Google Drive notes
+");
+}
+
 #[test]
 fn the_files_are_written_only_where_and_when_they_must_be() {
     let dir = tempfile::tempdir().unwrap();

@@ -86,7 +86,8 @@ impl Answers {
     fn find_name_holder(store: &mut TreeStore, item: LocalItemId, parent: &CloudItemReference, name: &OsStr) -> Result<Option<OsString>, TreeError> {
         // A step that ran for a while may find the directory gone: its commit says so.
         let Some(directory) = store.item_store().find_bound_item(parent)? else { return Ok(None) };
-        let holders = store.item_store().list_children_in_cloud_with_folded_name(directory.local_item_id, &FoldedName::of(name))?;
+        let folded = FoldedName::of(name, store.name_rule()?);
+        let holders = store.item_store().list_children_in_cloud_with_folded_name(directory.local_item_id, &folded)?;
         Ok(holders.into_iter().find(|holder| holder.local_item_id != item).and_then(|holder| holder.cloud.and_then(|cloud| cloud.place).map(|place| place.name)))
     }
 
@@ -96,7 +97,7 @@ impl Answers {
         let Some(place) = row.cloud.as_ref().and_then(|cloud| cloud.place.clone()) else { return Ok(None) };
         let Some(parent) = store.item_store().find_item(place.parent_local_item_id)?.and_then(|parent| parent.cloud_item) else { return Ok(None) };
         let Some(item) = row.cloud_item.clone() else { return Ok(None) };
-        Ok(Some(ConfirmedItem { item, parent, name: place.name, content, item_tag: format!("e-stand-in-{}", self.next_answer()).into() }))
+        Ok(Some(ConfirmedItem { web_link_extension: None, item, parent, name: place.name, content, item_tag: format!("e-stand-in-{}", self.next_answer()).into() }))
     }
 
     /// The row that has the binding of `item` now: another than the step's when a file was
@@ -151,7 +152,7 @@ impl Answers {
             CloudStep::MakeDirectory { item, parent, name } | CloudStep::SendNewFile { item, parent, name } => {
                 let answer = self.next_answer();
                 let made_item = CloudItemReference { drive_id: parent.drive_id.clone(), item_id: CloudItemId::new(format!("stand-in-{answer}")) };
-                let made = ConfirmedItem { item: made_item, parent: parent.clone(), name: name.clone(), content: Self::confirm_content(item.local.as_ref()), item_tag: format!("e-stand-in-{answer}").into() };
+                let made = ConfirmedItem { web_link_extension: None, item: made_item, parent: parent.clone(), name: name.clone(), content: Self::confirm_content(item.local.as_ref()), item_tag: format!("e-stand-in-{answer}").into() };
                 match made.content {
                     Some(_) => store.item_store().commit_send_new_file(item, parent, name, &made, None)?,
                     None => store.item_store().commit_make_directory(item, parent, name, &made)?,

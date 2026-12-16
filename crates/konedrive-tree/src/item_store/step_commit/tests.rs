@@ -27,7 +27,7 @@ fn confirmed_content(size: u64, hash: &str) -> ContentVersion {
 }
 
 fn confirmed(item_id: &str, parent_id: &str, name: &str, content: Option<ContentVersion>, item_tag: &str) -> ConfirmedItem {
-    ConfirmedItem { item: reference(item_id), parent: reference(parent_id), name: name.into(), content, item_tag: item_tag.into() }
+    ConfirmedItem { web_link_extension: None, item: reference(item_id), parent: reference(parent_id), name: name.into(), content, item_tag: item_tag.into() }
 }
 
 fn row(store: &mut TreeStore, id: LocalItemId) -> Item {

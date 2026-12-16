@@ -42,6 +42,7 @@ use std::path::Path;
 use konedrive_cloud::{CloudError, CloudItemState, FileRevision, ItemTag, RevisionId, WritePrecondition};
 use konedrive_tree::FileSyncState;
 
+use crate::cloud_service::CloudService;
 use crate::mount::{AccessMode, FilesRefusal, ItemPathStatus};
 use crate::folder::root::SyncRoot;
 use crate::sync_parts::sending_holds::SendingHold;
@@ -201,8 +202,14 @@ impl SyncService {
     }
 
     /// The file at `path`, as the folder's mount shows it, and its sync state: refused for
-    /// what the cloud does not have, and for a folder, of which the cloud keeps no revisions.
+    /// what the cloud does not have, for a folder, of which the cloud keeps no revisions, and
+    /// for an account of Google Drive, whose revisions are not shown yet
+    /// (`docs/design/google-drive.md` §14, decision 6).
     async fn find_cloud_file(&self, path: &Path) -> Result<(ItemPathStatus, FileSyncState), SyncError> {
+        let service = self.service();
+        if service != CloudService::OneDrive {
+            return Err(SyncError::Unsupported { path: None, why: format!("{}: konedrive does not show the versions {} keeps yet", path.display(), service.name()) });
+        }
         let status = match self.require_mount()?.files_interface().find_path_status(path).await {
             Ok(status) => status,
             Err(FilesRefusal::NotInCloud) => return Err(SyncError::NotInCloud(path.display().to_string())),

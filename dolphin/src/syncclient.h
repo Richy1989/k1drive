@@ -33,8 +33,8 @@
 // the daemon is on it at all (isDaemonOffTheBus()): that answer does not wait
 // for the daemon, and the menu then says the service is not running.
 //
-// "Open in OneDrive" is the same kind of call, WebUrl(s) -> s for one path:
-// the daemon asks OneDrive for the address, which takes as long as the
+// "Open in <service>" is the same kind of call, WebUrl(s) -> s for one path:
+// the daemon asks the cloud for the address, which takes as long as the
 // network does, and this class only hands the address on. It opens nothing.
 //
 // "Version History…" lists a file's revisions, Revisions(s) -> (s, a(sxsx)),
@@ -90,6 +90,10 @@ struct MenuAnswer {
     QString openOnlinePath;
     /// "Version History…": for one file, the one path of `paths`.
     Offer revisionHistory = Offer::Hidden;
+    /// The name of the service of the paths' account (serviceName() of
+    /// `service`), which "Open in …" and the sentences of a refusal name;
+    /// empty when the daemon named none this plugin knows.
+    QString service;
 };
 
 /// One revision OneDrive keeps of a file (Files.Revisions).
@@ -167,13 +171,14 @@ public:
 
     /// One Pin(paths) or FreeUp(paths) call for every path not already
     /// waiting and not past the cap; those are reported along with whatever
-    /// refusal the call itself comes back with. Operation::OpenOnline is
+    /// refusal the call itself comes back with, naming `service`, the name of
+    /// the service of the paths' account (MenuAnswer::service). Operation::OpenOnline is
     /// WebUrl(path), for the first path alone, under the same rules; its
     /// answer is announced with webUrlReady(). The operations on revisions
     /// are not made here: askRevisions() and restoreRevision() make them.
     /// With no session bus nothing is sent, and every path is refused at
     /// once, as these two refuse theirs.
-    void start(Operation operation, const QStringList &paths);
+    void start(Operation operation, const QStringList &paths, const QString &service);
 
     /// Revisions(path), with no timeout: `answered` is called later with the
     /// revisions -- or with `std::nullopt` and the sentence why there are
@@ -190,8 +195,8 @@ Q_SIGNALS:
     /// A message for the user about files the daemon did not do what was
     /// asked for. Nothing is emitted for files it did.
     void failed(const QString &message);
-    /// WebUrl(path) answered: `url` is the address of `path`'s page in
-    /// OneDrive, for whoever asked to open it.
+    /// WebUrl(path) answered: `url` is the address of `path`'s page in its
+    /// cloud, for whoever asked to open it.
     void webUrlReady(const QString &path, const QString &url);
 
 private:

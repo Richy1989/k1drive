@@ -7,8 +7,8 @@ fn record(item: LocalItemId, cloud_item: Option<&str>, request: RecordedRequest,
     RequestRecord { item, cloud_item: cloud_item.map(reference), request, sent_at }
 }
 
-/// Every kind of request is read back as it was written, a name that is not UTF-8 among
-/// them, the one sent first first.
+/// Every kind of request is read back as it was written, a name that is not UTF-8 and the
+/// id a new item was asked to be made with among them, the one sent first first.
 #[test]
 fn each_kind_of_request_is_read_back_as_written_in_the_order_sent() {
     use std::os::unix::ffi::OsStringExt;
@@ -16,8 +16,8 @@ fn each_kind_of_request_is_read_back_as_written_in_the_order_sent() {
     let items: Vec<LocalItemId> = (0..6).map(|number| make_file(&mut store, ROOT, &format!("f{number}"))).collect();
     let odd_name = std::ffi::OsString::from_vec(vec![b'a', 0xff, b'b']);
     let records = vec![
-        record(items[0], None, RecordedRequest::MakeDirectory { parent: reference("D"), name: "new".into() }, 10),
-        record(items[1], None, RecordedRequest::SendNewFile { parent: reference("D"), name: odd_name, sent_hash: "h".into() }, 11),
+        record(items[0], None, RecordedRequest::MakeDirectory { parent: reference("D"), name: "new".into(), requested_id: Some(crate::model::CloudItemId::new("asked")) }, 10),
+        record(items[1], None, RecordedRequest::SendNewFile { parent: reference("D"), name: odd_name, sent_hash: "h".into(), requested_id: None }, 11),
         record(items[2], Some("C"), RecordedRequest::SendContent { sent_hash: "h2".into() }, 12),
         record(items[3], Some("M"), RecordedRequest::SendMove { parent: reference("E"), name: "moved".into() }, 13),
         record(items[4], Some("F"), RecordedRequest::SendFileRemoval, 14),
@@ -39,8 +39,8 @@ fn each_kind_of_request_is_read_back_as_written_in_the_order_sent() {
 fn a_record_is_one_per_item_refused_with_no_row_and_goes_with_the_row() {
     let mut store = TreeStore::in_memory().unwrap();
     let (file, other) = (make_file(&mut store, ROOT, "report"), make_file(&mut store, ROOT, "other"));
-    let first = record(file, None, RecordedRequest::SendNewFile { parent: reference("D"), name: "report".into(), sent_hash: "h".into() }, 10);
-    let second = record(file, None, RecordedRequest::MakeDirectory { parent: reference("D"), name: "report".into() }, 20);
+    let first = record(file, None, RecordedRequest::SendNewFile { parent: reference("D"), name: "report".into(), sent_hash: "h".into(), requested_id: Some(crate::model::CloudItemId::new("asked")) }, 10);
+    let second = record(file, None, RecordedRequest::MakeDirectory { parent: reference("D"), name: "report".into(), requested_id: None }, 20);
     let of_other = record(other, Some("O"), RecordedRequest::SendFileRemoval, 15);
     store.step_memory().remember_request_record(&first).unwrap();
     store.step_memory().remember_request_record(&of_other).unwrap();

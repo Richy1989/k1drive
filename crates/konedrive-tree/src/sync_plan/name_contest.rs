@@ -4,6 +4,7 @@
 //! steps aside under a conflict copy's name.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 
 use super::conflict_copy_name::find_free_conflict_copy_name;
 use super::item_decision::{ItemAnswers, ItemCase, ItemDecision, OverruledAnswers, Overruling};
@@ -142,8 +143,8 @@ fn claims_its_name(item: &Item, decision: Option<&ItemDecision>) -> bool {
 /// name by a sending of its own, by what the plan answers for it: its move elsewhere or its
 /// removal is a step, or waits. A file removed here that waits for another item comes back
 /// instead, and stays.
-fn leaves_its_name(holder: &Item, decision: Option<&ItemDecision>, directory: LocalItemId, name: &FoldedName) -> bool {
-    let is_elsewhere_here = holder.local.as_ref().and_then(|local| local.place.as_ref()).is_some_and(|place| place.parent_local_item_id != directory || FoldedName::of(&place.name) != *name);
+fn leaves_its_name(items: &PlanItems<'_>, holder: &Item, decision: Option<&ItemDecision>, directory: LocalItemId, name: &FoldedName) -> bool {
+    let is_elsewhere_here = holder.local.as_ref().and_then(|local| local.place.as_ref()).is_some_and(|place| place.parent_local_item_id != directory || items.fold(&place.name) != *name);
     match decision {
         Some(ItemDecision::Step(SyncStep::Cloud(step))) => match step {
             CloudStep::SendMove { .. } => is_elsewhere_here,
@@ -204,7 +205,7 @@ pub(crate) fn settle_name_contests(
         if answers.is_held(id) || !(is_left_here(id) || claims_its_name(item, decision.as_ref())) {
             continue;
         }
-        let (directory, name) = (place.parent_local_item_id, FoldedName::of(&place.name));
+        let (directory, name) = (place.parent_local_item_id, items.fold(&place.name));
         let in_cloud = items.list_in_cloud_with_name(directory, &name);
         // An item that is left here is never sent: how the cloud compares names says nothing
         // of it, and only an item the cloud has under its very name needs its place.
@@ -221,7 +222,7 @@ pub(crate) fn settle_name_contests(
                 NameHolder::IsHeldBack(holder.local_item_id)
             } else if let Some(file) = items_left_by_uploads.get(&holder.local_item_id) {
                 NameHolder::IsLeftByUpload { file: *file }
-            } else if !moves_taken_back.contains(&holder.local_item_id) && leaves_its_name(holder, answers.find(holder.local_item_id), directory, &name) {
+            } else if !moves_taken_back.contains(&holder.local_item_id) && leaves_its_name(items, holder, answers.find(holder.local_item_id), directory, &name) {
                 NameHolder::Leaves(holder.local_item_id)
             } else {
                 NameHolder::Stays(holder)
@@ -269,12 +270,13 @@ pub(crate) fn settle_name_contests(
                 }
             }
             (NameContestOutcome::StepsAside, _) => {
-                let is_taken = |candidate: &FoldedName| {
-                    !items.list_shown_with_name(directory, candidate).is_empty() || !items.list_in_cloud_with_name(directory, candidate).is_empty() || names_given.contains(&(directory, candidate.clone()))
+                let is_taken = |candidate: &OsStr| {
+                    let candidate = items.fold(candidate);
+                    !items.list_shown_with_name(directory, &candidate).is_empty() || !items.list_in_cloud_with_name(directory, &candidate).is_empty() || names_given.contains(&(directory, candidate))
                 };
                 let decision = match find_free_conflict_copy_name(&place.name, computer_name, is_taken) {
                     Some(name) => {
-                        names_given.insert((directory, FoldedName::of(&name)));
+                        names_given.insert((directory, items.fold(&name)));
                         ItemDecision::Step(SyncStep::Folder(FolderStep::RenameToConflictCopy { item: ItemVersions::of(item), name }))
                     }
                     None => ItemDecision::Fault(PlanFault::NoFreeName(id)),

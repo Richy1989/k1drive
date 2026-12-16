@@ -105,7 +105,7 @@ use std::ffi::OsString;
 use rusqlite::Transaction;
 
 use super::bindings::{bind_root, make_cloud_item};
-use super::item_row::{clear_cloud_version, clear_cloud_versions_below, clear_cloud_versions_unseen, delete_rows_of_binding_alone, find_bound_item, list_left_below_in_cloud, set_cloud_item_tag, set_cloud_version};
+use super::item_row::{clear_cloud_version, clear_cloud_versions_below, clear_cloud_versions_unseen, delete_rows_of_binding_alone, find_bound_item, list_left_below_in_cloud, set_cloud_item_tag, set_cloud_version, shown_cloud_version, CloudVersionFacts};
 use super::{refuse, ItemStore};
 use crate::model::{ChangePageEnd, CloudChange, CloudItemId, CloudItemKind, CloudItemReference, CloudItemState, ContentVersion, DriveId, Item, ItemKind, ItemPlace, ItemVersion, LocalItemId};
 use crate::{meta, TreeError};
@@ -113,12 +113,15 @@ use crate::{meta, TreeError};
 /// What the cloud confirmed of an item to a step, written into its row; the count of
 /// confirmations.
 mod confirmed_cloud_version;
+/// The duplicate numbers a listing that ends gives.
+mod duplicate_numbers;
 /// What a listing says of one item, and what becomes of it.
 mod listed_change;
 /// The listing under way, from its beginning to its end; what ends a page.
 mod listing_under_way;
 
 pub use confirmed_cloud_version::ConfirmedCloudVersion;
+use duplicate_numbers::give_duplicate_numbers;
 pub(crate) use confirmed_cloud_version::confirm_cloud_version as confirm_cloud_version_of_item;
 pub(super) use confirmed_cloud_version::{confirm_cloud_version, read_confirmation_count};
 pub use listed_change::{ListedChangeOutcome, ListedChangeRefusal};
@@ -202,6 +205,15 @@ fn item_kind_of(kind: CloudItemKind) -> ItemKind {
     }
 }
 
+/// The name the store keeps of an item the cloud has, before a duplicate number: the
+/// cloud's name, and the web link extension the folder shows a web link with
+/// (`docs/design/google-drive.md` §5.2). What a listing and a step's confirmation write.
+pub fn name_in_store_of(state: &CloudItemState) -> OsString {
+    let mut name = OsString::from(&state.name);
+    name.push(state.web_link_extension.as_deref().unwrap_or_default());
+    name
+}
+
 /// What a listing says the cloud has of an item, in the store's own types. A time the cloud
 /// gave is whole seconds; a file it gives no hash for is told by its content tag alone.
 fn listed_item_of(state: &CloudItemState) -> ListedItem {
@@ -210,7 +222,8 @@ fn listed_item_of(state: &CloudItemState) -> ListedItem {
     let content = file_content.map(|content| ContentVersion::Hashed { size: content.size, mtime: content.mtime, mtime_nsec: 0, hash: content.hash.clone(), content_tag: content.content_tag.clone() });
     let mime = file_content.and_then(|content| content.mime.clone());
     let parent_id = state.parent.as_ref().map(|parent| parent.item_id.as_str().to_owned()).unwrap_or_default();
-    ListedItem { item_id: state.item.item_id.as_str().to_owned(), parent_id, kind, name: OsString::from(&state.name), content, item_tag: state.item_tag.clone(), mime, placement: state.placement }
+    let web_link_extension = state.web_link_extension.clone().filter(|_| kind == ItemKind::File);
+    ListedItem { item_id: state.item.item_id.as_str().to_owned(), parent_id, kind, name: name_in_store_of(state), content, item_tag: state.item_tag.clone(), mime, placement: state.placement, web_link_extension }
 }
 
 /// The row of `item` says the cloud has what `listed` says: a change that was decided to be
@@ -228,7 +241,9 @@ fn write_listed_item(tx: &Transaction<'_>, listed: &ListedItem, row: Option<&Ite
         Some(row) => row.local_item_id,
         None => make_cloud_item(tx, &reference(&listed.item_id), listed.kind)?,
     };
-    let place = ItemPlace { parent_local_item_id: directory, name: listed.name.clone() };
+    let listed_version = ItemVersion { place: Some(ItemPlace { parent_local_item_id: directory, name: listed.name.clone() }), content: listed.content.clone() };
+    let (cloud, duplicate_number) = shown_cloud_version(row, &listed_version, listed.web_link_extension.as_deref());
+    let Some(place) = cloud.place.clone() else { return Err(refuse(format!("the item {:?} is listed with no place", listed.item_id))) };
     let place_before = row.and_then(|row| row.cloud.as_ref()).and_then(|cloud| cloud.place.as_ref());
     // What the steps remember of what the cloud has is void where this answer of the cloud
     // says otherwise, in the page's transaction. (A name found taken: the schema's
@@ -245,8 +260,8 @@ fn write_listed_item(tx: &Transaction<'_>, listed: &ListedItem, row: Option<&Ite
         Some(ContentVersion::ChangedHere { .. }) | None => None,
     };
     forget_mismatched_item_listed_changed(tx, &reference(&listed.item_id), content_tag, listed.item_tag.as_ref())?;
-    let cloud = ItemVersion { place: Some(place), content: listed.content.clone() };
-    set_cloud_version(tx, item, &cloud, listed.item_tag.as_ref(), listed.mime.as_deref(), listed.placement, seen_in_full_listing)
+    let facts = CloudVersionFacts { item_tag: listed.item_tag.as_ref(), mime: listed.mime.as_deref(), duplicate_number, web_link_extension: listed.web_link_extension.as_deref() };
+    set_cloud_version(tx, item, &cloud, facts, listed.placement, seen_in_full_listing)
 }
 
 /// [`ItemStore::write_listed_changes`], inside the caller's transaction, which is dropped
@@ -356,10 +371,12 @@ pub(crate) fn write_listed_changes(tx: &Transaction<'_>, listing: ListingId, cha
     // name any more.
     forget_temporary_names_of_items_cloud_lacks(tx)?;
     // A listing that ends is the cloud's whole answer: a name found taken that no row has an
-    // item under is taken no more. (A row that left the name or was joined at it forgot the
-    // taken name as it was written: the schema's triggers.)
+    // item under is taken no more (a row that left the name or was joined at it forgot the
+    // taken name as it was written: the schema's triggers), and an item the cloud has under
+    // a name another has too is shown under a number (`duplicate_numbers`).
     if end == PageEnd::ListingEnds {
         forget_taken_names_cloud_lacks(tx)?;
+        give_duplicate_numbers(tx)?;
     }
     delete_rows_of_binding_alone(tx, listing.binding_alone_left_after_count(end))?;
     listing.write_page_end(tx, end, page_end)?;

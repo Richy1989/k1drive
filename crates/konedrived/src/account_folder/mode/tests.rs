@@ -23,7 +23,7 @@ fn what_of_the_account_holds_the_sending_is_its_sign_in_and_the_accounts_rule() 
         live_drive: "d1".into(),
         ..AccountSnapshot::default()
     };
-    let standing = |mode: Mode, drive: Option<&str>| WriteStanding { mode, recorded_drive: drive.and_then(crate::config::DriveId::new) };
+    let standing = |mode: Mode, drive: Option<&str>| WriteStanding { mode, recorded_drive: drive.and_then(crate::config::DriveId::new), service: crate::cloud_service::CloudService::OneDrive };
     let (read_write, no_drive, other_drive, read_only) =
         (standing(Mode::ReadWrite, Some("d1")), standing(Mode::ReadWrite, None), standing(Mode::ReadWrite, Some("d2")), standing(Mode::ReadOnly, None));
     let not_seen_without_writes = AccountSnapshot { granted_scopes: "Files.Read User.Read offline_access".into(), live_drive: String::new(), ..state(SignInState::SignedIn) };

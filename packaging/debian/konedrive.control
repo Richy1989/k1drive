@@ -8,11 +8,12 @@ Recommends: libegl1
 Section: net
 Priority: optional
 Homepage: https://github.com/kartas39/konedrive
-Description: OneDrive client with files on demand: the window and the tray
- KOneDrive shows your OneDrive as a folder of files at their real sizes; a file
- takes no space until something reads it, and reading it downloads it. This
- package is its window, with its tray icon and notifications, where OneDrive
- accounts are added and each one's folder, space, transfers and history are
- shown. The daemon and the konedrivectl command line are konedrived, and the
- Dolphin plugins for KDE Plasma are konedrive-kde. Each OneDrive is added
- read-only or for two-way sync, as you choose, and can be switched later.
+Description: OneDrive and Google Drive client with files on demand: the window and the tray
+ KOneDrive shows your OneDrive or Google Drive as a folder of files at their
+ real sizes; a file takes no space until something reads it, and reading it
+ downloads it. This package is its window, with its tray icon and
+ notifications, where OneDrive and Google Drive accounts are added and each
+ one's folder, space, transfers and history are shown. The daemon and the
+ konedrivectl command line are konedrived, and the Dolphin plugins for KDE
+ Plasma are konedrive-kde. Each account is added read-only or for two-way
+ sync, as you choose, and can be switched later.

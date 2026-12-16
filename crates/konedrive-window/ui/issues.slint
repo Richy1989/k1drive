@@ -1,8 +1,8 @@
 // Issues: what needs the user, for the account chosen, in three sections. Can't Upload: the
 // changes that can't upload, by what can be done about them — a reason one action fixes is
 // one line with its buttons, files are listed only where each needs something, and only once
-// their reason is opened. Kept Both Versions: the files changed here and in OneDrive, each
-// with Show Both and Dismiss. Can't Be Shown in the Folder: what OneDrive has that the folder
+// their reason is opened. Kept Both Versions: the files changed here and in the cloud, each
+// with Show Both and Dismiss. Can't Be Shown in the Folder: what the cloud has that the folder
 // can't show, and why. What waits and goes up by itself is on Status.
 
 import { Button, ScrollView } from "std-widgets.slint";
@@ -62,9 +62,9 @@ export component IssuesPage inherits Rectangle {
                         description: reason.size;
                         icon: "warning";
                     }
-                    // OneDrive has no room: its website is where space is made.
+                    // The cloud has no room: its website is where space is made.
                     if reason.space: FormButtonRow {
-                        text: "Open OneDrive on the Web";
+                        text: "Open " + Store.window.service + " on the Web";
                         description: "Delete or move files there to make room.";
                         icon: "globe";
                         clicked => {
@@ -73,7 +73,7 @@ export component IssuesPage inherits Rectangle {
                     }
                     if reason.space || reason.forbidden: FormButtonRow {
                         text: "Check Again";
-                        description: reason.forbidden ? "If OneDrive allows these changes now, they go up." : "Once there is room in OneDrive, these go up.";
+                        description: reason.forbidden ? "If " + Store.window.service + " allows these changes now, they go up." : "Once there is room in " + Store.window.service + ", these go up.";
                         icon: "arrow_clockwise";
                         clicked => {
                             Store.sync-now();
@@ -117,7 +117,7 @@ export component IssuesPage inherits Rectangle {
                 title: "Kept Both Versions";
             }
             if Store.conflicts.length > 0: FormSectionText {
-                text: "These files changed in OneDrive while you had changed them here. OneDrive's version keeps the name; yours is the copy beside it. Dismiss takes it off this list; the files stay.";
+                text: "These files changed in " + Store.window.service + " while you had changed them here. " + Store.window.service + "'s version keeps the name; yours is the copy beside it. Dismiss takes it off this list; the files stay.";
             }
             if Store.conflicts.length > 0: FormCard {
                 for conflict[index] in Store.conflicts: VerticalLayout {
@@ -180,7 +180,7 @@ export component IssuesPage inherits Rectangle {
                 title: "Can't Be Shown in the Folder";
             }
             if Store.skipped.length > 0: FormSectionText {
-                text: "These are in your OneDrive but can't be shown in the folder: names too long for Linux, the Personal Vault, shared folders, OneNote notebooks… What is inside such a folder is covered by the folder's own entry.";
+                text: Store.issues.skipped-intro;
             }
             if Store.skipped.length > 0: FormCard {
                 for item in Store.skipped: FormTextRow {

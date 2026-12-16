@@ -5,8 +5,8 @@ This is the developers' log of KOneDrive's limits. If you use KOneDrive, read
 you may meet, and what to do about each.
 
 The log holds the technical limits KOneDrive has and cannot simply remove: the kernel, the
-filesystem, OneDrive or the desktop decides, or removing the limit would give up something we
-chose to keep. Each entry says what does not work, why, and why it stays.
+filesystem, the cloud service or the desktop decides, or removing the limit would give up something
+we chose to keep. Each entry says what does not work, why, and why it stays.
 
 What a change in our code would remove is not a limit: it is an issue on GitHub. How the code works
 belongs in the code and in `docs/design/`.
@@ -38,6 +38,15 @@ its text. An id is never given twice: a new entry takes the next number its lett
 - [F295](F295.md) — "Open in OneDrive" opens under whichever personal account the browser is signed in to
 - [F305](F305.md) — A restore of a version is guarded by an eTag read just before it
 - [F300](F300.md) — No links, special files or extended attributes of the user's own in the folder
+
+## What Google decides
+
+- [F306](F306.md) — A write to Google Drive is guarded by a read just before it
+- [F307](F307.md) — Google Docs, Sheets and Slides are links to their page
+- [F308](F308.md) — Two items of one name in a Google Drive folder are shown under two names
+- [F309](F309.md) — A change made in Google Drive comes here within a minute
+- [F310](F310.md) — Some Google Drive items are never shown in the folder
+- [F311](F311.md) — A Google Drive account switched to read-only keeps a token that can write
 
 ## What the desktop and the package decide
 

@@ -27,6 +27,7 @@
 // test: no_cycle_runs_while_the_accounts_work_is_stopped
 // test: a_handle_with_no_poller_counts_the_cycles_it_is_asked_for
 
+use crate::cloud_service::ForService;
 use std::time::Duration;
 use std::sync::Arc;
 
@@ -197,7 +198,7 @@ async fn run_cycles(cycle: Arc<ListingCycle>, schedule: Schedule, running: Arc<R
             }
             Err(CycleError::Cancelled) => return,
             Err(error) => {
-                tracing::warn!("the listing of the cloud failed: {error}");
+                tracing::warn!("the listing of the cloud failed: {}", error.said(cycle.state().get().service));
                 failure_count += 1;
                 LastCycle::Failed { failures_before: failure_count - 1 }
             }

@@ -1,6 +1,7 @@
 # Several accounts
 
-`konedrived` holds several OneDrive accounts at once, each with its own sign-in and its own folder.
+`konedrived` holds several accounts at once, OneDrive or Google Drive
+([google-drive.md](google-drive.md)), each with its own sign-in and its own folder.
 This document says what an account is, where its files are, what keeps two accounts apart, and how
 an account is added and removed. One folder's sync is in [sync.md](sync.md), the mount in
 [mount.md](mount.md), what the access mode does to the folder in [writes.md](writes.md) §2, and the
@@ -8,11 +9,11 @@ D-Bus API, the window and the tray in [desktop.md](desktop.md).
 
 ## 1. What the user sees
 
-- Several Microsoft accounts, personal or work or school, each with its own folder, Places entry,
-  history and conflicts. The window shows one at a time; the tray has an icon for each, or one for
+- Several Microsoft accounts, personal or work or school, and Google accounts, each with its own
+  folder, Places entry, history and conflicts. The window shows one at a time; the tray has an icon for each, or one for
   all ([desktop.md](desktop.md) §4, §5).
 - Each account is read-only or read-write, as the user chose when adding it (§10).
-- A Microsoft account is connected once. Signing an account in as another Microsoft account is
+- A Microsoft or Google account is connected once. Signing an account in as another account is
   refused: that one is added as a new account.
 - Two accounts cannot share a folder or nest their folders. A file moved between two accounts'
   folders is copied and removed, as between two disks (F124).
@@ -25,7 +26,8 @@ D-Bus API, the window and the tray in [desktop.md](desktop.md).
 |---|---|
 | Id | 12 random lowercase hexadecimal characters |
 | Label | the name people see and type |
-| Drive | the Graph drive id: the account's identity (§6) |
+| Service | the cloud service it is at: OneDrive or Google Drive; it never changes |
+| Drive | the Graph drive id, or the id of the root of My Drive: the account's identity (§6) |
 | Mode | `read-only` or `read-write` (§10) |
 | Folder | at most one registered folder (§7) |
 
@@ -117,9 +119,10 @@ source = "onedrive"
 baloo_excluded = true
 ```
 
-`service` is the cloud service the account is at: `onedrive`, the only one built
+`service` is the cloud service the account is at: `onedrive` or `google-drive`
 ([cloud-services.md](cloud-services.md) §8.1). An account written without it reads as `onedrive`,
-and has it from the next write on. The other keys are absent until set (`config/model.rs`), and each
+and has it from the next write on. A folder's `source` is its account's `service`. A Google Drive
+account keeps `client_id` and never a `tenant` ([google-drive.md](google-drive.md) §4). The other keys are absent until set (`config/model.rs`), and each
 is described where it is used:
 
 - at the top: the automatic hold, `pause_on_metered` and `on_battery` ([writes.md](writes.md)
@@ -182,6 +185,12 @@ attributes `application=konedrive`, `kind=account-refresh-token` and `account=<i
 "KOneDrive: <email>", or "KOneDrive refresh token" while the email is not known. In files it is
 `accounts/<id>/refresh-token`, and goes with that directory. The access token stays in the
 daemon's memory.
+
+A Google Drive account's app registration has a secret, kept beside the token the same way: in
+the Secret Service with `kind=account-client-secret`, labelled as the token with "(app
+registration's secret)" after it; in files `accounts/<id>/client-secret`. Every word below about
+an account's token holds for it: it is deleted with the token, by `Remove`, by the clean-up of an
+account gone from `config.toml`, and by a switch of the store.
 
 **An account gone from `config.toml`.** A token can outlive its account: an adding that fails
 after storing it, with a secret store that then refuses the delete (§8.2), or an account taken out of
@@ -332,12 +341,19 @@ is typed, each in its own words.
 
 **A change** (`Account.SetAppRegistration`) answers the URL of a sign-in with the new registration;
 `SetAppRegistrationWithDeviceCode` answers a device code instead (§8.4). Nothing changes until that
-sign-in reaches the account's own drive: another drive is another OneDrive, and is refused. Then, under the token manager's refresh lock:
+sign-in reaches the account's own drive: another drive is another OneDrive, and is refused. A
+Google Drive account's registration is a client ID and its secret, with no tenant:
+`Account.SetAppRegistrationWithSecret(client_id, client_secret)` changes it, and stores the new
+secret with the new token, the old one put back if that fails ([google-drive.md](google-drive.md)
+§4); `SetAppRegistration` is refused for it, as `SetAppRegistrationWithSecret` is for OneDrive. Then, under the token manager's refresh lock:
 
 1. `client_id`, `tenant` and `login_hint` are written to `config.toml`;
 2. the new refresh token is stored; if the Secret Service refuses it, `config.toml` is written
    back;
-3. the account takes the new registration and token.
+3. the account takes the new registration and token, and `Account.AppRegistrationChanges` rises.
+
+The caller of a change waits for that rise, or for `LastError`: not for `ClientId`, which a Google
+Drive account signed in again with the client ID it has and another secret keeps.
 
 A daemon that stops between 1 and 2, or a write back that fails too, leaves the old registration's
 token under the new one: the next start's refresh fails, and signing in again mends it. On success
@@ -349,7 +365,9 @@ keys; **Change…** gives them back.
 An account is added only by signing in. `Accounts.SignIn(client_id, tenant, mode)` starts a sign-in
 for a new account, with that registration (§8.1) and the mode the user chose (§10). It answers a
 number and the URL to open; `Accounts.SignInWithDeviceCode`, with the same arguments, answers a
-number and a device code (§8.4). The window asks the mode first; `konedrivectl account add` needs
+number and a device code (§8.4). `Accounts.SignInToService(service, client_id, client_secret,
+mode)` does the same for the account of another service: for `google-drive`, with the person's
+own client and its secret ([google-drive.md](google-drive.md) §7.4). The window asks the mode first; `konedrivectl account add` needs
 `--mode`. `SignIn` is refused `InvalidArgs` for what is no app registration or mode, and `Failed`
 when `config.toml` cannot be read or the listener cannot be bound.
 
@@ -477,7 +495,9 @@ back with the store in use at the next write of the file. Another, under `changi
 5. this configuration's secrets are deleted from the store left.
 
 Nothing moves from one store to the other. The reply says what to do now: sign in again, give the
-proxy's password again, and what was not deleted, and why. The journal says the same.
+proxy's password again, and what was not deleted, and why. The journal says the same. A Google
+Drive account gives its app registration's secret again too: its sign-in finds none, and says to
+change the app registration with the same client ID and secret.
 
 *This configuration's secrets* are the token of every account it runs, `config.toml` has or keeps
 a directory of, and the manual proxy's password. They are deleted by name, never searched for,

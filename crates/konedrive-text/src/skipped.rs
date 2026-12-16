@@ -1,4 +1,4 @@
-//! Why an item OneDrive has is not shown in the folder: the reasons of
+//! Why an item the cloud has is not shown in the folder: the reasons of
 //! `Folder.Skipped()`, which are also the detail of a
 //! `name-taken-in-onedrive` event.
 

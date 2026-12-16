@@ -2,6 +2,7 @@
 //! be done about each reason; Kept Both Versions; Can't Be Shown in the Folder.
 
 use konedrive_reason::{Group, Reason};
+use konedrive_text::CloudService;
 use slint::{ModelRc, VecModel};
 
 use crate::account_record::AccountRecord;
@@ -20,10 +21,26 @@ fn more(total: usize, shown: usize) -> String {
     }
 }
 
+/// What Can't Be Shown in the Folder says first, of what an account of `service` has that the
+/// folder cannot show.
+fn skipped_intro(service: CloudService) -> &'static str {
+    match service {
+        CloudService::OneDrive => {
+            "These are in your OneDrive but can't be shown in the folder: names too long for Linux, the Personal Vault, shared \
+             folders, OneNote notebooks… What is inside such a folder is covered by the folder's own entry."
+        }
+        CloudService::GoogleDrive => {
+            "These are in your Google Drive but can't be shown in the folder: names too long for Linux, Google items with no page \
+             to open… What is inside such a folder is covered by the folder's own entry."
+        }
+    }
+}
+
 /// Issues' texts.
 pub fn data(record: Option<&AccountRecord>) -> IssuesData {
     let Some(record) = record else { return IssuesData { nothing: true, ..IssuesData::default() } };
     IssuesData {
+        skipped_intro: skipped_intro(record.account.service).into(),
         sync_error: record.sync_error.as_str().into(),
         nothing: !cant_upload(Some(record)) && record.conflict_count == 0 && record.folder.skipped_count == 0,
         conflicts_more: more(record.conflicts_total, record.conflicts.len()).into(),
@@ -45,7 +62,7 @@ pub fn one_action(record: Option<&AccountRecord>) -> Vec<ReasonRow> {
         .iter()
         .filter(|row| Group::parse(&row.group) == Some(Group::OneAction))
         .map(|row| {
-            let why = upload_reason_text(&row.reason);
+            let why = upload_reason_text(&row.reason, record.account.service);
             let reason = Reason::parse(&row.reason);
             ReasonRow {
                 text: if row.count == 1 { format!("1 change: {why}") } else { format!("{} changes: {why}", row.count) }.into(),
@@ -76,14 +93,18 @@ pub fn per_file(record: Option<&AccountRecord>) -> Vec<PerFileRow> {
                         .map(|item| FileRow {
                             path: item.path.as_str().into(),
                             // The service's own words for a refused one.
-                            why: if item.reason != row.reason { upload_reason_text(&item.reason) } else { "Show in folder".to_owned() }
-                                .into(),
+                            why: if item.reason != row.reason {
+                                upload_reason_text(&item.reason, record.account.service)
+                            } else {
+                                "Show in folder".to_owned()
+                            }
+                            .into(),
                         })
                         .collect()
                 })
                 .unwrap_or_default();
             let total = files.map_or(0, |files| files.total as usize);
-            let why = upload_reason_text(&row.reason);
+            let why = upload_reason_text(&row.reason, record.account.service);
             PerFileRow {
                 reason: row.reason.as_str().into(),
                 text: if row.count == 1 { format!("1 file: {why}") } else { format!("{} files: {why}", row.count) }.into(),
@@ -105,8 +126,9 @@ pub fn conflicts(record: Option<&AccountRecord>, now: i64) -> Vec<ConflictRow> {
             name: folder_text::name(&row.original).into(),
             folder: format!("In {}", folder_text::parent(&row.original)).into(),
             copy: format!(
-                "Changed here and in OneDrive: OneDrive's version keeps the name, yours is {}",
-                folder_text::name(&row.kept)
+                "Changed here and in {name}: {name}'s version keeps the name, yours is {}",
+                folder_text::name(&row.kept),
+                name = record.account.service.name()
             )
             .into(),
             kept: format!("Kept {}", time_text::text(row.at, now)).into(),

@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use konedrive_dbus::rows::Transfer;
 use konedrive_dbus::TransferOutcome;
+use konedrive_text::CloudService;
 
 pub const PROMOTE_AFTER: Duration = Duration::from_secs(2);
 pub const MAX_VISIBLE: usize = 5;
@@ -126,6 +127,8 @@ impl RestEnd {
 #[derive(Debug)]
 pub struct TransferJobs {
     direction: Direction,
+    /// The service of the account the jobs are of, which their title names.
+    cloud: CloudService,
     entries: HashMap<u64, Entry>,
     /// Transfers that ended, the last [`ENDS_REMEMBERED`]: not taken from a list again.
     ended: VecDeque<u64>,
@@ -160,6 +163,7 @@ impl TransferJobs {
     pub fn new(direction: Direction) -> Self {
         Self {
             direction,
+            cloud: CloudService::default(),
             entries: HashMap::new(),
             ended: VecDeque::new(),
             service_departures: 0,
@@ -175,8 +179,8 @@ impl TransferJobs {
     /// The jobs' title; `account` names the account when there are several.
     fn title(&self, account: &str) -> String {
         let way = match self.direction {
-            Direction::Download => "Downloading from OneDrive",
-            Direction::Upload => "Uploading to OneDrive",
+            Direction::Download => format!("Downloading from {}", self.cloud.name()),
+            Direction::Upload => format!("Uploading to {}", self.cloud.name()),
         };
         if account.is_empty() {
             way.to_owned()
@@ -284,6 +288,11 @@ impl TransferJobs {
             self.promote(id, account, ids, now, &mut out);
         }
         out
+    }
+
+    /// The jobs are of an account of `cloud`: the title of each started from now names it.
+    pub fn follow_account(&mut self, cloud: CloudService) {
+        self.cloud = cloud;
     }
 
     /// The service has left `departures` times: the ends of one that left are forgotten, as the

@@ -22,6 +22,7 @@ pub(crate) fn listed_state(id: &str, parent: Option<&str>, name: &str, content: 
         item_tag: Some(ItemTag::new(item_tag)),
         placement: Placement::Placed,
         child_count: None, created_at: None,
+        web_link_extension: None,
     }
 }
 

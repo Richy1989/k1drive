@@ -400,12 +400,15 @@ impl Program {
                 Command::ShowItems(paths) => self.open(Opening::Items(paths)),
                 Command::Copy(text) => self.window.invoke_copy(text.into()),
                 Command::ChooseFolder => {
-                    let start = self.app.borrow().home.clone();
+                    let (start, title) = {
+                        let app = self.app.borrow();
+                        (app.home.clone(), folder_dialog::title(app.folder_dialog_service()))
+                    };
                     let parent = folder_dialog::parent(self.window.window(), &self.runtime);
                     // After the program's own turn, as the picked folder later.
                     deliver(Message::FolderDialogOpened { over_window: parent.is_some() });
                     let request = self.runtime.spawn(async move {
-                        match folder_dialog::choose(&start, parent).await {
+                        match folder_dialog::choose(&title, &start, parent).await {
                             Ok(folder) => deliver(Message::FolderPicked(folder)),
                             Err(error) => {
                                 tracing::warn!("could not ask for a folder: {error}");

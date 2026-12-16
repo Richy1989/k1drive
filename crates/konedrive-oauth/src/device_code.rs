@@ -146,9 +146,16 @@ impl OAuthClient {
     /// Asks the service for a device code for this client's registration and scope (its
     /// device authorization endpoint, RFC 8628 §3.1). Nobody is signed in by it. A
     /// registration that does not allow public client flows is refused here
-    /// (`invalid_client`, Microsoft's AADSTS70002).
+    /// (`invalid_client`, Microsoft's AADSTS70002), and so is a service that offers no device
+    /// code, with no request (`unsupported_grant_type`).
     pub async fn request_device_code(&self) -> Result<DeviceAuthorization, OAuthError> {
-        self.post_form(&self.endpoints().device_authorization, "devicecode", &[("client_id", self.client_id()), ("scope", self.scope())]).await
+        let Some(address) = &self.endpoints().device_authorization else {
+            return Err(OAuthError::Rejected {
+                error: "unsupported_grant_type".to_owned(),
+                description: format!("{} offers no sign-in with a device code for this", self.endpoints().issuer),
+            });
+        };
+        self.post_form(address, "devicecode", &[("client_id", self.client_id()), ("scope", self.scope())]).await
     }
 
     /// One poll of the token endpoint for `authorization`'s code (RFC 8628 §3.4).

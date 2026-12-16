@@ -152,7 +152,7 @@ export component PageHeader inherits VerticalLayout {
                 horizontal-stretch: 1;
                 alignment: center;
                 Text {
-                    text: root.account.label;
+                    text: root.account.service + " — " + root.account.label;
                     color: K.text;
                     font-size: K.subtitle-font;
                     font-weight: 600;

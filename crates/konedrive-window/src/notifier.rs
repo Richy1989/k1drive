@@ -1,7 +1,7 @@
 //! What KOneDrive tells in notifications, decided from each account's events and changes
 //! ([`Notifier`]): the first of a kind at once, the rest of the next 10 seconds in one summary;
-//! OneDrive turning full and OneDrive asking to wait, once each; a sign-out that is news, after
-//! 2 seconds, unless the account went meanwhile.
+//! the cloud turning full and the cloud asking to wait, once each; a sign-out that is news, after
+//! 2 seconds, unless the account went meanwhile. Each in the words of the account's service.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use konedrive_dbus::rows::Event;
 use konedrive_dbus::DownloadFailure;
 use konedrive_reason::Reason;
-use konedrive_text::download_failures;
+use konedrive_text::{download_failures, CloudService};
 use zbus::zvariant::OwnedObjectPath;
 
 use crate::account_list::AccountList;
@@ -59,9 +59,9 @@ struct Window {
 /// What one account's notices remember.
 #[derive(Debug, Default)]
 struct AccountWatch {
-    /// OneDrive was full, when the folder has answered.
+    /// The cloud was full, when the folder has answered.
     full: Option<bool>,
-    /// The file refused while OneDrive asked to wait.
+    /// The file refused while the cloud asked to wait.
     wait_refusal: String,
     state: String,
     sign_out_asked: bool,
@@ -104,26 +104,36 @@ pub fn classify(kind: &str, detail: &str) -> Failure {
     }
 }
 
-/// The notice of an event of the activity log, if it has one.
-pub fn of_event(event: &Event) -> Option<Notice> {
+/// Where the space an upload waits for is freed, in an account of `service`: Google's storage is
+/// the account's, shared by its services.
+fn space_place(service: CloudService) -> &'static str {
+    match service {
+        CloudService::OneDrive => "OneDrive",
+        CloudService::GoogleDrive => "the Google account's storage",
+    }
+}
+
+/// The notice of an event of the activity log of an account of `service`, if it has one.
+pub fn of_event(event: &Event, service: CloudService) -> Option<Notice> {
     let name = file_name(&event.path);
     let detail = event.detail.as_str();
+    let cloud = service.name();
     let notice = match event.kind.as_str() {
         // The path is the directory; rmdir itself could only say "not empty". Nothing to press.
         "not-removed-here" => Notice::new(
             "notRemovedHere",
             "notInFolder",
             "Folder not removed",
-            format!("{name} cannot be removed here: it holds items that can't be shown in the folder. Remove it in OneDrive."),
+            format!("{name} cannot be removed here: it holds items that can't be shown in the folder. Remove it in {cloud}."),
             "",
         ),
         // The path is the name asked for, the detail the reason of what holds it.
         "name-taken-in-onedrive" => Notice::new(
             "nameTaken",
             "notInFolder",
-            "Name taken in OneDrive",
+            &format!("Name taken in {cloud}"),
             format!(
-                "{name} can't be used here: OneDrive has an item of this name that can't be shown in the folder. {} Rename it in OneDrive to use the name.",
+                "{name} can't be used here: {cloud} has an item of this name that can't be shown in the folder. {} Rename it in {cloud} to use the name.",
                 skip_reason::text(detail)
             ),
             "",
@@ -133,7 +143,7 @@ pub fn of_event(event: &Event) -> Option<Notice> {
             "conflict",
             "keptBothVersions",
             "Changed on both sides",
-            format!("{name} changed here and in OneDrive. Kept both versions: yours is {}.", file_name(detail)),
+            format!("{name} changed here and in {cloud}. Kept both versions: yours is {}.", file_name(detail)),
             detail,
         ),
         kind => match classify(kind, detail) {
@@ -148,15 +158,15 @@ pub fn of_event(event: &Event) -> Option<Notice> {
             Failure::Upload if Reason::parse(detail) == Reason::Quota => Notice::new(
                 "uploadFailed",
                 "cantUpload",
-                "OneDrive is full",
-                format!("{name} can't upload until there is space in OneDrive."),
+                &format!("{cloud} is full"),
+                format!("{name} can't upload until there is space in {}.", space_place(service)),
                 &event.path,
             ),
             Failure::Upload => Notice::new(
                 "uploadFailed",
                 "cantUpload",
                 "Can't upload",
-                format!("{name} can't upload. {}", upload_reason_text(detail)),
+                format!("{name} can't upload. {}", upload_reason_text(detail, service)),
                 &event.path,
             ),
             Failure::Download => Notice::new(
@@ -166,7 +176,7 @@ pub fn of_event(event: &Event) -> Option<Notice> {
                 if detail.is_empty() {
                     format!("{name} could not be downloaded.")
                 } else {
-                    format!("{name} could not be downloaded. {}", download_failures::text(detail))
+                    format!("{name} could not be downloaded. {}", download_failures::text(detail, service))
                 },
                 "",
             ),
@@ -184,9 +194,10 @@ fn plural(count: u32, one: &str, many: &str) -> String {
     }
 }
 
-/// The summary of the notices gathered in `window`.
-fn summary(window: &Window) -> Notice {
+/// The summary of the notices gathered in `window`, of an account of `service`.
+fn summary(window: &Window, service: CloudService) -> Notice {
     let n = window.pending;
+    let cloud = service.name();
     let mut notice = window.last.clone();
     notice.count = n;
     let text = match notice.event {
@@ -195,16 +206,20 @@ fn summary(window: &Window) -> Notice {
         // "Show in Folder" stays on the last copy kept.
         "conflict" => plural(
             n,
-            "1 more file changed here and in OneDrive; kept both versions.",
-            "{} more files changed here and in OneDrive; kept both versions.",
+            &format!("1 more file changed here and in {cloud}; kept both versions."),
+            &format!("{{}} more files changed here and in {cloud}; kept both versions."),
         ),
         "notRemovedHere" => plural(n, "1 more folder cannot be removed here.", "{} more folders cannot be removed here."),
         "nameTaken" => plural(
             n,
-            "1 more name is taken in OneDrive by an item that can't be shown here.",
-            "{} more names are taken in OneDrive by items that can't be shown here.",
+            &format!("1 more name is taken in {cloud} by an item that can't be shown here."),
+            &format!("{{}} more names are taken in {cloud} by items that can't be shown here."),
         ),
-        "throttled" => plural(n, "1 more file could not be opened: OneDrive asked to wait.", "{} more files could not be opened: OneDrive asked to wait."),
+        "throttled" => plural(
+            n,
+            &format!("1 more file could not be opened: {cloud} asked to wait."),
+            &format!("{{}} more files could not be opened: {cloud} asked to wait."),
+        ),
         "uploadFailed" => plural(n, "1 more change can't upload.", "{} more changes can't upload."),
         _ => return notice,
     };
@@ -233,7 +248,7 @@ impl Notifier {
             notice.title = format!("{} — {}", notice.title, record.label());
         }
         let watch = self.watch(record);
-        flush(watch, now, out);
+        flush(watch, record.account.service, now, out);
         match watch.windows.get_mut(notice.event) {
             None => {
                 watch.windows.insert(notice.event, Window { ends_at: now + WINDOW, pending: 0, last: notice.clone() });
@@ -249,8 +264,10 @@ impl Notifier {
     /// An event came to the activity log of the account at `path`.
     pub fn activity(&mut self, list: &AccountList, path: &OwnedObjectPath, event: &Event, now: Instant) -> Vec<Notice> {
         let mut out = Vec::new();
-        if let (Some(record), Some(notice)) = (list.record(path.as_str()), of_event(event)) {
-            self.post(list, record, notice, now, &mut out);
+        if let Some(record) = list.record(path.as_str()) {
+            if let Some(notice) = of_event(event, record.account.service) {
+                self.post(list, record, notice, now, &mut out);
+            }
         }
         out
     }
@@ -262,7 +279,7 @@ impl Notifier {
         }
     }
 
-    /// Looks at what changed in every account: OneDrive turned full, asked to wait, or the
+    /// Looks at what changed in every account: its cloud turned full, asked to wait, or the
     /// account was signed out.
     pub fn observe(&mut self, list: &AccountList, now: Instant) -> Vec<Notice> {
         let mut out = Vec::new();
@@ -291,28 +308,33 @@ impl Notifier {
                 continue;
             };
             let was_refused = std::mem::replace(&mut watch.wait_refusal, refused.clone());
-            // OneDrive turned full: said once for the account, never per file.
+            let service = record.account.service;
+            let cloud = service.name();
+            // The cloud turned full: said once for the account, never per file.
             if !was_full && full {
                 let notice = Notice::new(
                     "uploadFailed",
                     "cantUpload",
-                    "OneDrive is full",
-                    "Nothing more is uploaded until there is space in OneDrive. Free up space there, then choose Sync Now in KOneDrive.".to_owned(),
+                    &format!("{cloud} is full"),
+                    format!(
+                        "Nothing more is uploaded until there is space in {}. Free up space there, then choose Sync Now in KOneDrive.",
+                        space_place(service)
+                    ),
                     "",
                 );
                 self.post(list, record, notice, now, &mut out);
             }
-            // OneDrive asked to wait, and a program was refused a file meanwhile: said once for
+            // The cloud asked to wait, and a program was refused a file meanwhile: said once for
             // the wait, with the first file refused.
             if was_refused.is_empty() && !refused.is_empty() {
                 let name = file_name(&refused);
                 let minutes = record.transfers.retry_after.div_ceil(60);
                 let text = match minutes {
-                    0 => format!("OneDrive asked this device to wait. {name} opens after that."),
-                    1 => format!("OneDrive asked this device to wait about 1 minute. {name} opens after that."),
-                    minutes => format!("OneDrive asked this device to wait about {minutes} minutes. {name} opens after that."),
+                    0 => format!("{cloud} asked this device to wait. {name} opens after that."),
+                    1 => format!("{cloud} asked this device to wait about 1 minute. {name} opens after that."),
+                    minutes => format!("{cloud} asked this device to wait about {minutes} minutes. {name} opens after that."),
                 };
-                let notice = Notice::new("throttled", "status", "OneDrive asked to wait", text, "");
+                let notice = Notice::new("throttled", "status", &format!("{cloud} asked to wait"), text, "");
                 self.post(list, record, notice, now, &mut out);
             }
         }
@@ -324,15 +346,16 @@ impl Notifier {
         let mut out = Vec::new();
         for record in list.records() {
             let watch = self.watch(record);
-            flush(watch, now, &mut out);
+            let cloud = record.account.service.name();
+            flush(watch, record.account.service, now, &mut out);
             if watch.sign_out_due.is_some_and(|due| now >= due) {
                 watch.sign_out_due = None;
                 if record.account.state == SIGNED_OUT {
                     let notice = Notice::new(
                         "signedOut",
                         "status",
-                        "Signed out of OneDrive",
-                        "Sign in again to keep your OneDrive folder up to date.".to_owned(),
+                        &format!("Signed out of {cloud}"),
+                        format!("Sign in again to keep your {cloud} folder up to date."),
                         "",
                     );
                     self.post(list, record, notice, now, &mut out);
@@ -343,8 +366,9 @@ impl Notifier {
     }
 }
 
-/// Sends the summaries whose 10 seconds are over, and forgets the kinds that had nothing more.
-fn flush(watch: &mut AccountWatch, now: Instant, out: &mut Vec<Notice>) {
+/// Sends the summaries whose 10 seconds are over, and forgets the kinds that had nothing more;
+/// `service` is the account's.
+fn flush(watch: &mut AccountWatch, service: CloudService, now: Instant, out: &mut Vec<Notice>) {
     watch.windows.retain(|_, window| {
         if window.ends_at > now {
             return true;
@@ -352,7 +376,7 @@ fn flush(watch: &mut AccountWatch, now: Instant, out: &mut Vec<Notice>) {
         if window.pending == 0 {
             return false;
         }
-        out.push(summary(window));
+        out.push(summary(window, service));
         window.pending = 0;
         window.ends_at = now + WINDOW;
         true

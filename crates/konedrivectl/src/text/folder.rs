@@ -4,6 +4,8 @@ use konedrive_dbus::rows::Event;
 
 use konedrive_dbus::rows::NotInFolder;
 
+use konedrive_text::CloudService;
+
 use super::files::{skip_reason_text, still_here_text, where_here_text};
 use super::formats::local_time;
 use super::status::held_text;
@@ -31,15 +33,15 @@ pub fn needs_attention_text(root: &str, detail: &str) -> String {
 }
 
 /// What `sync forget` and `account remove` say before they go on of the changes made here
-/// that were not sent to OneDrive: `count` of them, or why the count cannot be read.
-/// `None` for none: nothing is said, and nothing is asked.
-// TODO: wording
-pub fn unsent_warning_text(count: Result<u64, &str>) -> Option<String> {
+/// that were not uploaded to the account's `service`: `count` of them, or why the count cannot
+/// be read. `None` for none: nothing is said, and nothing is asked.
+pub fn unsent_warning_text(count: Result<u64, &str>, service: CloudService) -> Option<String> {
+    let name = service.name();
     match count {
         Ok(0) => None,
-        Ok(1) => Some("1 change was not sent to OneDrive and will stay only on this computer.".to_owned()),
-        Ok(count) => Some(format!("{count} changes were not sent to OneDrive and will stay only on this computer.")),
-        Err(why) => Some(format!("Could not read how many changes were not sent to OneDrive ({why}); any that were not will stay only on this computer.")),
+        Ok(1) => Some(format!("1 change was not uploaded to {name} and will stay only on this computer.")),
+        Ok(count) => Some(format!("{count} changes were not uploaded to {name} and will stay only on this computer.")),
+        Err(why) => Some(format!("Could not read how many changes were not uploaded to {name} ({why}); any that were not will stay only on this computer.")),
     }
 }
 
@@ -104,15 +106,17 @@ pub const FORGOTTEN: &str = "Folder forgotten. Local files were left untouched."
 /// `sync skipped` with no folder.
 pub const NO_FOLDER: &str = "No folder is registered.";
 
-/// `sync skipped` of a folder that does not show OneDrive.
-pub const NOT_ONEDRIVE: &str = "This folder is not connected to OneDrive.";
+/// `sync skipped` of a folder that does not show the account's `service`.
+pub fn not_connected_text(service: CloudService) -> String {
+    format!("This folder is not connected to {}.", service.name())
+}
 
-/// `sync skipped`: each item OneDrive has and the folder does not, with why; `listing` says
-/// that the folder was still being filled when the list was asked for.
-pub fn skipped_text(skipped: &[NotInFolder], listing: bool) -> String {
+/// `sync skipped`: each item the account's `service` has and the folder does not, with why;
+/// `listing` says that the folder was still being filled when the list was asked for.
+pub fn skipped_text(skipped: &[NotInFolder], listing: bool, service: CloudService) -> String {
     let mut out = String::new();
     if listing {
-        out.push_str("The folder is still being filled from OneDrive; this list may be partial.\n");
+        out.push_str(&format!("The folder is still being filled from {}; this list may be partial.\n", service.name()));
     }
     if skipped.is_empty() {
         out.push_str("Nothing is skipped.\n");
@@ -129,8 +133,10 @@ pub fn skipped_text(skipped: &[NotInFolder], listing: bool) -> String {
     out
 }
 
-/// `sync refresh`, done.
-pub const REFRESHED: &str = "Asked OneDrive for changes.";
+/// `sync refresh`, done: the account's `service` was asked.
+pub fn refreshed_text(service: CloudService) -> String {
+    format!("Asked {} for changes.", service.name())
+}
 
 /// What is wrong with `text` given to `sync pause --for`.
 pub fn not_a_duration_text(text: &str) -> String {
@@ -163,18 +169,17 @@ pub fn anyway_text(held: &str) -> String {
 /// `sync anyway --all` when no account held back by itself.
 pub const NOTHING_TO_LIFT: &str = "No account is paused by itself: nothing to lift.";
 
-/// `sync thumbnails`' answer.
-pub fn thumbnails_text(on: bool) -> &'static str {
+/// `sync thumbnails`' answer, for an account of `service`.
+pub fn thumbnails_text(on: bool, service: CloudService) -> String {
     if on {
-        "Thumbnails: on — OneDrive's previews of images, videos, PDFs and office documents are downloaded."
+        format!("Thumbnails: on — {}'s previews of images, videos, PDFs and office documents are downloaded.", service.name())
     } else {
-        "Thumbnails: off — Dolphin downloads a cloud-only file in full to show its preview while its previews are on."
+        "Thumbnails: off — Dolphin downloads a cloud-only file in full to show its preview while its previews are on.".to_owned()
     }
 }
 
 /// `sync free-space`' answer.
 pub fn free_space_text(gigabytes: u64) -> String {
-    // TODO: wording
     match gigabytes {
         0 => "Free space: nothing is kept free — files kept on this device are downloaded until the disk is full.".to_owned(),
         _ => format!("Free space: {gigabytes} GiB stay free — a file kept on this device is not downloaded while its download would leave less."),
@@ -209,29 +214,35 @@ pub const PINS_LEFT: &str = "Files kept on this device (`konedrivectl sync pin`)
 
 /// What `sync activity` says in the place of the detail for a kind whose events need a
 /// sentence, from the event's detail; `None` for every other kind. (`store-rebuilt` carries
-/// its sentence as its detail: what was lost with the old records.) A name taken in
-/// OneDrive carries the reason of the item that holds it, as `Skipped()` says it.
-fn activity_kind_sentence(kind: &str, detail: &str) -> Option<String> {
+/// its sentence as its detail: what was lost with the old records.) A name taken in the
+/// cloud carries the reason of the item that holds it, as `Skipped()` says it. `service` is
+/// the account's.
+fn activity_kind_sentence(kind: &str, detail: &str, service: CloudService) -> Option<String> {
+    let name = service.name();
     match kind {
-        "not-removed-here" => Some("cannot be removed here: it holds items that cannot be shown on this computer. Remove it in OneDrive.".to_owned()),
-        "name-taken-in-onedrive" => Some(format!("cannot be used here: OneDrive has an item of this name that cannot be shown on this computer. {} Rename it in OneDrive to use the name.", skip_reason_text(detail))),
-        "failed" => Some(konedrive_text::download_failures::text(detail)),
+        "not-removed-here" => Some(format!("cannot be removed here: it holds items that cannot be shown on this computer. Remove it in {name}.")),
+        "name-taken-in-onedrive" => Some(format!(
+            "cannot be used here: {name} has an item of this name that cannot be shown on this computer. {} Rename it in {name} to use the name.",
+            skip_reason_text(detail)
+        )),
+        "failed" => Some(konedrive_text::download_failures::text(detail, service)),
         _ => None,
     }
 }
 
 /// `sync activity`: one line per event, newest first — time, kind, full
 /// path, and the detail in parentheses when there is one; for a directory that could
-/// not be removed here, and for a name OneDrive holds with an item that cannot be shown
+/// not be removed here, and for a name the cloud holds with an item that cannot be shown
 /// here, why and what to do; for a download that failed, why, in the catalogue's sentence
-/// of its code (`konedrive-text`), as the window says it.
-pub fn activity_text(events: &[Event]) -> String {
+/// of its code (`konedrive-text`), as the window says it: each in the words of the account's
+/// `service`.
+pub fn activity_text(events: &[Event], service: CloudService) -> String {
     if events.is_empty() {
         return "Nothing has happened yet.\n".to_owned();
     }
     let mut out = String::new();
     for Event { at, kind, path, detail } in events {
-        let detail = match activity_kind_sentence(kind, detail) {
+        let detail = match activity_kind_sentence(kind, detail, service) {
             Some(sentence) => format!("  ({sentence})"),
             None if detail.is_empty() => String::new(),
             None => format!("  ({detail})"),

@@ -1,3 +1,4 @@
+use konedrive_text::CloudService;
 use zbus::zvariant::OwnedObjectPath;
 
 use crate::text::formats::shell_word;
@@ -11,6 +12,8 @@ pub struct AccountInfo {
     pub label: String,
     /// Empty until the account has signed in once.
     pub email: String,
+    /// The account's service (`Account.Service`).
+    pub service: CloudService,
 }
 
 /// The account `wanted` names (`docs/design/desktop.md` §3): the one whose id is exactly `wanted`, or whose
@@ -75,17 +78,17 @@ impl std::fmt::Display for NoChoice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             NoChoice::NoAccountYet => {
-                write!(f, "No account yet: `konedrivectl account add` signs in to OneDrive and adds one")
+                write!(f, "No account yet: `konedrivectl account add` signs in to OneDrive or Google Drive and adds one")
             }
             NoChoice::Unknown { wanted, source: Source::Environment, labels } if labels.is_empty() => write!(
                 f,
                 "{ACCOUNT_VARIABLE} names the account {wanted:?}, and there are no accounts yet. \
-                 `konedrivectl account add` signs in to OneDrive and adds one, named by its email"
+                 `konedrivectl account add` signs in to OneDrive or Google Drive and adds one, named by its email"
             ),
             NoChoice::Unknown { wanted, labels, .. } if labels.is_empty() => write!(
                 f,
                 "there is no account {wanted:?}: there are no accounts yet. `konedrivectl account add` signs \
-                 in to OneDrive and adds one"
+                 in to OneDrive or Google Drive and adds one"
             ),
             NoChoice::Unknown { wanted, source: Source::Environment, labels } => write!(
                 f,

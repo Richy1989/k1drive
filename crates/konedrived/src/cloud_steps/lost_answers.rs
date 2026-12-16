@@ -45,6 +45,7 @@
 // test: an_empty_file_found_where_a_session_or_an_opening_is_kept_is_not_the_steps_own
 // test: a_directory_of_the_name_is_the_steps_own_only_when_it_is_empty_and_no_row_is_bound_to_it
 // test: a_file_of_the_name_is_the_steps_own_only_with_the_hash_sent_unbound_and_no_sessions_empty_file
+// test: a_new_item_made_with_a_requested_id_is_told_by_that_id
 // test: a_request_about_an_item_is_told_by_what_the_item_is_now
 // test: an_item_that_went_through_and_cannot_be_read_as_one_is_the_failure
 // test: a_failed_read_is_certain_when_the_cloud_answered_so
@@ -54,7 +55,7 @@ use std::ffi::{OsStr, OsString};
 use std::sync::Arc;
 
 use konedrive_cloud::transfer_pool::Class;
-use konedrive_cloud::{CloudDrive, CloudError, CloudItemKind, CloudItemState, WriteKind};
+use konedrive_cloud::{CloudDrive, CloudError, CloudItemId, CloudItemKind, CloudItemState, WriteKind};
 use konedrive_tree::{ConfirmedItem, ContentHash, DriveId, ItemKind, ItemPlace, ItemVersions, CloudItemReference, RecordedRequest, RequestRecord, StepCommitOutcome, TreeError, TreeStore};
 
 use super::confirmed_item::{decide_precondition, holds_content, to_confirmed_item, to_sent_name};
@@ -66,11 +67,12 @@ use crate::sync_parts::step_outcome::{StepFailure, StepOutcome, StepRefusal};
 /// tell whether it went through.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SentRequest<'a> {
-    /// A directory made in `parent` under `name`. Read: `read_child` of that place.
-    MakeDirectory { parent: &'a CloudItemReference, name: &'a OsStr },
-    /// A file with the content of `sent_hash` made in `parent` under `name`. Read:
-    /// `read_child` of that place.
-    SendNewFile { parent: &'a CloudItemReference, name: &'a OsStr, sent_hash: &'a ContentHash },
+    /// A directory made in `parent` under `name`, with the id `requested_id` where one was
+    /// asked for. Read: `read_item` of that id; without one, `read_child` of that place.
+    MakeDirectory { parent: &'a CloudItemReference, name: &'a OsStr, requested_id: Option<&'a CloudItemId> },
+    /// A file with the content of `sent_hash` made in `parent` under `name`, with the id
+    /// `requested_id` where one was asked for. Read: as a directory made.
+    SendNewFile { parent: &'a CloudItemReference, name: &'a OsStr, sent_hash: &'a ContentHash, requested_id: Option<&'a CloudItemId> },
     /// The content of `sent_hash` sent into the item. Read: `read_item`.
     SendContent { sent_hash: &'a ContentHash },
     /// The item sent into `parent` under `name`. Read: `read_item`.
@@ -83,8 +85,8 @@ impl<'a> SentRequest<'a> {
     /// The request `recorded` says was sent.
     pub(crate) fn of_record(recorded: &'a RecordedRequest) -> Self {
         match recorded {
-            RecordedRequest::MakeDirectory { parent, name } => SentRequest::MakeDirectory { parent, name },
-            RecordedRequest::SendNewFile { parent, name, sent_hash } => SentRequest::SendNewFile { parent, name, sent_hash },
+            RecordedRequest::MakeDirectory { parent, name, requested_id } => SentRequest::MakeDirectory { parent, name, requested_id: requested_id.as_ref() },
+            RecordedRequest::SendNewFile { parent, name, sent_hash, requested_id } => SentRequest::SendNewFile { parent, name, sent_hash, requested_id: requested_id.as_ref() },
             RecordedRequest::SendContent { sent_hash } => SentRequest::SendContent { sent_hash },
             RecordedRequest::SendMove { parent, name } => SentRequest::SendMove { parent, name },
             RecordedRequest::SendFileRemoval | RecordedRequest::SendDirectoryRemoval => SentRequest::SendRemoval,
@@ -161,10 +163,14 @@ fn decide_failed_read(error: CloudError) -> FailedRead {
 
 /// What became of `request` about `item`, from what the cloud has now at the place the
 /// request names (`found`: the item read, none when the cloud has none there) and what the
-/// store says of what was found. Pure. A new item is the step's own only when no row
-/// is bound to it, a file only when it is not the empty file of an upload session of this
-/// folder besides, and a directory only when it is empty besides (`child_count` is 0; a
-/// count that is not given counts as not empty): the step's own
+/// store says of what was found. Pure. A new item made with an id the step asked for is
+/// read by that id: found, the request went through, as nothing else has the id; not
+/// found, it did not (`docs/design/google-drive.md` §3.2). A file found so with another
+/// content than was sent was changed since by another client: never committed as what was
+/// sent, it is `NameHeld`, as a file of the name with another content is. Without one, a new item is the
+/// step's own only when no row is bound to it, a file only when it is not the empty file of
+/// an upload session of this folder besides, and a directory only when it is empty besides
+/// (`child_count` is 0; a count that is not given counts as not empty): the step's own
 /// request made an empty directory, and one with something in it is another client's of
 /// the same name that no listing brought yet, whose content no row knows — adopted, an
 /// unguarded removal would take it. Such a directory is `NameHeld`, and the plan merges
@@ -187,6 +193,11 @@ pub(crate) fn decide_lost_answer_fate(request: &SentRequest<'_>, item: &ItemVers
         });
     };
     match request {
+        SentRequest::MakeDirectory { requested_id: Some(_), .. } => went_through(found),
+        SentRequest::SendNewFile { requested_id: Some(_), name, sent_hash, .. } => match has_sent_content(found, sent_hash) {
+            true => went_through(found),
+            false => Ok(name_held(found, name)),
+        },
         SentRequest::MakeDirectory { name, .. } => {
             let is_empty_directory = found.kind == CloudItemKind::Directory && found.child_count == Some(0);
             match is_empty_directory && !is_bound {
@@ -217,6 +228,15 @@ pub(crate) fn decide_lost_answer_fate(request: &SentRequest<'_>, item: &ItemVers
     }
 }
 
+/// The item of the cloud `item_id`; `None` when the cloud has none of that id.
+async fn read_by_id(drive: &dyn CloudDrive, item_id: &CloudItemId) -> Result<Option<CloudItemState>, CloudError> {
+    match drive.read_item(item_id).await {
+        Ok(found) => Ok(Some(found)),
+        Err(CloudError::NotFound) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 /// Commits the answer of the request `record` says was sent, which went through, as its
 /// step would have: `versions` are those of the row as it is now, `confirmed` the item as
 /// the cloud has it (none for a removal). In the caller's job of the store, under the
@@ -224,7 +244,7 @@ pub(crate) fn decide_lost_answer_fate(request: &SentRequest<'_>, item: &ItemVers
 /// file by one request.
 fn commit_settled_request(store: &mut TreeStore, record: &RequestRecord, versions: &ItemVersions, confirmed: Option<&ConfirmedItem>) -> Result<StepCommitOutcome, TreeError> {
     match (&record.request, confirmed) {
-        (RecordedRequest::MakeDirectory { parent, name }, Some(made)) => store.item_store().commit_make_directory(versions, parent, name, made),
+        (RecordedRequest::MakeDirectory { parent, name, .. }, Some(made)) => store.item_store().commit_make_directory(versions, parent, name, made),
         (RecordedRequest::SendNewFile { parent, name, .. }, Some(made)) => store.item_store().commit_send_new_file(versions, parent, name, made, None),
         (RecordedRequest::SendContent { .. }, Some(sent)) => store.item_store().commit_send_content(versions, sent, None),
         (RecordedRequest::SendMove { parent, name }, Some(moved)) => store.item_store().commit_send_move(versions, parent, name, moved),
@@ -261,7 +281,8 @@ impl LostAnswers {
         let drive = &self.cloud.drive;
         let _slot = self.cloud.pool.acquire(Class::Metadata).await;
         let read = match request {
-            SentRequest::MakeDirectory { parent, name } | SentRequest::SendNewFile { parent, name, .. } => {
+            SentRequest::MakeDirectory { requested_id: Some(requested_id), .. } | SentRequest::SendNewFile { requested_id: Some(requested_id), .. } => read_by_id(drive.as_ref(), requested_id).await,
+            SentRequest::MakeDirectory { parent, name, .. } | SentRequest::SendNewFile { parent, name, .. } => {
                 let name = to_sent_name(name).map_err(|refusal| FailedRead::RefusedForCertain(StepOutcome::Refused(refusal)))?;
                 drive.read_child(&parent.item_id, name).await
             }
@@ -269,11 +290,7 @@ impl LostAnswers {
                 let Some(cloud_item) = &item.cloud_item else {
                     return Err(FailedRead::RefusedForCertain(StepOutcome::Failed(StepFailure::AnswerUnreadable { detail: format!("item {} has no item of the cloud to read", item.local_item_id) })));
                 };
-                match drive.read_item(&cloud_item.item_id).await {
-                    Ok(found) => Ok(Some(found)),
-                    Err(CloudError::NotFound) => Ok(None),
-                    Err(error) => Err(error),
-                }
+                read_by_id(drive.as_ref(), &cloud_item.item_id).await
             }
         };
         read.map_err(decide_failed_read)

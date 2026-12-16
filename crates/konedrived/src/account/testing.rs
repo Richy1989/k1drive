@@ -8,7 +8,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use konedrive_onedrive::sign_in::Endpoints;
 use konedrive_proxy::http_client::HttpClient;
 
 use crate::account::secret::{RefreshTokenStore, SecretError, SecretId, SecretStore, SecretStores};
@@ -21,7 +20,7 @@ use crate::config::{ConfigStore, Paths};
 /// and connects through no proxy.
 pub async fn single_account(
     dir: &Path,
-    endpoints: Endpoints,
+    endpoints: crate::cloud_service::ServiceEndpoints,
     secrets: Arc<dyn RefreshTokenStore>,
     sign_in_timeout: Duration,
 ) -> anyhow::Result<Arc<AccountService>> {

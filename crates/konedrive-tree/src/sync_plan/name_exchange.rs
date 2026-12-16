@@ -14,7 +14,6 @@ use super::plan_items::PlanItems;
 use super::side_change::{PlaceChange, SideChange};
 use super::sync_step::{FolderStep, ItemVersions, CloudStep, RowStep, SyncStep};
 use super::WaitReason;
-use crate::folded_name::FoldedName;
 use crate::model::{ItemPlace, LocalItemId};
 
 /// How many temporary names are tried for one item.
@@ -56,7 +55,7 @@ fn is_temporary_name_of(item: LocalItemId, name: &OsStr) -> bool {
 /// compares names.
 fn find_free_temporary_name(items: &PlanItems<'_>, item: LocalItemId, directory: LocalItemId) -> Option<OsString> {
     list_temporary_names(item).find(|name| {
-        let folded = FoldedName::of(name);
+        let folded = items.fold(name);
         items.list_shown_with_name(directory, &folded).is_empty() && items.list_in_cloud_with_name(directory, &folded).is_empty()
     })
 }

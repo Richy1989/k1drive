@@ -16,22 +16,22 @@ says "not documented"; it is measured with that service's piece, never assumed.
 
 | | OneDrive (Graph) | Google Drive (v3) | Dropbox | Box |
 |---|---|---|---|---|
-| Sign-in | OAuth 2.0; the program's app or the person's own (#329); a tenant | OAuth 2.0; only an app the person makes and publishes, with a client secret (§3.3) | OAuth 2.0, not read further here | OAuth 2.0, not read further here |
+| Sign-in | OAuth 2.0; the program's app or the person's own (#329); a tenant | OAuth 2.0; only an app the person makes, in Personal mode, with a client secret (§3.3) | OAuth 2.0, not read further here | OAuth 2.0, not read further here |
 | An item is named by | drive id and item id | file id | path, or `id:` for most calls | file or folder id |
 | Change feed | delta: item states, a link to continue | `changes.list`: item states with `removed`, a page token | `list_folder` and `continue`: entries in order, a cursor | events, with `stream_position` |
-| The feed starts over | `410` (resync) | not documented; "the page token doesn't expire" | `409 reset`: list again | not documented; events kept "up to a year" |
+| The feed starts over | `410` (resync) | "the page token doesn't expire"; an old one lists its changes, a value that is no token answers `400` (measured) | `409 reset`: list again | not documented; events kept "up to a year" |
 | First listing | delta from the start | `getStartPageToken`, then a walk of the files | `list_folder` recursive | `stream_position=now`, then a walk of `/folders/{id}/items` |
 | Content written only if unchanged | `If-Match` eTag or cTag | not documented; v3 has no eTag | `update(rev)`; with `autorename` false a conflict, `strict_conflict` also when deleted | `If-Match` etag, `412` |
 | Move written only if unchanged | `If-Match` eTag | not documented | none (`move_v2` has no revision) | `If-Match` etag |
 | Removal only if unchanged | `If-Match` eTag | not documented | `parent_rev`, files only | `If-Match` etag |
-| A new item at a taken name | `409` (`conflictBehavior: fail`) | made: names are not unique | conflict (`mode: add`, no `autorename`) | `409 item_name_in_use` |
+| A new item at a taken name | `409` (`conflictBehavior: fail`) | made: names are not unique, the same name twice and names that differ by case alike (measured) | conflict (`mode: add`, no `autorename`) | `409 item_name_in_use` |
 | Names in a folder | one item per name, case ignored, rule not published | "not necessarily unique"; one parent per file | `path_lower`; a case-only rename is not supported | unique, "the name check is case-insensitive" |
 | Content hash | QuickXorHash | `md5Checksum`, `sha1Checksum`, `sha256Checksum` | `content_hash`: SHA-256 of 4 MiB blocks | `sha1` |
 | Tag of the content | cTag | `headRevisionId` (binary files) | `rev` | the file version's id |
 | Tag of the whole item | eTag | `version`, rising with every change | none | etag |
 | Items with no content | OneNote notebooks (`package`) | Docs, Sheets, Slides: exported, at most 10 MB | Paper (`is_downloadable` false): exported | none documented; Box Notes are not excepted from download |
 | Byte ranges | yes | yes (`alt=media`) | not in the reference | yes |
-| Resumable upload | upload session; a new file's session holds its name ([F172](../limitations/F172.md)) | resumable session, one week; holding not documented | upload session, 48 hours; holding not documented | chunked, from 20 MB, 7 days; `409 name_temporarily_reserved` exists |
+| Resumable upload | upload session; a new file's session holds its name ([F172](../limitations/F172.md)) | resumable session, one week; holds no name (measured) | upload session, 48 hours; holding not documented | chunked, from 20 MB, 7 days; `409 name_temporarily_reserved` exists |
 | Told of changes | notification socket | `changes.watch`: only to an HTTPS address with a valid certificate | `list_folder/longpoll` | long poll at `OPTIONS /events`' server |
 | A removal | recycle bin | `files.delete` is final; trash is `trashed: true` | not read here | trash or final, by the enterprise's setting |
 | Throttling | `429`, `503`, `Retry-After` | not read here | `429`, `Retry-After` | `429`, `retry-after` |
@@ -39,7 +39,8 @@ says "not documented"; it is measured with that service's piece, never assumed.
 Not documented, and measured with that service's piece:
 
 - Google Drive: whether names differ by case, by how much `version` rises for one change, whether
-  a resumable session holds anything, and what a page token too old answers.
+  a resumable session holds anything, and what a page token too old answers. Measured with its
+  piece, but for `version`, which nothing leans on ([google-drive.md](google-drive.md) §10).
 - Dropbox: the error a stale `rev` gets (the types say `path/conflict/file`; no text ties them),
   byte ranges (a Dropbox moderator says `files/download` takes `Range`: a lead), whether a session
   holds its path.
@@ -157,7 +158,7 @@ pub trait CloudDrive: Send + Sync {
     async fn make_directory(&self, parent: &CloudItemId, name: &str) -> Result<CloudItemState, CloudError>;
     async fn send_empty_file(&self, target: &UploadTarget, mtime: i64) -> Result<CloudItemState, CloudError>;
     async fn open_upload(&self, target: &UploadTarget, size: u64, mtime: i64) -> Result<UploadSession, CloudError>;
-    async fn send_upload_part(&self, session: &UploadSession, offset: u64, size: u64, part: Bytes) -> Result<UploadPartAnswer, CloudError>;
+    async fn send_upload_part(&self, target: &UploadTarget, session: &UploadSession, offset: u64, size: u64, part: Bytes) -> Result<UploadPartAnswer, CloudError>;
     async fn read_upload_progress(&self, session: &UploadSession) -> Result<UploadProgress, CloudError>;
     async fn cancel_upload(&self, session: &UploadSession) -> Result<(), CloudError>;
     async fn move_item(&self, item: &CloudItemId, to: &ItemMove, precondition: &WritePrecondition) -> Result<CloudItemState, CloudError>;
@@ -214,14 +215,14 @@ of an item read after a lost answer instead of comparing tags itself.
 | `ByteRange` | from an offset, to an end or the content's end |
 | `ContentRead` | where the bytes start, what the answer says of the content (size, time, `ContentTag`, `ContentHash`, each where it says it), the stream |
 | `WritePrecondition` | what the item must still be, as the step's row knows it: its `ItemTag`, and the `ContentTag` of its cloud version and of its synced version |
-| `UploadTarget` | `NewFile { parent, name }`, or `Existing { item, precondition }` |
+| `UploadTarget` | `NewFile { parent, name, requested_id }`, or `Existing { item, precondition }`: given to an upload's opening, and again to each of its parts |
 | `WriteKind` | what a write guarded by a precondition writes: a content, or the item |
 | `UploadSession` | the session's address, as text, and when it expires |
 | `UploadProgress` | the offset the session expects next, and when it expires |
 | `UploadPartAnswer` | `More(UploadProgress)`, or `Done(CloudItemState)` |
 | `ItemMove` | a new name, a new parent, a time: any of them |
 | `CloudIdentity` | who signed in: a name to show and an address; the drive is `read_drive_id`'s |
-| `Quota` | total, used, remaining where the service says it, and `QuotaState` (`normal`, `nearing`, `critical`, `exceeded`, or not said) |
+| `Quota` | total, used, remaining where the service says it, and `QuotaState` (`normal`, `nearing`, `critical`, `exceeded`, `unlimited`, or not said) |
 | `PushChannel` | `hear()`: the drive changed, or the channel is alive, or it ended; `host()` for the journal; `close()` |
 
 The implementation decides which of the service's items the folder cannot show, because only it
@@ -431,37 +432,22 @@ walk comes again as an event. A position Box no longer serves is `ChangeFeedExpi
 
 ### 6.2 Google Drive: two items under one name
 
-Google Drive has items of one name in one folder; a folder here cannot. The store already holds
-two cloud items under one name (`items_cloud_place` is not unique), and a local place is unique.
-
-- The second such item is shown under a name of its own: the cloud name with a suffix before the
-  extension, as a conflict copy's name is made. The name chosen is free among the local names and
-  the cloud names of that directory, so it never takes a name another item has or will show.
-- The store keeps the suffix with the row (an added column). A local name that is the cloud name
-  with the row's suffix is the same place, so the suffix is never a rename to upload.
-- The suffix is given once and stays while the cloud name stays, also when the other item goes,
-  so a path does not change under the person. A rename here is sent as typed, with no suffix; a
-  rename in the cloud decides the name again.
-- The plan reads `NameRule::NotUnique` where it reads the second holder of a name now: the second
-  holder is shown under its suffix, rather than waiting for a listing.
+Google Drive has items of one name in one folder; a folder here cannot. The second is shown under
+a duplicate number, `Report (2).docx`, given in the store when a listing ends and kept while its
+directory and its name in Drive stay: [google-drive.md](google-drive.md) §6.
 
 ### 6.3 Google Drive: a change made meanwhile
 
-Google Drive documents no conditional write. The implementation reads the file's `version` and
-`headRevisionId` just before each write, and answers `ItemChanged` when they are not the
-precondition's. A change made by another client between that read and the write is overwritten.
-How large `version` grows for one change is not documented, so the piece measures whether the
-answer of the write can say that another change came between; until it does, the moment is a
-limit written in `docs/limitations/`. A new file is made with an id asked for first, so a lost
-answer is settled by reading that id; what a second create with the same id answers is measured
-with the piece.
+Google Drive documents no conditional write. `GoogleDrive` reads the item just before each write
+that has a precondition, and a new item of one request is made with an id asked for first, so a
+lost answer is settled by reading that id: [google-drive.md](google-drive.md) §3.2,
+[F306](../limitations/F306.md).
 
 ### 6.4 Documents with no content
 
-Google Docs, Sheets and Slides, and Dropbox Paper, have no bytes: they are exported, Google's up
-to 10 MB and never in ranges. The implementation gives them as items the folder cannot show, with
-a reason of their own in `Folder.Skipped`, as OneDrive's OneNote notebooks are. Showing them, for
-example as a file that opens the document's page, is a decision of the Google Drive piece.
+Google Docs, Sheets and Slides have no bytes. Each is shown as a web link, a read-only HTML file
+that opens its page (`Budget.gsheet.html`): [google-drive.md](google-drive.md) §5,
+[F307](../limitations/F307.md). Dropbox Paper's form is a decision of the Dropbox piece.
 
 ### 6.5 Dropbox: a removal names a path
 
@@ -496,12 +482,14 @@ cloud places, finds the id at that path, and drops a removal whose id the same p
   `[accounts.root]`'s `source` stays what the folder shows (`onedrive`); a folder whose source is
   not its account's service is never brought up, as a folder of a source the program does not
   know is not.
-- **The bus**: `Account.Service` comes with the second service. Until then every account is
-  OneDrive and no client has anything to do with it; `Folder.Source` keeps saying `onedrive`.
+- **The bus**: `Account.Service` says the account's service (`onedrive`, `google-drive`), and
+  `Folder.Source` its folder's; every client names an account by it ([google-drive.md](google-drive.md)
+  §7.4, §7.5).
 - **Adding an account**: `Accounts.SignIn(client_id, tenant, mode)` and `Account.SetAppRegistration`
   have Microsoft's shape: no service, no client secret. A second service adds its own way in beside
-  them, from its `SignInRule` (§3.3); with `device_code: NotOffered` the `…WithDeviceCode` methods
-  answer that the service has none.
+  them, from its `SignInRule` (§3.3): `Accounts.SignInToService(service, client_id, client_secret,
+  mode)` and `Account.SetAppRegistrationWithSecret`, built with Google Drive; with `device_code:
+  NotOffered` the `…WithDeviceCode` methods answer that the service has none.
 
 ### 8.2 An account with more than one drive
 
@@ -539,6 +527,10 @@ listed, not changed.
 One thing changes for whoever reads the journal: the log target `konedrive_graph` becomes
 `konedrive_onedrive`, with `konedrive_cloud` and `konedrive_oauth` beside it; the `RUST_LOG` line
 of the user guide and of `developing.md` follows.
+
+Google Drive's piece changed the sentences, the window, `konedrivectl` and the Dolphin plugin: each
+says the account's service and its company ([google-drive.md](google-drive.md) §7.7). The bus
+words, the product's names and `Folder.Source`'s `onedrive` stay.
 
 ## 10. Tests
 
@@ -592,6 +584,9 @@ new case of the plan's move), `ByteRanges::NotServed` (Dropbox's ranges are to b
 and the sign-in's `OwnOnly`, client secret and `device_code: NotOffered` (a new way to add an
 account on the bus, in the window and in `konedrivectl`). This document fixes what they do, and the
 compiler names every decision they reach.
+
+The Google Drive piece built `NameRule::NotUnique`, `HashKind::Md5` and the sign-in's client
+secret: [google-drive.md](google-drive.md).
 
 ## 13. What changes in the other documents
 

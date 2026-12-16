@@ -45,7 +45,7 @@ fn fate(request: &SentRequest<'_>, item: &ItemVersions, found: Option<&FoundItem
 #[test]
 fn a_directory_of_the_name_is_the_steps_own_only_when_it_is_empty_and_no_row_is_bound_to_it() {
     let (parent, item) = (reference("P"), versions(None, None));
-    let request = SentRequest::MakeDirectory { parent: &parent, name: OsStr::new("new") };
+    let request = SentRequest::MakeDirectory { requested_id: None, parent: &parent, name: OsStr::new("new") };
     let cases = [
         (None, "did not go through"),
         (Some(found(directory(Some(0)), false, false)), "went through"),
@@ -62,12 +62,33 @@ fn a_directory_of_the_name_is_the_steps_own_only_when_it_is_empty_and_no_row_is_
     assert_eq!(held, Ok(LostAnswerFate::NameHeld { holder_name: "New".into() }), "spelt as the cloud has it");
 }
 
+/// A new item made with an id the step asked for is read by that id: whatever has it is
+/// the step's own, bound or not; nothing with it, and the request did not go through. A file
+/// of another content than was sent, changed since by another client, holds the name.
+#[test]
+fn a_new_item_made_with_a_requested_id_is_told_by_that_id() {
+    let (parent, item, asked) = (reference("P"), versions(None, None), CloudItemId::new("D"));
+    let sent_hash = ContentHash::new("h");
+    let made = SentRequest::MakeDirectory { requested_id: Some(&asked), parent: &parent, name: OsStr::new("new") };
+    let sent = SentRequest::SendNewFile { requested_id: Some(&asked), parent: &parent, name: OsStr::new("a.txt"), sent_hash: &sent_hash };
+    let cases = [
+        (made, None, "did not go through"),
+        (made, Some(found(directory(Some(2)), true, false)), "went through"),
+        (sent, None, "did not go through"),
+        (sent, Some(found(file(Some("h"), 5, "e", "c", "P", "a.txt"), true, false)), "went through"),
+        (sent, Some(found(file(Some("other"), 5, "e", "c", "P", "a.txt"), true, false)), "name held"),
+    ];
+    for (request, found, expected) in cases {
+        assert_eq!(fate(&request, &item, found.as_ref()), expected, "{request:?} {found:?}");
+    }
+}
+
 #[test]
 fn a_file_of_the_name_is_the_steps_own_only_with_the_hash_sent_unbound_and_no_sessions_empty_file() {
     let (parent, item) = (reference("P"), versions(None, None));
     let (sent_hash, empty_hash) = (ContentHash::new("h"), ContentHash::new(qx(b"")));
-    let request = SentRequest::SendNewFile { parent: &parent, name: OsStr::new("a.txt"), sent_hash: &sent_hash };
-    let empty_request = SentRequest::SendNewFile { parent: &parent, name: OsStr::new("a.txt"), sent_hash: &empty_hash };
+    let request = SentRequest::SendNewFile { requested_id: None, parent: &parent, name: OsStr::new("a.txt"), sent_hash: &sent_hash };
+    let empty_request = SentRequest::SendNewFile { requested_id: None, parent: &parent, name: OsStr::new("a.txt"), sent_hash: &empty_hash };
     let cases = [
         (request, None, "did not go through"),
         (request, Some(found(file(Some("h"), 5, "e", "c", "P", "a.txt"), false, false)), "went through"),
@@ -147,8 +168,8 @@ fn a_failed_read_is_certain_when_the_cloud_answered_so() {
 fn the_request_of_a_record_is_the_request_that_was_sent() {
     let (parent, name, sent_hash) = (reference("P"), std::ffi::OsString::from("n"), ContentHash::new("h"));
     let cases = [
-        (RecordedRequest::MakeDirectory { parent: parent.clone(), name: name.clone() }, SentRequest::MakeDirectory { parent: &parent, name: &name }),
-        (RecordedRequest::SendNewFile { parent: parent.clone(), name: name.clone(), sent_hash: "h".into() }, SentRequest::SendNewFile { parent: &parent, name: &name, sent_hash: &sent_hash }),
+        (RecordedRequest::MakeDirectory { requested_id: None, parent: parent.clone(), name: name.clone() }, SentRequest::MakeDirectory { requested_id: None, parent: &parent, name: &name }),
+        (RecordedRequest::SendNewFile { requested_id: None, parent: parent.clone(), name: name.clone(), sent_hash: "h".into() }, SentRequest::SendNewFile { requested_id: None, parent: &parent, name: &name, sent_hash: &sent_hash }),
         (RecordedRequest::SendContent { sent_hash: "h".into() }, SentRequest::SendContent { sent_hash: &sent_hash }),
         (RecordedRequest::SendMove { parent: parent.clone(), name: name.clone() }, SentRequest::SendMove { parent: &parent, name: &name }),
         (RecordedRequest::SendFileRemoval, SentRequest::SendRemoval),
@@ -230,7 +251,7 @@ async fn an_empty_file_found_where_a_session_or_an_opening_is_kept_is_not_the_st
     let folder = StepsFolder::start(fixture).await;
     folder.graph.with(|cloud| cloud.open_elsewhere("R", "a.txt", 0));
     let (root, empty_hash) = (StepsFolder::root(), ContentHash::new(qx(b"")));
-    let request = SentRequest::SendNewFile { parent: &root, name: OsStr::new("a.txt"), sent_hash: &empty_hash };
+    let request = SentRequest::SendNewFile { requested_id: None, parent: &root, name: OsStr::new("a.txt"), sent_hash: &empty_hash };
 
     // Nothing of this folder explains the empty file: it holds the content sent.
     let unexplained = folder.lost_answers.read_request_outcome(&versions, request).await;

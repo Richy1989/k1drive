@@ -29,7 +29,8 @@ pub struct QuotaFigures {
     /// `QuotaRemaining`: the cloud's `remaining`, less what went up since.
     #[serde(default, rename = "quota_remaining")]
     pub remaining: u64,
-    /// `QuotaState`: `normal`, `nearing`, `critical` or `exceeded`; empty until read.
+    /// `QuotaState`: `normal`, `nearing`, `critical`, `exceeded` or `unlimited`; empty until
+    /// read.
     #[serde(default, rename = "quota_state")]
     pub state: String,
     /// Unix seconds of the last read; 0 for none. Not on the bus.
@@ -39,9 +40,10 @@ pub struct QuotaFigures {
 
 impl QuotaFigures {
     /// `quota`, read at `at`: `used` and `total` when the cloud gave them (a total of 0 is
-    /// none given), `remaining` and `state` likewise.
+    /// none given, but for a drive with no limit, whose `used` is taken), `remaining` and
+    /// `state` likewise.
     pub(crate) fn read(&mut self, quota: &CloudQuota, at: i64) {
-        if quota.total > 0 {
+        if quota.total > 0 || quota.state == QuotaState::Unlimited {
             self.total = quota.total;
             self.used = quota.used;
         }

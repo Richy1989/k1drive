@@ -1,5 +1,7 @@
 #include "syncclient.h"
 
+#include "generated/refusaltexts.h"
+
 #include <KLocalizedString>
 
 #include <QDBusArgument>
@@ -44,6 +46,8 @@ namespace
 {
 struct Request {
     Operation operation;
+    /// The name of the service the refusals name.
+    QString service;
     qsizetype unanswered = 0;
     QList<Failure> unreported;
     QTimer *timer = nullptr;
@@ -105,6 +109,7 @@ MenuAnswer menuAnswerFrom(const QVariantMap &answer)
     if (result.paths.size() == 1) {
         result.revisionHistory = offerFrom(answer.value(QStringLiteral("revision-history")).toString());
     }
+    result.service = serviceName(answer.value(QStringLiteral("service")).toString());
     return result;
 }
 
@@ -141,6 +146,13 @@ std::optional<FileRevisions> revisionsFrom(const QDBusMessage &reply)
     }
     return FileRevisions{arguments.at(0).toString(), qdbus_cast<QList<FileRevision>>(arguments.at(1).value<QDBusArgument>())};
 }
+
+/// The service whose versions RevisionDialog shows: OneDrive's alone, since Files.Menu
+/// offers "Version History…" for no other.
+QString revisionsService()
+{
+    return serviceName(QStringLiteral("onedrive"));
+}
 } // namespace
 
 void SyncClient::askRevisions(const QString &path, QObject *context, const std::function<void(const std::optional<FileRevisions> &, const QString &why)> &answered)
@@ -152,13 +164,14 @@ void SyncClient::askRevisions(const QString &path, QObject *context, const std::
         finished->deleteLater();
         const QDBusMessage reply = finished->reply();
         if (reply.type() == QDBusMessage::ErrorMessage) {
-            answered(std::nullopt, refusalText(Operation::RevisionHistory, {path, reply.errorName(), reply.errorMessage()}));
+            answered(std::nullopt, refusalText(Operation::RevisionHistory, {path, reply.errorName(), reply.errorMessage(), revisionsService()}));
             return;
         }
         const std::optional<FileRevisions> revisions = revisionsFrom(reply);
         if (!revisions) {
             const QString signature = reply.signature();
-            answered(std::nullopt, refusalText(Operation::RevisionHistory, {path, QStringLiteral("org.freedesktop.DBus.Error.InvalidSignature"), signature}));
+            answered(std::nullopt,
+                     refusalText(Operation::RevisionHistory, {path, QStringLiteral("org.freedesktop.DBus.Error.InvalidSignature"), signature, revisionsService()}));
             return;
         }
         answered(revisions, QString());
@@ -174,7 +187,7 @@ void SyncClient::restoreRevision(const QString &path, const QString &etag, const
         finished->deleteLater();
         const QDBusMessage reply = finished->reply();
         if (reply.type() == QDBusMessage::ErrorMessage) {
-            answered(refusalText(Operation::RestoreRevision, {path, reply.errorName(), reply.errorMessage()}));
+            answered(refusalText(Operation::RestoreRevision, {path, reply.errorName(), reply.errorMessage(), revisionsService()}));
         } else {
             answered(QString());
         }
@@ -225,23 +238,23 @@ void SyncClient::askMenu(const QStringList &paths, QObject *context, const std::
     });
 }
 
-void SyncClient::start(Operation operation, const QStringList &paths)
+void SyncClient::start(Operation operation, const QStringList &paths, const QString &service)
 {
     // RevisionDialog's calls are askRevisions() and restoreRevision().
     if (paths.isEmpty() || operation == Operation::RevisionHistory || operation == Operation::RestoreRevision) {
         return;
     }
 
-    // WebUrl takes one path; "Open in OneDrive" is never offered for more.
+    // WebUrl takes one path; "Open in <service>" is never offered for more.
     const QStringList asked = operation == Operation::OpenOnline ? paths.mid(0, 1) : paths;
     QStringList toSend;
     QSet<QString> sending;
     QList<Failure> notSent;
     for (const QString &path : asked) {
         if (m_waiting.contains(path) || sending.contains(path)) {
-            notSent.append({path, QString::fromLatin1(AlreadyWaitingError), QString()});
+            notSent.append({path, QString::fromLatin1(AlreadyWaitingError), QString(), service});
         } else if (m_waiting.size() + toSend.size() >= MaxCallsInFlight) {
-            notSent.append({path, QString::fromLatin1(TooManyWaitingError), QString()});
+            notSent.append({path, QString::fromLatin1(TooManyWaitingError), QString(), service});
         } else {
             toSend.append(path);
             sending.insert(path);
@@ -250,6 +263,7 @@ void SyncClient::start(Operation operation, const QStringList &paths)
 
     auto request = std::make_shared<Request>();
     request->operation = operation;
+    request->service = service;
     request->unanswered = toSend.size();
     request->unreported = notSent;
     request->timer = new QTimer(this);
@@ -323,7 +337,7 @@ void SyncClient::start(Operation operation, const QStringList &paths)
                 refused.prepend(named);
             }
             for (const QString &path : std::as_const(refused)) {
-                request->unreported.append({path, reply.error().name(), reply.error().message()});
+                request->unreported.append({path, reply.error().name(), reply.error().message(), request->service});
             }
             // Reported soon -- but not before the not-sent refusals above,
             // which is why the timer is only started if it is not already.

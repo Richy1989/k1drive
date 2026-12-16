@@ -1,5 +1,7 @@
 use zbus::zvariant::{OwnedObjectPath, Value};
 
+use konedrive_text::CloudService;
+
 use super::*;
 use crate::app_registration::AppRegistration;
 use crate::daemon_connection::DaemonEvent;
@@ -125,7 +127,7 @@ fn settings_show_the_daemons_choices() {
 fn adding_a_onedrive_shows_its_intro_only_with_none() {
     let mut list = AccountList::new(String::new(), "1", "c");
     assert!(sign_in(&list).intro);
-    list.add_account(&AppRegistration::default(), READ_ONLY);
+    list.add_account(CloudService::OneDrive, &AppRegistration::default(), READ_ONLY);
     let data = sign_in(&list);
     assert!(!data.intro && data.adding && !data.copy_link_enabled);
 }
@@ -139,7 +141,7 @@ fn the_app_registration_and_its_change() {
     assert_eq!(data.registration, "KOneDrive's own");
     assert!(data.change_registration_enabled && !data.registration_sign_in_pending);
 
-    let own = AppRegistration { client_id: "0f8fad5b-d9cb-469f-a165-70867728950e".into(), tenant: String::new() };
+    let own = AppRegistration { client_id: "0f8fad5b-d9cb-469f-a165-70867728950e".into(), tenant: String::new(), secret: String::new() };
     list.record_mut(PATH).unwrap().set_app_registration(&own);
     let data = account_settings(&list, list.record(PATH), "/home/u");
     assert!(!data.change_registration_enabled && !data.two_way_enabled && !data.registration_sign_in_pending);
@@ -162,9 +164,9 @@ fn the_app_registration_and_its_change() {
 #[test]
 fn adding_with_an_app_registration_of_the_users_own_says_what_to_do_when_it_does_not_fit() {
     let mut list = AccountList::new(String::new(), "1", "c");
-    list.add_account(&AppRegistration::default(), READ_ONLY);
+    list.add_account(CloudService::OneDrive, &AppRegistration::default(), READ_ONLY);
     assert_eq!(sign_in(&list).wait_description, "If no browser opened, copy the link and open it in one.");
     list.adding = None;
-    list.add_account(&AppRegistration { client_id: "0f8fad5b-d9cb-469f-a165-70867728950e".into(), tenant: String::new() }, READ_ONLY);
+    list.add_account(CloudService::OneDrive, &AppRegistration { client_id: "0f8fad5b-d9cb-469f-a165-70867728950e".into(), tenant: String::new(), secret: String::new() }, READ_ONLY);
     assert!(sign_in(&list).wait_description.ends_with("see “Your own app registration” in the user guide, then Cancel."));
 }

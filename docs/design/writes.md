@@ -129,6 +129,13 @@ survive a crash before its request, sends with no lock held, and commits under t
 planned from, and reads each refusal as a `CloudError` (§4.6). The requests below are those
 OneDrive's implementation sends.
 
+Google Drive's are in [google-drive.md](google-drive.md) §3. Google has no conditional write, so
+`GoogleDrive` reads the item just before each guarded write and sends nothing when it changed
+([F306](../limitations/F306.md)); a new directory and an empty file are made with an id asked for
+first, kept in their request record; an upload's session makes or changes the file only at its last
+part, and the item is read again just before that part. Google holds no name for an open session
+(`UnfinishedUpload::HoldsNothing`), so the cases of §4.4 do not arise for it.
+
 ### 4.1 What is sent
 
 | Step | Request | Guard |
@@ -205,7 +212,8 @@ try opens a new session.
 
 OneDrive refuses the last fragment into an item whose content changed since the session opened, and
 accepts it after a rename. So the upload does not read the remote item before its last fragment:
-that fragment's answer says whether the item changed.
+that fragment's answer says whether the item changed. Google Drive's does read it, by the target
+each fragment is sent with (`CloudDrive::send_upload_part`, [google-drive.md](google-drive.md) §3.2).
 
 **The answer is checked.** The last fragment's answer must carry the hash of the bytes read.
 Another hash is never committed (`ContentMismatch`). A new file's item is then removed in OneDrive
@@ -254,6 +262,9 @@ success) is followed by one read of OneDrive (`cloud_steps/lost_answers.rs`):
 | the item as planned, or nothing at a new item's place | `DidNotGoThrough`: retried |
 | the item, neither as planned nor as asked | `ItemChanged`: a listing brings it |
 | another item at a new item's place | `NameHeld` |
+
+A new item made with a requested id (Google Drive) is read by that id instead: found, the request
+went through; not found, it did not.
 
 If that read is not certain either, the step ends `Transient` and the record stays; while it
 stays, the item and its directory are busy to the plan. Records left by a crash are settled the

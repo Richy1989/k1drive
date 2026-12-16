@@ -4,7 +4,7 @@
 import { Button, LineEdit, ScrollView, TextEdit } from "std-widgets.slint";
 import { K, Icons } from "theme.slint";
 import { Store, RegistrationCheck } from "store.slint";
-import { KIcon, Label, DimLabel, SmallLabel, RadioRow } from "controls.slint";
+import { KIcon, Label, DimLabel, SmallLabel, RadioRow, LinkLabel } from "controls.slint";
 
 // A content dialog: its title, what it asks, what else it holds (its children), and the
 // button that does it, the accent one, beside Cancel. It keeps the keys while it is open:
@@ -175,7 +175,7 @@ export component RenameDialog inherits PromptDialog {
 // The folder of an account, typed: the desktop has no dialog to pick it with. A folder refused
 // keeps the dialog open, with why under the field.
 export component TypedFolderDialog inherits PromptDialog {
-    title: "Choose an Empty Folder for OneDrive";
+    title: "Choose an Empty Folder for " + Store.accounts[Store.window.dialog-account].service;
     text: "The desktop has no folder chooser: its FileChooser portal is missing or does not answer. Type the full path of an empty folder instead.";
     accept-text: "Use This Folder";
     accept-enabled: field.text != "";
@@ -210,8 +210,8 @@ export component TypedFolderDialog inherits PromptDialog {
 export component ModeChoiceDialog inherits PromptDialog {
     // read-only or read-write; empty until one is chosen.
     property <string> mode;
-    title: "Add Account";
-    text: "How should this OneDrive sync?";
+    title: "Add " + Store.window.adding-service;
+    text: "How should this " + Store.window.adding-service + " sync?";
     accept-text: "Sign In…";
     accept-enabled: root.mode != "";
     child-first: true;
@@ -227,7 +227,7 @@ export component ModeChoiceDialog inherits PromptDialog {
         spacing: 8px;
         read-only := RadioRow {
             text: "Read-only";
-            description: "Files from OneDrive arrive and open as usual, but can't be changed here, and nothing is uploaded.";
+            description: "Files from " + Store.window.adding-service + " arrive and open as usual, but can't be changed here, and nothing is uploaded.";
             checked: root.mode == "read-only";
             clicked => {
                 root.mode = "read-only";
@@ -235,7 +235,7 @@ export component ModeChoiceDialog inherits PromptDialog {
         }
         two-way := RadioRow {
             text: "Two-way sync";
-            description: "What you add, change, rename, move or delete in the folder is uploaded to OneDrive and shows on your other devices.";
+            description: "What you add, change, rename, move or delete in the folder is uploaded to " + Store.window.adding-service + " and shows on your other devices.";
             checked: root.mode == "read-write";
             clicked => {
                 root.mode = "read-write";
@@ -243,7 +243,7 @@ export component ModeChoiceDialog inherits PromptDialog {
         }
     }
     DimLabel {
-        text: "You can change this later with Two-way sync in Account Settings. Sign In… opens Microsoft's sign-in in your browser.";
+        text: "You can change this later with Two-way sync in Account Settings. Sign In… opens " + Store.window.adding-company + "'s sign-in in your browser.";
         wrap: word-wrap;
     }
 }
@@ -259,7 +259,7 @@ export component AppRegistrationDialog inherits PromptDialog {
     in-out property <string> client-id;
     in-out property <string> tenant;
     property <RegistrationCheck> check: Store.registration-check(root.client-id, root.tenant);
-    title: root.change ? "Change App Registration" : "Add Account with Own Application";
+    title: root.change ? "Change App Registration" : "Add OneDrive with Own Application";
     text: root.change
         ? "Sign in again with another app registration, to this same OneDrive: its folder, its files and its changes not yet uploaded stay as they are. Leave the Application (client) ID empty to go back to KOneDrive's own."
         : "Sign in with an app registration of your own in Microsoft Entra, for example one your organization made. This account keeps it until you change it in its Account Settings; your other accounts are not affected.";
@@ -314,6 +314,80 @@ export component AppRegistrationDialog inherits PromptDialog {
     }
     Label {
         text: "Microsoft asks for your email in the browser.";
+        wrap: word-wrap;
+    }
+}
+
+// An app registration of the user's own in Google's console, what it calls an OAuth client of type
+// Desktop app: its client ID, checked as it is typed, and its client secret, hidden as it is
+// typed. For adding a Google Drive, whose Next asks how it syncs before its sign-in, or for
+// changing the registration of the Google Drive shown (`change`), which opens with its client ID,
+// the secret typed again, and whose Sign In… starts the sign-in in the browser: the same client
+// with a new secret too.
+export component GoogleRegistrationDialog inherits PromptDialog {
+    in property <bool> change;
+    in-out property <string> client-id;
+    property <string> secret;
+    property <RegistrationCheck> check: Store.google-registration-check(root.client-id, root.secret);
+    title: root.change ? "Change App Registration" : "Add Google Drive";
+    text: root.change
+        ? "Sign in again with another app registration, or the same one with a new client secret, to this same Google Drive: its folder, its files and its changes not yet uploaded stay as they are."
+        : "A Google Drive signs in with an app registration of your own: what Google's console calls an OAuth client, of type Desktop app. This account keeps it until you change it in its Account Settings.";
+    accept-text: root.change ? "Sign In…" : "Next";
+    accept-enabled: root.check.ready;
+    child-first: true;
+    later-child-focused: secret-field.has-focus;
+    focus-child => {
+        client-id-field.focus();
+    }
+    accepted => {
+        Store.google-registration-accepted(root.client-id, root.secret);
+    }
+    Label {
+        text: "Client ID";
+    }
+    client-id-field := LineEdit {
+        accessible-label: "Client ID";
+        text <=> root.client-id;
+        placeholder-text: "…apps.googleusercontent.com";
+        init => {
+            self.focus();
+        }
+        accepted => {
+            Store.google-registration-accepted(root.client-id, root.secret);
+        }
+    }
+    if root.check.client-id-problem != "": SmallLabel {
+        text: root.check.client-id-problem;
+        color: K.negative;
+        wrap: word-wrap;
+    }
+    Label {
+        text: "Client secret";
+    }
+    secret-field := LineEdit {
+        accessible-label: "Client secret";
+        input-type: password;
+        text <=> root.secret;
+        accepted => {
+            Store.google-registration-accepted(root.client-id, root.secret);
+        }
+    }
+    HorizontalLayout {
+        alignment: start;
+        spacing: K.small;
+        SmallLabel {
+            text: "Make your own Google app first:";
+        }
+        LinkLabel {
+            text: "How?";
+            clicked => {
+                Store.open-url(Store.window.google-app-page);
+            }
+        }
+    }
+    Label {
+        text: "Google asks for your email in the browser.";
         wrap: word-wrap;
     }
 }

@@ -233,7 +233,7 @@ async fn the_endpoint_carries_its_expiry_when_graph_gives_it() {
     let endpoint = client(&server).socket_endpoint().await.unwrap();
     assert_eq!(endpoint.host(), "f3hb0mpua.svc.ms");
     assert!(endpoint.expiry_from_service);
-    let expires = UNIX_EPOCH + Duration::from_secs(parse_graph_time("2026-10-01T12:00:00Z").unwrap() as u64);
+    let expires = UNIX_EPOCH + Duration::from_secs(parse_rfc3339("2026-10-01T12:00:00Z").unwrap() as u64);
     assert_eq!(endpoint.expires_at, expires);
     assert_eq!(endpoint.renew_after(expires - Duration::from_secs(600)), Duration::from_secs(480));
     assert_eq!(endpoint.renew_after(expires), Duration::ZERO);

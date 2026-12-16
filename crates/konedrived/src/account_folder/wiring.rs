@@ -36,6 +36,8 @@ pub struct Persist {
     pub store: Arc<ConfigStore>,
     /// The account's id.
     pub account: crate::config::AccountId,
+    /// The account's service, whose word `config.toml` keeps as the folder's `source`.
+    pub service: crate::cloud_service::CloudService,
     /// The account's own record of its folder, kept as `config.toml`'s
     /// (`crate::config::folder_record`).
     pub record: std::path::PathBuf,

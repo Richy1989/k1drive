@@ -1,6 +1,7 @@
 //! An account's folder's sync started ([`SyncService::start_sync`]) and asked for a cycle
 //! (`Refresh()`, the network back). How it starts and stops is `crate::sync_tasks`'.
 
+use crate::cloud_service::ForService;
 use std::sync::Arc;
 
 use konedrive_tree::StoreOrigin;
@@ -38,7 +39,7 @@ impl SyncService {
         let (root, source, tree_lock) = (up.record.root.clone(), up.record.kept.source.clone(), Arc::clone(&up.record.kept.tree_lock));
         let wanted = stopped.folder().wanted;
         let (Some(me), Some(crate::account_folder::Cloud { connection, paths }), Some(drive), Some(source)) = (self.me.upgrade(), self.wiring.cloud.clone(), self.drive().cloned(), source) else {
-            let why = format!("{} shows OneDrive, but no drive is configured; it is not synced", root.path.display());
+            let why = format!("{} shows {}, but no drive is configured; it is not synced", root.path.display(), self.service().name());
             return self.refuse_start(stopped, StartRefusal::Mount(why), &root);
         };
         // What stands of the account now: its sign-in and whether it may write, by the function the watcher of the
@@ -168,7 +169,7 @@ impl SyncService {
     fn describe_rebuild_loss(loss: &konedrive_tree::RebuildLoss) -> Option<String> {
         let lost: Vec<String> = [
             (loss.pins, "pin(s)"),
-            (loss.unsent_changes_not_on_disk, "change(s) that were not sent to OneDrive and are not on disk"),
+            (loss.unsent_changes_not_on_disk, "change(s) that were not uploaded and are not on disk"),
             (loss.open_upload_sessions, "upload(s) that were under way"),
         ]
         .into_iter()
@@ -185,7 +186,7 @@ impl SyncService {
         if let Some(up) = stopped.folder_mut().up_mut() {
             let why = decide_refused_sync(&up.sync, up.take_down_try.take(), &refusal, &root.path, now);
             if let Why::CannotStart(said) | Why::DriveNotKnown(said) = &why {
-                tracing::error!("{said}");
+                tracing::error!("{}", said.said(self.service()));
             }
             up.sync = Sync::Stopped(why);
         }
@@ -267,7 +268,7 @@ impl SyncService {
         match &stopped.folder().is {
             Is::Absent => return Err(SyncError::NoRoot),
             Is::Down(record, down) => {
-                let why = down.waits_for().map(str::to_owned).or_else(|| down.trouble(&record.root).map(|t| t.to_string())).unwrap_or_default();
+                let why = down.waits_for().map(str::to_owned).or_else(|| down.trouble(&record.root).map(|t| t.said(self.service()).to_string())).unwrap_or_default();
                 return Err(if retry {
                     SyncError::FolderDown(format!("bringing it up was tried just now and failed: {why}"))
                 } else {

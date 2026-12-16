@@ -26,7 +26,24 @@ pub use old_store::{decide_old_store, find_stored_version, list_old_store_upload
 /// A change of what a table holds, a column, an index, a trigger or a
 /// stored word is a new version and a new step: nothing is added to a store
 /// outside one.
-pub const SCHEMA_VERSION: &str = "34";
+pub const SCHEMA_VERSION: &str = "35";
+
+/// The columns version 35 added, each with its table, as the table is made with it and as
+/// a store of a version before is given it (`old_store`): of `items`, the duplicate number
+/// the cloud name is shown under ([`crate::duplicate_number`]), only beside a cloud name,
+/// and the web link extension it ends with, only beside a file's cloud version; of
+/// `request_records`, the id a new item was asked to be made with.
+pub(crate) const COLUMNS_OF_35: [(&str, &str); 3] = [
+    ("items", "duplicate_number INTEGER CHECK (duplicate_number IS NULL OR (cloud_name IS NOT NULL AND duplicate_number >= 2))"),
+    ("items", "cloud_web_link_extension TEXT CHECK (cloud_web_link_extension IS NULL OR cloud_size IS NOT NULL)"),
+    ("request_records", "requested_item_id TEXT"),
+];
+
+/// The columns of [`COLUMNS_OF_35`] of `table`, as they stand in its `CREATE TABLE`: after
+/// its last column and on its line, where SQLite writes a column a store was given.
+pub(crate) fn columns_of_35(table: &str) -> String {
+    COLUMNS_OF_35.iter().filter(|(of, _)| *of == table).map(|(_, column)| format!(", {column}")).collect()
+}
 
 /// Every table and index of a store at [`SCHEMA_VERSION`]: what a new store
 /// is created with.
@@ -154,7 +171,7 @@ fn schema() -> String {
              seen_in_full_listing INTEGER NOT NULL DEFAULT 0,
              unsent_since INTEGER,
              is_executable INTEGER NOT NULL DEFAULT 0,
-             {counts_below_columns},
+             {counts_below_columns}{columns_of_35},
              CHECK (kind IN ('{file}', '{directory}')),
              CHECK ((cloud_drive_id IS NULL) = (cloud_item_id IS NULL)),
              CHECK (cloud_drive_id != '' AND cloud_item_id != ''),
@@ -217,6 +234,7 @@ fn schema() -> String {
                                 path TEXT NOT NULL, detail TEXT NOT NULL);
          CREATE TABLE conflicts (kept_copy TEXT PRIMARY KEY, at INTEGER NOT NULL, original TEXT NOT NULL);",
         counts_below_columns = COUNTS_BELOW_COLUMNS.map(|(_, column)| column).join(", "),
+        columns_of_35 = columns_of_35("items"),
         counts_below = counts_below_schema(),
         step_memory = step_memory_schema(),
         place_change_records = place_change_records_schema(),

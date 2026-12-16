@@ -4,13 +4,14 @@
 
 use std::fmt;
 
+use crate::cloud_service::{CloudService, ForService};
 use crate::status::activity::human_size;
 use crate::status::folder_trouble::{FolderTrouble, TakeDownCause};
 use crate::status::snapshot::{DiskSpaceShortage, UploadQueueNote};
 use crate::status::sync_trouble::{CycleError, SyncTrouble};
 
-impl fmt::Display for FolderTrouble {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl ForService for FolderTrouble {
+    fn say(&self, f: &mut fmt::Formatter<'_>, service: CloudService) -> fmt::Result {
         match self {
             FolderTrouble::HeldBack { hold } => {
                 write!(f, "this account is held back: {hold}; correct config.toml and start konedrived again")
@@ -30,9 +31,10 @@ impl fmt::Display for FolderTrouble {
             FolderTrouble::RootNotRegistered { path, detail } => write!(f, "cannot bring up the sync folder {}: {detail}", path.display()),
             FolderTrouble::UnreadSource { path, written } => write!(
                 f,
-                "cannot bring up the sync folder {}: config.toml has source = {written:?} for it, which is not \"onedrive\"; \
+                "cannot bring up the sync folder {}: config.toml has source = {written:?} for it, which is not {:?}; \
                  correct it and start konedrive again, or forget the folder and add it again",
-                path.display()
+                path.display(),
+                service.as_str()
             ),
             FolderTrouble::BringUpPanicked { path, detail } => write!(
                 f,
@@ -69,21 +71,22 @@ impl fmt::Display for TakeDownCause {
     }
 }
 
-impl fmt::Display for CycleError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl ForService for CycleError {
+    fn say(&self, f: &mut fmt::Formatter<'_>, service: CloudService) -> fmt::Result {
+        let (company, name) = (service.company(), service.name());
         match self {
-            CycleError::SignedOut => write!(f, "signed out: sign in again to keep this folder in step with OneDrive"),
+            CycleError::SignedOut => write!(f, "signed out: sign in again to keep this folder in step with {name}"),
             CycleError::OtherAccount(drive) => write!(
                 f,
-                "this folder was listed from another OneDrive account (drive {drive}); forget it and register a folder for the \
+                "this folder was listed from another {name} account (drive {drive}); forget it and register a folder for the \
                  account signed in now"
             ),
             CycleError::DriveTaken(label) => write!(
                 f,
-                "this account is signed in to the Microsoft account already connected as '{label}'; sign it out, or remove one \
+                "this account is signed in to the {company} account already connected as '{label}'; sign it out, or remove one \
                  of the two"
             ),
-            CycleError::Offline(detail) => write!(f, "cannot reach OneDrive ({detail}); trying again"),
+            CycleError::Offline(detail) => write!(f, "cannot reach {name} ({detail}); trying again"),
             CycleError::Store(detail) => write!(f, "{detail}"),
             CycleError::Apply(detail) => write!(f, "the folder could not be brought up to date: {detail}"),
             CycleError::Cancelled => write!(f, "cancelled"),
@@ -91,25 +94,26 @@ impl fmt::Display for CycleError {
     }
 }
 
-impl fmt::Display for SyncTrouble {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl ForService for SyncTrouble {
+    fn say(&self, f: &mut fmt::Formatter<'_>, service: CloudService) -> fmt::Result {
         match self {
-            SyncTrouble::Cycle(error) => error.fmt(f),
-            SyncTrouble::NotStarted(trouble) => trouble.fmt(f),
+            SyncTrouble::Cycle(error) => error.say(f, service),
+            SyncTrouble::NotStarted(trouble) => trouble.say(f, service),
         }
     }
 }
 
-impl fmt::Display for UploadQueueNote {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl ForService for UploadQueueNote {
+    fn say(&self, f: &mut fmt::Formatter<'_>, service: CloudService) -> fmt::Result {
         match self {
             // The minute the wait is over in, never one already past when it ends.
             UploadQueueNote::Throttled(until) => write!(
                 f,
-                "OneDrive asked to slow down; uploads continue at {}",
+                "{} asked to slow down; uploads continue at {}",
+                service.name(),
                 clock(until.div_euclid(60) * 60 + if until.rem_euclid(60) > 0 { 60 } else { 0 })
             ),
-            UploadQueueNote::WritesNotAllowed(why) => write!(f, "nothing is uploaded: {}", super::account_sentences::say_writes_refusal(why)),
+            UploadQueueNote::WritesNotAllowed(why) => write!(f, "nothing is uploaded: {}", super::account_sentences::say_writes_refusal(why, service)),
         }
     }
 }

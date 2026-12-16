@@ -223,6 +223,8 @@ pub(crate) struct ItemCase<'a> {
     /// A listing is being written: what the rows say the cloud removed, or the folder
     /// cannot show, a later page may take back.
     pub(crate) is_listing_under_way: bool,
+    /// What the plan folds names by: the store's rule.
+    pub(crate) name_rule: konedrive_cloud::NameRule,
     pub(crate) has_running_step: bool,
     pub(crate) is_open_for_writing: bool,
     /// The check of the backing directory at start could not decide the item, or a
@@ -578,8 +580,8 @@ fn show_cloud_item(case: &ItemCase<'_>) -> ItemDecision {
 /// a new item and the cloud's is shown at its own place, two items where there was one, a
 /// file's content twice. Nothing is lost. Telling the two apart needs the check to say
 /// which bindings it guessed, as a fact the plan is given.
-fn is_bound_by_guess(item: &Item) -> bool {
-    let place = |version: &Option<crate::model::ItemVersion>| version.as_ref().and_then(|version| version.place.as_ref()).map(|place| (place.parent_local_item_id, crate::FoldedName::of(&place.name)));
+fn is_bound_by_guess(item: &Item, rule: konedrive_cloud::NameRule) -> bool {
+    let place = |version: &Option<crate::model::ItemVersion>| version.as_ref().and_then(|version| version.place.as_ref()).map(|place| (place.parent_local_item_id, crate::FoldedName::of(&place.name, rule)));
     item.synced_place.is_none() && item.synced_content.is_none() && item.local.is_some() && item.cloud.is_some() && place(&item.local) != place(&item.cloud)
 }
 
@@ -599,7 +601,7 @@ fn decide_item_on_both_sides(case: &ItemCase<'_>, here: (PlaceChange, ContentCha
     if matches!(case.folder_visibility, FolderVisibility::NotInCloud) {
         return row_fault(case);
     }
-    if is_bound_by_guess(case.item) && !case.holds_what_was_agreed_on_in_it && case.local_place_availability != LocalPlaceAvailability::IsTemporaryName {
+    if is_bound_by_guess(case.item, case.name_rule) && !case.holds_what_was_agreed_on_in_it && case.local_place_availability != LocalPlaceAvailability::IsTemporaryName {
         return if case.is_listing_under_way { ItemDecision::Wait(WaitReason::Listing) } else { row_step(RowStep::GiveUpBinding { item: case.versions() }) };
     }
     let place = decide_place(case, here.0, in_cloud.0, (here.1, in_cloud.1));

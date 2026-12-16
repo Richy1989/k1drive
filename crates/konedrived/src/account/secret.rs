@@ -6,8 +6,9 @@
 //! `crate::account::testing::SecretMemoryStore`.
 //!
 //! Each account keeps its token as a secret of its own ([`SecretId::AccountToken`], through
-//! [`AccountSecrets`]). A token whose account is gone is deleted at the start
-//! (`crate::account::unowned_token`).
+//! [`AccountSecrets`]), and, where its service has one, the client secret of its app
+//! registration beside it ([`SecretId::AccountClientSecret`]). Those of an account that is gone
+//! are deleted at the start (`crate::account::unowned_token`).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -25,11 +26,22 @@ pub enum SecretId {
     /// An account's own: in the Secret Service, `application=konedrive,
     /// kind=account-refresh-token, account=<id>`.
     AccountToken(AccountId),
+    /// The client secret of an account's own app registration, where its service has one
+    /// (`docs/design/google-drive.md` §4): in the Secret Service, `application=konedrive,
+    /// kind=account-client-secret, account=<id>`.
+    AccountClientSecret(AccountId),
     /// The password of the manual proxy at `address` for `user`: in the Secret Service,
     /// `application=konedrive, kind=proxy-password, proxy=<address>, user=<user>`. By both, so
     /// that a password is only ever given to the proxy it was given for
     /// (`daemon::manager::manual_proxy`).
     ProxyPassword { address: String, user: String },
+}
+
+impl SecretId {
+    /// Every secret account `id` may keep: its token, and its app registration's secret.
+    pub fn of_account(id: &AccountId) -> [SecretId; 2] {
+        [SecretId::AccountToken(id.clone()), SecretId::AccountClientSecret(id.clone())]
+    }
 }
 
 /// Where the secrets are kept, secret by secret.
@@ -143,9 +155,9 @@ impl SecretStore for NoStore {
 /// The label of an account's token before its email is known.
 pub(super) const UNNAMED_LABEL: &str = "KOneDrive refresh token";
 
-/// One account's refresh token (`docs/design/accounts.md` §4.4), in the store `config.toml`
-/// names at each call: once `Accounts.SetSecretStore` changed it, the next token goes to the
-/// other store.
+/// One account's refresh token (`docs/design/accounts.md` §4.4), and its app registration's
+/// client secret where its service has one, in the store `config.toml` names at each call:
+/// once `Accounts.SetSecretStore` changed it, the next token goes to the other store.
 pub(crate) struct AccountSecrets {
     stores: SecretStores,
     config: Arc<ConfigStore>,
@@ -166,6 +178,17 @@ impl AccountSecrets {
 
     fn slot(&self) -> SecretId {
         SecretId::AccountToken(self.id.clone())
+    }
+
+    fn client_secret_slot(&self) -> SecretId {
+        SecretId::AccountClientSecret(self.id.clone())
+    }
+
+    /// Whether the account's service has a client secret: an account of one that has none is
+    /// never asked of the store for it.
+    fn has_client_secret(&self) -> bool {
+        let service = self.config.account(&self.id).map(|account| account.service).unwrap_or_default();
+        service.sign_in_rule().client_secret == konedrive_cloud::Use::Used
     }
 
     fn label(&self) -> String {
@@ -199,6 +222,25 @@ impl RefreshTokenStore for AccountSecrets {
     fn describe(&self, email: &str) {
         *crate::panic::lock(&self.email) = email.to_owned();
     }
+
+    async fn load_client_secret(&self) -> Result<Option<String>, SecretError> {
+        if !self.has_client_secret() {
+            return Ok(None);
+        }
+        self.current_store().load(&self.client_secret_slot()).await
+    }
+
+    async fn store_client_secret(&self, secret: &str) -> Result<(), SecretError> {
+        let label = format!("{} (app registration's secret)", self.label());
+        self.current_store().store(&self.client_secret_slot(), &label, secret).await
+    }
+
+    async fn delete_client_secret(&self) -> Result<(), SecretError> {
+        if !self.has_client_secret() {
+            return Ok(());
+        }
+        self.current_store().delete(&self.client_secret_slot()).await
+    }
 }
 
 /// The Secret Service over D-Bus: KWallet, GNOME Keyring. Deliberately has no file fallback:
@@ -206,8 +248,10 @@ impl RefreshTokenStore for AccountSecrets {
 pub struct SecretServiceStore {
     /// Every item's `application`.
     application: &'static str,
-    /// Every account's `kind`.
+    /// Every account's token's `kind`.
     account_kind: &'static str,
+    /// Every account's client secret's `kind`.
+    client_secret_kind: &'static str,
     /// The proxy's password's `kind`.
     proxy_kind: &'static str,
 }
@@ -215,13 +259,13 @@ pub struct SecretServiceStore {
 impl SecretServiceStore {
     #[allow(clippy::new_without_default)]
     pub fn new() -> Self {
-        Self { application: "konedrive", account_kind: "account-refresh-token", proxy_kind: "proxy-password" }
+        Self { application: "konedrive", account_kind: "account-refresh-token", client_secret_kind: "account-client-secret", proxy_kind: "proxy-password" }
     }
 
     /// Another `application` keeps test items apart from the real secrets.
     #[cfg(test)]
     pub(crate) fn for_tests() -> Self {
-        Self { application: "konedrive-test", account_kind: "account-refresh-token", proxy_kind: "proxy-password" }
+        Self { application: "konedrive-test", account_kind: "account-refresh-token", client_secret_kind: "account-client-secret", proxy_kind: "proxy-password" }
     }
 
     fn attributes(&self, slot: &SecretId) -> HashMap<&'static str, String> {
@@ -229,6 +273,10 @@ impl SecretServiceStore {
         match slot {
             SecretId::AccountToken(id) => {
                 attributes.insert("kind", self.account_kind.to_owned());
+                attributes.insert("account", id.to_string());
+            }
+            SecretId::AccountClientSecret(id) => {
+                attributes.insert("kind", self.client_secret_kind.to_owned());
                 attributes.insert("account", id.to_string());
             }
             SecretId::ProxyPassword { address, user } => {

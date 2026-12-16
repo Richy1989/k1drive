@@ -31,7 +31,7 @@ use konedrive_reason::Reason;
 use crate::item_store::{is_differing, ItemReader, PinnedDownloadTotal};
 use crate::model::{FolderVisibility, Item, ItemKind, ItemPlace, LocalItemId};
 use crate::sync_plan::{is_directory_removed_here, list_conflict_copy_names, list_temporary_names, make_sync_plan, NextTry, SyncPlan, SyncPlanInput, TriedStep, WaitReason};
-use crate::{FoldedName, ItemMemory, TreeError};
+use crate::{ItemMemory, TreeError};
 
 /// What only the caller of a plan knows of the folder as a whole, as values, for one plan.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -192,7 +192,7 @@ impl GivenItems {
     /// names a plan tries for one item in a directory, until the one it takes.
     fn give_holders_until_free(&mut self, items: &ItemReader<'_>, directory: LocalItemId, tried: impl Iterator<Item = OsString>) -> Result<(), TreeError> {
         for name in tried {
-            let folded = FoldedName::of(&name);
+            let folded = items.fold(&name)?;
             let shown = items.list_children_with_folded_name(directory, &folded)?;
             let in_cloud = items.list_children_in_cloud_with_folded_name(directory, &folded)?;
             if shown.is_empty() && in_cloud.is_empty() {
@@ -429,7 +429,7 @@ fn close_given_items(items: &ItemReader<'_>, given: &mut GivenItems, computer_na
         let kept_temporary_name = given.find_memory(items, item)?.temporary_name.as_ref().map(|temporary_name| temporary_name.name.clone());
         for directory in directories {
             for name in own_names.iter().chain(kept_temporary_name.as_ref()) {
-                let folded = FoldedName::of(name);
+                let folded = items.fold(name)?;
                 given.give(items.list_children_with_folded_name(directory, &folded)?);
                 given.give(items.list_children_in_cloud_with_folded_name(directory, &folded)?);
             }
@@ -492,6 +492,7 @@ fn describe_folder(items: &ItemReader<'_>, facts: &CallerFacts) -> Result<SyncPl
         destinations_of_running_steps,
         pinned_items: BTreeSet::new(),
         is_listing_under_way: items.find_listing_under_way()?.is_some(),
+        name_rule: items.name_rule()?,
         is_cloud_full: facts.is_cloud_full,
         computer_name: facts.computer_name.clone(),
         places_taken_in_cloud: BTreeMap::new(),

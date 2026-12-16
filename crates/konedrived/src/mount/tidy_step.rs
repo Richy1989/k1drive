@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use super::backing_directory::{remove_write_bits, restore_write_bits};
 use super::stale_mount::unmount_stale_mount;
+use crate::cloud_service::CloudService;
 
 /// The path of a mount as the kernel's table of mounts writes it, read back: a space, a
 /// tab, a newline and a backslash stand there as a backslash and three octal digits.
@@ -73,7 +74,7 @@ fn read_served_folders(config_file: &Path) -> Vec<PathBuf> {
     let Some(config) = fs::read_to_string(config_file).ok().and_then(|text| text.parse::<toml::Table>().ok()) else { return Vec::new() };
     let accounts = config.get("accounts").and_then(|accounts| accounts.as_array()).cloned().unwrap_or_default();
     let roots = accounts.iter().filter_map(|account| account.get("root"));
-    let served = roots.filter(|root| root.get("source").and_then(|source| source.as_str()) == Some("onedrive"));
+    let served = roots.filter(|root| root.get("source").and_then(|source| source.as_str()).is_some_and(|source| CloudService::from_word(source).is_some()));
     served.filter_map(|root| root.get("path").and_then(|path| path.as_str())).map(PathBuf::from).collect()
 }
 

@@ -1,10 +1,13 @@
 //! The Dolphin plugin's file: the table behind `refusalText`
-//! (`dolphin/src/refusaltext.cpp`), from [`crate::files`]; the menu's tooltips, from
-//! [`crate::menu`]; and the words about the service, from [`crate::service`].
+//! (`dolphin/src/refusaltext.cpp`), from [`crate::files`]; the menu's entries and tooltips, from
+//! [`crate::menu`]; the words about the service, from [`crate::service`]; and the name of each
+//! cloud service, from `konedrive_cloud::CloudService`.
+
+use konedrive_cloud::CloudService;
 
 use super::{banner, i18nc, literal};
 use crate::files::{ByOperation, Operation, ALREADY_WAITING, FAILED, NOT_RUNNING, REFUSALS, STOPPED, TOO_MANY_WAITING, WAS_NOT};
-use crate::menu::{FREE_UP_WHY, NOT_IN_ONEDRIVE};
+use crate::menu::{FREE_UP_WHY, NOT_IN_SERVICE, OPEN_ONLINE};
 use crate::service;
 use crate::Client;
 
@@ -27,8 +30,9 @@ fn place(name: &str) -> &'static str {
     match name {
         "file" => "file",
         "detail" => "detail",
-        "was not" => "wasNotWords(operation)",
+        "was not" => "wasNotWords(operation, service)",
         "count" => "count",
+        "service" => "service",
         other => panic!("no place {{{other}}} in a sentence of the plugin"),
     }
 }
@@ -114,34 +118,42 @@ namespace konedrive
 
 /// The plugin's sentence for a call of `operation` refused under the D-Bus
 /// error name `errorName`; `file` is the file's name, `detail` the daemon's
-/// message. Empty for a name with no sentence of its own, which is told as
-/// any failure (failedSentence).
-QString refusalSentence(Operation operation, const QString &errorName, const QString &file, const QString &detail);
+/// message, `service` the name of the service of the file's account
+/// (serviceName). Empty for a name with no sentence of its own, which is told
+/// as any failure (failedSentence).
+QString refusalSentence(Operation operation, const QString &errorName, const QString &file, const QString &detail, const QString &service);
 
 /// A refusal with no sentence of its own: `detail` is all there is.
-QString failedSentence(Operation operation, const QString &file, const QString &detail);
+QString failedSentence(Operation operation, const QString &file, const QString &detail, const QString &service);
 
 /// "…, so “file” was not <these words>."
-QString wasNotWords(Operation operation);
+QString wasNotWords(Operation operation, const QString &service);
 
 /// The call never reached a running daemon.
-QString notRunningSentence(Operation operation, const QString &file);
+QString notRunningSentence(Operation operation, const QString &file, const QString &service);
 
 /// The daemon left the bus while the call waited for it.
-QString stoppedSentence(Operation operation, const QString &file);
+QString stoppedSentence(Operation operation, const QString &file, const QString &service);
 
 /// The file was not sent: an earlier call for it has no answer yet.
 QString alreadyWaitingSentence(const QString &file);
 
 /// The file was not sent: `count` calls wait already.
-QString tooManyWaitingSentence(Operation operation, const QString &file, int count);
+QString tooManyWaitingSentence(Operation operation, const QString &file, int count, const QString &service);
 
 /// Why "Free up space" is disabled, in a tooltip's length. Empty when no
 /// reason is said.
 QString freeUpWhyToolTip(MenuAnswer::FreeUpWhy why);
 
-/// "Open in OneDrive" is disabled.
-QString notInOneDriveToolTip();
+/// The name of the cloud service `word` names (Files.Menu's `service`):
+/// "OneDrive", "Google Drive"; empty for a word this plugin does not know.
+QString serviceName(const QString &word);
+
+/// "Open in <service>".
+QString openOnlineText(const QString &service);
+
+/// "Open in <service>" is disabled: the item has no page there yet.
+QString notInServiceToolTip(const QString &service);
 
 /// The disabled line of the menu: nobody owns the daemon's name on the bus.
 QString serviceNotRunningText();
@@ -171,7 +183,7 @@ pub(super) fn source() -> String {
 namespace konedrive
 {
 
-QString refusalSentence(Operation operation, const QString &errorName, const QString &file, const QString &detail)
+QString refusalSentence(Operation operation, const QString &errorName, const QString &file, const QString &detail, const QString &service)
 {
 "#,
     );
@@ -197,29 +209,37 @@ QString refusalSentence(Operation operation, const QString &errorName, const QSt
         r#"    return QString();
 }
 
-QString failedSentence(Operation operation, const QString &file, const QString &detail)
+QString failedSentence(Operation operation, const QString &file, const QString &detail, const QString &service)
 {
 "#,
     );
     out.push_str(&by_operation(&each(&FAILED, &info), "    ", "return detail;"));
-    out.push_str("}\n\nQString wasNotWords(Operation operation)\n{\n");
+    out.push_str("}\n\nQString wasNotWords(Operation operation, const QString &service)\n{\n");
     let words = |words: &str| i18nc("@info how a file was not changed", words, &place);
     out.push_str(&by_operation(&each(&WAS_NOT, &words), "    ", "return QString();"));
-    out.push_str("}\n\nQString notRunningSentence(Operation operation, const QString &file)\n{\n");
+    out.push_str("}\n\nQString notRunningSentence(Operation operation, const QString &file, const QString &service)\n{\n");
     out.push_str(&format!("    return {};\n", info(NOT_RUNNING)));
-    out.push_str("}\n\nQString stoppedSentence(Operation operation, const QString &file)\n{\n");
+    out.push_str("}\n\nQString stoppedSentence(Operation operation, const QString &file, const QString &service)\n{\n");
     out.push_str(&by_operation(&each(&STOPPED, &info), "    ", "return QString();"));
     out.push_str("}\n\nQString alreadyWaitingSentence(const QString &file)\n{\n");
     out.push_str(&format!("    return {};\n", info(ALREADY_WAITING)));
-    out.push_str("}\n\nQString tooManyWaitingSentence(Operation operation, const QString &file, int count)\n{\n");
+    out.push_str("}\n\nQString tooManyWaitingSentence(Operation operation, const QString &file, int count, const QString &service)\n{\n");
     out.push_str(&format!("    return {};\n", info(TOO_MANY_WAITING)));
     out.push_str("}\n\nQString freeUpWhyToolTip(MenuAnswer::FreeUpWhy why)\n{\n    switch (why) {\n");
     for text in &FREE_UP_WHY {
         out.push_str(&format!("    case {}:\n        return {};\n", why_enumerator(text.why), tooltip(text.tooltip)));
     }
     out.push_str("    case MenuAnswer::FreeUpWhy::NotSaid:\n        break;\n    }\n    return QString();\n");
-    out.push_str("}\n\nQString notInOneDriveToolTip()\n{\n");
-    out.push_str(&format!("    return {};\n", tooltip(NOT_IN_ONEDRIVE)));
+    out.push_str("}\n\nQString serviceName(const QString &word)\n{\n");
+    // A name is the service's own, as a product's is: not given to translators.
+    for service in CloudService::ALL {
+        out.push_str(&format!("    if (word == QLatin1String({})) {{\n        return QStringLiteral({});\n    }}\n", literal(service.as_str()), literal(service.name())));
+    }
+    out.push_str("    return QString();\n");
+    out.push_str("}\n\nQString openOnlineText(const QString &service)\n{\n");
+    out.push_str(&format!("    return {};\n", in_menu(OPEN_ONLINE)));
+    out.push_str("}\n\nQString notInServiceToolTip(const QString &service)\n{\n");
+    out.push_str(&format!("    return {};\n", tooltip(NOT_IN_SERVICE)));
     out.push_str("}\n\nQString serviceNotRunningText()\n{\n");
     out.push_str(&format!("    return {};\n", in_menu(service::NOT_RUNNING)));
     out.push_str("}\n\nQString startServiceText()\n{\n");

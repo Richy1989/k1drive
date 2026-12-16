@@ -52,8 +52,8 @@ If people in the organization may not consent to apps themselves, the administra
 
 Copy the **Application (client) ID** from the registration's **Overview**. In KOneDrive:
 
-- for a new account, choose **Add Account with Own Application…** in the menu of **Add Account**,
-  or **Sign In with Own Application…** when there is no account yet;
+- for a new account, choose **Add OneDrive with Own Application…** in the menu of **Add Account**,
+  or on the first page when there is no account yet;
 - for an account you have, choose **Change…** beside **App registration** on its
   **Account Settings**, and sign in again. Its folder and its files stay as they are.
 

@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=KOneDrive
-Comment=OneDrive in your file manager
+Comment=OneDrive and Google Drive in your file manager
 Exec=konedrive
 Icon=folder-cloud
 Terminal=false

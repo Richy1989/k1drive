@@ -131,6 +131,8 @@ fn the_root_is_item_1_a_directory_with_no_place() {
             confirmed_at_count: 0,
             unsent_since: None,
             is_executable: false,
+            duplicate_number: None,
+            cloud_web_link_extension: None,
         }
     );
     assert_eq!(path(&mut store, ROOT), Some(PathBuf::new()));
@@ -1229,7 +1231,7 @@ fn the_unsent_items_are_read_in_the_order_they_came_to_be_unsent() {
 }
 
 fn fold(name: &str) -> crate::FoldedName {
-    crate::FoldedName::of(OsStr::new(name))
+    crate::FoldedName::of(OsStr::new(name), crate::folded_name::ONEDRIVES)
 }
 
 /// The items the folder shows in a directory under one name as the cloud compares names:
@@ -1261,7 +1263,7 @@ fn the_items_of_one_folded_name_in_a_directory_of_the_folder_are_found() {
 
     let odd = OsString::from_vec(vec![b'O', 0xff, b'D']);
     let odd_file = store.item_store().apply(&made(ItemPlace { parent_local_item_id: dir, name: odd.clone() }, ItemKind::File)).unwrap();
-    let found_odd = |store: &mut TreeStore, name: Vec<u8>| store.item_store().list_children_with_folded_name(dir, &crate::FoldedName::of(&OsString::from_vec(name))).unwrap().len();
+    let found_odd = |store: &mut TreeStore, name: Vec<u8>| store.item_store().list_children_with_folded_name(dir, &crate::FoldedName::of(&OsString::from_vec(name), crate::folded_name::ONEDRIVES)).unwrap().len();
     assert_eq!((found_odd(&mut store, vec![b'O', 0xff, b'D']), found_odd(&mut store, vec![b'o', 0xff, b'd'])), (1, 0));
     assert_eq!(item(&mut store, odd_file).local.unwrap().place.unwrap().name, odd);
 }

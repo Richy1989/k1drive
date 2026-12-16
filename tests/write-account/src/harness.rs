@@ -74,6 +74,7 @@ impl Report {
 
 /// A few requests `DriveClient` has no call for (the drive's quota, a restore), sent through the
 /// proxy like everything else.
+#[derive(Clone)]
 pub struct Api {
     http: reqwest::Client,
     base: Url,
@@ -112,6 +113,20 @@ impl Api {
     pub async fn post(&self, segments: &[&str], body: &Value) -> Result<(u16, Value), String> {
         Self::answer(self.http.post(self.url(segments)?).bearer_auth(&self.token).json(body)).await
     }
+
+    /// `method` to `segments` with `pairs` as its query, and `body` as JSON where given.
+    pub async fn send(&self, method: reqwest::Method, segments: &[&str], pairs: &[(&str, &str)], body: Option<&Value>) -> Result<(u16, Value), String> {
+        let mut url = self.url(segments)?;
+        if !pairs.is_empty() {
+            url.query_pairs_mut().extend_pairs(pairs);
+        }
+        let request = self.http.request(method, url).bearer_auth(&self.token);
+        Self::answer(match body {
+            Some(body) => request.json(body),
+            None => request,
+        })
+        .await
+    }
 }
 
 /// What the preflight found.
@@ -133,7 +148,7 @@ pub async fn run(options: Options) -> Ended {
         return Ended::Refused("the read-only token is the read-write one: export it after the switch back to read-only".into());
     }
     let guard = Arc::new(Guard::new(options.caps, options.run_id.clone()));
-    let proxy = match proxy::start(options.upstream.clone(), Arc::clone(&guard)).await {
+    let proxy = match proxy::start(options.upstream.clone(), guard.clone()).await {
         Ok(proxy) => proxy,
         Err(e) => return Ended::Refused(format!("the guard's proxy did not start: {e}")),
     };

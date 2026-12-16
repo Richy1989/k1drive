@@ -31,7 +31,7 @@ pub(crate) async fn dev(daemon: &Daemon, option: Option<&str>, command: DevCmd) 
             // old file open keeps reading its old content.
             konedrivectl::secret_file::write_secret_atomically(&out, token.as_bytes())
                 .with_context(|| format!("cannot write the access token to {}", out.display()))?;
-            let what = if read_write { "that can CHANGE its files in OneDrive" } else { "that can only read" };
+            let what = if read_write { "that can CHANGE its files in the cloud" } else { "that can only read" };
             println!(
                 "Wrote an access token of {} {what}, valid for about an hour, to {}. It is not the \
                  refresh token. Delete the file when the test is done.",

@@ -7,7 +7,7 @@
 namespace konedrive
 {
 
-QString refusalSentence(Operation operation, const QString &errorName, const QString &file, const QString &detail)
+QString refusalSentence(Operation operation, const QString &errorName, const QString &file, const QString &detail, const QString &service)
 {
     if (errorName == QLatin1String("org.konedrive.Error.Unsupported")) {
         switch (operation) {
@@ -18,7 +18,7 @@ QString refusalSentence(Operation operation, const QString &errorName, const QSt
             break;
         case Operation::RevisionHistory:
         case Operation::RestoreRevision:
-            return i18nc("@info", "“%1” is a folder: OneDrive keeps versions of files alone.", file);
+            return i18nc("@info", "“%1” is a folder: %2 keeps versions of files alone.", file, service);
         }
         return QString();
     }
@@ -42,16 +42,16 @@ QString refusalSentence(Operation operation, const QString &errorName, const QSt
     if (errorName == QLatin1String("org.konedrive.Error.NotManaged")) {
         switch (operation) {
         case Operation::AlwaysKeep:
-            return i18nc("@info", "“%1” is not a OneDrive file: it is a file of your own in the sync folder, so there is nothing for KOneDrive to keep downloaded.", file);
+            return i18nc("@info", "“%1” is not a %2 file: it is a file of your own in the sync folder, so there is nothing for KOneDrive to keep downloaded.", file, service);
         case Operation::Unpin:
-            return i18nc("@info", "“%1” is not a OneDrive file: it is a file of your own in the sync folder, so it was never pinned.", file);
+            return i18nc("@info", "“%1” is not a %2 file: it is a file of your own in the sync folder, so it was never pinned.", file, service);
         case Operation::FreeUpSpace:
-            return i18nc("@info", "“%1” is not a OneDrive file: it is a file of your own in the sync folder, and KOneDrive never frees the space of a file it could not download again.", file);
+            return i18nc("@info", "“%1” is not a %2 file: it is a file of your own in the sync folder, and KOneDrive never frees the space of a file it could not download again.", file, service);
         case Operation::OpenOnline:
-            return i18nc("@info", "“%1” is not a OneDrive file: it is a file of your own in the sync folder, so it has no page in OneDrive.", file);
+            return i18nc("@info", "“%1” is not a %2 file: it is a file of your own in the sync folder, so it has no page in %2.", file, service);
         case Operation::RevisionHistory:
         case Operation::RestoreRevision:
-            return i18nc("@info", "“%1” is not a OneDrive file: it is a file of your own in the sync folder, so OneDrive keeps no versions of it.", file);
+            return i18nc("@info", "“%1” is not a %2 file: it is a file of your own in the sync folder, so %2 keeps no versions of it.", file, service);
         }
         return QString();
     }
@@ -91,10 +91,10 @@ QString refusalSentence(Operation operation, const QString &errorName, const QSt
         case Operation::FreeUpSpace:
             return i18nc("@info", "“%1” is not inside any of KOneDrive's folders, so nothing was done with it. Only files and folders inside them can be kept on this device or freed up.", file);
         case Operation::OpenOnline:
-            return i18nc("@info", "“%1” is not inside any of KOneDrive's folders, so it has no page in OneDrive.", file);
+            return i18nc("@info", "“%1” is not inside any of KOneDrive's folders, so it has no page in %2.", file, service);
         case Operation::RevisionHistory:
         case Operation::RestoreRevision:
-            return i18nc("@info", "“%1” is not inside any of KOneDrive's folders, so OneDrive keeps no versions of it.", file);
+            return i18nc("@info", "“%1” is not inside any of KOneDrive's folders, so %2 keeps no versions of it.", file, service);
         }
         return QString();
     }
@@ -105,9 +105,9 @@ QString refusalSentence(Operation operation, const QString &errorName, const QSt
         case Operation::FreeUpSpace:
             break;
         case Operation::OpenOnline:
-            return i18nc("@info", "The account is not signed in, so OneDrive cannot be asked for the page of “%1”. Sign in and try again.", file);
+            return i18nc("@info", "The account is not signed in, so %1 cannot be asked for the page of “%2”. Sign in and try again.", service, file);
         case Operation::RevisionHistory:
-            return i18nc("@info", "The account is not signed in, so OneDrive cannot be asked for the versions of “%1”. Sign in and try again.", file);
+            return i18nc("@info", "The account is not signed in, so %1 cannot be asked for the versions of “%2”. Sign in and try again.", service, file);
         case Operation::RestoreRevision:
             return i18nc("@info", "The account is not signed in, so nothing was restored. Sign in and try again.");
         }
@@ -119,7 +119,7 @@ QString refusalSentence(Operation operation, const QString &errorName, const QSt
         case Operation::Unpin:
         case Operation::FreeUpSpace:
         case Operation::OpenOnline:
-            return i18nc("@info", "The folder is not connected to OneDrive yet, so “%1” cannot be downloaded. Try again in a moment.", file);
+            return i18nc("@info", "The folder is not connected to %1 yet, so “%2” cannot be downloaded. Try again in a moment.", service, file);
         case Operation::RevisionHistory:
         case Operation::RestoreRevision:
             break;
@@ -148,15 +148,15 @@ QString refusalSentence(Operation operation, const QString &errorName, const QSt
         case Operation::FreeUpSpace:
             return i18nc("@info", "“%1” is not uploaded yet, so freeing it up would lose the changes made here. It was left exactly as it is.", file);
         case Operation::OpenOnline:
-            return i18nc("@info", "“%1” is not uploaded yet, so it has no page in OneDrive.", file);
+            return i18nc("@info", "“%1” is not uploaded yet, so it has no page in %2.", file, service);
         case Operation::RevisionHistory:
         case Operation::RestoreRevision:
-            return i18nc("@info", "“%1” is not uploaded yet, so OneDrive keeps no versions of it.", file);
+            return i18nc("@info", "“%1” is not uploaded yet, so %2 keeps no versions of it.", file, service);
         }
         return QString();
     }
     if (errorName == QLatin1String("org.konedrive.Error.Unreachable")) {
-        return detail.isEmpty() ? i18nc("@info", "OneDrive could not be reached.") : i18nc("@info", "OneDrive could not be reached: %1", detail);
+        return detail.isEmpty() ? i18nc("@info", "%1 could not be reached.", service) : i18nc("@info", "%1 could not be reached: %2", service, detail);
     }
     if (errorName == QLatin1String("org.konedrive.Error.ModeNotGranted")) {
         switch (operation) {
@@ -179,9 +179,9 @@ QString refusalSentence(Operation operation, const QString &errorName, const QSt
         case Operation::OpenOnline:
             break;
         case Operation::RevisionHistory:
-            return i18nc("@info", "“%1” is not in OneDrive any more.", file);
+            return i18nc("@info", "“%1” is not in %2 any more.", file, service);
         case Operation::RestoreRevision:
-            return i18nc("@info", "“%1” changed in OneDrive after its versions were read, so nothing was restored. Reload the versions and choose again.", file);
+            return i18nc("@info", "“%1” changed in %2 after its versions were read, so nothing was restored. Reload the versions and choose again.", file, service);
         }
         return QString();
     }
@@ -207,14 +207,14 @@ QString refusalSentence(Operation operation, const QString &errorName, const QSt
         case Operation::RevisionHistory:
             break;
         case Operation::RestoreRevision:
-            return i18nc("@info", "OneDrive asked KOneDrive to wait, so nothing was restored. Try again in a few minutes.");
+            return i18nc("@info", "%1 asked KOneDrive to wait, so nothing was restored. Try again in a few minutes.", service);
         }
         return QString();
     }
     return QString();
 }
 
-QString failedSentence(Operation operation, const QString &file, const QString &detail)
+QString failedSentence(Operation operation, const QString &file, const QString &detail, const QString &service)
 {
     switch (operation) {
     case Operation::AlwaysKeep:
@@ -224,7 +224,7 @@ QString failedSentence(Operation operation, const QString &file, const QString &
     case Operation::FreeUpSpace:
         return i18nc("@info", "Freeing up “%1” failed: %2", file, detail);
     case Operation::OpenOnline:
-        return i18nc("@info", "Opening “%1” in OneDrive failed: %2", file, detail);
+        return i18nc("@info", "Opening “%1” in %2 failed: %3", file, service, detail);
     case Operation::RevisionHistory:
         return i18nc("@info", "Reading the versions of “%1” failed: %2", file, detail);
     case Operation::RestoreRevision:
@@ -233,7 +233,7 @@ QString failedSentence(Operation operation, const QString &file, const QString &
     return detail;
 }
 
-QString wasNotWords(Operation operation)
+QString wasNotWords(Operation operation, const QString &service)
 {
     switch (operation) {
     case Operation::AlwaysKeep:
@@ -243,21 +243,21 @@ QString wasNotWords(Operation operation)
     case Operation::FreeUpSpace:
         return i18nc("@info how a file was not changed", "freed up");
     case Operation::OpenOnline:
-        return i18nc("@info how a file was not changed", "opened in OneDrive");
+        return i18nc("@info how a file was not changed", "opened in %1", service);
     case Operation::RevisionHistory:
-        return i18nc("@info how a file was not changed", "looked up in OneDrive");
+        return i18nc("@info how a file was not changed", "looked up in %1", service);
     case Operation::RestoreRevision:
         return i18nc("@info how a file was not changed", "restored to an earlier version");
     }
     return QString();
 }
 
-QString notRunningSentence(Operation operation, const QString &file)
+QString notRunningSentence(Operation operation, const QString &file, const QString &service)
 {
-    return i18nc("@info", "KOneDrive is not running, so “%1” was not %2. Start it with “systemctl --user start konedrived” and try again.", file, wasNotWords(operation));
+    return i18nc("@info", "KOneDrive is not running, so “%1” was not %2. Start it with “systemctl --user start konedrived” and try again.", file, wasNotWords(operation, service));
 }
 
-QString stoppedSentence(Operation operation, const QString &file)
+QString stoppedSentence(Operation operation, const QString &file, const QString &service)
 {
     switch (operation) {
     case Operation::AlwaysKeep:
@@ -267,11 +267,11 @@ QString stoppedSentence(Operation operation, const QString &file)
     case Operation::FreeUpSpace:
         return i18nc("@info", "KOneDrive stopped before it finished freeing up “%1”. Its emblem shows whether it still takes space; if it does, start KOneDrive again (“systemctl --user start konedrived”) and try again.", file);
     case Operation::OpenOnline:
-        return i18nc("@info", "KOneDrive stopped before it found the page of “%1” in OneDrive. Start KOneDrive again (“systemctl --user start konedrived”) and try again.", file);
+        return i18nc("@info", "KOneDrive stopped before it found the page of “%1” in %2. Start KOneDrive again (“systemctl --user start konedrived”) and try again.", file, service);
     case Operation::RevisionHistory:
-        return i18nc("@info", "KOneDrive stopped before OneDrive told the versions of “%1”. Start KOneDrive again (“systemctl --user start konedrived”) and try again.", file);
+        return i18nc("@info", "KOneDrive stopped before %1 told the versions of “%2”. Start KOneDrive again (“systemctl --user start konedrived”) and try again.", service, file);
     case Operation::RestoreRevision:
-        return i18nc("@info", "KOneDrive stopped before OneDrive answered the restore of “%1”, which may have been made all the same. Start KOneDrive again (“systemctl --user start konedrived”) and look at its versions.", file);
+        return i18nc("@info", "KOneDrive stopped before %1 answered the restore of “%2”, which may have been made all the same. Start KOneDrive again (“systemctl --user start konedrived”) and look at its versions.", service, file);
     }
     return QString();
 }
@@ -281,9 +281,9 @@ QString alreadyWaitingSentence(const QString &file)
     return i18nc("@info", "KOneDrive has not yet answered an earlier request for “%1”, so it was not asked again.", file);
 }
 
-QString tooManyWaitingSentence(Operation operation, const QString &file, int count)
+QString tooManyWaitingSentence(Operation operation, const QString &file, int count, const QString &service)
 {
-    return i18nc("@info", "%1 requests to KOneDrive are already waiting for an answer, so “%2” was not %3. Try again once some of them have finished.", count, file, wasNotWords(operation));
+    return i18nc("@info", "%1 requests to KOneDrive are already waiting for an answer, so “%2” was not %3. Try again once some of them have finished.", count, file, wasNotWords(operation, service));
 }
 
 QString freeUpWhyToolTip(MenuAnswer::FreeUpWhy why)
@@ -297,9 +297,25 @@ QString freeUpWhyToolTip(MenuAnswer::FreeUpWhy why)
     return QString();
 }
 
-QString notInOneDriveToolTip()
+QString serviceName(const QString &word)
 {
-    return i18nc("@info:tooltip", "Not in OneDrive yet.");
+    if (word == QLatin1String("onedrive")) {
+        return QStringLiteral("OneDrive");
+    }
+    if (word == QLatin1String("google-drive")) {
+        return QStringLiteral("Google Drive");
+    }
+    return QString();
+}
+
+QString openOnlineText(const QString &service)
+{
+    return i18nc("@action:inmenu", "Open in %1", service);
+}
+
+QString notInServiceToolTip(const QString &service)
+{
+    return i18nc("@info:tooltip", "Not in %1 yet.", service);
 }
 
 QString serviceNotRunningText()

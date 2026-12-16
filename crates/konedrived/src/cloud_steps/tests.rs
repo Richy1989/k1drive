@@ -434,8 +434,8 @@ async fn a_record_whose_request_never_left_goes_and_the_step_is_sent_again() {
     for staged in StagedStep::ALL {
         let (folder, step) = stage(staged).await;
         let request = match &step {
-            CloudStep::MakeDirectory { parent, name, .. } => RecordedRequest::MakeDirectory { parent: parent.clone(), name: name.clone() },
-            CloudStep::SendNewFile { parent, name, .. } => RecordedRequest::SendNewFile { parent: parent.clone(), name: name.clone(), sent_hash: qx(b"").into() },
+            CloudStep::MakeDirectory { parent, name, .. } => RecordedRequest::MakeDirectory { requested_id: None, parent: parent.clone(), name: name.clone() },
+            CloudStep::SendNewFile { parent, name, .. } => RecordedRequest::SendNewFile { requested_id: None, parent: parent.clone(), name: name.clone(), sent_hash: qx(b"").into() },
             CloudStep::SendContent { .. } => RecordedRequest::SendContent { sent_hash: qx(b"").into() },
             CloudStep::SendMove { parent, name, .. } => RecordedRequest::SendMove { parent: parent.clone(), name: name.clone() },
             CloudStep::SendFileRemoval { .. } => RecordedRequest::SendFileRemoval,

@@ -14,8 +14,11 @@ pub enum AccountHold {
     BadId { id: AccountId },
     SameId { other: String },
     SameLabel { other: String },
-    /// The same Microsoft account: the same drive.
-    SameDrive { other: String },
+    /// The same account of the service: the same drive.
+    SameDrive { other: String, service: crate::cloud_service::CloudService },
+    /// A Google Drive account whose `client_id` is not a client ID of Google's, or that has a
+    /// `tenant`: it cannot sign in.
+    NotGoogleRegistration,
     /// Its folder has the root id of the earlier account's folder.
     SameRoot { other: String },
     /// Its folder is, is inside, or contains the earlier account's folder.

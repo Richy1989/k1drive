@@ -97,6 +97,8 @@ impl RootState {
 /// `Account`. Grouped by who writes it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SyncSnapshot {
+    /// The account's service, which never changes: whose words `LastError` says.
+    pub service: crate::cloud_service::CloudService,
     pub folder: FolderStatus,
     pub cycle: CycleStatus,
     pub local: LocalStatus,
@@ -311,10 +313,16 @@ pub fn published_state(s: &SyncSnapshot) -> &'static str {
 /// said here, it stayed until a Forget, and a folder that
 /// ever had a conflict read as trouble for good.
 pub fn published_error(s: &SyncSnapshot) -> String {
+    use crate::cloud_service::ForService;
+    let (folder, sync, note) = (
+        s.folder.trouble.as_ref().map(|t| t.said(s.service)),
+        s.cycle.sync_trouble.as_ref().map(|t| t.said(s.service)),
+        s.upload_queue.note.as_ref().map(|t| t.said(s.service)),
+    );
     joined([
-        s.folder.trouble.as_ref().map(|t| t as &dyn std::fmt::Display),
-        s.cycle.sync_trouble.as_ref().map(|t| t as &dyn std::fmt::Display),
-        s.upload_queue.note.as_ref().map(|t| t as &dyn std::fmt::Display),
+        folder.as_ref().map(|t| t as &dyn std::fmt::Display),
+        sync.as_ref().map(|t| t as &dyn std::fmt::Display),
+        note.as_ref().map(|t| t as &dyn std::fmt::Display),
         s.transfers.disk_space_shortage.as_ref().map(|t| t as &dyn std::fmt::Display),
     ])
 }

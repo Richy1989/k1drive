@@ -1,12 +1,15 @@
 //! The daemon's own service for one account, with a folder served through FUSE, over the fake
-//! OneDrive: `fuse-service <state directory> [--onedrive <address>] [--read-write]`. It prints
+//! OneDrive: `fuse-service <state directory> [--onedrive <address> | --google-drive <address>]
+//! [--read-write]`. It prints
 //! `ready` and then takes one command a line on its input, answering each with
 //! `done <line>: <what came of it>`.
 //! SIGTERM stops it as it stops the daemon: it prints `stopped: <how the stop ended>` and exits.
 //!
 //! The fake OneDrive is the service's own, and takes its commands here
 //! (`fuse_probe::fake_onedrive_commands`), unless `--onedrive` names one that runs as a process
-//! of its own (`fake-onedrive`), which outlives a service that is killed.
+//! of its own (`fake-onedrive`), which outlives a service that is killed. `--google-drive` names
+//! a fake Google Drive, always a process of its own (`fake-google-drive`): the account's drive is
+//! then Google Drive's.
 //!
 //! The account's mode is the one `config.toml` in the state directory records, read-only at
 //! first; `--read-write` records read-write there before the folder comes up. `RUST_LOG` set,
@@ -55,17 +58,19 @@ async fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let state = PathBuf::from(arguments.first().expect("a state directory"));
     let onedrive_address = arguments.iter().position(|a| a == "--onedrive").map(|at| arguments[at + 1].clone());
+    let google_drive_address = arguments.iter().position(|a| a == "--google-drive").map(|at| arguments[at + 1].clone());
     if std::env::var_os("RUST_LOG").is_some() {
         tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env()).with_writer(std::io::stderr).with_ansi(false).init();
     }
-    let mut own_onedrive = match onedrive_address {
-        Some(_) => None,
-        None => Some(FakeOneDriveCommands::start().await),
+    let mut own_onedrive = match (&onedrive_address, &google_drive_address) {
+        (None, None) => Some(FakeOneDriveCommands::start().await),
+        _ => None,
     };
-    let drive = match (&onedrive_address, &own_onedrive) {
-        (Some(address), _) => to_drive_client(address),
-        (None, Some(onedrive)) => onedrive.graph().client(),
-        (None, None) => unreachable!(),
+    let (connection, fake_drive) = match (&google_drive_address, &onedrive_address, &own_onedrive) {
+        (Some(address), _, _) => (DriveConnection::GoogleDrive(konedrived::fake_google_drive::client_at(address)), konedrived::fake_google_drive::ROOT),
+        (None, Some(address), _) => (DriveConnection::OneDrive(to_drive_client(address)), FAKE_DRIVE),
+        (None, None, Some(onedrive)) => (DriveConnection::OneDrive(onedrive.graph().client()), FAKE_DRIVE),
+        (None, None, None) => unreachable!(),
     };
     let paths = SyncPaths { tree_db: state.join("fuse.sqlite"), thumbnails: None };
     // The folder is recorded in a `config.toml` that stays: a second run finds it there, as a
@@ -74,7 +79,7 @@ async fn main() {
     let record_mode = |mode: Mode| {
         let recorded = persist.store.update_account(&persist.account, |account| {
             account.mode = mode;
-            account.drive_id = DriveId::new(FAKE_DRIVE);
+            account.drive_id = DriveId::new(fake_drive);
             Ok::<_, ConfigError>(())
         });
         recorded.expect("config.toml written");
@@ -89,10 +94,10 @@ async fn main() {
         state: SignInState::SignedIn,
         mode,
         granted_scopes: "Files.ReadWrite offline_access".into(),
-        live_drive: FAKE_DRIVE.into(),
+        live_drive: fake_drive.into(),
         ..AccountSnapshot::default()
     });
-    let service = testing::wiring().account(account.clone()).persist(persist.clone()).cloud(DriveConnection::OneDrive(drive), paths).build();
+    let service = testing::wiring().account(account.clone()).persist(persist.clone()).cloud(connection, paths).build();
     // The folder takes the account's mode before it is brought up, as the accounts manager
     // has it.
     service.follow_mode(mode).await;
@@ -189,7 +194,8 @@ async fn main() {
     }
 }
 
-/// The drive the fake OneDrive answers `GET /me/drive` with.
+/// The drive the fake OneDrive answers `GET /me/drive` with; a fake Google Drive's is its root's
+/// id.
 const FAKE_DRIVE: &str = "D";
 
 /// The client of the fake OneDrive that listens at `address`, as the fake makes its own.

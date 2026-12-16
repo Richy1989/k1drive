@@ -20,6 +20,7 @@ fn confirmed(folder: &StepsFolder, path: &str) -> ConfirmedItem {
         name: answered.name.clone().into(),
         content: (!answered.folder).then(|| ItemFixture::cloud_content_of(&answered.content)),
         item_tag: answered.item_tag.into(),
+        web_link_extension: None,
     }
 }
 

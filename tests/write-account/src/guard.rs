@@ -13,8 +13,11 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use percent_encoding::percent_decode_str;
+use reqwest::header::{self, HeaderMap};
 use reqwest::Method;
 use serde_json::{Map, Value};
+
+use crate::proxy::{Forward, Gate, Links, Request, Target};
 
 pub const MIB: u64 = 1 << 20;
 
@@ -50,33 +53,6 @@ pub enum Phase {
     Armed,
     /// Reads, and the run folder's own delete.
     Cleanup,
-}
-
-/// Where a request is going, as the proxy received it.
-#[derive(Debug, Clone, Copy)]
-pub enum Target<'a> {
-    /// Graph's API: `rel` is the path below Graph's base, still percent-encoded.
-    Graph { rel: &'a str, query: Option<&'a str> },
-    /// An upload session's URL the proxy handed out in place of OneDrive's, by its key.
-    Upload { key: &'a str },
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct Request<'a> {
-    pub method: &'a Method,
-    pub target: Target<'a>,
-    pub body: &'a [u8],
-    /// The `Content-Range` header of a fragment.
-    pub content_range: Option<&'a str>,
-}
-
-/// Where an admitted request goes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Forward {
-    /// To Graph, at the same path below its base.
-    Graph,
-    /// To the upload session's own URL.
-    Upload(String),
 }
 
 /// A Graph path, decoded.
@@ -260,7 +236,7 @@ impl Guard {
         }
         match request.target {
             Target::Upload { key } => self.upload(state, request, key),
-            Target::Graph { rel, query } => self.graph(state, request, rel, query),
+            Target::Api { rel, query } => self.graph(state, request, rel, query),
         }
     }
 
@@ -273,7 +249,7 @@ impl Guard {
             Method::GET | Method::DELETE if state.phase == Phase::Armed => Ok(Forward::Upload(url)),
             Method::PUT if state.phase == Phase::Armed => {
                 let (first, last, total) = request
-                    .content_range
+                    .header(header::CONTENT_RANGE)
                     .and_then(content_range)
                     .ok_or("a fragment without a readable Content-Range")?;
                 let size = match size {
@@ -317,7 +293,7 @@ impl Guard {
     fn graph(&self, state: &mut State, request: &Request<'_>, rel: &str, query: Option<&str>) -> Result<Forward, String> {
         let method = request.method;
         if *method == Method::GET {
-            return Ok(Forward::Graph);
+            return Ok(Forward::Api);
         }
         let what = format!("{method} {rel}");
         let route = route(rel);
@@ -326,7 +302,7 @@ impl Guard {
             Phase::Cleanup => {
                 return match (&route, state.run_folder.as_deref()) {
                     (Route::Item { id, tail: None }, Some(run)) if *method == Method::DELETE && id == run => {
-                        Ok(Forward::Graph)
+                        Ok(Forward::Api)
                     }
                     _ => Err(format!("{what}: during the cleanup only the run folder's own delete is sent")),
                 };
@@ -353,14 +329,14 @@ impl Guard {
                 if !body.get("folder").is_some_and(Value::is_object) || !fails_on_conflict(&body) {
                     return Err(format!("{what}: only a folder, with conflictBehavior fail, is made this way"));
                 }
-                Ok(Forward::Graph)
+                Ok(Forward::Api)
             }
             (&Method::POST, Route::Item { id, tail: Some(tail) }) if tail == "createUploadSession" => {
                 if !state.inside(id) || *id == run {
                     return Err(outside(id));
                 }
                 self.session_item(request.body, &what)?;
-                Ok(Forward::Graph)
+                Ok(Forward::Api)
             }
             (&Method::POST, Route::Child { parent, name, tail: Some(tail) }) if tail == "createUploadSession" => {
                 if !state.inside(parent) {
@@ -372,7 +348,7 @@ impl Guard {
                 if !fails_on_conflict(&item) || other_name {
                     return Err(format!("{what}: a new file's session must carry conflictBehavior fail and its own name"));
                 }
-                Ok(Forward::Graph)
+                Ok(Forward::Api)
             }
             (&Method::POST, Route::Item { id, tail: Some(tail) }) if tail == "restore" => {
                 if !state.inside(id) {
@@ -385,7 +361,7 @@ impl Guard {
                         other => return Err(format!("{what}: {other} is not something a restore here sends")),
                     }
                 }
-                Ok(Forward::Graph)
+                Ok(Forward::Api)
             }
             // The restore of a revision: an earlier content of a file in the run folder made its
             // current one, which is still inside.
@@ -397,14 +373,14 @@ impl Guard {
                 if !request.body.is_empty() {
                     return Err(format!("{what}: a restore of a revision sends no body"));
                 }
-                Ok(Forward::Graph)
+                Ok(Forward::Api)
             }
             (&Method::PUT, Route::Item { id, tail: Some(tail) }) if tail == "content" => {
                 if !state.inside(id) || *id == run {
                     return Err(outside(id));
                 }
                 self.content(state, request.body.len() as u64)?;
-                Ok(Forward::Graph)
+                Ok(Forward::Api)
             }
             (&Method::PUT, Route::Child { parent, name, tail: Some(tail) }) if tail == "content" => {
                 if !state.inside(parent) {
@@ -417,7 +393,7 @@ impl Guard {
                     return Err(format!("{what}: a new file's PUT must carry conflictBehavior=fail in its URL"));
                 }
                 self.content(state, request.body.len() as u64)?;
-                Ok(Forward::Graph)
+                Ok(Forward::Api)
             }
             (&Method::PATCH, Route::Item { id, tail: None }) => {
                 if !state.inside(id) || *id == run {
@@ -431,13 +407,13 @@ impl Guard {
                         other => return Err(format!("{what}: {other} is not something a change here sends")),
                     }
                 }
-                Ok(Forward::Graph)
+                Ok(Forward::Api)
             }
             (&Method::DELETE, Route::Item { id, tail: None }) => {
                 if !state.inside(id) || *id == run {
                     return Err(outside(id));
                 }
-                Ok(Forward::Graph)
+                Ok(Forward::Api)
             }
             _ => Err(format!("{what} is not a request this harness makes")),
         }
@@ -465,7 +441,7 @@ impl Guard {
         if !exact {
             return Err(format!("{what}: only the folder {expected}, with conflictBehavior fail, is made here"));
         }
-        Ok(Forward::Graph)
+        Ok(Forward::Api)
     }
 
     /// A session request's `item`, whose `fileSize`, if given, must be within the cap. A
@@ -526,12 +502,54 @@ impl Guard {
     }
 }
 
+impl Gate for Guard {
+    fn admit(&self, request: &Request<'_>) -> Result<Forward, String> {
+        Guard::admit(self, request)
+    }
+
+    fn record_refusal(&self, why: &str) {
+        Guard::record_refusal(self, why);
+    }
+
+    fn answered(&self, status: u16) {
+        Guard::answered(self, status);
+    }
+
+    fn learn(&self, method: &Method, rel: Option<&str>, status: u16, answer: &Value) {
+        Guard::learn(self, method, rel, status, answer);
+    }
+
+    /// An upload session's URL is kept here and replaced by one of the proxy's own,
+    /// `@odata.nextLink` and `@odata.deltaLink` are pointed at the proxy, and download URLs are
+    /// removed (the harness downloads nothing).
+    fn rewrite(&self, links: &Links<'_>, request: &Request<'_>, _status: u16, _headers: &mut HeaderMap, answer: Option<&mut Value>) {
+        let Some(object) = answer.and_then(Value::as_object_mut) else { return };
+        if let Some(Value::String(url)) = object.get("uploadUrl") {
+            let key = self.open_session(url.clone(), declared_size(request.body));
+            object.insert("uploadUrl".into(), Value::String(links.upload(&key)));
+        }
+        for link in ["@odata.nextLink", "@odata.deltaLink"] {
+            if let Some(Value::String(url)) = object.get(link) {
+                // Somewhere else: DriveClient refuses to follow it, and so the link is left.
+                let pointed = links.api(url).unwrap_or_else(|| url.clone());
+                object.insert(link.into(), Value::String(pointed));
+            }
+        }
+        object.remove("@microsoft.graph.downloadUrl");
+        if let Some(Value::Array(items)) = object.get_mut("value") {
+            for item in items.iter_mut().filter_map(Value::as_object_mut) {
+                item.remove("@microsoft.graph.downloadUrl");
+            }
+        }
+    }
+}
+
 /// The `fileSize` a session request declares.
 pub fn declared_size(body: &[u8]) -> Option<u64> {
     serde_json::from_slice::<Value>(body).ok()?.pointer("/item/fileSize")?.as_u64()
 }
 
-fn object(body: &[u8], what: &str) -> Result<Map<String, Value>, String> {
+pub(crate) fn object(body: &[u8], what: &str) -> Result<Map<String, Value>, String> {
     match serde_json::from_slice::<Value>(body) {
         Ok(Value::Object(map)) => Ok(map),
         _ => Err(format!("{what}: the body is not a JSON object")),
@@ -553,7 +571,7 @@ fn parent_inside(state: &State, value: &Value, what: &str) -> Result<(), String>
 }
 
 /// A name the harness gives: one plain name, never a path.
-fn check_name(name: &str, what: &str) -> Result<(), String> {
+pub(crate) fn check_name(name: &str, what: &str) -> Result<(), String> {
     let plain = !name.is_empty()
         && name != "."
         && name != ".."
@@ -567,7 +585,7 @@ fn check_name(name: &str, what: &str) -> Result<(), String> {
 }
 
 /// `bytes <first>-<last>/<total>`.
-fn content_range(value: &str) -> Option<(u64, u64, u64)> {
+pub(crate) fn content_range(value: &str) -> Option<(u64, u64, u64)> {
     let (range, total) = value.strip_prefix("bytes ")?.split_once('/')?;
     let (first, last) = range.split_once('-')?;
     let (first, last, total): (u64, u64, u64) =

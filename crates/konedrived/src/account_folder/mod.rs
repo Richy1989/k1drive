@@ -29,6 +29,7 @@ mod staged_folder;
 #[cfg(test)]
 mod tests;
 
+use crate::cloud_service::ForService;
 use std::sync::Arc;
 
 use tokio::sync::watch;
@@ -65,7 +66,7 @@ pub enum SyncError {
     InUse,
     #[error("no sync root is registered")]
     NoRoot,
-    #[error("not a OneDrive file")]
+    #[error("not a file of the account's drive")]
     NotManaged,
     /// The file is being downloaded, so there is no copy to free yet.
     #[error("the file is being downloaded")]
@@ -75,7 +76,7 @@ pub enum SyncError {
     OutsideRoot(String),
     /// A folder that remembers another account's drive and is not empty
     /// (`docs/design/accounts.md` §6.3).
-    #[error("this folder holds another OneDrive account's files; choose an empty folder")]
+    #[error("this folder holds another account's files; choose an empty folder")]
     ForeignFolder,
     /// A folder that is, is inside, or contains another account's folder
     /// (§6.3); the other account's label.
@@ -97,7 +98,7 @@ pub enum SyncError {
     /// `WebUrl` or `Revisions` of a file or folder that carries no item id: the cloud does
     /// not have it yet, so it has no page and no revisions there. `Files` answers it
     /// `NotUploaded`.
-    #[error("{0} is not uploaded yet, so OneDrive does not have it")]
+    #[error("{0} is not uploaded yet, so the account's drive does not have it")]
     NotInCloud(String),
     /// `RestoreRevision` of a file that is not what was read of it: it changed in the cloud,
     /// or is gone from there, since. The sentence says which.
@@ -236,6 +237,11 @@ pub struct SyncService {
 }
 
 impl SyncService {
+    /// The account's service, which never changes.
+    pub(crate) fn service(&self) -> crate::cloud_service::CloudService {
+        self.wiring.persist.service
+    }
+
     /// One account's folder, made with `wiring`, on a tokio runtime: its totals are counted
     /// from now on. It is not one of the daemon's accounts until whoever made it adds it
     /// to the registry ([`registry::Registry::add`]).
@@ -243,7 +249,7 @@ impl SyncService {
         let settings = wiring.persist.store.account(&wiring.persist.account).map(|a| running::Settings::of(&a)).unwrap_or_default();
         let ignore = settings::configured_ignore(&wiring.persist);
         let published = settings::folder_settings(&settings, &crate::panic::read(&ignore));
-        let state = SyncStateHandle::new(SyncSnapshot { settings: published, ..SyncSnapshot::default() });
+        let state = SyncStateHandle::new(SyncSnapshot { service: wiring.persist.service, settings: published, ..SyncSnapshot::default() });
         let pool = konedrive_cloud::transfer_pool::TransferPool::new(konedrive_cloud::transfer_pool::DEFAULT_CEILING);
         let shown = state.clone();
         pool.set_observer(Arc::new(move |throughput| shown.set_throughput(throughput)));
@@ -411,7 +417,7 @@ impl SyncService {
             return SyncError::FolderDown(why);
         }
         match view.sync {
-            folder::SyncView::Stopped(Some(why)) => SyncError::NotUp(format!("the folder's sync is not running: {why}")),
+            folder::SyncView::Stopped(Some(why)) => SyncError::NotUp(format!("the folder's sync is not running: {}", why.said(self.service()))),
             _ => SyncError::NotUp("the folder's sync has not started yet".into()),
         }
     }

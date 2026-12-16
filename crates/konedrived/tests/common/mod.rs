@@ -8,7 +8,7 @@ use std::time::Duration;
 use konedrived::account::testing::single_account;
 use konedrived::account::AccountService;
 use konedrived::config::{AccountId, AppRegistration, ConfigError, ConfigStore, Paths, Tenant};
-use konedrive_onedrive::sign_in::Endpoints;
+use konedrived::cloud_service::ServiceEndpoints;
 use konedrive_oauth::secret::RefreshTokenMemoryStore;
 use konedrived::account::state::{AccountSnapshot, StateHandle};
 use serde_json::json;
@@ -27,9 +27,8 @@ pub fn is_root() -> bool {
     unsafe { libc::geteuid() == 0 }
 }
 
-pub fn endpoints(server: &MockServer) -> Endpoints {
-    let base = Url::parse(&format!("{}/", server.uri())).unwrap();
-    Endpoints { login: base.clone(), graph: base }
+pub fn endpoints(server: &MockServer) -> ServiceEndpoints {
+    ServiceEndpoints::at(&Url::parse(&format!("{}/", server.uri())).unwrap())
 }
 
 /// [`CLIENT_ID`] at `common`: the app registration of the tests' own accounts.
@@ -163,7 +162,7 @@ pub fn cache_of(dir: &Path, svc: &AccountService) -> PathBuf {
 pub async fn start_daemon(
     bus: &konedrive_dbus::testing::TestBus,
     dir: &Path,
-    endpoints: Endpoints,
+    endpoints: ServiceEndpoints,
     secret_store: Arc<konedrived::account::testing::SecretMemoryStore>,
     sign_in_timeout: Duration,
 ) -> konedrived::daemon::startup::Daemon {

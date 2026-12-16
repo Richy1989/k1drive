@@ -205,8 +205,10 @@ impl ContentTag {
 }
 
 /// A content's hash as the service gives it, of the drive's one
-/// [`HashKind`](crate::cloud_capabilities::HashKind): OneDrive's QuickXorHash in base64. The
-/// store keeps the text; a hash of another kind is never given beside it.
+/// [`HashKind`](crate::cloud_capabilities::HashKind): OneDrive's QuickXorHash in base64, Google
+/// Drive's MD5 in hexadecimal; for a web link, the hash of the bytes its implementation makes
+/// ([`CloudItemState::web_link_extension`]). The store keeps the text; a hash of another kind is
+/// never given beside it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ContentHash(String);
 
@@ -271,6 +273,10 @@ pub struct CloudItemState {
     /// unfinished upload holds its name with is told by it
     /// ([`UnfinishedUpload::HoldsItsName`](crate::cloud_capabilities::UnfinishedUpload::HoldsItsName)).
     pub created_at: Option<i64>,
+    /// The extension the folder shows a web link under, after its name (`.gsheet.html`): an
+    /// item of the service with no bytes of its own, shown as a small read-only file that
+    /// opens its page (`docs/design/google-drive.md` §5). `None` for an item shown as itself.
+    pub web_link_extension: Option<String>,
 }
 
 #[cfg(test)]

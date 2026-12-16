@@ -1,3 +1,5 @@
+use crate::cloud_service::ForService;
+use crate::cloud_service::CloudService;
 use konedrive_dbus::overall::State;
 
 use super::*;
@@ -261,7 +263,7 @@ fn trouble_that_does_not_stop_the_folder_is_a_warning_that_says_it() {
         s.cycle.sync_trouble = not_blocking("errno 5");
         s.upload_queue.note = Some(may_not_write());
     });
-    assert_eq!(all, about(Reason::Trouble, &format!("{said}. {}", may_not_write())));
+    assert_eq!(all, about(Reason::Trouble, &format!("{said}. {}", may_not_write().said(CloudService::OneDrive))));
     assert_eq!(Reason::Trouble.state(), State::Warning);
 }
 
@@ -311,7 +313,7 @@ fn a_pause_and_trouble() {
         s.pause.paused_until = Some(0);
         s.upload_queue.note = Some(may_not_write());
     });
-    assert_eq!(paused, about(Reason::Paused, &may_not_write().to_string()));
+    assert_eq!(paused, about(Reason::Paused, &may_not_write().said(CloudService::OneDrive).to_string()));
     let stopped = with(|s| {
         s.pause.paused_until = Some(0);
         s.cycle.sync_trouble = blocking("signed out");
@@ -325,7 +327,7 @@ fn unreachable_with_other_trouble_is_a_warning() {
         s.cycle.sync_trouble = unreachable("timed out");
         s.upload_queue.note = Some(may_not_write());
     });
-    assert_eq!(both, about(Reason::Trouble, &format!("cannot reach OneDrive (timed out); trying again. {}", may_not_write())));
+    assert_eq!(both, about(Reason::Trouble, &format!("cannot reach OneDrive (timed out); trying again. {}", may_not_write().said(CloudService::OneDrive))));
 }
 
 /// The sentence of the trouble is the folder's alone: it is there under every reason.
@@ -334,7 +336,7 @@ fn the_trouble_is_published_under_every_reason() {
     let mut s = healthy();
     s.upload_queue.note = Some(may_not_write());
     s.local.conflict_count = 1;
-    let said = |reason| about(reason, &may_not_write().to_string());
+    let said = |reason| about(reason, &may_not_write().said(CloudService::OneDrive).to_string());
     assert_eq!(of(&s), said(Reason::Conflicts));
     assert_eq!(overall(SignInState::SignedOut, &s, 0), said(Reason::SignedOut));
 

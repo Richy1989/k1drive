@@ -1,3 +1,4 @@
+use konedrive_text::CloudService;
 use zbus::zvariant::Value;
 
 use super::*;
@@ -139,7 +140,7 @@ fn the_notified_kinds_are_the_daemons_own_words() {
     assert_eq!(classify(ActivityKind::Failed.as_str(), "busy"), Failure::Download);
     assert_eq!(classify(ActivityKind::UploadFailed.as_str(), ""), Failure::Upload);
     for kind in [ActivityKind::Conflict, ActivityKind::NotRemovedHere, ActivityKind::NameTakenInCloud] {
-        assert!(of_event(&event(kind.as_str(), "a.txt", "b.txt")).is_some(), "no notice of {kind:?}");
+        assert!(of_event(&event(kind.as_str(), "a.txt", "b.txt"), CloudService::OneDrive).is_some(), "no notice of {kind:?}");
     }
 }
 
@@ -164,26 +165,26 @@ fn everyday_activity_is_quiet() {
         "first-sync-ended",
     ];
     for kind in kinds {
-        assert_eq!(of_event(&event(kind, "a.txt", "")), None, "{kind}");
+        assert_eq!(of_event(&event(kind, "a.txt", ""), CloudService::OneDrive), None, "{kind}");
     }
 }
 
 #[test]
 fn each_failure_says_what_and_where() {
-    let notice = of_event(&event("failed", "big.iso", "no-disk-space")).unwrap();
+    let notice = of_event(&event("failed", "big.iso", "no-disk-space"), CloudService::OneDrive).unwrap();
     assert_eq!((notice.event, notice.section), ("diskFull", "status"));
     assert!(notice.text.contains("big.iso"), "{}", notice.text);
 
-    let notice = of_event(&event("failed", "a.txt", "network")).unwrap();
+    let notice = of_event(&event("failed", "a.txt", "network"), CloudService::OneDrive).unwrap();
     assert_eq!((notice.event, notice.section), ("downloadFailed", "history"));
     assert_eq!(notice.text, "a.txt could not be downloaded. OneDrive could not be reached.");
 
-    let notice = of_event(&event("not-removed-here", "Notebooks", "")).unwrap();
+    let notice = of_event(&event("not-removed-here", "Notebooks", ""), CloudService::OneDrive).unwrap();
     assert_eq!((notice.event, notice.section), ("notRemovedHere", "notInFolder"));
     assert_eq!(notice.text, "Notebooks cannot be removed here: it holds items that can't be shown in the folder. Remove it in OneDrive.");
     assert_eq!(notice.show_path, "");
 
-    let notice = of_event(&event("name-taken-in-onedrive", "IT", "onenote")).unwrap();
+    let notice = of_event(&event("name-taken-in-onedrive", "IT", "onenote"), CloudService::OneDrive).unwrap();
     assert_eq!((notice.event, notice.section, notice.title.as_str()), ("nameTaken", "notInFolder", "Name taken in OneDrive"));
     assert_eq!(
         notice.text,
@@ -195,12 +196,12 @@ fn each_failure_says_what_and_where() {
 
 #[test]
 fn a_change_that_cannot_go_up_says_why_and_a_full_onedrive_says_so() {
-    let notice = of_event(&event("upload-failed", "a:b.txt", "name-characters")).unwrap();
+    let notice = of_event(&event("upload-failed", "a:b.txt", "name-characters"), CloudService::OneDrive).unwrap();
     assert_eq!((notice.event, notice.section, notice.title.as_str()), ("uploadFailed", "cantUpload", "Can't upload"));
     assert!(notice.text.starts_with("a:b.txt can't upload. A name OneDrive refuses"), "{}", notice.text);
     assert_eq!(notice.show_path, "/home/u/OneDrive/a:b.txt");
 
-    let notice = of_event(&event("upload-failed", "big.iso", "quota-exceeded")).unwrap();
+    let notice = of_event(&event("upload-failed", "big.iso", "quota-exceeded"), CloudService::OneDrive).unwrap();
     assert_eq!((notice.title.as_str(), notice.section), ("OneDrive is full", "cantUpload"));
     assert_eq!(notice.text, "big.iso can't upload until there is space in OneDrive.");
 }

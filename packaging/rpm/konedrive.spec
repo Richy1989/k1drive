@@ -36,7 +36,7 @@ Name:           konedrive
 # for any other build, and a changelog entry for it (docs/releasing.md).
 Version:        0.0.0
 Release:        1%{?dist}
-Summary:        OneDrive client with files on demand: the window and the tray
+Summary:        OneDrive and Google Drive client with files on demand: the window and the tray
 
 # Only the project's own license. The binaries also link the vendored crates,
 # each under its own license (MIT, Apache-2.0 and others). A public build
@@ -116,17 +116,18 @@ Recommends:     libEGL.so.1()(64bit)
 Conflicts:      %{name}-kde < %{version}-%{release}
 
 %description
-KOneDrive shows your OneDrive as a folder of files at their real sizes; a file
-takes no space until something reads it, and reading it downloads it. This
-package is its window, with its tray icon and notifications, where OneDrive
-accounts are added and each one's folder, space, transfers and history are
-shown. The daemon and the konedrivectl command line are konedrived, and the
-Dolphin plugins for KDE Plasma are konedrive-kde. Each OneDrive is added
-read-only or for two-way sync, as you choose, and can be switched later.
+KOneDrive shows your OneDrive or Google Drive as a folder of files at their
+real sizes; a file takes no space until something reads it, and reading it
+downloads it. This package is its window, with its tray icon and
+notifications, where OneDrive and Google Drive accounts are added and each
+one's folder, space, transfers and history are shown. The daemon and the
+konedrivectl command line are konedrived, and the Dolphin plugins for KDE
+Plasma are konedrive-kde. Each account is added read-only or for two-way
+sync, as you choose, and can be switched later.
 
 %package -n     konedrived
-Summary:        OneDrive client with files on demand: the daemon and the command line
-# The daemon mounts each OneDrive folder with fusermount3.
+Summary:        OneDrive and Google Drive client with files on demand: daemon and command line
+# The daemon mounts each account's folder with fusermount3.
 Requires:       fuse3
 # The daemon checks the server's certificate against the system's roots.
 Requires:       ca-certificates
@@ -140,13 +141,13 @@ Requires:       (dbus or dbus-service)
 Conflicts:      %{name} < 0.3.99
 
 %description -n konedrived
-KOneDrive shows your OneDrive as a folder of files at their real sizes; a file
-takes no space until something reads it, and reading it downloads it. This
-package is its daemon, which runs as your user and serves the folder as a
-FUSE mount, and the konedrivectl command line, which does all the window
-does. It needs no desktop: a server, or a machine reached over SSH, takes it
-alone. The window is konedrive, and the Dolphin plugins for KDE Plasma are
-konedrive-kde.
+KOneDrive shows your OneDrive or Google Drive as a folder of files at their
+real sizes; a file takes no space until something reads it, and reading it
+downloads it. This package is its daemon, which runs as your user and serves
+the folder as a FUSE mount, and the konedrivectl command line, which does all
+the window does. It needs no desktop: a server, or a machine reached over
+SSH, takes it alone. The window is konedrive, and the Dolphin plugins for KDE
+Plasma are konedrive-kde.
 
 %package        kde
 Summary:        KOneDrive for KDE Plasma: the Dolphin plugins
@@ -164,8 +165,8 @@ Supplements:    (konedrived and dolphin)
 Two Dolphin plugins for the KOneDrive folder: an emblem on each file that
 shows whether it is online-only, downloading, downloaded or kept on this
 device, or has a change waiting to be uploaded, and "Always Keep on This
-Device", "Free Up Space" and "Open in OneDrive" in its context menu. Neither
-plugin opens a file in the folder.
+Device", "Free Up Space" and "Open in OneDrive" or "Open in Google Drive" in
+its context menu. Neither plugin opens a file in the folder.
 
 # Where Cargo writes: the build directory, unless the build names another directory
 # (scripts/build-rpm.sh does for a local build, to keep the compiled crates between builds).

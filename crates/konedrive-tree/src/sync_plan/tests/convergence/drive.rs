@@ -88,8 +88,8 @@ impl CloudChanges {
     }
 
     fn is_name_free(&self, id: &str, parent: &str, name: &str) -> bool {
-        let folded = FoldedName::of(name.as_ref());
-        !self.items.iter().any(|(other, item)| other != id && item.parent == parent && FoldedName::of(item.name.as_ref()) == folded)
+        let folded = FoldedName::of(name.as_ref(), crate::folded_name::ONEDRIVES);
+        !self.items.iter().any(|(other, item)| other != id && item.parent == parent && FoldedName::of(item.name.as_ref(), crate::folded_name::ONEDRIVES) == folded)
     }
 
     /// `id` is `item` from now on, where the cloud's rules let it be; whether it is.
@@ -186,6 +186,7 @@ impl CloudChanges {
             item_tag: Some(item.item_tag.as_str().into()),
             placement: if item.is_placed { Placement::Placed } else { Placement::Skipped(crate::model::SkipReason::Unsupported) },
             child_count: None, created_at: None,
+            web_link_extension: None,
         })
     }
 
@@ -207,7 +208,7 @@ impl CloudChanges {
     fn confirm(&self, id: &str) -> Option<ConfirmedItem> {
         let item = self.items.get(id)?;
         let content = item.content.map(|(size, mtime)| ContentVersion::Hashed { size, mtime, mtime_nsec: 0, hash: Some(format!("h{size}-{mtime}").into()), content_tag: Some(format!("c-h{size}-{mtime}").into()) });
-        Some(ConfirmedItem { item: reference(id), parent: reference(&item.parent), name: item.name.clone().into(), content, item_tag: item.item_tag.as_str().into() })
+        Some(ConfirmedItem { web_link_extension: None, item: reference(id), parent: reference(&item.parent), name: item.name.clone().into(), content, item_tag: item.item_tag.as_str().into() })
     }
 
     /// One request of this client, as the cloud takes it: guarded by the item tag the step

@@ -1,10 +1,14 @@
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStringExt;
 
+use konedrive_cloud::{NameFold, NameRule};
+
 use super::FoldedName;
 
+const ONEDRIVES: NameRule = NameRule::Unique(NameFold::LowerCaseComposed);
+
 fn fold(name: &str) -> FoldedName {
-    FoldedName::of(OsStr::new(name))
+    FoldedName::of(OsStr::new(name), ONEDRIVES)
 }
 
 /// What is one name to the cloud, by the client's rule: names that differ by the case of
@@ -41,6 +45,16 @@ fn names_that_differ_by_more_than_case_and_composition_stay_two() {
 #[test]
 fn a_name_that_is_not_utf8_folds_to_itself() {
     let odd = OsString::from_vec(vec![b'O', 0xff, b'D']);
-    assert_eq!(FoldedName::of(&odd).as_os_str(), odd.as_os_str());
-    assert_ne!(FoldedName::of(&odd), FoldedName::of(&OsString::from_vec(vec![b'o', 0xff, b'd'])));
+    assert_eq!(FoldedName::of(&odd, ONEDRIVES).as_os_str(), odd.as_os_str());
+    assert_ne!(FoldedName::of(&odd, ONEDRIVES), FoldedName::of(&OsString::from_vec(vec![b'o', 0xff, b'd']), ONEDRIVES));
+}
+
+/// Under a rule that holds two items under one name, every name folds to itself: names
+/// that differ by case or by the form of a composed letter are two.
+#[test]
+fn under_a_rule_of_names_that_are_not_unique_a_name_folds_to_itself() {
+    for (one, other) in [("Report.TXT", "report.txt"), ("e\u{301}", "\u{e9}")] {
+        assert_eq!(FoldedName::of(OsStr::new(one), NameRule::NotUnique).as_os_str(), OsStr::new(one));
+        assert_ne!(FoldedName::of(OsStr::new(one), NameRule::NotUnique), FoldedName::of(OsStr::new(other), NameRule::NotUnique), "{one:?} and {other:?}");
+    }
 }

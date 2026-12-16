@@ -215,6 +215,7 @@ pub(crate) fn listed_root_file(id: &str, name: &str, size: u64, content_tag: &st
         placement: Placement::Placed,
         child_count: None,
         created_at: None,
+        web_link_extension: None,
     })
 }
 
@@ -232,6 +233,7 @@ fn listed_state(path: &str, kind: CloudItemKind, content: Option<CloudContent>, 
         placement: Placement::Placed,
         child_count: None,
         created_at: None,
+        web_link_extension: None,
     }
 }
 

@@ -1,11 +1,11 @@
 {
     "KPlugin": {
-        "Description": "Always keep a OneDrive file on this device, free up the space it takes, open its page in OneDrive, or restore an earlier version of it, from the context menu",
+        "Description": "Always keep a file of the KOneDrive folder on this device, free up the space it takes, open its page in OneDrive or Google Drive, or restore an earlier version of a OneDrive file, from the context menu",
         "Icon": "window-pin",
         "MimeTypes": [
             "application/octet-stream",
             "inode/directory"
         ],
-        "Name": "KOneDrive: Always Keep on This Device, Free Up Space, Open in OneDrive and Version History"
+        "Name": "KOneDrive: Always Keep on This Device, Free Up Space, Open in OneDrive or Google Drive, and Version History of OneDrive files"
     }
 }

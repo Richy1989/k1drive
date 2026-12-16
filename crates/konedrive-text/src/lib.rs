@@ -7,8 +7,8 @@
 //! here once, in English: [`reasons`] for why a change is not uploaded,
 //! [`download_failures`] for why a file could not be downloaded,
 //! [`waits`] for what keeps an item on this computer, [`skipped`] for why an
-//! item OneDrive has is not shown in the folder, [`files`] for a file that
-//! was not kept on this device, unpinned, freed up or opened in OneDrive,
+//! item the cloud has is not shown in the folder, [`files`] for a file that
+//! was not kept on this device, unpinned, freed up or opened online,
 //! [`menu`] for why an entry of Dolphin's menu is disabled, [`service`] for
 //! the service not running and a start of it. `konedrivectl` and the window read them
 //! directly ([`reasons::text`], [`waits::text`], [`skipped::text`],
@@ -27,6 +27,9 @@
 //! `konedrive-reason` and every name of `Refusal` has an entry (a
 //! `DownloadFailure` without words does not compile), and the generated files
 //! in git are what the generator writes now.
+
+/// The cloud services the sentences name, for the clients that read the catalogue.
+pub use konedrive_cloud::CloudService;
 
 pub mod cpp;
 pub mod download_failures;

@@ -65,11 +65,22 @@ pub trait CloudDrive: Send + Sync {
     fn forget_content_range(&self, item: &CloudItemId);
 
     // Writes.
-    async fn make_directory(&self, parent: &CloudItemId, name: &str) -> Result<CloudItemState, CloudError>;
+    /// An id the service makes a new item with, asked for before the item is made: the step
+    /// keeps it with its request, makes the item with it, and reads a lost answer by it
+    /// (`docs/design/google-drive.md` §3.2). `None`, with no request, where the service takes
+    /// none (OneDrive).
+    async fn request_item_id(&self) -> Result<Option<CloudItemId>, CloudError>;
+    /// A new directory of `name` in `parent`, made with `requested_id` where the step asked for
+    /// one ([`request_item_id`](Self::request_item_id)).
+    async fn make_directory(&self, parent: &CloudItemId, name: &str, requested_id: Option<&CloudItemId>) -> Result<CloudItemState, CloudError>;
     /// An empty content sent whole: a new empty file, or an existing file emptied.
     async fn send_empty_file(&self, target: &UploadTarget, mtime: i64) -> Result<CloudItemState, CloudError>;
     async fn open_upload(&self, target: &UploadTarget, size: u64, mtime: i64) -> Result<UploadSession, CloudError>;
-    async fn send_upload_part(&self, session: &UploadSession, offset: u64, size: u64, part: Bytes) -> Result<UploadPartAnswer, CloudError>;
+    /// `part` of `session`'s content, from `offset`, of the whole content's `size`. `target` is
+    /// the one the session was opened for, given again with each part, after a restart too: a
+    /// service that holds a write to its precondition by a read reads the item by it just
+    /// before the last part (Google Drive); one that holds it in the request needs it not.
+    async fn send_upload_part(&self, target: &UploadTarget, session: &UploadSession, offset: u64, size: u64, part: Bytes) -> Result<UploadPartAnswer, CloudError>;
     /// Where the session stands.
     async fn read_upload_progress(&self, session: &UploadSession) -> Result<UploadProgress, CloudError>;
     async fn cancel_upload(&self, session: &UploadSession) -> Result<(), CloudError>;

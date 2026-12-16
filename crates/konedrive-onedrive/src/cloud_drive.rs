@@ -144,7 +144,7 @@ impl CloudDrive for OneDrive {
     }
 
     fn meets_precondition(&self, found: &CloudItemState, precondition: &WritePrecondition, kind: WriteKind) -> bool {
-        write_guard::meets_precondition(found, precondition, kind)
+        precondition.is_met_by(found, kind)
     }
 
     async fn read_identity(&self) -> Result<CloudIdentity, CloudError> {
@@ -245,7 +245,13 @@ impl CloudDrive for OneDrive {
         crate::lock(&self.addresses).remove(item.as_str());
     }
 
-    async fn make_directory(&self, parent: &CloudItemId, name: &str) -> Result<CloudItemState, CloudError> {
+    /// Graph makes every id itself.
+    async fn request_item_id(&self) -> Result<Option<CloudItemId>, CloudError> {
+        Ok(None)
+    }
+
+    /// `requested_id` is never one: [`request_item_id`](Self::request_item_id) gives none.
+    async fn make_directory(&self, parent: &CloudItemId, name: &str, _requested_id: Option<&CloudItemId>) -> Result<CloudItemState, CloudError> {
         let made = self.client.create_folder(parent.as_str(), name).await.map_err(write_error)?;
         self.written_state(&made).await
     }
@@ -256,13 +262,15 @@ impl CloudDrive for OneDrive {
         self.written_state(&sent).await
     }
 
-    async fn open_upload(&self, target: &UploadTarget, _size: u64, mtime: i64) -> Result<UploadSession, CloudError> {
+    async fn open_upload(&self, target: &UploadTarget, size: u64, mtime: i64) -> Result<UploadSession, CloudError> {
         let guard = guard_of(target);
         let opened = self.client.create_upload_session(to_graph_target(target, &guard), mtime).await.map_err(write_error)?;
-        Ok(UploadSession { address: opened.url, expires_at: opened.expires })
+        Ok(UploadSession { address: opened.url, expires_at: opened.expires, size: Some(size) })
     }
 
-    async fn send_upload_part(&self, session: &UploadSession, offset: u64, size: u64, part: Bytes) -> Result<UploadPartAnswer, CloudError> {
+    /// The session holds the target's precondition by itself: OneDrive refuses the last part into
+    /// an item whose content changed since the session opened (`docs/design/writes.md` §4.3).
+    async fn send_upload_part(&self, _target: &UploadTarget, session: &UploadSession, offset: u64, size: u64, part: Bytes) -> Result<UploadPartAnswer, CloudError> {
         match self.client.upload_chunk(&session.address, offset, size, part.to_vec()).await.map_err(write_error)? {
             ChunkOutcome::More(progress) => Ok(UploadPartAnswer::More(UploadProgress { next_offset: progress.next, expires_at: progress.expires })),
             ChunkOutcome::Done(answer) => Ok(UploadPartAnswer::Done(Box::new(self.written_state(&answer).await?))),
@@ -353,7 +361,7 @@ fn guard_of(target: &UploadTarget) -> String {
 /// `target` as Graph's client names it, `guard` its `If-Match`.
 fn to_graph_target<'a>(target: &'a UploadTarget, guard: &'a str) -> drive::UploadTarget<'a> {
     match target {
-        UploadTarget::NewFile { parent, name } => drive::UploadTarget::New { parent_id: parent.as_str(), name },
+        UploadTarget::NewFile { parent, name, .. } => drive::UploadTarget::New { parent_id: parent.as_str(), name },
         UploadTarget::Existing { item, .. } => drive::UploadTarget::Existing { id: item.as_str(), if_match: guard },
     }
 }

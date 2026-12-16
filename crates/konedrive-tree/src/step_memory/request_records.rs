@@ -5,7 +5,9 @@
 //! record before it leaves).
 //!
 //! A record says what the request asked — which item, into which directory, under which
-//! name, which content by its hash —: enough to tell from the cloud whether it went through
+//! name, which content by its hash, and the id a new item was asked to be made with where
+//! the service takes one (`CloudDrive::request_item_id`) —: enough to tell from the cloud
+//! whether it went through
 //! with no step running any more, after a stop or a kill of the daemon. While a record
 //! stands its item is busy to the plan, and the directory it was sent into is a
 //! destination no removal is sent for: the plan's input reads them beside the running
@@ -35,11 +37,13 @@ use crate::TreeError;
 /// What a request asked of the cloud.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RecordedRequest {
-    /// A directory made in `parent` under `name`.
-    MakeDirectory { parent: CloudItemReference, name: OsString },
+    /// A directory made in `parent` under `name`, with the id `requested_id` where one was
+    /// asked for.
+    MakeDirectory { parent: CloudItemReference, name: OsString, requested_id: Option<CloudItemId> },
     /// A file with the content of `sent_hash` (the cloud's hash of it) made in `parent`
-    /// under `name` by one request: an empty file.
-    SendNewFile { parent: CloudItemReference, name: OsString, sent_hash: ContentHash },
+    /// under `name` by one request, with the id `requested_id` where one was asked for: an
+    /// empty file.
+    SendNewFile { parent: CloudItemReference, name: OsString, sent_hash: ContentHash, requested_id: Option<CloudItemId> },
     /// The content of `sent_hash` sent into the item by one request: an empty content.
     SendContent { sent_hash: ContentHash },
     /// The item sent into `parent` under `name`.
@@ -86,14 +90,17 @@ pub struct RequestRecord {
 }
 
 /// The table: one record per item.
-pub(super) fn schema() -> &'static str {
-    "CREATE TABLE request_records (
-         local_item_id INTEGER PRIMARY KEY, kind TEXT NOT NULL,
-         cloud_drive_id TEXT, cloud_item_id TEXT,
-         parent_drive_id TEXT, parent_item_id TEXT, name, sent_hash TEXT,
-         sent_at INTEGER NOT NULL,
-         CHECK ((cloud_drive_id IS NULL) = (cloud_item_id IS NULL)),
-         CHECK ((parent_drive_id IS NULL) = (parent_item_id IS NULL)));"
+pub(super) fn schema() -> String {
+    format!(
+        "CREATE TABLE request_records (
+             local_item_id INTEGER PRIMARY KEY, kind TEXT NOT NULL,
+             cloud_drive_id TEXT, cloud_item_id TEXT,
+             parent_drive_id TEXT, parent_item_id TEXT, name, sent_hash TEXT,
+             sent_at INTEGER NOT NULL{columns_of_35},
+             CHECK ((cloud_drive_id IS NULL) = (cloud_item_id IS NULL)),
+             CHECK ((parent_drive_id IS NULL) = (parent_item_id IS NULL)));",
+        columns_of_35 = crate::schema::columns_of_35("request_records"),
+    )
 }
 
 /// What the trigger `step_memory_item_gone` does to this table when the row `OLD` of `items`
@@ -106,15 +113,16 @@ pub(super) fn remember_record(conn: &Connection, record: &RequestRecord) -> Resu
     if find_item(conn, record.item)?.is_none() {
         return Err(refuse(format!("item {} has no row: no request of it is on record", record.item)));
     }
-    let (parent, name, sent_hash) = match &record.request {
-        RecordedRequest::MakeDirectory { parent, name } | RecordedRequest::SendMove { parent, name } => (Some(parent), Some(name), None),
-        RecordedRequest::SendNewFile { parent, name, sent_hash } => (Some(parent), Some(name), Some(sent_hash.as_str())),
-        RecordedRequest::SendContent { sent_hash } => (None, None, Some(sent_hash.as_str())),
-        RecordedRequest::SendFileRemoval | RecordedRequest::SendDirectoryRemoval => (None, None, None),
+    let (parent, name, sent_hash, requested_id) = match &record.request {
+        RecordedRequest::MakeDirectory { parent, name, requested_id } => (Some(parent), Some(name), None, requested_id.as_ref()),
+        RecordedRequest::SendMove { parent, name } => (Some(parent), Some(name), None, None),
+        RecordedRequest::SendNewFile { parent, name, sent_hash, requested_id } => (Some(parent), Some(name), Some(sent_hash.as_str()), requested_id.as_ref()),
+        RecordedRequest::SendContent { sent_hash } => (None, None, Some(sent_hash.as_str()), None),
+        RecordedRequest::SendFileRemoval | RecordedRequest::SendDirectoryRemoval => (None, None, None, None),
     };
     conn.prepare_cached(
-        "INSERT OR REPLACE INTO request_records (local_item_id, kind, cloud_drive_id, cloud_item_id, parent_drive_id, parent_item_id, name, sent_hash, sent_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        "INSERT OR REPLACE INTO request_records (local_item_id, kind, cloud_drive_id, cloud_item_id, parent_drive_id, parent_item_id, name, sent_hash, sent_at, requested_item_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
     )?
     .execute(params![
         record.item.as_i64(),
@@ -126,6 +134,7 @@ pub(super) fn remember_record(conn: &Connection, record: &RequestRecord) -> Resu
         name.map(|name| name_value(name)),
         sent_hash,
         record.sent_at,
+        requested_id.map(CloudItemId::as_str),
     ])?;
     Ok(())
 }
@@ -159,9 +168,10 @@ fn record_from(row: &rusqlite::Row<'_>) -> rusqlite::Result<Option<RequestRecord
     let name_column = row.get_ref(6)?;
     let name = (name_column != rusqlite::types::ValueRef::Null).then(|| path_from(name_column).into_os_string());
     let sent_hash = row.get::<_, Option<String>>(7)?.map(ContentHash::new);
+    let requested_id = row.get::<_, Option<String>>(9)?.map(CloudItemId::new);
     let request = match (kind.as_str(), parent, name, sent_hash) {
-        ("make-directory", Some(parent), Some(name), _) => RecordedRequest::MakeDirectory { parent, name },
-        ("send-new-file", Some(parent), Some(name), Some(sent_hash)) => RecordedRequest::SendNewFile { parent, name, sent_hash },
+        ("make-directory", Some(parent), Some(name), _) => RecordedRequest::MakeDirectory { parent, name, requested_id },
+        ("send-new-file", Some(parent), Some(name), Some(sent_hash)) => RecordedRequest::SendNewFile { parent, name, sent_hash, requested_id },
         ("send-content", _, _, Some(sent_hash)) => RecordedRequest::SendContent { sent_hash },
         ("send-move", Some(parent), Some(name), _) => RecordedRequest::SendMove { parent, name },
         ("send-file-removal", ..) => RecordedRequest::SendFileRemoval,
@@ -174,7 +184,7 @@ fn record_from(row: &rusqlite::Row<'_>) -> rusqlite::Result<Option<RequestRecord
 /// Up to `limit` records that stand, the one written first first.
 pub(crate) fn list_records(conn: &Connection, limit: usize) -> Result<Vec<RequestRecord>, TreeError> {
     let mut statement = conn.prepare_cached(
-        "SELECT local_item_id, kind, cloud_drive_id, cloud_item_id, parent_drive_id, parent_item_id, name, sent_hash, sent_at
+        "SELECT local_item_id, kind, cloud_drive_id, cloud_item_id, parent_drive_id, parent_item_id, name, sent_hash, sent_at, requested_item_id
            FROM request_records ORDER BY sent_at, local_item_id LIMIT ?1",
     )?;
     let records = statement.query_map([i64::try_from(limit).unwrap_or(i64::MAX)], record_from)?;

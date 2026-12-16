@@ -48,7 +48,7 @@ mod sign_in;
 pub(crate) use account_trouble::Refused;
 pub(crate) use mode::decide_writes_refusal;
 pub use attempt::UserCode;
-pub(crate) use sign_in::{claim_new, new_account_access, signed_in_sentence, NewAccountAccess};
+pub(crate) use sign_in::{claim_new, new_account_access, own_registration, signed_in_sentence, NewAccountAccess, NewAccountRegistration};
 pub mod state;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
@@ -61,7 +61,7 @@ use std::time::Duration;
 use tokio::sync::{oneshot, Mutex};
 
 use crate::account::cache::AccountInfo;
-use crate::cloud_service::{CloudService, DriveConnection};
+use crate::cloud_service::{access_scopes, connect, CloudService, DriveConnection, ServiceEndpoints};
 use konedrive_cloud::CloudDrive;
 use crate::account::quota::Quota;
 use crate::account::account_trouble::{AccountTrouble, AppRegistrationFailure, ReadWriteFailure, SignInFailure};
@@ -70,10 +70,10 @@ use crate::config::{
     AccountConfig, AccountId, AccountPaths, AppRegistration, Config, ConfigError, ConfigStore, DriveId, Mode, WriteStanding,
 };
 use konedrive_oauth::loopback::Answer;
-use konedrive_onedrive::sign_in::{grants_writes, is_read_only, scopes_for, Endpoints};
 use konedrive_oauth::oauth_client::{OAuthClient, TokenResponse};
 use crate::account::secret::RefreshTokenStore;
 use crate::account::state::{AccountSnapshot, ModeNote, SignInState, StateHandle, WritesRefusal};
+use crate::cloud_service::ForService;
 use konedrive_oauth::token::{AuthError, TokenManager};
 use konedrive_proxy::http_client::HttpClient;
 
@@ -126,12 +126,27 @@ pub(crate) const EXPORT_NOT_ALLOWED: &str = "a read-write access token is handed
      accounts listed in write_test_drive_ids in config.toml, and this account's drive is not one of \
      them";
 
-/// What a switch to read-write says of an account with no drive recorded, when the service does not
-/// say which one it is either (`Account.SetMode`, refused before any sign-in), or when the
-/// record was lost by the time the sign-in ended (`LastError`): the sign-in is taken only for
-/// the account's own drive, and there is none to compare with.
-pub const DRIVE_NOT_KNOWN: &str = "This account's OneDrive drive is not known yet, so it cannot be \
-     switched to read-write now; try again once konedrive has reached OneDrive";
+
+/// The drive an account of `service` has, as a sentence names it: "OneDrive drive" (a person's
+/// OneDrive, or an organization's), "Google Drive" (My Drive).
+pub(crate) fn drive_of(service: CloudService) -> &'static str {
+    match service {
+        CloudService::OneDrive => "OneDrive drive",
+        CloudService::GoogleDrive => "Google Drive",
+    }
+}
+
+/// What a switch to read-write says of an account of `service` with no drive recorded, when the
+/// service does not say which one it is either (`Account.SetMode`, refused before any sign-in), or
+/// when the record was lost by the time the sign-in ended (`LastError`): the sign-in is taken only
+/// for the account's own drive, and there is none to compare with.
+pub fn drive_not_known(service: CloudService) -> String {
+    format!(
+        "This account's {} is not known yet, so it cannot be switched to read-write now; try again once konedrive has reached {}",
+        drive_of(service),
+        service.name()
+    )
+}
 
 /// What a folder answers that was told to hold what is unsent
 /// ([`AccountFolder::hold_unsent_changes`]).
@@ -293,7 +308,7 @@ pub struct AccountService {
     uploads: std::sync::Mutex<Option<Weak<dyn AccountFolder>>>,
     /// The cloud service the account is of (`config.toml`'s `service`), at its addresses.
     service: CloudService,
-    endpoints: Endpoints,
+    endpoints: ServiceEndpoints,
     http: HttpClient,
     /// What the account's folder opens its drive with, on the account's tokens.
     connection: DriveConnection,
@@ -330,22 +345,23 @@ impl AccountService {
         config: Arc<ConfigStore>,
         id: &AccountId,
         paths: AccountPaths,
-        endpoints: Endpoints,
+        endpoints: ServiceEndpoints,
         secrets: Arc<dyn RefreshTokenStore>,
         sign_in_timeout: Duration,
         http: &HttpClient,
     ) -> Arc<Self> {
         let label = config.account(id).map(|a| a.label).unwrap_or_default();
         let registration = config.app_registration(id);
+        let service = config.account(id).map(|a| a.service).unwrap_or_default();
         // Read-only until startup has read what the last token was valid for.
         let state = StateHandle::new(AccountSnapshot {
             registration: registration.clone(),
             label,
+            service,
             ..AccountSnapshot::default()
         });
-        let tokens = Arc::new(TokenManager::new(secrets.clone(), state.clone(), &konedrive_onedrive::sign_in::ACCESS_SCOPES));
-        let service = config.account(id).map(|a| a.service).unwrap_or_default();
-        let connection = service.connect(&endpoints, Arc::clone(&tokens) as Arc<dyn konedrive_oauth::token::TokenSource>, http);
+        let tokens = Arc::new(TokenManager::new(secrets.clone(), state.clone(), access_scopes(service)));
+        let connection = connect(service, &endpoints, Arc::clone(&tokens) as Arc<dyn konedrive_oauth::token::TokenSource>, http);
         let drive = connection.open_alone();
         let cache_lock = Arc::new(std::sync::Mutex::new(()));
         let quota = Quota::new(state.clone(), Some(keep_quota(paths.account_cache.clone(), Arc::clone(&cache_lock))));
@@ -371,8 +387,9 @@ impl AccountService {
             retired: std::sync::atomic::AtomicBool::new(false),
         });
         // Every refresh goes to the account's app registration; the mode changes only what it
-        // asks for (`recompute_mode`), and a change of registration replaces it.
-        service.tokens.set_oauth(Some(service.oauth_client(&registration, Mode::ReadOnly)));
+        // asks for (`recompute_mode`), and a change of registration replaces it. It keeps no
+        // client secret: each refresh reads it from the secret store.
+        service.tokens.set_oauth(Some(service.oauth_client(&registration, Mode::ReadOnly, None)));
         // Every refresh says what its token is valid for (`docs/design/accounts.md` §10). Weak: the token
         // manager is the service's own.
         let me = Arc::downgrade(&service);
@@ -425,6 +442,11 @@ impl AccountService {
         &self.state
     }
 
+    /// The account's cloud drive service, which never changes.
+    pub fn service(&self) -> CloudService {
+        self.service
+    }
+
     /// Access tokens for the cloud's callers.
     pub fn tokens(&self) -> &Arc<TokenManager> {
         &self.tokens
@@ -439,13 +461,46 @@ impl AccountService {
     /// A drive on `token` alone, which the token manager does not renew: for the questions of
     /// which drive a token the account holds reaches.
     fn drive_of_token(&self, token: &str) -> Arc<dyn CloudDrive> {
-        self.service.connect(&self.endpoints, Arc::new(konedrive_oauth::token::StaticToken::new(token.to_owned())), &self.http).open_alone()
+        connect(self.service, &self.endpoints, Arc::new(konedrive_oauth::token::StaticToken::new(token.to_owned())), &self.http).open_alone()
     }
 
-    /// A client of `registration` asking for `mode`'s scope, for the authorization, the code
-    /// exchange or a refresh.
-    fn oauth_client(&self, registration: &AppRegistration, mode: Mode) -> OAuthClient {
-        attempt::oauth_client(self.http.clone(), &self.endpoints, registration, scopes_for(mode == Mode::ReadWrite))
+    /// A client of `registration` asking for `mode`'s scope, with the registration's
+    /// `client_secret` where its service has one, for the authorization and the code exchange.
+    fn oauth_client(&self, registration: &AppRegistration, mode: Mode, client_secret: Option<String>) -> OAuthClient {
+        let oauth = attempt::oauth_client(self.http.clone(), self.service, &self.endpoints, registration, self.scopes().for_mode(mode == Mode::ReadWrite));
+        match client_secret {
+            Some(secret) => oauth.with_client_secret(secret),
+            None => oauth,
+        }
+    }
+
+    /// Whether the account's service offers a sign-in with a device code; `Err` says it does
+    /// not, for every `…WithDeviceCode` of the account.
+    fn offers_device_code(&self) -> Result<(), String> {
+        match self.service.sign_in_rule().device_code {
+            konedrive_cloud::Use::Used => Ok(()),
+            konedrive_cloud::Use::NotUsed => Err(NO_DEVICE_CODE.to_owned()),
+        }
+    }
+
+    /// The client secret of the account's app registration, read from the secret store for a
+    /// sign-in of the registration it has (`docs/design/google-drive.md` §4): `None` for a
+    /// service that has none. `Err` says why there is none to sign in with: not kept (a change
+    /// of the secret store does not move it), or the store did not give it.
+    async fn kept_client_secret(&self) -> Result<Option<String>, String> {
+        if self.service.sign_in_rule().client_secret != konedrive_cloud::Use::Used {
+            return Ok(None);
+        }
+        match self.secrets.load_client_secret().await {
+            Ok(Some(secret)) => Ok(Some(secret)),
+            Ok(None) => Err(NO_CLIENT_SECRET_KEPT.to_owned()),
+            Err(e) => Err(format!("cannot read the client secret of the app registration: {e}")),
+        }
+    }
+
+    /// What the account asks for in each mode, and how a granted scope reads: its service's.
+    fn scopes(&self) -> &'static konedrive_oauth::access_scopes::AccessScopes {
+        access_scopes(self.service)
     }
 
     /// Works out the mode the account runs in (`docs/design/accounts.md` §10); publishes it, says in
@@ -503,7 +558,7 @@ impl AccountService {
             // the note goes, and an error said since stays.
             s.set_mode_note(why);
         });
-        self.tokens.set_scope(scopes_for(self.mode() == Mode::ReadWrite));
+        self.tokens.set_scope(self.scopes().for_mode(self.mode() == Mode::ReadWrite));
     }
 
     /// A token asked for with `asked` turned out valid for `granted` (`docs/design/accounts.md` §10):
@@ -519,6 +574,7 @@ impl AccountService {
     /// with a token that can write — consent Microsoft still holds — is logged, shown in
     /// `LastError`, and used to read only; `TokenExport` hands such a token to nobody.
     fn record_granted(&self, asked: &str, granted: &str) {
+        let is_read_only = self.scopes().is_read_only;
         let wider = is_read_only(asked) && !is_read_only(granted);
         let usable = if wider { asked } else { granted };
         if wider {
@@ -689,3 +745,19 @@ fn keep_quota(cache: PathBuf, lock: Arc<std::sync::Mutex<()>>) -> crate::account
 
 /// What a retired account answers a sign-in.
 const RETIRED: &str = "this account is being removed";
+
+/// What a sign-in with a device code is refused with for an account of a service that offers
+/// none for the access KOneDrive asks.
+const NO_DEVICE_CODE: &str = "Google Drive offers no sign-in with a device code for the access KOneDrive asks: sign in in the browser";
+
+/// What a change of a Google Drive account's app registration by `SetAppRegistration` is
+/// refused with.
+const GOOGLE_REGISTRATION_CHANGE: &str = "a Google Drive account's app registration is its client ID and client secret: change it with SetAppRegistrationWithSecret";
+
+/// What a change of a OneDrive account's app registration by `SetAppRegistrationWithSecret` is
+/// refused with.
+const ONEDRIVE_REGISTRATION_CHANGE: &str = "a OneDrive account's app registration is a client ID and a tenant, with no secret: change it with SetAppRegistration";
+
+/// What a sign-in of an account whose app registration's secret is not in the secret store is
+/// refused with.
+const NO_CLIENT_SECRET_KEPT: &str = "the client secret of this account's app registration is not in the secret store (a change of the secret store does not move it): change the app registration, giving its client ID and secret again";

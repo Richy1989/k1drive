@@ -22,7 +22,7 @@ const READ_WRITE: &str = "Files.ReadWrite User.Read offline_access";
 const READ: &str = "Files.Read User.Read offline_access";
 
 fn standing(mode: Mode, recorded_drive: Option<&str>) -> Option<WriteStanding> {
-    Some(WriteStanding { mode, recorded_drive: recorded_drive.and_then(DriveId::new) })
+    Some(WriteStanding { mode, recorded_drive: recorded_drive.and_then(DriveId::new), service: CloudService::OneDrive })
 }
 
 /// The drive recorded is said as a drive id is kept: one spelling whatever the case of its
@@ -35,6 +35,16 @@ fn mismatch(live: &str) -> Option<WritesRefusal> {
 fn a_read_write_account_with_its_grant_for_its_own_drive_may_write() {
     assert_eq!(decide_writes_refusal(standing(Mode::ReadWrite, Some("D1")).as_ref(), READ_WRITE, "D1"), None);
     assert_eq!(decide_writes_refusal(standing(Mode::ReadWrite, Some("D1")).as_ref(), READ_WRITE, "d1"), None, "one drive however it is spelled");
+}
+
+/// Each service's own scopes say whether a grant writes: for Google, its whole drive's scope,
+/// and never Microsoft's words.
+#[test]
+fn a_grant_writes_by_the_scopes_of_the_accounts_service() {
+    let google = Some(WriteStanding { mode: Mode::ReadWrite, recorded_drive: DriveId::new("R"), service: CloudService::GoogleDrive });
+    assert_eq!(decide_writes_refusal(google.as_ref(), "https://www.googleapis.com/auth/drive", "R"), None);
+    assert_eq!(decide_writes_refusal(google.as_ref(), "https://www.googleapis.com/auth/drive.readonly", "R"), Some(WritesRefusal::SignInToWrite));
+    assert_eq!(decide_writes_refusal(google.as_ref(), READ_WRITE, "R"), Some(WritesRefusal::SignInToWrite));
 }
 
 /// Read-only is the user's choice, not a refusal, whatever else is amiss.

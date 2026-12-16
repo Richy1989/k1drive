@@ -1,6 +1,6 @@
-// The sidebar: every account, with the state of its sync, what needs the user and the space of
-// its OneDrive, the one shown marked; Add Account under them; at its foot Settings, the whole
-// app's, and the version.
+// The sidebar: every account, named with its service, with the state of its sync, what needs the
+// user and the space of its drive, the one shown marked; Add Account under them; at its foot
+// Settings, the whole app's, and the version.
 
 import { ScrollView } from "std-widgets.slint";
 import { K, Icons } from "theme.slint";
@@ -63,21 +63,22 @@ component SidebarEntry inherits Rectangle {
 }
 
 // An account in the sidebar: its avatar; its name and the count of what needs the user; the
-// state of its sync; and how full its OneDrive is, as a bar with the space used and the space
+// state of its sync; and how full its drive is, as a bar with the space used and the space
 // left under it, in the caution colour from 90 % and in the critical colour when full. While the
 // space is not known the bar and its line stay empty, so that every account takes the same
-// height. A click shows the account.
+// height; a drive with no limit has no bar, and the space used alone under it. A click shows the
+// account.
 component AccountRow inherits Rectangle {
     in property <AccountSummary> account;
     in property <bool> selected;
     callback clicked();
     property <color> level-color: root.account.quota-level == QuotaLevel.full ? K.negative
         : root.account.quota-level == QuotaLevel.nearly-full ? K.neutral : K.highlight;
-    property <bool> known: root.account.quota-level != QuotaLevel.unknown;
+    property <bool> known: root.account.quota-level != QuotaLevel.unknown && root.account.quota-level != QuotaLevel.unlimited;
     border-radius: 4px;
     background: root.selected ? K.selected : area.has-hover ? K.hover : transparent;
     accessible-role: tab;
-    accessible-label: root.account.label;
+    accessible-label: root.account.service + " — " + root.account.label;
     accessible-description: root.account.headline;
     accessible-item-selectable: true;
     accessible-item-selected: root.selected;
@@ -109,7 +110,7 @@ component AccountRow inherits Rectangle {
                 spacing: K.small;
                 Text {
                     horizontal-stretch: 1;
-                    text: root.account.label;
+                    text: root.account.service + " — " + root.account.label;
                     color: K.text;
                     font-size: K.font;
                     font-weight: 600;
@@ -225,12 +226,13 @@ component MenuRow inherits Rectangle {
     }
 }
 
-// Add Account: a menu of the two ways to add an account, with KOneDrive's app registration or
-// with the user's own.
+// Add Account: a menu of the ways to add an account: a OneDrive with KOneDrive's app
+// registration or with the user's own, and a Google Drive, always with the user's own.
 component AddAccountEntry inherits Rectangle {
     in property <bool> selected;
     callback add-requested();
     callback add-own-application-requested();
+    callback add-google-drive-requested();
     // An account coming or going closes the menu.
     property <int> count: Store.accounts.length;
     changed count => {
@@ -244,7 +246,7 @@ component AddAccountEntry inherits Rectangle {
         selected: root.selected;
         accessible-role: button;
         accessible-item-selectable: false;
-        // Both ways, also with no account: the page of a sign-in that failed offers only to
+        // Every way, also with no account: the page of a sign-in that failed offers only to
         // try the same way again.
         clicked => {
             menu.show();
@@ -263,17 +265,21 @@ component AddAccountEntry inherits Rectangle {
             drop-shadow-blur: 16px;
             drop-shadow-offset-y: 8px;
             drop-shadow-color: K.shadow;
-            // The keys while the menu is open: the arrows go through its lines, Return and Space
-            // choose, Escape closes; Tab stays in it.
+            // The keys while the menu is open: the arrows go through its lines, round, Return and
+            // Space choose, Escape closes; Tab stays in it.
             keys := FocusScope {
-                // The line reached: 0 or 1; none at first.
+                // The line reached: 0, 1 or 2; none at first.
                 property <int> highlighted: -1;
                 init => {
                     self.focus();
                 }
                 key-pressed(event) => {
-                    if event.text == Key.DownArrow || event.text == Key.UpArrow {
-                        self.highlighted = self.highlighted == 0 ? 1 : 0;
+                    if event.text == Key.DownArrow {
+                        self.highlighted = self.highlighted < 0 ? 0 : Math.mod(self.highlighted + 1, 3);
+                        return accept;
+                    }
+                    if event.text == Key.UpArrow {
+                        self.highlighted = self.highlighted < 0 ? 2 : Math.mod(self.highlighted + 2, 3);
                         return accept;
                     }
                     if event.text == Key.Return || event.text == " " {
@@ -283,6 +289,9 @@ component AddAccountEntry inherits Rectangle {
                         } else if self.highlighted == 1 {
                             menu.close();
                             root.add-own-application-requested();
+                        } else if self.highlighted == 2 {
+                            menu.close();
+                            root.add-google-drive-requested();
                         }
                         return accept;
                     }
@@ -299,7 +308,7 @@ component AddAccountEntry inherits Rectangle {
                     padding: 4px;
                     MenuRow {
                         icon: "person_add";
-                        label: "Add Account…";
+                        label: "Add OneDrive…";
                         highlighted: keys.highlighted == 0;
                         hovered => {
                             keys.highlighted = 0;
@@ -311,7 +320,7 @@ component AddAccountEntry inherits Rectangle {
                     }
                     MenuRow {
                         icon: "person_add";
-                        label: "Add Account with Own Application…";
+                        label: "Add OneDrive with Own Application…";
                         highlighted: keys.highlighted == 1;
                         hovered => {
                             keys.highlighted = 1;
@@ -319,6 +328,18 @@ component AddAccountEntry inherits Rectangle {
                         activated => {
                             menu.close();
                             root.add-own-application-requested();
+                        }
+                    }
+                    MenuRow {
+                        icon: "person_add";
+                        label: "Add Google Drive…";
+                        highlighted: keys.highlighted == 2;
+                        hovered => {
+                            keys.highlighted = 2;
+                        }
+                        activated => {
+                            menu.close();
+                            root.add-google-drive-requested();
                         }
                     }
                 }
@@ -341,6 +362,7 @@ export component Sidebar inherits Rectangle {
     callback select-account(int);
     callback add-requested();
     callback add-own-application-requested();
+    callback add-google-drive-requested();
     property <bool> account-page: root.page == "status" || root.page == "issues" || root.page == "accountSettings";
     background: K.window;
     VerticalLayout {
@@ -375,6 +397,9 @@ export component Sidebar inherits Rectangle {
                     }
                     add-own-application-requested => {
                         root.add-own-application-requested();
+                    }
+                    add-google-drive-requested => {
+                        root.add-google-drive-requested();
                     }
                 }
             }

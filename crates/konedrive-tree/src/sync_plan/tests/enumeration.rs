@@ -540,7 +540,7 @@ fn is_to_be_planned(item: &Item) -> bool {
 ///   up its binding while the folder shows in it what the two sides agreed on there, unless
 ///   that item waits to be sent into it again; a merge with an item that has a step.
 fn find_step_the_rows_refuse(given: &SyncPlanInput, plan: &SyncPlan) -> Option<String> {
-    let folded = |place: &ItemPlace| (place.parent_local_item_id, FoldedName::of(&place.name));
+    let folded = |place: &ItemPlace| (place.parent_local_item_id, FoldedName::of(&place.name, given.name_rule));
     let local_place = |item: &Item| item.local.as_ref().and_then(|local| local.place.clone());
     let cloud_place = |item: &Item| item.cloud.as_ref().and_then(|cloud| cloud.place.clone());
     let is_in = |directory: LocalItemId, mut above: Option<LocalItemId>, place_of: &dyn Fn(&Item) -> Option<ItemPlace>| {
@@ -702,7 +702,7 @@ fn find_step_the_callers_facts_refuse(given: &SyncPlanInput, plan: &SyncPlan) ->
             return Some(format!("item {number} has a step though an upload of this folder left it"));
         }
         let (place_here, place_in_cloud) = (place_here(row), place_in_cloud(row));
-        let folded = |place: &ItemPlace| (place.parent_local_item_id, FoldedName::of(&place.name));
+        let folded = |place: &ItemPlace| (place.parent_local_item_id, FoldedName::of(&place.name, given.name_rule));
         if let SyncStep::Folder(FolderStep::RenameToConflictCopy { .. }) = step {
             let has_its_name = |other: &&Item| other.local_item_id != number && place_here.is_some_and(|place| [self::place_here(other), self::place_in_cloud(other)].into_iter().flatten().any(|other_place| folded(other_place) == folded(place)));
             let mut with_its_name = given.items.iter().filter(has_its_name).peekable();
@@ -919,16 +919,20 @@ pub(crate) fn visit_every_enumerated_input(mut visit: impl FnMut(&str, &SyncPlan
 
 /// The gate of the decisions between items: every set of rows of the enumeration, with
 /// what the caller says as facts of any item and of the folder, a directory in a directory,
-/// and two items of the cloud under names that fold to one.
+/// and two items of the cloud under names that fold to one; under each rule of names, by
+/// which two names that differ by case are one name or two.
 #[test]
 fn every_set_of_related_items_has_a_plan_that_can_proceed_whatever_the_caller_says() {
     let mut count = 0;
     let mut cannot_proceed: Vec<String> = Vec::new();
     visit_every_enumerated_input(|words, given| {
-        count += 1;
-        cannot_proceed.extend(find_what_cannot_proceed(given, &make_sync_plan(given)).map(|what| format!("{words}: {what}")));
+        for name_rule in [crate::folded_name::ONEDRIVES, konedrive_cloud::NameRule::NotUnique] {
+            let given = SyncPlanInput { name_rule, ..given.clone() };
+            count += 1;
+            cannot_proceed.extend(find_what_cannot_proceed(&given, &make_sync_plan(&given)).map(|what| format!("{words} ({name_rule:?}): {what}")));
+        }
     });
-    assert!(count > 80_000, "the enumeration lost its cells: {count}");
+    assert!(count > 160_000, "the enumeration lost its cells: {count}");
     assert!(cannot_proceed.is_empty(), "{} of {count} cannot proceed:\n{}", cannot_proceed.len(), cannot_proceed.join("\n"));
 }
 

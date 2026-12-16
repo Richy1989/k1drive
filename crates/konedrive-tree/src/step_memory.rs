@@ -541,7 +541,7 @@ pub(crate) fn list_taken_names(conn: &Connection, directory: LocalItemId) -> Res
 /// The rows of `step_memory` that hold an upload session whose empty file is at `place`.
 fn list_memories_with_empty_file_at(conn: &Connection, place: &ItemPlace) -> Result<Vec<(LocalItemId, ItemMemory)>, TreeError> {
     let at_place = "session_empty_file_parent_id = ?1 AND session_empty_file_folded_name = ?2 ORDER BY local_item_id";
-    list_memories(conn, at_place, &[place.parent_local_item_id.as_i64().into(), folded_name_value(&place.name)])
+    list_memories(conn, at_place, &[place.parent_local_item_id.as_i64().into(), folded_name_value(&place.name, crate::meta::name_rule(conn)?)])
 }
 
 /// [`StepMemory::list_empty_file_sessions`], inside the caller's transaction.

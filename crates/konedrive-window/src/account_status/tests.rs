@@ -1,5 +1,6 @@
 use konedrive_dbus::overall::{Reason, State};
 use konedrive_dbus::rows::Transfer;
+use konedrive_text::CloudService;
 use zbus::zvariant::OwnedObjectPath;
 
 use super::*;
@@ -236,4 +237,19 @@ fn under_what_needs_attention_the_line_says_what_the_sync_is_doing() {
     let status = AccountStatus::of(&record, NOW);
     assert_eq!(status.detail, "Getting your OneDrive ready");
     assert_eq!(status.text, "Getting your OneDrive ready: 500 items so far");
+}
+
+/// A Google Drive account says Google Drive where a OneDrive account says OneDrive.
+#[test]
+fn a_google_drive_account_names_google_drive() {
+    let google = |reason: Reason| {
+        let mut record = record(reason);
+        record.account.service = CloudService::GoogleDrive;
+        record
+    };
+    assert_eq!(AccountStatus::of(&google(Reason::SignedOut), NOW).headline, "Signed out of Google Drive");
+    assert_eq!(AccountStatus::of(&google(Reason::Unreachable), NOW).headline, "Can't reach Google Drive");
+    let mut full = google(Reason::QuotaFull);
+    full.queue.space_waiting_count = 2;
+    assert_eq!(AccountStatus::of(&full, NOW).attention, "Google Drive is full: 2 files wait for space");
 }

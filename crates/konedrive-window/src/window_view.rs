@@ -19,6 +19,10 @@ pub const MODE_CHOICE: &str = "modeChoice";
 pub const OWN_APPLICATION: &str = "ownApplication";
 /// The dialog that changes the app registration of the account shown.
 pub const APP_REGISTRATION: &str = "appRegistration";
+/// The dialog that adds a Google Drive: the app registration of the user's own it signs in with.
+pub const GOOGLE_DRIVE: &str = "googleDrive";
+/// The dialog that changes the app registration of the Google Drive account shown.
+pub const GOOGLE_REGISTRATION: &str = "googleRegistration";
 /// The window's own dialog where an account's folder is typed, when the desktop has no dialog
 /// to pick it with; for Use Another Folder, the second.
 pub const TYPED_FOLDER: &str = "typedFolder";
@@ -118,12 +122,13 @@ pub fn dialog_text(kind: &str, record: Option<&AccountRecord>, journal: &str) ->
             unsent_first(record, question)
         }
         ("disconnect", Some(record)) => {
+            let cloud = record.account.service.name();
             let question = if record.folder.path.is_empty() {
-                "KOneDrive signs out of this account and forgets it on this device. Nothing in OneDrive is deleted.".to_owned()
+                format!("KOneDrive signs out of this account and forgets it on this device. Nothing in {cloud} is deleted.")
             } else {
                 format!(
                     "KOneDrive stops syncing {} and signs out of the account. The files downloaded so far, and your own, stay there as \
-                     plain files; the rest are only in OneDrive. Nothing in OneDrive is deleted.",
+                     plain files; the rest are only in {cloud}. Nothing in {cloud} is deleted.",
                     record.folder.path
                 )
             };

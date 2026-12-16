@@ -1,6 +1,6 @@
 use konedrive_dbus::rows::{Change, KeptBack, KeptBackFiles, KeptBackReason};
 use konedrive_reason::Group;
-use konedrive_text::Client;
+use konedrive_text::{Client, CloudService};
 
 use super::formats::{human_bytes, local_time};
 
@@ -13,36 +13,40 @@ pub fn waiting_text(count: u32, bytes: u64) -> String {
     }
 }
 
-/// `sync status`'s `Waiting for space:` line, while OneDrive is full:
+/// `sync status`'s `Waiting for space:` line, while the account's `service` is full:
 /// `2029 files (42.0 GiB) — OneDrive is full`.
-pub fn space_waiting_text(count: u32, bytes: u64) -> String {
+pub fn space_waiting_text(count: u32, bytes: u64, service: CloudService) -> String {
     let files = if count == 1 { "1 file".to_owned() } else { format!("{count} files") };
-    format!("{files} ({}) — OneDrive is full", human_bytes(bytes))
+    format!("{files} ({}) — {} is full", human_bytes(bytes), service.name())
 }
 
 /// What `sync refresh` says of the quota it read: the free space and
-/// Graph's state, or that OneDrive is still full. Empty when none was read.
-pub fn quota_text(state: &str, free: u64, full: bool) -> String {
+/// the cloud's state, or that the account's `service` is still full, or that the drive has no
+/// limit. Empty when none was read.
+pub fn quota_text(state: &str, free: u64, full: bool, service: CloudService) -> String {
+    let name = service.name();
     if full {
-        return format!("OneDrive is full ({} free): free up space in OneDrive, then refresh again.\n", human_bytes(free));
+        return format!("{name} is full ({} free): free up space in {name}, then refresh again.\n", human_bytes(free));
     }
-    if state.is_empty() {
-        return String::new();
+    match state {
+        "" => return String::new(),
+        "unlimited" => return "The drive has no storage limit.\n".to_owned(),
+        _ => {}
     }
-    format!("OneDrive: {} free (quota {state}).\n", human_bytes(free))
+    format!("{name}: {} free (quota {state}).\n", human_bytes(free))
 }
 
 /// What a row's reason, or a `NotUploaded()` reason, means to a person: a
 /// reason as stored, or the key a summary lists it under. The sentence is
 /// the catalogue's (`konedrive-text`), as it is written there; a reason with
-/// no sentence is shown as it is.
-pub fn upload_reason_text(reason: &str) -> String {
-    konedrive_text::reasons::text(reason, Client::CommandLine, &human_bytes)
+/// no sentence is shown as it is. `service` is the account's.
+pub fn upload_reason_text(reason: &str, service: CloudService) -> String {
+    konedrive_text::reasons::text(reason, Client::CommandLine, service, &human_bytes)
 }
 
 /// A reason inside brackets, behind a path: a sentence has no full stop there.
-fn bracketed_reason_text(reason: &str) -> String {
-    let text = upload_reason_text(reason);
+fn bracketed_reason_text(reason: &str, service: CloudService) -> String {
+    let text = upload_reason_text(reason, service);
     match text.strip_suffix('.') {
         Some(sentence) if text != reason => sentence.to_owned(),
         _ => text,
@@ -51,8 +55,8 @@ fn bracketed_reason_text(reason: &str) -> String {
 
 /// A reason as the heading of its files: a sentence stands alone, and a reason with no
 /// sentence, shown as stored, keeps the colon of a heading.
-fn reason_heading_text(reason: &str) -> String {
-    let text = upload_reason_text(reason);
+fn reason_heading_text(reason: &str, service: CloudService) -> String {
+    let text = upload_reason_text(reason, service);
     if text == reason {
         format!("{text}:")
     } else {
@@ -61,8 +65,8 @@ fn reason_heading_text(reason: &str) -> String {
 }
 
 /// `sync upload-queue`: one line per change waiting to go up — its state, kind and
-/// path, how far an upload has got, and why it waits.
-pub fn upload_queue_text(rows: &[Change], more: bool, prefix: &str) -> String {
+/// path, how far an upload has got, and why it waits, in the words of the account's `service`.
+pub fn upload_queue_text(rows: &[Change], more: bool, prefix: &str, service: CloudService) -> String {
     if rows.is_empty() {
         return "Nothing is waiting to upload.\n".to_owned();
     }
@@ -74,7 +78,7 @@ pub fn upload_queue_text(rows: &[Change], more: bool, prefix: &str) -> String {
             out.push_str(&format!("  {percent}% of {}", human_bytes(*total)));
         }
         if !reason.is_empty() {
-            out.push_str(&format!("  ({})", bracketed_reason_text(reason)));
+            out.push_str(&format!("  ({})", bracketed_reason_text(reason, service)));
         }
         if state == "retry" && *next_try > 0 {
             out.push_str(&format!("  next try {}", local_time(*next_try)));
@@ -107,8 +111,8 @@ pub type ReasonFiles = (String, KeptBackFiles);
 
 /// `sync not-uploaded`: what stays on this computer, and why — each group,
 /// its reasons with their counts, then `files` for the reasons whose files
-/// were asked for.
-pub fn not_uploaded_text(summary: &[KeptBackReason], files: &[ReasonFiles], prefix: &str) -> String {
+/// were asked for, in the words of the account's `service`.
+pub fn not_uploaded_text(summary: &[KeptBackReason], files: &[ReasonFiles], prefix: &str, service: CloudService) -> String {
     if summary.is_empty() {
         return "Everything here is uploaded or waits to be.\n".to_owned();
     }
@@ -120,14 +124,14 @@ pub fn not_uploaded_text(summary: &[KeptBackReason], files: &[ReasonFiles], pref
             group_shown = Some(group);
         }
         let size = if *bytes > 0 { format!(", {}", human_bytes(*bytes)) } else { String::new() };
-        out.push_str(&format!("  {count}{size}: {}\n", upload_reason_text(reason)));
+        out.push_str(&format!("  {count}{size}: {}\n", upload_reason_text(reason, service)));
     }
     for (reason, KeptBackFiles { items, total }) in files {
-        out.push_str(&format!("\n{}\n", reason_heading_text(reason)));
+        out.push_str(&format!("\n{}\n", reason_heading_text(reason, service)));
         for KeptBack { path, reason: why } in items {
             out.push_str(&format!("  {path}"));
             if why != reason {
-                out.push_str(&format!("  ({})", bracketed_reason_text(why)));
+                out.push_str(&format!("  ({})", bracketed_reason_text(why, service)));
             }
             out.push('\n');
         }

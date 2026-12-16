@@ -77,6 +77,7 @@ impl Daemon {
                     id: account.id().await?,
                     label: account.label().await?,
                     email: account.email().await?,
+                    service: crate::read::service_of(&account).await?,
                     path: path.clone(),
                 })
             };
@@ -130,8 +131,9 @@ impl Daemon {
             let read = async {
                 let sync = self.sync(&path).await?;
                 let root = sync.folder.path().await?;
-                let label = self.account(&path).await?.label().await?;
-                zbus::Result::Ok(Folder { root, label, sync })
+                let account = self.account(&path).await?;
+                let (label, service) = (account.label().await?, crate::read::service_of(&account).await?);
+                zbus::Result::Ok(Folder { root, label, service, sync })
             };
             match read.await {
                 Ok(folder) => {
@@ -207,6 +209,8 @@ pub(crate) fn wanted(option: Option<&str>) -> Option<(&str, Source)> {
 pub(crate) struct Folder {
     pub(crate) root: String,
     pub(crate) label: String,
+    /// The service of the folder's account.
+    pub(crate) service: konedrive_text::CloudService,
     pub(crate) sync: FolderProxies<'static>,
 }
 

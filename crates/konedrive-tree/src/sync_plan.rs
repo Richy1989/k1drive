@@ -34,6 +34,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use konedrive_cloud::NameRule;
 use konedrive_fs::directory_entry_name::check_directory_entry_name;
 use konedrive_reason::Reason;
 
@@ -199,6 +200,9 @@ pub struct SyncPlanInput {
     /// A listing is being written into the rows
     /// ([`ItemStore::find_listing_under_way`](crate::ItemStore::find_listing_under_way)).
     pub is_listing_under_way: bool,
+    /// How the cloud tells names of one directory apart: what the plan folds every name by
+    /// ([`FoldedName`](crate::FoldedName)), the store's rule.
+    pub name_rule: NameRule,
     pub is_cloud_full: bool,
     /// This computer's name, as a conflict copy's name holds it
     /// ([`conflict_copy_name::make_conflict_copy_name`]).
@@ -544,6 +548,7 @@ fn describe_item<'a>(input: &SyncPlanInput, items: &PlanItems<'_>, item: &'a Ite
         item,
         folder_visibility,
         is_listing_under_way: input.is_listing_under_way,
+        name_rule: input.name_rule,
         has_running_step: input.items_with_running_step.contains(&id),
         is_open_for_writing: input.items_open_for_writing.contains(&id),
         is_pinned: input.pinned_items.contains(&id),
@@ -631,7 +636,7 @@ impl SyncPlan {
 /// whose removal frees its name. The waits are followed to their ends (6) last, over the
 /// answers as they then stand.
 pub fn make_sync_plan(input: &SyncPlanInput) -> SyncPlan {
-    let items = PlanItems::of(&input.items);
+    let items = PlanItems::of(&input.items, input.name_rule);
     let cases = describe_items(input, &items);
     let mut answers = ItemAnswers::of(&cases);
     answers.overrule(tried_step::hold_steps_until_next_try(&input.next_tries, input.now, &answers));

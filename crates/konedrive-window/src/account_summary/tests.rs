@@ -19,13 +19,15 @@ fn list(paths: &[&str]) -> AccountList {
 
 #[test]
 fn a_onedrive_is_nearly_full_from_nine_tenths_and_full_at_its_total() {
-    assert_eq!(quota_level(0, 0, false), QuotaLevel::Unknown);
-    assert_eq!(quota_level(412 * GIB, 1024 * GIB, false), QuotaLevel::Normal);
-    assert_eq!(quota_level(921 * GIB, 1024 * GIB, false), QuotaLevel::Normal, "just under nine tenths");
-    assert_eq!(quota_level(922 * GIB, 1024 * GIB, false), QuotaLevel::NearlyFull);
-    assert_eq!(quota_level(1024 * GIB, 1024 * GIB, false), QuotaLevel::Full);
-    assert_eq!(quota_level(2 * GIB, 1024 * GIB, true), QuotaLevel::Full, "an upload found no room");
-    assert_eq!(quota_level(0, 0, true), QuotaLevel::Full, "the daemon's word, with no total known yet");
+    assert_eq!(quota_level(0, 0, false, false), QuotaLevel::Unknown);
+    assert_eq!(quota_level(412 * GIB, 1024 * GIB, false, false), QuotaLevel::Normal);
+    assert_eq!(quota_level(921 * GIB, 1024 * GIB, false, false), QuotaLevel::Normal, "just under nine tenths");
+    assert_eq!(quota_level(922 * GIB, 1024 * GIB, false, false), QuotaLevel::NearlyFull);
+    assert_eq!(quota_level(1024 * GIB, 1024 * GIB, false, false), QuotaLevel::Full);
+    assert_eq!(quota_level(2 * GIB, 1024 * GIB, false, true), QuotaLevel::Full, "an upload found no room");
+    assert_eq!(quota_level(0, 0, false, true), QuotaLevel::Full, "the daemon's word, with no total known yet");
+    assert_eq!(quota_level(5 * GIB, 0, true, false), QuotaLevel::Unlimited, "a drive with no limit");
+    assert_eq!(quota_level(5 * GIB, 0, true, true), QuotaLevel::Full, "the daemon's word holds there too");
 }
 
 #[test]
@@ -68,6 +70,18 @@ fn every_account_says_its_state_what_needs_the_user_and_its_space() {
     assert_eq!(second.label, "bbbbbbbbbbbb", "the id stands for a name not set");
     assert_eq!(second.quota_level, QuotaLevel::Unknown);
     assert_eq!((second.quota_part, second.quota_used.as_str(), second.quota_left.as_str()), (0.0, "", ""));
+}
+
+/// A drive with no limit shows the space it uses and no bar.
+#[test]
+fn a_drive_with_no_limit_says_the_space_it_uses_alone() {
+    let mut list = list(&[FIRST]);
+    let record = list.record_mut(FIRST).unwrap();
+    record.account.quota_used = 5 * GIB;
+    record.account.quota_state = UNLIMITED.into();
+    let summary = summary(list.record(FIRST).unwrap(), 0);
+    assert_eq!(summary.quota_level, QuotaLevel::Unlimited);
+    assert_eq!((summary.quota_part, summary.quota_used.as_str(), summary.quota_left.as_str()), (0.0, "5.00 GiB", ""));
 }
 
 /// An upload that found no room makes OneDrive full whatever its sizes say; the bar still shows

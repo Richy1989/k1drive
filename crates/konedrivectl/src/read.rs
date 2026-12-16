@@ -2,6 +2,7 @@
 
 use konedrive_dbus::accounts::{AccountProxy, FolderProxies};
 use konedrive_dbus::Refusal;
+use konedrive_text::CloudService;
 use konedrivectl::text::accounts::AccountRow;
 use konedrivectl::text::status::{AccountStatus, FolderStatus, LocalScan};
 use konedrivectl::text::transfers::{QueueTotals, TransferSummary};
@@ -44,6 +45,12 @@ async fn decided<T>(read: impl std::future::Future<Output = zbus::Result<T>>) ->
     }
 }
 
+/// The service of `account`: OneDrive from a daemon that has no `Service`, or says one this
+/// build does not know.
+pub(crate) async fn service_of(account: &AccountProxy<'_>) -> zbus::Result<CloudService> {
+    Ok(said(account.service()).await.map(|word| CloudService::from_word(&word).unwrap_or_default())?)
+}
+
 /// How many changes an account that waits to switch to read-only has still to send
 /// (`Account.ReadOnlyWanted`, `Account.UnsentBeforeReadOnly`); `None` with no such wish.
 pub(crate) async fn read_only_wish(account: &AccountProxy<'_>) -> zbus::Result<Option<u64>> {
@@ -58,6 +65,7 @@ pub(crate) async fn account_status(daemon: &Daemon, path: &OwnedObjectPath) -> z
     let account = daemon.account(path).await?;
     let FolderProxies { folder, transfers, .. } = daemon.sync(path).await?;
     Ok(AccountStatus {
+        service: service_of(&account).await?,
         label: served(account.label()).await?,
         state: served(account.state()).await?,
         mode: served(account.mode()).await?,
@@ -77,6 +85,7 @@ pub(crate) async fn account_status(daemon: &Daemon, path: &OwnedObjectPath) -> z
 pub(crate) async fn account_row(daemon: &Daemon, path: &OwnedObjectPath) -> zbus::Result<AccountRow> {
     let (account, sync) = (daemon.account(path).await?, daemon.sync(path).await?);
     Ok(AccountRow {
+        service: service_of(&account).await?,
         id: account.id().await?,
         label: account.label().await?,
         email: account.email().await?,
@@ -103,6 +112,7 @@ pub(crate) async fn folder_status(daemon: &Daemon, path: &OwnedObjectPath) -> zb
         }),
     };
     Ok(FolderStatus {
+        service: service_of(&account).await?,
         path: said(folder.path()).await?,
         state: served(folder.state()).await?,
         last_error: said(folder.last_error()).await?,

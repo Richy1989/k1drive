@@ -20,7 +20,9 @@
 //!    log is attached to it (`Report::activity`, `Activity::attach`, off the runtime's
 //!    threads) and the store's `last_checked` put into `state`: the listing's cycle
 //!    prunes the log through the store, and the bus shows the time before the first cycle
-//!    ends;
+//!    ends. Then the store's rule of names is written (`TreeStore::set_name_rule`, the
+//!    drive's `CloudCapabilities::name_rule`): it folds every name by it, from the first
+//!    row the mount writes;
 //! 2. `decide_check_drive`: the drive for the check at start;
 //! 3. the leaf state made (`SyncPlanWake`, `RunningSteps`, `PublishedPlan`), then the
 //!    mount built (`mount::ItemMount::build`: inside it the check at start; read-only) and
@@ -58,6 +60,7 @@
 //! **Tested without the rest:**
 // test: the_drive_for_the_check_is_the_stores_else_the_recorded_else_the_accounts
 // test: a_folder_whose_drive_is_not_known_is_not_mounted
+// test: the_store_takes_the_drives_rule_of_names_at_the_start_before_the_drive_is_checked
 // test: a_folder_that_keeps_its_parts_opens_no_store_runs_no_check_builds_no_mount_and_asks_for_no_full_listing
 // test: the_holds_that_stand_at_the_start_are_set_before_the_first_plan
 // test: a_start_that_microsoft_does_not_answer_holds_what_can_wait_from_the_first_plan
@@ -308,7 +311,8 @@ pub(crate) struct RefusedStart {
 /// **On refusal**, by the stage that failed:
 ///
 /// - 0 fails nothing: a session that cannot be cancelled is logged.
-/// - 1: the store cannot be opened — `Store`. Nothing to undo. The attach of the activity
+/// - 1: the store cannot be opened — `Store`, nothing to undo; its rule of names cannot be
+///   written — `Store`, the activity log detached and the store dropped. The attach of the activity
 ///   log and the read of `last_checked` fail nothing: a warning, and the time stays 0.
 /// - 2: the read of the store's own drive fails — `Store`; no drive is known —
 ///   `DriveNotKnown`. The activity log is detached and the store dropped.
@@ -344,6 +348,11 @@ pub(crate) async fn start_folder_sync(input: FolderStartInput) -> Result<Started
     };
     let refuse = |refusal: StartRefusal| RefusedStart { refusal, rebuild_loss, kept: None };
     attach_activity_log(&input, &store).await;
+    let name_rule = input.drive.capabilities().name_rule;
+    if let Err(error) = store.call(move |store| store.set_name_rule(name_rule)).await {
+        let_go_of_store(&input.report, store).await;
+        return Err(refuse(StartRefusal::Store(format!("the rule of names of the tree store cannot be written: {error}"))));
+    }
 
     let store_drive = match store.call(|store| store.drive_id()).await {
         Ok(store_drive) => store_drive.and_then(DriveId::new),
@@ -542,7 +551,7 @@ async fn cancel_upload_sessions_of_old_store(tree_db: &Path, drive: &dyn CloudDr
         return;
     }
     // All at once, and dropped together at the bound: no request outlives this function.
-    let sessions: Vec<UploadSession> = sessions.into_iter().map(|address| UploadSession { address, expires_at: None }).collect();
+    let sessions: Vec<UploadSession> = sessions.into_iter().map(|address| UploadSession { address, expires_at: None, size: None }).collect();
     let cancels = futures_util::future::join_all(sessions.iter().map(|session| drive.cancel_upload(session)));
     match tokio::time::timeout(OLD_SESSIONS_CANCELLED_WITHIN, cancels).await {
         Ok(cancelled) => {

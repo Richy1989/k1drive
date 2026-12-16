@@ -19,7 +19,7 @@ use url::Url;
 use wiremock::matchers::any;
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
-use konedrive_onedrive::drive::item::format_graph_time;
+use konedrive_cloud::timestamps::format_rfc3339;
 use konedrive_onedrive::drive::{DriveClient, RetryPolicy};
 use konedrive_onedrive::quickxor::QuickXor;
 use konedrive_oauth::token::StaticToken;
@@ -420,10 +420,10 @@ impl Cloud {
             "eTag": item.item_tag,
             "cTag": item.content_tag,
             "size": item.size,
-            "fileSystemInfo": { "lastModifiedDateTime": format_graph_time(item.mtime) },
+            "fileSystemInfo": { "lastModifiedDateTime": format_rfc3339(item.mtime) },
         });
         if let Some(created) = self.created.get(&item.id) {
-            value["createdDateTime"] = json!(format_graph_time(*created));
+            value["createdDateTime"] = json!(format_rfc3339(*created));
         }
         match &item.parent {
             Some(parent) => value["parentReference"] = json!({ "id": parent, "driveId": self.drive_id.as_deref().unwrap_or("D") }),
@@ -551,7 +551,7 @@ impl Cloud {
             ("GET", ["me", "drive", "root", "subscriptions", "socketIo"]) => {
                 let mut body = json!({ "id": "sub", "notificationUrl": self.socket_url });
                 if let Some(lifetime) = self.socket_lifetime {
-                    body["expirationDateTime"] = json!(format_graph_time(crate::clock::unix_now() + lifetime));
+                    body["expirationDateTime"] = json!(format_rfc3339(crate::clock::unix_now() + lifetime));
                 }
                 ResponseTemplate::new(200).set_body_json(body)
             }
@@ -616,7 +616,7 @@ impl Cloud {
             entry.name = name;
             entry.item_tag = item_tag;
             if let Some(time) = body["fileSystemInfo"]["lastModifiedDateTime"].as_str() {
-                entry.mtime = konedrive_onedrive::drive::item::parse_graph_time(time).unwrap_or(0);
+                entry.mtime = konedrive_cloud::timestamps::parse_rfc3339(time).unwrap_or(0);
             }
         }
         if moved {
@@ -662,7 +662,7 @@ impl Cloud {
             return error(400, "invalidRequest");
         }
         let size = 0;
-        let mtime = body["item"]["fileSystemInfo"]["lastModifiedDateTime"].as_str().and_then(konedrive_onedrive::drive::item::parse_graph_time).unwrap_or(0);
+        let mtime = body["item"]["fileSystemInfo"]["lastModifiedDateTime"].as_str().and_then(konedrive_cloud::timestamps::parse_rfc3339).unwrap_or(0);
         self.counter += 1;
         let sid = format!("s{}", self.counter);
         if let Target::New { parent, name } = &target {

@@ -32,7 +32,7 @@ use serde_json::json;
 use url::Url;
 
 use super::error::{classify, Kind, Status};
-use super::item::parse_graph_time;
+use konedrive_cloud::timestamps::parse_rfc3339;
 use super::send::{Auth, Bound, Throttle};
 use super::write::{error_from, file_system_info, item_from, ItemChange, WriteError};
 use super::{DriveClient, DriveItem, API_TIMEOUT, UPLOAD_REQUEST_TIMEOUT};
@@ -112,7 +112,7 @@ struct ProgressBody {
 
 impl ProgressBody {
     fn expires(&self) -> Option<i64> {
-        self.expiration_date_time.as_deref().and_then(parse_graph_time)
+        self.expiration_date_time.as_deref().and_then(parse_rfc3339)
     }
 
     /// The start of the first missing range (`"26-"`, `"12345-55232"`):
@@ -169,7 +169,7 @@ impl DriveClient {
             .map_err(|e| WriteError::Transient(format!("an unreadable upload session from Graph: {}", e.without_url()).into()))?;
         Ok(UploadSession {
             url: session.upload_url,
-            expires: session.expiration_date_time.as_deref().and_then(parse_graph_time),
+            expires: session.expiration_date_time.as_deref().and_then(parse_rfc3339),
         })
     }
 

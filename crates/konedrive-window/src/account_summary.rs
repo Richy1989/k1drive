@@ -1,5 +1,5 @@
 //! Every account as it is now, in a few facts: who it is, the state of its sync, what needs the
-//! user and how full its OneDrive is ([`summary`]). The sidebar lists them; the head of the page
+//! user and how full its drive is ([`summary`]). The sidebar lists them; the head of the page
 //! shows the one chosen.
 
 use slint::Color;
@@ -12,11 +12,17 @@ use crate::{data_size, issues_view, AccountSummary, QuotaLevel};
 /// The share of the space used from which a OneDrive is nearly full.
 const NEARLY_FULL: f64 = 0.9;
 
-/// How full a OneDrive is that uses `used` bytes of `total`, 0 while the total is not known;
-/// `full` is the daemon's word that an upload found no room, which holds whatever the numbers say.
-pub fn quota_level(used: u64, total: u64, full: bool) -> QuotaLevel {
+/// `QuotaState` of a drive with no storage limit.
+pub(crate) const UNLIMITED: &str = "unlimited";
+
+/// How full a drive is that uses `used` bytes of `total`, 0 while the total is not known or
+/// where the drive has no limit (`unlimited`); `full` is the daemon's word that an upload found
+/// no room, which holds whatever the numbers say.
+pub fn quota_level(used: u64, total: u64, unlimited: bool, full: bool) -> QuotaLevel {
     if full || (total > 0 && used >= total) {
         QuotaLevel::Full
+    } else if unlimited {
+        QuotaLevel::Unlimited
     } else if total == 0 {
         QuotaLevel::Unknown
     } else if used as f64 >= total as f64 * NEARLY_FULL {
@@ -60,12 +66,16 @@ pub fn summary(record: &AccountRecord, now: i64) -> AccountSummary {
     let (initial, color) = avatar(record.label());
     let used = record.account.quota_used;
     let total = record.account.quota_total;
+    let unlimited = record.account.quota_state == UNLIMITED;
     // The bar says what the sizes under it say, also when the daemon calls OneDrive full first.
     let quota_part = if total > 0 { (used as f64 / total as f64).clamp(0.0, 1.0) as f32 } else { 0.0 };
     let size = |bytes: u64| if total > 0 { data_size::text(bytes) } else { String::new() };
+    // A drive with no limit has the space used and nothing left to say.
+    let used_text = if unlimited && total == 0 { data_size::text(used) } else { size(used) };
     AccountSummary {
         id: record.id.as_str().into(),
         label: record.label().into(),
+        service: record.account.service.name().into(),
         email: record.account.email.as_str().into(),
         initial: initial.into(),
         color,
@@ -73,9 +83,9 @@ pub fn summary(record: &AccountRecord, now: i64) -> AccountSummary {
         icon: icon(status.state).into(),
         headline: status.headline.into(),
         issues: issues_view::badge(Some(record)),
-        quota_level: quota_level(used, total, record.queue.quota_full),
+        quota_level: quota_level(used, total, unlimited, record.queue.quota_full),
         quota_part,
-        quota_used: size(used).into(),
+        quota_used: used_text.into(),
         quota_left: size(total.saturating_sub(used)).into(),
     }
 }

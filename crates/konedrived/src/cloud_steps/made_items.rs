@@ -57,7 +57,8 @@ impl MadeItems {
     /// [`decide_made_item_fate`], and removes what was made (`remove_item`, guarded by
     /// the item tag of the answer; `remove_directory`, for
     /// a directory: unguarded, and it takes only what this step made — a directory is
-    /// adopted as the step's own only when it is empty, `lost_answers`) or asks for a
+    /// adopted as the step's own only when it is empty or has the id the step asked for,
+    /// `lost_answers`) or asks for a
     /// cycle. Called with NO lock held: the tree lock of the
     /// commit was let go. Answers `MadeItemRemoved` for an item removed or found gone,
     /// `MadeItemLeft` for a removal the cloud did not carry out (another changed it

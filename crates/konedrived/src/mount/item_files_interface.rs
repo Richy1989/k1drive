@@ -353,13 +353,13 @@ pub(crate) enum FilesRefusal {
     #[error("not inside this folder")]
     OutsideFolder(PathBuf),
     /// A file or directory that is not in the cloud yet, or a name the folder does not have.
-    #[error("not in OneDrive")]
+    #[error("not in the cloud yet")]
     NotInCloud,
     #[error("{0}")]
     Io(String),
     /// A download was asked for while the cloud asks the account to wait: nothing is
     /// downloaded until the wait, of which this many seconds are left, is over.
-    #[error("OneDrive asked to wait: {seconds_left} s left, and nothing is downloaded until then")]
+    #[error("the cloud asked to wait: {seconds_left} s left, and nothing is downloaded until then")]
     ThrottleWait { seconds_left: u32 },
 }
 

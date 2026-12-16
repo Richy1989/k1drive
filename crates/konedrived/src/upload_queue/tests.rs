@@ -41,6 +41,8 @@ fn agreed_file() -> Item {
         confirmed_at_count: 0,
         unsent_since: Some(3),
         is_executable: false,
+        duplicate_number: None,
+        cloud_web_link_extension: None,
     }
 }
 

@@ -165,7 +165,7 @@ fn a_registration_refused_for_another_accounts_files_says_whose_they_are() {
     assert!(not_empty.starts_with("/home/u/Old is not empty."), "{not_empty}");
     assert!(!not_empty.contains("another OneDrive account"), "{not_empty}");
     let foreign = told("org.konedrive.Error.ForeignFolder");
-    assert!(foreign.starts_with("/home/u/Old holds the files of another OneDrive account's folder"), "{foreign}");
+    assert!(foreign.starts_with("/home/u/Old holds the files of another account's folder"), "{foreign}");
     assert!(foreign.contains("sign the account in first (`konedrivectl login`)"), "{foreign}");
 }
 

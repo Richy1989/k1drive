@@ -419,7 +419,7 @@ fn an_item_not_shown_is_found_at_its_name_as_cloud_compares_names() {
     show_listed_file(&mut store, "F", "A", "IT.txt", "h1");
     write_listing_of_changes(&mut store, &[not_placed(listed_directory("N", "A", "IT", "e-N"))]);
     let notebook = bound(&mut store, "N");
-    let at = |store: &mut TreeStore, directory: LocalItemId, name: &str| ids(&store.item_store().reader().list_items_not_shown_at(directory, &FoldedName::of(OsStr::new(name))).unwrap());
+    let at = |store: &mut TreeStore, directory: LocalItemId, name: &str| ids(&store.item_store().reader().list_items_not_shown_at(directory, &FoldedName::of(OsStr::new(name), crate::folded_name::ONEDRIVES)).unwrap());
 
     assert_eq!(at(&mut store, a, "IT"), [notebook.local_item_id]);
     assert_eq!(at(&mut store, a, "it"), [notebook.local_item_id], "as OneDrive compares names");

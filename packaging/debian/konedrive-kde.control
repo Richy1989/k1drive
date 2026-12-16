@@ -12,5 +12,5 @@ Description: KOneDrive for KDE Plasma: the Dolphin plugins
  Two Dolphin plugins for the KOneDrive folder: an emblem on each file that
  shows whether it is online-only, downloading, downloaded or kept on this
  device, or has a change waiting to be uploaded, and "Always Keep on This
- Device", "Free Up Space" and "Open in OneDrive" in its context menu. Neither
- plugin opens a file in the folder.
+ Device", "Free Up Space" and "Open in OneDrive" or "Open in Google Drive" in
+ its context menu. Neither plugin opens a file in the folder.

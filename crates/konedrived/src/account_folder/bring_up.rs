@@ -13,14 +13,16 @@ use super::persisted::Persisted;
 use crate::config::AccountHold;
 use crate::status::folder_trouble::FolderTrouble;
 use super::{SyncError, SyncService};
+use crate::cloud_service::CloudService;
+use crate::cloud_service::ForService;
 use crate::account::state::SignInState;
 use crate::folder::root::{self, SyncRoot};
 
-/// Refuses for an account that takes no folder now.
-fn check_standing(folder: &Folder) -> Result<(), SyncError> {
+/// Refuses for an account of `service` that takes no folder now.
+fn check_standing(folder: &Folder, service: CloudService) -> Result<(), SyncError> {
     match &folder.standing {
         Standing::Active => Ok(()),
-        Standing::HeldBack(hold) => Err(SyncError::HeldBack(FolderTrouble::HeldBack { hold: hold.clone() }.to_string())),
+        Standing::HeldBack(hold) => Err(SyncError::HeldBack(FolderTrouble::HeldBack { hold: hold.clone() }.said(service).to_string())),
         Standing::Retiring { .. } => Err(SyncError::Removing),
     }
 }
@@ -58,7 +60,7 @@ impl SyncService {
     /// A registration inside its change: refused before anything is touched, or made.
     async fn register_in(&self, stopped: &mut Stopped<'_>, path: &Path) -> Result<(), SyncError> {
         self.restore_in(stopped).await;
-        check_standing(stopped.folder())?;
+        check_standing(stopped.folder(), self.service())?;
         self.require_sign_in()?;
         check_absent(stopped.folder())?;
         if self.wiring.cloud.is_none() {
@@ -75,7 +77,7 @@ impl SyncService {
     /// `LastError` says why, and a registration is refused the same way. The folder it
     /// records is held as recorded, for a Forget.
     pub(crate) async fn hold_back(&self, hold: &AccountHold) {
-        tracing::warn!("{}", FolderTrouble::HeldBack { hold: hold.clone() });
+        tracing::warn!("{}", FolderTrouble::HeldBack { hold: hold.clone() }.said(self.service()));
         let mut stopped = self.change().await;
         stopped.folder_mut().standing = Standing::HeldBack(hold.clone());
         self.restore_in(&mut stopped).await;
@@ -239,7 +241,7 @@ impl SyncService {
             self.record_folder(None);
             return;
         };
-        self.record_folder(Some(&persisted.to_config()));
+        self.record_folder(Some(&persisted.to_config(self.wiring.persist.service)));
         let (record, down) = self.recorded(persisted).await;
         stopped.folder_mut().is = Is::Down(record, down);
     }
@@ -250,7 +252,7 @@ impl SyncService {
         let Some(record) = stopped.folder().record().cloned() else { return };
         if let Err(down) = self.source_brought_back(&stopped.folder().is) {
             if let Some(trouble) = down.trouble(&record.root) {
-                tracing::error!("{trouble}");
+                tracing::error!("{}", trouble.said(self.service()));
             }
             stopped.folder_mut().is = Is::Down(record, down);
             return;
@@ -276,7 +278,7 @@ impl SyncService {
             carried.is_none().then(|| FolderTrouble::NoRootId { path: path.clone() })
         };
         if let Some(why) = stands {
-            tracing::error!("{why}");
+            tracing::error!("{}", why.said(self.service()));
             stopped.folder_mut().is = Is::Down(record, Down::Failed { why });
             return;
         }
@@ -284,7 +286,7 @@ impl SyncService {
             Ok(root) => self.come_up(stopped, root, false).await,
             Err(e) => {
                 let why = FolderTrouble::RootNotRegistered { path: path.clone(), detail: SyncError::from(e).to_string() };
-                tracing::error!("{why}");
+                tracing::error!("{}", why.said(self.service()));
                 stopped.folder_mut().is = Is::Down(record, Down::Failed { why });
             }
         }
@@ -294,7 +296,7 @@ impl SyncService {
     /// with a `source` that was read, does. A folder held with a `source` that could not
     /// be read never comes up on a guess: `config.toml` says — the file as it is now, read
     /// again, so that a word corrected while the daemon runs counts — and a word that is
-    /// still not `"onedrive"`, a file that cannot be read now, or one that no longer
+    /// still not the account's service's, a file that cannot be read now, or one that no longer
     /// records the folder, leaves it down.
     fn source_brought_back(&self, is: &Is) -> Result<(), Down> {
         let Is::Down(record, Down::UnreadSource { written }) = is else { return Ok(()) };

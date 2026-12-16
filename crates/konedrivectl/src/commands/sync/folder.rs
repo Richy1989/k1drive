@@ -3,6 +3,7 @@
 
 use anyhow::{bail, Context as _};
 use konedrive_dbus::accounts::FolderProxies;
+use konedrive_text::CloudService;
 use konedrivectl::text::files::{conflicts_text, free_up_text};
 use konedrivectl::text::folder as said;
 use konedrivectl::text::formats::{parse_duration, NOT_ABSOLUTE, NOT_UTF8_PATH};
@@ -26,6 +27,7 @@ pub(super) async fn folder_command(
 ) -> anyhow::Result<()> {
     let tag = chosen.tag();
     let prefix = chosen.prefix();
+    let service = chosen.account.service;
     // For the calls answered only once the work is done: no answer limit.
     let unlimited_folder = async || daemon.unlimited_folder(&chosen.account.path).await;
     match command {
@@ -38,7 +40,7 @@ pub(super) async fn folder_command(
         }
         FolderCmd::Forget { yes } => {
             // Never refused for what is unsent: the user is told what stays only here, and may leave it.
-            warn_of_unsent_changes(proxy, yes).await?;
+            warn_of_unsent_changes(proxy, yes, service).await?;
             explained(chosen, proxy, SyncAction::Forget, unlimited_folder().await?.unregister().await).await?;
             println!("{tag}{}", said::FORGOTTEN);
             fail_if_folder_unhealthy(proxy).await?;
@@ -46,32 +48,32 @@ pub(super) async fn folder_command(
         FolderCmd::Skipped => {
             if proxy.folder.path().await?.is_empty() {
                 println!("{}", said::NO_FOLDER);
-            } else if proxy.folder.source().await? != "onedrive" {
-                println!("{}", said::NOT_ONEDRIVE);
+            } else if CloudService::from_word(&proxy.folder.source().await?).is_none() {
+                println!("{}", said::not_connected_text(service));
             } else {
                 // Read before `Skipped()` itself: a listing that finishes in between means
                 // only that the list is a little more complete than the note says.
                 let listing = proxy.folder.state().await? == "listing";
                 let skipped = explained(chosen, proxy, SyncAction::Skipped, proxy.folder.skipped().await).await?;
-                print!("{}", said::skipped_text(&skipped, listing));
+                print!("{}", said::skipped_text(&skipped, listing, service));
             }
         }
         FolderCmd::Refresh => {
             explained(chosen, proxy, SyncAction::Refresh, unlimited_folder().await?.refresh().await).await?;
-            println!("{tag}{}", said::REFRESHED);
+            println!("{tag}{}", said::refreshed_text(service));
             // `Refresh` read the quota again, the account's one: what it read.
             let account = daemon.account(&chosen.account.path).await?;
             let (state, free) = (account.quota_state().await?, account.quota_remaining().await?);
-            print!("{}", quota_text(&state, free, proxy.queue.quota_full().await?));
+            print!("{}", quota_text(&state, free, proxy.queue.quota_full().await?, service));
         }
         FolderCmd::Activity { limit } => {
             let events = explained(chosen, proxy, SyncAction::Activity, proxy.activity.recent(limit).await).await?;
-            print!("{}", said::activity_text(&events));
+            print!("{}", said::activity_text(&events, service));
         }
         FolderCmd::Transfers => {
             let summary = read::transfer_summary(proxy).await?;
             let (downloads, uploads) = (proxy.transfers.downloads().await?, proxy.transfers.uploads().await?);
-            print!("{}", transfers_text(&summary, &downloads, &uploads));
+            print!("{}", transfers_text(&summary, &downloads, &uploads, service));
         }
         FolderCmd::UploadQueue { all } => {
             let limit = if all { 0 } else { UPLOAD_QUEUE_SHOWN + 1 };
@@ -81,7 +83,7 @@ pub(super) async fn folder_command(
                 rows.truncate(UPLOAD_QUEUE_SHOWN as usize);
             }
             println!("{}", uploading_line(&read::transfer_summary(proxy).await?));
-            print!("{}", upload_queue_text(&rows, more, &prefix));
+            print!("{}", upload_queue_text(&rows, more, &prefix, service));
         }
         FolderCmd::Pause { duration } => {
             let seconds = match duration.as_deref() {
@@ -110,7 +112,7 @@ pub(super) async fn folder_command(
                     on
                 }
             };
-            println!("{tag}{}", said::thumbnails_text(on));
+            println!("{tag}{}", said::thumbnails_text(on, service));
         }
         FolderCmd::FreeSpace { gigabytes } => {
             let kept_free = match gigabytes {
@@ -132,11 +134,11 @@ pub(super) async fn folder_command(
                 let result = proxy.queue.not_uploaded_files(&row.reason, limit).await;
                 files.push((row.reason.clone(), explained(chosen, proxy, action, result).await?));
             }
-            print!("{}", not_uploaded_text(&summary, &files, &prefix));
+            print!("{}", not_uploaded_text(&summary, &files, &prefix, service));
         }
         FolderCmd::Conflicts => {
             let conflicts = explained(chosen, proxy, SyncAction::Conflicts, proxy.conflicts.list().await).await?;
-            print!("{}", conflicts_text(&conflicts));
+            print!("{}", conflicts_text(&conflicts, service));
         }
         FolderCmd::Dismiss { path } => {
             // As the daemon recorded it: made absolute, never resolved. The file may be gone,
@@ -207,17 +209,17 @@ async fn ignore(daemon: &Daemon, chosen: &Chosen, proxy: &FolderProxies<'_>, act
 /// Before a Forget and before the removal of an account, neither of which is refused for
 /// what is unsent: reads how many changes made here are not sent
 /// (`UploadQueue.UnsentCount()`, answered for a folder in any state) and, when it is not
-/// 0, says "N changes were not sent to OneDrive and will stay only on this computer" and
+/// 0, says "N changes were not uploaded to OneDrive and will stay only on this computer" and
 /// asks whether to go on; with `is_asking_skipped` — the command's `--yes` — it says it
 /// and goes on unasked, as a script needs. `Ok` when the caller goes on, at once for
 /// 0; a "no" is the error `Declined`, which ends the command with status 1. A count that cannot be read is said, and asked about too. The question is asked of
 /// a terminal alone: with an input that is none (a script, a pipe, a loop that reads a
 /// list) nothing is read from it and the command fails, naming `--yes`; so does an input
 /// that ends with no answer. The texts and the two decisions are `text::folder`'s.
-pub(crate) async fn warn_of_unsent_changes(proxy: &FolderProxies<'_>, is_asking_skipped: bool) -> anyhow::Result<()> {
+pub(crate) async fn warn_of_unsent_changes(proxy: &FolderProxies<'_>, is_asking_skipped: bool, service: CloudService) -> anyhow::Result<()> {
     use std::io::{IsTerminal as _, Write as _};
     let count = proxy.queue.unsent_count().await.map_err(|error| error.to_string());
-    let Some(warning) = said::unsent_warning_text(count.as_ref().map(|count| *count).map_err(String::as_str)) else { return Ok(()) };
+    let Some(warning) = said::unsent_warning_text(count.as_ref().map(|count| *count).map_err(String::as_str), service) else { return Ok(()) };
     eprintln!("{warning}");
     match said::decide_unsent_question(is_asking_skipped, std::io::stdin().is_terminal()) {
         said::UnsentQuestion::Skipped => return Ok(()),

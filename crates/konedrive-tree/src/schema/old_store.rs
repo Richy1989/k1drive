@@ -30,6 +30,11 @@
 //!
 //! **The migration steps**, in one transaction:
 //!
+//! - version 35 adds the columns [`COLUMNS_OF_35`] of `items` and `request_records`, for
+//!   Google Drive: the duplicate number and the web link extension of a cloud name, and the
+//!   id a new item was asked to be made with, to a store of version 31, 32, 33 or 34. A
+//!   store before 35 is OneDrive's: none of its rows has either, and its folded names
+//!   are folded by OneDrive's rule, which a store with no rule set has;
 //! - version 34 renames what said OneDrive for the cloud's side: the columns
 //!   ([`decide_column_name_of_34`](crate::schema::old_store::decide_column_name_of_34)),
 //!   the indexes of `items` that named it (made anew under today's names) and the keys of
@@ -62,12 +67,12 @@ use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension};
 
-use super::{at_version, cloud_indexes, SCHEMA_VERSION};
+use super::{at_version, cloud_indexes, COLUMNS_OF_35, SCHEMA_VERSION};
 use crate::item_store::{count_below_anew, counts_below_schema, COUNTS_BELOW_COLUMNS, COUNTS_BELOW_TRIGGERS};
 use crate::{meta, TreeError};
 
 /// The versions before this build's: those a store is brought from in place ([`migrate`]).
-const MIGRATED_VERSIONS: [&str; 3] = ["31", "32", "33"];
+const MIGRATED_VERSIONS: [&str; 4] = ["31", "32", "33", "34"];
 
 /// The indexes of `items` whose names said `onedrive` before version 34, dropped by
 /// [`migrate`] and made anew under today's names (`schema::cloud_indexes`).
@@ -166,14 +171,28 @@ pub fn decide_old_store(stored: &StoredVersion) -> OldStoreDecision {
     }
 }
 
-/// Brings the store behind `conn`, which is of one of [`MIGRATED_VERSIONS`], to this build's
-/// version: version 34's renames ([`rename_for_34`]), then the columns of what each directory
-/// counts below it that it lacks, every count counted from the rows, and the triggers that
-/// keep them, made anew. One transaction with the version's number: a crash or an error
+/// Brings the store behind `conn`, which is of `stored`, one of [`MIGRATED_VERSIONS`], to
+/// this build's version: before 34, version 34's renames ([`rename_for_34`]) and the counts
+/// below each directory ([`count_below_for_33`]); then version 35's columns
+/// ([`COLUMNS_OF_35`]). One transaction with the version's number: a crash or an error
 /// leaves the store at the version it had.
-fn migrate(conn: &Connection) -> Result<(), TreeError> {
+fn migrate(conn: &Connection, stored: &StoredVersion) -> Result<(), TreeError> {
+    let is_before_34 = !matches!(stored, StoredVersion::Version(version) if version == "34");
     at_version(conn, SCHEMA_VERSION, |tx| {
-        rename_for_34(tx)?;
+        if is_before_34 {
+            rename_for_34(tx)?;
+            count_below_for_33(tx)?;
+        }
+        let columns: String = COLUMNS_OF_35.iter().map(|(table, column)| format!("ALTER TABLE {table} ADD COLUMN {column};")).collect();
+        Ok(tx.execute_batch(&columns)?)
+    })
+}
+
+/// The columns of what each directory counts below it that the store behind `tx` lacks,
+/// every count counted from the rows, and the triggers that keep them, made anew: version
+/// 33's step.
+fn count_below_for_33(tx: &Connection) -> Result<(), TreeError> {
+    {
         let has: Vec<String> = tx.prepare("SELECT name FROM pragma_table_info('items')")?.query_map([], |row| row.get(0))?.collect::<Result<_, _>>()?;
         let columns: String = COUNTS_BELOW_COLUMNS
             .iter()
@@ -182,7 +201,7 @@ fn migrate(conn: &Connection) -> Result<(), TreeError> {
             .collect();
         let triggers: String = COUNTS_BELOW_TRIGGERS.iter().map(|trigger| format!("DROP TRIGGER IF EXISTS {trigger};")).collect();
         Ok(tx.execute_batch(&format!("{triggers} {columns} {}; {}", count_below_anew(), counts_below_schema()))?)
-    })
+    }
 }
 
 /// Version 34's renames in the store behind `tx`: every column of every table that
@@ -379,7 +398,7 @@ impl crate::TreeStore {
                 Ok((Self::open_file(path)?, StoreOrigin::MadeEmpty { loss: None }))
             }
             OldStoreDecision::Migrate => {
-                migrate(&conn)?;
+                migrate(&conn, &stored)?;
                 drop(conn);
                 tracing::info!("{} was {stored:?} and is of version {SCHEMA_VERSION} now; what it held is kept", path.display());
                 Ok((Self::open_file(path)?, StoreOrigin::Kept))

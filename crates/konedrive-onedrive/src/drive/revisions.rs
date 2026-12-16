@@ -19,7 +19,7 @@ use std::collections::HashSet;
 use reqwest::header;
 use serde::Deserialize;
 
-use super::item::parse_graph_time;
+use konedrive_cloud::timestamps::parse_rfc3339;
 use super::send::{Auth, Bound, Throttle};
 use super::write::{done, WriteError};
 use super::{DriveClient, DriveError, API_TIMEOUT};
@@ -70,7 +70,7 @@ impl From<GraphRevision> for FileRevision {
                 .filter_map(|identity| identity.display_name)
                 .find(|name| !name.is_empty())
         });
-        let modified_at = revision.last_modified_date_time.as_deref().and_then(parse_graph_time);
+        let modified_at = revision.last_modified_date_time.as_deref().and_then(parse_rfc3339);
         FileRevision { id: revision.id, modified_at, modified_by, size: revision.size }
     }
 }

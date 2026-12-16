@@ -113,7 +113,8 @@ pub fn to_confirmed_item(answer: &CloudItemState, drive_id: &DriveId) -> Result<
         hash: content.hash.clone(),
         content_tag: content.content_tag.clone(),
     });
-    Ok(ConfirmedItem { item: in_folders_drive(answer.item.clone()), parent: in_folders_drive(parent), name: answer.name.clone().into(), content, item_tag })
+    let web_link_extension = answer.web_link_extension.clone();
+    Ok(ConfirmedItem { item: in_folders_drive(answer.item.clone()), parent: in_folders_drive(parent), name: konedrive_tree::name_in_store_of(answer), content, item_tag, web_link_extension })
 }
 
 #[cfg(test)]

@@ -43,6 +43,28 @@
       <arg name="sign_in" type="u" direction="out"/>
       <arg name="url" type="s" direction="out"/>
     </method>
+    <!-- SignIn for a new account of another cloud drive service, service:
+         "google-drive" (Google Drive). Its app registration is the person's
+         own alone, the client ID and the client secret of an OAuth client
+         of type Desktop app in Google Cloud, which the account keeps: the
+         client ID in config.toml (Account.ClientId), the secret in the
+         secret store with the refresh token: it comes in this call alone,
+         and is in no property and no log. The sign-in asks for drive.readonly or drive, as mode says;
+         Google's page shows the account chooser. It is SignIn in everything
+         else: the sign-in's number, one at a time with SignIn's,
+         CancelSignIn and SignInFinished. Refused, with nothing started:
+         InvalidArgs for a service KOneDrive does not know, "onedrive" (said
+         to call SignIn), a client ID that does not end in
+         ".apps.googleusercontent.com", an empty secret, and any other mode;
+         Failed as SignIn. -->
+    <method name="SignInToService">
+      <arg name="service" type="s" direction="in"/>
+      <arg name="client_id" type="s" direction="in"/>
+      <arg name="client_secret" type="s" direction="in"/>
+      <arg name="mode" type="s" direction="in"/>
+      <arg name="sign_in" type="u" direction="out"/>
+      <arg name="url" type="s" direction="out"/>
+    </method>
     <!-- SignIn with a device code (OAuth 2.0 device authorization grant),
          for a computer reached over SSH or with no browser: the person
          enters user_code at verification_uri on any device and signs in

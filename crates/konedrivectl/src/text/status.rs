@@ -2,6 +2,7 @@
 //! printed.
 
 use konedrive_dbus::overall::{Overall, Reason};
+use konedrive_text::CloudService;
 
 use super::formats::{checked_text, human_bytes, local_time, seconds_text};
 use super::transfers::waiting_download_text;
@@ -29,7 +30,7 @@ pub fn newer_release_line((version, page): &(String, String)) -> String {
 
 /// `status`'s `Accounts:` line when there is no account yet.
 pub fn no_account_line() -> String {
-    format!("{:<12}none yet: `konedrivectl account add` signs in to OneDrive and adds one\n", "Accounts:")
+    format!("{:<12}none yet: `konedrivectl account add` signs in to OneDrive or Google Drive and adds one\n", "Accounts:")
 }
 
 /// One account's block under its label, in `status` and `sync status` when they show several.
@@ -41,6 +42,8 @@ pub fn account_block(label: &str, block: &str) -> String {
 /// when the daemon has no such property (an older build, not restarted): its line is left out.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AccountStatus {
+    /// The account's service (`Account.Service`).
+    pub service: CloudService,
     pub label: Option<String>,
     /// `signed-out`, `signing-in` or `signed-in`.
     pub state: Option<String>,
@@ -58,7 +61,7 @@ pub struct AccountStatus {
     pub overall: Option<Overall>,
     /// `Folder.Trouble`: the sentence of the trouble there is now, or empty.
     pub trouble: String,
-    /// `Transfers.RetryAfter`: seconds left of the wait OneDrive asked for; 0 with none.
+    /// `Transfers.RetryAfter`: seconds left of the wait the cloud asked for; 0 with none.
     pub retry_after: u32,
     /// `Account.ClientId` and `Account.Tenant`: the account's own app registration, an empty
     /// client ID for KOneDrive's.
@@ -66,25 +69,30 @@ pub struct AccountStatus {
 }
 
 /// The lines of an account's own app registration, in `status` and `account app-registration`:
-/// its client ID and its tenant (`Account.ClientId`, `Account.Tenant`); nothing for an
-/// account on KOneDrive's, `client_id` empty.
-pub fn registration_lines(client_id: &str, tenant: &str) -> String {
+/// its client ID and, for an account of `service` that has one, its tenant (`Account.ClientId`,
+/// `Account.Tenant`); nothing for an account on KOneDrive's, `client_id` empty. A Google Drive
+/// account has no tenant: its line is left out.
+pub fn registration_lines(client_id: &str, tenant: &str, service: CloudService) -> String {
     if client_id.is_empty() {
         return String::new();
     }
+    let client_id_line = format!("{:<12}{client_id} (your own app registration)\n", "Client ID:");
+    if service == CloudService::GoogleDrive {
+        return client_id_line;
+    }
     let tenant = if tenant.is_empty() { "common (any organization and personal accounts)" } else { tenant };
-    format!("{:<12}{client_id} (your own app registration)\n{:<12}{tenant}\n", "Client ID:", "Tenant:")
+    format!("{client_id_line}{:<12}{tenant}\n", "Tenant:")
 }
 
 /// `account app-registration` with no option: the account's own registration as `status`
 /// says it, under the account's label when there are several (`tag`); for an account on
-/// KOneDrive's, that.
-pub fn registration_shown_text(tag: &str, client_id: &str, tenant: &str) -> String {
+/// KOneDrive's, that. `service` is the account's.
+pub fn registration_shown_text(tag: &str, client_id: &str, tenant: &str, service: CloudService) -> String {
     if client_id.is_empty() {
         return format!("{tag}KOneDrive's own app registration\n");
     }
     let heading = if tag.is_empty() { String::new() } else { format!("{}\n", tag.trim_end()) };
-    format!("{heading}{}", registration_lines(client_id, tenant))
+    format!("{heading}{}", registration_lines(client_id, tenant, service))
 }
 
 /// `account app-registration` asked for the registration the account has already.
@@ -96,33 +104,35 @@ pub const REGISTRATION_CHANGED: &str = "Signed in with the new app registration.
 /// The `Overall:` line's text, in `status` and `sync status`: the state the daemon decided
 /// (`Folder.Overall`), said in words by its reason. The reasons that are about the trouble say
 /// it (`trouble`, `Folder.Trouble`): a folder that stopped, trouble that does not stop it and
-/// OneDrive out of reach. Under any other reason the trouble is not on this line: `sync status`
+/// the cloud out of reach. Under any other reason the trouble is not on this line: `sync status`
 /// has it in `Last error:`. Nothing here decides a state: a reason this build does not know is
 /// printed as the daemon spelled it. `retry_after` is `Transfers.RetryAfter`, the seconds left
-/// of the wait OneDrive asked for, said under the reason `throttled`.
-pub fn overall_text(overall: &Overall, trouble: &str, retry_after: u32) -> String {
+/// of the wait the cloud asked for, said under the reason `throttled`; `service` is the
+/// account's, which the words name.
+pub fn overall_text(overall: &Overall, trouble: &str, retry_after: u32, service: CloudService) -> String {
     let state = overall.state.as_str();
+    let name = service.name();
     // The trouble's sentence, or what stands for it when the daemon sent none.
     let said = |otherwise: &str| if trouble.is_empty() { otherwise.to_owned() } else { trouble.to_owned() };
     let words = match Reason::parse(&overall.reason) {
         Some(Reason::SigningIn) => "signing in".to_owned(),
-        Some(Reason::SignedOut) => "signed out of OneDrive".to_owned(),
-        Some(Reason::NoFolder) => "no OneDrive folder yet".to_owned(),
-        Some(Reason::Unreachable) => said("OneDrive cannot be reached"),
+        Some(Reason::SignedOut) => format!("signed out of {name}"),
+        Some(Reason::NoFolder) => format!("no {name} folder yet"),
+        Some(Reason::Unreachable) => said(&format!("{name} cannot be reached")),
         Some(Reason::Starting) => "starting".to_owned(),
-        Some(Reason::Listing) => "listing your OneDrive".to_owned(),
+        Some(Reason::Listing) => format!("listing your {name}"),
         Some(Reason::Transferring) => "files are downloading or uploading, or changes wait to upload".to_owned(),
         Some(Reason::Stopped) if trouble.is_empty() => "syncing has stopped".to_owned(),
         Some(Reason::Stopped) => format!("syncing has stopped: {trouble}"),
         Some(Reason::Conflicts) => "changed files were moved out of the way".to_owned(),
-        Some(Reason::QuotaFull) => "OneDrive is full: files wait for space".to_owned(),
-        Some(Reason::TooBig) => "files are too big for the space left in OneDrive".to_owned(),
+        Some(Reason::QuotaFull) => format!("{name} is full: files wait for space"),
+        Some(Reason::TooBig) => format!("files are too big for the space left in {name}"),
         Some(Reason::Blocked) => "changes cannot be uploaded".to_owned(),
         Some(Reason::Trouble) => said("something is wrong"),
         Some(Reason::Paused) => "you paused syncing".to_owned(),
         Some(Reason::HeldBack) => "the account holds back by itself".to_owned(),
-        Some(Reason::Throttled) if retry_after == 0 => "OneDrive asked to wait".to_owned(),
-        Some(Reason::Throttled) => format!("OneDrive asked to wait: {} left", seconds_text(u64::from(retry_after))),
+        Some(Reason::Throttled) if retry_after == 0 => format!("{name} asked to wait"),
+        Some(Reason::Throttled) => format!("{name} asked to wait: {} left", seconds_text(u64::from(retry_after))),
         Some(Reason::UpToDate) => "up to date".to_owned(),
         None => overall.reason.clone(),
     };
@@ -137,14 +147,15 @@ pub fn status_text(status: &AccountStatus, alone: bool) -> String {
     if let (true, Some(label)) = (alone, &status.label) {
         line("Label:", label);
     }
+    line("Service:", status.service.name());
     if let Some(state) = &status.state {
         line("State:", state);
     }
     if let Some(overall) = &status.overall {
-        line("Overall:", &overall_text(overall, &status.trouble, status.retry_after));
+        line("Overall:", &overall_text(overall, &status.trouble, status.retry_after, status.service));
     }
     if let Some((client_id, tenant)) = &status.registration {
-        out.push_str(&registration_lines(client_id, tenant));
+        out.push_str(&registration_lines(client_id, tenant, status.service));
     }
     let mut line = |label: &str, value: &str| out.push_str(&format!("{label:<12}{value}\n"));
     if let Some(mode) = &status.mode {
@@ -251,6 +262,8 @@ pub fn read_only_asked_text(tag: &str, prefix: &str, asked: ReadOnlyAsked) -> St
 /// as nothing then.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FolderStatus {
+    /// The service of the folder's account (`Account.Service`).
+    pub service: CloudService,
     /// `Folder.Path`: empty with no folder.
     pub path: String,
     /// `Folder.State`.
@@ -260,14 +273,14 @@ pub struct FolderStatus {
     pub overall: Option<Overall>,
     /// `Folder.Trouble`: the sentence of the trouble there is now, or empty.
     pub trouble: String,
-    /// `Transfers.RetryAfter`: seconds left of the wait OneDrive asked for; 0 with none.
+    /// `Transfers.RetryAfter`: seconds left of the wait the cloud asked for; 0 with none.
     pub retry_after: u32,
-    /// `Folder.Source`: `onedrive`, `local`, or empty.
+    /// `Folder.Source`: the word of the account's service, `local`, or empty.
     pub source: String,
-    /// Items in OneDrive, and items in the folder.
+    /// Items in the cloud, and items in the folder.
     pub items: Option<(u64, u64)>,
     pub skipped: u64,
-    /// Unix seconds of the last check with OneDrive; 0 for never.
+    /// Unix seconds of the last check with the cloud; 0 for never.
     pub last_checked: Option<i64>,
     /// `Folder.LiveChanges`.
     pub live_changes: String,
@@ -282,7 +295,7 @@ pub struct FolderStatus {
     pub pending: Option<(u32, u64)>,
     /// Changes that need the user.
     pub blocked: u32,
-    /// OneDrive is full; then the changes that wait for space, and their size.
+    /// The cloud is full; then the changes that wait for space, and their size.
     pub quota_full: bool,
     pub quota_waiting: u32,
     pub quota_waiting_bytes: u64,
@@ -294,7 +307,7 @@ pub struct FolderStatus {
     /// `Folder.HeldBack`: why the account holds back by itself, or empty.
     pub held_back: String,
     /// `Transfers.RetryAfterRefusal`: the file a program was first refused the content of
-    /// during the wait OneDrive asked for, or empty.
+    /// during the wait the cloud asked for, or empty.
     pub retry_after_refusal: String,
     /// What the folder's files take on this disk.
     pub local_bytes: Option<u64>,
@@ -316,30 +329,33 @@ pub struct FolderStatus {
 /// The `Overall:` line is the state of the account as a whole, as the daemon decided it
 /// ([`overall_text`]); the lines after it are what the daemon counts and measures.
 ///
-/// The lines about OneDrive are printed for a folder that shows OneDrive; `On this
+/// The lines about the cloud are printed for a folder that shows the cloud; `On this
 /// computer:` and `Always on this device:` for a folder that is up; `Conflicts:` when there
 /// are any. `prefix` is how a suggested command starts.
 pub fn sync_status_text(status: &FolderStatus, prefix: &str, now: i64) -> String {
-    const W: usize = SYNC_STATUS_WIDTH;
+    let changes_label = format!("Changes from {}:", status.service.name());
+    // The longest label, `Changes from Google Drive:` too, and two spaces.
+    let w = SYNC_STATUS_WIDTH.max(changes_label.len() + 2);
     let mut out = String::new();
-    let mut line = |label: &str, value: &str| out.push_str(&format!("{label:<W$}{value}\n"));
+    let mut line = |label: &str, value: &str| out.push_str(&format!("{label:<w$}{value}\n"));
     let state = status.state.as_deref().unwrap_or_default();
     line("Folder:", if status.path.is_empty() { "(none)" } else { &status.path });
     if let Some(overall) = &status.overall {
-        line("Overall:", &overall_text(overall, &status.trouble, status.retry_after));
+        line("Overall:", &overall_text(overall, &status.trouble, status.retry_after, status.service));
     }
     if status.state.is_some() {
         line("State:", state);
     }
-    if let Some(files) = files_line(state) {
-        line("Files:", files);
+    if let Some(files) = files_line(state, status.service) {
+        line("Files:", &files);
     }
     if !status.last_error.is_empty() {
         line("Last error:", &status.last_error);
     }
-    if status.source == "onedrive" {
+    let name = status.service.name();
+    if CloudService::from_word(&status.source).is_some() {
         if let Some((listed, placed)) = status.items {
-            line("Items:", &format!("{listed} in OneDrive, {placed} in the folder"));
+            line("Items:", &format!("{listed} in {name}, {placed} in the folder"));
         }
         if status.skipped > 0 {
             line("Skipped:", &format!("{} (see `{prefix} sync skipped`)", status.skipped));
@@ -348,7 +364,7 @@ pub fn sync_status_text(status: &FolderStatus, prefix: &str, now: i64) -> String
             line("Last checked:", &checked_text(last_checked, now));
         }
         if let Some(live) = live_text(&status.live_changes) {
-            line("Changes from OneDrive:", live);
+            line(&changes_label, live);
         }
         if let Some(mode) = &status.mode {
             line("Mode:", &mode_text(mode, status.writable));
@@ -368,7 +384,7 @@ pub fn sync_status_text(status: &FolderStatus, prefix: &str, now: i64) -> String
             line("Blocked:", &format!("{} (see `{prefix} sync not-uploaded`)", status.blocked));
         }
         if status.quota_full {
-            line("Waiting for space:", &space_waiting_text(status.quota_waiting, status.quota_waiting_bytes));
+            line("Waiting for space:", &space_waiting_text(status.quota_waiting, status.quota_waiting_bytes, status.service));
         }
         if status.too_big > 0 {
             line("Too big for the space:", &format!("{} (see `{prefix} sync upload-queue`)", status.too_big));
@@ -380,7 +396,7 @@ pub fn sync_status_text(status: &FolderStatus, prefix: &str, now: i64) -> String
             line("Paused by itself:", &format!("{} (`{prefix} sync anyway` syncs now)", held_text(&status.held_back)));
         }
         if status.retry_after > 0 {
-            line("Asked to wait:", &asked_to_wait_text(status.retry_after, &status.retry_after_refusal));
+            line("Asked to wait:", &asked_to_wait_text(status.retry_after, &status.retry_after_refusal, status.service));
         }
     }
     // A folder not brought up yet has its path and the state `waiting`: nothing has measured it.
@@ -399,7 +415,7 @@ pub fn sync_status_text(status: &FolderStatus, prefix: &str, now: i64) -> String
 }
 
 /// The width of `sync status`'s label column: `Always on this device:` is the
-/// longest label.
+/// longest label but `Changes from …:` of a service with a longer name, which widens it.
 const SYNC_STATUS_WIDTH: usize = 24;
 
 /// `sync status`'s `Mode:` line: the account's mode, and for a read-write account whether
@@ -456,18 +472,20 @@ pub fn paused_text(until: i64, prefix: &str) -> String {
     }
 }
 
-/// `sync status`'s `Asked to wait:` line, while OneDrive's `Retry-After` runs: the time left
-/// (`Transfers.RetryAfter`), what it means for a file that is not downloaded, and the first
-/// file a program was refused meanwhile (`Transfers.RetryAfterRefusal`), when one was.
-pub fn asked_to_wait_text(retry_after: u32, refusal: &str) -> String {
-    let mut said = format!("{} left: OneDrive asked for it; a file that is not downloaded cannot be read until then", seconds_text(u64::from(retry_after)));
+/// `sync status`'s `Asked to wait:` line, while the `Retry-After` of the account's `service`
+/// runs: the time left (`Transfers.RetryAfter`), what it means for a file that is not
+/// downloaded, and the first file a program was refused meanwhile
+/// (`Transfers.RetryAfterRefusal`), when one was.
+pub fn asked_to_wait_text(retry_after: u32, refusal: &str, service: CloudService) -> String {
+    let mut said =
+        format!("{} left: {} asked for it; a file that is not downloaded cannot be read until then", seconds_text(u64::from(retry_after)), service.name());
     if !refusal.is_empty() {
         said.push_str(&format!(" (not read meanwhile: {refusal})"));
     }
     said
 }
 
-/// How changes made in OneDrive arrive (`Folder.LiveChanges`), as `sync status` says it;
+/// How changes made in the cloud arrive (`Folder.LiveChanges`), as `sync status` says it;
 /// nothing while `off`: the pause or the hold says why already.
 pub fn live_text(live: &str) -> Option<&'static str> {
     match live {
@@ -490,12 +508,13 @@ pub fn held_text(reason: &str) -> &str {
 /// What reading a file does in a folder in `state`, for the states where that is known:
 /// `ready` (the folder's mount downloads it), `listing`, and `waiting`, a folder that is not
 /// up yet. `error` says nothing of it — `LastError` does — and `none` has no folder to talk
-/// about.
-fn files_line(state: &str) -> Option<&'static str> {
+/// about. `service` is the account's.
+fn files_line(state: &str, service: CloudService) -> Option<String> {
+    let name = service.name();
     match state {
-        "ready" => Some("a file that is not downloaded is read from OneDrive when something reads it"),
-        "listing" => Some("the folder is being filled with your OneDrive's items"),
-        "waiting" => Some("not yet: the folder is being brought up"),
+        "ready" => Some(format!("a file that is not downloaded is read from {name} when something reads it")),
+        "listing" => Some(format!("the folder is being filled with your {name}'s items")),
+        "waiting" => Some("not yet: the folder is being brought up".to_owned()),
         _ => None,
     }
 }

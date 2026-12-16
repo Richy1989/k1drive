@@ -112,6 +112,7 @@ and the change cursor. A database of another layout is rebuilt ([D36](../limitat
 |---|---|
 | local version | the mount's write operations, the start-up check, steps towards the folder |
 | cloud version, item tag, placement | the listing |
+| duplicate number | the listing's end; kept or dropped with the cloud version ([google-drive.md](google-drive.md) §6.2) |
 | OneDrive and synced versions after a request | a step towards OneDrive (§7.2) |
 | synced version | steps towards the folder and of the rows |
 | `content_presence` | a landing, a free-up, a make, the start-up check |
@@ -123,13 +124,15 @@ The listing takes no tree lock, so a `mkdir` never waits behind a listing. Write
 commits take it ([mount.md](mount.md) §2.3).
 
 **The mount reads the local version alone**, never the cloud version, the plan or the disk.
-There are three exceptions:
+There are four exceptions:
 
 1. The sync state is derived from the row (§2.5).
 2. A file's blocks are the backing file's.
 3. While a program holds a file open for writing, its size and times are the backing file's. The
    last close writes them into the row. This one is needed for correctness: the kernel places an
    append at the size it was told.
+4. A web link, which the cloud version says a row is, is read-only: no write bit, and a write to
+   it or a rename onto it is refused ([google-drive.md](google-drive.md) §5.3).
 
 ## 4. When one item takes another's place
 
@@ -292,7 +295,10 @@ every relation proves the plan always moves forward (`sync_plan/tests/enumeratio
 
 Names follow the service's `NameRule` ([cloud-services.md](cloud-services.md) §4). OneDrive's is
 `Unique(LowerCaseComposed)`: it treats names that differ only in case as one, and does not publish
-its rule.
+its rule. Google Drive's is `NotUnique`: a folder holds any number of items of one name, and the
+second is shown under a duplicate number ([google-drive.md](google-drive.md) §6). The store keeps
+the rule in `meta`, written at every start before the mount, and every name it folds, the plan's
+included, is folded by it.
 
 - **The service is the judge.** The plan predicts clashes with a cautious rule (`FoldedName`). When
   OneDrive says a name is taken anyway, the step memory keeps that and the next plan treats the two
@@ -360,7 +366,9 @@ try.
 ### 7.4 Requests on record
 
 A request with one answer (a new directory, a move, a removal, an empty file) is recorded before
-it is sent (`step_memory/request_records.rs`). The record goes with the commit, a certain refusal,
+it is sent (`step_memory/request_records.rs`). Where the service makes a new item with an id asked
+for first (Google Drive), the record keeps that id, and a lost answer is read by it
+([google-drive.md](google-drive.md) §3.2). The record goes with the commit, a certain refusal,
 or once the outcome was read ([writes.md](writes.md) §4.5). While it stands, the plan treats the
 item as busy, across restarts too. So a lost answer is never invisible to the plan.
 

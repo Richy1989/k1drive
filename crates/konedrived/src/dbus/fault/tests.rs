@@ -102,7 +102,7 @@ fn a_refusal_carries_the_values_a_client_words_its_sentence_from() {
         sent(SyncError::NotUploaded("/f/a".into())),
         ("/f/a is not uploaded yet, so freeing it up would lose the changes made here".to_owned(), path("/f/a"))
     );
-    assert_eq!(sent(SyncError::NotInCloud("/f/a".into())), ("/f/a is not uploaded yet, so OneDrive does not have it".to_owned(), path("/f/a")));
+    assert_eq!(sent(SyncError::NotInCloud("/f/a".into())), ("/f/a is not uploaded yet, so the account's drive does not have it".to_owned(), path("/f/a")));
     // Routed to an account, and not below its folder: through a link to the folder, say.
     assert_eq!(sent(SyncError::OutsideRoot("/alias/a".into())), ("not a file or folder inside this sync root".to_owned(), path("/alias/a")));
     assert_eq!(

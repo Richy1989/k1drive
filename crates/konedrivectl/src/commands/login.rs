@@ -28,14 +28,15 @@ pub(crate) async fn login(daemon: &Daemon, option: Option<&str>, device_code: bo
         device_code_wait(expires_in)
     } else {
         let url = proxy.begin_sign_in().await.map_err(explain)?;
+        let company = chosen.service.company();
         if open_browser() {
             println!(
-                "Opening the Microsoft sign-in page for {} in your browser. If it does not open, visit:\n\n  {url}\n",
+                "Opening the {company} sign-in page for {} in your browser. If it does not open, visit:\n\n  {url}\n",
                 chosen.label
             );
             spawn_browser(&url);
         } else {
-            println!("Sign {} in on the Microsoft sign-in page. Open this address in a browser:\n\n  {url}\n", chosen.label);
+            println!("Sign {} in on the {company} sign-in page. Open this address in a browser:\n\n  {url}\n", chosen.label);
         }
         SIGN_IN_WAIT
     };

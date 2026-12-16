@@ -2,6 +2,7 @@
 //! Every key is named here, and each has its own typed accessors on
 //! [`TreeStore`]; nothing outside the crate reads or writes a key by name.
 
+use konedrive_cloud::{NameFold, NameRule};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::{TreeError, TreeStore};
@@ -41,6 +42,31 @@ pub(crate) const LAST_UNSENT_SINCE: &str = "last_unsent_since";
 /// Set while a full listing was asked for and has not begun, to the words of who asked
 /// (`item_store::full_listing_request`, which alone reads and writes it).
 pub(crate) const FULL_LISTING_REQUESTED: &str = "full_listing_requested";
+
+/// How the cloud of the tree tells names of one directory apart: what every name the store
+/// folds is folded by ([`crate::FoldedName`]). Written by the daemon from its service at
+/// every start of the folder's sync, before the mount writes a row; the same each time, a
+/// service's rule being its own. A store with no value is OneDrive's, as every store before
+/// version 35 is.
+const NAME_RULE: &str = "name_rule";
+
+/// The value of [`NAME_RULE`] for each rule.
+fn encode_name_rule(rule: NameRule) -> &'static str {
+    match rule {
+        NameRule::Unique(NameFold::LowerCaseComposed) => "unique-lower-case-composed",
+        NameRule::NotUnique => "not-unique",
+    }
+}
+
+/// The rule the store behind `conn` folds names by; OneDrive's where none was set, and for a
+/// value this version does not know.
+pub(crate) fn name_rule(conn: &Connection) -> Result<NameRule, TreeError> {
+    let not_unique = encode_name_rule(NameRule::NotUnique);
+    Ok(match get(conn, NAME_RULE)?.as_deref() {
+        Some(value) if value == not_unique => NameRule::NotUnique,
+        _ => NameRule::Unique(NameFold::LowerCaseComposed),
+    })
+}
 
 /// The value of `key`, read on `conn`: a transaction's too.
 pub(crate) fn get(conn: &Connection, key: &str) -> Result<Option<String>, TreeError> {
@@ -99,5 +125,16 @@ impl TreeStore {
 
     pub fn set_last_checked(&self, at: i64) -> Result<(), TreeError> {
         self.set_meta(LAST_CHECKED, Some(&at.to_string()))
+    }
+
+    /// The rule the store folds names by ([`NAME_RULE`]).
+    pub fn name_rule(&self) -> Result<NameRule, TreeError> {
+        name_rule(&self.conn)
+    }
+
+    /// The store folds names by `rule` from now on ([`NAME_RULE`]): its service's, written
+    /// before any row is.
+    pub fn set_name_rule(&self, rule: NameRule) -> Result<(), TreeError> {
+        self.set_meta(NAME_RULE, Some(encode_name_rule(rule)))
     }
 }

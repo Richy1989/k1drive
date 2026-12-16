@@ -368,6 +368,7 @@ async fn an_answer_with_another_hash_for_an_existing_item_keeps_the_fact_of_the_
         placement: Placement::Placed,
         child_count: None,
         created_at: None,
+        web_link_extension: None,
     };
     folder.fixture.write_listing(vec![CloudChange::Present(listed)]);
     let fact = folder.fixture.read_rows(move |items| items.find_own_upload_content(item)).expect("the fact is kept for the plan");

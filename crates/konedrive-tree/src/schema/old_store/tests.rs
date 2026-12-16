@@ -147,7 +147,8 @@ fn a_column_of_a_store_before_34_is_named_as_the_clouds_and_any_other_keeps_its_
 
 #[test]
 fn a_store_of_a_version_before_is_migrated_in_place_and_keeps_what_it_held() {
-    // Each is this build's under the names before version 34. Version 31: without the
+    // Each is this build's without the columns of version 35, and but for 34 under the names
+    // before version 34. Version 31: without the
     // columns of what a directory counts below it and without the triggers that keep them.
     // Version 32, of development builds: with two of the columns and triggers that kept
     // those. Version 33: with all of them.
@@ -161,6 +162,7 @@ fn a_store_of_a_version_before_is_migrated_in_place_and_keeps_what_it_held() {
              CREATE TRIGGER items_counts_below_delete AFTER DELETE ON items BEGIN SELECT 1; END;",
         ),
         ("33", ""),
+        ("34", ""),
     ];
     for (version, shape) in older_shapes {
         assert_eq!(decide_old_store(&StoredVersion::Version(version.to_owned())), OldStoreDecision::Migrate, "version {version}");
@@ -180,9 +182,17 @@ fn a_store_of_a_version_before_is_migrated_in_place_and_keeps_what_it_held() {
         assert_eq!(store.step_memory().remember_mismatched_item(file, &left).unwrap(), crate::step_memory::MismatchedItemStanding::LeftToRemove);
         drop(store);
         let conn = Connection::open(&path).unwrap();
-        conn.execute_batch("DROP TRIGGER items_counts_below_insert; DROP TRIGGER items_counts_below_update; DROP TRIGGER items_counts_below_delete;").unwrap();
+        if version != "34" {
+            conn.execute_batch("DROP TRIGGER items_counts_below_insert; DROP TRIGGER items_counts_below_update; DROP TRIGGER items_counts_below_delete;").unwrap();
+        }
         conn.execute_batch(shape).unwrap();
-        name_as_before_34(&conn);
+        for (table, column) in COLUMNS_OF_35 {
+            let name = column.split_whitespace().next().unwrap();
+            conn.execute_batch(&format!("ALTER TABLE {table} DROP COLUMN {name};")).unwrap();
+        }
+        if version != "34" {
+            name_as_before_34(&conn);
+        }
         let held = rows_of_tables(&conn);
         drop(conn);
         set_stored_version(&path, version);
@@ -214,7 +224,7 @@ fn a_store_of_a_version_before_is_migrated_in_place_and_keeps_what_it_held() {
             statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))).unwrap().collect::<Result<_, _>>().unwrap()
         };
         assert_eq!(item_columns(&store.conn), item_columns(&made.conn), "version {version}");
-        if version == "33" {
+        if version == "33" || version == "34" {
             assert_eq!(whole_schema(&store.conn), whole_schema(&made.conn), "every table, index and trigger is a new store's");
         }
         drop(store);

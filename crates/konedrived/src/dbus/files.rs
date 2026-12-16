@@ -113,6 +113,7 @@ impl Files {
             ("open-online", Value::from(menu.open_online.as_str())),
             ("open-online-path", Value::from(menu.open_online_path)),
             ("revision-history", Value::from(menu.revision_history.as_str())),
+            ("service", Value::from(menu.service.map_or("", |service| service.as_str()))),
         ])
     }
 

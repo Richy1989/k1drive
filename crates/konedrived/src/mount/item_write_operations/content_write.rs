@@ -138,16 +138,27 @@ pub(super) fn decide_close_change(closing: &ClosingWriter, is_shown: bool, size:
 /// Whether the file of `row` must be downloaded whole before it is opened for writing or
 /// truncated to `new_size` (`None`: opened): its content is not on disk, it is not empty,
 /// and it is not cut to nothing. `ESTALE` for an item the folder does not show, `EISDIR`
-/// for a directory. Pure.
+/// for a directory, `EACCES` for a web link ([`refuse_web_link`]). Pure.
 pub(super) fn decide_file_to_fill(row: &Item, new_size: Option<u64>) -> Result<FileToFill, Errno> {
     let local = row.local.as_ref().ok_or(Errno::ESTALE)?;
     let content = local.content.as_ref().filter(|_| row.kind == ItemKind::File).ok_or(Errno::EISDIR)?;
+    refuse_web_link(row)?;
     if row.content_presence == ContentPresence::OnDisk || content.size() == 0 || new_size == Some(0) {
         return Ok(FileToFill::Nothing);
     }
     // A file that is not on disk is one of the cloud's: its content has nowhere else to be.
     let cloud_item = row.cloud_item.clone().ok_or(Errno::EIO)?;
     Ok(FileToFill::Download(ItemToDownload { item: row.local_item_id, cloud_item, content: content.clone() }))
+}
+
+/// A web link's content is written by no program: `EACCES`, as its mode, which has no write
+/// bit, says (`docs/design/google-drive.md` §5.3). An editor's save would otherwise send an
+/// HTML file into a Google document, which Google refuses for good. Pure.
+fn refuse_web_link(row: &Item) -> Result<(), Errno> {
+    match row.is_web_link() {
+        true => Err(Errno::EACCES),
+        false => Ok(()),
+    }
 }
 
 /// A file the folder shows, as an operation on its content read it in one job of the
@@ -189,7 +200,7 @@ impl ItemWriteOperations {
     }
 
     /// The file `node` as the folder shows it: `ESTALE` for a row that is gone and an
-    /// item the folder does not show, `EISDIR` for a directory.
+    /// item the folder does not show, `EISDIR` for a directory, `EACCES` for a web link.
     fn read_shown_file(&self, node: LocalItemId) -> Result<ShownFile, Errno> {
         let read = self.run_store_job("the row of a file to be written could not be read", move |store| {
             let items = store.item_store();
@@ -199,6 +210,7 @@ impl ItemWriteOperations {
         })?;
         let (row, path, directory_marks) = read.ok_or(Errno::ESTALE)?;
         let local = row.local.clone().ok_or(Errno::ESTALE)?;
+        refuse_web_link(&row)?;
         match (row.kind, local.place, local.content) {
             (ItemKind::File, Some(place), Some(content)) => Ok(ShownFile { row, place, content, path, directory_marks }),
             _ => Err(Errno::EISDIR),

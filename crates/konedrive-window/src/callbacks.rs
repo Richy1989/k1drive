@@ -41,21 +41,23 @@ pub fn connect(window: &MainWindow, handler: Rc<dyn Handler>) {
     });
     store.on_add_own_application({ let h = handler.clone(); move || h.act(Action::AddWithOwnApplication) });
     store.on_retry_sign_in({ let h = handler.clone(); move || h.act(Action::RetrySignIn) });
+    store.on_add_google_drive({ let h = handler.clone(); move || h.act(Action::AddGoogleDrive) });
     store.on_registration_accepted({
         let h = handler.clone();
-        move |client_id, tenant| h.act(Action::RegistrationAccepted(AppRegistration { client_id: client_id.into(), tenant: tenant.into() }))
+        move |client_id, tenant| h.act(Action::RegistrationAccepted(microsofts(&client_id, &tenant)))
+    });
+    store.on_google_registration_accepted({
+        let h = handler.clone();
+        move |client_id, secret| h.act(Action::RegistrationAccepted(googles(&client_id, &secret)))
     });
     store.on_add_in_mode({ let h = handler.clone(); move |mode| h.act(Action::AddInMode(mode.into())) });
     store.on_registration_check({
         let h = handler.clone();
-        move |client_id, tenant| {
-            let check = h.registration_check(&AppRegistration { client_id: client_id.into(), tenant: tenant.into() });
-            RegistrationCheck {
-                client_id_problem: check.client_id_problem.into(),
-                tenant_problem: check.tenant_problem.into(),
-                ready: check.ready,
-            }
-        }
+        move |client_id, tenant| said(h.registration_check(&microsofts(&client_id, &tenant)))
+    });
+    store.on_google_registration_check({
+        let h = handler.clone();
+        move |client_id, secret| said(h.registration_check(&googles(&client_id, &secret)))
     });
 
     store.on_sync_now({ let h = handler.clone(); move || h.act(Action::SyncNow) });
@@ -110,6 +112,21 @@ pub fn connect(window: &MainWindow, handler: Rc<dyn Handler>) {
 
     store.on_cancel_add({ let h = handler.clone(); move || h.act(Action::CancelAdd) });
     store.on_copy_add_link({ let h = handler.clone(); move || h.act(Action::CopyAddLink) });
+}
+
+/// An app registration of Microsoft's as typed: its client ID and its tenant.
+fn microsofts(client_id: &str, tenant: &str) -> AppRegistration {
+    AppRegistration { client_id: client_id.to_owned(), tenant: tenant.to_owned(), secret: String::new() }
+}
+
+/// An app registration of Google's as typed: its client ID and its client secret.
+fn googles(client_id: &str, secret: &str) -> AppRegistration {
+    AppRegistration { client_id: client_id.to_owned(), tenant: String::new(), secret: secret.to_owned() }
+}
+
+/// What the dialog of an app registration says, as the window's `Store` takes it.
+fn said(check: app_registration::Check) -> RegistrationCheck {
+    RegistrationCheck { client_id_problem: check.client_id_problem.into(), tenant_problem: check.tenant_problem.into(), ready: check.ready }
 }
 
 #[cfg(test)]

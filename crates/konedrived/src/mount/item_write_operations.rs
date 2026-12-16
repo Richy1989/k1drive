@@ -64,7 +64,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use fuser::Errno;
-use konedrive_tree::{FoldedName, ItemReader, LocalItemId, PlaceChangeRecord, PlaceChangeRecordId, Placement, RowRefusalReason, SkipReason, Store, TreeError, TreeStore};
+use konedrive_tree::{ItemReader, LocalItemId, PlaceChangeRecord, PlaceChangeRecordId, Placement, RowRefusalReason, SkipReason, Store, TreeError, TreeStore};
 
 use super::access_mode_switch::AccessModeSwitch;
 use super::backing_directory::BackingDirectory;
@@ -173,7 +173,7 @@ pub(super) fn is_name_taken_by(holder: Option<&HolderNotShown>, is_name_ignored:
 /// cannot be shown holds no name against itself): one under the very name before one whose
 /// name only folds to it. Read in the job of an operation's case.
 fn find_holder_not_shown(reader: &ItemReader<'_>, directory: LocalItemId, name: &OsStr, moved: Option<LocalItemId>) -> Result<Option<HolderNotShown>, TreeError> {
-    let holders = reader.list_items_not_shown_at(directory, &FoldedName::of(name))?.into_iter().filter(|holder| Some(holder.local_item_id) != moved).filter_map(|holder| {
+    let holders = reader.list_items_not_shown_at(directory, &reader.fold(name)?)?.into_iter().filter(|holder| Some(holder.local_item_id) != moved).filter_map(|holder| {
         let Placement::Skipped(reason) = holder.placement else { return None };
         let is_same_name = holder.cloud.as_ref().and_then(|cloud| cloud.place.as_ref()).is_some_and(|place| place.name == name);
         Some(HolderNotShown { item: holder.local_item_id, reason, name_match: if is_same_name { NameMatch::Same } else { NameMatch::Folded } })

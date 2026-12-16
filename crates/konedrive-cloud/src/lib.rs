@@ -2,8 +2,8 @@
 //! asks of a drive ([`CloudDrive`]), in the types it asks and is answered in, what a service
 //! declares of itself ([`CloudCapabilities`]) and how a request fails ([`CloudError`]); and
 //! the account's parts every implementation reports into, the transfer pool and whether the
-//! service answers. No network: each service's implementation is a crate of its own
-//! (`konedrive-onedrive` for OneDrive).
+//! service answers; and which services are built in. No network: each service's
+//! implementation is a crate of its own (`konedrive-onedrive`, `konedrive-google-drive`).
 //!
 //! By module:
 //!
@@ -15,8 +15,10 @@
 //! - [`drive_account`]: who a drive is, and its quota.
 //! - [`item_extras`]: thumbnails, revisions, the channel that says the drive changed.
 //! - [`name_refusal`], [`cloud_error`], [`cloud_capabilities`].
+//! - [`cloud_service`]: the services built in, and what a sign-in to each needs.
 //! - [`transfer_pool`]: how many requests an account has in flight.
 //! - [`reachability`]: whether the service answers the account's requests.
+//! - [`timestamps`]: the times an answer carries, as text.
 //!
 //! What only tests need (a pool that starts at a given size) is built with the feature
 //! `testing`, and in this crate's own tests.
@@ -26,23 +28,26 @@ pub mod cloud_capabilities;
 pub mod cloud_drive;
 pub mod cloud_error;
 pub mod cloud_item;
+pub mod cloud_service;
 pub mod content_read;
 pub mod drive_account;
 pub mod item_extras;
 pub mod item_write;
 pub mod name_refusal;
 pub mod reachability;
+pub mod timestamps;
 pub mod transfer_pool;
 
 pub use change_feed::{ChangeCursor, ChangeFeedFrom, ChangePage, ChangePageEnd, CloudChange};
 pub use cloud_capabilities::{ByteRanges, CaseOnlyRename, CloudCapabilities, HashKind, NameFold, NameRule, PushChannelOffer, UnfinishedUpload};
 pub use cloud_drive::CloudDrive;
 pub use cloud_error::{CloudError, MAX_RETRY_AFTER};
+pub use cloud_service::{CloudService, Registration, SignInRule, Use};
 pub use cloud_item::{CloudContent, CloudItemId, CloudItemKind, CloudItemReference, CloudItemState, ContentHash, ContentTag, DriveId, ItemTag, Placement, SkipReason};
 pub use content_read::{ByteRange, ContentHasher, ContentRead};
 pub use drive_account::{CloudIdentity, Quota, QuotaState};
 pub use item_extras::{FileRevision, PushChannel, PushHeard, RevisionId, Thumbnail, ThumbnailSize};
-pub use item_write::{ItemMove, UploadPartAnswer, UploadProgress, UploadSession, UploadTarget, WriteKind, WritePrecondition};
+pub use item_write::{ItemMove, UploadPartAnswer, UploadProgress, UploadSession, UploadTarget, WriteGuard, WriteKind, WritePrecondition};
 pub use name_refusal::NameRefusal;
 
 /// `mutex`, locked; also after a holder of it panicked. What is done under a lock of this

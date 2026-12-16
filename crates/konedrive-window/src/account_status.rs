@@ -113,7 +113,7 @@ struct SyncWords {
     head: String,
     /// The tray's, which counts what moves, since nothing else there does.
     counted: String,
-    /// Whether the time of the last check goes with them: not while OneDrive asked to wait
+    /// Whether the time of the last check goes with them: not while the cloud asked to wait
     /// or the first listing runs, which say how long or how far themselves.
     checked: bool,
 }
@@ -123,6 +123,7 @@ impl SyncWords {
     fn of(sync: Option<Reason>, record: &AccountRecord, now: i64) -> Self {
         let both = |text: String| Self { head: text.clone(), counted: text, checked: true };
         let folder = &record.folder;
+        let cloud = record.account.service.name();
         match sync {
             Some(Reason::Paused) if folder.paused_until > 0 => both(format!("Paused until {}", time_text::text(folder.paused_until, now))),
             Some(Reason::Paused) => both("Paused until you resume".to_owned()),
@@ -130,15 +131,15 @@ impl SyncWords {
             Some(Reason::Throttled) => {
                 let retry_after = record.transfers.retry_after;
                 let counted = if retry_after > 0 {
-                    format!("OneDrive asked to wait: {} left", duration_text(retry_after))
+                    format!("{cloud} asked to wait: {} left", duration_text(retry_after))
                 } else {
-                    "OneDrive asked to wait".to_owned()
+                    format!("{cloud} asked to wait")
                 };
-                Self { head: "OneDrive asked to wait".to_owned(), counted, checked: false }
+                Self { head: format!("{cloud} asked to wait"), counted, checked: false }
             }
             Some(Reason::Listing) => Self {
-                head: "Getting your OneDrive ready".to_owned(),
-                counted: format!("Getting your OneDrive ready: {} items so far", folder.items_listed),
+                head: format!("Getting your {cloud} ready"),
+                counted: format!("Getting your {cloud} ready: {} items so far", folder.items_listed),
                 checked: false,
             },
             Some(Reason::Transferring) => {
@@ -168,6 +169,7 @@ impl AccountStatus {
     pub fn of(record: &AccountRecord, now: i64) -> Self {
         let folder = &record.folder;
         let queue = &record.queue;
+        let cloud = record.account.service.name();
         let mut status = Self {
             state: folder.overall_state.unwrap_or(State::Offline),
             text: String::new(),
@@ -184,7 +186,7 @@ impl AccountStatus {
         // than when the last poll ran, and nothing on the line ages.
         let live = folder.live_changes == "connected";
         let (checked_text, freshness) = if live {
-            ("live".to_owned(), "Changes from OneDrive arrive as they happen".to_owned())
+            ("live".to_owned(), format!("Changes from {cloud} arrive as they happen"))
         } else if folder.last_checked > 0 {
             let ago = time_text::ago(folder.last_checked, now);
             (format!("checked {ago}"), format!("Checked {ago}"))
@@ -207,15 +209,14 @@ impl AccountStatus {
             status.detail = "Finish signing in in your browser.".to_owned();
             status.action = Action::CancelSignIn;
         } else if reason == Some(Reason::SignedOut) {
-            status.headline = "Signed out of OneDrive".to_owned();
+            status.headline = format!("Signed out of {cloud}");
             status.text = status.headline.clone();
             status.detail = "Sign in again to go on syncing. The files already on this device stay.".to_owned();
             status.action = Action::SignIn;
         } else if reason == Some(Reason::NoFolder) {
-            status.headline = "No OneDrive folder yet".to_owned();
+            status.headline = format!("No {cloud} folder yet");
             status.text = status.headline.clone();
-            status.detail =
-                "Choose an empty folder: your OneDrive shows up in it, and files download when you open them.".to_owned();
+            status.detail = format!("Choose an empty folder: your {cloud} shows up in it, and files download when you open them.");
             status.action = Action::ChooseFolder;
         } else if reason == Some(Reason::Starting) {
             status.headline = "Starting…".to_owned();
@@ -231,7 +232,7 @@ impl AccountStatus {
             let words = SyncWords::of(sync, record, now);
             let with_checked = |text: &str| if checked_text.is_empty() { text.to_owned() } else { joined(text, &checked_text) };
 
-            // The tray's line: OneDrive's wait and the first listing say how long and how far;
+            // The tray's line: the cloud's wait and the first listing say how long and how far;
             // else the trouble that does not stop the folder, whatever the reason is; else what
             // the sync is doing.
             status.text = if !words.checked {
@@ -254,7 +255,7 @@ impl AccountStatus {
                 status.headline = words.head;
                 status.detail = plural(folder.items_listed, "1 item so far", "%1 items so far");
             } else if reason == Some(Reason::Unreachable) {
-                status.headline = "Can't reach OneDrive".to_owned();
+                status.headline = format!("Can't reach {cloud}");
                 status.detail = if trouble.is_empty() { freshness.clone() } else { trouble.clone() };
             } else if status.state == State::Warning {
                 // What needs the user is the line under the head; the button is what ends a
@@ -302,18 +303,16 @@ impl AccountStatus {
             status.attention = match reason {
                 Some(Reason::Conflicts) => plural(
                     u64::from(record.conflict_count),
-                    "Kept both versions of 1 file changed here and in OneDrive",
-                    "Kept both versions of %1 files changed here and in OneDrive",
+                    &format!("Kept both versions of 1 file changed here and in {cloud}"),
+                    &format!("Kept both versions of %1 files changed here and in {cloud}"),
                 ),
-                Some(Reason::QuotaFull) => plural(
-                    u64::from(queue.space_waiting_count),
-                    "OneDrive is full: 1 file waits for space",
-                    "OneDrive is full: %1 files wait for space",
-                ),
+                Some(Reason::QuotaFull) => {
+                    plural(u64::from(queue.space_waiting_count), &format!("{cloud} is full: 1 file waits for space"), &format!("{cloud} is full: %1 files wait for space"))
+                }
                 Some(Reason::TooBig) => plural(
                     u64::from(queue.too_big_count),
-                    "1 file is too big for the space left in OneDrive",
-                    "%1 files are too big for the space left in OneDrive",
+                    &format!("1 file is too big for the space left in {cloud}"),
+                    &format!("%1 files are too big for the space left in {cloud}"),
                 ),
                 Some(Reason::Blocked) => plural(u64::from(queue.blocked_count), "1 change can't upload", "%1 changes can't upload"),
                 _ => String::new(),
@@ -326,15 +325,15 @@ impl AccountStatus {
             if queue.quota_full {
                 issues.push(plural(
                     u64::from(queue.space_waiting_count),
-                    "OneDrive is full: 1 file waits for space",
-                    "OneDrive is full: %1 files wait for space",
+                    &format!("{cloud} is full: 1 file waits for space"),
+                    &format!("{cloud} is full: %1 files wait for space"),
                 ));
             }
             if queue.too_big_count > 0 {
                 issues.push(plural(
                     u64::from(queue.too_big_count),
-                    "1 file is too big for the space left in OneDrive",
-                    "%1 files are too big for the space left in OneDrive",
+                    &format!("1 file is too big for the space left in {cloud}"),
+                    &format!("%1 files are too big for the space left in {cloud}"),
                 ));
             }
             if queue.blocked_count > 0 {

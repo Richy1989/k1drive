@@ -24,8 +24,12 @@ pub static FREE_UP_WHY: [WhyText; 1] = [
     WhyText { why: "not-uploaded", refusal: Some(Refusal::NotUploaded), tooltip: "Not uploaded yet: freeing it up would lose the changes made here." },
 ];
 
-/// "Open in OneDrive" is disabled: the item has no page there yet.
-pub const NOT_IN_ONEDRIVE: &str = "Not in OneDrive yet.";
+/// "Open in …" is disabled: the item has no page in `{service}` yet.
+pub const NOT_IN_SERVICE: &str = "Not in {service} yet.";
+
+/// The entry of the menu that opens the item's page; `{service}` is the name of its account's
+/// service.
+pub const OPEN_ONLINE: &str = "Open in {service}";
 
 /// The tooltip of a code; `None` for one this build does not know.
 pub fn free_up_why(why: &str) -> Option<&'static str> {

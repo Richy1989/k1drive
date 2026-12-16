@@ -11,6 +11,7 @@ use konedrive_dbus::rows::{Conflict, Event, FreedSpace, KeptBackFiles, KeptBackR
 use zbus::proxy::CacheProperties;
 use zbus::zvariant::OwnedObjectPath;
 
+use crate::app_registration::AppRegistration;
 use crate::daemon_connection::{error_text, Connections};
 use crate::transfer_jobs::TransferEnd;
 use crate::properties::Properties;
@@ -56,6 +57,9 @@ pub enum AccountCall {
     SetMode { mode: String, force: bool, call: u64 },
     /// `SetAppRegistration`, as the change numbered `call`.
     SetAppRegistration { client_id: String, tenant: String, call: u64 },
+    /// `SetAppRegistrationWithSecret` with the client ID and the secret of `registration`, as the
+    /// change numbered `call`.
+    SetAppRegistrationWithSecret { registration: AppRegistration, call: u64 },
     Register(String),
     /// `Unregister`; then `Register` of `register`, the folder in its place.
     Unregister { register: String },
@@ -198,6 +202,12 @@ impl AccountCall {
             Self::SetAppRegistration { client_id, tenant, call } => AccountEvent::AppRegistrationSet {
                 call,
                 answer: text(async { account(limited, path).await?.set_app_registration(&client_id, &tenant).await }.await),
+            },
+            Self::SetAppRegistrationWithSecret { registration, call } => AccountEvent::AppRegistrationSet {
+                call,
+                answer: text(
+                    async { account(limited, path).await?.set_app_registration_with_secret(&registration.client_id, &registration.secret).await }.await,
+                ),
             },
             Self::Register(folder_path) => {
                 AccountEvent::SyncCallDone(text(async { folder(unlimited, path).await?.register(&folder_path).await }.await))

@@ -205,9 +205,10 @@ ONLY="<scenario>" tests/fuse-probe/run.sh file_writes  # one scenario of a group
 tests/fuse-probe/run.sh kio_trash                      # by name only; needs Qt and KF 6 headers
 ```
 
-- **Groups:** `service`, `mounted_folder`, `file_writes`, `file_reads`, `daemon_restarts` and
-  `cli`. `service` prints the daemon's answers for a person and checks nothing. `cli` runs
-  `konedrivectl`'s tests of a mounted folder.
+- **Groups:** `service`, `mounted_folder`, `file_writes`, `file_reads`, `daemon_restarts`,
+  `google_drive` and `cli`. `service` prints the daemon's answers for a person and checks nothing.
+  `google_drive` runs Google Drive's own cases over a fake Google Drive (`fake-google-drive`); the
+  other groups run over the fake OneDrive. `cli` runs `konedrivectl`'s tests of a mounted folder.
 - **A failure:** the run fails when a scenario fails that `tests/fuse-probe/expected-to-fail.txt`
   does not name. `SERVICE_LOG=debug` sets the daemon's log level, and `EVIDENCE_LOG_LINES=400` how
   much of it a failed scenario prints.
@@ -289,3 +290,37 @@ rm /tmp/kd-rw.token /tmp/kd-ro.token
 earlier revision) need the read-write token only. Each check prints
 `PASS`, `FAIL` or `LOOK` (check it by hand). The exit status is 0 when nothing failed, 1 when a
 check failed, and 2 when a guard refused: `REFUSED` before anything was written, `STOPPED` mid-run.
+
+### Google Drive's test account
+
+`--service google-drive` checks what is assumed of Google Drive
+([design/google-drive.md](design/google-drive.md) §10) by the same guards in Google's terms:
+
+1. `--google-test-drive` is the id of the test account's My Drive root, which the token reaches,
+   and `write_test_drive_ids` lists it. The root is read first, before anything is written: a
+   refused run names the id the token reaches, which is how the first run learns it.
+2. The drive has less than 1 GiB in use and fewer than 1000 items, unless `--large-test-drive`.
+3. Every write stays in the folder `<run id>` the run makes in `konedrive-write-test` in My
+   Drive's root. No request names a path: the proxy checks each by id, and the run deletes its
+   folder for good at the end, so nothing stays in the trash.
+4. The same caps.
+
+The run signs in by itself, with the test account's own OAuth client, made as
+[google-app-registration.md](google-app-registration.md) says, signed in to Google Cloud as the
+test account: Personal mode, which makes its own project and a client of type "Desktop app", and
+the Google Drive API enabled in that project; no consent screen and no publishing. `--google-client` is the client's JSON, which the console
+offers to download when the client is made, the only time it shows the secret; keep it private
+(`chmod 600`). The first run prints an address to open in a browser on this machine, where you
+sign in as the test account; the refresh token is kept in the `0600` file `--google-token` names,
+and the next runs use it. Delete it when the measurements are done.
+
+```
+cargo run -p konedrive-write-test -- --service google-drive --google-test-drive <root id> \
+    --google-client ~/kd-google-client.json --google-token ~/kd-google.token \
+    --daemon-config ~/.config/konedrive/config.toml
+rm ~/kd-google.token
+```
+
+Most of its checks are measurements, printed as `LOOK` lines for the design. Whether a second
+sign-in of the account gives a refresh token again is seen by a run with a new `--google-token`
+file: the sign-in says so, or refuses for want of one.

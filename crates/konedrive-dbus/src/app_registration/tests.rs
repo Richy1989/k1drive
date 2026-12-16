@@ -62,3 +62,14 @@ fn an_app_registration_is_given_back_read() {
     }
     assert_eq!(check_app_registration(CLIENT, "Common"), Ok(arguments(CLIENT, None)));
 }
+
+/// A client ID of Google's is a name and its end; the secret is anything but nothing. Both are
+/// trimmed, and both problems are said at once.
+#[test]
+fn a_google_registration_is_a_client_id_of_googles_and_a_secret() {
+    let id = "123-abc.apps.googleusercontent.com";
+    assert_eq!(check_google_registration(&format!(" {id} "), " GOCSPX-s "), Ok((id, "GOCSPX-s")));
+    assert_eq!(check_google_registration(".apps.googleusercontent.com", "s"), Err(vec![GoogleRegistrationProblem::ClientIdNotGoogles]));
+    assert_eq!(check_google_registration("123 abc.apps.googleusercontent.com", "s"), Err(vec![GoogleRegistrationProblem::ClientIdNotGoogles]));
+    assert_eq!(check_google_registration("00000000-0000-0000-0000-000000000000", " "), Err(vec![GoogleRegistrationProblem::ClientIdNotGoogles, GoogleRegistrationProblem::NoClientSecret]));
+}

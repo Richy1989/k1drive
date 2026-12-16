@@ -84,6 +84,9 @@ class Ctl:
     def account_mode(self) -> Run:
         return self.run("account", "mode")
 
+    def status(self) -> Run:
+        return self.run("status")
+
     # -- sync ----------------------------------------------------------------------------------
 
     def sync_status(self) -> Run:
@@ -106,6 +109,9 @@ class Ctl:
 
     def pin(self, path: str) -> Run:
         return self._run_on_path("sync", "pin", path)
+
+    def unpin(self, path: str) -> Run:
+        return self._run_on_path("sync", "unpin", path)
 
     def free(self, path: str) -> Run:
         return self._run_on_path("sync", "free", path)
@@ -130,24 +136,47 @@ def parse_pool(text: str):
     return None
 
 
-def parse_status(text: str) -> dict:
-    """`sync status`'s `Label:   value` block (`konedrivectl::sync_status_text`)."""
+def parse_fields(text: str) -> dict:
+    """A `Label:   value` block, as `status` and `sync status` print it."""
     fields: dict = {}
     for line in text.splitlines():
         if ":" not in line:
             continue
         key, _, value = line.partition(":")
         fields[key.strip()] = value.strip()
-    onedrive_items = folder_items = None
-    m = re.match(r"(\d+) in OneDrive, (\d+) in the folder", fields.get("Items", ""))
+    return fields
+
+
+def parse_service(text: str) -> str:
+    """`status`'s `Service:` of one account: `OneDrive` or `Google Drive`
+    (`CloudService::name`), or "" when it says none."""
+    return parse_fields(text).get("Service", "")
+
+
+def parse_status(text: str) -> dict:
+    """`sync status`'s `Label:   value` block (`konedrivectl::sync_status_text`): its `Items: N in
+    <service>, M in the folder` line, whichever the service, and `Waiting to download:`."""
+    fields = parse_fields(text)
+    cloud_items = folder_items = None
+    m = re.match(r"(\d+) in .+, (\d+) in the folder", fields.get("Items", ""))
     if m:
-        onedrive_items, folder_items = int(m.group(1)), int(m.group(2))
+        cloud_items, folder_items = int(m.group(1)), int(m.group(2))
     return {
         "folder": fields.get("Folder", ""),
-        "onedrive_items": onedrive_items,
+        "cloud_items": cloud_items,
         "folder_items": folder_items,
+        "waiting_to_download": fields.get("Waiting to download", ""),
         "fields": fields,
     }
+
+
+def parse_downloads(text: str) -> list:
+    """The paths of `sync transfers`' `down <path>  N%  SIZE` lines (`konedrivectl::transfers_text`)."""
+    downloads = []
+    for line in text.splitlines():
+        if line.startswith("down "):
+            downloads.append(re.sub(r"  \d+%  .+$", "", line[5:]))
+    return downloads
 
 
 _NEXT_TRY_RE = re.compile(r"  next try .+$")

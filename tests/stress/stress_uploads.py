@@ -1,20 +1,21 @@
 #!/usr/bin/env python3
-"""Stress-tests konedrive's uploads by driving a real, running daemon through `konedrivectl` and
-the filesystem — see `tests/stress/README.md` for what this is and how to run it.
+"""Stress-tests konedrive's uploads and downloads by driving a real, running daemon through
+`konedrivectl` and the filesystem — see `tests/stress/README.md` for what this is and how to run
+it. The account may be a OneDrive or a Google Drive one: `konedrivectl status` says which.
 
 It refuses to run unless `--account` names a test account — one whose drive is listed in
 `write_test_drive_ids` in the daemon's `config.toml` (`account_guard.py`) — that is already
-read-write, works only
-inside `<folder>/konedrive-stress-<time>-<pid>/` (plus one temporary directory outside the folder, for
-scenarios that move things out and, mostly, back in) and, by default, leaves everything it made in
-place afterwards, locally and in OneDrive, so a run can be inspected; pass `--cleanup` to delete
-it all at the end. Every scenario is checked three ways once the upload queue
-drains: no blocked rows are left, nothing of this run is stuck in `not-uploaded`, and —
-after `sync refresh` — the local and OneDrive item counts agree; then, read-only against Graph
-itself (`graph_check.py`), the run folder's actual content in OneDrive is compared file by file
-against what is on disk (size and QuickXorHash), because matching counts alone would not catch a
-file whose content went up wrong or went to the wrong name. After the fixed scenarios, a soak
-phase (`--soak-minutes`, default 15) runs a seeded random mix of operations for a while and checks
+read-write, works only inside `<folder>/konedrive-stress-<time>-<pid>/` (plus one temporary
+directory outside the folder, for scenarios that move things out and, mostly, back in) and, by
+default, leaves everything it made in place afterwards, locally and in the cloud, so a run can be
+inspected; pass `--cleanup` to delete it all at the end. Every scenario is checked once the upload
+queue drains and the downloads end: no blocked rows are left, nothing of this run is stuck in
+`not-uploaded`, every file kept on this device is on disk whole, and — after `sync refresh` — the
+local and cloud item counts agree; then, read from the cloud itself with GET requests only
+(`cloud_check.py`), the run folder's content there is compared file by file with the disk (size
+and the service's hash: QuickXorHash, MD5), because matching counts alone would not catch a file
+whose content went up wrong or went to the wrong name. After the fixed scenarios, a soak phase
+(`--soak-minutes`, default 15) runs a seeded random mix of operations for a while and checks
 once at the end, the same way.
 """
 
@@ -22,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import hashlib
 import os
 import random
 import re
@@ -35,7 +37,8 @@ from datetime import datetime
 from pathlib import Path
 
 import account_guard
-import graph_check
+import cloud_check
+import cloud_get
 import konedrivectl_wrap
 import quickxor
 
@@ -55,7 +58,13 @@ class RunContext:
     run_root_rel: str
     outside_tmp: Path
     token_tmp_base: str
+    reader: cloud_check.CloudReader
     state: dict = dataclasses.field(default_factory=dict)
+
+    @property
+    def service(self) -> str:
+        """The account's service as `konedrivectl status` names it: `OneDrive`, `Google Drive`."""
+        return self.reader.service
 
 
 @dataclasses.dataclass
@@ -98,6 +107,15 @@ def preflight(args: argparse.Namespace, ctl: konedrivectl_wrap.Ctl) -> RunContex
             "Switch the test account to read-write by hand first."
         )
 
+    account_run = ctl.status()
+    if not account_run.ok:
+        raise Refused(f"`status` failed: {account_run.combined()}")
+    service = konedrivectl_wrap.parse_service(account_run.stdout)
+    try:
+        reader = cloud_check.CloudReader(service)
+    except ValueError as e:
+        raise Refused(f"{e} (`status` says Service: {service!r})") from e
+
     status_run = ctl.sync_status()
     if not status_run.ok:
         raise Refused(f"`sync status` failed: {status_run.combined()}")
@@ -128,6 +146,7 @@ def preflight(args: argparse.Namespace, ctl: konedrivectl_wrap.Ctl) -> RunContex
         run_root_rel=run_root.name,
         outside_tmp=outside_tmp,
         token_tmp_base=token_tmp_base,
+        reader=reader,
     )
 
 
@@ -136,7 +155,7 @@ def teardown(ctx: RunContext) -> None:
     inspect). The outside staging directory is removed only under `--cleanup`; by default it is
     left in place — it holds, among other things, scenario 5a's file, moved out while uploading and
     never moved back — and its path is printed and put in the report. The run folder itself is
-    only ever removed, in OneDrive too, by scenario 6, and only under `--cleanup`."""
+    only ever removed, in the cloud too, by scenario 6, and only under `--cleanup`."""
     try:
         os.rmdir(ctx.token_tmp_base)
     except OSError:
@@ -171,7 +190,7 @@ def wait_for_drain(ctl: konedrivectl_wrap.Ctl, timeout: float, poll: float = 1.0
 
 
 def poll_status_until_equal(ctl: konedrivectl_wrap.Ctl, timeout: float, poll: float = 1.0):
-    """After `sync refresh`, waits for `Items: N in OneDrive, M in the folder` to agree. Returns
+    """After `sync refresh`, waits for `Items: N in <service>, M in the folder` to agree. Returns
     `(status dict, raw text, matched)`."""
     deadline = time.monotonic() + timeout
     status: dict = {}
@@ -181,10 +200,55 @@ def poll_status_until_equal(ctl: konedrivectl_wrap.Ctl, timeout: float, poll: fl
         if run.ok:
             text = run.stdout
             status = konedrivectl_wrap.parse_status(text)
-            if status.get("onedrive_items") is not None and status["onedrive_items"] == status["folder_items"]:
+            if status.get("cloud_items") is not None and status["cloud_items"] == status["folder_items"]:
                 return status, text, True
         time.sleep(poll)
     return status, text, False
+
+
+def wait_for_downloads(ctl: konedrivectl_wrap.Ctl, timeout: float, poll: float = 1.0, stable_secs: float = 3.0):
+    """Polls `sync status`'s `Waiting to download:` and `sync transfers`' downloads until there is
+    none of either, stable for `stable_secs`. Returns `(drained, last status and transfers text)`."""
+    deadline = time.monotonic() + timeout
+    stable_since = None
+    last_text = ""
+    while time.monotonic() < deadline:
+        status_run = ctl.sync_status()
+        transfers_run = ctl.transfers()
+        last_text = status_run.combined() + "\n\n" + transfers_run.combined()
+        waiting = konedrivectl_wrap.parse_status(status_run.stdout).get("waiting_to_download") if status_run.ok else None
+        downloads = konedrivectl_wrap.parse_downloads(transfers_run.stdout) if transfers_run.ok else ["?"]
+        if waiting == "nothing" and not downloads:
+            if stable_since is None:
+                stable_since = time.monotonic()
+            elif time.monotonic() - stable_since >= stable_secs:
+                return True, last_text
+        else:
+            stable_since = None
+        time.sleep(poll)
+    return False, last_text
+
+
+def file_state(path: Path):
+    """`user.konedrive.state` of a file of the folder — `online-only`, `hydrating` or `hydrated` —
+    read without opening it; `None` when it cannot be read."""
+    return cloud_check.xattr(str(path), cloud_check.XATTR_STATE)
+
+
+def is_pinned(path: Path) -> bool:
+    """Whether the folder keeps `path` on this device: `user.konedrive.pin` is `1`."""
+    return cloud_check.xattr(str(path), cloud_check.XATTR_PIN) == "1"
+
+
+def pinned_not_on_disk(run_root: Path) -> list:
+    """The files under `run_root` that are kept on this device and are not on disk whole."""
+    missing = []
+    for dirpath, _dirnames, filenames in os.walk(run_root):
+        for name in filenames:
+            path = Path(dirpath) / name
+            if is_pinned(path) and file_state(path) != "hydrated":
+                missing.append(f"{path} ({file_state(path)})")
+    return missing
 
 
 def _under_run_root(path_str: str, run_root: Path) -> bool:
@@ -194,9 +258,11 @@ def _under_run_root(path_str: str, run_root: Path) -> bool:
 
 
 def check_scenario(ctx: RunContext, tag: str = ""):
-    """The four checks every scenario gets, in order: drain, no blocked rows, nothing of this run
-    stuck locally, item counts agree after a refresh, and — read-only against Graph — the run
-    folder's actual content matches disk. Returns `(problems, extra CLI output for the report)`."""
+    """The checks every scenario gets, in order: the upload queue drains, the downloads end, no
+    blocked rows, nothing of this run stuck locally, every file kept on this device is on disk
+    whole, the item counts agree after a refresh, and — read from the cloud itself with GET
+    requests only — the run folder's content there matches the disk. Returns `(problems, extra
+    CLI output for the report)`."""
     problems: list = []
     extra: dict = {}
     suffix = f" ({tag})" if tag else ""
@@ -205,6 +271,11 @@ def check_scenario(ctx: RunContext, tag: str = ""):
     if not drained:
         problems.append(f"timed out waiting for the upload queue to drain{suffix}")
         extra["upload_queue"] = queue_at_end
+
+    downloads_ended, downloads_at_end = wait_for_downloads(ctx.ctl, timeout=ctx.args.download_timeout)
+    if not downloads_ended:
+        problems.append(f"timed out waiting for the downloads to end{suffix}")
+        extra["downloads"] = downloads_at_end
 
     queue_run = ctx.ctl.upload_queue_all()
     rows = konedrivectl_wrap.parse_upload_queue(queue_run.stdout) if queue_run.ok else []
@@ -220,23 +291,33 @@ def check_scenario(ctx: RunContext, tag: str = ""):
         problems.append(f"{len(ours)} of this run's files are stuck in not-uploaded{suffix}")
         extra["not_uploaded"] = nu_run.stdout
 
+    if ctx.run_root.is_dir():
+        missing = pinned_not_on_disk(ctx.run_root)
+        if missing:
+            problems.append(f"{len(missing)} file(s) kept on this device are not on disk whole{suffix}, e.g. {missing[0]}")
+            extra["pinned_not_on_disk"] = "\n".join(missing)
+
     ctx.ctl.refresh()
     status, status_text, matched = poll_status_until_equal(ctx.ctl, timeout=ctx.args.refresh_timeout)
     if not matched:
         problems.append(
-            f"item counts did not agree after refresh: {status.get('onedrive_items')} in OneDrive vs "
+            f"item counts did not agree after refresh: {status.get('cloud_items')} in {ctx.service} vs "
             f"{status.get('folder_items')} in the folder{suffix}"
         )
         extra["status"] = status_text
 
-    graph_problems = graph_check.compare_subtree_with_retry(
-        str(ctx.run_root),
-        lambda: graph_check.get_read_only_token(ctx.ctl, ctx.token_tmp_base),
-        ctx.run_root_rel,
-    )
-    if graph_problems:
+    try:
+        cloud_problems = cloud_check.compare_subtree_with_retry(
+            str(ctx.run_root),
+            ctx.reader,
+            lambda: cloud_check.get_token(ctx.ctl, ctx.token_tmp_base, ctx.args.read_write_token),
+            ctx.run_root_rel,
+        )
+    except (cloud_check.TokenError, cloud_get.CloudGetError) as e:
+        cloud_problems = [f"{ctx.service} could not be read to compare it with the disk: {e}"]
+    if cloud_problems:
         prefix = f"[{tag}] " if tag else ""
-        problems.extend(prefix + gp for gp in graph_problems)
+        problems.extend(prefix + cp for cp in cloud_problems)
 
     if problems:
         act_run = ctx.ctl.activity(limit=200)
@@ -474,7 +555,7 @@ def scenario_move_out_while_uploading(ctx: RunContext, problems: list, extra: di
         f"hash before move {before_hash}, after {after_hash}"
     )
     # Standard check: the file is gone from disk under run_root, so it must also be gone from the
-    # live OneDrive listing (a recycle-bin copy does not show up there either way) for the two
+    # live cloud listing (a copy in the recycle bin or the trash does not show up there) for the two
     # trees to agree; nothing special to add beyond the usual check.
     p, e = check_scenario(ctx, tag="scenario 5a")
     problems.extend(p)
@@ -646,6 +727,168 @@ def scenario_pin_many(ctx: RunContext, problems: list, extra: dict) -> None:
         extra[f"after: {k}"] = v
 
 
+# A read of a file not on disk past `[transfers] download_after` (1 MiB by default) starts its
+# whole download in the background (`docs/design/mount.md` §5.2).
+PARTLY_READ_BYTES = 2 * 1024 * 1024
+
+DOWNLOAD_ROLES = ["unpin", "delete", "free", "read"]
+
+
+def wait_for_file_state(path: Path, states: tuple, timeout: float, poll: float = 0.02):
+    """Polls `path`'s `user.konedrive.state` until it is one of `states`; answers the state it
+    last read."""
+    deadline = time.monotonic() + timeout
+    state = file_state(path)
+    while state not in states and time.monotonic() < deadline:
+        time.sleep(poll)
+        state = file_state(path)
+    return state
+
+
+def _download_file(ctx: RunContext, role: str, problems: list):
+    """The file scenario 5f made for `role`, or None, said, when 5f did not make it."""
+    path = ctx.state.get("downloads", {}).get(role)
+    if path is None or not path.exists():
+        problems.append(f"scenario 5f made no file to {role}: this scenario cannot run")
+        return None
+    return path
+
+
+def _start_download(ctx: RunContext, path: Path, problems: list) -> bool:
+    """Pins `path` and waits for its download to be under way (`hydrating`)."""
+    pinned = ctx.ctl.pin(str(path))
+    if not pinned.ok:
+        problems.append(f"`sync pin {path.name}` failed: {pinned.combined()}")
+        return False
+    state = wait_for_file_state(path, ("hydrating", "hydrated"), timeout=ctx.args.running_timeout)
+    if state != "hydrating":
+        problems.append(f"never saw {path.name} downloading within {ctx.args.running_timeout:.0f}s (its state: {state}); a larger --download-file-mb gives a longer download")
+        return False
+    return True
+
+
+def _check_into(ctx: RunContext, problems: list, extra: dict, tag: str) -> None:
+    p, e = check_scenario(ctx, tag=tag)
+    problems.extend(p)
+    extra.update(e)
+
+
+def scenario_download_files(ctx: RunContext, problems: list, extra: dict) -> None:
+    """5f. files for the download scenarios: uploaded, then freed up"""
+    size = ctx.args.download_file_mb * 1024 * 1024
+    folder = ctx.run_root / "Downloads"
+    folder.mkdir(parents=True, exist_ok=True)
+    paths = {}
+    for role in DOWNLOAD_ROLES:
+        data = random_bytes(size)
+        path = folder / f"{role}-{ctx.args.download_file_mb}MB.bin"
+        write_new_file(path, data)
+        paths[role] = path
+        if role == "read":
+            ctx.state["partly_read_md5"] = hashlib.md5(data[:PARTLY_READ_BYTES]).hexdigest()
+    p, e = check_scenario(ctx, tag="after uploading the files to download")
+    problems.extend(p)
+    for k, v in e.items():
+        extra[f"upload: {k}"] = v
+    if p:
+        return
+    freed = ctx.ctl.free(str(folder))
+    if not freed.ok:
+        problems.append(f"`sync free` failed: {freed.combined()}")
+        return
+    deadline = time.monotonic() + ctx.args.upload_queue_timeout
+    while any(file_state(path) != "online-only" for path in paths.values()) and time.monotonic() < deadline:
+        time.sleep(0.5)
+    still = [f"{path.name} ({file_state(path)})" for path in paths.values() if file_state(path) != "online-only"]
+    if still:
+        problems.append(f"{len(still)} file(s) still on disk after `sync free`: {', '.join(still)}")
+        return
+    ctx.state["downloads"] = paths
+    extra["prepared"] = f"{len(paths)} files of {ctx.args.download_file_mb} MiB, uploaded and freed up"
+
+
+def scenario_unpin_while_downloading(ctx: RunContext, problems: list, extra: dict) -> None:
+    """5g. a pinned file unpinned while it downloads"""
+    path = _download_file(ctx, "unpin", problems)
+    if path is None or not _start_download(ctx, path, problems):
+        return
+    unpinned = ctx.ctl.unpin(str(path))
+    if not unpinned.ok:
+        problems.append(f"`sync unpin` failed: {unpinned.combined()}")
+    _check_into(ctx, problems, extra, "scenario 5g")
+    state, pinned = file_state(path), is_pinned(path)
+    extra["unpinned while downloading"] = f"after the downloads ended: {state}, kept on this device: {pinned}"
+    if pinned:
+        problems.append(f"{path.name} is still kept on this device after `sync unpin`")
+    if state not in ("hydrated", "online-only"):
+        problems.append(f"{path.name} is left {state} after the downloads ended")
+
+
+def scenario_delete_while_downloading(ctx: RunContext, problems: list, extra: dict) -> None:
+    """5h. a pinned file deleted while it downloads"""
+    path = _download_file(ctx, "delete", problems)
+    if path is None or not _start_download(ctx, path, problems):
+        return
+    path.unlink()
+    extra["deleted while downloading"] = f"{path.name}; still listed here afterwards: {path.exists()}"
+    if path.exists():
+        problems.append(f"{path.name} is still listed after it was deleted")
+    # The usual check: gone here, it must be gone in the cloud too.
+    _check_into(ctx, problems, extra, "scenario 5h")
+
+
+def scenario_pin_again(ctx: RunContext, problems: list, extra: dict) -> None:
+    """5i. the file unpinned while it downloaded, pinned again"""
+    path = _download_file(ctx, "unpin", problems)
+    if path is None:
+        return
+    pinned = ctx.ctl.pin(str(path))
+    if not pinned.ok:
+        problems.append(f"`sync pin` failed: {pinned.combined()}")
+        return
+    # The usual check waits for the download, and asks every pinned file whole and of the cloud's hash.
+    _check_into(ctx, problems, extra, "scenario 5i")
+    state, kept = file_state(path), is_pinned(path)
+    extra["pinned again"] = f"after the downloads ended: {state}, kept on this device: {kept}"
+    if not kept:
+        problems.append(f"{path.name} is not kept on this device after `sync pin`")
+
+
+def scenario_free_while_downloading(ctx: RunContext, problems: list, extra: dict) -> None:
+    """5j. space freed up while a pinned file downloads"""
+    path = _download_file(ctx, "free", problems)
+    if path is None or not _start_download(ctx, path, problems):
+        return
+    freed = ctx.ctl.free(str(path))
+    if not freed.ok:
+        problems.append(f"`sync free` failed: {freed.combined()}")
+    extra["sync free"] = freed.combined()
+    _check_into(ctx, problems, extra, "scenario 5j")
+    state, kept = file_state(path), is_pinned(path)
+    extra["freed while downloading"] = f"after the downloads ended: {state}, kept on this device: {kept}"
+    if kept:
+        problems.append(f"{path.name} is still kept on this device after `sync free`")
+    if state != "online-only":
+        problems.append(f"{path.name} is {state} after `sync free`, not online-only")
+
+
+def scenario_delete_partly_read(ctx: RunContext, problems: list, extra: dict) -> None:
+    """5k. a file read in part, deleted while the download that read started runs"""
+    path = _download_file(ctx, "read", problems)
+    if path is None:
+        return
+    with open(path, "rb") as f:
+        head = f.read(PARTLY_READ_BYTES)
+    if hashlib.md5(head).hexdigest() != ctx.state.get("partly_read_md5"):
+        problems.append(f"{path.name}: the first {len(head)} bytes read are not the bytes uploaded")
+    state = wait_for_file_state(path, ("hydrating", "hydrated"), timeout=ctx.args.running_timeout)
+    if state != "hydrating":
+        problems.append(f"never saw {path.name} downloading after a read of its start (its state: {state})")
+    path.unlink()
+    extra["deleted partly read"] = f"read {len(head)} bytes; state when deleted: {state}"
+    _check_into(ctx, problems, extra, "scenario 5k")
+
+
 def scenario_deletes(ctx: RunContext, problems: list, extra: dict) -> None:
     """6. deletes: files, then a folder (the whole run folder too, only with --cleanup)"""
     files = ctx.state.get("files", {})
@@ -666,7 +909,7 @@ def scenario_deletes(ctx: RunContext, problems: list, extra: dict) -> None:
         extra[f"6a: {k}"] = v
 
     if not ctx.args.cleanup:
-        extra["6b"] = "skipped (pass --cleanup to remove the run folder too) — left in place, locally and in OneDrive"
+        extra["6b"] = f"skipped (pass --cleanup to remove the run folder too) — left in place, locally and in {ctx.service}"
         return
 
     if ctx.run_root.is_dir():
@@ -688,6 +931,12 @@ SCENARIOS = [
     scenario_touch_before_upload,
     scenario_edit_while_queued,
     scenario_pin_many,
+    scenario_download_files,
+    scenario_unpin_while_downloading,
+    scenario_delete_while_downloading,
+    scenario_pin_again,
+    scenario_free_while_downloading,
+    scenario_delete_partly_read,
     scenario_deletes,
 ]
 
@@ -699,8 +948,8 @@ SCENARIOS = [
 # Unlike the fixed scenarios, it does not drain and check after every operation — it runs the
 # whole workload continuously, only sampling the upload queue (a single, non-blocking `sync upload-queue`
 # call) every ~30s for the report's timeline, and drains and runs the full checks (counts, and the
-# Graph comparison of paths, sizes and hashes) exactly once, at the end. The disk is the truth for
-# what should end up in OneDrive.
+# cloud's comparison of paths, sizes and hashes) exactly once, at the end. The disk is the truth for
+# what should end up in the cloud.
 
 SOAK_OP_KINDS = [
     "create_small",
@@ -721,7 +970,7 @@ SOAK_OP_KINDS = [
 class SoakModel:
     """The tool's own record of what it made, so it only ever picks a real file or folder to
     touch next — never a shadow copy of file contents, since the disk itself is the truth checked
-    against Graph at the end."""
+    against the cloud at the end."""
 
     files: dict = dataclasses.field(default_factory=dict)  # rel path (from run_root) -> Path
     sizes: dict = dataclasses.field(default_factory=dict)  # rel path -> current size in bytes
@@ -1045,9 +1294,9 @@ def write_report(args, ctx: RunContext, results: list, soak_result, start_dt: da
     overall_ok = all(r.passed for r in results) and (soak_result is None or soak_result.passed)
 
     lines = [
-        "# KOneDrive upload stress report",
+        "# KOneDrive stress report",
         "",
-        f"- Account: `{args.account}`",
+        f"- Account: `{args.account}` ({ctx.service})",
         f"- Folder: `{ctx.folder}`",
         f"- Run folder: `{ctx.run_root}`",
         f"- Outside staging directory: `{ctx.outside_tmp}`",
@@ -1145,10 +1394,10 @@ def write_report(args, ctx: RunContext, results: list, soak_result, start_dt: da
 
 def write_report_copy_into_folder(ctx: RunContext, report_path: Path) -> Path:
     """A second copy of the report, written into the account's synced folder itself (a fixed
-    `konedrive-stress-reports` directory, shared across runs) so it syncs to OneDrive and stays
+    `konedrive-stress-reports` directory, shared across runs) so it syncs to the cloud and stays
     there for later reference. Always called after every check this run makes, so this copy is
     never itself part of what a check compares — it also lives outside the run folder, so the
-    Graph comparison (scoped to the run folder) never sees it either way."""
+    cloud's comparison (scoped to the run folder) never sees it either way."""
     dest_dir = ctx.folder / "konedrive-stress-reports"
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest_path = dest_dir / report_path.name
@@ -1160,7 +1409,7 @@ def write_report_copy_into_folder(ctx: RunContext, report_path: Path) -> Path:
 
 
 def parse_args(argv=None) -> argparse.Namespace:
-    p = argparse.ArgumentParser(description="Stress-test konedrive's uploads against a read-write TEST account.")
+    p = argparse.ArgumentParser(description="Stress-test konedrive's uploads and downloads against a read-write TEST account, of OneDrive or Google Drive.")
     p.add_argument(
         "--account",
         required=True,
@@ -1193,11 +1442,24 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument(
         "--pin-timeout", type=float, default=1800.0, help="seconds to wait for scenario 5e's pinned files to download (default: 1800)"
     )
+    p.add_argument(
+        "--download-file-mb", type=int, default=64,
+        help="size in MiB of each of the 4 files scenarios 5f to 5k download, long enough to act while they download (default: 64)",
+    )
+    p.add_argument(
+        "--download-timeout", type=float, default=1800.0, help="seconds to wait for the downloads to end after a scenario (default: 1800)"
+    )
+    p.add_argument(
+        "--read-write-token",
+        action="store_true",
+        help="when the daemon hands out no read-only access token (neither service narrows one at a refresh), "
+        "ask for one with --read-write, for a drive listed in write_test_drive_ids only; it is used for GET requests alone",
+    )
     p.add_argument("--report", default=None, help="where to write the Markdown report (default: tests/stress/reports/stress-<account>-<time>.md)")
     p.add_argument(
         "--cleanup",
         action="store_true",
-        help="remove the run folder (in OneDrive too) and the outside staging directory at the end; "
+        help="remove the run folder (in the cloud too) and the outside staging directory at the end; "
         "default: leave both in place so the run can be inspected afterwards",
     )
     p.add_argument(
@@ -1215,7 +1477,7 @@ def parse_args(argv=None) -> argparse.Namespace:
         "can be replayed)",
     )
     p.add_argument(
-        "--soak-max-mb", type=int, default=500, help="soft cap on total bytes the soak phase writes across the whole run (default: 500)"
+        "--soak-max-mb", type=int, default=500, help="soft cap, in MiB, on what the soak phase's files take on disk at once; past it the soak only edits, moves and deletes (default: 500)"
     )
     p.add_argument(
         "--soak-max-files", type=int, default=1500, help="soft cap on how many files the soak phase lets exist at once (default: 1500)"
@@ -1223,8 +1485,8 @@ def parse_args(argv=None) -> argparse.Namespace:
     args = p.parse_args(argv)
     if args.files_per_folder < 1:
         p.error("--files-per-folder must be at least 1")
-    if args.large_file_mb < 1 or args.big_file_mb < 1:
-        p.error("--large-file-mb and --big-file-mb must be at least 1")
+    if args.large_file_mb < 1 or args.big_file_mb < 1 or args.download_file_mb < 3:
+        p.error("--large-file-mb and --big-file-mb must be at least 1, --download-file-mb at least 3")
     if args.pin_files < 0:
         p.error("--pin-files must not be negative")
     if args.soak_minutes < 0:
@@ -1261,8 +1523,8 @@ def main(argv=None) -> int:
     report_path = write_report(args, ctx, results, soak_result, start_dt, daemon_log)
     print(f"Report: {report_path}")
     try:
-        onedrive_report_path = write_report_copy_into_folder(ctx, report_path)
-        print(f"Report (also left in the synced folder): {onedrive_report_path}")
+        folder_report_path = write_report_copy_into_folder(ctx, report_path)
+        print(f"Report (also left in the synced folder): {folder_report_path}")
     except OSError as e:
         print(f"(could not also write the report into the synced folder: {e})", file=sys.stderr)
 

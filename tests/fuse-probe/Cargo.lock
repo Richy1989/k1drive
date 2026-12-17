@@ -999,7 +999,7 @@ dependencies = [
 
 [[package]]
 name = "k1drive-cloud"
-version = "0.4.0"
+version = "0.4.99"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1013,7 +1013,7 @@ dependencies = [
 
 [[package]]
 name = "k1drive-dbus"
-version = "0.4.0"
+version = "0.4.99"
 dependencies = [
  "serde",
  "zbus",
@@ -1021,7 +1021,7 @@ dependencies = [
 
 [[package]]
 name = "k1drive-fs"
-version = "0.4.0"
+version = "0.4.99"
 dependencies = [
  "libc",
  "nix 0.31.3",
@@ -1031,7 +1031,7 @@ dependencies = [
 
 [[package]]
 name = "k1drive-google-drive"
-version = "0.4.0"
+version = "0.4.99"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1052,7 +1052,7 @@ dependencies = [
 
 [[package]]
 name = "k1drive-logging"
-version = "0.4.0"
+version = "0.4.99"
 dependencies = [
  "tracing",
  "tracing-log",
@@ -1061,7 +1061,7 @@ dependencies = [
 
 [[package]]
 name = "k1drive-oauth"
-version = "0.4.0"
+version = "0.4.99"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1078,7 +1078,7 @@ dependencies = [
 
 [[package]]
 name = "k1drive-onedrive"
-version = "0.4.0"
+version = "0.4.99"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1100,7 +1100,7 @@ dependencies = [
 
 [[package]]
 name = "k1drive-proxy"
-version = "0.4.0"
+version = "0.4.99"
 dependencies = [
  "base64 0.22.1",
  "http",
@@ -1115,11 +1115,11 @@ dependencies = [
 
 [[package]]
 name = "k1drive-reason"
-version = "0.4.0"
+version = "0.4.99"
 
 [[package]]
 name = "k1drive-tree"
-version = "0.4.0"
+version = "0.4.99"
 dependencies = [
  "icu_normalizer",
  "k1drive-cloud",
@@ -1134,7 +1134,7 @@ dependencies = [
 
 [[package]]
 name = "k1drived"
-version = "0.4.0"
+version = "0.4.99"
 dependencies = [
  "anyhow",
  "async-trait",

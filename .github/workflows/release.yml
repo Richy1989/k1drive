@@ -44,6 +44,10 @@ jobs:
   version:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # pages: read, to ask where GitHub Pages serves the site (the check of its address below).
+    permissions:
+      contents: read
+      pages: read
     env:
       # A release only for a pushed tag. A run by hand is a dry run.
       RELEASE: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
@@ -98,17 +102,29 @@ jobs:
             echo "previous_tag=$previous_tag"
           } >>"$GITHUB_OUTPUT"
 
-      # The packages' repository configuration points at packaging/repository/address, and the
-      # site deploys to https://<owner>.github.io/<repository>. A release stops here when the two
-      # differ, before anything is built: its site would be where no package looks. A dry run
-      # deploys nothing, and says it as a warning (docs/design/packaging.md §6).
+      # The packages' repository configuration points at packaging/repository/address, and
+      # GitHub Pages serves the site where the Pages API's html_url says: at the site's custom
+      # domain, or at https://<owner>.github.io/<repository> without one. Three cases, before
+      # anything is built (docs/design/packaging.md §6):
+      #   - the two are the same: the run goes on;
+      #   - they differ: a release stops here, since its site would be where no package looks; a
+      #     dry run deploys nothing, and says it as a warning;
+      #   - GitHub gives no answer (no Pages site, or the request failed, which gh says in the
+      #     log): the same as when they differ.
       - name: Check the package site's address
         env:
-          PAGES_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           address=$(cat packaging/repository/address)
-          if [ "$address" != "$PAGES_URL" ]; then
-            what="the packages point at $address (packaging/repository/address), but this repository's site deploys to $PAGES_URL"
+          served=$(gh api "repos/$GH_REPO/pages" --jq '.html_url // empty') || served=
+          served=${served%/}
+          if [ -z "$served" ] || [ "$address" != "$served" ]; then
+            if [ -n "$served" ]; then
+              what="the packages point at $address (packaging/repository/address), but this repository's Pages site is served at $served"
+            else
+              what="GitHub gives no address of this repository's Pages site to check the packages' $address (packaging/repository/address) against"
+            fi
             if [ "$RELEASE" = true ]; then
               echo "::error::$what"
               exit 1

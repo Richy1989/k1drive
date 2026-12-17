@@ -42,7 +42,7 @@ GitHub Pages. It runs no tests: the pull requests ran them
    10 minutes of the `deploy` job. The address is the one in `packaging/repository/address`:
 
    ```
-   curl -s https://kartas39.github.io/k1drive/deb/dists/stable/main/binary-amd64/Packages | grep '^Version'
+   curl -s https://packages.k1drive.app/deb/dists/stable/main/binary-amd64/Packages | grep '^Version'
    ```
 
 6. **Move `main` to `X.Y.99`** right after the release: `version` in the root `Cargo.toml` from
@@ -64,11 +64,17 @@ git push origin :refs/tags/vX.Y.Z
 git tag -d vX.Y.Z
 ```
 
-- **The package site's address is not where Pages deploys.** `packaging/repository/address`,
-  which the packages' repository configuration names, must be
-  `https://<owner>.github.io/<repository>`: after a rename of the repository, its site moves
-  there. Nothing was built. Delete the tag, change the address by a pull request, and tag again.
-  A dry run says it as a warning and goes on.
+- **The package site's address is not where Pages serves the site, or GitHub gave no answer.**
+  `packaging/repository/address`, which the packages' repository configuration names, must be
+  where GitHub Pages serves this repository's site, which
+  `gh api repos/{owner}/{repo}/pages --jq .html_url` prints with a slash at its end. The site's
+  custom domain in **Settings → Pages** sets it, so a rename of the repository does not move the
+  site. What moves it: the domain removed, which puts the site at
+  `https://<owner>.github.io/<repository>`, or changed, and **Enforce HTTPS** turned off, which
+  makes it `http://`. Nothing was built. Set the domain back and rerun the failed jobs; for a new
+  address, delete the tag, change the address by a pull request, and tag again. When GitHub gave
+  no answer, the step's log has gh's error: rerun the failed jobs. A dry run says either as a
+  warning and goes on.
 - **The tag is not `v` and the version in `Cargo.toml`, the version is `X.Y.99`, or the tag's
   commit is not on `main`.** Nothing was built. Delete the tag, then tag the right commit and push
   it. `X.Y.99` is `main` between releases: the release's pull request (step 1) is not merged, or
@@ -111,9 +117,9 @@ fingerprint.
   `v*`, so only a release's run reads the key; a branch's run cannot, even with its workflow
   changed. The repository's owner keeps the private key and its revocation certificate outside
   GitHub.
-- **What the release needs set in GitHub:** Pages built by **GitHub Actions**; the
-  `github-pages` environment admits `main` and tags `v*`; `package-signing` admits tags `v*`
-  only.
+- **What the release needs set in GitHub:** Pages built by **GitHub Actions**, with the custom
+  domain `packages.k1drive.app` and **Enforce HTTPS**; the `github-pages` environment admits
+  `main` and tags `v*`; `package-signing` admits tags `v*` only.
 - **A new key**, when the old one is lost, or leaked and revoked. Make it in a directory of its
   own, keep a copy of the private key and of `openpgp-revocs.d/` in it outside GitHub, and set
   the secret; then remove the directory. Commit the public key as

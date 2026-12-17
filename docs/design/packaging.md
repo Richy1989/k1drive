@@ -183,11 +183,17 @@ where the other stopped
 ## 6. The package repository
 
 One site on GitHub Pages, at the address in `packaging/repository/address`,
-`https://kartas39.github.io/k1drive`, holds two repositories: an rpm-md one for Fedora and
+`https://packages.k1drive.app`, holds two repositories: an rpm-md one for Fedora and
 openSUSE, and an apt one for Debian and Ubuntu, each with both architectures. `k1drived` brings
 the repository's configuration, so a person installs the packages once, from the release page, as
 [the user guide](../user-guide.md#install) says, and the system's updates bring every release
 after that.
+
+The address is K1Drive's own domain: the Pages site's custom domain, a `CNAME` to
+`kartas39.github.io` at the domain's DNS, with HTTPS enforced, and
+`https://kartas39.github.io/konedrive` redirects there. So a rename of the repository does not
+move the site, and a move of the files to another host is one DNS record: the address the packages
+bring stays as it is.
 
 | Path | What it is |
 |---|---|
@@ -262,15 +268,16 @@ deploy a client may read either the new site's files or the old one's.
   dnf or zypper then reports a bad signature until its next refresh.
 
 **Checked before it is published.** A release stops before anything is built when
-`packaging/repository/address` is not where Pages deploys, `https://<owner>.github.io/<repository>`,
-and before the site is built when the signing key is not the one the packages bring; a dry run
-says the first as a warning, and signs with a key of its own. The release then installs each
-architecture's packages in a clean container of every release (`scripts/check-packages.sh`):
-`k1drived` from its file, as from the release page, and the others from the site, served over HTTP
-there, with the package's configuration pointed at it, so the package manager checks every
-signature with the key the package brought. A dry run builds and checks the same site, signed with
-a key made for the run alone, which takes the place of the packages' key there: the release key is
-read only by a tag's run.
+`packaging/repository/address` is not where GitHub Pages serves the site, as the Pages API's
+`html_url` names it (the custom domain, or `https://<owner>.github.io/<repository>` without one),
+or when GitHub gives no answer; and before the site is built when the signing key is not the one
+the packages bring. A dry run says the first as a warning, and signs with a key of its own. The
+release then installs each architecture's packages in a clean container of every release
+(`scripts/check-packages.sh`): `k1drived` from its file, as from the release page, and the others
+from the site, served over HTTP there, with the package's configuration pointed at it, so the
+package manager checks every signature with the key the package brought. A dry run builds and
+checks the same site, signed with a key made for the run alone, which takes the place of the
+packages' key there: the release key is read only by a tag's run.
 
 ## 7. The AppImage
 

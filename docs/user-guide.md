@@ -48,7 +48,7 @@ sudo apt install ./k1drived_*.deb ./k1drive_*.deb ./k1drive-kde_*.deb    # Debia
 openSUSE installs them only with K1Drive's key. Download it first, and look at its fingerprint:
 
 ```
-curl -fsSo ~/k1drive.asc https://kartas39.github.io/k1drive/k1drive.asc
+curl -fsSo ~/k1drive.asc https://packages.k1drive.app/k1drive.asc
 gpg --show-keys ~/k1drive.asc
 ```
 

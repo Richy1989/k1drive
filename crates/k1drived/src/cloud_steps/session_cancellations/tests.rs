@@ -1,7 +1,7 @@
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use k1drive_tree::{ContentVersion, ItemPlace, LocalItemId, MismatchedItem, RecordedRequest, RequestRecord, UploadSession, UploadSessionAddress, UPLOAD_SESSION_OPENING_KEPT};
+use k1drive_tree::{ContentVersion, ItemPlace, LocalItemId, MismatchedItem, RecordedRequest, RequestRecord, UploadSessionRecord, UploadSessionAddress, UPLOAD_SESSION_OPENING_KEPT};
 
 use super::*;
 use crate::mount::item_fixture::ItemFixture;
@@ -30,7 +30,7 @@ async fn folder_with_abandoned_sessions(count: usize) -> (StepsFolder, Vec<Uploa
         let session_id = folder.graph.with(|cloud| cloud.open_elsewhere("R", &name, 0));
         let address = UploadSessionAddress::new(format!("{}/upload/{session_id}", folder.graph.server.uri()));
         let content = file.local.as_ref().and_then(|local| local.content.clone()).expect("a file's content");
-        let session = UploadSession { address: address.clone(), expires_at: None, next_offset: 0, content, empty_file_place: Some(ItemPlace { parent_local_item_id: LocalItemId::ROOT, name: name.into() }) };
+        let session = UploadSessionRecord { address: address.clone(), expires_at: None, next_offset: 0, content, empty_file_place: Some(ItemPlace { parent_local_item_id: LocalItemId::ROOT, name: name.into() }) };
         let (item, unsent_since) = (file.local_item_id, file.unsent_since);
         folder.fixture.write_rows(move |store| {
             assert_eq!(store.step_memory().remember_upload_session(item, unsent_since, &session)?, k1drive_tree::UploadSessionStanding::Continued);

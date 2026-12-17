@@ -84,7 +84,7 @@ async fn an_error_answer_is_read_for_its_reason_and_message() {
 }
 
 /// Google answers `411` to a `PUT` with no body that does not say its length is 0: a session's
-/// status, and an empty content's only part.
+/// status.
 #[tokio::test]
 async fn a_request_to_a_session_with_no_bytes_says_its_length_is_zero() {
     let server = MockServer::start().await;
@@ -92,6 +92,32 @@ async fn a_request_to_a_session_with_no_bytes_says_its_length_is_zero() {
     Mock::given(method("PUT")).and(path("/upload/session")).respond_with(ResponseTemplate::new(411)).with_priority(10).mount(&server).await;
     let client = client(&server, Arc::new(RenewedToken::default()));
     let address = format!("{}/upload/session", server.uri());
-    assert_eq!(client.session_status(&address, Some(5)).await.unwrap(), uploads::SessionAnswer::More { next_offset: 0 });
-    assert_eq!(client.send_session_part(&address, 0, 0, &[]).await.unwrap(), uploads::SessionAnswer::More { next_offset: 0 });
+    assert_eq!(client.session_status(&address, 5).await.unwrap(), uploads::SessionAnswer::More { next_offset: 0 });
+}
+
+/// A part whose content cannot be read half-way through is given up before its end, says why,
+/// and tells reachability nothing: that is the disk's, not Google's.
+#[tokio::test]
+async fn a_part_whose_read_failed_leaves_the_service_reachable() {
+    struct FailingAfterFirstRead;
+    #[async_trait::async_trait]
+    impl k1drive_cloud::UploadContent for FailingAfterFirstRead {
+        async fn read(&self, offset: u64, len: usize) -> Result<bytes::Bytes, ContentNotRead> {
+            match offset {
+                0 => Ok(bytes::Bytes::from(vec![1; len])),
+                _ => Err(ContentNotRead::Changed),
+            }
+        }
+    }
+    let server = MockServer::start().await;
+    Mock::given(method("PUT")).and(path("/upload/session")).respond_with(ResponseTemplate::new(308)).mount(&server).await;
+    let reachability = Reachability::new();
+    let client = client(&server, Arc::new(RenewedToken::default())).with_reachability(Arc::clone(&reachability));
+    let size = 2 * k1drive_cloud::UploadPart::READ as u64;
+    let part = k1drive_cloud::UploadPart::new(Arc::new(FailingAfterFirstRead), 0, size).unwrap();
+
+    let refused = client.send_session_part(&format!("{}/upload/session", server.uri()), size, &part).await.unwrap_err();
+
+    assert_eq!(refused, ApiError::PartNotRead(ContentNotRead::Changed));
+    assert!(!reachability.is_unreachable(), "the disk's failure, not Google's");
 }

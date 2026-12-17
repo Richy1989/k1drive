@@ -26,6 +26,7 @@ pub(crate) fn read_error(error: DriveError) -> CloudError {
         DriveError::ResyncRequired | DriveError::ResyncUpload => CloudError::ChangeFeedExpired,
         DriveError::UrlExpired => CloudError::Transient(error.to_string()),
         DriveError::Transient(detail) => CloudError::Transient(detail.message),
+        DriveError::PartNotRead(why) => CloudError::UploadPartNotRead(why),
         DriveError::Failed(detail) => match detail.status.map(|status| status.code()) {
             Some(401 | 408 | 429) => CloudError::Transient(detail.message),
             Some(code) if (500..600).contains(&code) => CloudError::Transient(detail.message),
@@ -48,6 +49,7 @@ pub(crate) fn write_error(error: WriteError) -> CloudError {
         WriteError::TooLarge => CloudError::TooLarge,
         WriteError::Refused(detail) => CloudError::Refused(detail.message),
         WriteError::SignedOut => CloudError::SignedOut,
+        WriteError::PartNotRead(why) => CloudError::UploadPartNotRead(why),
         WriteError::Transient(detail) | WriteError::Failed(detail) => answered_write(detail),
     }
 }

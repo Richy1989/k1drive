@@ -8,6 +8,8 @@
 
 use std::time::Duration;
 
+use crate::upload_part::ContentNotRead;
+
 /// The longest wait a service's "retry after" is taken at: a sanity bound against a garbled
 /// or hostile answer, not a policy (`docs/design/writes.md` §6.2).
 pub const MAX_RETRY_AFTER: Duration = Duration::from_secs(3600);
@@ -34,6 +36,10 @@ pub enum CloudError {
     /// The upload session takes no more: it expired, was cancelled or ended.
     #[error("the upload session has ended")]
     UploadSessionEnded,
+    /// The part's content could not be read while it was sent, and the request was given up
+    /// before its end: the service took no whole part. Never sent again by the service.
+    #[error("the part's content was not read: {0}")]
+    UploadPartNotRead(ContentNotRead),
     /// The drive is full.
     #[error("the drive is full")]
     NoSpace,

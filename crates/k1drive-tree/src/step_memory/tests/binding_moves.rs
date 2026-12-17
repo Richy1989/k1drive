@@ -21,7 +21,7 @@ fn a_binding_taken_over_drops_what_was_asked_of_cloud() {
     let replaced = make_file(&mut store, ROOT, "report");
     synced(&mut store, replaced, "A");
     change_content(&mut store, replaced);
-    let update = UploadSession { address: address("replaced"), expires_at: None, next_offset: 0, content: local_content(&mut store, replaced), empty_file_place: None };
+    let update = UploadSessionRecord { address: address("replaced"), expires_at: None, next_offset: 0, content: local_content(&mut store, replaced), empty_file_place: None };
     assert_eq!(remember_session(&mut store, replaced, &update), Continued);
     let under = TemporaryName { name: ".swap".into(), toward: place(ROOT, "elsewhere") };
     store.step_memory().remember_temporary_name(replaced, &under).unwrap();
@@ -47,7 +47,7 @@ fn a_file_that_gives_its_binding_up_drops_what_was_asked_of_cloud_for_it() {
     change_content(&mut store, file);
     let under = TemporaryName { name: ".swap".into(), toward: place(ROOT, "elsewhere") };
     store.step_memory().remember_temporary_name(file, &under).unwrap();
-    let update = UploadSession { address: address("update"), expires_at: None, next_offset: 7, content: local_content(&mut store, file), empty_file_place: None };
+    let update = UploadSessionRecord { address: address("update"), expires_at: None, next_offset: 7, content: local_content(&mut store, file), empty_file_place: None };
     let (refusal, big) = (refusal_of(&mut store, file, Reason::Forbidden), space_refusal(&mut store, file, 1));
     assert_eq!(remember_session(&mut store, file, &update), Continued);
     assert_eq!(remember_refused(&mut store, file, &refusal), StillSaid);

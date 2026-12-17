@@ -21,8 +21,10 @@ const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 const USAGE: &str = "Usage: k1drived [--version]\n";
 
-#[tokio::main]
-async fn main() -> std::process::ExitCode {
+fn main() -> std::process::ExitCode {
+    // First, before the runtime and its threads: what a burst of transfers frees goes back to
+    // the system (`daemon::allocator`).
+    let is_allocator_set = k1drived::daemon::allocator::map_large_allocations();
     match std::env::args().nth(1).as_deref() {
         None => {}
         Some("--version" | "-V") => {
@@ -36,9 +38,19 @@ async fn main() -> std::process::ExitCode {
         }
     }
     k1drive_logging::init();
+    if !is_allocator_set {
+        tracing::warn!("glibc did not take the threshold of mapped allocations: memory freed after a burst of transfers may stay with the daemon");
+    }
+    let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            tracing::error!("the runtime did not start: {error}");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
     // The daemon ends through `std::process::exit`; what comes back is the error its start ended
     // with: no session bus, the bus name taken, another k1drived on the configuration.
-    let Err(error) = run().await;
+    let Err(error) = runtime.block_on(run());
     tracing::error!("{error:#}");
     std::process::ExitCode::FAILURE
 }

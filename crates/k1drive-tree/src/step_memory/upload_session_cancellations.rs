@@ -15,7 +15,7 @@
 
 use rusqlite::{params, Connection};
 
-use super::item_memory::{UploadSession, UploadSessionAddress};
+use super::item_memory::{UploadSessionRecord, UploadSessionAddress};
 use super::memory_row::folded_name_value;
 use crate::model::{ItemPlace, LocalItemId};
 use crate::TreeError;
@@ -54,7 +54,7 @@ pub(super) fn abandon_address(conn: &Connection, address: &UploadSessionAddress,
 }
 
 /// `session` is abandoned ([`abandon_address`]).
-pub(super) fn abandon(conn: &Connection, session: &UploadSession) -> Result<(), TreeError> {
+pub(super) fn abandon(conn: &Connection, session: &UploadSessionRecord) -> Result<(), TreeError> {
     abandon_address(conn, &session.address, session.empty_file_place.as_ref())
 }
 

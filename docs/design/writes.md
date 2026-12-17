@@ -71,7 +71,7 @@ The switch runs in this order, so no request that changes OneDrive leaves under 
 cannot write:
 
 1. write `mode = "read-only"` and work out the account's mode again;
-2. set the hold `FolderReadOnly`; an upload stops after its current fragment, keeping its session;
+2. set the hold `FolderReadOnly`; an upload stops after its current part, keeping its session;
 3. switch the mount, on the write-operation thread;
 4. wait, for a bounded time, for the running steps towards OneDrive and the restores of a revision
    whose request is in flight (`sync_parts/restore_requests.rs`);
@@ -166,9 +166,9 @@ it never carry the account's token, and it is never logged (`k1drive-onedrive/sr
 ### 4.2 The guards
 
 A guard comes from the versions the step was planned from, never from the row at send time: the
-step sends a `WritePrecondition` of them (`cloud_steps/confirmed_item.rs`), and OneDrive's
-implementation makes the `If-Match` of it (`decide_guard`, `k1drive-onedrive`'s
-`cloud_drive/write_guard.rs`). OneDrive accepts an eTag or a cTag in `If-Match`.
+step sends a `WritePrecondition` of them (`cloud_steps/confirmed_item.rs`), and Graph's client
+makes the `If-Match` of it (`if_match`, `k1drive-onedrive`'s `drive/write_guard.rs`): an upload's
+from the `UploadTarget` it is given as it is. OneDrive accepts an eTag or a cTag in `If-Match`.
 
 - **A move or a removal** (`WriteKind::Item`): the planned eTag, else the synced cTag; with
   neither, wait for a listing.
@@ -188,37 +188,54 @@ they make every step safe to retry.
 
 ### 4.3 Upload sessions
 
-Every file with content goes through an upload session (`cloud_steps/content_upload.rs`), in
-10 MiB fragments; a file up to 10 MiB is one fragment. The session request carries the guard and
-the file's time, but no `fileSize`, which a personal drive refuses, so a full OneDrive shows only
-when a fragment is refused ([F39](../limitations/F39.md)).
+Every file with content goes through an upload session (`cloud_steps/content_upload.rs`), in parts
+of the service's size, 10 MiB for both; a file up to that is one part. The session request carries
+the guard and the file's time, but no `fileSize`, which a personal drive refuses, so a full
+OneDrive shows only when a part is refused ([F39](../limitations/F39.md)).
+
+**A part goes as a stream from the file** (`k1drive_cloud::UploadPart`): one `PUT` that says its
+`Content-Length`, its bytes read from the file 256 KiB at a time while they go
+(`cloud_steps/upload_content_file.rs`), each read between the checks of the file's size and time.
+No part is held whole: an upload in flight holds a few reads.
 
 **The order with the step memory**, so a crash at any point loses nothing:
 
 1. for a new file, record the opening (place and time) before the request (§4.4);
-2. record the session's address, content and offset before the first byte;
-3. record progress after each fragment;
+2. record the session's address, content and offset before the first byte (`UploadSessionRecord`,
+   the step memory's record of a session under way; the cloud's own is `UploadSession`);
+3. record progress after each part;
 4. the commit forgets the session.
 
-**Between fragments** the upload stops if sending is held (§6) or OneDrive is full, keeping its
-session. The next try resumes from where OneDrive says the session stands, but only for the exact
-content the session was opened for (`decide_upload_start`). The bytes already sent are read again,
-so the hash sent is that of the bytes here. A file changed meanwhile ends the session.
+**Between parts** the upload stops if sending is held (§6) or the cloud is full, keeping its
+session. The next try resumes from where the cloud says the session stands, but only for the exact
+content the session was opened for (`decide_upload_start`). A file changed meanwhile ends the
+session.
 
-**A fragment refused for now** (`429`, `503`, a dropped connection) is retried on the same session
-(`DriveClient::upload_chunk`). **A session that ended** (`404`, `410`, `401`, `403` from its URL)
-is forgotten. If OneDrive has the content by its hash, the upload is committed; otherwise the next
-try opens a new session.
+**The hash sent is that of the bytes read here.** Before a part goes, the bytes up to its end not
+hashed yet are hashed from the file (`LocalContentFile::hash_range`): whatever the cloud kept of a
+part, the hash has it. A session gone on with hashes the bytes the cloud has already too; a part
+sent again from where the session stands is not hashed again.
 
-OneDrive refuses the last fragment into an item whose content changed since the session opened, and
-accepts it after a rename. So the upload does not read the remote item before its last fragment:
-that fragment's answer says whether the item changed. Google Drive's does read it, by the target
-each fragment is sent with (`CloudDrive::send_upload_part`, [google-drive.md](google-drive.md) §3.2).
+**A part is sent once.** One refused for now (`429`, `503`) ends the try with the session kept, and
+holds sending (§6.2); one with no answer ends it as a lost answer, the session kept; the next try
+asks the session where it stands. **A read of the file that fails** while a part goes gives the
+request up before its end, so the cloud takes no part whole, and tells the account's reachability
+nothing (`ContentNotRead`): a changed file ends the session, a read that failed keeps it. **A
+session that ended** (`404`, `410`, `401`, `403` from its URL) is forgotten. If the cloud has the
+content by its hash, the upload is committed; otherwise the next try opens a new session. **A
+session whose last part went in**, its answer lost, is gone in OneDrive and followed so; Google
+Drive's answers the file it made when asked where it stands, and that answer is taken as the last
+part's (`go_on_with_session`), checked as below.
 
-**The answer is checked.** The last fragment's answer must carry the hash of the bytes read.
-Another hash is never committed (`ContentMismatch`). A new file's item is then removed in OneDrive
+OneDrive refuses the last part into an item whose content changed since the session opened, and
+accepts it after a rename. So the upload does not read the remote item before its last part: that
+part's answer says whether the item changed. Google Drive's does read it, by the target each part
+is sent with (`CloudDrive::send_upload_part`, [google-drive.md](google-drive.md) §3.2).
+
+**The answer is checked.** The last part's answer must carry the hash of the bytes read.
+Another hash is never committed (`ContentMismatch`). A new file's item is then removed in the cloud
 (`mismatched_item_removals`); for an existing item, the content is recorded as this folder's own
-upload (`own_upload_contents`), so a listing that brings it is not taken for OneDrive's change.
+upload (`own_upload_contents`), so a listing that brings it is not taken for the cloud's change.
 Either way the content is sent again.
 
 **A session given up** (content changed, refused for good, row gone) is queued for cancelling.
@@ -324,7 +341,7 @@ could not keep, kept so as `index-error`.
 
 - **space left**: only this file waits, as too big, until a quota read shows it fits;
 - **no space**, or an unreadable quota: OneDrive is full. No content is sent, and an upload stops
-  at its next fragment, keeping its session. Moves, renames, removals and new folders go on; a
+  at its next part, keeping its session. Moves, renames, removals and new folders go on; a
   `507` to one of those is a failed try, retried.
 
 The quota is read again while OneDrive is full or a file is too big, on a refresh, and at the
@@ -402,7 +419,7 @@ What background work an account runs is decided in one place, `conditions/runnin
 **The user's pause** (`Folder.Pause(seconds)`, `Resume`) is stored as `paused_until` in
 `config.toml`, so it survives a restart (`account_folder/pause.rs`). It holds sending, pinned
 downloads, the listing and thumbnails. Opening a file and `Hydrate` go on, and programs can still
-change the folder; their changes wait. An upload stops after its current fragment and resumes
+change the folder; their changes wait. An upload stops after its current part and resumes
 later; a request in flight is never cut.
 
 **The automatic hold** (`conditions/mod.rs`) holds an account back by itself:

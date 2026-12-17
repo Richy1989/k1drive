@@ -4,6 +4,8 @@
 
 use std::fmt;
 
+use k1drive_cloud::ContentNotRead;
+
 use serde::Deserialize;
 
 /// An HTTP status, as a number. Printed as the status line has it (`406 Not Acceptable`).
@@ -119,6 +121,10 @@ pub enum DriveError {
     Transient(Detail),
     #[error("{0}")]
     Failed(Detail),
+    /// The content of a fragment being sent could not be read, and the request was given up
+    /// before its end: nothing says whether Microsoft answers.
+    #[error("the fragment's content was not read: {0}")]
+    PartNotRead(ContentNotRead),
 }
 
 impl DriveError {

@@ -10,7 +10,9 @@
 //! `dailyLimitExceeded`) — waits and is asked again when it is a read ([`Throttle::Wait`]), up
 //! to the policy's attempts, and comes back at once when it is a write ([`Throttle::Return`]): every step towards Google of the
 //! folder waits (`docs/design/writes.md` §6.2). Each try tells the account's [`Reachability`]
-//! how it ended, and each wait the account's [`TransferPool`].
+//! how it ended, and each wait the account's [`TransferPool`]; a request whose body ended
+//! because its content could not be read tells it nothing: that is the disk's, not Google's
+//! ([`ApiError::PartNotRead`]).
 //!
 //! **State owned:** none of the drive's: the client's settings.
 //!
@@ -18,6 +20,7 @@
 // test: a_refused_token_is_renewed_once_and_a_second_refusal_is_the_answer
 // test: a_read_waits_out_googles_rate_limit_and_a_write_gets_it_back
 // test: an_error_answer_is_read_for_its_reason_and_message
+// test: a_part_whose_read_failed_leaves_the_service_reachable
 
 pub mod file_resource;
 pub mod reads;
@@ -30,6 +33,7 @@ use std::time::{Duration, Instant, SystemTime};
 use k1drive_cloud::reachability::{Reachability, RequestEnd};
 use k1drive_cloud::timestamps::read_retry_after;
 use k1drive_cloud::transfer_pool::TransferPool;
+use k1drive_cloud::ContentNotRead;
 use k1drive_oauth::token::{AuthError, TokenSource};
 use k1drive_proxy::http_client::HttpClient;
 use reqwest::header;
@@ -105,6 +109,10 @@ pub enum ApiError {
     /// Google answered with an error.
     #[error("Google Drive answered {}: {}", .0.status, .0.message)]
     Answered(Box<ApiRefusal>),
+    /// The content of a part being sent could not be read, and the request was given up before
+    /// its end: Google took no whole part.
+    #[error("the part's content was not read: {0}")]
+    PartNotRead(ContentNotRead),
 }
 
 /// What Google answered a request it did not do: its status, the reason of its first error
@@ -252,7 +260,10 @@ impl DriveApiClient {
             let response = match sent {
                 Ok(response) => response,
                 Err(e) => {
-                    // A request that could not be built never left: it says nothing of whether Google answers.
+                    // A body whose content could not be read was given up here, and so was a request that could not be built: neither says whether Google answers.
+                    if let Some(why) = ContentNotRead::find_in(&e) {
+                        return Err(ApiError::PartNotRead(*why));
+                    }
                     if !e.is_builder() {
                         self.reachability.note(RequestEnd::Unanswered { began });
                     }

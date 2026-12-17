@@ -360,9 +360,14 @@ async fn mount_upload_after_first_part(server: &MockServer, later: Value) -> (Up
         .mount(server).await;
     let target = UploadTarget::Existing { item: id("F"), precondition: precondition(&file("F", "ROOT", "R1"), Some("R1")) };
     let opened = drive(server).open_upload(&target, 6, 0).await.unwrap();
-    assert_eq!((opened.address.as_str(), opened.size), (address.as_str(), Some(6)));
-    assert!(matches!(drive(server).send_upload_part(&target, &opened, 0, 6, Bytes::from_static(b"abc")).await.unwrap(), UploadPartAnswer::More(UploadProgress { next_offset: 3, .. })));
+    assert_eq!((opened.address.as_str(), opened.size), (address.as_str(), 6));
+    assert!(matches!(drive(server).send_upload_part(&target, &opened, &part_of_abcdef(0, 3)).await.unwrap(), UploadPartAnswer::More(UploadProgress { next_offset: 3, .. })));
     (target, opened)
+}
+
+/// The part of `length` bytes from `offset` of the content `abcdef`.
+fn part_of_abcdef(offset: u64, length: u64) -> UploadPart {
+    UploadPart::new(Arc::new(bytes::Bytes::from_static(b"abcdef")), offset, length).unwrap()
 }
 
 /// The requests that sent the last part.
@@ -376,7 +381,7 @@ async fn an_upload_gone_on_with_after_a_restart_reads_the_item_again_before_its_
     mount_root(&server).await;
     let (target, opened) = mount_upload_after_first_part(&server, file("F", "ROOT", "R2")).await;
     let restarted = drive(&server);
-    assert_eq!(restarted.send_upload_part(&target, &opened, 3, 6, Bytes::from_static(b"def")).await.unwrap_err(), CloudError::ItemChanged, "a content written meanwhile");
+    assert_eq!(restarted.send_upload_part(&target, &opened, &part_of_abcdef(3, 3)).await.unwrap_err(), CloudError::ItemChanged, "a content written meanwhile");
     assert_eq!(requests(&server, "GET", "/drive/v3/files/F").await.len(), 2, "at the opening and before the last part");
     assert_eq!(last_parts(&server).await, 0, "the last part is not sent");
 }
@@ -387,7 +392,7 @@ async fn an_upload_gone_on_with_after_a_restart_ends_when_the_item_did_not_chang
     mount_root(&server).await;
     let (target, opened) = mount_upload_after_first_part(&server, file("F", "ROOT", "R1")).await;
     let restarted = drive(&server);
-    let UploadPartAnswer::Done(written) = restarted.send_upload_part(&target, &opened, 3, 6, Bytes::from_static(b"def")).await.unwrap() else { panic!("the last part ends the upload") };
+    let UploadPartAnswer::Done(written) = restarted.send_upload_part(&target, &opened, &part_of_abcdef(3, 3)).await.unwrap() else { panic!("the last part ends the upload") };
     assert_eq!((written.item.item_id.as_str(), written.content.and_then(|content| content.content_tag)), ("F", Some(ContentTag::new("R2"))));
     assert_eq!(requests(&server, "GET", "/drive/v3/files/F").await.len(), 2, "at the opening and before the last part");
     assert_eq!(last_parts(&server).await, 1);

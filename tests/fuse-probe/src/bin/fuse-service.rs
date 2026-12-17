@@ -48,8 +48,15 @@ use k1drived::account_folder::wiring::SyncPaths;
 use k1drived::cloud_service::DriveConnection;
 use tokio::io::{AsyncBufReadExt, BufReader};
 
-#[tokio::main]
-async fn main() {
+fn main() {
+    // As the daemon's `main`, before the runtime and its threads: what a burst of transfers frees
+    // goes back to the system.
+    k1drived::daemon::allocator::map_large_allocations();
+    tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a runtime").block_on(serve());
+}
+
+/// The service, from its start to its end.
+async fn serve() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let state = PathBuf::from(arguments.first().expect("a state directory"));
     let onedrive_address = arguments.iter().position(|a| a == "--onedrive").map(|at| arguments[at + 1].clone());

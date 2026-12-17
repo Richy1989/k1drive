@@ -13,8 +13,9 @@
 // test: the_text_of_a_lost_answer_carries_no_address
 // test: a_plain_refusal_is_the_settled_one_and_transient_for_all_else
 // test: a_failed_read_is_read_as_the_refusal_of_its_error
+// test: a_part_not_read_is_refused_with_why
 
-use k1drive_cloud::CloudError;
+use k1drive_cloud::{CloudError, ContentNotRead};
 
 use crate::sync_parts::step_outcome::StepRefusal;
 
@@ -41,6 +42,9 @@ pub(crate) enum RefusedRequest {
     /// destination busy until the record is settled (`LostAnswers::settle_lost_answer`). A
     /// request that only reads answers `Transient` at once.
     AnswerLost { detail: String },
+    /// The content of a part could not be read, and the part was given up before its end:
+    /// the local file's, which the upload answers (`content_upload`), not the cloud's.
+    ContentNotRead(ContentNotRead),
     /// Nothing more to look at: the answer of the step.
     Settled(StepRefusal),
 }
@@ -67,11 +71,12 @@ pub(crate) fn decide_refusal(error: &CloudError) -> RefusedRequest {
         CloudError::Transient(detail) => RefusedRequest::AnswerLost { detail: remove_addresses(detail) },
         CloudError::Failed(detail) => RefusedRequest::Settled(StepRefusal::Transient { detail: remove_addresses(detail) }),
         CloudError::ChangeFeedExpired | CloudError::Unsupported => RefusedRequest::Settled(StepRefusal::Transient { detail: error.to_string() }),
+        CloudError::UploadPartNotRead(why) => RefusedRequest::ContentNotRead(*why),
     }
 }
 
 /// What a refusal leaves a step to answer where a taken name, a changed item, a missing
-/// item, a gone session and a lack of space have no meaning of their own for the request:
+/// item, a gone session, a lack of space and a part not read have no meaning of their own for the request:
 /// a read, a cancel, a removal of a leftover. A lost answer is `StepRefusal::Transient`
 /// at once: such a request is asked again whatever became of it. Pure.
 pub(crate) fn decide_plain_refusal(error: &CloudError) -> StepRefusal {
@@ -79,7 +84,7 @@ pub(crate) fn decide_plain_refusal(error: &CloudError) -> StepRefusal {
         RefusedRequest::Settled(refusal) => refusal,
         RefusedRequest::AnswerLost { detail } => StepRefusal::Transient { detail },
         // Said as it is, and tried again.
-        refused @ (RefusedRequest::NameExists | RefusedRequest::Changed | RefusedRequest::NotFound | RefusedRequest::SessionGone | RefusedRequest::NoSpace) => {
+        refused @ (RefusedRequest::NameExists | RefusedRequest::Changed | RefusedRequest::NotFound | RefusedRequest::SessionGone | RefusedRequest::NoSpace | RefusedRequest::ContentNotRead(_)) => {
             StepRefusal::Transient { detail: format!("the cloud answered {refused:?}") }
         }
     }

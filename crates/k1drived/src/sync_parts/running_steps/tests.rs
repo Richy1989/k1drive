@@ -187,7 +187,7 @@ async fn the_downloads_of_the_items_named_are_withdrawn_once_and_every_other_ste
 
 #[test]
 fn a_stop_aborts_a_request_in_flight_of_every_class_but_the_one_towards_the_folder_and_the_download() {
-    for class in [StepClass::Content, StepClass::Metadata, StepClass::Row] {
+    for class in [StepClass::Content, StepClass::Metadata, StepClass::Hash, StepClass::Row] {
         assert!(decide_is_aborted_at_stop(class, StepPhase::RequestInFlight), "{class:?}");
         assert!(!decide_is_aborted_at_stop(class, StepPhase::CommitBegun), "{class:?}");
     }

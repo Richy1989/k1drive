@@ -2,16 +2,19 @@
 //! ([`DriveApiClient::open_session`]), a part of the content sent to it
 //! ([`DriveApiClient::send_session_part`]), and where it stands
 //! ([`DriveApiClient::session_status`]). Google takes the content only at its last part; a
-//! session's address is a credential, sent no token and never logged; it is kept a week. Each
-//! request to a session says its length, also when it is 0: hyper says none for no bytes, and
-//! Google answers that `411`.
+//! session's address is a credential, sent no token and never logged; it is kept a week. A
+//! part's bytes are read from its content while they go (`UploadPart::reads`): none is held
+//! whole. Each request to a session says its length: a streamed body has none of its own, and
+//! hyper says none for the status query's no bytes, which Google answers `411`.
 //!
 //! **State owned:** none.
 //!
 //! **Tested without the rest:** through `GoogleDrive`'s tests, and
 // test: a_request_to_a_session_with_no_bytes_says_its_length_is_zero
 
-use k1drive_cloud::transfer_pool::Direction;
+use std::sync::Arc;
+
+use k1drive_cloud::UploadPart;
 use reqwest::header;
 use serde_json::Value;
 use url::Url;
@@ -54,25 +57,28 @@ impl DriveApiClient {
         }
     }
 
-    /// `part`, the content's bytes from `offset`, sent to the session at `address`, of a content
-    /// of `size` bytes.
-    pub async fn send_session_part(&self, address: &str, offset: u64, size: u64, part: &[u8]) -> Result<SessionAnswer, ApiError> {
+    /// `part` of a content of `size` bytes, sent to the session at `address`, once: its bytes
+    /// read while they go, each read counted into the pool as it is taken. A read that fails
+    /// gives the request up before its end ([`ApiError::PartNotRead`]).
+    pub async fn send_session_part(&self, address: &str, size: u64, part: &UploadPart) -> Result<SessionAnswer, ApiError> {
         let url = session_url(address)?;
-        let range = match part.len() as u64 {
-            0 => format!("bytes */{size}"),
-            length => format!("bytes {offset}-{}/{size}", offset + length - 1),
-        };
+        let range = format!("bytes {}-{}/{size}", part.offset(), part.end() - 1);
         let response = self
-            .send(&url, Auth::Session, Throttle::Return, Bound::Whole(UPLOAD_REQUEST_TIMEOUT), |client| client.put(url.clone()).header(header::CONTENT_RANGE, range.as_str()).header(header::CONTENT_LENGTH, part.len()).body(part.to_vec()))
+            .send(&url, Auth::Session, Throttle::Return, Bound::Whole(UPLOAD_REQUEST_TIMEOUT), |client| {
+                client
+                    .put(url.clone())
+                    .header(header::CONTENT_RANGE, range.as_str())
+                    .header(header::CONTENT_LENGTH, part.length())
+                    .body(reqwest::Body::wrap_stream(part.reads(Arc::clone(&self.pool))))
+            })
             .await?;
-        self.pool.moved(Direction::Up, part.len() as u64);
         Self::session_answer(response).await
     }
 
-    /// Where the session at `address` stands, for a content of `size` bytes where it is known.
-    pub async fn session_status(&self, address: &str, size: Option<u64>) -> Result<SessionAnswer, ApiError> {
+    /// Where the session at `address` stands, for a content of `size` bytes.
+    pub async fn session_status(&self, address: &str, size: u64) -> Result<SessionAnswer, ApiError> {
         let url = session_url(address)?;
-        let range = format!("bytes */{}", size.map_or_else(|| "*".to_owned(), |size| size.to_string()));
+        let range = format!("bytes */{size}");
         let response = self.send(&url, Auth::Session, Throttle::Wait, Bound::Whole(API_TIMEOUT), |client| client.put(url.clone()).header(header::CONTENT_RANGE, range.as_str()).header(header::CONTENT_LENGTH, 0).body(Vec::new())).await?;
         Self::session_answer(response).await
     }

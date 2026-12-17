@@ -32,7 +32,7 @@ pub(in crate::cloud_steps) struct StepsFolder {
 }
 
 impl StepsFolder {
-    /// Over `fixture` as its rows are now, with fragments of 320 KiB.
+    /// Over `fixture` as its rows are now, with parts of 320 KiB.
     pub async fn start(fixture: ItemFixture) -> Self {
         let graph = fixture.start_fake_onedrive().await;
         // The fake answers items of the store's own drive.
@@ -44,7 +44,7 @@ impl StepsFolder {
         let cancellations = SessionCancellations::new(access.clone(), lost_answers.clone(), Arc::clone(&fixture.running_steps));
         let made_items = MadeItems::new(access.clone());
         let name_holders = NameHolders::new(access.clone(), cancellations.clone());
-        let content_upload = ContentUpload::new(access.clone(), lost_answers.clone(), Arc::clone(&fixture.sending_holds), Arc::clone(&fixture.cloud_space), Arc::clone(&fixture.running_steps), Limits { chunk: FRAGMENT_UNIT });
+        let content_upload = ContentUpload::new(access.clone(), lost_answers.clone(), Arc::clone(&fixture.sending_holds), Arc::clone(&fixture.cloud_space), Arc::clone(&fixture.running_steps), Limits { part_size: FRAGMENT_UNIT });
         let content_files = fixture.make_content_files();
         let steps = CloudSteps::new(
             access,

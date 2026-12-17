@@ -237,7 +237,7 @@ fn a_row_says_the_stamp_the_full_path_and_how_far_a_kept_session_got() {
     let mut waiting_file = entry(changed_file(), Some(ItemAnswer::Planned(StepClass::Content)));
     let row = describe_queue_change(&waiting_file, Path::new("docs/a"), &running(None), Path::new(FOLDER)).expect("a row");
     assert_eq!(row, Change { seq: 3, kind: "update".into(), path: "/folder/docs/a".into(), state: "ready".into(), sent: 0, total: 20, reason: String::new(), next_try: 0 });
-    waiting_file.memory.upload_session = Some(k1drive_tree::UploadSession {
+    waiting_file.memory.upload_session = Some(k1drive_tree::UploadSessionRecord {
         address: k1drive_tree::UploadSessionAddress::new("https://upload"),
         expires_at: None,
         next_offset: 12,

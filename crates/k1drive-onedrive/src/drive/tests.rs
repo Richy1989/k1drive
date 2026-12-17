@@ -277,7 +277,7 @@ async fn a_thumbnail_over_the_size_cap_comes_back_as_none() {
 
 /// A pre-authenticated URL on a listener that takes each connection
 /// and drops it at once: a network error, with a secret in the query.
-async fn dropping_url() -> String {
+pub(super) async fn dropping_url() -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/blob?tempauth=SECRET", listener.local_addr().unwrap());
     tokio::spawn(async move {
@@ -416,4 +416,32 @@ async fn each_try_tells_whether_microsoft_answered() {
     let no_token = DriveClient::new(base, Arc::new(NoTokenEndpoint), &HttpClient::direct()).with_reachability(Arc::clone(&reachability));
     assert!(no_token.item("Y").await.is_err());
     assert!(reachability.is_unreachable(), "no request leaves without a token");
+}
+
+/// A fragment whose content cannot be read half-way through is given up before its end, says
+/// why, and tells reachability nothing: that is the disk's, not Microsoft's.
+#[tokio::test]
+async fn a_fragment_whose_read_failed_leaves_the_service_reachable() {
+    struct FailingAfterFirstRead;
+    #[async_trait::async_trait]
+    impl k1drive_cloud::UploadContent for FailingAfterFirstRead {
+        async fn read(&self, offset: u64, len: usize) -> Result<bytes::Bytes, k1drive_cloud::ContentNotRead> {
+            match offset {
+                0 => Ok(bytes::Bytes::from(vec![1; len])),
+                _ => Err(k1drive_cloud::ContentNotRead::Failed { errno: 5 }),
+            }
+        }
+    }
+    let server = MockServer::start().await;
+    Mock::given(method("PUT")).and(path("/up/s1")).respond_with(ResponseTemplate::new(202).set_body_json(json!({"nextExpectedRanges": ["0-"]}))).mount(&server).await;
+    let reachability = Reachability::new();
+    let drive = client(&server).with_reachability(Arc::clone(&reachability));
+    let size = 2 * k1drive_cloud::UploadPart::READ as u64;
+    let part = k1drive_cloud::UploadPart::new(Arc::new(FailingAfterFirstRead), 0, size).unwrap();
+
+    let session = k1drive_cloud::UploadSession { address: format!("{}/up/s1", server.uri()), expires_at: None, size };
+    let refused = drive.send_fragment(&session, &part).await.unwrap_err();
+
+    assert!(matches!(refused, WriteError::PartNotRead(k1drive_cloud::ContentNotRead::Failed { errno: 5 })), "{refused:?}");
+    assert!(!reachability.is_unreachable(), "the disk's failure, not Microsoft's");
 }

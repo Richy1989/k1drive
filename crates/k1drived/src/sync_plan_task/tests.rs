@@ -149,7 +149,7 @@ fn the_progress_tick_comes_a_second_on_while_a_step_sends_content_and_at_no_othe
     let step = |class| TaskFixture::running_step(LocalItemId::new(5), class, 0, 0);
     assert_eq!(decide_progress_tick(&[], 100), None, "nothing runs");
     assert_eq!(decide_progress_tick(&[step(StepClass::Content)], 100), Some(101));
-    for class in [StepClass::Metadata, StepClass::Download, StepClass::Folder, StepClass::Row] {
+    for class in [StepClass::Metadata, StepClass::Download, StepClass::Folder, StepClass::Hash, StepClass::Row] {
         assert_eq!(decide_progress_tick(&[step(class)], 100), None, "{class:?} has no bytes to publish");
         assert_eq!(decide_progress_tick(&[step(class), step(StepClass::Content)], 100), Some(101), "{class:?} beside an upload");
     }

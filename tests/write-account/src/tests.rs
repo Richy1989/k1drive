@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use clap::Parser;
 use k1drived::config::{Config, DriveId};
-use k1drive_onedrive::drive::{DriveClient, UploadTarget};
+use k1drive_onedrive::drive::DriveClient;
 use k1drive_oauth::token::StaticToken;
 use k1drive_proxy::http_client::HttpClient;
 use reqwest::header::{self as http_header, HeaderMap};
@@ -537,8 +537,8 @@ async fn an_upload_goes_through_the_guard_and_never_carries_the_token() {
         .mount(&server)
         .await;
     let (guard, _proxy, drive) = bootstrapped(&server).await;
-    let target = UploadTarget::New { parent_id: "RUN", name: "small.bin" };
-    assert_eq!(checks::send(&drive, target, vec![7; 100], 1_700_000_000).await.unwrap().id, "S");
+    let target = checks::new_file_in("RUN", "small.bin");
+    assert_eq!(checks::send(&drive, &target, vec![7; 100], 1_700_000_000).await.unwrap().id, "S");
     let requests = server.received_requests().await.unwrap();
     let put = requests.iter().find(|r| r.url.path() == "/session/1").expect("the fragment reached the session");
     assert!(put.headers.get("authorization").is_none(), "the token went to the upload URL");

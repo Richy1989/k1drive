@@ -1,7 +1,7 @@
 use std::ffi::OsStr;
 use std::sync::atomic::Ordering;
 
-use k1drive_tree::{ItemPlace, LocalItemId, CloudItemReference, UploadSession, UploadSessionAddress};
+use k1drive_tree::{ItemPlace, LocalItemId, CloudItemReference, UploadSessionRecord, UploadSessionAddress};
 
 use super::*;
 use crate::fake_onedrive::qx;
@@ -212,7 +212,7 @@ async fn the_empty_file_of_a_session_nothing_goes_on_with_is_cancelled() {
     let session_id = folder.graph.with(|cloud| cloud.open_elsewhere("R", "a.txt", 0));
     let address = UploadSessionAddress::new(format!("{}/upload/{session_id}", folder.graph.server.uri()));
     let content = item.local.as_ref().and_then(|local| local.content.clone()).expect("a file's content");
-    let session = UploadSession { address: address.clone(), expires_at: None, next_offset: 0, content, empty_file_place: Some(place()) };
+    let session = UploadSessionRecord { address: address.clone(), expires_at: None, next_offset: 0, content, empty_file_place: Some(place()) };
     let (id, unsent_since) = (item.local_item_id, item.unsent_since);
     folder.fixture.write_rows(move |store| {
         assert_eq!(store.step_memory().remember_upload_session(id, unsent_since, &session)?, k1drive_tree::UploadSessionStanding::Continued);
@@ -227,7 +227,7 @@ async fn the_empty_file_of_a_session_nothing_goes_on_with_is_cancelled() {
     let session_id = folder.graph.with(|cloud| cloud.open_elsewhere("R", "a.txt", 0));
     let address = UploadSessionAddress::new(format!("{}/upload/{session_id}", folder.graph.server.uri()));
     let content = item.local.as_ref().and_then(|local| local.content.clone()).expect("a file's content");
-    let session = UploadSession { address, expires_at: None, next_offset: 0, content, empty_file_place: Some(place()) };
+    let session = UploadSessionRecord { address, expires_at: None, next_offset: 0, content, empty_file_place: Some(place()) };
     let (id, unsent_since) = (item.local_item_id, item.unsent_since);
     folder.fixture.write_rows(move |store| {
         assert_eq!(store.step_memory().remember_upload_session(id, unsent_since, &session)?, k1drive_tree::UploadSessionStanding::Continued);
@@ -250,7 +250,7 @@ async fn another_items_session_is_waited_for_until_it_ended_and_forgotten_then()
     let other_content = other.local.as_ref().and_then(|local| local.content.clone()).expect("a file's content");
     let (other_id, other_unsent) = (other.local_item_id, other.unsent_since);
     let keep = |expires_at: Option<i64>| {
-        let session = UploadSession { address: address("others"), expires_at, next_offset: 0, content: other_content.clone(), empty_file_place: Some(place()) };
+        let session = UploadSessionRecord { address: address("others"), expires_at, next_offset: 0, content: other_content.clone(), empty_file_place: Some(place()) };
         folder.fixture.write_rows(move |store| store.step_memory().remember_upload_session(other_id, other_unsent, &session).map(|_| ()));
     };
 

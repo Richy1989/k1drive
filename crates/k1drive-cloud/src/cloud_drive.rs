@@ -12,7 +12,6 @@
 use std::ffi::OsStr;
 
 use async_trait::async_trait;
-use bytes::Bytes;
 use url::Url;
 
 use crate::change_feed::{ChangeFeedFrom, ChangePage};
@@ -22,8 +21,9 @@ use crate::cloud_item::{CloudItemId, CloudItemState, DriveId};
 use crate::content_read::{ByteRange, ContentHasher, ContentRead};
 use crate::drive_account::{CloudIdentity, Quota};
 use crate::item_extras::{FileRevision, PushChannel, RevisionId, Thumbnail, ThumbnailSize};
-use crate::item_write::{ItemMove, UploadPartAnswer, UploadProgress, UploadSession, UploadTarget, WriteKind, WritePrecondition};
+use crate::item_write::{ItemMove, UploadPartAnswer, UploadSession, UploadTarget, WriteKind, WritePrecondition};
 use crate::name_refusal::NameRefusal;
+use crate::upload_part::UploadPart;
 
 /// One drive at a service. Each write answers the item as the service has it after it.
 #[async_trait]
@@ -76,14 +76,17 @@ pub trait CloudDrive: Send + Sync {
     /// An empty content sent whole: a new empty file, or an existing file emptied.
     async fn send_empty_file(&self, target: &UploadTarget, mtime: i64) -> Result<CloudItemState, CloudError>;
     async fn open_upload(&self, target: &UploadTarget, size: u64, mtime: i64) -> Result<UploadSession, CloudError>;
-    /// `part` of `session`'s content, from `offset`, of the whole content's `size`. `target` is
-    /// the one the session was opened for, given again with each part, after a restart too: a
-    /// service that holds a write to its precondition by a read reads the item by it just
-    /// before the last part (Google Drive); one that holds it in the request needs it not.
-    async fn send_upload_part(&self, target: &UploadTarget, session: &UploadSession, offset: u64, size: u64, part: Bytes) -> Result<UploadPartAnswer, CloudError>;
-    /// Where the session stands.
-    async fn read_upload_progress(&self, session: &UploadSession) -> Result<UploadProgress, CloudError>;
-    async fn cancel_upload(&self, session: &UploadSession) -> Result<(), CloudError>;
+    /// `part` of `session`'s content, read while it is sent ([`UploadPart::reads`]), once.
+    /// `target` is the one the session was opened for, given again with each part, after a
+    /// restart too: a service that holds a write to its precondition by a read reads the item
+    /// by it just before the last part (Google Drive); one that holds it in the request needs it
+    /// not. A read that fails gives the request up: [`CloudError::UploadPartNotRead`].
+    async fn send_upload_part(&self, target: &UploadTarget, session: &UploadSession, part: &UploadPart) -> Result<UploadPartAnswer, CloudError>;
+    /// Where the session stands: the offset it expects next, or the item when it holds the
+    /// whole content already (its last part went in, and the answer to it was lost).
+    async fn read_upload_progress(&self, session: &UploadSession) -> Result<UploadPartAnswer, CloudError>;
+    /// The session at `address` given up, where the service has a way to.
+    async fn cancel_upload(&self, address: &str) -> Result<(), CloudError>;
     async fn move_item(&self, item: &CloudItemId, to: &ItemMove, precondition: &WritePrecondition) -> Result<CloudItemState, CloudError>;
     async fn remove_item(&self, item: &CloudItemId, precondition: &WritePrecondition) -> Result<(), CloudError>;
     /// A directory removed with all it holds, unguarded.

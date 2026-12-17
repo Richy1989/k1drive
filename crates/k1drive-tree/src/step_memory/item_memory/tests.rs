@@ -64,7 +64,7 @@ fn reference(item_id: &str) -> CloudItemReference {
 fn everything() -> ItemMemory {
     ItemMemory {
         unsent_since: Some(LEARNT_UNDER),
-        upload_session: Some(UploadSession { address: UploadSessionAddress::new("https://up/1"), expires_at: Some(9), next_offset: 3, content: content(1), empty_file_place: Some(place("report")) }),
+        upload_session: Some(UploadSessionRecord { address: UploadSessionAddress::new("https://up/1"), expires_at: Some(9), next_offset: 3, content: content(1), empty_file_place: Some(place("report")) }),
         mismatched_item: Some(MismatchedItem::of_answer(reference("B"), Some(&"c-B".into()), Some(&"e-B".into()))),
         temporary_name: Some(TemporaryName { name: ".k1drive-swap-A".into(), toward: place("report") }),
         failed_tries: Some(FailedTries { count: 2, next_try_at: Some(50), last_failure: Reason::Network }),

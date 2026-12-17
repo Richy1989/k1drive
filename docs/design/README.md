@@ -106,6 +106,15 @@ flowchart TB
 
 The details are in [mount.md](mount.md) §2 and [sync.md](sync.md) §8–§9.
 
+**What bounds the memory.** The transfers of an account run in its transfer pool's slots
+([mount.md](mount.md) §5.6), and each holds about 1 MiB: an upload's part goes as a stream from the
+file, read 256 KiB at a time ([writes.md](writes.md) §4.3), and its hash reads 1 MiB at a time. At
+most four hashes of a local content run at once ([sync.md](sync.md) §8.3). What a burst frees goes
+back to the system: the daemon's `main` sets glibc's allocator to map every allocation of 128 KiB or
+more of its own (`daemon::allocator`), which glibc gives back as it is freed. With 32 files of 50 MiB
+uploaded at once the daemon held 44 MiB at its peak and 29 MiB in idle after it, against 60 MiB in
+idle with glibc's own setting and 41 MiB with jemalloc (#404).
+
 ## Reading a file that is not on disk
 
 ```mermaid

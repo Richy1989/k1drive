@@ -7,10 +7,11 @@
 
 use std::time::Duration;
 
-use k1drive_onedrive::drive::{ChunkOutcome, WriteError, CHUNK_SIZE};
+use bytes::Bytes;
+use k1drive_onedrive::drive::{FragmentOutcome, WriteError, FRAGMENT_SIZE};
 use serde_json::{json, Value};
 
-use super::{follow, message, show, Outcome, Run, T0};
+use super::{follow, message, part_of, session_at, show, Outcome, Run, T0};
 use Outcome::{Fail, Manual};
 
 /// Every field an empty file might tell something by.
@@ -100,7 +101,7 @@ impl Run {
     async fn open_placeholder(&mut self) -> Outcome {
         let mut notes = Vec::new();
         let name = "open-session.bin";
-        let total = 2 * CHUNK_SIZE;
+        let total = 2 * FRAGMENT_SIZE;
         let opened = step!("opening the session", self.open(name, &mut notes).await);
         let (status, first) = step!("reading the placeholder", self.read(name, "just opened").await);
         if status != 200 {
@@ -115,10 +116,9 @@ impl Run {
         let in_delta = step!("the delta feed", self.in_delta(&id).await);
         notes.push(format!("the delta feed {} it", if in_delta { "lists" } else { "does not list" }));
 
-        let content = self.content(total as usize);
-        let half = CHUNK_SIZE as usize;
-        match self.drive.upload_chunk(&opened.url, 0, total, content[..half].to_vec()).await {
-            Ok(ChunkOutcome::More(_)) => {}
+        let content = Bytes::from(self.content(total as usize));
+        match self.drive.send_fragment(&session_at(&opened.url, total), &part_of(&content, 0, FRAGMENT_SIZE)).await {
+            Ok(FragmentOutcome::More(_)) => {}
             Ok(other) => return Fail(format!("after the first fragment: {other:?}")),
             Err(e) => return Fail(format!("the first fragment: {e}")),
         }
@@ -131,8 +131,8 @@ impl Run {
         let in_delta = step!("the delta feed", self.in_delta(&id).await);
         notes.push(format!("the delta feed then {} it", if in_delta { "lists" } else { "does not list" }));
 
-        match self.drive.upload_chunk(&opened.url, CHUNK_SIZE, total, content[half..].to_vec()).await {
-            Ok(ChunkOutcome::Done(_)) => {}
+        match self.drive.send_fragment(&session_at(&opened.url, total), &part_of(&content, FRAGMENT_SIZE, total)).await {
+            Ok(FragmentOutcome::Done(_)) => {}
             Ok(other) => return Fail(format!("after the last fragment: {other:?}")),
             Err(e) => return Fail(format!("the last fragment: {e}")),
         }
@@ -172,12 +172,12 @@ impl Run {
         let (status, _) = step!("reading the name after", self.read(name, "after the delete").await);
         notes.push(format!("the name then reads {status}"));
         match self.drive.upload_status(&opened.url).await {
-            Ok(progress) => notes.push(format!("the session then: open, expecting byte {}", progress.next)),
+            Ok(progress) => notes.push(format!("the session then: open, expecting byte {}", progress.next_offset)),
             Err(e) => notes.push(format!("the session then: {e}")),
         }
-        let content = self.content(1024);
-        match self.drive.upload_chunk(&opened.url, 0, 1024, content).await {
-            Ok(ChunkOutcome::Done(item)) => notes.push(format!("a fragment to it then: completed a file {} of {:?} bytes", item.id, item.size)),
+        let content = Bytes::from(self.content(1024));
+        match self.drive.send_fragment(&session_at(&opened.url, 1024), &part_of(&content, 0, 1024)).await {
+            Ok(FragmentOutcome::Done(item)) => notes.push(format!("a fragment to it then: completed a file {} of {:?} bytes", item.id, item.size)),
             Ok(other) => notes.push(format!("a fragment to it then: {other:?}")),
             Err(e) => notes.push(format!("a fragment to it then: {e}")),
         }

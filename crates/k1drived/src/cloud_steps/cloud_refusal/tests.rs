@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use k1drive_cloud::CloudError;
+use k1drive_cloud::{CloudError, ContentNotRead};
 
 use super::*;
 
@@ -64,7 +64,7 @@ fn the_text_of_a_lost_answer_carries_no_address() {
 /// `Transient` at once, and what is settled stays what it is.
 #[test]
 fn a_plain_refusal_is_the_settled_one_and_transient_for_all_else() {
-    for error in [CloudError::NameTaken, CloudError::ItemChanged, CloudError::NotFound, CloudError::UploadSessionEnded, CloudError::NoSpace] {
+    for error in [CloudError::NameTaken, CloudError::ItemChanged, CloudError::NotFound, CloudError::UploadSessionEnded, CloudError::NoSpace, CloudError::UploadPartNotRead(ContentNotRead::Changed)] {
         assert!(matches!(decide_plain_refusal(&error), StepRefusal::Transient { .. }), "{error:?}");
     }
     assert_eq!(decide_plain_refusal(&CloudError::Transient("the network".into())), StepRefusal::Transient { detail: "the network".to_owned() });
@@ -80,4 +80,11 @@ fn a_failed_read_is_read_as_the_refusal_of_its_error() {
     assert_eq!(decide_read_refusal(CloudError::Transient("the network".into())), StepRefusal::Transient { detail: "the network".to_owned() });
     assert_eq!(decide_read_refusal(CloudError::Failed("rejected".into())), StepRefusal::Transient { detail: "rejected".to_owned() });
     assert!(matches!(decide_read_refusal(CloudError::ChangeFeedExpired), StepRefusal::Transient { .. }));
+}
+
+#[test]
+fn a_part_not_read_is_refused_with_why() {
+    for why in [ContentNotRead::Changed, ContentNotRead::Failed { errno: 5 }, ContentNotRead::Ended] {
+        assert_eq!(decide_refusal(&CloudError::UploadPartNotRead(why)), RefusedRequest::ContentNotRead(why));
+    }
 }

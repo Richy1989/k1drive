@@ -1001,6 +1001,7 @@ version = "0.3.99"
 dependencies = [
  "async-trait",
  "bytes",
+ "futures-util",
  "serde",
  "thiserror",
  "tokio",

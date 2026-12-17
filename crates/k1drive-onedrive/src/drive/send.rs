@@ -5,13 +5,14 @@
 //! ([`Throttle::Return`]) and come back as
 //! [`WriteError::Throttled`](super::WriteError::Throttled): every step towards OneDrive
 //! of the folder waits (`docs/design/writes.md` §6.2). A fragment of an upload session is
-//! sent with [`Throttle::Return`] too, and
-//! [`DriveClient::upload_chunk`] does the rest: it waits, asks the session where it stands,
-//! and sends the fragment again only if the session still expects it.
+//! sent with [`Throttle::Return`] too, once: the step keeps the session, and asks it where it
+//! stands at its next try.
 //!
 //! Each try tells the account's [`Reachability`](k1drive_cloud::reachability::Reachability) how
 //! it ended: an answer of any status, or none — the request could not be sent, nothing came back,
-//! or the token endpoint did not answer.
+//! or the token endpoint did not answer. A request whose body ended because its content could
+//! not be read tells it nothing: that is the disk's, not Microsoft's
+//! ([`DriveError::PartNotRead`]).
 //!
 //! Each try is sent with the client of the way its URL's host goes now
 //! ([`k1drive_proxy::http_client::HttpClient::client_for`]): a change of the proxy takes the
@@ -25,6 +26,7 @@ use super::error::{classify, Detail, Kind, Status};
 use super::write::retry_after;
 use super::{DriveClient, DriveError};
 use k1drive_cloud::reachability::RequestEnd;
+use k1drive_cloud::ContentNotRead;
 use k1drive_oauth::token::AuthError;
 
 /// How long to wait out throttling (`429`, `503`): `Retry-After` when given,
@@ -130,7 +132,10 @@ impl DriveClient {
             let response = match sent {
                 Ok(response) => response,
                 Err(e) => {
-                    // A request that could not be built never left: it says nothing of whether Microsoft answers.
+                    // A body whose content could not be read was given up here, and so was a request that could not be built: neither says whether Microsoft answers.
+                    if let Some(why) = ContentNotRead::find_in(&e) {
+                        return Err(DriveError::PartNotRead(*why));
+                    }
                     if !e.is_builder() {
                         self.reachability.note(RequestEnd::Unanswered { began });
                     }

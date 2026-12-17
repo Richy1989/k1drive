@@ -71,8 +71,8 @@ fn local_place(store: &mut TreeStore, id: LocalItemId) -> ItemPlace {
 }
 
 /// The session of a new file at its local place, sending its local content.
-fn new_file_session(store: &mut TreeStore, id: LocalItemId, of: &str) -> UploadSession {
-    UploadSession { address: address(of), expires_at: Some(900), next_offset: 0, content: local_content(store, id), empty_file_place: Some(local_place(store, id)) }
+fn new_file_session(store: &mut TreeStore, id: LocalItemId, of: &str) -> UploadSessionRecord {
+    UploadSessionRecord { address: address(of), expires_at: Some(900), next_offset: 0, content: local_content(store, id), empty_file_place: Some(local_place(store, id)) }
 }
 
 fn refusal_of(store: &mut TreeStore, id: LocalItemId, reason: Reason) -> Refusal {
@@ -99,7 +99,7 @@ fn stamp(store: &mut TreeStore, id: LocalItemId) -> Option<u64> {
 
 // Each fact of an unsent change, given as a step planned from the row as it is now gives it.
 
-fn remember_session(store: &mut TreeStore, id: LocalItemId, session: &UploadSession) -> UploadSessionStanding {
+fn remember_session(store: &mut TreeStore, id: LocalItemId, session: &UploadSessionRecord) -> UploadSessionStanding {
     let unsent_since = stamp(store, id);
     store.step_memory().remember_upload_session(id, unsent_since, session).unwrap()
 }
@@ -219,7 +219,7 @@ fn a_name_that_is_not_utf8_and_a_hashed_content_are_read_back_as_written() {
     store.item_store().apply(&LocalVersionChange::ClosedChanged { item: file, size: 3, mtime: 300, mtime_nsec: 0 }).unwrap();
     let holder_name = std::ffi::OsString::from_vec(vec![b'R', 0xff, b'T']);
     let taken = TakenName { place: local_place(&mut store, file), holder_name };
-    let session = UploadSession { address: address("1"), expires_at: None, next_offset: 5, content: local_content(&mut store, file), empty_file_place: None };
+    let session = UploadSessionRecord { address: address("1"), expires_at: None, next_offset: 5, content: local_content(&mut store, file), empty_file_place: None };
     assert_eq!(remember_taken(&mut store, file, &taken), StillSaid);
     assert_eq!(remember_session(&mut store, file, &session), Continued);
     assert_eq!(said(&mut store, file), ItemMemory { unsent_since: stamp(&mut store, file), taken_name: Some(taken), upload_session: Some(session), ..ItemMemory::default() });
@@ -412,7 +412,7 @@ fn an_upload_session_advances_is_replaced_and_is_abandoned() {
     let first = new_file_session(&mut store, file, "1");
     assert_eq!(remember_session(&mut store, file, &first), Continued);
     assert_eq!(store.step_memory().advance_upload_session(file, &first.address, 4096, Some(950)).unwrap(), Continued);
-    assert_eq!(said(&mut store, file).upload_session, Some(UploadSession { next_offset: 4096, expires_at: Some(950), ..first.clone() }));
+    assert_eq!(said(&mut store, file).upload_session, Some(UploadSessionRecord { next_offset: 4096, expires_at: Some(950), ..first.clone() }));
     assert_eq!(store.step_memory().list_empty_file_sessions(&place(ROOT, "REPORT")).unwrap(), [EmptyFileSession::Continued { item: file, address: address("1"), expires_at: Some(950) }]);
 
     let second = new_file_session(&mut store, file, "2");
@@ -696,9 +696,9 @@ fn a_cancelled_session_is_not_left_in_the_row_that_does_not_say_it() {
 fn a_session_is_kept_without_a_place_in_a_directory_that_went() {
     let mut store = TreeStore::in_memory().unwrap();
     let file = make_file(&mut store, ROOT, "report");
-    let session = UploadSession { empty_file_place: Some(place(LocalItemId::new(99), "report")), ..new_file_session(&mut store, file, "1") };
+    let session = UploadSessionRecord { empty_file_place: Some(place(LocalItemId::new(99), "report")), ..new_file_session(&mut store, file, "1") };
     assert_eq!(remember_session(&mut store, file, &session), Continued);
-    assert_eq!(said(&mut store, file).upload_session, Some(UploadSession { empty_file_place: None, ..session }));
+    assert_eq!(said(&mut store, file).upload_session, Some(UploadSessionRecord { empty_file_place: None, ..session }));
 }
 
 /// The item an upload left with other content is left to remove also when the file's row

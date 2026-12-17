@@ -11,7 +11,7 @@ use k1drive_reason::Reason;
 use rusqlite::types::{FromSql, Value};
 use rusqlite::{Connection, OptionalExtension};
 
-use super::item_memory::{FailedTries, ItemMemory, MismatchedItem, Refusal, RefusedVersion, SpaceRefusal, TakenName, TemporaryName, UploadSession, UploadSessionAddress, UploadTag};
+use super::item_memory::{FailedTries, ItemMemory, MismatchedItem, Refusal, RefusedVersion, SpaceRefusal, TakenName, TemporaryName, UploadSessionRecord, UploadSessionAddress, UploadTag};
 use crate::model::{ContentVersion, DriveId, ItemPlace, ItemVersion, LocalItemId, CloudItemId, CloudItemReference};
 use crate::path_column::{path_from, path_value};
 use crate::{FoldedName, TreeError};
@@ -173,7 +173,7 @@ fn memory_from(row: &rusqlite::Row<'_>, first: usize) -> rusqlite::Result<ItemMe
     let (address, expires_at, next_offset): (Option<String>, Option<i64>, Option<i64>) = (read.next()?, read.next()?, read.next()?);
     let (content, empty_file_place) = (read.content()?, read.place()?);
     read.next::<Value>()?;
-    let upload_session = address.zip(content).map(|(address, content)| UploadSession {
+    let upload_session = address.zip(content).map(|(address, content)| UploadSessionRecord {
         address: UploadSessionAddress::new(address),
         expires_at,
         next_offset: next_offset.unwrap_or(0).max(0) as u64,

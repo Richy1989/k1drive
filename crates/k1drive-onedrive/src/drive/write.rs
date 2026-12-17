@@ -15,6 +15,7 @@
 use std::time::{Duration, SystemTime};
 
 use k1drive_cloud::timestamps::{format_rfc3339, read_retry_after};
+use k1drive_cloud::ContentNotRead;
 use reqwest::header;
 use serde_json::{json, Map, Value};
 
@@ -73,6 +74,10 @@ pub enum WriteError {
     Transient(Detail),
     #[error("{0}")]
     Failed(Detail),
+    /// The content of a fragment could not be read while it was sent, and the request was given
+    /// up before its end: OneDrive took no whole fragment.
+    #[error("the fragment's content was not read: {0}")]
+    PartNotRead(ContentNotRead),
 }
 
 impl From<DriveError> for WriteError {
@@ -82,6 +87,7 @@ impl From<DriveError> for WriteError {
             DriveError::NotFound => WriteError::NotFound,
             DriveError::Transient(detail) => WriteError::Transient(detail),
             DriveError::Failed(detail) => WriteError::Failed(detail),
+            DriveError::PartNotRead(why) => WriteError::PartNotRead(why),
             other => WriteError::Failed(other.to_string().into()),
         }
     }

@@ -32,7 +32,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use k1drive_cloud::transfer_pool::Class;
-use k1drive_cloud::{CloudError, UploadSession};
+use k1drive_cloud::CloudError;
 use k1drive_tree::{LocalItemId, MismatchedItem, CloudItemReference, UploadSessionAddress, UPLOAD_SESSION_OPENING_KEPT};
 
 use super::confirmed_item::to_precondition_of_answer;
@@ -167,8 +167,7 @@ impl SessionCancellations {
     async fn cancel_one_session(&self, address: &UploadSessionAddress) -> CleanedOutcome {
         let cancelled = {
             let _slot = self.cloud.pool.acquire(Class::Metadata).await;
-            // The cloud cancels by the address alone: when the session expires is not asked.
-            self.cloud.drive.cancel_upload(&UploadSession { address: address.as_str().to_owned(), expires_at: None, size: None }).await
+            self.cloud.drive.cancel_upload(address.as_str()).await
         };
         if let Err(error) = cancelled {
             tracing::info!("an upload session nothing goes on with is not cancelled yet: {error}");

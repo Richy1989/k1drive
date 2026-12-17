@@ -151,6 +151,9 @@ pub struct MyDrive {
     delays: Vec<Asked<Duration>>,
     /// Requests carried out whose answer is lost: `504`.
     lost: Vec<Asked<()>>,
+    /// The bytes of the next part a session holds, fewer than were sent: Google may take less
+    /// than a part, and its `308` says where it stands.
+    next_part_held: Option<usize>,
 }
 
 impl MyDrive {
@@ -278,6 +281,11 @@ impl MyDrive {
     /// and their answer lost: `504`.
     pub fn lose_answers(&mut self, method: &str, fragment: &str, times: u32) {
         self.lost.push(Asked::new(method, fragment, (), times));
+    }
+
+    /// The next part sent to a session is held only up to its first `held` bytes.
+    pub fn hold_next_part_short(&mut self, held: usize) {
+        self.next_part_held = Some(held);
     }
 
     /// How many requests of `method` had a route that holds `fragment`.
@@ -591,7 +599,8 @@ impl MyDrive {
                 return refusal(400, "badRequest", "A part begins after the bytes the session holds.");
             }
             session.data.truncate(first);
-            session.data.extend_from_slice(&request.body);
+            let held = self.next_part_held.take().map_or(request.body.len(), |held| held.min(request.body.len()));
+            session.data.extend_from_slice(&request.body[..held]);
         }
         if (session.data.len() as u64) < session.size {
             let held = session.data.len();

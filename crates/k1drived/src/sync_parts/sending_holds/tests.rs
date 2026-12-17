@@ -184,9 +184,11 @@ fn a_throttle_holds_no_download_and_a_pause_does() {
     for (hold, holds_download) in &every_hold {
         assert!(decide_is_held(Some(hold), StepClass::Content) && decide_is_held(Some(hold), StepClass::Metadata), "{hold:?} holds what is sent");
         assert_eq!(decide_is_held(Some(hold), StepClass::Download), *holds_download, "{hold:?}");
-        assert!(!decide_is_held(Some(hold), StepClass::Folder) && !decide_is_held(Some(hold), StepClass::Row), "{hold:?} holds no step towards the folder or of the rows");
+        for class in [StepClass::Folder, StepClass::Hash, StepClass::Row] {
+            assert!(!decide_is_held(Some(hold), class), "{hold:?} holds no step towards the folder or of the rows: {class:?}");
+        }
     }
-    for class in [StepClass::Content, StepClass::Metadata, StepClass::Download, StepClass::Folder, StepClass::Row] {
+    for class in [StepClass::Content, StepClass::Metadata, StepClass::Download, StepClass::Folder, StepClass::Hash, StepClass::Row] {
         assert!(!decide_is_held(None, class));
     }
 }

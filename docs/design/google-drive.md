@@ -103,8 +103,8 @@ token renewal, the waits of the rate limits, the paging and the answers' errors 
 | `make_directory` | `files.create`, folder MIME type, the requested id | |
 | `send_empty_file` | `POST` or `PATCH upload/drive/v3/files[/{id}]?uploadType=multipart`, the metadata and no bytes | a new file with the requested id; an existing file: precondition read first; a new one is so given an MD5 as every file with bytes (§5) |
 | `open_upload` | `POST` or `PATCH upload/drive/v3/files[/{id}]?uploadType=resumable` | the session's address is a credential, never logged |
-| `send_upload_part` | `PUT` to the session, `Content-Range` | `308` with `Range`: `More`; `200`/`201`: `Done` |
-| `read_upload_progress` | empty `PUT`, `Content-Range: bytes */<size>` | `308` with or without `Range` |
+| `send_upload_part` | `PUT` to the session, `Content-Range` and `Content-Length`, the part streamed from the file and sent once | `308` with `Range`: `More`; `200`/`201`: `Done` |
+| `read_upload_progress` | empty `PUT`, `Content-Range: bytes */<size>` | `308` with or without `Range`: `More`; `200`/`201` once the last part went in: `Done` with the file |
 | `cancel_upload` | no request | Google documents no cancel; a session holds nothing (§3.4) and ends after a week |
 | `move_item` | `PATCH files/{id}`, `addParents`, `removeParents`, `name`, `modifiedTime` | precondition read first |
 | `remove_item` | `PATCH files/{id}` `{"trashed": true}` | precondition read first; into Drive's trash, as OneDrive's recycle bin |
@@ -214,7 +214,8 @@ would have. The id is kept across a restart, so whether a generated id expires i
 
 An upload through a session asks for no id. Google makes its file at the last part, and the lost
 answer of that part is read from the session the step memory keeps (`read_upload_progress`): the
-session says what it made. Only a session that is gone is followed by the name, as now, and only a
+session says what it made, and the step takes that as the last part's answer, with the hash of the
+whole file. Only a session that is gone is followed by the name, as now, and only a
 file of the hash sent, bound to no row, is taken for the step's own: under `NotUnique` that may be
 another item of the same bytes, which is then the one shown here, and nothing is lost.
 

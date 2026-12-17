@@ -58,6 +58,9 @@ pub enum StepClass {
     /// Towards the folder, but a download: each one job of the write-operation thread,
     /// which runs one job at a time; no limit of its own, never held.
     Folder,
+    /// Of the rows, the hash of a local content (`RowStep::HashLocalContent`): a blocking
+    /// thread and a buffer each, bound by the disk; a few at once, never held.
+    Hash,
     /// Of the rows alone: at once.
     Row,
 }

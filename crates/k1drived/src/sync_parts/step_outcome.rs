@@ -105,11 +105,11 @@ pub(crate) enum StepObstacle {
     /// A program opened the file for writing since the plan was made: its close wakes the
     /// plan.
     OpenForWriting,
-    /// The sending as a whole was stopped between two fragments, or the step's job was
+    /// The sending as a whole was stopped between two parts, or the step's job was
     /// dropped at a stop: the session is kept, and the end of the hold wakes the plan.
     SendingStopped,
     /// The file on disk has not the size and the time of the content the step was planned
-    /// from, and no writer holds it: seen before the request, or between two fragments.
+    /// from, and no writer holds it: seen before the request, or between two parts.
     ContentChanged,
     /// The backing file the row says is on disk is not there, or is not readable.
     BackingFileMissing,

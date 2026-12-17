@@ -25,8 +25,12 @@
 // test: a_file_renamed_twice_between_the_row_and_the_open_is_still_the_rows_file
 // test: a_file_whose_size_or_time_is_not_the_planned_contents_is_not_opened
 // test: a_file_a_program_holds_open_for_writing_is_not_opened
-// test: a_fragment_read_after_the_file_changed_says_so
+// test: a_part_read_after_the_file_changed_says_so
+// test: a_part_not_read_for_a_change_is_the_changed_content
+// test: a_part_not_read_for_a_failed_read_is_the_disks_failure_at_the_files_path
+// test: a_part_not_read_for_a_read_that_ended_is_the_stores_failure
 // test: the_hash_of_the_content_is_the_quickxorhash_of_its_bytes
+// test: a_cancelled_hash_reads_no_further_and_says_it_ended
 // test: a_sent_file_is_marked_with_the_item_id_the_whole_copy_state_and_the_content_tag
 // test: a_file_freed_or_renamed_during_its_upload_is_marked_through_its_descriptor
 // test: a_directory_made_in_cloud_is_marked_with_its_item_id_when_it_is_on_disk
@@ -46,8 +50,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use k1drive_fs::placeholder::{self, State, XATTR_CONTENT_TAG, XATTR_ITEM_ID, XATTR_STATE};
-use k1drive_cloud::ContentHasher;
+use k1drive_cloud::{ContentHasher, ContentNotRead};
 use k1drive_tree::{ConfirmedItem, ContentHash, ContentPresence, ContentVersion, Item, ItemKind, ItemVersions, LocalItemId, TreeError, TreeStore};
+use tokio_util::sync::CancellationToken;
 
 use super::item_handles::ItemHandles;
 use super::place_changes::{decide_open_trouble, OpenAtRowError, PlaceChanges};
@@ -93,56 +98,84 @@ impl LocalContentFile {
         self.content.size()
     }
 
-    fn fail(&self, error: &io::Error) -> StepTrouble {
-        StepTrouble::Failure(StepFailure::Disk { errno: error.raw_os_error().unwrap_or(libc::EIO), path: self.path.clone() })
+    /// What a read that failed with `error` says: a file that ends before its content did is
+    /// another content; anything else, the system's error.
+    fn to_content_not_read(error: &io::Error) -> ContentNotRead {
+        match error.kind() {
+            io::ErrorKind::UnexpectedEof => ContentNotRead::Changed,
+            _ => ContentNotRead::Failed { errno: error.raw_os_error().unwrap_or(libc::EIO) },
+        }
     }
 
-    /// Asks that the file still has the size and the time of the planned content.
-    fn check_content(&self) -> Result<(), StepTrouble> {
-        let metadata = self.file.metadata().map_err(|error| self.fail(&error))?;
+    /// Why a read of this file failed, as a step answers it: a changed content is
+    /// `ContentChanged`; a failed read the disk's, with the file's path; a read that ended
+    /// before it answered the store's, as any task of the daemon that ends so.
+    pub(crate) fn to_trouble(&self, why: ContentNotRead) -> StepTrouble {
+        match why {
+            ContentNotRead::Changed => StepTrouble::Obstacle(StepObstacle::ContentChanged),
+            ContentNotRead::Failed { errno } => StepTrouble::Failure(StepFailure::Disk { errno, path: self.path.clone() }),
+            ContentNotRead::Ended => StepTrouble::Failure(StepFailure::Store { detail: format!("a read of the content of item {} ended before it answered", self.item) }),
+        }
+    }
+
+    /// Whether the file still has the size and the time of the planned content.
+    fn check_size_and_time(&self) -> Result<(), ContentNotRead> {
+        let metadata = self.file.metadata().map_err(|error| Self::to_content_not_read(&error))?;
         match has_size_and_time_of(&self.content, metadata.len(), metadata.mtime(), metadata.mtime_nsec() as u32) {
             true => Ok(()),
-            false => Err(StepTrouble::Obstacle(StepObstacle::ContentChanged)),
+            false => Err(ContentNotRead::Changed),
         }
+    }
+
+    /// Asks that the file still has the size and the time of the planned content: what an
+    /// empty content, which has no byte to read, is sent after.
+    pub(crate) fn check_content(&self) -> Result<(), StepTrouble> {
+        self.check_size_and_time().map_err(|why| self.to_trouble(why))
     }
 
     /// `len` bytes from `offset`, after asking that the file's size and time are still the
-    /// planned content's, and asking it again after them:
-    /// bytes read while the file changed are not answered. A free-up of the same file
-    /// cannot come in between: free-up leaves a file a step runs for. Blocking: called
-    /// off the runtime.
-    pub(crate) fn read_fragment(&self, offset: u64, len: usize) -> Result<Vec<u8>, StepTrouble> {
-        self.check_content()?;
+    /// planned content's, and asking it again after them: bytes read while the file changed
+    /// are not answered. A free-up of the same file cannot come in between: free-up leaves a
+    /// file a step runs for. Blocking: called off the runtime. What an upload's part is read
+    /// by (`UploadContentFile`).
+    pub(crate) fn read_part(&self, offset: u64, len: usize) -> Result<Vec<u8>, ContentNotRead> {
+        self.check_size_and_time()?;
         let mut bytes = vec![0; len];
-        match self.file.read_exact_at(&mut bytes, offset) {
-            Ok(()) => {}
-            // Shorter than its content by now.
-            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Err(StepTrouble::Obstacle(StepObstacle::ContentChanged)),
-            Err(error) => return Err(self.fail(&error)),
-        }
-        self.check_content()?;
+        self.file.read_exact_at(&mut bytes, offset).map_err(|error| Self::to_content_not_read(&error))?;
+        self.check_size_and_time()?;
         Ok(bytes)
     }
 
-    /// The hash of the whole content by `hasher`, the cloud's. Blocking; no lock is held.
-    /// Called by `RowStep::HashLocalContent` and
-    /// by a step that asks whether what the cloud has is what it sent.
-    pub(crate) fn hash(&self, mut hash: Box<dyn ContentHasher>) -> Result<ContentHash, StepTrouble> {
+    /// `hasher` gone on over the bytes `[from, to)`, read [`HASHED_AT_ONCE`] at a time, with the
+    /// file's size and time asked before and after. Blocking; no lock is held. What an upload
+    /// hashes the bytes before each part with.
+    ///
+    /// `stop` is asked before each read: cancelled — the step that asked for the hash was
+    /// stopped — the hash reads no further and ends as a read that ended
+    /// (`ContentNotRead::Ended`), so that no hash outlives its step by more than one read.
+    pub(crate) fn hash_range(&self, mut hasher: Box<dyn ContentHasher>, from: u64, to: u64, stop: &CancellationToken) -> Result<Box<dyn ContentHasher>, StepTrouble> {
         self.check_content()?;
-        let (mut hashed, size) = (0, self.size());
-        let mut bytes = vec![0; HASHED_AT_ONCE];
-        while hashed < size {
-            let wanted = HASHED_AT_ONCE.min((size - hashed) as usize);
-            match self.file.read_exact_at(&mut bytes[..wanted], hashed) {
-                Ok(()) => {}
-                Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Err(StepTrouble::Obstacle(StepObstacle::ContentChanged)),
-                Err(error) => return Err(self.fail(&error)),
+        let mut hashed = from;
+        let mut bytes = vec![0; HASHED_AT_ONCE.min(to.saturating_sub(from) as usize)];
+        while hashed < to {
+            if stop.is_cancelled() {
+                return Err(self.to_trouble(ContentNotRead::Ended));
             }
-            hash.update(&bytes[..wanted]);
+            let wanted = HASHED_AT_ONCE.min((to - hashed) as usize);
+            self.file.read_exact_at(&mut bytes[..wanted], hashed).map_err(|error| self.to_trouble(Self::to_content_not_read(&error)))?;
+            hasher.update(&bytes[..wanted]);
             hashed += wanted as u64;
         }
         self.check_content()?;
-        Ok(hash.finish())
+        Ok(hasher)
+    }
+
+    /// The hash of the whole content by `hasher`, the cloud's, ended by `stop` as
+    /// [`hash_range`](Self::hash_range) is. Blocking; no lock is held. Called by
+    /// `RowStep::HashLocalContent` and by a step that asks whether what the cloud has is what it
+    /// sent.
+    pub(crate) fn hash(&self, hasher: Box<dyn ContentHasher>, stop: &CancellationToken) -> Result<ContentHash, StepTrouble> {
+        Ok(self.hash_range(hasher, 0, self.size(), stop)?.finish())
     }
 }
 
@@ -229,7 +262,7 @@ impl ItemContentFiles {
             return Err(StepTrouble::Obstacle(obstacle));
         };
         let local_content = LocalContentFile { item: id, file, content, path };
-        let is_file = local_content.file.metadata().map_err(|error| local_content.fail(&error))?.is_file();
+        let is_file = local_content.file.metadata().map_err(|error| local_content.to_trouble(LocalContentFile::to_content_not_read(&error)))?.is_file();
         if !is_file {
             return Err(StepTrouble::Obstacle(StepObstacle::BackingFileMissing));
         }

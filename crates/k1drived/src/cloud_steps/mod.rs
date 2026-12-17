@@ -144,6 +144,8 @@ pub(crate) mod name_holders;
 /// What is left to clean in the cloud: sessions to cancel, items uploads left, requests
 /// whose answer was never committed.
 pub(crate) mod session_cancellations;
+/// The local file whose content an upload sends, as its parts read it.
+pub(crate) mod upload_content_file;
 
 use confirmed_item::{decide_precondition, to_confirmed_item, to_sent_name};
 use content_upload::{hash_content, ContentTarget, ContentUpload, NewFilePlace, SendContentError, SentContent};
@@ -386,7 +388,7 @@ impl CloudSteps {
             RefusedRequest::NotFound => not_found,
             RefusedRequest::NoSpace => self.cloud_space.refuse_for_space(self.cloud.drive.as_ref(), 0, (self.cloud.clock)()).await,
             RefusedRequest::Settled(refusal) => refusal,
-            RefusedRequest::NameExists | RefusedRequest::Changed | RefusedRequest::SessionGone | RefusedRequest::AnswerLost { .. } => decide_plain_refusal(error),
+            RefusedRequest::NameExists | RefusedRequest::Changed | RefusedRequest::SessionGone | RefusedRequest::AnswerLost { .. } | RefusedRequest::ContentNotRead(_) => decide_plain_refusal(error),
         };
         self.refuse_for_certain(item, StepOutcome::Refused(refusal)).await
     }

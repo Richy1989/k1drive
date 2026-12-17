@@ -111,7 +111,7 @@ fn the_session_a_commit_is_told_ended_is_forgotten_and_another_is_cancelled() {
         write_listing_of_changes(&mut store, &[listed_file("X", "D", "report", (3, "h-X"), "e-X")]);
         let file = show(&mut store, "X");
         change_content(&mut store, file);
-        let session = UploadSession { address: address("1"), expires_at: None, next_offset: 0, content: local_content(&mut store, file), empty_file_place: None };
+        let session = UploadSessionRecord { address: address("1"), expires_at: None, next_offset: 0, content: local_content(&mut store, file), empty_file_place: None };
         assert_eq!(remember_session(&mut store, file, &session), Continued);
         // A writer opens the file and the daemon stops: no close is written, and the plan
         // sends the content the row has, which is not the session's.
@@ -158,7 +158,7 @@ fn nothing_of_an_unsent_change_is_learnt_of_the_root_or_of_an_item_the_two_sides
     assert_eq!((item(&mut store, ROOT).unsent_since, item(&mut store, docs).unsent_since), (None, None));
     for id in [ROOT, docs] {
         for unsent_since in [None, Some(1)] {
-            let session = UploadSession { address: address("1"), expires_at: None, next_offset: 0, content: ContentVersion::ChangedHere { size: 0, mtime: 0, mtime_nsec: 0, change_count: 1 }, empty_file_place: None };
+            let session = UploadSessionRecord { address: address("1"), expires_at: None, next_offset: 0, content: ContentVersion::ChangedHere { size: 0, mtime: 0, mtime_nsec: 0, change_count: 1 }, empty_file_place: None };
             let taken = TakenName { place: place(ROOT, "docs"), holder_name: "Docs".into() };
             let mut memory = store.step_memory();
             assert_eq!(memory.remember_upload_session(id, unsent_since, &session).unwrap(), Abandoned);

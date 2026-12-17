@@ -174,17 +174,17 @@ fn a_stop_during_an_upload_does_not_wait_for_its_answer_and_the_next_start_goes_
     fixture.make_own_file("a.txt", &content);
     // Past the file's quiet time: the first plan sends it.
     fixture.now.fetch_add(60, std::sync::atomic::Ordering::SeqCst);
-    let started_with = |input: &mut crate::sync_tasks::start_order::FolderStartInput| input.limits = crate::cloud_steps::content_upload::Limits { chunk: FRAGMENT_UNIT };
+    let started_with = |input: &mut crate::sync_tasks::start_order::FolderStartInput| input.limits = crate::cloud_steps::content_upload::Limits { part_size: FRAGMENT_UNIT };
     fixture.runtime().block_on(async {
         let graph = fixture.start_fake_onedrive().await;
-        // The answer to the first fragment takes an hour.
+        // The answer to the first part takes an hour.
         graph.with(|cloud| cloud.delay("PUT", "upload/", Duration::from_secs(3600), 1));
         let mut input = make_start_input(&fixture, graph.client());
         started_with(&mut input);
         let started = start_over_kept_parts(&fixture, input).await;
-        wait_until("the first fragment is in flight", || graph.with(|cloud| cloud.count("PUT", "upload/")) == 1).await;
+        wait_until("the first part is in flight", || graph.with(|cloud| cloud.count("PUT", "upload/")) == 1).await;
 
-        let kept = tokio::time::timeout(Duration::from_secs(10), stop(started)).await.expect("the stop does not wait for the fragment's answer");
+        let kept = tokio::time::timeout(Duration::from_secs(10), stop(started)).await.expect("the stop does not wait for the part's answer");
 
         // The next start, over what the stop kept.
         let mut input = make_start_input(&fixture, graph.client());

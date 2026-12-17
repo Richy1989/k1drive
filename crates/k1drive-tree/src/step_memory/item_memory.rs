@@ -89,7 +89,7 @@ impl std::fmt::Debug for UploadSessionAddress {
 /// time the cloud said (`expires_at`): the step of another item that finds the name held
 /// by it is answered that time and acts on it (`EmptyFileSession::Continued`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UploadSession {
+pub struct UploadSessionRecord {
     pub address: UploadSessionAddress,
     /// When the cloud ends the session by itself, Unix seconds; `None` when it did not say.
     pub expires_at: Option<i64>,
@@ -404,7 +404,7 @@ pub struct ItemMemory {
     /// of space, the refusal and the taken name. None while
     /// none of them is kept.
     pub unsent_since: Option<u64>,
-    pub upload_session: Option<UploadSession>,
+    pub upload_session: Option<UploadSessionRecord>,
     pub failed_tries: Option<FailedTries>,
     pub space_refusal: Option<SpaceRefusal>,
     pub refusal: Option<Refusal>,
@@ -531,7 +531,7 @@ impl ItemMemory {
     /// into an item that is not this one's any more, or make a second one. The temporary
     /// name is returned too: it goes with the binding. The item an upload left stays: it is
     /// in the cloud whatever this item is bound to.
-    pub(crate) fn drop_facts_of_binding(&mut self) -> (Option<UploadSession>, Option<TemporaryName>) {
+    pub(crate) fn drop_facts_of_binding(&mut self) -> (Option<UploadSessionRecord>, Option<TemporaryName>) {
         (self.failed_tries, self.space_refusal, self.refusal, self.taken_name, self.unsent_since) = (None, None, None, None, None);
         (self.upload_session.take(), self.temporary_name.take())
     }
@@ -542,7 +542,7 @@ impl ItemMemory {
     /// whose empty file is in it, which is returned to be cancelled: it would end in the
     /// directory of the cloud that is another row's now. A refusal and a confirmation of a
     /// removal stay: the item is removed from the same directory of the cloud.
-    pub(crate) fn drop_answers_of_directory(&mut self, directory: LocalItemId) -> Option<UploadSession> {
+    pub(crate) fn drop_answers_of_directory(&mut self, directory: LocalItemId) -> Option<UploadSessionRecord> {
         let is_in_directory = |place: Option<&ItemPlace>| place.is_some_and(|place| place.parent_local_item_id == directory);
         if matches!(&self.refusal, Some(Refusal { version: RefusedVersion::Shown(version), .. }) if is_in_directory(version.place.as_ref())) {
             self.refusal = None;

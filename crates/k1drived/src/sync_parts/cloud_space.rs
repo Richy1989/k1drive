@@ -6,7 +6,7 @@
 //! the functions here;
 //! what waits for space per file is the step memory's (`SpaceRefusal`), not kept here.
 //! It is the ONE owner of "the cloud is full": the plan is given it as a value, an upload
-//! asks it between two fragments, the bus reads it. It is not kept across a restart: the
+//! asks it between two parts, the bus reads it. It is not kept across a restart: the
 //! folder's start reads the quota once before the first plan (`sync_tasks::start_order`).
 //!
 //! **Answers for:** the plan's `is_cloud_full`; what is not sent: content, while

@@ -7,8 +7,8 @@
 //! for about an hour, and a read of 32 KiB should not cost a request for one each time
 //! ([`ADDRESS_KEPT`]).
 //!
-//! **Answers for:** the request of each operation (`crate::drive`), the guard it makes of a
-//! precondition (`write_guard`), the state it makes of an answer (`item_state`), its error
+//! **Answers for:** the request of each operation and the guard of its precondition
+//! (`crate::drive`), the state it makes of an answer (`item_state`), its error
 //! (`answer_error`), and the notification socket (`notification_channel`). An expired
 //! download address is asked again once, by each read; a thumbnail Graph will not make at
 //! 512 pixels is asked at its own size `large`.
@@ -30,7 +30,6 @@
 mod answer_error;
 mod item_state;
 mod notification_channel;
-mod write_guard;
 
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -38,20 +37,18 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use bytes::Bytes;
 use k1drive_cloud::{
     ByteRange, ByteRanges, CaseOnlyRename, ChangeCursor, ChangeFeedFrom, ChangePage, ChangePageEnd, CloudCapabilities, CloudDrive, CloudError, CloudIdentity, CloudItemId, CloudItemState, ContentHasher,
     ContentRead, ContentTag, DriveId, FileRevision, HashKind, ItemMove, NameFold, NameRefusal, NameRule, PushChannel, PushChannelOffer, Quota, QuotaState, RevisionId, Thumbnail, ThumbnailSize,
-    UnfinishedUpload, UploadPartAnswer, UploadProgress, UploadSession, UploadTarget, WriteKind, WritePrecondition,
+    UnfinishedUpload, UploadPart, UploadPartAnswer, UploadSession, UploadTarget, WriteKind, WritePrecondition,
 };
 use url::Url;
 
-use crate::drive::{self, ChunkOutcome, DeltaFrom, DeltaNext, DriveClient, DriveError, DriveItem, ItemChange, Status, CHUNK_SIZE};
+use crate::drive::{self, if_match, DeltaFrom, DeltaNext, DriveClient, DriveError, DriveItem, FragmentOutcome, ItemChange, Status, FRAGMENT_SIZE};
 use crate::quickxor::QuickXor;
 use answer_error::{read_error, write_error};
 use item_state::{to_change, to_item_state};
 use notification_channel::NotificationChannel;
-use write_guard::if_match;
 
 /// What OneDrive declares (`docs/design/cloud-services.md` §4).
 static CAPABILITIES: CloudCapabilities = CloudCapabilities {
@@ -61,7 +58,7 @@ static CAPABILITIES: CloudCapabilities = CloudCapabilities {
     push_channel: PushChannelOffer::Offered,
     byte_ranges: ByteRanges::Served,
     case_only_rename: CaseOnlyRename::Direct,
-    upload_part_size: CHUNK_SIZE,
+    upload_part_size: FRAGMENT_SIZE,
 };
 
 /// How long a download address is used before a new one is asked for. Graph's last about an
@@ -257,33 +254,31 @@ impl CloudDrive for OneDrive {
     }
 
     async fn send_empty_file(&self, target: &UploadTarget, mtime: i64) -> Result<CloudItemState, CloudError> {
-        let guard = guard_of(target);
-        let sent = self.client.upload_empty(to_graph_target(target, &guard), mtime).await.map_err(write_error)?;
+        let sent = self.client.upload_empty(target, mtime).await.map_err(write_error)?;
         self.written_state(&sent).await
     }
 
     async fn open_upload(&self, target: &UploadTarget, size: u64, mtime: i64) -> Result<UploadSession, CloudError> {
-        let guard = guard_of(target);
-        let opened = self.client.create_upload_session(to_graph_target(target, &guard), mtime).await.map_err(write_error)?;
-        Ok(UploadSession { address: opened.url, expires_at: opened.expires, size: Some(size) })
+        self.client.create_upload_session(target, size, mtime).await.map_err(write_error)
     }
 
     /// The session holds the target's precondition by itself: OneDrive refuses the last part into
     /// an item whose content changed since the session opened (`docs/design/writes.md` §4.3).
-    async fn send_upload_part(&self, _target: &UploadTarget, session: &UploadSession, offset: u64, size: u64, part: Bytes) -> Result<UploadPartAnswer, CloudError> {
-        match self.client.upload_chunk(&session.address, offset, size, part.to_vec()).await.map_err(write_error)? {
-            ChunkOutcome::More(progress) => Ok(UploadPartAnswer::More(UploadProgress { next_offset: progress.next, expires_at: progress.expires })),
-            ChunkOutcome::Done(answer) => Ok(UploadPartAnswer::Done(Box::new(self.written_state(&answer).await?))),
+    async fn send_upload_part(&self, _target: &UploadTarget, session: &UploadSession, part: &UploadPart) -> Result<UploadPartAnswer, CloudError> {
+        match self.client.send_fragment(session, part).await.map_err(write_error)? {
+            FragmentOutcome::More(progress) => Ok(UploadPartAnswer::More(progress)),
+            FragmentOutcome::Done(answer) => Ok(UploadPartAnswer::Done(Box::new(self.written_state(&answer).await?))),
         }
     }
 
-    async fn read_upload_progress(&self, session: &UploadSession) -> Result<UploadProgress, CloudError> {
-        let progress = self.client.upload_status(&session.address).await.map_err(write_error)?;
-        Ok(UploadProgress { next_offset: progress.next, expires_at: progress.expires })
+    /// Never `Done`: OneDrive ends a session at its last part, and a session ended is gone
+    /// (`UploadSessionEnded`).
+    async fn read_upload_progress(&self, session: &UploadSession) -> Result<UploadPartAnswer, CloudError> {
+        Ok(UploadPartAnswer::More(self.client.upload_status(&session.address).await.map_err(write_error)?))
     }
 
-    async fn cancel_upload(&self, session: &UploadSession) -> Result<(), CloudError> {
-        self.client.cancel_upload(&session.address).await.map_err(write_error)
+    async fn cancel_upload(&self, address: &str) -> Result<(), CloudError> {
+        self.client.cancel_upload(address).await.map_err(write_error)
     }
 
     async fn move_item(&self, item: &CloudItemId, to: &ItemMove, precondition: &WritePrecondition) -> Result<CloudItemState, CloudError> {
@@ -348,22 +343,6 @@ fn web_page_of(item: DriveItem) -> Option<Url> {
 /// Whether `item`'s answer names no drive it is in: the root's, and an answer of a write.
 fn names_no_drive(item: &DriveItem) -> bool {
     item.parent_reference.as_ref().and_then(|parent| parent.drive_id.as_ref()).is_none()
-}
-
-/// What a content sent into `target` is guarded with: nothing for a new file.
-fn guard_of(target: &UploadTarget) -> String {
-    match target {
-        UploadTarget::NewFile { .. } => String::new(),
-        UploadTarget::Existing { precondition, .. } => if_match(precondition, WriteKind::Content),
-    }
-}
-
-/// `target` as Graph's client names it, `guard` its `If-Match`.
-fn to_graph_target<'a>(target: &'a UploadTarget, guard: &'a str) -> drive::UploadTarget<'a> {
-    match target {
-        UploadTarget::NewFile { parent, name, .. } => drive::UploadTarget::New { parent_id: parent.as_str(), name },
-        UploadTarget::Existing { item, .. } => drive::UploadTarget::Existing { id: item.as_str(), if_match: guard },
-    }
 }
 
 /// What a read of a content that failed with `error` leaves: a `429` or `503` that kept

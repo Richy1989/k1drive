@@ -46,7 +46,7 @@ use Shape::{Agreeing, Edited, New, Removed};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Fact {
-    UploadSession,
+    UploadSessionRecord,
     Opening,
     MismatchedItem,
     TemporaryName,
@@ -58,7 +58,7 @@ enum Fact {
 }
 
 const FACTS: [Fact; 9] = [
-    Fact::UploadSession,
+    Fact::UploadSessionRecord,
     Fact::Opening,
     Fact::MismatchedItem,
     Fact::TemporaryName,
@@ -199,7 +199,7 @@ fn decide_fate_by_rule(fact: Fact, kind: ItemKind, learnt: &Item, after: &RowsAf
         _ => {}
     }
     // The facts of a local change that is not sent.
-    let lost = if fact == Fact::UploadSession && !happening.is_session_ended { Fate::Queued } else { Fate::Gone };
+    let lost = if fact == Fact::UploadSessionRecord && !happening.is_session_ended { Fate::Queued } else { Fate::Gone };
     let Some(now) = now else { return lost };
     if happening.is_item_binding_changed || now.unsent_since.is_none() || now.unsent_since != learnt.unsent_since {
         return lost;
@@ -211,7 +211,7 @@ fn decide_fate_by_rule(fact: Fact, kind: ItemKind, learnt: &Item, after: &RowsAf
         || learnt_content.is_some_and(|content| now_local.is_some_and(|local| local.content.as_ref() == Some(content)) || (now_local.is_some() && now.content_before_write.as_ref() == Some(content)));
     let is_in_same_directory_of_cloud = !happening.is_directory_binding_changed;
     let is_answered = match fact {
-        Fact::UploadSession => !happening.is_session_ended && has_same_bytes && (learnt.cloud_item.is_some() || is_in_same_directory_of_cloud),
+        Fact::UploadSessionRecord => !happening.is_session_ended && has_same_bytes && (learnt.cloud_item.is_some() || is_in_same_directory_of_cloud),
         Fact::SpaceRefusal => has_same_bytes,
         Fact::Refusal => is_at_same_place && (kind == ItemKind::Directory || has_same_bytes) && is_in_same_directory_of_cloud,
         Fact::TakenName => {
@@ -591,9 +591,9 @@ impl Scene {
         let at = row.local.as_ref().and_then(|local| local.place.clone());
         let store = &mut self.store;
         match fact {
-            Fact::UploadSession => {
+            Fact::UploadSessionRecord => {
                 let _ = (is_file && is_shown).then_some(())?;
-                let session = UploadSession { address: address(SESSION), expires_at: None, next_offset: 0, content: local_content(store, id), empty_file_place: (!is_bound).then_some(at?) };
+                let session = UploadSessionRecord { address: address(SESSION), expires_at: None, next_offset: 0, content: local_content(store, id), empty_file_place: (!is_bound).then_some(at?) };
                 assert_eq!(remember_session(store, id, unsent_since?, &session), Continued);
             }
             Fact::Opening => {
@@ -642,7 +642,7 @@ fn mismatched_item() -> MismatchedItem {
     MismatchedItem::of_answer(reference(MISMATCHED), Some(&"c-h-BAD".into()), None)
 }
 
-fn remember_session(store: &mut TreeStore, id: LocalItemId, unsent_since: u64, session: &UploadSession) -> UploadSessionStanding {
+fn remember_session(store: &mut TreeStore, id: LocalItemId, unsent_since: u64, session: &UploadSessionRecord) -> UploadSessionStanding {
     store.step_memory().remember_upload_session(id, Some(unsent_since), session).unwrap()
 }
 
@@ -1008,7 +1008,7 @@ fn act(scene: &mut Scene, operation: Operation) {
 /// Whether `memory` holds the fact.
 fn holds(memory: &ItemMemory, fact: Fact) -> bool {
     match fact {
-        Fact::UploadSession => memory.upload_session.is_some(),
+        Fact::UploadSessionRecord => memory.upload_session.is_some(),
         Fact::Opening => false,
         Fact::MismatchedItem => memory.mismatched_item.is_some(),
         Fact::TemporaryName => memory.temporary_name.is_some(),
@@ -1024,7 +1024,7 @@ fn holds(memory: &ItemMemory, fact: Fact) -> bool {
 /// removal of the item an upload left.
 fn is_queued(store: &mut TreeStore, fact: Fact) -> bool {
     match fact {
-        Fact::UploadSession => abandoned(store).contains(&address(SESSION)),
+        Fact::UploadSessionRecord => abandoned(store).contains(&address(SESSION)),
         Fact::MismatchedItem => list_queued_mismatched_items(store).contains(&CloudItemId::new(MISMATCHED)),
         _ => false,
     }
@@ -1091,7 +1091,7 @@ fn find_fate(scene: &mut Scene, fact: Fact) -> (Fate, Vec<String>) {
     if is_listed(store, id, fact, at.as_ref()).is_some_and(|is_listed| is_listed != is_answered) {
         wrong.push(format!("the item's memory answers it: {is_answered}, and the reader that lists such items the other way"));
     }
-    if fact == Fact::UploadSession && !is_answered {
+    if fact == Fact::UploadSessionRecord && !is_answered {
         if let Some(at) = &at {
             let sessions_at_place = store.step_memory().list_empty_file_sessions(at).unwrap();
             if sessions_at_place.contains(&EmptyFileSession::Continued { item: id, address: address(SESSION), expires_at: None }) {
@@ -1101,7 +1101,7 @@ fn find_fate(scene: &mut Scene, fact: Fact) -> (Fate, Vec<String>) {
     }
     begin_next_try(store, id, kind, fact);
     let (is_still_answered, is_kept) = (holds(&said(store, id), fact), holds(&kept(store, id), fact));
-    if fact == Fact::UploadSession && is_kept && is_queued(store, fact) {
+    if fact == Fact::UploadSessionRecord && is_kept && is_queued(store, fact) {
         wrong.push("the address is the item's and to be cancelled at once".to_owned());
     }
     if is_answered != is_still_answered {

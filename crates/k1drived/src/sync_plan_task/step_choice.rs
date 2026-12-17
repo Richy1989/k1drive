@@ -25,6 +25,11 @@ use crate::sync_parts::running_steps::{RunningStep, StepClass};
 /// successors each still find one waiting, and a freed slot is taken at once.
 pub(crate) const STEPS_BEYOND_SLOTS: usize = 4;
 
+/// How many hashes of a local content run at once. Each holds a blocking thread and a buffer of
+/// 1 MiB, and many come at once when a folder with files on disk is taken up again; a hash is
+/// bound by the disk, so four lose nothing.
+pub(crate) const HASHES_AT_ONCE: usize = 4;
+
 /// How many steps of each bounded class run at once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct StepLimits {
@@ -36,12 +41,14 @@ pub(crate) struct StepLimits {
     /// The pool's slots and [`STEPS_BEYOND_SLOTS`]: counted here; the slot is taken by
     /// the downloader, which waits for it.
     pub(crate) download: usize,
+    /// [`HASHES_AT_ONCE`].
+    pub(crate) hash: usize,
 }
 
 /// The limits for a pool of `slot_count` slots. Pure.
 pub(crate) fn decide_step_limits(slot_count: usize) -> StepLimits {
     let transfer_count = slot_count + STEPS_BEYOND_SLOTS;
-    StepLimits { content: transfer_count, metadata: 1, download: transfer_count }
+    StepLimits { content: transfer_count, metadata: 1, download: transfer_count, hash: HASHES_AT_ONCE }
 }
 
 /// What starts now.
@@ -105,6 +112,7 @@ pub(crate) fn decide_steps_to_start(planned: Vec<SyncStep>, running: &[RunningSt
     let mut content_count = count_running(StepClass::Content);
     let mut metadata_count = count_running(StepClass::Metadata);
     let mut download_count = count_running(StepClass::Download);
+    let mut hash_count = count_running(StepClass::Hash);
     let mut choice = StartChoice::default();
     for step in planned {
         let described = describe_running_step(&step);
@@ -113,6 +121,7 @@ pub(crate) fn decide_steps_to_start(planned: Vec<SyncStep>, running: &[RunningSt
             StepClass::Content => Some((&mut content_count, limits.content)),
             StepClass::Metadata => Some((&mut metadata_count, limits.metadata)),
             StepClass::Download => Some((&mut download_count, limits.download)),
+            StepClass::Hash => Some((&mut hash_count, limits.hash)),
             StepClass::Folder | StepClass::Row => None,
         };
         let is_limit_reached = slot.as_ref().is_some_and(|(count, limit)| **count >= *limit);
@@ -140,6 +149,7 @@ pub(crate) fn decide_step_class(step: &SyncStep) -> StepClass {
         SyncStep::Cloud(_) => StepClass::Metadata,
         SyncStep::Folder(FolderStep::DownloadContent { .. }) => StepClass::Download,
         SyncStep::Folder(_) => StepClass::Folder,
+        SyncStep::Row(RowStep::HashLocalContent { .. }) => StepClass::Hash,
         SyncStep::Row(_) => StepClass::Row,
     }
 }

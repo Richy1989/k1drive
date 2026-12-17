@@ -358,7 +358,7 @@ pub(crate) fn decide_outcome_of_ended_task(is_cancelled: bool, detail: String) -
 pub(crate) fn decide_progress_tick(running: &[RunningStep], now: i64) -> Option<i64> {
     let is_content_sent = running.iter().any(|step| match step.class {
         StepClass::Content => true,
-        StepClass::Metadata | StepClass::Download | StepClass::Folder | StepClass::Row => false,
+        StepClass::Metadata | StepClass::Download | StepClass::Folder | StepClass::Hash | StepClass::Row => false,
     });
     is_content_sent.then_some(now.saturating_add(UPLOAD_PROGRESS_PUBLISHED_EVERY))
 }

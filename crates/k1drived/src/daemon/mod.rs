@@ -7,6 +7,7 @@
 //! of an older layout moved, every account brought up, every object exported, and only then the
 //! bus name claimed.
 
+pub mod allocator;
 pub mod build_version;
 pub mod manager;
 pub mod release_check;

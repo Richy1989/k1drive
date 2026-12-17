@@ -23,6 +23,7 @@ pub(crate) fn to_cloud_error(error: ApiError) -> CloudError {
     let refusal = match error {
         ApiError::SignedOut => return CloudError::SignedOut,
         ApiError::Transient(message) => return CloudError::Transient(message),
+        ApiError::PartNotRead(why) => return CloudError::UploadPartNotRead(why),
         ApiError::Answered(refusal) => refusal,
     };
     match (refusal.status, refusal.reason.as_str()) {

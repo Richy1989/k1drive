@@ -68,7 +68,7 @@ impl SyncTasks {
     }
 
     /// The account signed out: all sending is held (`SendingHolds::set_signed_out`, which
-    /// wakes the plan) and uploads stop after their fragment; no task stops, and the
+    /// wakes the plan) and uploads stop after their part; no task stops, and the
     /// mount goes on taking changes. Called by the owner's watcher of the
     /// account (`SyncService::follow_account`) when the snapshot it applies says signed
     /// out; the same watcher ends the hold ([`release_after_sign_in`]). The plan's task

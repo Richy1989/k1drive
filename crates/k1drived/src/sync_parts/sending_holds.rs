@@ -6,7 +6,7 @@
 //! end, Microsoft not answering the account's requests, the first listing of this run not having
 //! ended. Each is set and cleared by its own cause, through the functions here, and every change
 //! wakes the plan (`WakeCause::SendingHoldChanged`); none is stored. It is here, below the plan's
-//! task, because an upload reads it between two fragments and must not know the task. Whether the
+//! task, because an upload reads it between two parts and must not know the task. Whether the
 //! cloud is full is NOT here: that is `CloudSpace`'s, and holds content alone.
 //!
 //! **Answers for:** the third source of what the bus shows of what waits — paused, signed
@@ -78,7 +78,7 @@ fn decide_is_held(hold: Option<&SendingHold>, class: StepClass) -> bool {
     match class {
         StepClass::Content | StepClass::Metadata => true,
         StepClass::Download => matches!(hold, SendingHold::Stopping | SendingHold::SignedOut | SendingHold::Paused { .. } | SendingHold::Unreachable),
-        StepClass::Folder | StepClass::Row => false,
+        StepClass::Folder | StepClass::Hash | StepClass::Row => false,
     }
 }
 
@@ -279,7 +279,7 @@ impl SendingHolds {
     /// Whether a step of `class` is held now, at the time `now`: by ANY cause that holds,
     /// not by the first alone — a pause holds a download also while the hold that is
     /// shown is one that holds no download. What the plan's task and an upload between
-    /// two fragments ask; [`find`](Self::find) is what is shown.
+    /// two parts ask; [`find`](Self::find) is what is shown.
     pub(crate) fn is_held(&self, class: StepClass, now: i64) -> bool {
         crate::panic::lock(&self.holds).list(now).iter().any(|hold| decide_is_held(Some(hold), class))
     }
@@ -289,12 +289,12 @@ impl SendingHolds {
     /// (`sync_plan_task::step_choice::decide_steps_to_start`).
     pub(crate) fn list_held_classes(&self, now: i64) -> BTreeSet<StepClass> {
         let holds = crate::panic::lock(&self.holds).list(now);
-        let classes = [StepClass::Content, StepClass::Metadata, StepClass::Download, StepClass::Folder, StepClass::Row];
+        let classes = [StepClass::Content, StepClass::Metadata, StepClass::Download, StepClass::Folder, StepClass::Hash, StepClass::Row];
         classes.into_iter().filter(|class| holds.iter().any(|hold| decide_is_held(Some(hold), *class))).collect()
     }
 
     /// The folder's sync is stopping: nothing new is started, uploads stop after their
-    /// fragment.
+    /// part.
     pub(crate) fn set_stopping(&self) {
         self.change(|holds| holds.is_stopping = true);
     }

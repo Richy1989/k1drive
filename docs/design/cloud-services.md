@@ -75,7 +75,7 @@ Each into `k1drive-onedrive`, from where the daemon had it:
   and error code means (the daemon's `graph_refusal`; now `cloud_drive/answer_error.rs`, and the
   daemon reads `CloudError`s in `cloud_steps/cloud_refusal.rs`).
 - How a write is guarded: the choice between eTag and cTag (`decide_guard`,
-  `decide_content_guard`; now `cloud_drive/write_guard.rs`).
+  `decide_content_guard`; now `drive/write_guard.rs`, in Graph's client).
 - The listing's reading of an item: what is a file, a directory, the root, a removal, and which of
   the service's items the folder cannot show (`listing/classify.rs`; now
   `cloud_drive/item_state.rs`; the folder's own rules stay in `listing/folder_placement.rs`).
@@ -158,9 +158,9 @@ pub trait CloudDrive: Send + Sync {
     async fn make_directory(&self, parent: &CloudItemId, name: &str) -> Result<CloudItemState, CloudError>;
     async fn send_empty_file(&self, target: &UploadTarget, mtime: i64) -> Result<CloudItemState, CloudError>;
     async fn open_upload(&self, target: &UploadTarget, size: u64, mtime: i64) -> Result<UploadSession, CloudError>;
-    async fn send_upload_part(&self, target: &UploadTarget, session: &UploadSession, offset: u64, size: u64, part: Bytes) -> Result<UploadPartAnswer, CloudError>;
-    async fn read_upload_progress(&self, session: &UploadSession) -> Result<UploadProgress, CloudError>;
-    async fn cancel_upload(&self, session: &UploadSession) -> Result<(), CloudError>;
+    async fn send_upload_part(&self, target: &UploadTarget, session: &UploadSession, part: &UploadPart) -> Result<UploadPartAnswer, CloudError>;
+    async fn read_upload_progress(&self, session: &UploadSession) -> Result<UploadPartAnswer, CloudError>;
+    async fn cancel_upload(&self, address: &str) -> Result<(), CloudError>;
     async fn move_item(&self, item: &CloudItemId, to: &ItemMove, precondition: &WritePrecondition) -> Result<CloudItemState, CloudError>;
     async fn remove_item(&self, item: &CloudItemId, precondition: &WritePrecondition) -> Result<(), CloudError>;
     async fn remove_directory(&self, item: &CloudItemId) -> Result<(), CloudError>;
@@ -186,7 +186,7 @@ pub trait CloudDrive: Send + Sync {
 | `read_content_range`, `forget_content_range` | the download URL, kept for 30 minutes, with `Range` | the mount's read of a file not on disk |
 | `make_directory` | `POST …/children` | `MakeDirectory` |
 | `send_empty_file` | `PUT …:/{name}:/content`, `PUT /items/{id}/content` | `SendNewFile`, `SendContent` of 0 bytes |
-| `open_upload`, `send_upload_part`, `read_upload_progress`, `cancel_upload` | `createUploadSession`, fragments, the session's status, `DELETE` of the session | `SendNewFile`, `SendContent`, session cancellations |
+| `open_upload`, `send_upload_part`, `read_upload_progress`, `cancel_upload` | `createUploadSession`, fragments (each one `PUT` streamed from the file, sent once), the session's status, `DELETE` of the session | `SendNewFile`, `SendContent`, session cancellations |
 | `move_item` | `PATCH /items/{id}` | `SendMove` |
 | `remove_item`, `remove_directory` | `DELETE /items/{id}` with and without `If-Match` | `SendFileRemoval`, `SendDirectoryRemoval` |
 | optional ones | thumbnails, `versions`, `restoreVersion`, `webUrl` of `GET /items/{id}` and of `GET /me/drive/root`, the socket's endpoint | thumbnail filler, `Files`, the listing poller |
@@ -217,9 +217,12 @@ of an item read after a lost answer instead of comparing tags itself.
 | `WritePrecondition` | what the item must still be, as the step's row knows it: its `ItemTag`, and the `ContentTag` of its cloud version and of its synced version |
 | `UploadTarget` | `NewFile { parent, name, requested_id }`, or `Existing { item, precondition }`: given to an upload's opening, and again to each of its parts |
 | `WriteKind` | what a write guarded by a precondition writes: a content, or the item |
-| `UploadSession` | the session's address, as text, and when it expires |
+| `UploadSession` | the session's address, as text, when it expires, and the size of the content it takes |
+| `UploadPart` | one part of an upload: where it lies in the content (offset, a length never 0) and the content it is read from; `reads(pool)`, its bytes as a stream of reads of at most `UploadPart::READ` (256 KiB), each counted into the account's transfer pool as the HTTP client takes it, made anew for each send. The services send it once, as the body of one request that says its `Content-Length` |
+| `UploadContent` | the content an upload sends, read by offset: `read(offset, len)`, its bytes or why not. The daemon's is the local file (`cloud_steps/upload_content_file.rs`); `Bytes` is one, for tests and the write harness |
+| `ContentNotRead` | why a read of an upload's content failed: `Changed` (its size or time moved, or it ended early), `Failed { errno }`, `Ended` (the read's task ended first); `find_in` finds it among an error's sources |
 | `UploadProgress` | the offset the session expects next, and when it expires |
-| `UploadPartAnswer` | `More(UploadProgress)`, or `Done(CloudItemState)` |
+| `UploadPartAnswer` | `More(UploadProgress)`, or `Done(CloudItemState)`: a part's answer, and a session's read (`read_upload_progress`), where a session whose last part went in answers its item (Google Drive; OneDrive's is gone by then) |
 | `ItemMove` | a new name, a new parent, a time: any of them |
 | `CloudIdentity` | who signed in: a name to show and an address; the drive is `read_drive_id`'s |
 | `Quota` | total, used, remaining where the service says it, and `QuotaState` (`normal`, `nearing`, `critical`, `exceeded`, `unlimited`, or not said) |
@@ -303,6 +306,7 @@ waits, stays `sync_plan_task::step_settlement`'s.
 | `ChangeFeedExpired` | `410` with either resync code | a full listing |
 | `Unsupported` | — | the optional operation is left out |
 | `Transient(detail)` | the network, a timeout (`408`), a `5xx` but `503`, an answer that cannot be read; for a read also a throttle that kept coming and a token rejected again after its renewal | a write reads once what became of it (`lost_answers`); a read fails, and is tried again |
+| `UploadPartNotRead(why)` | none: the part's content could not be read, and the request was given up before its end; the account's reachability is told nothing | the local file's trouble (`ContentNotRead`): a changed file gives the session up, a failed read keeps it |
 | `Failed(detail)` | another `4xx`: refused, for certain changing nothing; for a write also a `401` | a write is tried again later; a page cursor kept from a stopped full listing begins a full listing |
 
 An expired download address is no case: the OneDrive implementation asks a new one itself.

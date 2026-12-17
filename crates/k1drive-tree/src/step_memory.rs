@@ -108,7 +108,7 @@ mod upload_session_openings;
 pub(crate) use item_memory::ConfirmedRequest;
 pub use item_memory::{
     is_content_of, FactStanding, FailedTries, FailedTryStanding, ItemMemory, ItemMemoryParts, MismatchedItem, MismatchedItemStanding, Refusal, RefusedVersion, SpaceFit, SpaceRefusal,
-    TakenName, TemporaryName, UploadSession, UploadSessionAddress, UploadSessionStanding, UploadTag,
+    TakenName, TemporaryName, UploadSessionRecord, UploadSessionAddress, UploadSessionStanding, UploadTag,
 };
 pub use refusal_reasons::ItemRefusalReason;
 pub use request_records::{RecordedRequest, RequestRecord};
@@ -326,7 +326,7 @@ impl StepMemory<'_> {
     /// not the file's any more; nothing is kept of it with the item, its cancel is left to
     /// send, and the step sends nothing to it. The opening kept for the item goes either
     /// way: the address tells the empty file from now on.
-    pub fn remember_upload_session(&mut self, item: LocalItemId, unsent_since: Option<u64>, session: &UploadSession) -> Result<UploadSessionStanding, TreeError> {
+    pub fn remember_upload_session(&mut self, item: LocalItemId, unsent_since: Option<u64>, session: &UploadSessionRecord) -> Result<UploadSessionStanding, TreeError> {
         self.write(|tx| remember_upload_session(tx, item, unsent_since, session))
     }
 
@@ -625,7 +625,7 @@ pub(crate) fn remember_upload_session_opening(conn: &Connection, item: LocalItem
 }
 
 /// [`StepMemory::remember_upload_session`], inside the caller's transaction.
-pub(crate) fn remember_upload_session(conn: &Connection, item: LocalItemId, unsent_since: Option<u64>, session: &UploadSession) -> Result<UploadSessionStanding, TreeError> {
+pub(crate) fn remember_upload_session(conn: &Connection, item: LocalItemId, unsent_since: Option<u64>, session: &UploadSessionRecord) -> Result<UploadSessionStanding, TreeError> {
     // An empty file is at a place only while the directory of that place has a row.
     let has_directory = |place: &ItemPlace| Ok::<bool, TreeError>(find_item(conn, place.parent_local_item_id)?.is_some());
     let mut session = session.clone();
@@ -683,7 +683,7 @@ pub(crate) fn abandon_upload_session(conn: &Connection, item: LocalItemId) -> Re
 /// The upload session of `item` that `has_ended` says ended is taken out of what is kept of
 /// the item, before anything looks at whether the row still says it: a session that ended
 /// is not cancelled, whatever the file's content is by now.
-fn take_ended_session(conn: &Connection, item: LocalItemId, has_ended: impl FnOnce(&UploadSession) -> bool) -> Result<(), TreeError> {
+fn take_ended_session(conn: &Connection, item: LocalItemId, has_ended: impl FnOnce(&UploadSessionRecord) -> bool) -> Result<(), TreeError> {
     let mut kept = read_memory(conn, item)?;
     if kept.upload_session.as_ref().is_some_and(has_ended) {
         kept.upload_session = None;

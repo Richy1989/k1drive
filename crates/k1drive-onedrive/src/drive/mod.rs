@@ -2,7 +2,8 @@
 //! metadata, a file's bytes from an offset, and the `/content` redirect.
 //! Writes live in [`mod@write`] (folders, rename, move, delete) and [`upload`]
 //! (upload sessions); the daemon's steps towards OneDrive call them, and the scope stays `Files.Read` until an account is switched
-//! to read-write. A file's revisions, and the restore of one, are in [`revisions`].
+//! to read-write. A file's revisions, and the restore of one, are in [`revisions`]; what a write is
+//! guarded with (`If-Match`), in [`write_guard`].
 
 mod account;
 mod error;
@@ -12,6 +13,7 @@ mod send;
 pub mod socket;
 mod upload;
 mod write;
+mod write_guard;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -28,8 +30,9 @@ pub use error::{Detail, DriveError, Status};
 pub use item::DriveItem;
 pub use revisions::FileRevision;
 pub use send::RetryPolicy;
-pub use upload::{ChunkOutcome, SessionProgress, UploadSession, UploadTarget, CHUNK_SIZE, FRAGMENT_UNIT};
+pub use upload::{FragmentOutcome, FRAGMENT_SIZE, FRAGMENT_UNIT};
 pub use write::{ItemChange, WriteError};
+pub(crate) use write_guard::if_match;
 
 use error::{classify, graph_error, Kind};
 use send::{Auth, Bound, Throttle};

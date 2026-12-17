@@ -40,12 +40,11 @@ use std::sync::{Mutex, OnceLock};
 use std::time::SystemTime;
 
 use async_trait::async_trait;
-use bytes::Bytes;
 use k1drive_cloud::timestamps::format_rfc3339;
 use k1drive_cloud::{
     ByteRange, ByteRanges, CaseOnlyRename, ChangeCursor, ChangeFeedFrom, ChangePage, ChangePageEnd, CloudCapabilities, CloudChange, CloudDrive, CloudError, CloudIdentity, CloudItemId, CloudItemKind,
     CloudItemState, ContentHasher, ContentRead, ContentTag, DriveId, FileRevision, HashKind, ItemMove, NameRefusal, NameRule, PushChannel, PushChannelOffer, Quota, QuotaState, RevisionId, Thumbnail,
-    ThumbnailSize, UnfinishedUpload, UploadPartAnswer, UploadProgress, UploadSession, UploadTarget, WriteKind, WritePrecondition,
+    ThumbnailSize, UnfinishedUpload, UploadPart, UploadPartAnswer, UploadProgress, UploadSession, UploadTarget, WriteKind, WritePrecondition,
 };
 use serde_json::{json, Map, Value};
 use url::Url;
@@ -437,34 +436,34 @@ impl CloudDrive for GoogleDrive {
             }
         };
         let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |since| since.as_secs() as i64);
-        Ok(UploadSession { address, expires_at: Some(now + SESSION_LIFETIME_SECONDS), size: Some(size) })
+        Ok(UploadSession { address, expires_at: Some(now + SESSION_LIFETIME_SECONDS), size })
     }
 
     /// The last part of an upload into an existing file goes only after the item is read again
     /// by the target's precondition: Google takes the content then.
-    async fn send_upload_part(&self, target: &UploadTarget, session: &UploadSession, offset: u64, size: u64, part: Bytes) -> Result<UploadPartAnswer, CloudError> {
+    async fn send_upload_part(&self, target: &UploadTarget, session: &UploadSession, part: &UploadPart) -> Result<UploadPartAnswer, CloudError> {
         if let UploadTarget::Existing { item, precondition } = target {
-            if offset + part.len() as u64 >= size {
+            if part.end() >= session.size {
                 self.read_before_write(item, precondition, WriteKind::Content).await?;
             }
         }
-        match self.client.send_session_part(&session.address, offset, size, &part).await.map_err(session_error)? {
+        match self.client.send_session_part(&session.address, session.size, part).await.map_err(session_error)? {
             SessionAnswer::More { next_offset } => Ok(UploadPartAnswer::More(UploadProgress { next_offset, expires_at: session.expires_at })),
             SessionAnswer::Done(file) => Ok(UploadPartAnswer::Done(Box::new(self.written_state(&file).await?))),
         }
     }
 
-    /// A session that has the whole content stands at its end.
-    async fn read_upload_progress(&self, session: &UploadSession) -> Result<UploadProgress, CloudError> {
-        let next_offset = match self.client.session_status(&session.address, session.size).await.map_err(session_error)? {
-            SessionAnswer::More { next_offset } => next_offset,
-            SessionAnswer::Done(file) => file.size.or(session.size).unwrap_or(0),
-        };
-        Ok(UploadProgress { next_offset, expires_at: session.expires_at })
+    /// A session that has the whole content answers the file it made or changed, as its last
+    /// part does.
+    async fn read_upload_progress(&self, session: &UploadSession) -> Result<UploadPartAnswer, CloudError> {
+        match self.client.session_status(&session.address, session.size).await.map_err(session_error)? {
+            SessionAnswer::More { next_offset } => Ok(UploadPartAnswer::More(UploadProgress { next_offset, expires_at: session.expires_at })),
+            SessionAnswer::Done(file) => Ok(UploadPartAnswer::Done(Box::new(self.written_state(&file).await?))),
+        }
     }
 
     /// Google documents no cancel, and a session holds nothing: it ends after a week.
-    async fn cancel_upload(&self, _session: &UploadSession) -> Result<(), CloudError> {
+    async fn cancel_upload(&self, _address: &str) -> Result<(), CloudError> {
         Ok(())
     }
 

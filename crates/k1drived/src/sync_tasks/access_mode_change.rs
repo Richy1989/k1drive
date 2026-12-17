@@ -31,7 +31,7 @@
 //!
 //! **The order, to read-only:** the hold (`SendingHolds::set_folder_read_only(true)`,
 //! which wakes the plan: nothing towards the cloud is started from here on, an upload
-//! stops after its fragment and keeps its session); the mount's switch, awaited
+//! stops after its part and keeps its session); the mount's switch, awaited
 //! (`ItemMount::switch_to_read_only`: made on the write-operation thread, so that no
 //! write operation is half done across it; after it the mount writes only the last
 //! closes of files that were open); then the steps towards the cloud that still run are
@@ -65,7 +65,7 @@ use crate::sync_parts::sync_plan_wake::{SyncPlanWake, WakeCause};
 const RUNNING_STEPS_LOOKED_AT_EVERY: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// How long a switch to read-only waits for the steps towards the cloud that still run. A
-/// guess: longer than a fragment of an upload takes on a slow line.
+/// guess: longer than a part of an upload takes on a slow line.
 const RUNNING_STEPS_WAITED_FOR: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Whether the steps towards the cloud had ended when a switch to read-only returned.
@@ -95,7 +95,7 @@ fn has_step_towards_cloud(steps: &[RunningStep]) -> bool {
 /// The wait for the running steps is bounded ([`RUNNING_STEPS_WAITED_FOR`]): after it the
 /// switch goes on with a warning and answers [`StepsTowardsCloud::StillRunning`].
 /// Sending is held by then, so a step that still runs starts nothing new — an upload
-/// stops after its fragment — but a request of it that hangs may still be sent again by
+/// stops after its part — but a request of it that hangs may still be sent again by
 /// the drive's client. Whether the account gives its token up all the same is the
 /// caller's: a request sent under a token that cannot write is refused, and that
 /// refusal is kept.

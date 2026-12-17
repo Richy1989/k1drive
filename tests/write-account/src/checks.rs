@@ -6,9 +6,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use k1drive_onedrive::drive::{
-    ChunkOutcome, DeltaFrom, DeltaNext, DriveClient, DriveError, DriveItem, ItemChange, UploadTarget, WriteError, CHUNK_SIZE, FRAGMENT_UNIT,
-};
+use bytes::Bytes;
+use k1drive_cloud::{CloudItemId, ContentTag, ItemTag, UploadPart, UploadSession, UploadTarget, WritePrecondition};
+use k1drive_onedrive::drive::{DeltaFrom, DeltaNext, DriveClient, DriveError, DriveItem, FragmentOutcome, ItemChange, WriteError, FRAGMENT_SIZE, FRAGMENT_UNIT};
 use k1drive_onedrive::quickxor::QuickXor;
 use serde_json::{json, Value};
 
@@ -65,6 +65,35 @@ pub async fn bootstrap(drive: &DriveClient, guard: &Guard, root: &str, run_id: &
         return Err("the guard did not learn the run folder from OneDrive's answer".into());
     }
     Ok(folder.id)
+}
+
+/// The bytes of `content` from `offset` up to `end`, as an upload sends them: read from the
+/// content while they go.
+pub fn part_of(content: &Bytes, offset: u64, end: u64) -> UploadPart {
+    UploadPart::new(Arc::new(content.clone()), offset, end - offset).expect("a part of some bytes")
+}
+
+/// A new file `name` in the folder `parent`, as a step sends it.
+pub fn new_file_in(parent: &str, name: &str) -> UploadTarget {
+    UploadTarget::NewFile { parent: CloudItemId::new(parent), name: name.to_owned(), requested_id: None }
+}
+
+/// The content of the item `id` while its eTag is still `etag`: the precondition's item tag,
+/// which a content's `If-Match` falls back to with no content tag.
+pub fn guarded_by_etag(id: &str, etag: &str) -> UploadTarget {
+    let precondition = WritePrecondition { item_tag: Some(ItemTag::new(etag)), ..WritePrecondition::default() };
+    UploadTarget::Existing { item: CloudItemId::new(id), precondition }
+}
+
+/// The content of the item `id` while its cTag is still `ctag`.
+pub fn guarded_by_ctag(id: &str, ctag: &str) -> UploadTarget {
+    let precondition = WritePrecondition { cloud_content_tag: Some(ContentTag::new(ctag)), ..WritePrecondition::default() };
+    UploadTarget::Existing { item: CloudItemId::new(id), precondition }
+}
+
+/// The session at `address` of a content of `size` bytes, as one opened by hand is sent to.
+pub fn session_at(address: &str, size: u64) -> UploadSession {
+    UploadSession { address: address.to_owned(), expires_at: None, size }
 }
 
 pub fn quickxor(bytes: &[u8]) -> String {
@@ -176,7 +205,7 @@ impl Run {
     }
 
     async fn new_file(&mut self, parent: &str, name: &str, content: Vec<u8>, time: i64) -> Result<DriveItem, WriteError> {
-        let item = send(&self.drive, UploadTarget::New { parent_id: parent, name }, content, time).await?;
+        let item = send(&self.drive, &new_file_in(parent, name), content, time).await?;
         self.note(&item);
         Ok(item)
     }
@@ -186,8 +215,8 @@ impl Run {
         self.new_file(&folder, name, content, time).await
     }
 
-    async fn replace(&mut self, id: &str, if_match: &str, content: Vec<u8>, time: i64) -> Result<DriveItem, WriteError> {
-        let item = send(&self.drive, UploadTarget::Existing { id, if_match }, content, time).await?;
+    async fn replace(&mut self, id: &str, etag: &str, content: Vec<u8>, time: i64) -> Result<DriveItem, WriteError> {
+        let item = send(&self.drive, &guarded_by_etag(id, etag), content, time).await?;
         self.note(&item);
         Ok(item)
     }
@@ -310,31 +339,33 @@ impl Run {
     /// `docs/design/writes.md` §4.3: above 10 MiB a session in 10 MiB fragments; after an interruption the session's
     /// status says where to go on from.
     async fn large_file(&mut self) -> Outcome {
-        let total = 3 * CHUNK_SIZE;
-        let content = self.content(total as usize);
+        let total = 3 * FRAGMENT_SIZE;
+        let content = Bytes::from(self.content(total as usize));
         let hash = quickxor(&content);
-        let target = UploadTarget::New { parent_id: &self.folder, name: "large.bin" };
-        let session = step!("the session", self.drive.create_upload_session(target, T0 + 7200).await);
-        let first = CHUNK_SIZE as usize;
-        match self.drive.upload_chunk(&session.url, 0, total, content[..first].to_vec()).await {
-            Ok(ChunkOutcome::More(progress)) if progress.next == CHUNK_SIZE => {}
-            Ok(ChunkOutcome::More(progress)) => return Fail(format!("after the first fragment OneDrive expects {}", progress.next)),
-            Ok(ChunkOutcome::Done(_)) => return Fail("the session ended after its first fragment".into()),
+        let target = new_file_in(&self.folder, "large.bin");
+        let session = step!("the session", self.drive.create_upload_session(&target, total, T0 + 7200).await);
+        match self.drive.send_fragment(&session, &part_of(&content, 0, FRAGMENT_SIZE)).await {
+            Ok(FragmentOutcome::More(progress)) if progress.next_offset == FRAGMENT_SIZE => {}
+            Ok(FragmentOutcome::More(progress)) => return Fail(format!("after the first fragment OneDrive expects {}", progress.next_offset)),
+            Ok(FragmentOutcome::Done(_)) => return Fail("the session ended after its first fragment".into()),
             Err(e) => return Fail(format!("the first fragment: {e}")),
         }
         // What an upload that lost its place does: ask the session.
-        let status = step!("the session's status", self.drive.upload_status(&session.url).await);
-        if status.next != CHUNK_SIZE {
-            return Fail(format!("the session's status says to go on from {}, not {CHUNK_SIZE}", status.next));
+        let status = step!("the session's status", self.drive.upload_status(&session.address).await);
+        if status.next_offset != FRAGMENT_SIZE {
+            return Fail(format!("the session's status says to go on from {}, not {FRAGMENT_SIZE}", status.next_offset));
         }
-        let mut next = status.next;
+        let mut next = status.next_offset;
         let item = loop {
-            let end = (next + CHUNK_SIZE).min(total);
-            match self.drive.upload_chunk(&session.url, next, total, content[next as usize..end as usize].to_vec()).await {
-                Ok(ChunkOutcome::More(progress)) if progress.next == end => next = end,
-                Ok(ChunkOutcome::More(progress)) => return Fail(format!("after bytes up to {end} OneDrive expects {}", progress.next)),
-                Ok(ChunkOutcome::Done(item)) if end == total => break *item,
-                Ok(ChunkOutcome::Done(_)) => return Fail(format!("the session ended at {end} of {total} bytes")),
+            let end = (next + FRAGMENT_SIZE).min(total);
+            match self.drive.send_fragment(&session, &part_of(&content, next, end)).await {
+                Ok(FragmentOutcome::More(progress)) if progress.next_offset >= total => {
+                    return Fail(format!("the service asks for bytes after the end: from {} of {total}", progress.next_offset))
+                }
+                Ok(FragmentOutcome::More(progress)) if progress.next_offset == end => next = end,
+                Ok(FragmentOutcome::More(progress)) => return Fail(format!("after bytes up to {end} OneDrive expects {}", progress.next_offset)),
+                Ok(FragmentOutcome::Done(item)) if end == total => break *item,
+                Ok(FragmentOutcome::Done(_)) => return Fail(format!("the session ended at {end} of {total} bytes")),
                 Err(e) => return Fail(format!("the fragment from {next}: {e}")),
             }
         };
@@ -354,25 +385,24 @@ impl Run {
     async fn edit_during_a_session(&mut self) -> Outcome {
         let item = step!("the file", self.put("window.bin", b"before".to_vec(), T0).await);
         let etag = item.e_tag.clone().unwrap_or_default();
-        let total = 2 * CHUNK_SIZE;
-        let content = self.content(total as usize);
+        let total = 2 * FRAGMENT_SIZE;
+        let content = Bytes::from(self.content(total as usize));
         let hash = quickxor(&content);
-        let target = UploadTarget::Existing { id: &item.id, if_match: &etag };
-        let session = step!("the session", self.drive.create_upload_session(target, T0 + 60).await);
-        let half = CHUNK_SIZE as usize;
-        match self.drive.upload_chunk(&session.url, 0, total, content[..half].to_vec()).await {
-            Ok(ChunkOutcome::More(progress)) if progress.next == CHUNK_SIZE => {}
+        let target = guarded_by_etag(&item.id, &etag);
+        let session = step!("the session", self.drive.create_upload_session(&target, total, T0 + 60).await);
+        match self.drive.send_fragment(&session, &part_of(&content, 0, FRAGMENT_SIZE)).await {
+            Ok(FragmentOutcome::More(progress)) if progress.next_offset == FRAGMENT_SIZE => {}
             Ok(other) => return Fail(format!("after the first fragment: {other:?}")),
             Err(e) => return Fail(format!("the first fragment: {e}")),
         }
         step!("the edit in OneDrive meanwhile", self.replace(&item.id, &etag, b"edited meanwhile".to_vec(), T0 + 120).await);
-        match self.drive.upload_chunk(&session.url, CHUNK_SIZE, total, content[half..].to_vec()).await {
-            Ok(ChunkOutcome::Done(done)) => {
+        match self.drive.send_fragment(&session, &part_of(&content, FRAGMENT_SIZE, total)).await {
+            Ok(FragmentOutcome::Done(done)) => {
                 self.note(&done);
                 Fail(format!("the last fragment completed over the edit (hash {:?}, sent {hash}): the edit is lost", done.quick_xor_hash()))
             }
             Err(e @ (WriteError::Changed | WriteError::NameExists | WriteError::SessionGone)) => Pass(format!("OneDrive refused the last fragment after the edit ({e}), and kept the edit")),
-            Ok(ChunkOutcome::More(progress)) => Fail(format!("after the last fragment OneDrive expects {}", progress.next)),
+            Ok(FragmentOutcome::More(progress)) => Fail(format!("after the last fragment OneDrive expects {}", progress.next_offset)),
             Err(e) => Fail(format!("the last fragment: {e}")),
         }
     }
@@ -383,8 +413,8 @@ impl Run {
     async fn session_opening_tags(&mut self) -> Outcome {
         let item = step!("the file", self.put("opening.bin", b"before".to_vec(), T0).await);
         let (etag, ctag) = (item.e_tag.clone().unwrap_or_default(), item.c_tag.clone().unwrap_or_default());
-        let target = UploadTarget::Existing { id: &item.id, if_match: &ctag };
-        step!("the session", self.drive.create_upload_session(target, T0 + 60).await);
+        // Only the opening is measured: no content goes to the session.
+        step!("the session", self.drive.create_upload_session(&guarded_by_ctag(&item.id, &ctag), 0, T0 + 60).await);
         let read = step!("the file after the opening", self.drive.item(&item.id).await);
         let etag_rose = read.e_tag.as_deref() != Some(etag.as_str());
         match read.c_tag.as_deref() == Some(ctag.as_str()) {
@@ -399,28 +429,27 @@ impl Run {
         let item = step!("the file", self.put("renamed-during.bin", b"before".to_vec(), T0).await);
         let ctag = item.c_tag.clone().unwrap_or_default();
         let total = 2 * FRAGMENT_UNIT;
-        let content = self.content(total as usize);
+        let content = Bytes::from(self.content(total as usize));
         let hash = quickxor(&content);
-        let target = UploadTarget::Existing { id: &item.id, if_match: &ctag };
-        let session = step!("the session", self.drive.create_upload_session(target, T0 + 60).await);
-        let half = FRAGMENT_UNIT as usize;
-        match self.drive.upload_chunk(&session.url, 0, total, content[..half].to_vec()).await {
-            Ok(ChunkOutcome::More(progress)) if progress.next == FRAGMENT_UNIT => {}
+        let target = guarded_by_ctag(&item.id, &ctag);
+        let session = step!("the session", self.drive.create_upload_session(&target, total, T0 + 60).await);
+        match self.drive.send_fragment(&session, &part_of(&content, 0, FRAGMENT_UNIT)).await {
+            Ok(FragmentOutcome::More(progress)) if progress.next_offset == FRAGMENT_UNIT => {}
             Ok(other) => return Fail(format!("after the first fragment: {other:?}")),
             Err(e) => return Fail(format!("the first fragment: {e}")),
         }
         // The opening raised the eTag: the rename is guarded by the one read now.
         let read = step!("the file before the rename", self.drive.item(&item.id).await);
         step!("the rename in OneDrive meanwhile", self.rename(&read, "renamed-during-renamed.bin").await);
-        match self.drive.upload_chunk(&session.url, FRAGMENT_UNIT, total, content[half..].to_vec()).await {
-            Ok(ChunkOutcome::Done(done)) => {
+        match self.drive.send_fragment(&session, &part_of(&content, FRAGMENT_UNIT, total)).await {
+            Ok(FragmentOutcome::Done(done)) => {
                 self.note(&done);
                 match done.quick_xor_hash() == Some(hash.as_str()) {
                     true => Pass("the last fragment was taken after the rename, and the hash matches".into()),
                     false => Fail(format!("the session completed, but OneDrive has hash {:?}", done.quick_xor_hash())),
                 }
             }
-            Ok(ChunkOutcome::More(progress)) => Fail(format!("after the last fragment OneDrive expects {}", progress.next)),
+            Ok(FragmentOutcome::More(progress)) => Fail(format!("after the last fragment OneDrive expects {}", progress.next_offset)),
             Err(e) => Fail(format!("the last fragment was refused after a rename: {e}")),
         }
     }
@@ -538,15 +567,15 @@ impl Run {
 
 /// A file's content as a step towards OneDrive sends it: an empty file in one `PUT`, any
 /// other in a session of one fragment.
-pub async fn send(drive: &DriveClient, target: UploadTarget<'_>, content: Vec<u8>, time: i64) -> Result<DriveItem, WriteError> {
+pub async fn send(drive: &DriveClient, target: &UploadTarget, content: Vec<u8>, time: i64) -> Result<DriveItem, WriteError> {
     if content.is_empty() {
         return drive.upload_empty(target, time).await;
     }
     let total = content.len() as u64;
-    let session = drive.create_upload_session(target, time).await?;
-    match drive.upload_chunk(&session.url, 0, total, content).await? {
-        ChunkOutcome::Done(item) => Ok(*item),
-        ChunkOutcome::More(progress) => Err(WriteError::Transient(format!("a one-fragment session expects byte {}", progress.next).into())),
+    let session = drive.create_upload_session(target, total, time).await?;
+    match drive.send_fragment(&session, &part_of(&Bytes::from(content), 0, total)).await? {
+        FragmentOutcome::Done(item) => Ok(*item),
+        FragmentOutcome::More(progress) => Err(WriteError::Transient(format!("a one-fragment session expects byte {}", progress.next_offset).into())),
     }
 }
 

@@ -12,6 +12,7 @@
 //! - [`change_feed`]: the drive's feed of changes.
 //! - [`content_read`]: a read of bytes, and the hash of a content.
 //! - [`item_write`]: what a write carries and answers.
+//! - [`upload_part`]: a part of an upload, read from its content while it is sent.
 //! - [`drive_account`]: who a drive is, and its quota.
 //! - [`item_extras`]: thumbnails, revisions, the channel that says the drive changed.
 //! - [`name_refusal`], [`cloud_error`], [`cloud_capabilities`].
@@ -37,6 +38,7 @@ pub mod name_refusal;
 pub mod reachability;
 pub mod timestamps;
 pub mod transfer_pool;
+pub mod upload_part;
 
 pub use change_feed::{ChangeCursor, ChangeFeedFrom, ChangePage, ChangePageEnd, CloudChange};
 pub use cloud_capabilities::{ByteRanges, CaseOnlyRename, CloudCapabilities, HashKind, NameFold, NameRule, PushChannelOffer, UnfinishedUpload};
@@ -49,6 +51,7 @@ pub use drive_account::{CloudIdentity, Quota, QuotaState};
 pub use item_extras::{FileRevision, PushChannel, PushHeard, RevisionId, Thumbnail, ThumbnailSize};
 pub use item_write::{ItemMove, UploadPartAnswer, UploadProgress, UploadSession, UploadTarget, WriteGuard, WriteKind, WritePrecondition};
 pub use name_refusal::NameRefusal;
+pub use upload_part::{ContentNotRead, UploadContent, UploadPart};
 
 /// `mutex`, locked; also after a holder of it panicked. What is done under a lock of this
 /// crate is one assignment or one reading, so the data is whole either way.

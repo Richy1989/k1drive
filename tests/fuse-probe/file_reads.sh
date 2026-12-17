@@ -104,6 +104,7 @@ download_in_flight_when_the_folder_is_forgotten_leaves_no_wrong_bytes() {
     else
         echo "    ok    the reader was given an error"
     fi
+    check "the mount is off the folder" "$(mounted "$F" && echo mounted || echo off)" off
     check "nothing of the file is left in the folder itself" "$(user "ls -A" | tr '\n' ' ')" ""
     daemon register "$F" > /dev/null
     wait_for_folder read-only
@@ -130,6 +131,50 @@ open(sys.argv[2], 'wb').write(start + rest)" "$F/big.bin" "$SRC/got" &
     wait $reader
     check "the reader got the file whole" "$(cmp -s "$SRC/got" "$SRC/seed-X" && echo equal)" equal
     check "a read afterwards gives the file whole" "$(is_seed big.bin X && echo equal)" equal
+}
+
+# A reader that waits for OneDrive and is killed is let go at once. `cat` reads through the
+# kernel's cache, whose wait the kernel lets a killed program out of by itself; `dd iflag=direct`
+# asks the mount for every read, and the kernel's interrupt gives that read up, its fetch with it:
+# the file is not downloaded by it. A signal the program handles gives the read up as well, with
+# EINTR, and the program reads again: `dd` takes SIGUSR1, which asks it where it is, and goes on.
+reader_killed_while_it_waits_for_onedrive_is_let_go_at_once() {
+    begin_folder
+    seed_file C R cached.txt 'slow to arrive'
+    seed_file D R direct.txt 'slow to arrive'
+    seed_file E R again.txt 'read again'
+    register_folder read-only
+    local reader status
+    onedrive delay GET dl/C 6000 1 > /dev/null
+    $U cat "$F/cached.txt" > /dev/null 2>&1 &
+    reader=$!
+    sleep 1
+    check "cat waits for the file's bytes" "$(alive $reader && echo waits)" waits
+    # Not SIGINT: a background command of a script ignores it.
+    kill -TERM $reader
+    check_within 1 "cat is gone within a second of SIGTERM" gone $reader
+    wait $reader 2> /dev/null
+    onedrive delay GET dl/D 6000 1 > /dev/null
+    $U dd if="$F/direct.txt" of=/dev/null iflag=direct bs=4096 status=none &
+    reader=$!
+    sleep 1
+    check "dd iflag=direct waits for the file's bytes" "$(alive $reader && echo waits)" waits
+    kill -TERM $reader
+    check_within 1 "dd is gone within a second of SIGTERM" gone $reader
+    wait $reader 2> /dev/null
+    sleep 6
+    check "the read given up downloaded nothing" "$(state_of direct.txt)" online-only
+    onedrive delay GET dl/E 3000 1 > /dev/null
+    $U dd if="$F/again.txt" of="$SRC/got" iflag=direct bs=4096 status=none 2> "$SRC/dd.err" &
+    reader=$!
+    sleep 1
+    check "dd iflag=direct waits again" "$(alive $reader && echo waits)" waits
+    kill -USR1 $reader
+    wait $reader
+    status=$?
+    check "dd, told SIGUSR1 while it waits, ends well" "$status" 0
+    check_lacks "and is told no error" "$(cat "$SRC/dd.err")" error
+    check "and has read the file whole" "$(cat "$SRC/got")" 'read again'
 }
 
 slow_download_does_not_stall_another_file() {
@@ -224,6 +269,7 @@ file_reads() {
         file_changed_in_onedrive_during_its_download_is_read_as_it_is_now \
         download_in_flight_when_the_folder_is_forgotten_leaves_no_wrong_bytes \
         free_up_while_a_reader_holds_the_file_gives_it_no_wrong_bytes \
+        reader_killed_while_it_waits_for_onedrive_is_let_go_at_once \
         slow_download_does_not_stall_another_file \
         many_files_read_at_once_all_get_their_content \
         read_while_onedrive_asks_to_wait_fails_at_once_and_works_after \

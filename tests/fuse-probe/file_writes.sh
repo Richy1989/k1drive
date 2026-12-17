@@ -370,8 +370,38 @@ calls_besides_reads_and_writes_are_answered_as_by_a_local_folder() {
     check "the space set aside is the file's size" "$(user "stat -c %s set-aside.bin")" 4096
     check_within 20 "OneDrive has the file whose space was set aside" onedrive_has set-aside.bin
     check_sent
+    check "a birth time asked of a file is answered as not known" "$(user "stat -c %W a.txt")" 0
+    check "a file with no name is refused" "$(errno_of "os.open('.', os.O_WRONLY | os.O_TMPFILE, 0o600)")" ENOTSUP
     check "the daemon answers them without a warning" "$(grep -c 'Not Implemented' "$LOGS/service.err")" 0
     check "the folder" "$(listing)" "a.txt docs docs/online.txt set-aside.bin"
+}
+
+# A program that opens a file that is not on this computer to write it, or truncates it, waits
+# for its download; killed meanwhile, even with SIGKILL, it is let go at once, and the download
+# goes on.
+writer_killed_while_it_waits_for_a_download_is_let_go_at_once() {
+    begin_folder
+    seed_file A R appended.txt 'the version of OneDrive'
+    seed_file B R truncated.txt 'the version of OneDrive'
+    register_folder
+    onedrive delay GET dl/A 6000 1 > /dev/null
+    onedrive delay GET dl/B 6000 1 > /dev/null
+    $U sh -c "echo x >> '$F/appended.txt'" &
+    local appending=$!
+    $U python3 -c "import os, sys; os.truncate(sys.argv[1], 3)" "$F/truncated.txt" &
+    local truncating=$!
+    sleep 1
+    check "the open for writing waits for the download" "$(alive $appending && echo waits)" waits
+    check "the truncation waits for the download" "$(alive $truncating && echo waits)" waits
+    kill -KILL $appending $truncating
+    check_within 1 "the writer is gone within a second of SIGKILL" gone $appending
+    check_within 1 "the truncation is gone within a second of SIGKILL" gone $truncating
+    wait $appending $truncating 2> /dev/null
+    check_state appended.txt hydrated
+    check_state truncated.txt hydrated
+    check_folder_holds appended.txt 'the version of OneDrive'
+    check_folder_holds truncated.txt 'the version of OneDrive'
+    check "nothing was changed in OneDrive" "$(onedrive changes)" 0
 }
 
 # -- changed here and in OneDrive
@@ -850,6 +880,7 @@ file_writes() {
         copies_arrive_in_onedrive_as_new_files \
         copy_over_a_file_updates_its_item \
         calls_besides_reads_and_writes_are_answered_as_by_a_local_folder \
+        writer_killed_while_it_waits_for_a_download_is_let_go_at_once \
         file_changed_in_onedrive_before_the_upload_keeps_both \
         file_changed_in_onedrive_while_a_change_waits_keeps_both \
         file_removed_in_onedrive_while_changed_here_is_uploaded_again \

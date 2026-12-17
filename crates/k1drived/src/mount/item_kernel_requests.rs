@@ -16,13 +16,13 @@
 //! | getxattr, listxattr | mount | `ItemLookup::find_xattr`, `list_xattr_names` | — |
 //! | open (read) | mount | `decide_open_to_read`, `PlaceChanges::open_at_row_path`, `is_whole_download_due` | — (a clean row over a missing copy is mended: `NotOnDisk`) |
 //! | read | mount, then runtime for a range | `decide_read`, `fetch_read_range` or `fetch_range_after_download` | — |
-//! | open (write) | mount, runtime, write | `find_file_to_fill`, `open_to_write` | `OpenedForWriting` (+ on disk) |
+//! | open (write) | mount, runtime, write | `find_file_to_fill`, `download_to_write`, `open_to_write` | `OpenedForWriting` (+ on disk) |
 //! | open (`O_TRUNC`) | mount, write | `open_to_overwrite` | `OpenedForWriting` (+ on disk) |
 //! | create | mount, write | `make(FileOpenedForWriting)` | `apply_made_open_for_writing` |
 //! | mknod, mkdir | mount, write | `make` | `Made` |
 //! | unlink, rmdir | mount, write | `remove` | `Removed` |
 //! | rename | mount, write | `rename` | `Moved` or `SavedOver` |
-//! | setattr (size) | mount, runtime, write | `decide_truncate`, `queue_truncate` or `fill_and_truncate` | `Truncated` (+ on disk), or none with a writer |
+//! | setattr (size) | mount, runtime, write | `decide_truncate`, `queue_truncate`, or `download_to_write` then `truncate_once_filled` | `Truncated` (+ on disk), or none with a writer |
 //! | setattr (time) | mount, write | `set_modified_time` | the time (`set_local_modified_time`) |
 //! | setattr (mode) | mount, write | `set_executable_bit` | the executable bit of a file (`set_executable_bit`) |
 //! | write, fsync, flush | mount | `ItemHandles::find_file_to_write` | none per write |
@@ -35,11 +35,13 @@
 //! - *what goes to the runtime* (a range of a file that is not on disk, the download
 //!   before an open for writing or a truncation): the mount's thread decides and reads
 //!   every row it needs (`decide_read`, `decide_open_to_write`, `decide_truncate`), and
-//!   answers a typed case that carries VALUES; an `async fn` over those values does the
-//!   rest on the runtime, with the reply moved into it, so that none of fuser's threads
-//!   is held for a fetch and no worker of the runtime reads through `ReadConnections` or
-//!   sleeps on a place change. A read of a backing file, the hot path, never leaves the
-//!   mount's thread;
+//!   answers a typed case that carries VALUES; an `async fn` over those values waits on
+//!   the runtime (`fetch_read_range`, `fetch_range_after_download`, `download_to_write`),
+//!   given up by the kernel's interrupt and the mount's stop
+//!   (`kernel_requests::InterruptibleRequests`), and the reply is answered with what it
+//!   gave, so that none of fuser's threads is held for a fetch and no worker of the
+//!   runtime reads through `ReadConnections` or sleeps on a place change. A read of a
+//!   backing file, the hot path, never leaves the mount's thread;
 //! - *what goes to the write-operation thread* (make, remove, rename, the writers'
 //!   opens, truncate, the time, a writer's release): queued as one job with the reply
 //!   moved into the job (`ReplyTo`);
@@ -643,8 +645,8 @@ impl ItemKernelRequests {
     /// they were read through towards the whole download of its content
     /// (`BytesReadAsRanges::is_whole_download_due_after`, then `ItemDownloader::download`
     /// as `DownloadAsker::Read`, with no waiter, when it is due): the reads of separate
-    /// opens never add up. No row is read here. The caller keeps the task's abort handle for the
-    /// kernel's interrupt (`interruptible_reads`).
+    /// opens never add up. No row is read here. Given up by the kernel's interrupt or the
+    /// mount's stop (`kernel_requests::InterruptibleRequests`), the fetch ends where it is.
     pub(super) async fn fetch_read_range(&self, range: RangeToFetch) -> Result<Vec<u8>, Errno> {
         let bytes = self.fetch_range(&range).await?;
         if range.bytes_read.is_whole_download_due_after(bytes.len() as u64, range.source.content.size(), self.download_after) {
@@ -661,9 +663,9 @@ impl ItemKernelRequests {
     /// and awaited; then what its waiter heard decides ([`decide_read_after_download`]):
     /// `ESTALE` where the cloud stated another content again, which is remembered again,
     /// and the range fetched where it stated the asked one. That range is not counted
-    /// towards a whole download: one just ended. No row is read here. The caller keeps
-    /// the task's abort handle for the kernel's interrupt, as for
-    /// [`fetch_read_range`](Self::fetch_read_range).
+    /// towards a whole download: one just ended. No row is read here. Given up as
+    /// [`fetch_read_range`](Self::fetch_read_range) is, the download goes on: only its waiter
+    /// is dropped.
     ///
     /// **What one such read costs.** One asking of the cloud for the content — through
     /// The cloud the item's metadata and the request for its bytes, whose body is dropped
@@ -706,10 +708,16 @@ impl ItemKernelRequests {
         self.downloader.tell_throttle_refusal(node).await;
     }
 
-    /// Downloads `file` for a program that writes it, and waits for the landing: what
-    /// the waiter hears is the errno (`ESTALE` for a row or a content that changed,
-    /// `EEXIST` for a held place, `EIO` otherwise, also for a download that was dropped).
-    async fn download_to_write(&self, file: ItemToDownload) -> Result<(), Errno> {
+    /// Downloads `file` for a program that opens it for writing or truncates it, on the
+    /// runtime, and waits for the landing (`ItemDownloader::download` as
+    /// `DownloadAsker::OpenForWriting`, with a waiter): what the waiter hears is the errno
+    /// (`ESTALE` for a row or a content that changed, `EEXIST` for a held place, `EIO`
+    /// otherwise, also for a download that was dropped). Given up by the kernel's interrupt
+    /// or the mount's stop (`kernel_requests::InterruptibleRequests`), the download goes on:
+    /// only its waiter is dropped. What it gives goes to
+    /// [`open_to_write_once_filled`](Self::open_to_write_once_filled) or
+    /// [`truncate_once_filled`](Self::truncate_once_filled).
+    pub(super) async fn download_to_write(&self, file: ItemToDownload) -> Result<(), Errno> {
         let (waiter, downloaded) = oneshot::channel();
         self.downloader.download(file, DownloadAsker::OpenForWriting, Some(waiter));
         match downloaded.await {
@@ -736,14 +744,15 @@ impl ItemKernelRequests {
         self.write_operations.find_file_to_fill(node, None)
     }
 
-    /// The rest of an open for writing, on the runtime: the download awaited
-    /// (`ItemDownloader::download` as `DownloadAsker::OpenForWriting` with a waiter: `ESTALE`, `EEXIST` and `EIO` reach the
-    /// program), then `open_to_write` queued as a job of the write-operation thread, which
-    /// writes `OpenedForWriting` for the first writer before the file is opened and
-    /// answers `reply`. With nothing to fill, the caller queues the job at once
+    /// The rest of an open for writing once its download ended
+    /// ([`download_to_write`](Self::download_to_write)): landed, `open_to_write` is queued
+    /// as a job of the write-operation thread, which writes `OpenedForWriting` for the
+    /// first writer before the file is opened and answers `reply`; otherwise `reply` gets
+    /// the errno (`ESTALE`, `EEXIST`, `EIO`, and `EINTR` for a wait the kernel
+    /// interrupted). With nothing to fill, the caller queues the job at once
     /// ([`queue_open_to_write`](Self::queue_open_to_write)).
-    pub(super) async fn fill_and_open_to_write(&self, node: LocalItemId, fill: ItemToDownload, reply: ReplyTo<OpenedFile>) {
-        match self.download_to_write(fill).await {
+    pub(super) fn open_to_write_once_filled(&self, node: LocalItemId, filled: Result<(), Errno>, reply: ReplyTo<OpenedFile>) {
+        match filled {
             Ok(()) => self.queue_open_to_write(node, reply),
             Err(errno) => reply(Err(errno)),
         }
@@ -820,15 +829,13 @@ impl ItemKernelRequests {
         self.write_operations.find_file_to_fill(node, Some(size))
     }
 
-    /// The rest of a truncation: with a download, awaited on the runtime first; then
-    /// [`queue_truncate`](Self::queue_truncate). With nothing to fill, the caller queues
-    /// the job at once.
-    pub(super) async fn fill_and_truncate(&self, node: LocalItemId, fh: Option<Fh>, size: u64, fill: FileToFill, reply: ReplyTo<FileAttr>) {
-        let downloaded = match fill {
-            FileToFill::Nothing => Ok(()),
-            FileToFill::Download(file) => self.download_to_write(file).await,
-        };
-        match downloaded {
+    /// The rest of a truncation once its download ended
+    /// ([`download_to_write`](Self::download_to_write)): landed,
+    /// [`queue_truncate`](Self::queue_truncate); otherwise `reply` gets the errno, as for
+    /// [`open_to_write_once_filled`](Self::open_to_write_once_filled). With nothing to
+    /// fill, the caller queues the job at once.
+    pub(super) fn truncate_once_filled(&self, node: LocalItemId, fh: Option<Fh>, size: u64, filled: Result<(), Errno>, reply: ReplyTo<FileAttr>) {
+        match filled {
             Ok(()) => self.queue_truncate(node, fh, size, reply),
             Err(errno) => reply(Err(errno)),
         }

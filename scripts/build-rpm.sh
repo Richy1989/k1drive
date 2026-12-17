@@ -147,8 +147,7 @@ fi
 # also stops the build if the lock file does not fit Cargo.toml.
 stage="$top/vendor-stage"
 mkdir -p "$stage/.cargo"
-# The directory is crates-io, not vendor: the tree has a vendor/ of its own (vendor/fuser, a
-# path dependency), which a directory source must not hold.
+# The directory is crates-io, the name the spec's build reads the crates under (k1drive.spec).
 (cd "$stage" && cargo vendor --locked --manifest-path "$tree/Cargo.toml" crates-io) >"$stage/.cargo/config.toml"
 tar -czf "$top/SOURCES/$name-vendor.tar.gz" -C "$stage" crates-io .cargo
 

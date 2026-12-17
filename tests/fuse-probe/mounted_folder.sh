@@ -97,6 +97,7 @@ changes_made_in_onedrive_arrive_in_the_folder() {
     check "a file nothing happened to is still not downloaded" "$(state_of untouched.txt)" online-only
     check "nothing was changed in OneDrive by it" "$(onedrive changes)" 0
     check "the service stops by itself" "$(stop_service)" Finished
+    check "the mount is off the folder" "$(mounted "$F" && echo mounted || echo off)" off
     check "nothing of the removed file is left in the folder itself" "$($U ls -A "$F" | grep -c removed)" 0
 }
 

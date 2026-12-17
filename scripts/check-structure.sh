@@ -21,10 +21,9 @@
 #      method of KernelRequests' Filesystem opens with
 #      `let _span = self.span.enter();`. Test code and test doubles are exempt.
 #
-# It reads the .rs, .cpp, .h, .sh, .py and .md files git tracks, except the vendored crates
-# (vendor/), prints one line for each thing against a rule and exits with 1 if there is any. A
-# file over the advised size is printed too, and does not change the exit status. Run from
-# anywhere in the checkout:
+# It reads the .rs, .cpp, .h, .sh, .py and .md files git tracks, prints one line for each thing
+# against a rule and exits with 1 if there is any. A file over the advised size is printed too,
+# and does not change the exit status. Run from anywhere in the checkout:
 #
 #   scripts/check-structure.sh
 #
@@ -64,7 +63,7 @@ set -eu
 
 cd "$(dirname "$0")/.."
 
-git ls-files -- '*.rs' '*.cpp' '*.h' '*.sh' '*.py' '*.md' ':!vendor' | LC_ALL=C awk '
+git ls-files -- '*.rs' '*.cpp' '*.h' '*.sh' '*.py' '*.md' | LC_ALL=C awk '
 BEGIN {
     SOURCE_MAX = 1000
     TEST_MAX = 1500

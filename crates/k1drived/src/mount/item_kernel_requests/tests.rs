@@ -197,7 +197,10 @@ impl Requests {
     fn open_to_write(&self, node: LocalItemId) -> Result<OpenedFile, Errno> {
         match self.ask(move |requests| requests.decide_open_to_write(node))? {
             FileToFill::Nothing => self.queue(move |requests, reply| requests.queue_open_to_write(node, reply)),
-            FileToFill::Download(file) => self.fill(|requests, reply| async move { requests.fill_and_open_to_write(node, file, reply).await }),
+            FileToFill::Download(file) => self.fill(|requests, reply| async move {
+                let filled = requests.download_to_write(file).await;
+                requests.open_to_write_once_filled(node, filled, reply)
+            }),
         }
     }
 
@@ -205,7 +208,10 @@ impl Requests {
     fn truncate(&self, node: LocalItemId, fh: Option<Fh>, size: u64) -> Result<FileAttr, Errno> {
         match self.ask(move |requests| requests.decide_truncate(node, size))? {
             FileToFill::Nothing => self.queue(move |requests, reply| requests.queue_truncate(node, fh, size, reply)),
-            fill => self.fill(|requests, reply| async move { requests.fill_and_truncate(node, fh, size, fill, reply).await }),
+            FileToFill::Download(file) => self.fill(|requests, reply| async move {
+                let filled = requests.download_to_write(file).await;
+                requests.truncate_once_filled(node, fh, size, filled, reply)
+            }),
         }
     }
 

@@ -49,6 +49,7 @@ U="setpriv --reuid 1000 --regid 1000 --clear-groups env PATH=$PATH HOME=$W/plain
 mounted() { grep -q " $1 fuse" /proc/self/mounts; }
 
 alive() { [ -d /proc/$1 ] && [ "$(awk '{print $3}' /proc/$1/stat 2>/dev/null)" != Z ]; }
+gone() { ! alive "$1"; }
 
 # The daemon's own service with a folder served through FUSE, over the fake OneDrive.
 service() {
@@ -118,19 +119,6 @@ print([n for n in ('root', 'drive', 'item-id') if has(n)], 'listed:', os.listxat
     echo "an inotify watch on the folder saw: $(tr '\n' ';' < $W/logs/watch3.out)"
     echo "listing: $($U find $f | sort | tr '\n' ' ')"
     echo "a.txt: $($U cat $f/a.txt); new.txt: $($U cat $f/new.txt)"; sleep 1
-    echo "-- a waiting open, interrupted"
-    echo "slow to arrive" > $src/slow; chown 1000:1000 $src/slow
-    ask file S R slow.txt $src/slow > /dev/null; ask refresh > /dev/null; sleep 1
-    ask delay GET dl/S 6000 1 > /dev/null
-    $U cat $f/slow.txt > /dev/null 2>&1 &
-    c=$!
-    sleep 1
-    alive $c && echo "the reader waits for its bytes; state meanwhile: $(ask state $f/slow.txt)" || echo "the reader did not wait"
-    # Not SIGINT: a background command of a script ignores it.
-    kill -TERM $c; sleep 1
-    alive $c && echo "1 s after SIGTERM: still waiting" || echo "1 s after SIGTERM: gone"
-    sleep 6
-    echo "state afterwards (a read given up downloads nothing): $(ask state $f/slow.txt); read now: $($U cat $f/slow.txt)"
     echo "-- a file that is read goes before a pinned folder"
     ask folder Q R queue > /dev/null
     for n in $(seq -w 1 40); do ask file Q$n Q q$n.txt $src/new > /dev/null; done

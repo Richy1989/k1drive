@@ -26,7 +26,3 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-util", "io
 futures-util = "0.3"
 # A scripted answer of the fake OneDrive: a download cut short.
 wiremock = "0.6"
-
-# k1drived needs fuser with FUSE_INTERRUPT handed on (vendor/fuser/README.konedrive.md).
-[patch.crates-io]
-fuser = { path = "../../vendor/fuser" }

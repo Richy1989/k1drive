@@ -46,8 +46,8 @@ use k1drive_tree::{DriveId, Store, TreeError};
 
 use super::access_mode_switch::AccessModeSwitch;
 use super::backing_directory::{remove_write_bits, BackingDirectory};
-use super::fuse_connection::FuseConnection;
-use super::kernel_requests::{InterruptibleReads, KernelRequests};
+use super::fuse_connection::{DeadMount, FuseConnection};
+use super::kernel_requests::{InterruptibleRequests, KernelRequests};
 use super::item_content_files::ItemContentFiles;
 use super::item_download_states::ItemDownloadStates;
 use super::item_downloader::ItemDownloader;
@@ -156,20 +156,34 @@ struct ServedSession {
     session: fuser::BackgroundSession,
     /// The connection the kernel numbers the mount by, read when it went over the folder.
     fuse_connection: FuseConnection,
-    /// The reads that wait for the cloud on the runtime: aborted at the stop.
-    interruptible_reads: Arc<InterruptibleReads>,
+    /// The requests that wait on the runtime: given up at the stop.
+    interruptible_requests: Arc<InterruptibleRequests>,
 }
 
 /// How many threads answer the kernel's requests of one mount (`docs/design/mount.md` §2.1).
 const SESSION_THREADS: usize = 4;
 
-/// Takes a served mount off `folder` and waits for its session; from then on the daemon
-/// opens the folder by its path again.
+/// Waits for a served mount's session to end, its mount taken off `folder` by fuser where its
+/// connection still lives (the abort failed); from then on the daemon opens the folder by its
+/// path again. `EBUSY` is fuser's "detached, and still in use": a program held a file of the
+/// mount for the five seconds fuser waits, and the session ends when the last one lets go.
 fn take_session_off(session: fuser::BackgroundSession, folder: &std::path::Path) {
-    if let Err(error) = session.umount_and_join() {
-        tracing::warn!("taking the mount off {}: {error}", folder.display());
+    match session.umount_and_join() {
+        Ok(()) => {}
+        Err(error) if error.raw_os_error() == Some(libc::EBUSY) => tracing::info!("{}: its mount is taken off and still in use; its session ends when the last program lets go of it", folder.display()),
+        Err(error) => tracing::warn!("taking the mount off {}: {error}", folder.display()),
     }
     crate::folder::root::mount_gone(folder);
+}
+
+/// Says what came of taking off the mount of a connection the stop aborted
+/// (`FuseConnection::take_off_dead_mount`): nothing when there was none, a line otherwise.
+fn tell_dead_mount(folder: &std::path::Path, dead_mount: DeadMount) {
+    match dead_mount {
+        DeadMount::NotListed => {}
+        DeadMount::TakenOff => tracing::info!("{}: its mount is taken off", folder.display()),
+        DeadMount::StillListed { said } => tracing::error!("{}: its mount, whose connection the stop aborted, could not be taken off ({said}); `fusermount3 -u -z {}` takes it off", folder.display(), folder.display()),
+    }
 }
 
 impl ItemMount {
@@ -204,8 +218,8 @@ impl ItemMount {
         let runtime = tokio::runtime::Handle::try_current().map_err(to_io_error)?;
         // Taken before the mount: the daemon's own way to the folder once its path is the mount.
         let own_descriptor = Arc::new(self.backing_directory.clone_descriptor()?);
-        let interruptible_reads = Arc::new(InterruptibleReads::default());
-        let filesystem = KernelRequests::new(kernel_requests, Arc::clone(&self.backing_directory), Arc::clone(&self.access_mode_switch), Arc::clone(&interruptible_reads), runtime);
+        let interruptible_requests = Arc::new(InterruptibleRequests::default());
+        let filesystem = KernelRequests::new(kernel_requests, Arc::clone(&self.backing_directory), Arc::clone(&self.access_mode_switch), Arc::clone(&interruptible_requests), runtime);
         let mut config = fuser::Config::default();
         config.mount_options = vec![fuser::MountOption::FSName("k1drive".into()), fuser::MountOption::Subtype("k1drive".into()), fuser::MountOption::NoSuid, fuser::MountOption::NoDev];
         config.n_threads = Some(SESSION_THREADS);
@@ -224,17 +238,18 @@ impl ItemMount {
         };
         // Kept before anything else can fail: the stop then takes the mount off.
         let fuse_connection = FuseConnection::of_mount_at(folder);
-        *crate::panic::lock(&self.session) = Some(ServedSession { session, fuse_connection, interruptible_reads });
+        *crate::panic::lock(&self.session) = Some(ServedSession { session, fuse_connection, interruptible_requests });
         self.parts_to_stop.inotify_bridge.start(Arc::clone(&self.parts_to_stop.read_connections), Some(Arc::new(notifier)))
     }
 
     /// Stops the mount, once: the write-operation thread (the job in flight is waited
     /// for, the jobs that wait are dropped), the bridge, every download aborted and its
     /// waiters failed, and none started from then on (`ItemDownloader::stop`, which is
-    /// `ItemDownloadStates::stop`), the session (when served)
-    /// unmounted and waited for, the reading connections closed; then the write bits are
-    /// taken off the folder on disk, through the backing directory's own descriptor: no
-    /// mount lies over it, and nothing is put into it by mistake. After it, and once
+    /// `ItemDownloadStates::stop`), the session (when served) ended — its connection
+    /// aborted, its mount taken off, the session waited for —, the reading connections
+    /// closed; then the write bits are taken off the folder on disk, through the backing
+    /// directory's own descriptor: no mount lies over it, and nothing is put into it by
+    /// mistake. After it, and once
     /// every `Arc` of the mount and of the parts it handed out is dropped — the
     /// `ItemKernelRequests` of the build among them —, the mount holds no clone of the
     /// store. Called at a Forget, at a take-down and when the mount is dropped. Step 0c's,
@@ -251,23 +266,21 @@ impl ItemMount {
         parts.write_operation_thread.stop();
         parts.inotify_bridge.stop();
         parts.downloader.stop();
-        if let Some(ServedSession { session, fuse_connection, interruptible_reads }) = session {
-            // Every read that waits for the cloud is given up, and none is kept from here
-            // on: a read left running would hold the mount's parts, and the store with them.
-            interruptible_reads.stop();
-            let folder = self.folder_step_parts.folder.clone();
-            // Aborted before the mount is detached: a program that still holds a file of
-            // the mount open would otherwise keep the session, and this call, waiting.
+        if let Some(ServedSession { session, fuse_connection, interruptible_requests }) = session {
+            // Every request that waits on the runtime is given up, and none is kept from here
+            // on: a wait left running would hold the mount's parts, and the store with them.
+            interruptible_requests.stop();
+            let folder = &self.folder_step_parts.folder;
+            // Aborted first: otherwise a program that still holds a file of the mount open
+            // keeps the session alive, and with it the mount's parts and the store, after the
+            // stop. fuser then takes off no mount, its connection being gone: it is taken off
+            // here, before the session is waited for, so that the folder is the one on disk
+            // again at once. Where the abort fails, fuser's own unmount takes it off.
             match fuse_connection.abort() {
-                Ok(()) => take_session_off(session, &folder),
-                Err(error) => {
-                    tracing::warn!("the connection of {} could not be aborted ({error}); its mount is taken off all the same", folder.display());
-                    // Not waited for: it ends when the last program lets go of the mount. A thread
-                    // that cannot start panics, as `std::thread::spawn`'s does.
-                    let taking_off = crate::task_start::thread(std::thread::Builder::new(), move || take_session_off(session, &folder));
-                    drop(taking_off.expect("a thread that takes the mount off"));
-                }
+                Ok(()) => tell_dead_mount(folder, fuse_connection.take_off_dead_mount(folder)),
+                Err(error) => tracing::warn!("the connection of {} could not be aborted ({error}); its mount is taken off all the same", folder.display()),
             }
+            take_session_off(session, folder);
         }
         parts.read_connections.close();
         remove_write_bits(&self.backing_directory.resolve_root_directory_path());

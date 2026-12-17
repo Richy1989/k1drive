@@ -1,8 +1,8 @@
-//! The pure pieces of the kernel's interface and the reads it keeps for the kernel's
+//! The pure pieces of the kernel's interface and the requests it keeps for the kernel's
 //! interrupt and the mount's stop. The requests themselves are tested under it
 //! (`item_kernel_requests/tests.rs`); the session is the VM suite's.
 
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, UNIX_EPOCH};
 
 use fuser::{Errno, RenameFlags, TimeOrNow};
@@ -48,73 +48,80 @@ fn a_time_asked_of_setattr_is_in_whole_seconds_and_the_rest() {
     assert!(to_unix_time(TimeOrNow::Now).0 > 1_700_000_000, "now is read from the clock");
 }
 
-/// A task of `runtime` that never ends by itself, and whether it was dropped (ended or
-/// aborted).
-fn spawn_waiting_read(runtime: &tokio::runtime::Handle) -> (tokio::task::JoinHandle<()>, Arc<()>) {
+/// How long a test waits for a request to be answered.
+const ANSWER_WAIT: Duration = Duration::from_secs(5);
+
+/// Starts, as request `number`, a wait that ends only when it is given up; the wait holds the
+/// `Arc` answered while it runs, and what the request is answered comes through the receiver.
+fn start_endless_wait(requests: &Arc<InterruptibleRequests>, runtime: &tokio::runtime::Handle, number: u64) -> (mpsc::Receiver<Result<(), Errno>>, Arc<()>) {
     let held = Arc::new(());
-    let in_task = Arc::clone(&held);
-    let read = runtime.spawn(async move {
-        let _held = in_task;
-        std::future::pending::<()>().await
+    let in_wait = Arc::clone(&held);
+    let (answered, answer) = mpsc::channel();
+    let wait = async move {
+        let _held = in_wait;
+        std::future::pending::<Result<(), Errno>>().await
+    };
+    requests.start(runtime, number, wait, move |answer| {
+        let _ = answered.send(answer);
     });
-    (read, held)
+    (answer, held)
+}
+
+fn kept_count(requests: &InterruptibleRequests) -> usize {
+    crate::panic::lock(&requests.0).by_number.len()
 }
 
 #[test]
-fn the_kernels_interrupt_aborts_the_read_of_its_request_and_no_other() {
+fn the_kernels_interrupt_gives_up_the_wait_of_its_request_with_eintr_and_no_other() {
     let fixture = ItemFixture::new();
     let runtime = fixture.runtime();
-    let reads = InterruptibleReads::default();
-    let (first, _) = spawn_waiting_read(&runtime);
-    let (second, _) = spawn_waiting_read(&runtime);
-    reads.start(1, || first.abort_handle());
-    reads.start(2, || second.abort_handle());
+    let requests = Arc::new(InterruptibleRequests::default());
+    let (first, _) = start_endless_wait(&requests, &runtime, 1);
+    let (second, _) = start_endless_wait(&requests, &runtime, 2);
 
-    reads.interrupt(1);
-    reads.interrupt(7);
+    assert_eq!(requests.interrupt(1), Ok(()), "a request that waits");
+    assert_eq!(requests.interrupt(7), Ok(()), "a request that waits for nothing here");
 
-    assert!(runtime.block_on(first).unwrap_err().is_cancelled(), "the read of request 1 is aborted");
-    assert!(!second.is_finished(), "the read of request 2 goes on");
-    assert_eq!(crate::panic::lock(&reads.0).by_request.len(), 1);
-    second.abort();
+    assert_eq!(first.recv_timeout(ANSWER_WAIT), Ok(Err(Errno::EINTR)), "request 1 is answered EINTR");
+    assert_eq!(kept_count(&requests), 1, "request 2 still waits");
+    assert_eq!(requests.interrupt(1), Ok(()), "an interrupt of a request that was answered");
+    assert!(second.try_recv().is_err(), "and is not answered");
+    requests.stop();
 }
 
 #[test]
-fn a_read_that_ended_is_kept_no_more() {
-    let reads = InterruptibleReads::default();
+fn a_request_whose_wait_ended_is_answered_what_it_gave_and_kept_no_more() {
     let fixture = ItemFixture::new();
-    let (read, _) = spawn_waiting_read(&fixture.runtime());
-    reads.start(3, || read.abort_handle());
+    let requests = Arc::new(InterruptibleRequests::default());
+    let (answered, answer) = mpsc::channel();
 
-    reads.remove(3);
+    requests.start(&fixture.runtime(), 3, async { Ok(5) }, move |answer| {
+        let _ = answered.send(answer);
+    });
 
-    assert!(crate::panic::lock(&reads.0).by_request.is_empty());
-    reads.interrupt(3);
-    assert!(!read.is_finished(), "an interrupt that comes late aborts nothing");
-    read.abort();
+    assert_eq!(answer.recv_timeout(ANSWER_WAIT), Ok(Ok(5)));
+    assert_eq!(kept_count(&requests), 0);
+    assert_eq!(requests.interrupt(3), Ok(()), "an interrupt that comes late gives up nothing");
 }
 
 #[test]
-fn a_stop_gives_up_every_read_and_each_one_started_after_it() {
+fn a_stop_gives_up_every_wait_with_eio_and_each_one_started_after_it() {
     let fixture = ItemFixture::new();
     let runtime = fixture.runtime();
-    let reads = InterruptibleReads::default();
-    let (first, first_held) = spawn_waiting_read(&runtime);
-    let (second, second_held) = spawn_waiting_read(&runtime);
-    reads.start(1, || first.abort_handle());
-    reads.start(2, || second.abort_handle());
+    let requests = Arc::new(InterruptibleRequests::default());
+    let (first, first_held) = start_endless_wait(&requests, &runtime, 1);
+    let (second, second_held) = start_endless_wait(&requests, &runtime, 2);
 
-    reads.stop();
+    requests.stop();
 
-    assert!(runtime.block_on(first).unwrap_err().is_cancelled());
-    assert!(runtime.block_on(second).unwrap_err().is_cancelled());
-    assert_eq!((Arc::strong_count(&first_held), Arc::strong_count(&second_held)), (1, 1), "what the reads held is let go");
-    assert!(crate::panic::lock(&reads.0).by_request.is_empty());
+    assert_eq!(first.recv_timeout(ANSWER_WAIT), Ok(Err(Errno::EIO)));
+    assert_eq!(second.recv_timeout(ANSWER_WAIT), Ok(Err(Errno::EIO)));
+    assert_eq!((Arc::strong_count(&first_held), Arc::strong_count(&second_held)), (1, 1), "what the waits held is let go");
+    assert_eq!(kept_count(&requests), 0);
 
-    // The session's threads answer until the unmount: a read that starts now is given up at once.
-    let (late, late_held) = spawn_waiting_read(&runtime);
-    reads.start(3, || late.abort_handle());
-    assert!(runtime.block_on(late).unwrap_err().is_cancelled());
+    // The session's threads answer until the unmount: a request that waits now is given up at once.
+    let (late, late_held) = start_endless_wait(&requests, &runtime, 3);
+    assert_eq!(late.recv_timeout(ANSWER_WAIT), Ok(Err(Errno::EIO)));
     assert_eq!(Arc::strong_count(&late_held), 1);
-    assert!(crate::panic::lock(&reads.0).by_request.is_empty(), "and is not kept");
+    assert_eq!(kept_count(&requests), 0, "and is not kept");
 }

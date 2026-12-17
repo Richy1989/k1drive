@@ -1,7 +1,5 @@
 [workspace]
 resolver = "2"
-# fuser with FUSE_INTERRUPT handed on (vendor/fuser/README.konedrive.md).
-exclude = ["vendor/fuser"]
 members = ["crates/k1drive-dbus", "crates/k1drived", "crates/k1drivectl", "crates/k1drive-cloud", "crates/k1drive-fs", "crates/k1drive-google-drive", "crates/k1drive-logging", "crates/k1drive-onedrive", "crates/k1drive-oauth", "crates/k1drive-proxy", "crates/k1drive-reason", "crates/k1drive-text", "crates/k1drive-tree", "crates/k1drive-window", "tests/write-account"]
 # The test-account harness is built only when asked for (`-p k1drive-write-test`, or
 # `--workspace`): a plain `cargo build --release` builds what ships (safety review m11).
@@ -66,7 +64,6 @@ xattr = "1"
 zbus = { version = "5", default-features = false, features = ["tokio"] }
 
 [patch.crates-io]
-fuser = { path = "vendor/fuser" }
 # winit 0.30.13 with rust-windowing/winit#4783 (#4782 on its main branch): an activation token
 # carries the serial of the user's last press, without which KWin raises no window that is open
 # already (a file manager showing the folder, a browser). Back to a release once one has it.

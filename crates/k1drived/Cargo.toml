@@ -27,8 +27,8 @@ async-trait.workspace = true
 bytes.workspace = true
 dirs.workspace = true
 futures-util.workspace = true
-# The folder as a FUSE mount (`src/mount/`); `vendor/fuser` through the workspace's patch.
-fuser = { version = "0.18", default-features = false }
+# The folder as a FUSE mount (`src/mount/`).
+fuser = { version = "0.20", default-features = false }
 getrandom.workspace = true
 image.workspace = true
 k1drive-dbus = { path = "../k1drive-dbus" }

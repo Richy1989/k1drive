@@ -34,8 +34,9 @@ esac
     echo "export CLI_TEST='$cli_test'"
     echo "export TRASH_PROBE='$trash_probe'"
     echo "export ONLY='${ONLY:-}'"
-    # For a person who reads a failure: the level of the daemon's log, and how much of it a failed scenario prints.
-    echo "export SERVICE_LOG='${SERVICE_LOG:-info}'"
+    # For a person who reads a failure: the filter of the daemon's log, its own when none is given, and
+    # how much of it a failed scenario prints.
+    echo "export SERVICE_LOG='${SERVICE_LOG:-}'"
     echo "export EVIDENCE_LOG_LINES='${EVIDENCE_LOG_LINES:-25}'"
     echo "bash '$here/guest.sh' '$here/target/release' $*"
 } > "$work/inner.sh"

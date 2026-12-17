@@ -291,7 +291,7 @@ impl FolderSteps {
         match tokio::runtime::Handle::try_current() {
             Ok(runtime) => {
                 let (store, inotify_bridge) = (self.store.clone(), Arc::clone(&self.inotify_bridge));
-                runtime.spawn(async move { announce(&inotify_bridge, store.read_items(read).await) });
+                crate::task_start::task_on(&runtime, async move { announce(&inotify_bridge, store.read_items(read).await) });
             }
             // Called off the runtime: the read is made here.
             Err(_) => announce(&self.inotify_bridge, self.store.read_items_blocking(read)),

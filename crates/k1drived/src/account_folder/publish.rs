@@ -102,6 +102,7 @@ pub(super) fn publish(folder: &Folder, service: crate::cloud_service::CloudServi
 impl SyncService {
     /// Publishes `folder`: the view for the readers first, then what the bus shows, with
     /// `also` applied in the same update. Called by a [`Stopped`](super::folder::Stopped).
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(super) fn publish(&self, folder: &Folder, also: impl FnOnce(&mut SyncSnapshot)) {
         let published = publish(folder, self.wiring.persist.service);
         self.view.send_replace(published.view);

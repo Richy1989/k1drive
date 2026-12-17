@@ -383,7 +383,7 @@ pub(crate) async fn start_folder_sync(input: FolderStartInput) -> Result<Started
     // Off the runtime's threads: it mounts, and asks the mount for its own number.
     let served = {
         let mount = Arc::clone(&mount);
-        tokio::task::spawn_blocking(move || mount.serve(kernel_requests)).await
+        crate::task_start::blocking(move || mount.serve(kernel_requests)).await
     };
     let served = match served {
         Ok(served) => served.map_err(|error| error.to_string()),
@@ -433,7 +433,7 @@ fn describe_finished_check(running: &LocalScan, ended_at: i64) -> LocalScan {
 /// into `state`. Neither fails the start: a warning, and the time stays as it was.
 async fn attach_activity_log(input: &FolderStartInput, store: &Store) {
     let (activity, attached, folder) = (Arc::clone(&input.report.activity), store.clone(), input.root.path.clone());
-    let read = tokio::task::spawn_blocking(move || {
+    let read = crate::task_start::blocking(move || {
         activity.attach(attached.clone(), &folder);
         attached.call_blocking(|store| store.last_checked())
     });
@@ -448,7 +448,7 @@ async fn attach_activity_log(input: &FolderStartInput, store: &Store) {
 /// (`Activity::detach`, off the runtime's threads), and the store dropped.
 async fn let_go_of_store(report: &Report, store: Store) {
     let activity = Arc::clone(&report.activity);
-    if let Err(error) = tokio::task::spawn_blocking(move || activity.detach()).await {
+    if let Err(error) = crate::task_start::blocking(move || activity.detach()).await {
         tracing::warn!("the task detaching the activity log failed: {error}");
     }
     drop(store);
@@ -457,7 +457,7 @@ async fn let_go_of_store(report: &Report, store: Store) {
 /// What a refusal undoes of the mount this start built: stopped, served or not, and
 /// dropped, off the runtime's threads (its stop joins a thread and unmounts).
 async fn stop_built_mount(mount: Arc<ItemMount>) {
-    let stopped = tokio::task::spawn_blocking(move || {
+    let stopped = crate::task_start::blocking(move || {
         mount.stop();
         drop(mount);
     });
@@ -507,7 +507,7 @@ pub(crate) enum CheckDrive {
 /// (`TreeStore::open_with_origin`). Off the runtime.
 async fn open_folder_store(tree_db: &Path) -> Result<(Store, StoreOrigin), StartRefusal> {
     let store_path = tree_db.to_path_buf();
-    match tokio::task::spawn_blocking(move || k1drive_tree::TreeStore::open_with_origin(&store_path)).await {
+    match crate::task_start::blocking(move || k1drive_tree::TreeStore::open_with_origin(&store_path)).await {
         Ok(Ok((store, store_origin))) => Ok((Store::new(store), store_origin)),
         Ok(Err(error)) => Err(StartRefusal::Store(format!("the tree store cannot be opened: {error}"))),
         Err(error) => Err(StartRefusal::Store(format!("the tree store cannot be opened: {error}"))),
@@ -581,7 +581,7 @@ async fn read_quota_before_first_plan(drive: &dyn CloudDrive, space: &CloudSpace
 /// The tasks, in this order: `ListingCycle::new` (its `after_listing` a `Notify` made
 /// here, the thumbnail filler's nudge) and `ListingPoller::start` (a first cycle at once;
 /// a full listing found under way goes on from its link); the thumbnail filler where
-/// `input.thumbnail_cache` names a cache (`ThumbnailFiller::new(..).spawn(nudge, stop)`);
+/// `input.thumbnail_cache` names a cache (`ThumbnailFiller::new(..).start(nudge, stop)`);
 /// `SyncPlanTask::new` with the runners, the mount's `start_check_findings`, a
 /// `quota_reader` that asks `input.drive` for the quota (`CloudDrive::read_quota`, `None`
 /// when it could not be read), the activity log (`input.report.activity`), the
@@ -628,7 +628,7 @@ fn start_sync_tasks(input: &FolderStartInput, store: &Store, mount: &Arc<ItemMou
         let poll = poll.clone();
         move || poll.refresh()
     });
-    let thumbnail_filler = input.thumbnail_cache.clone().map(|cache| ThumbnailFiller::new(Arc::clone(&input.drive), Arc::clone(&input.pool), Arc::clone(&input.reachability), store.clone(), input.root.clone(), cache, Arc::clone(&input.running), input.state.clone()).spawn(Arc::clone(&thumbnail_nudge), stop.clone()));
+    let thumbnail_filler = input.thumbnail_cache.clone().map(|cache| ThumbnailFiller::new(Arc::clone(&input.drive), Arc::clone(&input.pool), Arc::clone(&input.reachability), store.clone(), input.root.clone(), cache, Arc::clone(&input.running), input.state.clone()).start(Arc::clone(&thumbnail_nudge), stop.clone()));
 
     let quota_drive = Arc::clone(&input.drive);
     let quota_reader: Arc<dyn Fn() -> RunningFuture<Option<CloudQuota>> + Send + Sync> = Arc::new(move || {
@@ -679,7 +679,7 @@ fn start_sync_tasks(input: &FolderStartInput, store: &Store, mount: &Arc<ItemMou
     // The folder's space is measured in the directory under the mount from here on, before the plan's first
     // round asks for it: a walk through the mount would ask the mount about every name of the drive.
     input.report.space.measure_at(Some(mount.backing_directory().resolve_root_path()));
-    let plan_loop = tokio::spawn(Arc::clone(&plan).run(stop.clone()));
+    let plan_loop = crate::task_start::task(Arc::clone(&plan).run(stop.clone()));
     SyncTasks { listing_poller: Some(listing_poller), poll, plan_loop, thumbnail_filler, sending_holds: Arc::clone(sending_holds), sync_plan_wake: Arc::clone(sync_plan_wake), stop }
 }
 

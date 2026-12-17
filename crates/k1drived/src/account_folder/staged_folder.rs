@@ -144,7 +144,7 @@ pub(super) async fn end_running_sync(service: &SyncService) {
         stopped.folder_mut().record_mut().and_then(|record| record.kept.parts.take())
     };
     service.view.send_replace(View::default());
-    tokio::task::spawn_blocking(move || drop(kept)).await.expect("the parts are dropped");
+    crate::task_start::blocking(move || drop(kept)).await.expect("the parts are dropped");
 }
 
 /// What the folders of the tests ran into, where any trouble does: a store that failed,

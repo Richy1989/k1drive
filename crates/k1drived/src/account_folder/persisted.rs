@@ -65,6 +65,7 @@ impl SyncService {
     /// would have the start's clean-up give back a folder forgotten long before, should the
     /// account leave `config.toml`; so a record that cannot be removed leaves `config.toml`
     /// as it was, and the folder recorded in both.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(super) fn save_root(&self, root: Option<&Persisted>) -> Result<(), SyncError> {
         let persist = &self.wiring.persist;
         let root = root.map(|root| root.to_config(persist.service));
@@ -84,6 +85,7 @@ impl SyncService {
     /// `root`: by which the start's clean-up gives the folder back once the account is gone
     /// from `config.toml` (`docs/design/accounts.md` §4.4). A failure is logged: the folder
     /// does not depend on it, and the next start writes it again.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(super) fn record_folder(&self, root: Option<&RootConfig>) {
         if let Err(e) = crate::config::folder_record::write(&self.wiring.persist.record, root) {
             tracing::warn!("{e}");
@@ -93,6 +95,7 @@ impl SyncService {
     /// [`save_root`](Self::save_root) where a failure cannot be undone
     /// anyway. The registration itself stands — the root is bound and
     /// usable right now, or forgotten — but the next start will not know.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(super) fn persist_or_log(&self, root: Option<&Persisted>) {
         if let Err(e) = self.save_root(root) {
             tracing::error!("{e}");
@@ -101,12 +104,14 @@ impl SyncService {
 
     /// [`persist_or_log`](Self::persist_or_log), only when `config.toml`
     /// does not already say exactly this.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(super) fn remember(&self, root: &Persisted) {
         if self.persisted_root().as_ref() != Some(root) {
             self.persist_or_log(Some(root));
         }
     }
 
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(super) fn persisted_root(&self) -> Option<Persisted> {
         let persist = &self.wiring.persist;
         Some(Persisted::read(persist.store.account(&persist.account)?.root?, persist.service))
@@ -115,6 +120,7 @@ impl SyncService {
     /// [`persisted_root`](Self::persisted_root) from `config.toml` as it is now, read
     /// again: a hand edit made while the daemon runs counts. `None` when the file cannot
     /// be read now (caught half-saved, say); `Some(None)` when it records no folder.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(super) fn persisted_root_now(&self) -> Option<Option<Persisted>> {
         let persist = &self.wiring.persist;
         let config = persist.store.current()?;
@@ -123,6 +129,7 @@ impl SyncService {
 
     /// The folder `config.toml` records, as the daemon holds it before it is up, and why
     /// it is not up yet.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(super) fn recorded(&self, persisted: Persisted) -> (Record, Down) {
         let down = match persisted.source_as_written {
             // Said at once; the folder is held all the same, for a Forget (`SY6`).

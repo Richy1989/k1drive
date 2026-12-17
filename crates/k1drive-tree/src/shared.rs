@@ -35,9 +35,12 @@ impl Owner {
         let id = NEXT_OWNER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let (jobs, mut queue) = tokio::sync::mpsc::channel::<Job>(QUEUE);
         let (closing, closed) = tokio::sync::watch::channel(false);
+        // The thread's lines are in the span the store is opened in, as a task's started there.
+        let span = tracing::Span::current();
         std::thread::Builder::new()
             .name(name.into())
             .spawn(move || {
+                let _span = span.enter();
                 OWNING.with(|owning| owning.set(id));
                 while let Some(job) = queue.blocking_recv() {
                     // A job that panics answers nobody (its caller gets an error);

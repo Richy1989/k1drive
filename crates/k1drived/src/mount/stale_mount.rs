@@ -54,7 +54,7 @@ fn ask_statistics(folder: &Path) -> StatisticsAnswer {
     use std::os::unix::ffi::OsStrExt;
     let Ok(path) = std::ffi::CString::new(folder.as_os_str().as_bytes()) else { return StatisticsAnswer::Refused { errno: libc::EINVAL } };
     let (answered, answer) = std::sync::mpsc::channel();
-    let asked = std::thread::Builder::new().name("k1drive-mount-statistics".into()).spawn(move || {
+    let asked = crate::task_start::thread(std::thread::Builder::new().name("k1drive-mount-statistics".into()), move || {
         let mut statistics = std::mem::MaybeUninit::<libc::statfs>::uninit();
         // SAFETY: `path` is a C string that lives through the call, and `statistics` is room for one `statfs`.
         let refused = unsafe { libc::statfs(path.as_ptr(), statistics.as_mut_ptr()) } != 0;

@@ -35,6 +35,9 @@ k1drive-dbus = { path = "../k1drive-dbus" }
 k1drive-cloud = { path = "../k1drive-cloud" }
 k1drive-google-drive = { path = "../k1drive-google-drive" }
 k1drive-fs = { path = "../k1drive-fs" }
+# The log: its lines on the standard error, a panic among them (`main`), and each account's span,
+# whose label names the account in them (`account`).
+k1drive-logging = { path = "../k1drive-logging" }
 k1drive-onedrive = { path = "../k1drive-onedrive" }
 k1drive-oauth = { path = "../k1drive-oauth" }
 k1drive-proxy = { path = "../k1drive-proxy" }
@@ -56,7 +59,6 @@ tokio-util.workspace = true
 tokio-tungstenite.workspace = true
 toml.workspace = true
 tracing.workspace = true
-tracing-subscriber.workspace = true
 url.workspace = true
 xattr.workspace = true
 zbus.workspace = true
@@ -80,6 +82,8 @@ tempfile.workspace = true
 # Tests only: the paused clock, which drives the 5 s spacing of `LocalBytes`
 # and the coalescing of `PropertiesChanged` without a real wait.
 tokio = { workspace = true, features = ["test-util"] }
+# Tests only: the log's lines written into a buffer (`tests/account_log.rs`).
+tracing-subscriber.workspace = true
 wiremock.workspace = true
 
 [lints]

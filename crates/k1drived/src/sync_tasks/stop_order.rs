@@ -158,7 +158,7 @@ enum MountEnd {
 /// store closed, waited for with [`STORE_CLOSES_WITHIN`].
 async fn end_kept_parts(kept: KeptFolderParts, mount_end: MountEnd) -> TakeDownOutcome {
     let KeptFolderParts { store, mount, sync_plan_wake, running_steps, published_plan, drive_id: _ } = kept;
-    let stopped = tokio::task::spawn_blocking(move || {
+    let stopped = crate::task_start::blocking(move || {
         match mount_end {
             MountEnd::Stopped => mount.stop(),
             MountEnd::StoppedWithWriteBits => mount.stop_and_restore_write_bits(),
@@ -214,7 +214,7 @@ pub(crate) async fn take_folder_down(kept: KeptFolderParts) -> TakeDownOutcome {
 /// (`mount::take_off_before_exit`); the next start gives the write bits back before the
 /// check at start.
 pub(crate) async fn end_kept_folder_at_daemon_stop(kept: KeptFolderParts) {
-    let stopped = tokio::task::spawn_blocking(move || {
+    let stopped = crate::task_start::blocking(move || {
         kept.mount.stop();
         // Dropped here, off the runtime's threads: nothing is closed or waited for.
         drop(kept);
@@ -251,7 +251,7 @@ pub(crate) async fn forget_folder(kept: KeptFolderParts) -> TakeDownOutcome {
 /// owner of the folder's state, inside a change of the folder.
 pub(crate) async fn forget_folder_without_mount(root: &SyncRoot) {
     let folder = root.path.clone();
-    let restored = tokio::task::spawn_blocking(move || {
+    let restored = crate::task_start::blocking(move || {
         crate::mount::unmount_stale_mount(&folder);
         crate::mount::restore_write_bits(&folder);
     });

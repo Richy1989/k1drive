@@ -124,7 +124,7 @@ impl ListingPoller {
             let context = LiveContext { drive: Arc::clone(cycle.drive()), proxy, running: Arc::clone(&running), state: cycle.state().clone(), refresh: Arc::clone(&refresh), up: Arc::clone(&up) };
             Live::start(context, timing, cancel.clone())
         });
-        let task = tokio::spawn(run_cycles(Arc::clone(&cycle), schedule, running, Arc::clone(&refresh), cancel.clone(), up.subscribe()));
+        let task = crate::task_start::task(run_cycles(Arc::clone(&cycle), schedule, running, Arc::clone(&refresh), cancel.clone(), up.subscribe()));
         let handle = ListingPollHandle {
             refresh,
             cancel,

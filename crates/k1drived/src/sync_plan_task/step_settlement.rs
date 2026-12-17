@@ -56,7 +56,9 @@
 //!
 //! **A write of the store that failed** (`write_step_settlements` answers the items, or
 //! its job failed as a whole) leaves a step towards the cloud with nothing kept: the task
-//! counts a try of its own for it (`keep_unwritten_tries`), so that it waits.
+//! counts a try of its own for it (`keep_unwritten_tries`), so that it waits. A write
+//! refused because the item's row went meanwhile is no failure: nothing is kept, and
+//! nothing waits.
 //!
 //! **Tested without the rest:**
 // test: the_next_try_is_a_second_after_the_first_failure_and_doubles_to_an_hour
@@ -69,6 +71,7 @@
 // test: a_written_step_is_said_in_the_journal_without_the_path_of_its_event
 // test: the_first_filling_logs_no_item_shown_and_every_other_event
 // test: an_upload_ends_by_what_came_of_its_step_case_by_case
+// test: a_step_of_an_item_removed_meanwhile_keeps_nothing
 //!
 //! **How an upload ended** (`decide_upload_outcome`), what `Transfers.UploadEnded` says of
 //! a step that sent content, follows from the same outcome and its settlement: what only the
@@ -78,7 +81,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use k1drive_dbus::TransferOutcome;
-use k1drive_tree::{ActivityKind, ActivityRow, FactStanding, FailedTryStanding, ItemVersions, LocalItemId, CloudStep, Reason, Refusal, RefusedVersion, SpaceRefusal, SyncStep, TakenName, TreeError, TreeStore};
+use k1drive_tree::{ActivityKind, ActivityRow, FactStanding, FailedTryStanding, ItemVersions, LocalItemId, CloudStep, Reason, Refusal, RefusedVersion, RowRefusal, RowRefusalReason, SpaceRefusal, SyncStep, TakenName, TreeError, TreeStore};
 
 use super::local_step_tries::{LocalStep, LocalStepTries};
 use crate::sync_parts::step_outcome::{RowsChangedFollowUp, StepEvent, StepFailure, StepObstacle, StepOutcome, StepRefusal};
@@ -321,7 +324,8 @@ pub(crate) fn decide_step_settlement(step: &SyncStep, outcome: &StepOutcome, tri
 /// - Otherwise by what the settlement keeps, which is what the plan waits on: a refusal for
 ///   good or too big for the space left, kept by the store, failed — nothing goes on until
 ///   the user acts; one the row did not say any more ([`MemoryKept::VersionGone`]) stopped —
-///   the item changed, and the next plan decides; a failed try, the store's or the task's,
+///   the item changed, and the next plan decides —, as is any step of an item whose row went
+///   meanwhile; a failed try, the store's or the task's,
 ///   retried at its time — a step from a row that is not unsent keeps even a refusal so
 ///   ([`decide_step_settlement`]), and a refusal the store could not keep
 ///   ([`MemoryKept::Unwritten`]) is kept so as `Reason::Store` ([`keep_unwritten_tries`]);
@@ -344,7 +348,7 @@ pub(crate) fn decide_upload_outcome(outcome: &StepOutcome, settlement: &StepSett
     });
     match (refusal, kept) {
         (Some(_), MemoryKept::Unwritten) => return (TransferOutcome::Retry, Some(Reason::Store)),
-        (Some(_), MemoryKept::VersionGone) => return (TransferOutcome::Stopped, None),
+        (_, MemoryKept::VersionGone) => return (TransferOutcome::Stopped, None),
         (Some(reason), MemoryKept::Kept) => return (TransferOutcome::Failed, Some(reason)),
         (None, _) => {}
     }
@@ -456,8 +460,10 @@ pub(crate) fn change_local_step_tries(tries: &mut LocalStepTries, ended: &[(Sync
 /// of what the cloud changed were logged. `now` is the time the events are logged with. A
 /// refusal for good is logged here, once per reason, with the item's path as the rows
 /// say it now. A fact the row does not say any more is not written
-/// (`FactStanding::VersionGone`): the item changed since, and the next plan decides. A
-/// write the store refuses — an item whose row went — is said in the journal, answered
+/// (`FactStanding::VersionGone`): the item changed since, and the next plan decides. Nor is
+/// a write the store refuses for an item whose row went meanwhile
+/// (`RowRefusalReason::ItemGone`), answered the same, and said at `debug`. Any other write
+/// the store refuses or fails is said at `warn`, answered
 /// (`SettlementsWritten::unwritten_items`) and is that item's alone: the other writes and
 /// every event are written all the same. Events the activity log refuses are answered
 /// (`SettlementsWritten::activity_error`) with none written or counted, and every write of
@@ -470,13 +476,17 @@ pub(crate) fn write_step_settlements(store: &mut TreeStore, settlements: &[StepS
     let mut gone_refusal_items = BTreeSet::new();
     for settlement in settlements {
         for write in &settlement.memory {
-            // A write the store refuses is that item's alone: an item whose row went has nothing to remember.
+            // A write the store refuses is that item's alone.
             match write_memory(store, settlement, write, folder, now) {
                 Ok((event, standing)) => {
                     events.extend(event);
                     if standing == FactStanding::VersionGone {
                         gone_refusal_items.insert(settlement.item);
                     }
+                }
+                Err(TreeError::Refused(RowRefusal { reason: RowRefusalReason::ItemGone, text })) => {
+                    tracing::debug!("{write:?} of item {} is not kept: {text}", settlement.item);
+                    gone_refusal_items.insert(settlement.item);
                 }
                 Err(error) => {
                     tracing::warn!("cannot keep {write:?} of item {}: {error}", settlement.item);
@@ -506,7 +516,7 @@ pub(crate) fn write_step_settlements(store: &mut TreeStore, settlements: &[StepS
 pub(crate) enum MemoryKept {
     /// Written as asked.
     Kept,
-    /// A refusal the row did not say any more: not kept.
+    /// A fact the row did not say any more, or the item's row went: not kept.
     VersionGone,
     /// A write failed: the task keeps a try instead ([`keep_unwritten_tries`]).
     Unwritten,
@@ -542,8 +552,9 @@ pub(crate) struct SettlementsWritten {
     /// The items a write of the step memory failed for: what the task keeps a try of
     /// itself ([`keep_unwritten_tries`]).
     pub(crate) unwritten_items: BTreeSet<LocalItemId>,
-    /// The items whose refusal the row did not say any more (`FactStanding::VersionGone`):
-    /// not kept, the item changed since, and the next plan decides.
+    /// The items whose refusal the row did not say any more (`FactStanding::VersionGone`),
+    /// and those whose row went (a write refused for `RowRefusalReason::ItemGone`): nothing
+    /// kept, the item changed since, and the next plan decides.
     pub(crate) gone_refusal_items: BTreeSet<LocalItemId>,
     /// Why the activity log refused the events, when it did.
     pub(crate) activity_error: Option<String>,

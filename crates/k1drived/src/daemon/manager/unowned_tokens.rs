@@ -150,7 +150,7 @@ impl AccountManager {
                 // At the path as it resolves, which the table of mounts names; Baloo's
                 // exclusion at the path it was added at.
                 let path = resolved.path.clone();
-                let given_back = tokio::task::spawn_blocking(move || crate::mount::give_back_folder(&path)).await.unwrap_or(false);
+                let given_back = crate::task_start::blocking(move || crate::mount::give_back_folder(&path)).await.unwrap_or(false);
                 let searched = self.include_in_baloo(record, baloo).await;
                 if given_back && searched {
                     tracing::info!("gave {} back, {left}", record.path.display());
@@ -197,7 +197,7 @@ impl AccountManager {
 async fn resolve(record: &RootConfig, folders: Vec<PathBuf>) -> Option<(RootConfig, Vec<PathBuf>)> {
     let record = record.clone();
     let shown = record.path.display().to_string();
-    let resolving = tokio::task::spawn_blocking(move || {
+    let resolving = crate::task_start::blocking(move || {
         let identity = |path: &Path| std::fs::metadata(path).ok().map(|metadata| (metadata.dev(), metadata.ino()));
         let path = resolved(&record.path);
         let here = identity(&record.path);
@@ -241,11 +241,11 @@ fn resolved(path: &Path) -> PathBuf {
 /// act once the clean-up lets go.
 async fn look_at(record: &RootConfig) -> AtPath {
     let path = record.path.clone();
-    match tokio::time::timeout(FOLDER_ANSWER, tokio::task::spawn_blocking(move || crate::mount::is_stale_mount_at(&path))).await {
+    match tokio::time::timeout(FOLDER_ANSWER, crate::task_start::blocking(move || crate::mount::is_stale_mount_at(&path))).await {
         Ok(Ok(false)) => {}
         Ok(Ok(true)) => {
             let path = record.path.clone();
-            if tokio::task::spawn_blocking(move || crate::mount::take_off_stale_mount(&path)).await.is_err() {
+            if crate::task_start::blocking(move || crate::mount::take_off_stale_mount(&path)).await.is_err() {
                 return AtPath::Unreadable;
             }
         }
@@ -256,7 +256,7 @@ async fn look_at(record: &RootConfig) -> AtPath {
         }
     }
     let (path, root_id) = (record.path.clone(), record.id.clone());
-    let reading = tokio::task::spawn_blocking(move || crate::folder::root::is_recorded_folder(&path, &root_id));
+    let reading = crate::task_start::blocking(move || crate::folder::root::is_recorded_folder(&path, &root_id));
     match tokio::time::timeout(FOLDER_ANSWER, reading).await {
         Ok(Ok(Ok(true))) => AtPath::TheFolder,
         Ok(Ok(Ok(false))) => AtPath::NotIt,

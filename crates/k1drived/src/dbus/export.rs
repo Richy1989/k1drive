@@ -98,7 +98,7 @@ impl Bus for OnBus {
         // What `Accounts` says by itself, whoever changed it: weak, as a daemon that stops is
         // not kept for it.
         let followed = Arc::downgrade(manager);
-        tokio::spawn(async move {
+        crate::task_start::task(async move {
             while watch.changed().await {
                 let Some(manager) = followed.upgrade() else { return };
                 sent.send_changed(|| AccountsSnapshot::of(&manager)).await;

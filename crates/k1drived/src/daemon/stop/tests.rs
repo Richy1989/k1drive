@@ -24,15 +24,15 @@ async fn a_stop_ends_as_soon_as_every_folder_is_closed_and_has_no_bound() {
 #[tokio::test(start_paused = true)]
 async fn a_task_that_is_gone_is_named_and_one_that_may_end_is_not() {
     let mut tasks = Tasks::default();
-    tasks.spawn("the watcher", Need::WhileItCan, async {});
-    tasks.spawn("the supervisor", Need::Always, std::future::pending());
+    tasks.keep("the watcher", Need::WhileItCan, async {});
+    tasks.keep("the supervisor", Need::Always, std::future::pending());
     let died = tokio::time::timeout(Duration::from_millis(50), tasks.died()).await;
     assert!(died.is_err(), "nothing the daemon needs has gone: {died:?}");
 
-    tasks.spawn("the state's watch", Need::Always, async {});
+    tasks.keep("the state's watch", Need::Always, async {});
     assert_eq!(tasks.died().await, Died { name: "the state's watch", panic: None });
 
-    tasks.spawn("the network's watcher", Need::WhileItCan, async { panic!("no route") });
+    tasks.keep("the network's watcher", Need::WhileItCan, async { panic!("no route") });
     let died = tasks.died().await;
     assert_eq!(died, Died { name: "the network's watcher", panic: Some("no route".into()) });
     assert_eq!(died.to_string(), "the network's watcher panicked: no route");
@@ -42,9 +42,9 @@ async fn a_task_that_is_gone_is_named_and_one_that_may_end_is_not() {
 #[tokio::test(start_paused = true)]
 async fn the_daemon_stops_on_a_signal_or_when_a_task_it_needs_is_gone() {
     let mut tasks = Tasks::default();
-    tasks.spawn("the supervisor", Need::Always, std::future::pending());
+    tasks.keep("the supervisor", Need::Always, std::future::pending());
     assert_eq!(stopped(async {}, &mut tasks).await, None);
 
-    tasks.spawn("the state's watch", Need::Always, async {});
+    tasks.keep("the state's watch", Need::Always, async {});
     assert_eq!(stopped(std::future::pending(), &mut tasks).await, Some(Died { name: "the state's watch", panic: None }));
 }

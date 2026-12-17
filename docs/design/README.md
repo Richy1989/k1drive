@@ -54,7 +54,8 @@ flowchart LR
   entries to the context menu.
 
 The clients share `k1drive-dbus` (the bus names, and the rules of an account's label and of an
-app registration) and `k1drive-text` (the sentences). Every connection to the network is the
+app registration) and `k1drive-text` (the sentences). The daemon and the window write their log
+through `k1drive-logging` ([The log](#the-log)). Every connection to the network is the
 daemon's, through `k1drive-proxy` ([accounts.md](accounts.md) §12): the clients make none. The
 contract is `dbus/*.xml`. Each source file opens with a `//!` comment that says what it holds.
 
@@ -215,6 +216,89 @@ schema in `crates/k1drive-tree/src/schema.rs`.
 | `meta` | Schema version, drive, the rule of names, the listing under way and its change cursor, counters |
 
 Triggers keep `unsent_since` and the per-folder counts for emblems, so no writer can forget them.
+
+## The log
+
+`k1drived`, the window and the VM suite's service write one line an event on their standard
+error, through `k1drive-logging`. `k1drivectl` writes for the person at the terminal and has no
+log.
+
+| Started by | Its standard error leads to | Written as |
+|---|---|---|
+| `k1drived`: its unit, D-Bus activation, the window's **Start** | the journal's stream of `k1drived.service` | `<N>`, no time |
+| the window: the desktop's autostart or launcher | the journal's stream of its unit, `app-io.github.kartas39.K1Drive@….service` | `<N>`, no time |
+| either, in a terminal | the terminal | the time, in colour unless `NO_COLOR` |
+| either, redirected to a file or a pipe; a container's process | that | the time, no colour |
+
+```
+<4>WARN [kartas39] k1drive_cloud::transfer_pool: transfer pool throttled: 8 -> 4
+2026-12-16T21:12:28.571559Z WARN [kartas39] k1drive_cloud::transfer_pool: transfer pool throttled: 8 -> 4
+```
+
+- **Always**: the level word, the account's label in brackets on a line of the account's own
+  work, the target (the module path), the message, and the event's fields as ` name=value`. The
+  level word is what shows an error in a log read without the journal's priorities: a pasted
+  report, `podman logs`, the window's service log.
+- **One line**: journald makes an entry of each line, so a newline is written as `⏎` and every
+  other control character escaped. A backtrace stays one entry.
+- **On the journal's stream**: the line starts with its priority, `<3>` error, `<4>` warn, `<6>`
+  info, `<7>` debug and trace, which journald reads (`SyslogLevelPrefix=`), so
+  `journalctl -p warning` lists the warnings and errors; no time, since the journal keeps its own.
+  The standard error is that stream only when its device and inode are those `JOURNAL_STREAM`
+  names (`systemd.exec(5)`): a process started in a terminal inherits the variable from its
+  terminal emulator's unit.
+- **The filter**: `warn,k1drive=info,fuser=info`, every crate of ours at `info` (a target matches
+  as a prefix), fuser's lines of a mount, and every other library's warnings. `RUST_LOG` replaces
+  it; one that cannot be read gives the default and a warning.
+- **A panic** is one line at `error` (target `k1drive_panic`, always on, whatever `RUST_LOG`
+  says), with its backtrace when `RUST_BACKTRACE` asks for one. A place that catches it and goes on
+  writes its own line too: what stops because of it.
+
+**Not native entries.** `tracing-journald` sends an event's message alone as `MESSAGE`, and a
+span's fields as journal fields of their own, so what a span carries cannot be in the text a person
+reads: tokio-rs/tracing#2348. A line on the stream needs neither that crate nor the journal's
+protocol, and so there are no journal fields of ours: a line is found by its text
+(`journalctl --grep`).
+
+`k1drive-logging` decides where the standard error leads from what the process was given, with no
+descriptor in the decision; `init` reads `JOURNAL_STREAM`, `RUST_LOG` and descriptor 2, and sets
+the subscriber and the panic hook. Only the programs depend on it.
+
+**The account.** Each account has a span (`account_span`, target `k1drive_account`, always on),
+made by `AccountService::new` from the account's entry in `config.toml`, with its label as a
+field; its folder (`SyncService`) has the same one. A line in it names the account by its label,
+as a person knows it (`k1drivectl account list`; an email for an account a sign-in added), and
+`SetLabel` records the new label on it. One account's lines are found by their text:
+`journalctl --user -u k1drived --grep '\[kartas39\]'`. The service's own lines (the start and
+the stop, a metered connection, the battery, the network, the release check) name no account.
+A line is in the span in one of three ways:
+
+1. **The entry points.** Every method of `AccountService` and `SyncService` but the private ones
+   runs in a span of its own under the account's (`#[tracing::instrument(parent = &self.span,
+   …)]`), whoever calls it: a bus object, the manager, the registry.
+2. **The starts.** A task or a thread starts in no span unless it is handed one: every start in
+   `k1drived` goes through `task_start`, which hands on the current span. The library crates take
+   no part of ours: the tree store's thread enters the span it is opened in, and the transfer
+   pool's tasks and the sign-in's loopback task are started in the caller's.
+3. **The mount's requests.** fuser answers them on threads of its own. `KernelRequests` keeps the
+   span the mount is served in, and each request enters it. fuser's own answers to the requests
+   left to it name no account.
+
+`scripts/check-structure.sh` holds the first and the third, and that the second has no way
+around it (CONTRIBUTING.md, rule 9).
+
+**The levels.** A line's level says what a person does with it:
+
+- `error`: something went wrong and needs a person or a fix: a folder stops syncing, the
+  configuration cannot be used, a store, a disk or a task fails, an invariant does not hold, a
+  panic. An item the person removed meanwhile is not a failure: its step has nothing left to do.
+- `warn`: something unusual that the daemon handled itself: the cloud throttles, a request is
+  tried again, a fallback is taken, a value of `config.toml` is out of range and clamped.
+- `info`: what a person wants to read later: the start and the stop, an account added or
+  removed, a folder mounted, a sync begun and ended, a pause, a mode switched, the machine
+  metered, a connection the service ended and that opens again.
+- `debug`: what follows one request or one item in its normal course: each range read, a step
+  put off because its file changed, a step of an item that is gone, each upload's stop.
 
 ## Read next
 

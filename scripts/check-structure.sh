@@ -12,6 +12,14 @@
 #      `.lock().unwrap()` or a recovery written out. Test code is exempt.
 #   8. a `// test: <name>` line of a module's doc names a test function
 #      (`#[test]`, `#[tokio::test]`) that is in the checkout.
+#   9. in k1drived, a task or a thread is started through task_start alone,
+#      which hands on the span of whoever starts it: no `tokio::spawn(`,
+#      `spawn_blocking(`, `thread::spawn(`, or `.spawn(` with an argument
+#      (a handle's, a JoinSet's, a thread builder's, a scope's) anywhere else;
+#      every method of AccountService and SyncService but the private ones
+#      carries `#[tracing::instrument(parent = &self.span, …)]`, and every
+#      method of KernelRequests' Filesystem opens with
+#      `let _span = self.span.enter();`. Test code and test doubles are exempt.
 #
 # It reads the .rs, .cpp, .h, .sh, .py and .md files git tracks, except the vendored crates
 # (vendor/), prints one line for each thing against a rule and exits with 1 if there is any. A
@@ -47,6 +55,10 @@
 #     own and its file in locks_checked below;
 #   - rule 8: only that each name is a test function, not that the test checks the module that
 #     names it, nor that the list is whole;
+#   - rule 9: a start through another name (`use tokio::spawn as …`, a function passed as a
+#     value, a macro's), a method in a block `impl … for SyncService` or `AccountService`, a
+#     method whose receiver is neither on its `fn` line nor on the next one, and an attribute
+#     written over several lines;
 #   - rules 4 and 5 of CONTRIBUTING.md.
 set -eu
 
@@ -142,6 +154,84 @@ function poison(file, number, line, chained,    text, taken) {
     return text ~ /(\.(lock|read|write)\(\)|(Mutex|RwLock)::(lock|read|write)\([^()]*\))[ \t]*$/
 }
 
+# Rule 9: whether a file of k1drived starts tasks and threads through task_start
+# alone: not task_start itself, and not a test double.
+function starts_checked(file) {
+    return index(file, DAEMON) == 1 && file != DAEMON "task_start.rs" && file !~ /(^|\/)testing(\.rs$|\/)/
+}
+
+# Rule 9: a task or a thread started without task_start.
+function bare_start(file, number, line,    text) {
+    text = line
+    sub(/\/\/.*$/, "", text)
+    if (text ~ /tokio::spawn\(|spawn_blocking\(|thread::spawn\(|\.spawn\(([^)]|$)/) {
+        found++
+        found_file[found] = file
+        found_text[found] = file ":" number ": a task or a thread started outside task_start (rule 9)"
+    }
+}
+
+# Rule 9: a method of the account`s services that is not in the account`s span, and a
+# request of KernelRequests that does not enter it. What is being read is kept in
+# `in_service`, `instrumented`, `receiver_next`, `in_requests` and `awaiting`.
+function span_kept(file, number, line) {
+    if (line ~ /^impl (SyncService|AccountService) \{/) {
+        in_service = 1
+        instrumented = 0
+        return
+    }
+    if (line ~ /^impl Filesystem for KernelRequests \{/) {
+        in_requests = 1
+        return
+    }
+    if (line ~ /^}/) {
+        in_service = 0
+        in_requests = 0
+        awaiting = 0
+        return
+    }
+    if (in_service) {
+        if (receiver_next) {
+            receiver_next = 0
+            if (line ~ /^[ \t]*(&self|&mut self|self)[,:)]/ && !instrumented)
+                not_in_span(file, number - 1, "a method of AccountService or SyncService outside the account span")
+            instrumented = 0
+            return
+        }
+        if (line ~ /^    #\[tracing::instrument\(parent = &self\.span, /) {
+            instrumented = 1
+            return
+        }
+        if (line ~ /^    pub(\([^)]*\))? (async )?fn [a-z_][a-z_0-9]*(<[^>]*>)?\((&self|&mut self|self)[,:)]/ && !instrumented)
+            not_in_span(file, number, "a method of AccountService or SyncService outside the account span")
+        if (line ~ /^    pub(\([^)]*\))? (async )?fn [a-z_][a-z_0-9]*(<[^>]*>)?\($/) {
+            receiver_next = 1
+            return
+        }
+        if (line ~ /^    (pub(\([^)]*\))? )?(async )?fn /)
+            instrumented = 0
+        return
+    }
+    if (!in_requests)
+        return
+    if (awaiting == 2) {
+        awaiting = 0
+        if (line !~ /^        let _span = self\.span\.enter\(\);/)
+            not_in_span(file, number, "a request of KernelRequests outside the account span")
+        return
+    }
+    if (line ~ /^    fn /)
+        awaiting = 1
+    if (awaiting == 1 && line ~ /\{[ \t]*$/)
+        awaiting = 2
+}
+
+function not_in_span(file, number, what) {
+    found++
+    found_file[found] = file
+    found_text[found] = file ":" number ": " what " (rule 9)"
+}
+
 # Rule 8: the name of every test function (a `fn` right below `#[test]` or
 # `#[tokio::test]`, past other attributes and comments), and every name a
 # `// test:` line gives, kept for the report. Whether the next line is still
@@ -167,7 +257,7 @@ function tests_named(file, number, line, attributed,    name) {
     return line ~ /^[ \t]*(#\[|\/\/)/
 }
 
-function read_rust(file,    line, number, pending, own, top, name, by_path, locks, chained, attributed) {
+function read_rust(file,    line, number, pending, own, top, name, by_path, locks, chained, attributed, starts) {
     by_path = test_by_path(file)
     locks = locks_checked(file)
     chained = 0
@@ -179,6 +269,12 @@ function read_rust(file,    line, number, pending, own, top, name, by_path, lock
         found_text[found] = file ": " own "/ is not in the layer order (rule 3)"
         own = ""
     }
+    starts = starts_checked(file)
+    in_service = 0
+    in_requests = 0
+    instrumented = 0
+    receiver_next = 0
+    awaiting = 0
     number = 0
     pending = 0
     attributed = 0
@@ -191,6 +287,10 @@ function read_rust(file,    line, number, pending, own, top, name, by_path, lock
             uses(file, number, line, own, top)
         if (locks)
             chained = poison(file, number, line, chained)
+        if (starts) {
+            bare_start(file, number, line)
+            span_kept(file, number, line)
+        }
         if (line ~ /^[ \t]*#\[(tokio::)?test[]( ]/) {
             found++
             found_file[found] = file
@@ -270,7 +370,7 @@ END {
             long++
         }
     }
-    # Rules 3 and 7 are for source files: what was found in test code is dropped.
+    # Rules 3, 7 and 9 are for source files: what was found in test code is dropped.
     # Rule 2 has no such exemption: a test is in tests.rs or under tests/,
     # which were not read for it at all.
     for (i = 1; i <= found; i++) {

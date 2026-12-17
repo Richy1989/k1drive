@@ -166,7 +166,7 @@ impl AccountManager {
         // Weak: the task waits for the tokens, and holds nothing of the daemon meanwhile.
         let (manager, timeout) = (Arc::downgrade(self), self.options.sign_in_timeout);
         let service = new.service;
-        tokio::spawn(async move {
+        crate::task_start::task(async move {
             // The browser's request stays unanswered until the account is made or refused.
             let (signed_in, browser) = match attempt.tokens(timeout, cancelled).await {
                 Ok((tokens, browser)) => (attempt::confirm(tokens, new.service, &endpoints, &http).await, browser),
@@ -328,7 +328,7 @@ impl AccountManager {
         }
         // The name and the quota come after the account does.
         let service = Arc::clone(&account.account);
-        tokio::spawn(async move { service.refresh_account_info().await });
+        crate::task_start::task(async move { service.refresh_account_info().await });
         Ok(account)
     }
 

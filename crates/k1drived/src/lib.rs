@@ -30,6 +30,8 @@ pub mod cloud_service;
 
 /// Not a layer: what a caught panic said, and a lock taken after one.
 pub mod panic;
+/// Not a layer: the start of a task or a thread, in the span of whoever starts it.
+pub mod task_start;
 
 /// A fake OneDrive on wiremock: the tests of every area that talks to OneDrive, and the VM
 /// suite (`fault-injection`).

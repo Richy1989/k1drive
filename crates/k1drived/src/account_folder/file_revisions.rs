@@ -121,6 +121,7 @@ impl SyncService {
     /// bus calls it `etag`), and the revisions the cloud keeps of the file, newest first. A
     /// restore names that tag ([`restore_revision`](Self::restore_revision)). Two reads, with
     /// the drive's own waits; nothing is opened, and nothing changed.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(crate) async fn list_revisions(&self, path: &Path) -> Result<(String, Vec<FileRevision>), SyncError> {
         let (file, _) = self.find_cloud_file(path).await?;
         let drive = self.drive().ok_or(SyncError::NotSignedIn)?;
@@ -140,6 +141,7 @@ impl SyncService {
     /// sync, which brings the restored content here. Both go to the sync of this folder
     /// that runs when the cloud answers: the one read before may have been replaced
     /// meanwhile, and a folder registered since is told nothing.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(crate) async fn restore_revision(&self, path: &Path, item_tag: &str, revision_id: &str) -> Result<(), SyncError> {
         if item_tag.is_empty() || matches!(revision_id, "" | "." | "..") {
             return Err(SyncError::InvalidArgs("a restore names a version and the eTag its list was read with".into()));

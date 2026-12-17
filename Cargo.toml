@@ -2,10 +2,10 @@
 resolver = "2"
 # fuser with FUSE_INTERRUPT handed on (vendor/fuser/README.konedrive.md).
 exclude = ["vendor/fuser"]
-members = ["crates/k1drive-dbus", "crates/k1drived", "crates/k1drivectl", "crates/k1drive-cloud", "crates/k1drive-fs", "crates/k1drive-google-drive", "crates/k1drive-onedrive", "crates/k1drive-oauth", "crates/k1drive-proxy", "crates/k1drive-reason", "crates/k1drive-text", "crates/k1drive-tree", "crates/k1drive-window", "tests/write-account"]
+members = ["crates/k1drive-dbus", "crates/k1drived", "crates/k1drivectl", "crates/k1drive-cloud", "crates/k1drive-fs", "crates/k1drive-google-drive", "crates/k1drive-logging", "crates/k1drive-onedrive", "crates/k1drive-oauth", "crates/k1drive-proxy", "crates/k1drive-reason", "crates/k1drive-text", "crates/k1drive-tree", "crates/k1drive-window", "tests/write-account"]
 # The test-account harness is built only when asked for (`-p k1drive-write-test`, or
 # `--workspace`): a plain `cargo build --release` builds what ships (safety review m11).
-default-members = ["crates/k1drive-dbus", "crates/k1drived", "crates/k1drivectl", "crates/k1drive-cloud", "crates/k1drive-fs", "crates/k1drive-google-drive", "crates/k1drive-onedrive", "crates/k1drive-oauth", "crates/k1drive-proxy", "crates/k1drive-reason", "crates/k1drive-text", "crates/k1drive-tree", "crates/k1drive-window"]
+default-members = ["crates/k1drive-dbus", "crates/k1drived", "crates/k1drivectl", "crates/k1drive-cloud", "crates/k1drive-fs", "crates/k1drive-google-drive", "crates/k1drive-logging", "crates/k1drive-onedrive", "crates/k1drive-oauth", "crates/k1drive-proxy", "crates/k1drive-reason", "crates/k1drive-text", "crates/k1drive-tree", "crates/k1drive-window"]
 
 [workspace.package]
 # The version, and the only place it is kept (docs/releasing.md, "The version"): X.Y.99 on main

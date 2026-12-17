@@ -35,6 +35,7 @@ impl SyncService {
     /// `SetThumbnails`, `SetFreeSpaceReserve`, `Pause`, `Resume`: `change` is written to the account's section of
     /// `config.toml`, and taken at once. Refused `Unsupported` for a folder not connected to
     /// the cloud. Nothing here needs the account's sync to be running.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(crate) async fn change_run_settings(&self, change: impl FnOnce(&mut Settings) + Send + 'static) -> Result<(), SyncError> {
         self.require_record()?;
         // `config.toml` first, and the settings in memory only once it is written: a change
@@ -42,7 +43,7 @@ impl SyncService {
         // ([`Running::changing`]), so two calls at once leave the file and memory the same.
         // Only what changed is written.
         let (running, persist) = (Arc::clone(&self.running), self.wiring.persist.clone());
-        tokio::task::spawn_blocking(move || {
+        crate::task_start::blocking(move || {
             let _one = running.changing();
             let before = running.settings();
             let mut after = before;
@@ -78,6 +79,7 @@ impl SyncService {
     /// the downloads of pinned files leave from now on, written to `config.toml`. The
     /// plan of a running sync is woken: downloads that waited for space may start, and
     /// ones not started yet may wait.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(crate) async fn set_free_space_reserve(&self, gigabytes: u64) -> Result<(), SyncError> {
         self.change_run_settings(move |s| s.free_space_reserve_gb = gigabytes).await?;
         if let Some(parts) = self.view().parts {
@@ -90,6 +92,7 @@ impl SyncService {
     /// written to `config.toml`: the folder's mount goes by it for every change made from
     /// now on. Refused `InvalidArgs` for a pattern that
     /// cannot match a name ([`IgnoreList::invalid`]).
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(crate) async fn set_ignore_patterns(&self, patterns: Vec<String>) -> Result<(), SyncError> {
         if let Some((pattern, why)) = patterns.iter().find_map(|p| IgnoreList::invalid(p).map(|why| (p, why))) {
             return Err(SyncError::InvalidArgs(format!("{pattern:?}: {why}")));
@@ -103,7 +106,7 @@ impl SyncService {
         // `config.toml` and the list the mount reads change together, under the
         // list's own lock: two calls at once leave both the same (the upload queue on the bus).
         let (shared, persist) = (Arc::clone(&self.ignore), self.wiring.persist.clone());
-        tokio::task::spawn_blocking(move || {
+        crate::task_start::blocking(move || {
             let mut list = crate::panic::write(&shared);
             let kept = unique.clone();
             persist
@@ -131,6 +134,7 @@ impl SyncService {
 
     /// `MachineName`: what a conflict copy is named after (`docs/design/writes.md` §5):
     /// `machine_name` in `config.toml`, or the host's name.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(crate) fn machine_name(&self) -> String {
         let persist = &self.wiring.persist;
         let configured = persist.store.account(&persist.account).map(|a| a.machine_name).unwrap_or_default();

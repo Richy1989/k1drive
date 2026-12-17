@@ -5,6 +5,7 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
+use tracing::Instrument;
 use url::Url;
 
 /// What the browser reads when nobody said what came of the sign-in.
@@ -43,13 +44,17 @@ impl Answer {
     /// Holds `stream` until the answer is said, for at most `patience`.
     fn hold(mut stream: TcpStream, patience: Duration) -> Self {
         let (say, said) = oneshot::channel();
-        tokio::spawn(async move {
-            let sentence = match tokio::time::timeout(patience, said).await {
-                Ok(Ok(sentence)) => sentence,
-                _ => UNTOLD.to_owned(),
-            };
-            let _ = respond(&mut stream, "200 OK", &page(&sentence)).await;
-        });
+        // In the caller's span, as its lines are.
+        tokio::spawn(
+            async move {
+                let sentence = match tokio::time::timeout(patience, said).await {
+                    Ok(Ok(sentence)) => sentence,
+                    _ => UNTOLD.to_owned(),
+                };
+                let _ = respond(&mut stream, "200 OK", &page(&sentence)).await;
+            }
+            .in_current_span(),
+        );
         Self(say)
     }
 

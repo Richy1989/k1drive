@@ -182,7 +182,7 @@ impl ItemMount {
         let runtime = tokio::runtime::Handle::current();
         // Off the runtime: the check at start walks the backing directory and waits for
         // the store's thread.
-        let (mount, kernel_requests) = tokio::task::spawn_blocking(move || build_order::build(setup, runtime)).await.map_err(|error| ItemMountError::Io(to_io_error(error)))??;
+        let (mount, kernel_requests) = crate::task_start::blocking(move || build_order::build(setup, runtime)).await.map_err(|error| ItemMountError::Io(to_io_error(error)))??;
         Ok((Arc::new(mount), kernel_requests))
     }
 
@@ -262,8 +262,10 @@ impl ItemMount {
                 Ok(()) => take_session_off(session, &folder),
                 Err(error) => {
                     tracing::warn!("the connection of {} could not be aborted ({error}); its mount is taken off all the same", folder.display());
-                    // Not waited for: it ends when the last program lets go of the mount.
-                    std::thread::spawn(move || take_session_off(session, &folder));
+                    // Not waited for: it ends when the last program lets go of the mount. A thread
+                    // that cannot start panics, as `std::thread::spawn`'s does.
+                    let taking_off = crate::task_start::thread(std::thread::Builder::new(), move || take_session_off(session, &folder));
+                    drop(taking_off.expect("a thread that takes the mount off"));
                 }
             }
         }

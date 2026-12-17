@@ -121,7 +121,7 @@ start_cloud() {
 # folder its `config.toml` records, if it records one.
 start_service() {
     : > "$LOGS/service.out"
-    $U env RUST_LOG="${SERVICE_LOG:-info}" "$bin/fuse-service" "$WORLD/state" "$CLOUD_FLAG" "$CLOUD_ADDRESS" "$@" \
+    $U ${SERVICE_LOG:+env "RUST_LOG=$SERVICE_LOG"} "$bin/fuse-service" "$WORLD/state" "$CLOUD_FLAG" "$CLOUD_ADDRESS" "$@" \
         < "$WORLD/service.in" > "$LOGS/service.out" 2>> "$LOGS/service.err" &
     SERVICE_PID=$!
     exec 8> "$WORLD/service.in"

@@ -59,6 +59,8 @@ class RunContext:
     outside_tmp: Path
     token_tmp_base: str
     reader: cloud_check.CloudReader
+    # The account's label, which names it in each line of the daemon's log.
+    label: str
     state: dict = dataclasses.field(default_factory=dict)
 
     @property
@@ -89,7 +91,7 @@ def preflight(args: argparse.Namespace, ctl: k1drivectl_wrap.Ctl) -> RunContext:
     the run goes to the account that was checked, or is refused."""
     config_path = Path(args.daemon_config) if args.daemon_config else account_guard.default_config_path()
     try:
-        ctl.account = account_guard.test_account_id(config_path, args.account)
+        ctl.account, label = account_guard.test_account(config_path, args.account)
     except account_guard.NotATestAccount as e:
         raise Refused(
             f"{e}. This tool writes real changes, deletions among them, so it runs only "
@@ -147,6 +149,7 @@ def preflight(args: argparse.Namespace, ctl: k1drivectl_wrap.Ctl) -> RunContext:
         outside_tmp=outside_tmp,
         token_tmp_base=token_tmp_base,
         reader=reader,
+        label=label,
     )
 
 
@@ -628,14 +631,21 @@ def scenario_edit_while_queued(ctx: RunContext, problems: list, extra: dict) -> 
     extra.update(e)
 
 
-def _throttle_lines_since(since: datetime) -> int:
-    """How many `transfer pool throttled` lines the daemon logged since `since`: one per halving
-    of the account's transfer pool, i.e. per burst of `429`/`503` answers. -1 when the journal
-    cannot be read."""
+def journal_pattern(label: str) -> str:
+    """The `journalctl --grep` pattern of the daemon's lines of the account labelled `label`: the
+    label in brackets (`docs/design/README.md`, "The log"), every sign of a pattern escaped. The
+    lines of the daemon's other accounts, the user's real ones among them, never match."""
+    return r"\[" + re.escape(label) + r"\]"
+
+
+def _throttle_lines_since(since: datetime, label: str) -> int:
+    """How many `transfer pool throttled` lines the daemon logged for the account labelled `label`
+    since `since`: one per halving of the account's transfer pool, i.e. per burst of `429`/`503`
+    answers. -1 when the journal cannot be read."""
     try:
         proc = subprocess.run(
             ["journalctl", "--user", "-u", "k1drived", "--since", since.strftime("%Y-%m-%d %H:%M:%S"),
-             "-g", "transfer pool throttled", "--no-pager", "-q"],
+             "-g", journal_pattern(label) + ".*transfer pool throttled", "--no-pager", "-q"],
             capture_output=True,
             text=True,
             timeout=30,
@@ -706,7 +716,7 @@ def scenario_pin_many(ctx: RunContext, problems: list, extra: dict) -> None:
             break
         time.sleep(0.5)
     elapsed = time.monotonic() - t0
-    throttles = _throttle_lines_since(started_at)
+    throttles = _throttle_lines_since(started_at, ctx.label)
     ctx.state["pin_many"] = {
         "files": len(paths),
         "seconds": elapsed,
@@ -1263,18 +1273,22 @@ def run_scenario(fn, ctx: RunContext) -> ScenarioResult:
 # -- report ----------------------------------------------------------------------------------
 
 
-def collect_daemon_log(start_dt: datetime) -> str:
+def collect_daemon_log(start_dt: datetime, label: str) -> str:
+    """The daemon's warnings and errors of the account labelled `label` since `start_dt`: the
+    report goes into the account's folder, and so to its cloud, with no line of another account."""
     since = start_dt.strftime("%Y-%m-%d %H:%M:%S")
     try:
         proc = subprocess.run(
-            ["journalctl", "--user", "-u", "k1drived", "--since", since, "-p", "warning", "--no-pager"],
+            ["journalctl", "--user", "-u", "k1drived", "--since", since, "-p", "warning",
+             "-g", journal_pattern(label), "--no-pager"],
             capture_output=True,
             text=True,
             timeout=30,
         )
     except Exception as e:
         return f"(could not read the daemon's journal: {e})"
-    if proc.returncode != 0:
+    # `-g` with nothing found exits 1.
+    if proc.returncode not in (0, 1):
         return f"(journalctl exited {proc.returncode}: {proc.stderr.strip()})"
     return proc.stdout.strip() or "(no warnings or errors logged during the run)"
 
@@ -1519,7 +1533,7 @@ def main(argv=None) -> int:
 
     teardown(ctx)
 
-    daemon_log = collect_daemon_log(start_dt)
+    daemon_log = collect_daemon_log(start_dt, ctx.label)
     report_path = write_report(args, ctx, results, soak_result, start_dt, daemon_log)
     print(f"Report: {report_path}")
     try:

@@ -80,7 +80,7 @@ impl WriteOperationThread {
         let (queued_jobs, job_queued, job_in_flight) = (Arc::new(Mutex::new(Some(VecDeque::new()))), Arc::<Condvar>::default(), Arc::<Mutex<()>>::default());
         let thread = {
             let (queued_jobs, job_queued, job_in_flight) = (Arc::clone(&queued_jobs), Arc::clone(&job_queued), Arc::clone(&job_in_flight));
-            std::thread::Builder::new().name("k1drive-record".into()).spawn(move || run_queued_jobs(&tree_lock, &queued_jobs, &job_queued, &job_in_flight))?
+            crate::task_start::thread(std::thread::Builder::new().name("k1drive-record".into()), move || run_queued_jobs(&tree_lock, &queued_jobs, &job_queued, &job_in_flight))?
         };
         Ok(WriteOperationThread { queued_jobs, job_queued, job_in_flight, thread_id: thread.thread().id() })
     }

@@ -60,7 +60,7 @@ service() {
     echo "hello, changed in the cloud" > $src/a2; echo "arrived later" > $src/new
     chown -R 1000:1000 $f $st $src
     mkfifo $st/in; chown 1000:1000 $st/in
-    $U env RUST_LOG=info "$bin/fuse-service" $st < $st/in > $W/logs/svc.out 2>> $W/logs/svc.err &
+    $U "$bin/fuse-service" $st < $st/in > $W/logs/svc.out 2>> $W/logs/svc.err &
     svc=$!
     exec 8> $st/in
     # The answers come in the order of the commands: a command's answer is the next `done` line, also when
@@ -172,7 +172,7 @@ print([n for n in ('root', 'drive', 'item-id') if has(n)], 'listed:', os.listxat
     # that is not downloaded has its name.
     $U sh -c "chmod u+w $f/docs && echo 'the user own file' > $f/docs/big.bin"
     : > $W/logs/svc.out
-    $U env RUST_LOG=info "$bin/fuse-service" $st < $st/in > $W/logs/svc.out 2>> $W/logs/svc.err &
+    $U "$bin/fuse-service" $st < $st/in > $W/logs/svc.out 2>> $W/logs/svc.err &
     svc=$!
     exec 8> $st/in
     for _ in $(seq 100); do grep -q ready $W/logs/svc.out && break; sleep 0.1; done

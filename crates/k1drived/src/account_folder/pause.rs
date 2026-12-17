@@ -82,7 +82,7 @@ impl PauseClock {
             return;
         }
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            inner.timer = Some(runtime.spawn(keep_time(Arc::clone(&self.shared))));
+            inner.timer = Some(crate::task_start::task_on(&runtime, keep_time(Arc::clone(&self.shared))));
         }
     }
 
@@ -169,6 +169,7 @@ impl SyncService {
     /// Kept in the account's section of `config.toml`, so it outlasts a restart, and is
     /// taken whether the account's sync runs or not: one that starts later starts paused.
     /// Refused `Unsupported` for a folder not connected to the cloud.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub async fn pause_syncing(&self, seconds: u32) -> Result<(), SyncError> {
         let until = if seconds == 0 { 0 } else { self.clock.now() + i64::from(seconds) };
         self.change_run_settings(move |s| s.paused_until = Some(until)).await?;
@@ -177,6 +178,7 @@ impl SyncService {
     }
 
     /// `Resume()`: the pause ends now; the upload queue and the poll go at once.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub async fn resume_syncing(&self) -> Result<(), SyncError> {
         self.change_run_settings(|s| s.paused_until = None).await?;
         tracing::info!("syncing resumed");
@@ -187,9 +189,10 @@ impl SyncService {
     /// later starts unpaused, as it did while the pause was kept in the folder's store. A
     /// `config.toml` that cannot be written keeps it, with a warning; it is the next
     /// folder's then, shown and ended like any other.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(super) async fn drop_pause(&self) {
         let persist = self.wiring.persist.clone();
-        let written = tokio::task::spawn_blocking(move || {
+        let written = crate::task_start::blocking(move || {
             persist.store.update_account(&persist.account, |a| {
                 a.paused_until = None;
                 Ok::<_, crate::config::ConfigError>(())
@@ -214,6 +217,7 @@ impl SyncService {
     ///
     /// Neither needs the folder's sync or its store: a cloud folder that is registered
     /// shows its pause in any state.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(super) fn show_pause(&self) {
         // Only an account with a folder has background work to hold back.
         let held = match self.require_record() {
@@ -253,6 +257,7 @@ impl SyncService {
 
     /// The folder is forgotten: so are its pause and its hold, on the bus, and the pause
     /// in memory. Taking it off `config.toml` is the caller's ([`Self::drop_pause`]).
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(super) fn forget_pause(&self) {
         self.running.change(|s| s.paused_until = None);
         self.clock.forget(|| {
@@ -265,6 +270,7 @@ impl SyncService {
     }
 
     /// The global hold settings this account runs on now, as the registry told it.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub fn hold_settings(&self) -> HoldSettings {
         self.running.hold_settings()
     }
@@ -273,6 +279,7 @@ impl SyncService {
     /// SetPauseOnMetered`, `SetOnBattery`) and what the machine's sources say
     /// (`conditions`). The hold is worked out again; what it held back goes at once when it
     /// ends, and a change ends a `SyncAnyway`.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(super) fn hold_by(&self, hold: HoldSettings, conditions: Conditions) {
         let settings = self.running.set_hold_settings(hold);
         let sources = self.running.set_conditions(conditions);
@@ -284,6 +291,7 @@ impl SyncService {
     /// `SyncAnyway()`: the hold is lifted now, until a source or the global
     /// `pause_on_metered` / `on_battery` changes. Not kept across a restart. Refused
     /// `Unsupported` for a folder not connected to the cloud, as `Pause` is.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(crate) fn sync_anyway(&self) -> Result<(), SyncError> {
         self.require_record()?;
         self.running.sync_anyway();

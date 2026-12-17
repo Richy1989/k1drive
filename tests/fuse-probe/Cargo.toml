@@ -19,8 +19,8 @@ k1drive-oauth = { path = "../../crates/k1drive-oauth" }
 # Its requests go to the fake OneDrive on this machine, through no proxy.
 k1drive-proxy = { path = "../../crates/k1drive-proxy" }
 url = "2"
-# The daemon's log, when a scenario asks for it.
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+# The daemon's log, on the standard error, as the daemon writes it.
+k1drive-logging = { path = "../../crates/k1drive-logging" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-util", "io-std"] }
 # The stop on SIGTERM, bounded as the daemon's.
 futures-util = "0.3"

@@ -47,7 +47,8 @@ fn a_record_is_one_per_item_refused_with_no_row_and_goes_with_the_row() {
     store.step_memory().remember_request_record(&second).unwrap();
     assert_eq!(store.read_items(|items| items.list_request_records(10)).unwrap(), [of_other.clone(), second]);
 
-    assert!(is_refused(store.step_memory().remember_request_record(&record(LocalItemId::new(9999), None, RecordedRequest::SendFileRemoval, 1))));
+    let gone = record(LocalItemId::new(9999), None, RecordedRequest::SendFileRemoval, 1);
+    assert_eq!(refused_for(store.step_memory().remember_request_record(&gone)), crate::RowRefusalReason::ItemGone);
 
     remove(&mut store, file);
     assert_eq!(store.read_items(|items| items.list_request_records(10)).unwrap(), [of_other]);

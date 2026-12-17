@@ -540,7 +540,7 @@ impl AccountManager {
             return;
         };
         let check = release_check::run(url, self.http.clone(), running, self.newer_release.clone());
-        tokio::spawn(self.release_check.clone().run_until_cancelled_owned(check));
+        crate::task_start::task(self.release_check.clone().run_until_cancelled_owned(check));
     }
 
     /// One change of the hold's settings: one at a time, so that the file and what every
@@ -565,7 +565,7 @@ impl AccountManager {
     pub(crate) async fn route(&self, path: &Path) -> Option<Arc<Account>> {
         let folders = self.folders();
         let given = path.to_path_buf();
-        let resolved = tokio::task::spawn_blocking(move || resolve_parent(&given)).await.ok().flatten();
+        let resolved = crate::task_start::blocking(move || resolve_parent(&given)).await.ok().flatten();
         holder(&folders, path, resolved.as_deref()).cloned()
     }
 
@@ -582,7 +582,7 @@ impl AccountManager {
     pub(crate) async fn folder_itself(&self, path: &Path) -> Option<Arc<Account>> {
         let folders = self.folders();
         let given = path.to_path_buf();
-        tokio::task::spawn_blocking(move || {
+        crate::task_start::blocking(move || {
             let resolved = resolve_parent(&given)?;
             itself(&folders, &real_folders(&folders), &resolved).cloned()
         })
@@ -619,7 +619,7 @@ impl AccountManager {
     pub async fn menu(&self, paths: &[String]) -> Menu {
         let folders = self.folders();
         let given: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
-        let placed = tokio::task::spawn_blocking(move || {
+        let placed = crate::task_start::blocking(move || {
             let real = real_folders(&folders);
             let mut groups: Vec<(Arc<Account>, Vec<usize>)> = Vec::new();
             let mut account_folder = None;
@@ -754,7 +754,7 @@ async fn follow_mode(account: &Account) {
     let changes = account.account.state().subscribe();
     let mode = changes.borrow().mode;
     account.sync.follow_mode(mode).await;
-    let follower = tokio::spawn(crate::account_folder::mode::watch_account(changes, Arc::downgrade(&account.sync)));
+    let follower = crate::task_start::task(crate::account_folder::mode::watch_account(changes, Arc::downgrade(&account.sync)));
     crate::panic::lock(&account.signals).push(follower);
 }
 

@@ -67,11 +67,7 @@ fn main() -> std::process::ExitCode {
             }
         }
     }
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
-        )
-        .init();
+    k1drive_logging::init();
     match program::run(background) {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {

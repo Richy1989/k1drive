@@ -49,7 +49,7 @@ impl Target {
 
     async fn run<T: Send + 'static>(&self, work: impl FnOnce(&File) -> T + Send + 'static) -> T {
         let file = Arc::clone(&self.file);
-        match tokio::task::spawn_blocking(move || work(&file)).await {
+        match crate::task_start::blocking(move || work(&file)).await {
             Ok(done) => done,
             // A panic in a section is the download's own panic.
             Err(e) if e.is_panic() => std::panic::resume_unwind(e.into_panic()),

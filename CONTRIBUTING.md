@@ -69,15 +69,22 @@ comment that says what it holds. These rules hold for every change:
    `dbus/`.
 5. **Every `impl SyncService` is in `account_folder/`.** The directories before it do not know
    `SyncService`.
-6. **The guard**, `scripts/check-structure.sh`, checks rules 1–3, 7 and 8 on every pull request.
+6. **The guard**, `scripts/check-structure.sh`, checks rules 1–3 and 7–9 on every pull request.
 7. **Locks.** Take a `std::sync` lock through `crate::panic::lock`, `read` or `write` in
    `k1drived`, or `crate::lock` in `k1drive-cloud`, `k1drive-oauth`, `k1drive-onedrive`
    and `k1drive-proxy`, never with `.lock().unwrap()`. These go on after a holder of the lock
    panicked, so what runs under a lock must not leave data half-changed.
 8. **A module names its tests.** Below its module doc, a module lists the tests that check it
    alone, one `// test: <name>` line each, or says it has none.
+9. **The account's work in the account's span.** In `k1drived`, a task or a thread is started
+   through `task_start` alone, which hands on the span of whoever starts it: never with
+   `tokio::spawn`, `spawn_blocking`, `thread::spawn` or another `.spawn(…)`. Every method of
+   `AccountService` and `SyncService` but the private ones carries
+   `#[tracing::instrument(parent = &self.span, …)]`, and every method of `KernelRequests`'
+   `Filesystem` opens with `let _span = self.span.enter();`. So each line of an account's work
+   names the account ([docs/design/README.md](docs/design/README.md), "The log").
 
-Test code is exempt from rules 3 and 7. `k1drive-cloud`, `k1drive-oauth`, `k1drive-onedrive` and
+Test code is exempt from rules 3, 7 and 9. `k1drive-cloud`, `k1drive-oauth`, `k1drive-onedrive` and
 `k1drive-tree` know nothing of the daemon; the compiler keeps that order. A technical limit you
 cannot remove gets an entry in [docs/limitations/](docs/limitations/README.md); what a change in the
 code could remove is an issue.

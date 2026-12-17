@@ -95,6 +95,9 @@ start.
 
 The package's scripts start the daemon as at login after an install or an upgrade (§4).
 
+**Its log** goes to the journal: the unit sets no `StandardOutput=` or `StandardError=`, and the
+daemon writes each line with its priority ([README.md](README.md), "The log").
+
 **A stop stays stopped.** Nothing starts a stopped daemon by itself: no path unit, no `Restart=`
 but on a failure. Only a client's call, the next login and the package's next install or upgrade
 do. When the daemon exits with a failure, systemd starts it again after 5 seconds, and the start

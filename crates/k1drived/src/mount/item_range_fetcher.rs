@@ -167,7 +167,7 @@ impl ItemRangeFetcher {
             tracing::warn!("item {item}: asked for {wanted} bytes at {from} and the answer of the cloud ended after {}", bytes.len());
             return Err(RangeRefusal::Failed { errno: libc::EIO });
         }
-        tracing::info!("{} bytes at {from} of item {item} came from the cloud in {} ms ({} ms to the answer)", bytes.len(), asked.elapsed().as_millis(), answered.as_millis());
+        tracing::debug!("{} bytes at {from} of item {item} came from the cloud in {} ms ({} ms to the answer)", bytes.len(), asked.elapsed().as_millis(), answered.as_millis());
         Ok(bytes)
     }
 

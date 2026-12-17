@@ -2881,6 +2881,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "k1drive-logging"
+version = "0.3.99"
+dependencies = [
+ "log",
+ "tracing",
+ "tracing-log",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "k1drive-oauth"
 version = "0.3.99"
 dependencies = [
@@ -2980,6 +2990,7 @@ dependencies = [
  "futures-util",
  "i-slint-backend-testing",
  "k1drive-dbus",
+ "k1drive-logging",
  "k1drive-reason",
  "k1drive-text",
  "k1drive-tree",
@@ -2992,7 +3003,6 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
- "tracing-subscriber",
  "url",
  "zbus",
 ]
@@ -3065,6 +3075,7 @@ dependencies = [
  "k1drive-dbus",
  "k1drive-fs",
  "k1drive-google-drive",
+ "k1drive-logging",
  "k1drive-oauth",
  "k1drive-onedrive",
  "k1drive-proxy",

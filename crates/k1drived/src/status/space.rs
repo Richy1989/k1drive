@@ -87,7 +87,7 @@ impl LocalSpace {
             if task.is_none() {
                 if let Ok(runtime) = tokio::runtime::Handle::try_current() {
                     let (kick, state, measure, at) = (Arc::clone(&self.kick), self.state.clone(), Arc::clone(&self.measure), Arc::clone(&self.at));
-                    *task = Some(runtime.spawn(walker(kick, state, measure, at)));
+                    *task = Some(crate::task_start::task_on(&runtime, walker(kick, state, measure, at)));
                 }
             }
         }
@@ -110,7 +110,7 @@ async fn walker(kick: Arc<Notify>, state: SyncStateHandle, measure: Measure, at:
         } else {
             let walked = crate::panic::lock(&at).clone().unwrap_or_else(|| std::path::PathBuf::from(&root));
             let measure = Arc::clone(&measure);
-            match tokio::task::spawn_blocking(move || measure(&walked)).await {
+            match crate::task_start::blocking(move || measure(&walked)).await {
                 Ok(bytes) => bytes,
                 Err(e) => {
                     tracing::warn!("the walk measuring the folder's space failed: {e}");

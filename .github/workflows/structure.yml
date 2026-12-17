@@ -1,8 +1,9 @@
 # The guards that run on every pull request. Two run no test:
 #
 # - the structure rules (CONTRIBUTING.md, "The structure of the code"): the
-#   no tests in a source file, the order of the daemon's layers (the sizes are
-#   advice: listed, never a failure).
+#   no tests in a source file, the order of the daemon's layers, the locks, the
+#   tests a module names, the account's work in its span (the sizes are advice:
+#   listed, never a failure).
 #   scripts/check-structure.sh reads the files only: nothing is built;
 # - the links in the doc comments: rustdoc over the workspace, private items
 #   included, with a link that does not resolve as an error. This one builds

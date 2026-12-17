@@ -25,6 +25,7 @@ use crate::sync_tasks::access_mode_change::{self, StepsTowardsCloud};
 
 impl SyncService {
     /// The mode the folder follows now, as last published.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub fn mode(&self) -> Mode {
         self.view().wanted
     }
@@ -36,6 +37,7 @@ impl SyncService {
     ///
     /// The accounts manager calls this once before the folder is restored, with the mode
     /// the account starts in: nothing is up then, so the folder only takes the mode.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub async fn follow_mode(&self, mode: Mode) {
         // Inside the second door: no task of the sync is stopped for a switch.
         let mut held = self.hold_folder().await;
@@ -141,12 +143,13 @@ impl SyncService {
     ///    `config.toml` names a drive now.
     ///
     /// Called by [`watch_account`] and by nobody else.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(super) async fn follow_account(&self, snapshot: &AccountSnapshot) {
         // 1: the mode.
         self.follow_mode(snapshot.mode).await;
         // 2: what of the account holds the sending of a running sync. `config.toml` is read off the runtime.
         let persist = self.wiring.persist.clone();
-        let standing = tokio::task::spawn_blocking(move || persist.store.write_standing(&persist.account)).await.ok().flatten();
+        let standing = crate::task_start::blocking(move || persist.store.write_standing(&persist.account)).await.ok().flatten();
         let holds = decide_account_holds(snapshot, standing.as_ref());
         let now = self.clock.now();
         // The handles of the running sync, taken under the folder's lock and used without it.

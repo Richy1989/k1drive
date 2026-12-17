@@ -526,7 +526,7 @@ impl ItemDownloader {
             if let Some(waiter) = waiter {
                 let _ = waiter.send(Err(THROTTLE_WAIT_ERRNO));
                 let downloader = Arc::clone(self);
-                self.runtime.spawn(async move { downloader.tell_throttle_refusal(file.item).await });
+                crate::task_start::task_on(&self.runtime, async move { downloader.tell_throttle_refusal(file.item).await });
             }
             return;
         }
@@ -540,7 +540,7 @@ impl ItemDownloader {
         // its first line still says its download is over.
         let running = RunningDownload { download_states: Arc::clone(&self.download_states), run: Arc::clone(&run) };
         let downloader = Arc::clone(self);
-        let task = self.runtime.spawn(async move {
+        let task = crate::task_start::task_on(&self.runtime, async move {
             let running = running;
             let (end, end_announcement) = downloader.run_download(&file, &asker, &running.run, unfinished_file).await;
             if let Some(answer) = answer {
@@ -652,7 +652,7 @@ impl ItemDownloader {
         // held: the landing's job, under the tree lock, waits for no file to reach the
         // disk, and a copy that has its name after a power loss has its marks too.
         let (to_sync, cloud_item_id, content) = (Arc::clone(&staged), file.cloud_item.item_id.clone(), file.content.clone());
-        let synced = tokio::task::spawn_blocking(move || {
+        let synced = crate::task_start::blocking(move || {
             k1drive_fs::placeholder::set_mtime(&to_sync, to_content_time(&content))?;
             write_whole_copy_marks(&to_sync, cloud_item_id.as_str(), &content)?;
             to_sync.sync_all()

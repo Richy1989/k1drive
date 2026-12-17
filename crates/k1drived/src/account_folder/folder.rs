@@ -436,7 +436,7 @@ impl Stopped<'_> {
         match (kept, self.folder.record_mut()) {
             (Some(kept), Some(record)) => record.kept.parts = Some(kept),
             // No folder is recorded to keep them: their mount is stopped where a thread may be joined.
-            (Some(kept), None) => drop(tokio::task::spawn_blocking(move || drop(kept))),
+            (Some(kept), None) => drop(crate::task_start::blocking(move || drop(kept))),
             (None, _) => {}
         }
     }
@@ -490,7 +490,7 @@ impl SyncChangeTask {
             tracing::error!("a start or a stop of the folder's sync begins while another runs");
         }
         let left = Arc::clone(&self.left);
-        let task = tokio::spawn(async move {
+        let task = crate::task_start::task(async move {
             let answer = work.await;
             *crate::panic::lock(&left) = Some(answer);
             drop(gate);
@@ -565,6 +565,7 @@ impl Drop for HeldFolder<'_> {
 impl SyncService {
     /// The second door ([`HeldFolder`]): takes the folder's state for writing and leaves
     /// its sync running. Nothing is told to stop.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(super) async fn hold_folder(&self) -> HeldFolder<'_> {
         let folder = self.folder.write().await;
         let was_writable = folder.mount().is_some_and(|mount| mount.access_mode_switch().is_read_write());
@@ -585,6 +586,7 @@ impl SyncService {
     /// the sync was dropped while it waited. What the stopped sync keeps — the store, the
     /// mount, still served — goes into the folder's record, whole (`Kept::parts`): the
     /// folder shows its names while no sync runs, and the next start is given them back.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(super) async fn change(&self) -> Stopped<'_> {
         // Told to stop, and gone from the view in the same breath: from here on no reader takes the sync for
         // running, also when this change is cut before it has the lock. The token is cancelled BEFORE the lock is
@@ -651,11 +653,12 @@ impl SyncService {
     /// service's own makes one change of the folder — which waits for the start or the stop, takes its answer
     /// into the state — and starts again what ran, so that the folder is as the cut caller found it. By a weak
     /// reference: nothing when the service is gone, or no runtime is left to run it.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(super) fn adopt_left_sync_change(&self) -> impl FnOnce() + Send + 'static {
         let (service, runtime) = (self.me.clone(), tokio::runtime::Handle::try_current());
         move || {
             let Ok(runtime) = runtime else { return };
-            runtime.spawn(async move {
+            crate::task_start::task_on(&runtime, async move {
                 let Some(service) = service.upgrade() else { return };
                 let mut stopped = service.change().await;
                 service.start_again(&mut stopped).await;
@@ -668,30 +671,35 @@ impl SyncService {
     /// keeps no open store to read its directories from.
     fn tell_desktop_to_read_folder_again(&self, folder: &Folder) {
         if let (Some(desktop_bus), Some(store), Some(record)) = (self.wiring.desktop_bus.clone(), folder.store(), folder.record()) {
-            tokio::spawn(crate::desktop::dirnotify::read_folder_again(desktop_bus, store, record.root.path.clone()));
+            crate::task_start::task(crate::desktop::dirnotify::read_folder_again(desktop_bus, store, record.root.path.clone()));
         }
     }
 
     /// What the folder is, as last published.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(super) fn view(&self) -> View {
         self.view.borrow().clone()
     }
 
     /// The folder this account's calls act on, up or not.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(super) fn record(&self) -> Option<Record> {
         self.view.borrow().record.clone()
     }
 
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(super) fn require_record(&self) -> Result<Record, super::SyncError> {
         self.record().ok_or(super::SyncError::NoRoot)
     }
 
     /// The sync running now, as far as a reader may reach it: the token that stops it.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(super) fn running(&self) -> Option<CancellationToken> {
         self.view.borrow().running().cloned()
     }
 
     /// The tree store of the recorded folder, as last published.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(super) fn tree_store(&self) -> Option<Store> {
         self.view.borrow().parts.as_ref().map(|parts| parts.store.clone())
     }

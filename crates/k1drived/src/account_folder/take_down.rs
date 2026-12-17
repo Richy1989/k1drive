@@ -18,6 +18,7 @@ impl SyncService {
     /// The folder it had is not brought back: it is forgotten, and its tree store is
     /// gone. An account that was
     /// held back is held back again, and says why.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(crate) async fn unretire(&self) {
         let mut stopped = self.change().await;
         let folder = stopped.folder_mut();
@@ -46,6 +47,7 @@ impl SyncService {
     /// calls: the window and `k1drivectl` read how many changes are unsent
     /// ([`count_unsent`](Self::count_unsent)) and show "N changes were not sent to
     /// the cloud and will stay only on this computer".
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub async fn unregister_root(&self) -> Result<(), SyncError> {
         self.forget(false).await.map(drop)
     }
@@ -62,6 +64,7 @@ impl SyncService {
     /// it (the rows below a held directory are in none). The bus's
     /// `UploadQueue.UnsentCount()` answers exactly this: the one member the window and
     /// `k1drivectl` read before `Folder.Unregister` and `Accounts.Remove`.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(crate) async fn count_unsent(&self) -> Result<u64, SyncError> {
         // The open store of the folder, whether or not its sync runs.
         if let Some(parts) = self.view().parts {
@@ -73,7 +76,7 @@ impl SyncService {
             return Ok(0);
         }
         let Some(tree_db) = self.sync_paths().map(|paths| paths.tree_db.clone()) else { return Ok(0) };
-        tokio::task::spawn_blocking(move || crate::sync_tasks::stop_order::count_unsent_of_closed_store(&tree_db))
+        crate::task_start::blocking(move || crate::sync_tasks::stop_order::count_unsent_of_closed_store(&tree_db))
             .await
             .map_err(|e| SyncError::Io(format!("the task counting what is unsent failed: {e}")))?
             .map(|unsent| unsent.count)
@@ -88,6 +91,7 @@ impl SyncService {
     /// switch is made for it from then on. An account with no folder is
     /// retired all the same. The answer is the folder that was forgotten: `None` for an
     /// account with no folder.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(crate) async fn retire(&self) -> Result<Option<PathBuf>, SyncError> {
         self.forget(true).await
     }
@@ -101,7 +105,7 @@ impl SyncService {
         // In a task of its own, all of it: from the moment the state says absent the rest runs to its end whoever
         // waits — the mount stopped with its write bits given back, the store's files removed, Baloo let in again.
         let Some(me) = self.me.upgrade() else { return Err(SyncError::Stopping) };
-        match tokio::spawn(async move { me.forget_to_the_end(retire).await }).await {
+        match crate::task_start::task(async move { me.forget_to_the_end(retire).await }).await {
             Ok(forgotten) => forgotten,
             Err(e) => Err(SyncError::Io(format!("the task forgetting the folder failed: {e}"))),
         }
@@ -140,11 +144,11 @@ impl SyncService {
         self.report.space.measure_at(None);
         let closed = match kept.parts {
             // In a task of its own: a caller that is cut does not leave a mount half stopped.
-            Some(parts) => tokio::spawn(crate::sync_tasks::stop_order::forget_folder(parts)).await.unwrap_or(TakeDownOutcome::StoreStillOpen),
+            Some(parts) => crate::task_start::task(crate::sync_tasks::stop_order::forget_folder(parts)).await.unwrap_or(TakeDownOutcome::StoreStillOpen),
             // No mount whose stop would give the write bits back.
             None => {
                 let root = record.root.clone();
-                let _ = tokio::spawn(async move { crate::sync_tasks::stop_order::forget_folder_without_mount(&root).await }).await;
+                let _ = crate::task_start::task(async move { crate::sync_tasks::stop_order::forget_folder_without_mount(&root).await }).await;
                 TakeDownOutcome::StoreClosed
             }
         };
@@ -189,11 +193,12 @@ impl SyncService {
     /// Removes the tree store's files: a forgotten folder's, or one left from a
     /// folder forgotten earlier when a new one is registered. Inside a change, once
     /// the folder is absent: no sync holds the store, and the change has let go of its own.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(super) async fn remove_tree_store(&self) {
         // Its pause goes with it.
         self.drop_pause().await;
         let Some(tree_db) = self.sync_paths().map(|paths| paths.tree_db.clone()) else { return };
-        if let Err(e) = tokio::task::spawn_blocking(move || remove_tree_files(&tree_db)).await {
+        if let Err(e) = crate::task_start::blocking(move || remove_tree_files(&tree_db)).await {
             tracing::warn!("the task removing the tree store failed: {e}");
         }
     }
@@ -236,12 +241,13 @@ impl SyncService {
     /// `FolderStartInput::take_down_report`. Called from the write-operation thread, it
     /// never blocks: it spawns [`take_folder_down_for_fault`](Self::take_folder_down_for_fault)
     /// on the service's runtime, with a weak reference to the service.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(super) fn take_down_report(self: &Arc<Self>) -> crate::mount::TakeDownReport {
         let service = Arc::downgrade(self);
         // The service's runtime, taken now: the report is called on the mount's write-operation thread, which has none.
         let runtime = tokio::runtime::Handle::current();
         Arc::new(move |cause| {
-            runtime.spawn(Self::take_folder_down_for_fault(service.clone(), cause));
+            crate::task_start::task_on(&runtime, Self::take_folder_down_for_fault(service.clone(), cause));
         })
     }
 
@@ -272,7 +278,7 @@ impl SyncService {
             let now = me.clock.now();
             let Some(up) = stopped.folder_mut().up_mut() else {
                 // Kept by a folder that is not up: there is no sync to say taken down.
-                drop(tokio::task::spawn_blocking(move || drop(kept)));
+                drop(crate::task_start::blocking(move || drop(kept)));
                 return;
             };
             let root = up.record.root.clone();
@@ -286,7 +292,7 @@ impl SyncService {
             me.let_go_of_activity().await;
             me.report.space.measure_at(None);
             // In a task of its own: a mount is not left half stopped.
-            let closed = tokio::spawn(crate::sync_tasks::stop_order::take_folder_down(kept)).await.unwrap_or(TakeDownOutcome::StoreStillOpen);
+            let closed = crate::task_start::task(crate::sync_tasks::stop_order::take_folder_down(kept)).await.unwrap_or(TakeDownOutcome::StoreStillOpen);
             // The next try, by the count; none while somebody still holds the store.
             let next_try_at = (closed == TakeDownOutcome::StoreClosed).then(|| me.clock.now().saturating_add(decide_retry_wait(tried).as_secs() as i64));
             if next_try_at.is_none() {
@@ -299,8 +305,8 @@ impl SyncService {
             // The folder's directories show the backing directory now: whoever lists one lists it again.
             if let Some(desktop_bus) = me.wiring.desktop_bus.clone() {
                 let folder = root.path.clone();
-                tokio::spawn(async move {
-                    if let Ok(directories) = tokio::task::spawn_blocking(move || crate::mount::list_directories(&folder)).await {
+                crate::task_start::task(async move {
+                    if let Ok(directories) = crate::task_start::blocking(move || crate::mount::list_directories(&folder)).await {
                         crate::desktop::dirnotify::read_again(&desktop_bus, directories).await;
                     }
                 });
@@ -372,6 +378,7 @@ impl SyncService {
     /// A bring-up of the folder panicked, saying `panic`: a defect of the daemon. The
     /// folder's sync is stopped and the folder is down, saying so, until `Refresh()` or
     /// the next start brings it up again.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(crate) async fn bring_up_panicked(&self, panic: &str) {
         let mut stopped = self.change().await;
         let folder = stopped.folder_mut();

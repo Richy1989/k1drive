@@ -203,7 +203,7 @@ impl Activity {
     /// [`record_blocking`](Self::record_blocking) on a blocking thread.
     pub(crate) async fn record(self: &Arc<Self>, events: Vec<Event>) {
         let this = Arc::clone(self);
-        if let Err(e) = tokio::task::spawn_blocking(move || this.record_blocking(events)).await {
+        if let Err(e) = crate::task_start::blocking(move || this.record_blocking(events)).await {
             tracing::warn!("the task recording activity failed: {e}");
         }
     }

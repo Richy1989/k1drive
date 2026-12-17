@@ -272,7 +272,7 @@ impl ThumbnailFiller {
             }
             let one = One { drive: Arc::clone(&self.drive), store: self.store.clone(), cache: self.cache.clone(), folder: self.root.path.clone() };
             let cancel = cancel.clone();
-            running.spawn(async move {
+            crate::task_start::task_in(&mut running, async move {
                 tokio::select! {
                     () = cancel.cancelled() => CandidateOutcome::NotSettled,
                     outcome = one.make(wanted) => outcome,
@@ -335,7 +335,7 @@ impl ThumbnailFiller {
             // A full batch may have more after it; a short one was the last.
             let next = marks.last().map(|last| last.item).filter(|_| limit > 0 && marks.len() >= limit);
             let (cache, folder) = (self.cache.clone(), self.root.path.clone());
-            let looked = tokio::task::spawn_blocking(move || -> std::io::Result<Vec<LocalItemId>> {
+            let looked = crate::task_start::blocking(move || -> std::io::Result<Vec<LocalItemId>> {
                 let mut missing = Vec::new();
                 for mark in marks {
                     if decide_cached_thumbnail(&find_cached_sizes(&cache, &folder.join(&mark.path))?) == CachedThumbnail::Missing {
@@ -377,8 +377,8 @@ impl ThumbnailFiller {
     /// turned on again, and every ten minutes ([`TIMER_PERIOD`]) in case a kick was missed,
     /// draining 200 thumbnails at a time until every candidate has been looked at. The
     /// first drain, and the timer's, look into the cache first ([`DrainCause`]).
-    pub(crate) fn spawn(self, kick: Arc<Notify>, cancel: CancellationToken) -> tokio::task::JoinHandle<()> {
-        tokio::spawn(async move {
+    pub(crate) fn start(self, kick: Arc<Notify>, cancel: CancellationToken) -> tokio::task::JoinHandle<()> {
+        crate::task_start::task(async move {
             // A timer of its own, which a kick does not start over: kicks come every
             // minute while the folder is listed.
             let mut timer = tokio::time::interval_at(tokio::time::Instant::now() + TIMER_PERIOD, TIMER_PERIOD);
@@ -427,7 +427,7 @@ impl One {
         let outcome = match fetched {
             Ok(Thumbnail::Image(bytes)) => {
                 let (cache, file, mtime) = (self.cache.clone(), self.folder.join(rel), content.mtime().0);
-                match tokio::task::spawn_blocking(move || write_thumbnail(&cache, &file, mtime, &bytes)).await {
+                match crate::task_start::blocking(move || write_thumbnail(&cache, &file, mtime, &bytes)).await {
                     Ok(Ok(())) => CandidateOutcome::Written,
                     Ok(Err(FillError::Undecodable(reason))) => {
                         tracing::warn!("no usable thumbnail for {}: {reason}", rel.display());

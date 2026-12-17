@@ -340,7 +340,7 @@ impl ListingCycle {
         if let Some(record) = record.filter(|record| record.store.account(&record.account).is_some_and(|account| account.drive_id.is_none())) {
             if let Some(drive) = crate::config::DriveId::new(id.as_str()) {
                 let record = record.clone();
-                let written = tokio::task::spawn_blocking(move || record.store.record_drive(&record.account, &drive)).await;
+                let written = crate::task_start::blocking(move || record.store.record_drive(&record.account, &drive)).await;
                 match written {
                     Ok(Ok(_)) => {}
                     Ok(Err(error)) => tracing::warn!("cannot record the account's drive in config.toml: {error}"),
@@ -471,7 +471,7 @@ impl ListingCycle {
         // A conflict whose kept copy is gone drops off by itself, a batch of them
         // looked over at each listing's end. The activity log asks the store itself.
         let activity = Arc::clone(&self.report.activity);
-        if let Err(error) = tokio::task::spawn_blocking(move || activity.prune()).await {
+        if let Err(error) = crate::task_start::blocking(move || activity.prune()).await {
             tracing::warn!("the task looking over the conflicts failed: {error}");
         }
         tracing::debug!("a {:?} listing ended: {} pages, {} changes, {} items read again", report.kind, report.pages, report.changes, report.read_again);

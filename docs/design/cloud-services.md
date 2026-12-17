@@ -525,10 +525,6 @@ listed, not changed.
   shown on this computer".
 - **The documents**: README, the user guide, `docs/limitations/`.
 
-One thing changes for whoever reads the journal: the log target `k1drive_graph` becomes
-`k1drive_onedrive`, with `k1drive_cloud` and `k1drive_oauth` beside it; the `RUST_LOG` line
-of the user guide and of `developing.md` follows.
-
 Google Drive's piece changed the sentences, the window, `k1drivectl` and the Dolphin plugin: each
 says the account's service and its company ([google-drive.md](google-drive.md) §7.7). The bus
 words, the product's names and `Folder.Source`'s `onedrive` stay.
@@ -600,4 +596,3 @@ secret: [google-drive.md](google-drive.md).
   them.
 - `mount.md`: §5's download reads `CloudDrive::read_content`; QuickXorHash is the OneDrive kind.
 - `accounts.md`: `service` in `config.toml`; sign-in through `CloudService` and `k1drive-oauth`.
-- `docs/user-guide.md`, `docs/developing.md`: the `RUST_LOG` line (§9).

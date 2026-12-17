@@ -583,6 +583,19 @@ async fn a_commit_that_finds_the_rows_changed_after_a_new_item_was_made_removes_
     assert_eq!((folder.cloud_paths(), folder.records()), (Vec::<String>::new(), vec![]));
 }
 
+/// The directory a step makes is removed here before its request leaves: the store refuses
+/// its record, the item having no row, and the step ends as one whose rows changed, with
+/// nothing sent.
+#[tokio::test]
+async fn a_write_refused_for_an_item_removed_meanwhile_ends_the_step_as_rows_changed() {
+    let (folder, step) = stage(StagedStep::MakeDirectory).await;
+    let item = step.item().local_item_id;
+    std::fs::remove_dir(folder.fixture.disk_path("new")).expect("the directory is removed from disk");
+    folder.fixture.write_rows(move |store| store.item_store().apply(&k1drive_tree::LocalVersionChange::Removed { item }));
+    assert_eq!(folder.run(step).await, StepOutcome::RowsChanged(RowsChangedFollowUp::CycleWanted));
+    assert_eq!((folder.count("POST", "children"), folder.records()), (0, vec![]));
+}
+
 #[tokio::test]
 async fn a_commit_that_finds_the_rows_changed_otherwise_asks_for_a_cycle() {
     let (folder, step) = stage(StagedStep::SendMove).await;

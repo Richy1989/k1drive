@@ -15,6 +15,8 @@ path = "src/main.rs"
 ashpd = { version = "0.13", default-features = false, features = ["tokio", "file_chooser", "open_uri", "raw_handle", "wayland"] }
 futures-util.workspace = true
 k1drive-dbus = { path = "../k1drive-dbus" }
+# The log: its lines on the standard error, a panic among them.
+k1drive-logging = { path = "../k1drive-logging" }
 # Why a change is kept back, and its group (`NotUploadedSummary()`), read as typed values.
 k1drive-reason = { path = "../k1drive-reason" }
 k1drive-text = { path = "../k1drive-text" }
@@ -37,7 +39,6 @@ slint = { version = "=1.19.1", default-features = false, features = [
 ] }
 tokio = { workspace = true, features = ["fs", "process"] }
 tracing.workspace = true
-tracing-subscriber.workspace = true
 url.workspace = true
 zbus.workspace = true
 

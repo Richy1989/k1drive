@@ -105,7 +105,7 @@ impl ItemInotifyBridge {
             let _ = self.page_cache.set(page_cache);
         }
         let (bridge, (id_sender, id)) = (Arc::clone(self), std::sync::mpsc::channel());
-        let started = std::thread::Builder::new().name("k1drive-announce".into()).spawn(move || {
+        let started = crate::task_start::thread(std::thread::Builder::new().name("k1drive-announce".into()), move || {
             // SAFETY: a system call that takes nothing and cannot fail.
             let _ = id_sender.send(unsafe { libc::gettid() } as u32);
             bridge.perform_queued();

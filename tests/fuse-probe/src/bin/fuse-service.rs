@@ -12,8 +12,8 @@
 //! then Google Drive's.
 //!
 //! The account's mode is the one `config.toml` in the state directory records, read-only at
-//! first; `--read-write` records read-write there before the folder comes up. `RUST_LOG` set,
-//! the daemon's log goes to the standard error.
+//! first; `--read-write` records read-write there before the folder comes up. The daemon's log
+//! goes to the standard error, as the daemon writes it, `RUST_LOG` or its default filter.
 //!
 //! The folder's: `register <path>`, `forget`, `refresh`, `hydrate <path>`, `dehydrate <path>`,
 //! `free-up <path>`, `free-up-space`, `pin <path>`, `unpin <path>`, `state <path>`,
@@ -54,9 +54,7 @@ async fn main() {
     let state = PathBuf::from(arguments.first().expect("a state directory"));
     let onedrive_address = arguments.iter().position(|a| a == "--onedrive").map(|at| arguments[at + 1].clone());
     let google_drive_address = arguments.iter().position(|a| a == "--google-drive").map(|at| arguments[at + 1].clone());
-    if std::env::var_os("RUST_LOG").is_some() {
-        tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env()).with_writer(std::io::stderr).with_ansi(false).init();
-    }
+    k1drive_logging::init();
     let mut own_onedrive = match (&onedrive_address, &google_drive_address) {
         (None, None) => Some(FakeOneDriveCommands::start().await),
         _ => None,

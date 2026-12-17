@@ -68,6 +68,14 @@ pub(crate) fn is_refused<T: std::fmt::Debug>(result: Result<T, TreeError>) -> bo
     matches!(&result, Err(TreeError::Refused(_))) || panic!("not refused: {result:?}")
 }
 
+/// The rule the code refused what would break.
+pub(crate) fn refused_for<T: std::fmt::Debug>(result: Result<T, TreeError>) -> crate::RowRefusalReason {
+    match result {
+        Err(TreeError::Refused(refusal)) => refusal.reason,
+        other => panic!("not refused: {other:?}"),
+    }
+}
+
 /// The schema refused it: a unique index or a check.
 pub(super) fn is_refused_by_schema<T: std::fmt::Debug>(result: Result<T, TreeError>) -> bool {
     matches!(&result, Err(TreeError::Sql(rusqlite::Error::SqliteFailure(e, _))) if e.code == rusqlite::ErrorCode::ConstraintViolation)

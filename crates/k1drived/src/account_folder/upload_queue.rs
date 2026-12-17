@@ -87,6 +87,7 @@ impl SyncService {
     /// `Changes(limit)`: the rows waiting to be uploaded, oldest first, at most
     /// `limit` (0 for all): (seq, kind, full path, state, bytes sent, bytes
     /// in all, reason, next try).
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub async fn upload_queue(&self, limit: u32) -> Result<Vec<Change>, SyncError> {
         let QueueSources { parts, answers, running, conditions, folder } = self.read_queue_sources()?;
         let limit = limit as usize;
@@ -110,6 +111,7 @@ impl SyncService {
     /// `NotUploaded()`: what stays on this computer and why, by path — what is never uploaded (a symlink, a file from elsewhere
     /// that is not downloaded, …) and the changes that need the user
     /// (blocked: a name the cloud refuses, the cloud full).
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub async fn not_uploaded(&self) -> Result<Vec<KeptBack>, SyncError> {
         let QueueSources { parts, answers, running, conditions, folder } = self.read_queue_sources()?;
         let kept_back = parts
@@ -127,6 +129,7 @@ impl SyncService {
 
     /// `NotUploadedSummary()`: what is kept back, one row per reason:
     /// (group, reason, count, bytes).
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(crate) async fn not_uploaded_summary(&self) -> Result<Vec<(String, String, u32, u64)>, SyncError> {
         let QueueSources { parts, answers, running, conditions, .. } = self.read_queue_sources()?;
         let summary = parts
@@ -142,6 +145,7 @@ impl SyncService {
 
     /// `NotUploadedFiles(reason, limit)`: the files kept back for `reason`,
     /// at most `limit` (0 for all), and how many there are.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub async fn not_uploaded_files(&self, reason: String, limit: u32) -> Result<(Vec<KeptBack>, u32), SyncError> {
         let QueueSources { parts, answers, running, conditions, folder } = self.read_queue_sources()?;
         let files = parts

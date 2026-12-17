@@ -25,6 +25,7 @@ impl SyncService {
     ///
     /// The start itself is `sync_tasks::start_order::start_folder_sync`'s, stage by stage; what
     /// it answers is put into the state, from where only a change takes it out.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(super) async fn start_sync(&self, stopped: &mut Stopped<'_>) {
         debug_assert!(stopped.folder().running().is_none(), "a sync runs inside a change");
         // The daemon's end reached the account: its folder's mount is stopped, or about to be, and nothing mounts it again.
@@ -44,7 +45,7 @@ impl SyncService {
         // account sets them by afterwards; `config.toml` is read off the runtime.
         let snapshot = self.wiring.account.snapshot();
         let persist = self.wiring.persist.clone();
-        let standing = tokio::task::spawn_blocking(move || persist.store.write_standing(&persist.account)).await.ok().flatten();
+        let standing = crate::task_start::blocking(move || persist.store.write_standing(&persist.account)).await.ok().flatten();
         let account_holds = decide_account_holds(&snapshot, standing.as_ref());
         let standing_holds = StandingSendingHolds {
             paused_until: decide_paused_until(self.running.stop()),
@@ -136,6 +137,7 @@ impl SyncService {
 
     /// A start of the folder at `root` was refused: why its sync does not run, written into the state
     /// ([`decide_refused_sync`]) and published as blocking trouble. The try the start was made as is over.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(super) fn refuse_start(&self, stopped: &mut Stopped<'_>, refusal: StartRefusal, root: &crate::folder::root::SyncRoot) {
         let now = self.clock.now();
         if let Some(up) = stopped.folder_mut().up_mut() {
@@ -152,10 +154,11 @@ impl SyncService {
     /// the walker measuring the folder — a kick starts
     /// it again. Only where no sync can start meanwhile: inside a change of the folder's
     /// state.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(super) async fn let_go_of_activity(&self) {
         self.report.space.stop();
         let report = self.report.clone();
-        if let Err(e) = tokio::task::spawn_blocking(move || report.activity.detach()).await {
+        if let Err(e) = crate::task_start::blocking(move || report.activity.detach()).await {
             tracing::warn!("the task letting go of the activity failed: {e}");
         }
     }
@@ -170,6 +173,7 @@ impl SyncService {
     /// A folder that is down because a bring-up failed is brought up here: this is the way
     /// back that does not wait for the next start. When that fails too, and for a folder
     /// that only waits (for a `source` that can be read), the refusal is `NotUp`, with why.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub async fn refresh(&self) -> Result<(), SyncError> {
         if self.view().down.is_none() {
             self.require_record()?;
@@ -241,6 +245,7 @@ impl SyncService {
 
     /// A cycle now, if a cloud folder is syncing (the network came back); the plan's
     /// task is woken too.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(crate) fn refresh_now(&self) {
         if self.nudge() {
             if let Some(parts) = self.view().parts {
@@ -251,6 +256,7 @@ impl SyncService {
 
     /// [`refresh_now`](Self::refresh_now); whether a sync was running to
     /// nudge.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(super) fn nudge(&self) -> bool {
         match self.view().poll {
             Some(poll) => {

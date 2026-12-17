@@ -83,7 +83,7 @@ impl AccountManager {
     /// while it waits: a daemon that stops meanwhile is not kept for it.
     pub(crate) fn restore_when_secret_service_is_there(self: &Arc<Self>) {
         if self.secret_store_awaited.borrow().is_some() {
-            tokio::spawn(Self::restore_after_wait(Arc::downgrade(self), self.secret_store()));
+            crate::task_start::task(Self::restore_after_wait(Arc::downgrade(self), self.secret_store()));
         }
     }
 

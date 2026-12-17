@@ -298,7 +298,7 @@ pub(crate) fn refuse(what: String) -> TreeError {
 }
 
 /// [`refuse`] for a rule a caller answers a program by: `reason` says which.
-fn refuse_for(reason: RowRefusalReason, text: String) -> TreeError {
+pub(crate) fn refuse_for(reason: RowRefusalReason, text: String) -> TreeError {
     TreeError::Refused(RowRefusal { reason, text })
 }
 

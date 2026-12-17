@@ -215,13 +215,16 @@ pub(super) struct KernelRequests {
     access_mode_switch: Arc<AccessModeSwitch>,
     interruptible_reads: Arc<InterruptibleReads>,
     runtime: tokio::runtime::Handle,
+    /// The span the mount is served in, the account's: every request is answered in it, so that
+    /// its lines name the account. fuser's own answers, to the requests left to it, are not.
+    span: tracing::Span,
 }
 
 impl KernelRequests {
     /// Made by `ItemMount::serve` over what the mount's build answered, with the reads
-    /// the mount's stop aborts.
+    /// the mount's stop aborts, in the span it serves the mount in.
     pub(super) fn new(requests: ItemKernelRequests, backing_directory: Arc<BackingDirectory>, access_mode_switch: Arc<AccessModeSwitch>, interruptible_reads: Arc<InterruptibleReads>, runtime: tokio::runtime::Handle) -> Self {
-        KernelRequests { requests: Arc::new(requests), backing_directory, access_mode_switch, interruptible_reads, runtime }
+        KernelRequests { requests: Arc::new(requests), backing_directory, access_mode_switch, interruptible_reads, runtime, span: tracing::Span::current() }
     }
 
     /// The errno of a request the folder never takes: `refusal` in a folder that takes
@@ -249,12 +252,13 @@ impl KernelRequests {
                 Err(errno) => reply.error(errno),
             }
         };
-        self.interruptible_reads.start(request, || self.runtime.spawn(read).abort_handle());
+        self.interruptible_reads.start(request, || crate::task_start::task_on(&self.runtime, read).abort_handle());
     }
 }
 
 impl Filesystem for KernelRequests {
     fn init(&mut self, _req: &Request, config: &mut KernelConfig) -> io::Result<()> {
+        let _span = self.span.enter();
         let _ = config.set_max_readahead(1 << 20);
         // The truncate to nothing comes with the open: a file that is not downloaded and is
         // overwritten whole is never downloaded first.
@@ -263,6 +267,7 @@ impl Filesystem for KernelRequests {
     }
 
     fn lookup(&self, req: &Request, parent: INodeNo, name: &OsStr, reply: ReplyEntry) {
+        let _span = self.span.enter();
         match self.requests.answer_lookup(to_local_item_id(parent), name, req.pid()) {
             Ok(answer) => reply.entry(&LookupAnswer::lifetime(&answer), answer.attributes(), Generation(0)),
             Err(errno) => reply.error(errno),
@@ -270,6 +275,7 @@ impl Filesystem for KernelRequests {
     }
 
     fn getattr(&self, _req: &Request, ino: INodeNo, fh: Option<FileHandle>, reply: ReplyAttr) {
+        let _span = self.span.enter();
         match self.requests.answer_getattr(to_local_item_id(ino), fh.map(to_fh)) {
             Ok(attributes) => reply.attr(&ATTRIBUTE_LIFETIME, &attributes),
             Err(errno) => reply.error(errno),
@@ -277,10 +283,12 @@ impl Filesystem for KernelRequests {
     }
 
     fn interrupt(&self, _req: &Request, unique: fuser::RequestId) {
+        let _span = self.span.enter();
         self.interruptible_reads.interrupt(unique.0);
     }
 
     fn open(&self, _req: &Request, ino: INodeNo, flags: OpenFlags, reply: ReplyOpen) {
+        let _span = self.span.enter();
         let node = to_local_item_id(ino);
         // Opening to write is a change of the folder.
         if flags.0 & libc::O_TRUNC != 0 {
@@ -292,7 +300,7 @@ impl Filesystem for KernelRequests {
                 Err(errno) => {
                     if errno.code() == THROTTLE_WAIT_ERRNO {
                         let requests = Arc::clone(&self.requests);
-                        self.runtime.spawn(async move { requests.tell_throttle_refusal(node).await });
+                        crate::task_start::task_on(&self.runtime, async move { requests.tell_throttle_refusal(node).await });
                     }
                     reply.error(errno)
                 }
@@ -302,13 +310,14 @@ impl Filesystem for KernelRequests {
             Ok(FileToFill::Nothing) => self.requests.queue_open_to_write(node, reply_to_open(reply)),
             Ok(FileToFill::Download(file)) => {
                 let (requests, reply) = (Arc::clone(&self.requests), reply_to_open(reply));
-                self.runtime.spawn(async move { requests.fill_and_open_to_write(node, file, reply).await });
+                crate::task_start::task_on(&self.runtime, async move { requests.fill_and_open_to_write(node, file, reply).await });
             }
             Err(errno) => reply.error(errno),
         }
     }
 
     fn read(&self, req: &Request, _ino: INodeNo, fh: FileHandle, offset: u64, size: u32, _flags: OpenFlags, _lock_owner: Option<LockOwner>, reply: ReplyData) {
+        let _span = self.span.enter();
         match self.requests.decide_read(to_fh(fh), offset, size) {
             Ok(ReadAnswer::Bytes(bytes)) => reply.data(&bytes),
             Ok(ReadAnswer::Range(range)) => self.fetch_on_runtime(req, range, RangeFetch::Range, reply),
@@ -318,6 +327,7 @@ impl Filesystem for KernelRequests {
     }
 
     fn write(&self, _req: &Request, _ino: INodeNo, fh: FileHandle, offset: u64, data: &[u8], _write_flags: WriteFlags, _flags: OpenFlags, _lock_owner: Option<LockOwner>, reply: ReplyWrite) {
+        let _span = self.span.enter();
         match self.requests.answer_write(to_fh(fh), offset, data) {
             Ok(written) => reply.written(written),
             Err(errno) => reply.error(errno),
@@ -325,10 +335,12 @@ impl Filesystem for KernelRequests {
     }
 
     fn flush(&self, _req: &Request, _ino: INodeNo, _fh: FileHandle, _lock_owner: LockOwner, reply: ReplyEmpty) {
+        let _span = self.span.enter();
         reply.ok();
     }
 
     fn fsync(&self, _req: &Request, _ino: INodeNo, fh: FileHandle, _datasync: bool, reply: ReplyEmpty) {
+        let _span = self.span.enter();
         match self.requests.answer_fsync(to_fh(fh)) {
             Ok(()) => reply.ok(),
             Err(errno) => reply.error(errno),
@@ -336,6 +348,7 @@ impl Filesystem for KernelRequests {
     }
 
     fn fsyncdir(&self, _req: &Request, ino: INodeNo, _fh: FileHandle, _datasync: bool, reply: ReplyEmpty) {
+        let _span = self.span.enter();
         match self.requests.answer_fsyncdir(to_local_item_id(ino)) {
             Ok(()) => reply.ok(),
             Err(errno) => reply.error(errno),
@@ -346,12 +359,14 @@ impl Filesystem for KernelRequests {
     /// `ENOTTY`, the answer of one that does not apply to the file (`isatty` asks it to see
     /// whether a file is a terminal). The kernel asks each one: it keeps no answer.
     fn ioctl(&self, _req: &Request, _ino: INodeNo, _fh: FileHandle, _flags: IoctlFlags, _cmd: u32, _in_data: &[u8], _out_size: u32, reply: ReplyIoctl) {
+        let _span = self.span.enter();
         reply.error(Errno::ENOTTY);
     }
 
     /// A file here is always ready: after `ENOSYS` the kernel answers every poll of this
     /// mount so by itself, as it does for a filesystem with no poll of its own.
     fn poll(&self, _req: &Request, _ino: INodeNo, _fh: FileHandle, _ph: PollNotifier, _events: PollEvents, _flags: PollFlags, reply: ReplyPoll) {
+        let _span = self.span.enter();
         reply.error(Errno::ENOSYS);
     }
 
@@ -359,15 +374,18 @@ impl Filesystem for KernelRequests {
     /// fallocate of this mount `EOPNOTSUPP` by itself, and `posix_fallocate` then writes
     /// the range through `write` as any other write.
     fn fallocate(&self, _req: &Request, _ino: INodeNo, _fh: FileHandle, _offset: u64, _length: u64, _mode: i32, reply: ReplyEmpty) {
+        let _span = self.span.enter();
         reply.error(Errno::ENOSYS);
     }
 
     fn release(&self, _req: &Request, _ino: INodeNo, fh: FileHandle, _flags: OpenFlags, _lock_owner: Option<LockOwner>, _flush: bool, reply: ReplyEmpty) {
+        let _span = self.span.enter();
         self.requests.answer_release(to_fh(fh));
         reply.ok();
     }
 
     fn opendir(&self, _req: &Request, ino: INodeNo, _flags: OpenFlags, reply: ReplyOpen) {
+        let _span = self.span.enter();
         match self.requests.answer_opendir(to_local_item_id(ino)) {
             Ok(fh) => reply.opened(to_file_handle(fh), FopenFlags::empty()),
             Err(errno) => reply.error(errno),
@@ -375,6 +393,7 @@ impl Filesystem for KernelRequests {
     }
 
     fn readdir(&self, _req: &Request, ino: INodeNo, fh: FileHandle, offset: u64, mut reply: ReplyDirectory) {
+        let _span = self.span.enter();
         let listed = match self.requests.answer_readdir(to_local_item_id(ino), to_fh(fh), offset as usize) {
             Ok(listed) => listed,
             Err(errno) => return reply.error(errno),
@@ -394,6 +413,7 @@ impl Filesystem for KernelRequests {
     }
 
     fn readdirplus(&self, _req: &Request, ino: INodeNo, fh: FileHandle, offset: u64, mut reply: ReplyDirectoryPlus) {
+        let _span = self.span.enter();
         let listed = match self.requests.answer_readdir(to_local_item_id(ino), to_fh(fh), offset as usize) {
             Ok(listed) => listed,
             Err(errno) => return reply.error(errno),
@@ -409,11 +429,13 @@ impl Filesystem for KernelRequests {
     }
 
     fn releasedir(&self, _req: &Request, _ino: INodeNo, fh: FileHandle, _flags: OpenFlags, reply: ReplyEmpty) {
+        let _span = self.span.enter();
         self.requests.answer_releasedir(to_fh(fh));
         reply.ok();
     }
 
     fn statfs(&self, _req: &Request, _ino: INodeNo, reply: ReplyStatfs) {
+        let _span = self.span.enter();
         match self.backing_directory.measure_space() {
             Ok(space) => reply.statfs(space.f_blocks, space.f_bfree, space.f_bavail, space.f_files, space.f_ffree, space.f_bsize as u32, LONGEST_NAME, space.f_frsize as u32),
             Err(error) => reply.error(to_errno(&error)),
@@ -421,6 +443,7 @@ impl Filesystem for KernelRequests {
     }
 
     fn access(&self, _req: &Request, _ino: INodeNo, mask: AccessFlags, reply: ReplyEmpty) {
+        let _span = self.span.enter();
         let refused = if mask.contains(AccessFlags::W_OK) { self.access_mode_switch.check_read_write() } else { Ok(()) };
         match refused {
             Ok(()) => reply.ok(),
@@ -429,6 +452,7 @@ impl Filesystem for KernelRequests {
     }
 
     fn getxattr(&self, _req: &Request, ino: INodeNo, name: &OsStr, size: u32, reply: ReplyXattr) {
+        let _span = self.span.enter();
         let value = match self.requests.answer_getxattr(to_local_item_id(ino), name) {
             Ok(value) => value,
             Err(errno) => return reply.error(errno),
@@ -441,6 +465,7 @@ impl Filesystem for KernelRequests {
     }
 
     fn listxattr(&self, _req: &Request, ino: INodeNo, size: u32, reply: ReplyXattr) {
+        let _span = self.span.enter();
         let names = match self.requests.answer_listxattr(to_local_item_id(ino)) {
             Ok(names) => names,
             Err(errno) => return reply.error(errno),
@@ -455,13 +480,14 @@ impl Filesystem for KernelRequests {
     }
 
     fn setattr(&self, req: &Request, ino: INodeNo, mode: Option<u32>, _uid: Option<u32>, _gid: Option<u32>, size: Option<u64>, _atime: Option<TimeOrNow>, mtime: Option<TimeOrNow>, _ctime: Option<SystemTime>, fh: Option<FileHandle>, _crtime: Option<SystemTime>, _chgtime: Option<SystemTime>, _bkuptime: Option<SystemTime>, _flags: Option<BsdFileFlags>, reply: ReplyAttr) {
+        let _span = self.span.enter();
         let (node, fh) = (to_local_item_id(ino), fh.map(to_fh));
         match (size, mtime, mode) {
             (Some(size), _, _) => match self.requests.decide_truncate(node, size) {
                 Ok(FileToFill::Nothing) => self.requests.queue_truncate(node, fh, size, reply_to_attributes(reply)),
                 Ok(fill @ FileToFill::Download(_)) => {
                     let (requests, reply) = (Arc::clone(&self.requests), reply_to_attributes(reply));
-                    self.runtime.spawn(async move { requests.fill_and_truncate(node, fh, size, fill, reply).await });
+                    crate::task_start::task_on(&self.runtime, async move { requests.fill_and_truncate(node, fh, size, fill, reply).await });
                 }
                 Err(errno) => reply.error(errno),
             },
@@ -480,11 +506,13 @@ impl Filesystem for KernelRequests {
     }
 
     fn mkdir(&self, req: &Request, parent: INodeNo, name: &OsStr, _mode: u32, _umask: u32, reply: ReplyEntry) {
+        let _span = self.span.enter();
         self.requests.queue_make(to_local_item_id(parent), name, MadeKind::Directory, false, req.pid(), reply_to_made_entry(reply))
     }
 
     /// Only a regular file is made: nothing else has a place in the cloud.
     fn mknod(&self, req: &Request, parent: INodeNo, name: &OsStr, mode: u32, _umask: u32, _rdev: u32, reply: ReplyEntry) {
+        let _span = self.span.enter();
         if mode & libc::S_IFMT != libc::S_IFREG {
             return reply.error(self.refuse_unsupported(Errno::EPERM));
         }
@@ -492,29 +520,35 @@ impl Filesystem for KernelRequests {
     }
 
     fn create(&self, req: &Request, parent: INodeNo, name: &OsStr, mode: u32, _umask: u32, _flags: i32, reply: ReplyCreate) {
+        let _span = self.span.enter();
         self.requests.queue_make(to_local_item_id(parent), name, MadeKind::FileOpenedForWriting, has_executable_bit(mode), req.pid(), reply_to_created(reply))
     }
 
     /// A symbolic link has nothing the cloud could hold: none is made.
     fn symlink(&self, _req: &Request, _parent: INodeNo, _name: &OsStr, _target: &Path, reply: ReplyEntry) {
+        let _span = self.span.enter();
         reply.error(self.refuse_unsupported(Errno::EPERM));
     }
 
     /// The cloud has no second name of a file: `EPERM`, as link(2) answers of a filesystem
     /// that makes no hard links.
     fn link(&self, _req: &Request, _ino: INodeNo, _newparent: INodeNo, _newname: &OsStr, reply: ReplyEntry) {
+        let _span = self.span.enter();
         reply.error(self.refuse_unsupported(Errno::EPERM));
     }
 
     fn unlink(&self, req: &Request, parent: INodeNo, name: &OsStr, reply: ReplyEmpty) {
+        let _span = self.span.enter();
         self.requests.queue_remove(to_local_item_id(parent), name, ItemKind::File, req.pid(), reply_to_done(reply))
     }
 
     fn rmdir(&self, req: &Request, parent: INodeNo, name: &OsStr, reply: ReplyEmpty) {
+        let _span = self.span.enter();
         self.requests.queue_remove(to_local_item_id(parent), name, ItemKind::Directory, req.pid(), reply_to_done(reply))
     }
 
     fn rename(&self, _req: &Request, parent: INodeNo, name: &OsStr, newparent: INodeNo, newname: &OsStr, flags: RenameFlags, reply: ReplyEmpty) {
+        let _span = self.span.enter();
         self.requests.queue_rename(to_local_item_id(parent), name, to_local_item_id(newparent), newname, to_rename_mode(flags), reply_to_done(reply))
     }
 
@@ -525,10 +559,12 @@ impl Filesystem for KernelRequests {
     /// reaches the backing file, whose marks the check at start reads, by this way. The
     /// marks of a backing file are written by the daemon alone, on the backing directory.
     fn setxattr(&self, _req: &Request, _ino: INodeNo, _name: &OsStr, _value: &[u8], _flags: i32, _position: u32, reply: ReplyEmpty) {
+        let _span = self.span.enter();
         reply.error(self.refuse_unsupported(Errno::ENOTSUP));
     }
 
     fn removexattr(&self, _req: &Request, _ino: INodeNo, _name: &OsStr, reply: ReplyEmpty) {
+        let _span = self.span.enter();
         reply.error(self.refuse_unsupported(Errno::ENOTSUP));
     }
 
@@ -536,6 +572,7 @@ impl Filesystem for KernelRequests {
     /// `read` and `write` here, as any program's, and the copy is uploaded as any written
     /// file. After `ENOSYS` the kernel asks no copy of this mount again.
     fn copy_file_range(&self, _req: &Request, _ino_in: INodeNo, _fh_in: FileHandle, _offset_in: u64, _ino_out: INodeNo, _fh_out: FileHandle, _offset_out: u64, _len: u64, _flags: CopyFileRangeFlags, reply: ReplyWrite) {
+        let _span = self.span.enter();
         reply.error(Errno::ENOSYS);
     }
 
@@ -544,6 +581,7 @@ impl Filesystem for KernelRequests {
     /// it of a file whose blocks are fewer than its size, as a file that is not downloaded).
     /// After `ENOSYS` the kernel asks no seek of this mount again.
     fn lseek(&self, _req: &Request, _ino: INodeNo, _fh: FileHandle, _offset: i64, _whence: i32, reply: ReplyLseek) {
+        let _span = self.span.enter();
         reply.error(Errno::ENOSYS);
     }
 }

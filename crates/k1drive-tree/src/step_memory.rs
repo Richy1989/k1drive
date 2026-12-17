@@ -82,9 +82,9 @@ use rusqlite::types::Value;
 use rusqlite::{Connection, Transaction};
 
 use crate::item_store::find_item;
-use crate::item_store::refuse;
+use crate::item_store::{refuse, refuse_for};
 use crate::model::{ContentVersion, Item, ItemPlace, LocalItemId, CloudItemReference};
-use crate::{TreeError, TreeStore};
+use crate::{RowRefusalReason, TreeError, TreeStore};
 
 /// What the steps remember, read through the reader.
 mod memory_reader;
@@ -583,9 +583,10 @@ fn take_away_what_is_gone(conn: &Connection, item: LocalItemId) -> Result<(), Tr
     Ok(())
 }
 
-/// [`change_memory`] for a fact that is written: refused for an id with no row.
+/// [`change_memory`] for a fact that is written: refused for an id with no row
+/// ([`RowRefusalReason::ItemGone`]).
 fn write_fact<T>(conn: &Connection, item: LocalItemId, change: impl FnOnce(&Item, &mut ItemMemory) -> Result<T, TreeError>) -> Result<T, TreeError> {
-    change_memory(conn, item, change)?.ok_or_else(|| refuse(format!("item {item} has no row: nothing is remembered of it")))
+    change_memory(conn, item, change)?.ok_or_else(|| refuse_for(RowRefusalReason::ItemGone, format!("item {item} has no row: nothing is remembered of it")))
 }
 
 /// A fact of an unsent change, learnt by a step planned from a row stamped `unsent_since`,
@@ -609,9 +610,9 @@ fn learn_of_unsent_change(row: &Item, memory: &mut ItemMemory, unsent_since: Opt
 
 /// [`StepMemory::remember_upload_session_opening`], inside the caller's transaction.
 pub(crate) fn remember_upload_session_opening(conn: &Connection, item: LocalItemId, place: &ItemPlace, now: i64) -> Result<OpeningTry, TreeError> {
-    for id in [item, place.parent_local_item_id] {
+    for (id, gone) in [(item, RowRefusalReason::ItemGone), (place.parent_local_item_id, RowRefusalReason::NoDirectory)] {
         if find_item(conn, id)?.is_none() {
-            return Err(refuse(format!("item {id} has no row: no opening of an upload session is kept for it")));
+            return Err(refuse_for(gone, format!("item {id} has no row: no opening of an upload session is kept for it")));
         }
     }
     // The first write of a new try: for the item, and for every item whose session's empty

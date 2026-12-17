@@ -53,18 +53,24 @@ empty folder. `stop` starts the installed daemon again.
 
 ```
 journalctl --user -u k1drived -f
+journalctl --user -u k1drived -p warning               # its warnings and errors alone
+journalctl --user -u k1drived --grep '\[Personal\]'    # the account labelled Personal
 ```
 
-For debug detail, run `systemctl --user edit k1drived`, add these lines, and run
-`systemctl --user restart k1drived`. Delete the lines the same way when you are done.
+Each line names its level, the account whose work it is by its label, and the module it comes
+from, and the journal keeps it at that priority ([design/README.md](design/README.md), "The
+log"). For debug detail, run
+`systemctl --user edit k1drived`, add these lines, and run `systemctl --user restart k1drived`.
+Delete the lines the same way when you are done.
 
 ```
 [Service]
-Environment=RUST_LOG=k1drived=debug,k1drive_onedrive=debug,k1drive_cloud=debug,k1drive_oauth=debug,k1drive_tree=debug
+Environment=RUST_LOG=warn,k1drive=debug,fuser=info
 ```
 
-The window logs to its terminal: quit it from its tray icon, then start `~/.local/bin/k1drive`
-in a terminal. The trial daemon of `try-on-host.sh` logs to `~/.k1drive-fuse-trial/daemon.log`.
+The window's log is in the journal of its unit:
+`journalctl --user -u 'app-io.github.kartas39.K1Drive@*' -f`. Started in a terminal, it writes
+there instead. The trial daemon of `try-on-host.sh` logs to `~/.k1drive-fuse-trial/daemon.log`.
 
 ## The Dolphin plugins
 
@@ -214,8 +220,9 @@ tests/fuse-probe/run.sh kio_trash                      # by name only; needs Qt 
   `google_drive` runs Google Drive's own cases over a fake Google Drive (`fake-google-drive`); the
   other groups run over the fake OneDrive. `cli` runs `k1drivectl`'s tests of a mounted folder.
 - **A failure:** the run fails when a scenario fails that `tests/fuse-probe/expected-to-fail.txt`
-  does not name. `SERVICE_LOG=debug` sets the daemon's log level, and `EVIDENCE_LOG_LINES=400` how
-  much of it a failed scenario prints.
+  does not name. `SERVICE_LOG=warn,k1drive=debug,fuser=info` sets the filter of the daemon's log
+  (its own default otherwise), and `EVIDENCE_LOG_LINES=400` how much of it a failed scenario
+  prints.
 - **Space:** the guest's disk, `tests/fuse-probe/target/disk.img`, takes 24 GiB. `VM_MEMORY` sets
   the guest's memory, 8G by default.
 

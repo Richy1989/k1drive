@@ -126,6 +126,7 @@ impl SyncService {
     /// routed to this account's folder. Changes nothing and opens no file: every path is
     /// asked of the folder's mount, which answers from the tree store and from the names in
     /// the folder under it.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub async fn menu_part(&self, paths: &[PathBuf]) -> Part {
         let service = self.service();
         let mut part = Part { service, taken: Vec::with_capacity(paths.len()), ..Part::default() };

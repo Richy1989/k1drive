@@ -471,13 +471,13 @@ name = "fuse-probe"
 version = "0.1.0"
 dependencies = [
  "futures-util",
+ "k1drive-logging",
  "k1drive-oauth",
  "k1drive-onedrive",
  "k1drive-proxy",
  "k1drived",
  "libc",
  "tokio",
- "tracing-subscriber",
  "url",
  "wiremock",
 ]
@@ -1048,6 +1048,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "k1drive-logging"
+version = "0.3.99"
+dependencies = [
+ "tracing",
+ "tracing-log",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "k1drive-oauth"
 version = "0.3.99"
 dependencies = [
@@ -1136,6 +1145,7 @@ dependencies = [
  "k1drive-dbus",
  "k1drive-fs",
  "k1drive-google-drive",
+ "k1drive-logging",
  "k1drive-oauth",
  "k1drive-onedrive",
  "k1drive-proxy",
@@ -1157,7 +1167,6 @@ dependencies = [
  "tokio-util",
  "toml",
  "tracing",
- "tracing-subscriber",
  "url",
  "wiremock",
  "xattr",

@@ -51,7 +51,7 @@ impl Account {
 
     async fn refresh_info(&self) {
         let service = Arc::clone(&self.service);
-        tokio::spawn(async move { service.refresh_account_info().await });
+        crate::task_start::task(async move { service.refresh_account_info().await });
     }
 
     /// The rules of a label (`config::check_label`); `InvalidArgs` otherwise.
@@ -212,7 +212,7 @@ pub(crate) async fn export(connection: &Connection, path: &ObjectPath<'_>, servi
     let iface = server.interface::<_, Account>(path).await?;
     // One `PropertiesChanged` for one change of the state, carrying every property it
     // changed: a client never reads `signed-out` with the name of the account that signed out.
-    Ok(tokio::spawn(async move {
+    Ok(crate::task_start::task(async move {
         while changes.changed().await.is_ok() {
             let current = changes.borrow_and_update().clone();
             let changed = find_changed(PROPERTIES, &previous, &current);

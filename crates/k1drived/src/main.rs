@@ -1,3 +1,11 @@
+//! `k1drived`, the program: its arguments, its log, and the daemon from its start to its exit.
+//! An error of its start (no session bus, the bus name taken, another k1drived on the
+//! configuration) is one line of the log at `error`, and the exit status 1.
+//!
+//! **Tested without the rest**, as a process (`tests/daemon_program.rs`):
+// test: an_unknown_argument_is_refused_with_the_usage
+// test: a_start_that_fails_is_one_line_at_error
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -8,21 +16,35 @@ use k1drived::cloud_service::ServiceEndpoints;
 use k1drived::daemon::stop;
 use k1drived::desktop::baloo::Baloo;
 use futures_util::FutureExt;
-use tracing_subscriber::EnvFilter;
 
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
+const USAGE: &str = "Usage: k1drived [--version]\n";
+
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    // The only argument there is; everything else is ignored, as it always was.
-    if std::env::args().nth(1).is_some_and(|arg| arg == "--version" || arg == "-V") {
-        use k1drive_dbus::version::{line, COMMIT, VERSION};
-        println!("{}", line("k1drived", VERSION, COMMIT));
-        return Ok(());
+async fn main() -> std::process::ExitCode {
+    match std::env::args().nth(1).as_deref() {
+        None => {}
+        Some("--version" | "-V") => {
+            use k1drive_dbus::version::{line, COMMIT, VERSION};
+            println!("{}", line("k1drived", VERSION, COMMIT));
+            return std::process::ExitCode::SUCCESS;
+        }
+        Some(other) => {
+            eprint!("k1drived: unknown argument {other}\n{USAGE}");
+            return std::process::ExitCode::from(2);
+        }
     }
-    tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
-        .init();
+    k1drive_logging::init();
+    // The daemon ends through `std::process::exit`; what comes back is the error its start ended
+    // with: no session bus, the bus name taken, another k1drived on the configuration.
+    let Err(error) = run().await;
+    tracing::error!("{error:#}");
+    std::process::ExitCode::FAILURE
+}
+
+/// The daemon, from its start to its exit.
+async fn run() -> anyhow::Result<std::convert::Infallible> {
     // Before anything is sent: from now on SIGTERM and SIGINT stop the
     // daemon through `stop`, not by themselves.
     let mut signals = stop::Signals::install()?;
@@ -58,9 +80,9 @@ async fn main() -> anyhow::Result<()> {
     let mut tasks = stop::Tasks::default();
     // Every account holds back by itself on a metered connection or on battery, as its
     // settings say (`conditions`). With no system bus it has nothing to follow, and ends.
-    tasks.spawn("the watcher of power and metering", stop::Need::WhileItCan, k1drived::conditions::watch(Arc::clone(&registry)));
+    tasks.keep("the watcher of power and metering", stop::Need::WhileItCan, k1drived::conditions::watch(Arc::clone(&registry)));
     // Every account's folder is brought up to date the moment the network is back.
-    tasks.spawn("the network's watcher", stop::Need::WhileItCan, k1drived::conditions::network::watch(Arc::clone(&registry)));
+    tasks.keep("the network's watcher", stop::Need::WhileItCan, k1drived::conditions::network::watch(Arc::clone(&registry)));
 
     tracing::info!("k1drived ready");
     let connection = daemon.connection;

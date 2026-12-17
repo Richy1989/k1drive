@@ -385,7 +385,7 @@ async fn the_first_drain_of_a_filler_looks_into_the_cache_whatever_woke_it() {
     std::fs::remove_file(w.cached("normal", "p.jpg")).unwrap();
 
     let (kick, stop) = (Arc::new(Notify::new()), CancellationToken::new());
-    let task = w.filler().spawn(Arc::clone(&kick), stop.clone());
+    let task = w.filler().start(Arc::clone(&kick), stop.clone());
     kick.notify_one();
     let made_again = tokio::time::timeout(Duration::from_secs(10), async {
         while !w.cached("normal", "p.jpg").is_file() {

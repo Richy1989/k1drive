@@ -100,7 +100,7 @@ impl Live {
     /// Starts the task; it ends when `cancel` does (the poller's token).
     pub fn start(ctx: LiveContext, timing: Timing, cancel: CancellationToken) -> Self {
         let wake = Arc::new(Notify::new());
-        let task = tokio::spawn(run(ctx, timing, Arc::clone(&wake), cancel));
+        let task = crate::task_start::task(run(ctx, timing, Arc::clone(&wake), cancel));
         Self { wake, task: Some(task) }
     }
 
@@ -173,7 +173,8 @@ async fn run(ctx: LiveContext, timing: Timing, wake: Arc<Notify>, cancel: Cancel
             End::Stopped => tracing::info!("the channel the cloud says its changes over is closed while the account's sync stops"),
             End::Lost(why) => {
                 if was_up {
-                    tracing::warn!("{why}; the poll carries on meanwhile");
+                    // The service ends a connection now and then: the poll covers it, and it opens again.
+                    tracing::info!("{why}; the poll carries on meanwhile");
                     dropped = true;
                 } else {
                     // Ended before it was up: a failure in a row, the backoff keeps growing.

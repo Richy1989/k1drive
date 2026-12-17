@@ -2,7 +2,7 @@ use k1drive_reason::Reason;
 
 use super::memory_row::read_memory;
 use super::*;
-use crate::item_store::tests::{is_refused, item, make_directory, make_file, place, reference, synced};
+use crate::item_store::tests::{is_refused, item, make_directory, make_file, place, reference, refused_for, synced};
 use crate::model::{ContentVersion, ItemVersion, LocalVersionChange};
 
 const ROOT: LocalItemId = LocalItemId::ROOT;
@@ -259,18 +259,20 @@ fn each_fact_is_forgotten_by_itself_and_the_last_takes_the_row() {
     forget_fact(&mut store, LocalItemId::new(99), StepFact::Refusal);
 }
 
-/// Nothing is remembered of an id with no row.
+/// Nothing is remembered of an id with no row: the refusal says the item is gone, or the
+/// directory a session is opened in.
 #[test]
 fn nothing_is_written_for_an_id_with_no_row() {
+    use crate::RowRefusalReason::{ItemGone, NoDirectory};
     let mut store = TreeStore::in_memory().unwrap();
     let file = make_file(&mut store, ROOT, "report");
     let (refusal, gone) = (refusal_of(&mut store, file, Reason::Forbidden), LocalItemId::new(99));
     let mut memory = store.step_memory();
-    assert!(is_refused(memory.remember_failed_try(gone, Some(1), &Reason::Network, None)));
-    assert!(is_refused(memory.remember_refusal(gone, Some(1), &refusal)));
+    assert_eq!(refused_for(memory.remember_failed_try(gone, Some(1), &Reason::Network, None)), ItemGone);
+    assert_eq!(refused_for(memory.remember_refusal(gone, Some(1), &refusal)), ItemGone);
     assert!(is_refused(memory.remember_refusal(ROOT, Some(1), &refusal)));
-    assert!(is_refused(memory.remember_upload_session_opening(gone, &place(ROOT, "report"), 10)));
-    assert!(is_refused(memory.remember_upload_session_opening(file, &place(gone, "report"), 10)));
+    assert_eq!(refused_for(memory.remember_upload_session_opening(gone, &place(ROOT, "report"), 10)), ItemGone);
+    assert_eq!(refused_for(memory.remember_upload_session_opening(file, &place(gone, "report"), 10)), NoDirectory);
     assert_eq!((count(&store, "step_memory"), count(&store, "upload_session_openings")), (0, 0));
 }
 

@@ -1,0 +1,23 @@
+[package]
+name = "k1drive-logging"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Where a K1Drive program's log lines go, and how they are written"
+
+# Only the programs depend on it, the daemon, the window and the VM suite's service; no library
+# crate does (docs/design/README.md, "The log").
+[dependencies]
+tracing.workspace = true
+tracing-subscriber.workspace = true
+# The target of a `log` crate's event (fuser's) as the event names it; in the build already, under
+# `tracing-subscriber`.
+tracing-log = "0.2"
+
+[dev-dependencies]
+# Tests only: an event of the `log` crate, as fuser writes one.
+log = "0.4"
+
+[lints]
+workspace = true

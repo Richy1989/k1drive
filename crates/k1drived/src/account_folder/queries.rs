@@ -14,6 +14,7 @@ impl SyncService {
     /// connection: a Forget waits, with a bound, until every clone of the store is let go
     /// of before it removes the files, this read's among them. Empty for an account with
     /// no folder and for a folder that keeps no open store.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(crate) async fn skipped(&self) -> Result<Vec<(String, String, String, String)>, SyncError> {
         let Some(record) = self.record() else { return Ok(Vec::new()) };
         let Some(parts) = self.view().parts else { return Ok(Vec::new()) };
@@ -29,9 +30,10 @@ impl SyncService {
     }
 
     /// `ActivityLog.Recent(limit)`: the newest `limit` events, newest first.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub async fn recent_activity(&self, limit: u32) -> Result<Vec<activity::Event>, SyncError> {
         let report = self.report.clone();
-        tokio::task::spawn_blocking(move || report.activity.recent(limit as usize))
+        crate::task_start::blocking(move || report.activity.recent(limit as usize))
             .await
             .map_err(|e| SyncError::Io(format!("the activity task failed: {e}")))?
             .map_err(|e| SyncError::Store(e.to_string()))
@@ -39,9 +41,10 @@ impl SyncService {
 
     /// `Conflicts.List()`: (time, original, the kept copy), newest first; one whose
     /// kept copy is gone is dropped on the way.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub async fn conflicts(&self) -> Result<Vec<k1drive_tree::ConflictRow>, SyncError> {
         let report = self.report.clone();
-        tokio::task::spawn_blocking(move || report.activity.conflicts())
+        crate::task_start::blocking(move || report.activity.conflicts())
             .await
             .map_err(|e| SyncError::Io(format!("the conflicts task failed: {e}")))?
             .map_err(|e| SyncError::Store(e.to_string()))
@@ -50,9 +53,10 @@ impl SyncService {
     /// `Conflicts.Dismiss(kept_path)`: the conflict comes off the list, and
     /// the file stays where it is. A path that names no conflict is refused
     /// with that path in the refusal.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(crate) async fn dismiss_conflict(&self, kept_copy: &str) -> Result<(), SyncError> {
         let (report, path) = (self.report.clone(), kept_copy.to_owned());
-        let removed = tokio::task::spawn_blocking(move || report.activity.dismiss(&path))
+        let removed = crate::task_start::blocking(move || report.activity.dismiss(&path))
             .await
             .map_err(|e| SyncError::Io(format!("the conflicts task failed: {e}")))?
             .map_err(|e| SyncError::Store(e.to_string()))?;
@@ -71,6 +75,7 @@ impl SyncService {
     /// Refused `NotInCloud` for an item with no id (not uploaded yet),
     /// `NotSignedIn` with no drive or no token, `Unreachable` when the cloud
     /// does not answer.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(crate) async fn web_url(&self, path: &Path) -> Result<String, SyncError> {
         // Never opened: an open through the mount would download the file.
         let status = match self.require_mount()?.files_interface().find_path_status(path).await {
@@ -84,6 +89,7 @@ impl SyncService {
 
     /// `Files.WebUrl` of the account's folder itself: the address of the page of the drive's
     /// root (`CloudDrive::read_root_web_page`), as [`web_url`](Self::web_url).
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(crate) async fn root_web_url(&self) -> Result<String, SyncError> {
         let reg = self.require_record()?;
         let drive = self.drive().ok_or(SyncError::NotSignedIn)?;
@@ -101,6 +107,7 @@ impl SyncService {
     /// answers: opening the file instead would start its download, and
     /// `ItemState` on a FIFO inside the folder parked the D-Bus dispatch task
     /// forever.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub async fn item_state(&self, path: &Path) -> String {
         const NOT_MANAGED: &str = "not-managed";
         let Some(reg) = self.record() else {
@@ -109,7 +116,7 @@ impl SyncService {
         let path = path.to_path_buf();
         // `canonicalize` and `getxattr` are blocking syscalls
         // and do not belong on the zbus dispatch task.
-        tokio::task::spawn_blocking(move || {
+        crate::task_start::blocking(move || {
             let Ok(canonical) = std::fs::canonicalize(&path) else {
                 return NOT_MANAGED.to_owned();
             };

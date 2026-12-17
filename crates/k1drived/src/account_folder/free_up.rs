@@ -29,6 +29,7 @@ impl SyncService {
     /// waiting to be uploaded, `NotHydrated` for one that is being downloaded, and `InUse`
     /// for one that could not be freed after all. The mount decides ([`FreeUpDecision`]);
     /// this says its decision as a refusal.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub async fn dehydrate(&self, path: &Path) -> Result<(), SyncError> {
         let mount = self.require_mount()?;
         let files = mount.files_interface();
@@ -52,6 +53,7 @@ impl SyncService {
     /// this device, a download is filling, or that holds a change not uploaded yet is left
     /// as it is and counted in [`FreedUp::pinned`]. What was freed is one `freed` event for
     /// the folder, not one per file.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub async fn free_up_space(&self) -> Result<FreedUp, SyncError> {
         let reg = self.require_record()?;
         let freed = self.require_mount()?.files_interface().free_up_all().await?;
@@ -69,6 +71,7 @@ impl SyncService {
     /// change waiting to be uploaded (`NotUploaded`). `Files` asks every account whose
     /// folder a call's paths are in first, so that a call that spans accounts is refused as
     /// a whole or not at all.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub async fn check_free_up(&self, paths: &[PathBuf]) -> Result<(), SyncError> {
         let mount = self.require_mount()?;
         let files = mount.files_interface();
@@ -90,6 +93,7 @@ impl SyncService {
     /// A file below a path that a download is filling, or that holds a change not uploaded
     /// yet, is left and counted in [`FreedUp::pinned`]. One `freed` event per path that
     /// freed anything.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub async fn free_up(&self, paths: &[PathBuf]) -> Result<FreedUp, SyncError> {
         self.check_free_up(paths).await?;
         self.set_pins(paths, false).await?;

@@ -170,6 +170,8 @@ impl From<RegisterError> for SyncError {
 /// read, download, free-up and pin; the service asks the mount, and keeps what the bus
 /// shows of the answers.
 pub struct SyncService {
+    /// The account's span (`FolderAccount::span`): every method runs in it.
+    span: tracing::Span,
     /// What the service was made with: the registry, the account, its entry in `config.toml`,
     /// the drive, and the rest of [`Wiring`]. Never changed.
     wiring: Wiring,
@@ -239,6 +241,7 @@ pub struct SyncService {
 
 impl SyncService {
     /// The account's service, which never changes.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(crate) fn service(&self) -> crate::cloud_service::CloudService {
         self.wiring.persist.service
     }
@@ -247,6 +250,9 @@ impl SyncService {
     /// from now on. It is not one of the daemon's accounts until whoever made it adds it
     /// to the registry ([`registry::Registry::add`]).
     pub fn new(wiring: Wiring) -> Arc<Self> {
+        // What it starts here is the account's too.
+        let span = wiring.account.span();
+        let _span = span.enter();
         let settings = wiring.persist.store.account(&wiring.persist.account).map(|a| running::Settings::of(&a)).unwrap_or_default();
         let ignore = settings::configured_ignore(&wiring.persist);
         let published = settings::folder_settings(&settings, &crate::panic::read(&ignore));
@@ -277,7 +283,7 @@ impl SyncService {
                     }
                 }
             }),
-            totals: tokio::spawn(crate::status::totals::run(state.clone(), report.transfers.clone())).abort_handle(),
+            totals: crate::task_start::task(crate::status::totals::run(state.clone(), report.transfers.clone())).abort_handle(),
             report,
             state,
             folder: Arc::new(tokio::sync::RwLock::new(Folder::new())),
@@ -286,28 +292,33 @@ impl SyncService {
             sync_change: folder::SyncChangeTask::default(),
             restore_requests: Arc::new(crate::sync_parts::restore_requests::RestoreRequests::new()),
             me: me.clone(),
+            span: span.clone(),
             wiring,
         })
     }
 
     /// The account this is the folder of.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub fn id(&self) -> &crate::config::AccountId {
         &self.wiring.persist.account
     }
 
     /// The daemon's accounts, as their folders see each other.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub fn registry(&self) -> &Arc<registry::Registry> {
         &self.wiring.registry
     }
 
     /// The folder's account: its sign-in is part of the account's overall state
     /// (`status::overall`).
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub fn account(&self) -> &Arc<dyn crate::account::FolderAccount> {
         &self.wiring.account
     }
 
     /// The account's quota, which the uploads' space check reads and adjusts: the one
     /// `Account` serves.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub fn quota(&self) -> crate::account::quota::Quota {
         self.wiring.account.quota()
     }
@@ -330,11 +341,13 @@ impl SyncService {
         self.wiring.cloud.as_ref().map(|cloud| &cloud.paths)
     }
 
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub fn state(&self) -> &SyncStateHandle {
         &self.state
     }
 
     /// Where every download, free-up and step reports to.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub fn report(&self) -> &Report {
         &self.report
     }
@@ -347,34 +360,40 @@ impl SyncService {
 
     /// Every folder this account holds or records: the one it acts on, and
     /// the one `config.toml` names (held back, or being registered).
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(super) fn folders(&self) -> Vec<std::path::PathBuf> {
         let mut folders: Vec<std::path::PathBuf> = self.record().map(|record| record.root.path).into_iter().collect();
         folders.extend(self.persisted_root().map(|p| p.path));
         folders
     }
 
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(crate) fn root(&self) -> Option<SyncRoot> {
         self.record().map(|r| r.root)
     }
 
     /// The path of the folder this account acts on, up or not; none without one.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub fn folder_path(&self) -> Option<std::path::PathBuf> {
         self.root().map(|root| root.path)
     }
 
     /// `RootState` as published ([`published_state`]).
     #[cfg(test)]
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(crate) fn root_state(&self) -> String {
         published_state(&self.state.get()).to_owned()
     }
 
     /// `LastError` as published ([`published_error`]).
     #[cfg(test)]
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(crate) fn last_error(&self) -> String {
         published_error(&self.state.get())
     }
 
     /// The folder's mount, as last published: there from the folder's first sync on.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(crate) fn mount(&self) -> Option<Arc<crate::mount::ItemMount>> {
         self.view.borrow().parts.as_ref().map(|parts| Arc::clone(&parts.mount))
     }
@@ -386,6 +405,7 @@ impl SyncService {
     /// the desktop to be told; `None` for an account whose folder is not mounted. A second
     /// signal cuts the caller's wait (`crate::daemon::stop`): the work runs in a task of its
     /// own, which a caller that is cut leaves running until the process exits.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub async fn end_at_daemon_stop(&self) -> Option<std::path::PathBuf> {
         // Nothing starts this folder from here on, also when this call is cut before it has the folder's lock: a
         // `Refresh()` during the stop, the report of the mount that is being stopped, a change that starts
@@ -402,7 +422,7 @@ impl SyncService {
         // The view lets go of the parts: nothing of the bus reaches a mount that is being stopped.
         stopped.publish();
         // In a task of its own: a caller cut by a second signal leaves it running until the process exits.
-        if let Err(error) = tokio::spawn(crate::sync_tasks::stop_order::end_kept_folder_at_daemon_stop(kept)).await {
+        if let Err(error) = crate::task_start::task(crate::sync_tasks::stop_order::end_kept_folder_at_daemon_stop(kept)).await {
             tracing::warn!("the task ending the folder {} at the daemon's stop failed: {error}", path.display());
         }
         Some(path)
@@ -410,6 +430,7 @@ impl SyncService {
 
     /// `Writable`: whether the folder takes changes now, and what is changed in it is
     /// uploaded: its mount says (`AccessModeSwitch::is_read_write`).
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub fn writable(&self) -> bool {
         self.state.get().folder.writable
     }

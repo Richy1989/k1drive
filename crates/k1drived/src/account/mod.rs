@@ -228,6 +228,9 @@ pub trait FolderAccount: Send + Sync {
     /// Called by the folder, from the report it gave its sync
     /// (`FolderStartInput::unsent_count_report`), after every published plan.
     fn tell_unsent_count(&self, unsent: u64);
+    /// The account's span (`k1drive_logging::account_span`): the folder's own work is in it, so
+    /// that its lines name the account.
+    fn span(&self) -> tracing::Span;
 }
 
 impl FolderAccount for AccountService {
@@ -251,6 +254,10 @@ impl FolderAccount for AccountService {
         AccountService::drive_seen(self, drive);
     }
 
+    fn span(&self) -> tracing::Span {
+        self.span.clone()
+    }
+
     fn tell_unsent_count(&self, unsent: u64) {
         let shown = self.state.get().read_only_wish;
         if shown.is_none() && !self.config.account(&self.id).is_some_and(|account| account.read_only_wanted) {
@@ -267,7 +274,7 @@ impl FolderAccount for AccountService {
         if unsent == 0 {
             // In a task of its own: the plan's task, which calls this, never waits for the switch, which waits for it.
             if let (Some(service), Ok(runtime)) = (self.me.upgrade(), tokio::runtime::Handle::try_current()) {
-                runtime.spawn(async move { service.switch_to_read_only_when_sent().await });
+                crate::task_start::task_on(&runtime, async move { service.switch_to_read_only_when_sent().await });
             }
         }
     }
@@ -299,6 +306,9 @@ pub struct SignedOutHere<'a> {
 /// [`ConfigStore`].
 pub struct AccountService {
     id: AccountId,
+    /// The account's span (`k1drive_logging::account_span`): every method runs in it, and its
+    /// label is the account's.
+    span: tracing::Span,
     config: Arc<ConfigStore>,
     state: StateHandle,
     /// `account.json`: the cached name and quota, and what the last token was valid for.
@@ -357,6 +367,8 @@ impl AccountService {
         http: &HttpClient,
     ) -> Arc<Self> {
         let label = config.account(id).map(|a| a.label).unwrap_or_default();
+        // From its entry in `config.toml`, and given to its folder (`FolderAccount::span`).
+        let span = k1drive_logging::account_span(&label);
         let registration = config.app_registration(id);
         let service = config.account(id).map(|a| a.service).unwrap_or_default();
         // Read-only until startup has read what the last token was valid for.
@@ -374,6 +386,7 @@ impl AccountService {
         let service = Arc::new_cyclic(|me: &Weak<Self>| Self {
             me: me.clone(),
             id: id.clone(),
+            span,
             config,
             state,
             cache: paths.account_cache,
@@ -407,6 +420,7 @@ impl AccountService {
         service
     }
 
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub fn id(&self) -> &AccountId {
         &self.id
     }
@@ -414,6 +428,7 @@ impl AccountService {
     /// `Account.Mode`: the mode the account runs in (`docs/design/accounts.md` §10). Read-write only while
     /// `config.toml` says so, and its last token carried `Files.ReadWrite` and was seen to
     /// reach the drive recorded for it; [`recompute_mode`](Self::recompute_mode) keeps it.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub fn mode(&self) -> Mode {
         self.state.get().mode
     }
@@ -421,6 +436,7 @@ impl AccountService {
     /// The mode `config.toml` gives the account now, read again:
     /// the user's choice, which it runs in only when its token allows
     /// ([`mode`](Self::mode)). A file that cannot be read now reads as read-only.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub fn configured_mode(&self) -> Mode {
         self.config.write_standing(&self.id).map(|standing| standing.mode).unwrap_or_default()
     }
@@ -436,30 +452,36 @@ impl AccountService {
     }
 
     /// The account's folder, for the mode switch's question about waiting uploads.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub fn set_uploads(&self, uploads: Weak<dyn AccountFolder>) {
         *crate::panic::lock(&self.uploads) = Some(uploads);
     }
 
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub fn config(&self) -> &Arc<ConfigStore> {
         &self.config
     }
 
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub fn state(&self) -> &StateHandle {
         &self.state
     }
 
     /// The account's cloud drive service, which never changes.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub fn service(&self) -> CloudService {
         self.service
     }
 
     /// Access tokens for the cloud's callers.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub fn tokens(&self) -> &Arc<TokenManager> {
         &self.tokens
     }
 
     /// What the account's folder opens its drive with: on this account's tokens, through
     /// the service's client.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(crate) fn connection(&self) -> DriveConnection {
         self.connection.clone()
     }
@@ -605,6 +627,7 @@ impl AccountService {
     /// A folder's cycle saw the account's token reach `drive`, which is not the drive the folder
     /// was listed from: recorded, and the mode worked out again, so that a
     /// read-write account turns read-only rather than writing on as before.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(crate) fn drive_seen(&self, drive: &str) {
         self.record_live_drive(drive);
         self.recompute_mode();
@@ -644,6 +667,7 @@ impl AccountService {
     /// of the store (`SignInState::WaitingForSecretService`, `docs/design/accounts.md` §9.1).
     /// Its name, email and quota are the account cache's meanwhile, which needs no store.
     /// `startup` ends the wait once the store is there.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub fn wait_for_secret_service(&self) {
         let cached = crate::account::cache::load(&self.cache);
         self.state.update(|s| {
@@ -658,6 +682,7 @@ impl AccountService {
 
     /// Refused while the account waits for the Secret Service: what is asked needs the
     /// sign-in, which only the store holds. The sentence is the refusal's.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(crate) fn refuse_while_waiting(&self) -> Result<(), String> {
         match self.state.get().state {
             SignInState::WaitingForSecretService => Err(WAITING_FOR_SECRET_SERVICE.to_owned()),
@@ -667,6 +692,7 @@ impl AccountService {
 
     /// Whether the account was signed in when the daemon last knew: its cache, which a sign-in
     /// writes and a sign-out removes, is there.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(crate) fn was_signed_in(&self) -> bool {
         crate::account::cache::load(&self.cache).is_some()
     }
@@ -677,6 +703,7 @@ impl AccountService {
     /// meanwhile, as with no sign-in kept, with nothing of its cache; the cache stays for the
     /// restore (`docs/design/accounts.md` §9.1). One that waited for the store itself waits no
     /// more. A sign-in goes on as for any account signed out.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(crate) fn defer_restore(&self) {
         self.state.update(|s| {
             if s.state == SignInState::WaitingForSecretService {
@@ -691,6 +718,7 @@ impl AccountService {
     /// ([`wait_for_secret_service`](Self::wait_for_secret_service)), which this ends. Nothing is
     /// asked while `config.toml` names a store this version does not know: the account stays
     /// signed out, and `Accounts.LastError` says why (`docs/design/accounts.md` §9).
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub async fn startup(self: &Arc<Self>) {
         if self.config.secret_store().kind().is_none() {
             return;
@@ -729,7 +757,7 @@ impl AccountService {
                     }
                 });
                 let this = Arc::clone(self);
-                tokio::spawn(async move { this.refresh_account_info().await });
+                crate::task_start::task(async move { this.refresh_account_info().await });
             }
             Ok(false) => {
                 crate::account::cache::remove(&self.cache);
@@ -742,9 +770,12 @@ impl AccountService {
         }
     }
 
-    /// `Account.SetLabel`: the rules of `config::check_label`, `InvalidLabel` otherwise.
+    /// `Account.SetLabel`: the rules of `config::check_label`, `InvalidLabel` otherwise. The
+    /// lines from now on name the account by its new label.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub fn set_label(&self, label: &str) -> Result<(), AccountError> {
         let label = self.config.set_label(&self.id, label)?;
+        self.span.record("label", label.as_str());
         self.state.update(|s| s.label = label);
         Ok(())
     }

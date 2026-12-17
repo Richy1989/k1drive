@@ -41,6 +41,7 @@ use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use tokio::time::Instant;
+use tracing::Instrument;
 
 /// The pool's size when an account starts.
 pub const START: usize = 16;
@@ -507,6 +508,7 @@ impl TransferPool {
         let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
         inner.unblock_armed = true;
         let me = self.me.clone();
+        // In the span of the request that was throttled, as its lines are.
         runtime.spawn(async move {
             loop {
                 let until = {
@@ -529,7 +531,7 @@ impl TransferPool {
                 pool.publish_now();
                 return;
             }
-        });
+        }.in_current_span());
     }
 
     /// Starts the task that publishes the throughput once a second, if it is not running.
@@ -541,6 +543,7 @@ impl TransferPool {
         let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
         inner.publishing = true;
         let me = self.me.clone();
+        // In the span of the transfer that started it, as its lines are.
         runtime.spawn(async move {
             loop {
                 tokio::time::sleep(PUBLISH_EVERY).await;
@@ -569,7 +572,7 @@ impl TransferPool {
                     return;
                 }
             }
-        });
+        }.in_current_span());
     }
 
     fn publish_now(&self) {

@@ -35,6 +35,7 @@ impl AccountService {
     ///   - a switch to read-write still waiting for its tokens is given up.
     /// - **To read-write while a wish for read-only is kept**: the wish is taken back
     ///   ([`take_read_only_wish_back`](Self::take_read_only_wish_back)); no sign-in.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub async fn set_mode(self: &Arc<Self>, mode: &str, force: bool) -> Result<String, ModeError> {
         let started = self.change_mode(mode, force, async |oauth| self.start_in_browser(oauth).await).await?;
         Ok(started.unwrap_or_default())
@@ -42,6 +43,7 @@ impl AccountService {
 
     /// [`set_mode`](Self::set_mode), whose sign-in, when the switch needs one, is with a device
     /// code: the code, where to enter it and how long it works; `None` when it needs none.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub async fn set_mode_with_device_code(self: &Arc<Self>, mode: &str, force: bool) -> Result<Option<UserCode>, ModeError> {
         self.offers_device_code().map_err(ModeError::Failed)?;
         self.change_mode(mode, force, async |oauth| Self::start_with_device_code(oauth).await).await
@@ -128,7 +130,7 @@ impl AccountService {
         };
         let attempt = SignInAttempt { attempt, cancel: cancel_rx, generation };
         let this = Arc::clone(self);
-        tokio::spawn(async move { this.finish_read_write(attempt).await });
+        crate::task_start::task(async move { this.finish_read_write(attempt).await });
         Ok(Some(told))
     }
 
@@ -299,6 +301,7 @@ impl AccountService {
     /// answers how many are unsent at that moment), then the token. A change made here between the plan's
     /// reading and the hold stays here unsent, under the hold, as after a forced switch:
     /// the switch is not put off again for it. Nothing for an account with no wish.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(crate) async fn switch_to_read_only_when_sent(&self) {
         // The mode is written only while the wish still stands, in the one update of `config.toml` that forgets it:
         // a wish the user took back a moment ago switches nothing.
@@ -381,7 +384,7 @@ impl AccountService {
                     // In a task of its own: the call that asked for the switch does not wait for a request that hangs.
                     // The folder by a weak reference: the wait keeps no folder alive.
                     let folder = Arc::downgrade(uploads);
-                    tokio::spawn(async move { service.give_write_token_up_when_sent(folder).await });
+                    crate::task_start::task(async move { service.give_write_token_up_when_sent(folder).await });
                 }
                 return;
             }
@@ -435,6 +438,7 @@ impl AccountService {
     /// access token"): a token that can change nothing, whatever the
     /// account's mode.
     #[cfg(feature = "dev-tools")]
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(crate) async fn read_only_token(&self) -> Result<String, AuthError> {
         self.tokens.read_only_token().await
     }
@@ -446,6 +450,7 @@ impl AccountService {
     /// `Files.ReadWrite`. The token itself is then asked which drive it reaches
     /// (`GET /me/drive`): another than the listed one refuses it
     /// `WritesNotAllowed`, and turns the account read-only.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub async fn read_write_token(&self) -> Result<String, ModeError> {
         self.refuse_while_waiting().map_err(ModeError::Failed)?;
         let Some(drive) = self.exportable_drive() else {

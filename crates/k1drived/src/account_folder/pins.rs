@@ -16,6 +16,7 @@ impl SyncService {
     /// written first and the downloads follow, so a crash in between loses nothing: the
     /// next sweep finds them. Every path is checked before any is pinned: one outside the
     /// folder, or one cloud has no item for, refuses the call.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub async fn pin(&self, paths: &[PathBuf]) -> Result<u32, SyncError> {
         self.check_pinnable(paths).await?;
         self.set_pins(paths, true).await
@@ -25,6 +26,7 @@ impl SyncService {
     /// on its own: each path is an item of the folder. `Files` asks every account whose
     /// folder a call's paths are in first, so that a call that spans accounts is refused
     /// as a whole or not at all.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub async fn check_pinnable(&self, paths: &[PathBuf]) -> Result<(), SyncError> {
         let mount = self.require_mount()?;
         for path in paths {
@@ -40,12 +42,14 @@ impl SyncService {
     /// folder stays pinned, and the path and what is under it are not kept. A folder is
     /// let go whole: a pin or an exception below it comes off. Every path is checked
     /// before any mark changes.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub async fn unpin(&self, paths: &[PathBuf]) -> Result<u32, SyncError> {
         self.check_pinnable(paths).await?;
         self.set_pins(paths, false).await
     }
 
     /// Makes a pin hold for each path, or not; how many paths a mark changed for.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(super) async fn set_pins(&self, paths: &[PathBuf], pinned: bool) -> Result<u32, SyncError> {
         let mount = self.require_mount()?;
         let mut changed = 0;
@@ -72,6 +76,7 @@ impl SyncService {
     /// state. Called after a start of the folder's sync and after every change of a pin
     /// made through the bus; what a listing changes of the pins is published by the plan's
     /// task with its round.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(super) async fn show_pins(&self, mount: &ItemMount) {
         let pinned = mount.files_interface().count_pins().await;
         self.state.update_if_changed(|s| {

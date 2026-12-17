@@ -264,6 +264,24 @@ fn an_upload_ends_by_what_came_of_its_step_case_by_case() {
     }
 }
 
+/// A step whose item the person removed meanwhile: the store refuses its failed try, the item
+/// having no row, and nothing is kept of it — neither by the store nor by the task — and its
+/// upload stops.
+#[test]
+fn a_step_of_an_item_removed_meanwhile_keeps_nothing() {
+    let fixture = ItemFixture::new();
+    let step = send_content(unsent(999, 7));
+    let settlement = decide_step_settlement(&step, &transient(), 0, NOW);
+    assert!(matches!(settlement.memory[..], [MemoryWrite::FailedTry { .. }]), "{settlement:?}");
+    let settlements = vec![settlement.clone()];
+    let written = fixture.write_rows(move |store| write_step_settlements(store, &settlements, std::path::Path::new("/folder"), 0, false, NOW));
+    assert_eq!((written.kept(id(999)), written.unwritten_items.len()), (MemoryKept::VersionGone, 0));
+    let mut tries = LocalStepTries::default();
+    keep_unwritten_tries(&mut tries, &[(step, settlement.clone())], &written.unwritten_items, NOW);
+    assert!(tries.list_next_tries().is_empty());
+    assert_eq!(decide_upload_outcome(&transient(), &settlement, written.kept(id(999))), (k1drive_dbus::TransferOutcome::Stopped, None));
+}
+
 #[test]
 fn what_the_store_made_of_an_items_writes_is_a_failed_write_first() {
     let mut written = SettlementsWritten::none([id(1)].into());

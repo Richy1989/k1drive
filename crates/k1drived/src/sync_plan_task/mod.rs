@@ -648,7 +648,7 @@ impl SyncPlanTask {
             return;
         }
         let (task, stop) = (Arc::clone(self), stop.clone());
-        *kept_task = Some(tokio::spawn(async move {
+        *kept_task = Some(crate::task_start::task(async move {
             let cancellations = &task.parts.session_cancellations;
             // The next try of each kind, as its last round answered it.
             let mut next_tries: [Option<i64>; 3] = [None; 3];
@@ -770,7 +770,7 @@ impl SyncPlanTask {
         let is_stopping = parts.sending_holds.find((parts.clock)()) == Some(SendingHold::Stopping);
         if !is_stopping && written.iter().any(|row| row.kind == k1drive_tree::ActivityKind::Conflict) {
             let activity = Arc::clone(&parts.activity);
-            if let Err(error) = tokio::task::spawn_blocking(move || activity.prune()).await {
+            if let Err(error) = crate::task_start::blocking(move || activity.prune()).await {
                 tracing::warn!("the task that counts the conflicts ended: {error}");
             }
         }
@@ -917,11 +917,11 @@ impl SyncPlanTask {
         if matches!(step, SyncStep::Cloud(_)) {
             (self.parts.marks_announcer)(rows);
         }
-        let running = tokio::spawn((self.parts.step_runners.run_step)(step.clone()));
+        let running = crate::task_start::task((self.parts.step_runners.run_step)(step.clone()));
         self.parts.running_steps.keep_abort_handle(item, running.abort_handle());
         // Whatever ended the step's task, its outcome is handed over: a panic too.
         let (task, plan_count_at_start) = (Arc::clone(self), self.plan_count.load(Ordering::SeqCst));
-        tokio::spawn(async move {
+        crate::task_start::task(async move {
             let outcome = match running.await {
                 Ok(outcome) => Some(outcome),
                 Err(error) => decide_outcome_of_ended_task(error.is_cancelled(), format!("the step's task ended: {error}")),
@@ -950,13 +950,13 @@ impl SyncPlanTask {
         }
         let shown_items: Vec<LocalItemId> = started.iter().map(SyncStep::local_item_id).collect();
         tracing::debug!("{} ShowItem step(s) start as one job, of the items {shown_items:?}", shown_items.len());
-        let running = tokio::spawn((self.parts.step_runners.run_show_steps)(items));
+        let running = crate::task_start::task((self.parts.step_runners.run_show_steps)(items));
         for item in shown_items {
             self.parts.running_steps.keep_abort_handle(item, running.abort_handle());
         }
         // Whatever ended the task, an outcome of every step is handed over: a panic too.
         let (task, plan_count_at_start) = (Arc::clone(self), self.plan_count.load(Ordering::SeqCst));
-        tokio::spawn(async move {
+        crate::task_start::task(async move {
             let ended = match running.await {
                 // An outcome the runner did not answer is that of a step that did not run.
                 Ok(outcomes) => {
@@ -1027,7 +1027,9 @@ impl SyncPlanTask {
         for (step, outcome) in &ended {
             tracing::debug!("a step ended: {} of item {}: {}", step_choice::find_step_name(step), step.local_item_id(), step_settlement::describe_outcome(outcome));
             match outcome {
-                StepOutcome::NotRun(obstacle @ (StepObstacle::ContentChanged | StepObstacle::BackingFileMissing | StepObstacle::PlaceHeldOnDisk { .. })) => {
+                // The file changed while it was sent: the plan sends it again.
+                StepOutcome::NotRun(StepObstacle::ContentChanged) => tracing::debug!("a step of item {} did not run: the file changed while it was sent", step.local_item_id()),
+                StepOutcome::NotRun(obstacle @ (StepObstacle::BackingFileMissing | StepObstacle::PlaceHeldOnDisk { .. })) => {
                     tracing::warn!("a step of item {} did not run: {obstacle:?}", step.local_item_id());
                 }
                 StepOutcome::Failed(failure) => tracing::warn!("a step of item {} failed: {failure:?}", step.local_item_id()),

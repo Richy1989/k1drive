@@ -143,6 +143,7 @@ pub(super) async fn settle(accounts: Vec<Arc<AccountService>>) -> Vec<AccountId>
 impl AccountService {
     /// Starts a sign-in in the browser and returns the URL the user must open in a browser
     /// ([`begin`](Self::begin)).
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub async fn begin_sign_in(self: &Arc<Self>) -> Result<String, AccountError> {
         self.begin(async |oauth| self.start_in_browser(oauth).await).await
     }
@@ -150,6 +151,7 @@ impl AccountService {
     /// Starts a sign-in with a device code and returns the code, where to enter it and how
     /// long it works ([`begin`](Self::begin)): it ends as [`begin_sign_in`](Self::begin_sign_in)'s
     /// does.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub async fn begin_sign_in_with_device_code(self: &Arc<Self>) -> Result<UserCode, AccountError> {
         self.offers_device_code().map_err(AccountError::Failed)?;
         self.begin(async |oauth| Self::start_with_device_code(oauth).await).await
@@ -208,11 +210,12 @@ impl AccountService {
         drop(session);
         let attempt = SignInAttempt { attempt, cancel: cancel_rx, generation };
         let this = Arc::clone(self);
-        tokio::spawn(async move { this.finish_sign_in(attempt).await });
+        crate::task_start::task(async move { this.finish_sign_in(attempt).await });
         Ok(told)
     }
 
     /// An attempt in the browser with `oauth`, and the URL to open ([`authorize_url`](Self::authorize_url)).
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(super) async fn start_in_browser(&self, oauth: OAuthClient) -> Result<(Attempt, String), SignInFailure> {
         let browser = BrowserAttempt::bind(oauth, self.service).await?;
         let url = self.authorize_url(&browser);
@@ -242,6 +245,7 @@ impl AccountService {
     /// asks for `Files.ReadWrite` — its password asked for again, with its email
     /// filled in when it is known: from the state, `account.json`, or — after a sign-out,
     /// which forgets both — the `login_hint` `config.toml` keeps.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(super) fn authorize_url(&self, browser: &BrowserAttempt) -> String {
         if !(self.scopes().grants_writes)(browser.scope()) {
             return browser.picker_url();
@@ -261,6 +265,7 @@ impl AccountService {
     /// whether the browser has answered yet or not. If a callback already arrived and is
     /// being exchanged, that exchange is left to finish but its result is discarded: this
     /// bumps the generation, so the exchange's eventual commit sees itself superseded.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub async fn cancel_sign_in(&self) {
         let mut session = self.session.lock().await;
         session.generation += 1;
@@ -279,6 +284,7 @@ impl AccountService {
     /// begun or stored from then on — one under way is superseded by the sign-out, and one
     /// whose exchange ends later finds the account retired — then signed out as
     /// [`sign_out`](Self::sign_out) signs out.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub async fn retire(&self) -> Result<(), AccountError> {
         self.retired.store(true, std::sync::atomic::Ordering::SeqCst);
         self.sign_out().await?;
@@ -291,10 +297,12 @@ impl AccountService {
     /// account stays, so it signs in and changes its mode again. What `retire` did stays
     /// done: a sign-in that was under way is given up, and a sign-in that was deleted is
     /// gone.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(crate) fn unretire(&self) {
         self.retired.store(false, std::sync::atomic::Ordering::SeqCst);
     }
 
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(super) fn is_retired(&self) -> bool {
         self.retired.load(std::sync::atomic::Ordering::SeqCst)
     }
@@ -305,6 +313,7 @@ impl AccountService {
     /// When the secret store refuses the delete, this fails and the token stays. An account that
     /// was signed in stays signed in, as it was. One that was signing in is `signed-out` by
     /// then, its attempt given up: that does not wait for the secret store.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub async fn sign_out(&self) -> Result<(), AccountError> {
         self.refuse_while_waiting().map_err(AccountError::Failed)?;
         let _session = self.give_up_sign_in().await;
@@ -324,6 +333,7 @@ impl AccountService {
     /// The account stays held until the caller drops what this returns: no sign-in stores its
     /// token and no refresh starts meanwhile, so neither puts one in the store being left
     /// after the caller has chosen the other, nor reads one there and stores the next in the other.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub async fn sign_out_here(&self) -> SignedOutHere<'_> {
         let session = self.give_up_sign_in().await;
         let refreshing = self.tokens.forget_cached().await;
@@ -366,6 +376,7 @@ impl AccountService {
         });
     }
 
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub async fn refresh_account_info(&self) {
         if self.state.get().state != SignInState::SignedIn {
             return;
@@ -462,6 +473,7 @@ impl AccountService {
 
     /// Asks the cloud which drive this account is, and records it if none is recorded yet
     /// (§6.2: asked by another account's sign-in). The drive recorded.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub async fn learn_drive(&self) -> Result<DriveId, String> {
         let drive = self.drive.read_drive_id().await.map_err(|e| e.to_string())?;
         self.record_drive(&drive)
@@ -513,6 +525,7 @@ impl AccountService {
     /// Waits for the tokens — the browser and the exchange of its code, or the polls of a
     /// device code — without touching shared state: the caller decides whether the result
     /// still applies. The browser's request comes with them, still unanswered.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(super) async fn complete_sign_in(&self, attempt: SignInAttempt) -> Result<(TokenResponse, Option<Answer>), SignInFailure> {
         attempt.attempt.tokens(self.sign_in_timeout, attempt.cancel).await
     }
@@ -652,10 +665,12 @@ impl AccountService {
     /// `Err`: the secret store did not take the token, and the account is signed out.
     /// Keeps `secret` as the account's app registration's secret: a new account's, before its
     /// token is stored. Refused [`Refused::NotStored`] when the secret store does not take it.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(crate) async fn keep_client_secret(&self, secret: &str) -> Result<(), Refused> {
         self.secrets.store_client_secret(secret).await.map_err(|e| Refused::NotStored { detail: e.to_string() })
     }
 
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(crate) async fn start_signed_in(&self, signed_in: &SignedIn, asked: &'static str) -> Result<(), Refused> {
         let _session = self.session.lock().await;
         self.keep_sign_in(signed_in, asked).await

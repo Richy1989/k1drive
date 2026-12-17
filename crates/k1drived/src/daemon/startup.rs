@@ -75,7 +75,7 @@ pub async fn start_on(
     // Weak: a daemon that stops meanwhile is not kept for it.
     let taking = Arc::downgrade(&manager);
     let mut awaited = manager.secret_store_awaited();
-    tokio::spawn(async move {
+    crate::task_start::task(async move {
         // A store waited for is asked for the password once it is there.
         let _ = awaited.wait_for(|awaited| *awaited != Some(Missing::Store)).await;
         if let Some(manager) = taking.upgrade() {
@@ -89,7 +89,7 @@ pub async fn start_on(
     // Weak: a daemon that stops meanwhile is not kept for it.
     let cleaning = Arc::downgrade(&manager);
     let mut awaited = manager.secret_store_awaited();
-    tokio::spawn(async move {
+    crate::task_start::task(async move {
         let _ = awaited.wait_for(|awaited| *awaited != Some(Missing::Store)).await;
         if let Some(manager) = cleaning.upgrade() {
             // First: the directories of the accounts no one owns name what to delete there too.

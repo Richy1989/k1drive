@@ -86,7 +86,7 @@ impl std::fmt::Display for Died {
     }
 }
 
-/// The tasks the daemon runs beside its accounts, for its whole life: each one spawned
+/// The tasks the daemon runs beside its accounts, for its whole life: each one started
 /// here and kept, so that the end of one is seen.
 #[derive(Default)]
 pub struct Tasks {
@@ -94,9 +94,9 @@ pub struct Tasks {
 }
 
 impl Tasks {
-    /// Starts `task` as a task of its own.
-    pub fn spawn(&mut self, name: &'static str, need: Need, task: impl Future<Output = ()> + Send + 'static) {
-        let handle = tokio::spawn(task);
+    /// Starts `task` as a task of its own, and keeps it.
+    pub fn keep(&mut self, name: &'static str, need: Need, task: impl Future<Output = ()> + Send + 'static) {
+        let handle = crate::task_start::task(task);
         self.running.push(Box::pin(async move {
             match handle.await {
                 Ok(()) if need == Need::WhileItCan => None,

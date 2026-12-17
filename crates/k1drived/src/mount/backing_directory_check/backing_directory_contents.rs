@@ -159,7 +159,7 @@ fn read_level(backing_directory: &BackingDirectory, level: &[PathBuf]) -> Vec<Di
     std::thread::scope(|scope| {
         let readers: Vec<_> = (0..threads)
             .map(|_| {
-                scope.spawn(|| {
+                crate::task_start::scoped_thread(scope, || {
                     let mut mine = Vec::new();
                     loop {
                         let at = next.fetch_add(1, Ordering::Relaxed);

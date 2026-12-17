@@ -184,7 +184,7 @@ impl Registry {
     /// refused.
     pub(super) async fn overlapping(self: &Arc<Self>, me: &AccountId, path: &Path) -> Result<Option<String>, super::SyncError> {
         let (registry, me, path) = (Arc::clone(self), me.clone(), path.to_owned());
-        match tokio::task::spawn_blocking(move || registry.overlapping_blocking(&me, &path)).await {
+        match crate::task_start::blocking(move || registry.overlapping_blocking(&me, &path)).await {
             Ok(found) => Ok(found),
             // As before the section was one: a panic in the check is the caller's.
             Err(e) if e.is_panic() => std::panic::resume_unwind(e.into_panic()),

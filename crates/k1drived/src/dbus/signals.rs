@@ -95,17 +95,17 @@ impl FolderSignals {
         let emitter = folder.signal_emitter().to_owned();
         let at_once_emitter = emitter.clone();
         let coalesced_sent = Arc::clone(&sent.coalesced);
-        let at_once = tokio::spawn(emit_at_once(whole, sign_in, moving, sent, move |changed| {
+        let at_once = crate::task_start::task(emit_at_once(whole, sign_in, moving, sent, move |changed| {
             let emitter = at_once_emitter.clone();
             async move { properties::emit(&emitter, changed).await.inspect_err(|e| tracing::warn!("cannot emit PropertiesChanged for the folder: {e}")).is_ok() }
         }));
-        let transfer_ends = tokio::spawn(emit_transfer_ends(emitter.clone(), ends));
+        let transfer_ends = crate::task_start::task(emit_transfer_ends(emitter.clone(), ends));
         let coalesced_emitter = emitter.clone();
-        let coalesced = tokio::spawn(coalesce(counters, downloads, coalesced_sent, move |changed| {
+        let coalesced = crate::task_start::task(coalesce(counters, downloads, coalesced_sent, move |changed| {
         let emitter = coalesced_emitter.clone();
         async move { properties::emit(&emitter, changed).await.inspect_err(|e| tracing::warn!("cannot emit PropertiesChanged for the sync counters: {e}")).is_ok() }
     }));
-        let activity = tokio::spawn(async move {
+        let activity = crate::task_start::task(async move {
             loop {
                 match added.recv().await {
                     Ok(e) => {

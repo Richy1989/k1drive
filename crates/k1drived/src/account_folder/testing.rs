@@ -97,19 +97,20 @@ impl Clock for ManualClock {
 /// a quota kept in that state, and a count of what the folder told it.
 pub(crate) struct Account {
     state: StateHandle,
+    span: tracing::Span,
     rechecks: AtomicUsize,
     drives: Mutex<Vec<String>>,
 }
 
 impl Account {
-    /// An account whose state is `state`.
-    pub(crate) fn over(state: StateHandle) -> Arc<Self> {
-        Arc::new(Self { state, rechecks: AtomicUsize::new(0), drives: Mutex::default() })
+    /// An account whose state is `state`, labelled `label` in `config.toml`.
+    pub(crate) fn over(state: StateHandle, label: &str) -> Arc<Self> {
+        Arc::new(Self { state, span: k1drive_logging::account_span(label), rechecks: AtomicUsize::new(0), drives: Mutex::default() })
     }
 
-    /// A signed-in, read-only account.
-    pub(crate) fn signed_in() -> Arc<Self> {
-        Self::over(StateHandle::new(AccountSnapshot { state: SignInState::SignedIn, ..AccountSnapshot::default() }))
+    /// A signed-in, read-only account labelled `label`.
+    pub(crate) fn signed_in(label: &str) -> Arc<Self> {
+        Self::over(StateHandle::new(AccountSnapshot { state: SignInState::SignedIn, ..AccountSnapshot::default() }), label)
     }
 
     /// The account's state: a test signs it in or out, or changes its mode, here.
@@ -140,6 +141,10 @@ impl FolderAccount for Account {
 
     fn drive_seen(&self, drive: &str) {
         self.drives.lock().unwrap().push(drive.to_owned());
+    }
+
+    fn span(&self) -> tracing::Span {
+        self.span.clone()
     }
 }
 
@@ -304,16 +309,18 @@ impl Builder {
     /// adds the daemon's. The tests find what it was made with by `parts`.
     pub fn build(self) -> Arc<SyncService> {
         let registry = self.registry.unwrap_or_else(Registry::new);
-        let account = match self.account {
-            Some(state) => Account::over(state),
-            None => Account::signed_in(),
-        };
         let (persist, config) = match self.persist {
             Some(persist) => (persist, None),
             None => {
                 let dir = tempfile::tempdir().expect("a temporary directory for config.toml");
                 (persist(&dir.path().join("config.toml")), Some(Arc::new(dir)))
             }
+        };
+        // The account's span, from its entry in `config.toml`, as the daemon's.
+        let label = persist.store.account(&persist.account).map(|account| account.label).unwrap_or_default();
+        let account = match self.account {
+            Some(state) => Account::over(state, &label),
+            None => Account::signed_in(&label),
         };
         let sources = Arc::new(Sources::default());
         let mut wiring = Wiring {

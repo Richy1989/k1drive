@@ -29,10 +29,10 @@ use std::ffi::OsString;
 use rusqlite::{params, Connection};
 
 use super::memory_row::name_value;
-use crate::item_store::{find_item, refuse};
+use crate::item_store::{find_item, refuse_for};
 use crate::model::{ContentHash, DriveId, LocalItemId, CloudItemId, CloudItemReference};
 use crate::path_column::path_from;
-use crate::TreeError;
+use crate::{RowRefusalReason, TreeError};
 
 /// What a request asked of the cloud.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,10 +108,11 @@ pub(super) fn schema() -> String {
 pub(super) const ITEM_GONE_STATEMENTS: &str = "
     DELETE FROM request_records WHERE local_item_id = OLD.local_item_id;";
 
-/// `record` is written, over the one its item had. Refused for an id with no row.
+/// `record` is written, over the one its item had. Refused for an id with no row
+/// ([`RowRefusalReason::ItemGone`]).
 pub(super) fn remember_record(conn: &Connection, record: &RequestRecord) -> Result<(), TreeError> {
     if find_item(conn, record.item)?.is_none() {
-        return Err(refuse(format!("item {} has no row: no request of it is on record", record.item)));
+        return Err(refuse_for(RowRefusalReason::ItemGone, format!("item {} has no row: no request of it is on record", record.item)));
     }
     let (parent, name, sent_hash, requested_id) = match &record.request {
         RecordedRequest::MakeDirectory { parent, name, requested_id } => (Some(parent), Some(name), None, requested_id.as_ref()),

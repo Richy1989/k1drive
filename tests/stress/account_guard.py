@@ -33,8 +33,8 @@ def default_config_path() -> Path:
     return config / "k1drive" / "config.toml"
 
 
-def test_account_id(config_path: Path, wanted: str) -> str:
-    """The id of the account ``wanted`` names in ``config_path``, once its recorded drive is
+def test_account(config_path: Path, wanted: str) -> tuple[str, str]:
+    """The id and the label of the account ``wanted`` names in ``config_path``, once its recorded drive is
     found in ``write_test_drive_ids`` there. Raises ``NotATestAccount`` in every other case: the
     file missing or unreadable, no account or several by that name, no drive recorded, the list
     empty, the drive not on it.
@@ -42,7 +42,8 @@ def test_account_id(config_path: Path, wanted: str) -> str:
     ``wanted`` is matched as ``k1drivectl`` matches it (``crates/k1drivectl/src/choice.rs``):
     the id exactly, or the label or the email whatever the case; the email is the one
     ``config.toml`` keeps (``login_hint``). The caller then names the account to ``k1drivectl``
-    by the id returned, so that the account checked here is the one the run writes to.
+    by the id returned, so that the account checked here is the one the run writes to, and reads
+    the daemon's log by the label, which names the account in each of its lines.
     """
     if tomllib is None:
         raise NotATestAccount("this Python has no tomllib (3.11 or newer is needed) to read the daemon's config.toml")
@@ -90,4 +91,4 @@ def test_account_id(config_path: Path, wanted: str) -> str:
             f"the drive of the account {wanted!r} ({drive}) is not in write_test_drive_ids in {config_path}: "
             "only a test account's drive is listed there, by hand"
         )
-    return account_id
+    return account_id, text(account, "label")

@@ -40,6 +40,7 @@ impl SyncService {
     ///
     /// Refused before anything is touched when nobody is signed in, when the daemon was
     /// given no drive to show, or when a folder is already recorded (`docs/design/accounts.md` §7.1).
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub async fn register_root(&self, path: &Path) -> Result<(), SyncError> {
         // A folder that is up refuses at once: its sync is not stopped for a call that
         // changes nothing.
@@ -76,6 +77,7 @@ impl SyncService {
     /// has. The folder is not brought up, `State` reads `error`,
     /// `LastError` says why, and a registration is refused the same way. The folder it
     /// records is held as recorded, for a Forget.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(crate) async fn hold_back(&self, hold: &AccountHold) {
         tracing::warn!("{}", FolderTrouble::HeldBack { hold: hold.clone() }.said(self.service()));
         let mut stopped = self.change().await;
@@ -95,6 +97,7 @@ impl SyncService {
 
     /// The account's label, as `config.toml` has it — for a refusal that
     /// names it.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(super) fn label(&self) -> String {
         let persist = &self.wiring.persist;
         persist.store.account(&persist.account).map(|account| account.label).unwrap_or_else(|| "another account".into())
@@ -184,7 +187,7 @@ impl SyncService {
     async fn mark_drive(&self, root: &SyncRoot) {
         let Some(drive) = self.account_drive() else { return };
         let (marked, shown) = (root.clone(), root.path.display().to_string());
-        match tokio::task::spawn_blocking(move || root::mark_drive(&marked, &drive)).await {
+        match crate::task_start::blocking(move || root::mark_drive(&marked, &drive)).await {
             Ok(Ok(_)) => {}
             Ok(Err(e)) => tracing::warn!("cannot record the drive on {shown}: {e}"),
             Err(e) => tracing::warn!("the task recording the drive on {shown} failed: {e}"),
@@ -200,6 +203,7 @@ impl SyncService {
     /// here. This is not a new registration but the return of one made
     /// earlier: the folder is mounted and shows its names whoever is signed in, and its
     /// sync says what it lacks.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub async fn resume(&self) {
         let mut stopped = self.change().await;
         if stopped.folder().standing != Standing::Active {
@@ -217,6 +221,7 @@ impl SyncService {
     /// down, until [`resume`](Self::resume) brings it up. Called by `main`
     /// before the bus name is claimed, so that the first thing a client
     /// reads is the folder rather than `none`; quick, since at most one xattr is read.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(crate) async fn restore(&self) {
         let mut stopped = self.change().await;
         self.restore_in(&mut stopped).await;
@@ -230,6 +235,7 @@ impl SyncService {
     /// registration runs this first, so none of them can be decided — "no root yet",
     /// say — before the root `config.toml` records has been looked at, whichever of them
     /// reaches a freshly started daemon first.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(super) async fn restore_in(&self, stopped: &mut Stopped<'_>) {
         if !matches!(stopped.folder().is, Is::Absent) || matches!(stopped.folder().standing, Standing::Retiring { .. }) {
             return;
@@ -247,6 +253,7 @@ impl SyncService {
 
     /// Brings the recorded folder up, or up again. When that fails the folder is down,
     /// and says why; it is tried again at the next start, and by `Refresh()`.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(super) async fn bring_up(&self, stopped: &mut Stopped<'_>) {
         let Some(record) = stopped.folder().record().cloned() else { return };
         if let Err(down) = self.source_brought_back(&stopped.folder().is) {
@@ -263,7 +270,7 @@ impl SyncService {
         }
         // What a daemon that died left mounted goes before the folder is looked at.
         let stale = path.clone();
-        let _ = tokio::task::spawn_blocking(move || crate::mount::unmount_stale_mount(&stale)).await;
+        let _ = crate::task_start::blocking(move || crate::mount::unmount_stale_mount(&stale)).await;
         // The directory at the path must be the folder that is recorded, before anything
         // is stamped on it or mounted over it: a bring-up never adopts whatever stands
         // there now (an empty directory made where the folder was moved away from would be
@@ -310,6 +317,7 @@ impl SyncService {
     }
 
     /// The sync the change stopped runs again, when the folder is still up.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(super) async fn start_again(&self, stopped: &mut Stopped<'_>) {
         if stopped.ran() {
             self.start_sync(stopped).await;

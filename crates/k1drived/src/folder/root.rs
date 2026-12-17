@@ -173,7 +173,7 @@ fn check_root_dir(dir: &File, path: &Path) -> Result<(), RegisterError> {
 pub async fn register_root(path: &Path) -> Result<SyncRoot, RegisterError> {
     // Opening, listing, probing and stamping a directory are all blocking syscalls.
     let requested = path.to_path_buf();
-    tokio::task::spawn_blocking(move || prepare_root(&requested))
+    crate::task_start::blocking(move || prepare_root(&requested))
         .await
         .map_err(|e| RegisterError::Io { path: None, why: format!("the registration task failed: {e}") })?
         .map(|(_dir, root)| root)
@@ -184,7 +184,7 @@ pub async fn register_root(path: &Path) -> Result<SyncRoot, RegisterError> {
 /// anything that cannot be read.
 pub(crate) async fn recorded_root_id(path: &Path) -> Option<String> {
     let path = path.to_path_buf();
-    tokio::task::spawn_blocking(move || {
+    crate::task_start::blocking(move || {
         let dir = open_dir_nofollow(&path).ok()?;
         read_root_id(&dir).ok().flatten()
     })
@@ -232,7 +232,7 @@ fn open_dir_nofollow(path: &Path) -> nix::Result<File> {
 /// it.
 pub(crate) async fn drive_of(path: &Path, mine: Option<String>) -> DriveOf {
     let path = path.to_path_buf();
-    let read = tokio::task::spawn_blocking(move || {
+    let read = crate::task_start::blocking(move || {
         let Ok(dir) = open_dir_nofollow(&path) else { return DriveOf::Free };
         let theirs = dir.get_xattr(XATTR_DRIVE).ok().flatten().and_then(|raw| String::from_utf8(raw).ok());
         match theirs {
@@ -255,7 +255,7 @@ pub(crate) async fn drive_of(path: &Path, mine: Option<String>) -> DriveOf {
 /// it.
 pub(crate) async fn forget_drive(path: &Path) {
     let path = path.to_path_buf();
-    let _ = tokio::task::spawn_blocking(move || {
+    let _ = crate::task_start::blocking(move || {
         let Ok(dir) = open_dir_nofollow(&path) else { return };
         if !std::fs::read_dir(proc_path(&dir)).is_ok_and(|mut entries| entries.next().is_none()) {
             return;

@@ -90,7 +90,11 @@ pub struct RowRefusal {
 
 /// Why the store refused a change, where a caller answers a program by it: a change of a
 /// local version ([`ItemStore::apply`]) and the row written with the going of a record
-/// ([`ItemStore::settle_place_change_record`]) say the first four.
+/// ([`ItemStore::settle_place_change_record`]) say the first four. A write of the step
+/// memory ([`StepMemory`]) says `ItemGone` of an item with no row, and the opening of an
+/// upload session ([`StepMemory::remember_upload_session_opening`]) `NoDirectory` of a
+/// directory with no row: a step towards the cloud ends as one whose rows changed, and its
+/// settlement keeps nothing for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RowRefusalReason {
     /// The item the change is of has no row, or the folder does not show it.

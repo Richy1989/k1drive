@@ -90,7 +90,7 @@ use k1drive_tree::{
 use super::confirmed_item::{to_confirmed_item, to_precondition_of_answer, to_sent_name};
 use super::cloud_refusal::{decide_plain_refusal, decide_read_refusal, decide_refusal, RefusedRequest};
 use super::lost_answers::{FailedRead, LostAnswerFate, LostAnswers, SentRequest};
-use super::CloudAccess;
+use super::{fail_store, CloudAccess};
 use crate::mount::LocalContentFile;
 use crate::sync_parts::cloud_space::CloudSpace;
 use crate::sync_parts::running_steps::{RunningSteps, StepClass};
@@ -191,10 +191,6 @@ impl From<StepOutcome> for SendContentError {
     }
 }
 
-fn fail_store(error: TreeError) -> StepOutcome {
-    StepOutcome::Failed(StepFailure::Store { detail: error.to_string() })
-}
-
 fn to_outcome(trouble: StepTrouble) -> StepOutcome {
     match trouble {
         StepTrouble::Obstacle(obstacle) => StepOutcome::NotRun(obstacle),
@@ -205,13 +201,13 @@ fn to_outcome(trouble: StepTrouble) -> StepOutcome {
 /// `len` bytes of `file` from `offset`, read off the runtime.
 async fn read_fragment(file: &Arc<LocalContentFile>, offset: u64, len: usize) -> Result<Vec<u8>, StepTrouble> {
     let file = Arc::clone(file);
-    tokio::task::spawn_blocking(move || file.read_fragment(offset, len)).await.unwrap_or_else(|error| Err(StepTrouble::Failure(StepFailure::Store { detail: format!("the read of a fragment ended: {error}") })))
+    crate::task_start::blocking(move || file.read_fragment(offset, len)).await.unwrap_or_else(|error| Err(StepTrouble::Failure(StepFailure::Store { detail: format!("the read of a fragment ended: {error}") })))
 }
 
 /// The hash of the whole of `file` by `hasher`, the cloud's, read off the runtime.
 pub(super) async fn hash_content(file: &Arc<LocalContentFile>, hasher: Box<dyn ContentHasher>) -> Result<ContentHash, StepOutcome> {
     let file = Arc::clone(file);
-    let hashed = tokio::task::spawn_blocking(move || file.hash(hasher)).await.unwrap_or_else(|error| Err(StepTrouble::Failure(StepFailure::Store { detail: format!("the hash of a content ended: {error}") })));
+    let hashed = crate::task_start::blocking(move || file.hash(hasher)).await.unwrap_or_else(|error| Err(StepTrouble::Failure(StepFailure::Store { detail: format!("the hash of a content ended: {error}") })));
     hashed.map_err(to_outcome)
 }
 
@@ -611,7 +607,7 @@ impl ContentUpload {
         loop {
             self.running_steps.tell_progress(id, next, size);
             if let Some(outcome) = self.find_stop() {
-                tracing::info!("the upload of item {id} stops at {next} of {size} bytes; its session is kept");
+                tracing::debug!("the upload of item {id} stops at {next} of {size} bytes; its session is kept");
                 return Err(outcome.into());
             }
             if next >= size {

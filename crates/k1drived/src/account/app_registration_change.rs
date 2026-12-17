@@ -25,6 +25,7 @@ impl AccountService {
     /// gives up a sign-in still waiting for its browser, and a newer `BeginSignIn` or
     /// `SetAppRegistration`, a `SetMode` that starts a sign-in or makes a signed-in account
     /// read-only, or `CancelSignIn` gives it up: then it ends saying nothing.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub async fn set_app_registration(self: &Arc<Self>, client_id: &str, tenant: &str) -> Result<String, AccountError> {
         let registration = self.microsoft_registration(client_id, tenant)?;
         let started = self.change_app_registration(registration, None, async |oauth| self.start_in_browser(oauth).await).await?;
@@ -36,6 +37,7 @@ impl AccountService {
     /// the account has already. Refused `Failed` when Microsoft gives no code for the new
     /// registration, which then needs "Allow public client flows", and for an account of a
     /// service that offers no device code.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub async fn set_app_registration_with_device_code(self: &Arc<Self>, client_id: &str, tenant: &str) -> Result<Option<UserCode>, AccountError> {
         self.offers_device_code().map_err(AccountError::Failed)?;
         let registration = self.microsoft_registration(client_id, tenant)?;
@@ -48,6 +50,7 @@ impl AccountService {
     /// sign-in's refresh token, once the sign-in reached the account's own drive. Refused
     /// `InvalidAppRegistration` for a OneDrive account, a client ID that is not Google's and an
     /// empty secret.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub async fn set_app_registration_with_secret(self: &Arc<Self>, client_id: &str, client_secret: &str) -> Result<String, AccountError> {
         if self.service.sign_in_rule().client_secret != k1drive_cloud::Use::Used {
             return Err(AccountError::InvalidAppRegistration(ONEDRIVE_REGISTRATION_CHANGE.into()));
@@ -133,7 +136,7 @@ impl AccountService {
         let oauth = attempt.oauth().clone();
         let attempt = SignInAttempt { attempt, cancel: cancel_rx, generation };
         let this = Arc::clone(self);
-        tokio::spawn(async move { this.finish_app_registration_change(attempt, registration, oauth).await });
+        crate::task_start::task(async move { this.finish_app_registration_change(attempt, registration, oauth).await });
         Ok(Some(told))
     }
 

@@ -74,8 +74,10 @@
 #   6. for the user, the move ran, the daemon runs, and nothing of KOneDrive's names is left in the
 #      home: neither its directories nor its files, neither the Places entry's tag nor a link that
 #      enabled its unit, neither a mark nor a secret; the window's start at login is turned off;
-#      and the daemon has the account, signed in, with the secret the move carried over; a start
-#      after it, as at the next login, runs no move.
+#      and the daemon has the account, signed in, with the secret the move carried over, and its
+#      lines are in the journal at more than one priority (its start's at info, the account's
+#      trouble with no cloud to reach above it); a start after it, as at the next login, runs no
+#      move.
 #
 # From K1Drive: K1Drive of the release before, from its packages, with its own repository's
 # configuration pointed at SITE, and the user's daemon running; the upgrade to VERSION, as the
@@ -84,7 +86,8 @@
 # package scripts restarted it.
 #
 # Then, either way: a user with no settings, whose start at login starts no daemon, while a call
-# through D-Bus starts it.
+# through D-Bus starts it; its start's line is in the journal at info, as the daemon wrote it
+# without its `<6>` and with no time of its own.
 set -eu
 
 # shellcheck source=/dev/null # the release the container runs
@@ -394,6 +397,38 @@ wait_active() {
     exit 1
 }
 
+# The daemon's lines in the journal (docs/design/README.md, "The log"): each line starts with its
+# priority, `<N>`, which journald reads and takes off. logged_at waits until the user's
+# k1drived.service has an entry at priority $1 whose message is $2; at_priorities until its
+# entries are at more than one priority. Each stops the check when that never comes.
+logged_at() {
+    for _ in $(seq 300); do
+        if journalctl --no-pager _UID="$(id -u "$user")" _SYSTEMD_USER_UNIT=k1drived.service PRIORITY="$1" -o cat |
+            grep -qxF -- "$2"; then
+            echo "k1drived logged at priority $1: $2"
+            return 0
+        fi
+        sleep 0.1
+    done
+    journalctl --no-pager _UID="$(id -u "$user")" _SYSTEMD_USER_UNIT=k1drived.service | tail -n 50
+    echo "k1drived did not log at priority $1: $2" >&2
+    exit 1
+}
+at_priorities() {
+    for _ in $(seq 300); do
+        priorities=$(journalctl --no-pager _UID="$(id -u "$user")" _SYSTEMD_USER_UNIT=k1drived.service -o json |
+            grep -o '"PRIORITY":"[0-7]"' | sort -u | tr -dc '0-7')
+        if [ "${#priorities}" -gt 1 ]; then
+            echo "k1drived logged at the priorities $priorities"
+            return 0
+        fi
+        sleep 0.1
+    done
+    journalctl --no-pager _UID="$(id -u "$user")" _SYSTEMD_USER_UNIT=k1drived.service | tail -n 50
+    echo "every line of k1drived is at one priority" >&2
+    exit 1
+}
+
 # A user with no settings: the start at login starts no daemon, and a call through D-Bus does.
 no_settings() {
     step "$1. a user with no settings: no daemon at login, one at a client's call"
@@ -412,6 +447,7 @@ no_settings() {
     in_session busctl --user get-property io.github.kartas39.K1Drive.Daemon \
         /io/github/kartas39/K1Drive/Accounts io.github.kartas39.K1Drive.Accounts Version
     wait_active k1drived.service
+    logged_at 6 'INFO k1drived: k1drived ready'
 }
 
 if [ "$upgrade" = yes ]; then
@@ -593,6 +629,7 @@ EOF
         { echo "the window's start at login is not turned off" >&2; exit 1; }
     signed_in k1drivectl "K1Drive's daemon"
     echo "nothing of KOneDrive's names is left in $home, and the account is signed in"
+    at_priorities
     # A later start, as at the next login: the move is done, so its unit runs nothing.
     as_user stop k1drived.service k1drive-move-from-konedrive.service
     as_user start k1drived.service

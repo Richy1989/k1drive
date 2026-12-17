@@ -216,7 +216,8 @@ window does.
    ([Google Drive](#google-drive)).
 4. See what the service does: `k1drivectl status`, `k1drivectl sync activity`,
    `k1drivectl sync upload-queue`, `k1drivectl sync conflicts`, and its log,
-   `journalctl --user -u k1drived`.
+   `journalctl --user -u k1drived`; its warnings and errors alone,
+   `journalctl --user -u k1drived -p warning`.
 
 **Where the sign-in is kept.** On a desktop, in its wallet, such as KWallet or GNOME Keyring.
 After `k1drivectl settings secret-store files`, the service keeps each account's sign-in, and the
@@ -477,12 +478,19 @@ open for writing goes up once the program closes it.
 
 ## Troubleshooting
 
-**See the service's log** with `journalctl --user -u k1drived -f`. For more detail, run
-`systemctl --user edit k1drived`, add these lines where the editor says, and save:
+**See the service's log** with `journalctl --user -u k1drived -f`. Each line names its level, and
+`journalctl --user -u k1drived -p warning` lists the warnings and errors alone. A line of an
+account's work names the account by its label, as `k1drivectl account list` shows it:
+`journalctl --user -u k1drived --grep '\[Personal\]'` lists the lines of the account labelled
+`Personal`. The label goes between `\[` and `\]`, with a `\` before any of
+`. + * ? ( ) [ ] { } | ^ $ \` in it (`check@example\.com`). The service's own lines, such as its
+start and stop, a metered connection, the battery and the network, name no account: they are in
+the whole log. For more detail, run `systemctl --user edit k1drived`, add these lines where the
+editor says, and save:
 
 ```
 [Service]
-Environment=RUST_LOG=k1drived=debug,k1drive_onedrive=debug,k1drive_cloud=debug,k1drive_oauth=debug,k1drive_tree=debug
+Environment=RUST_LOG=warn,k1drive=debug,fuser=info
 ```
 
 Then run `systemctl --user restart k1drived`. To undo it, run `systemctl --user edit k1drived`
@@ -511,8 +519,9 @@ Look in [Known problems](#known-problems) first. Then open an
 - the service's log from that time: `journalctl --user -u k1drived --since "15min ago"`. Turn
   on more detail first if you can (see [Troubleshooting](#troubleshooting)).
 
-For a problem with the window, choose **Quit K1Drive** in Settings, run `k1drive` in a
-terminal, and copy what it prints. Logs name your files: check what you paste. Report a security
+For a problem with the window, add its log from that time:
+`journalctl --user -u 'app-io.github.kartas39.K1Drive@*' --since "15min ago"`. A window you
+started in a terminal writes its log there instead. Logs name your files: check what you paste. Report a security
 problem privately, as [SECURITY.md](../SECURITY.md) says.
 
 ## Google Drive

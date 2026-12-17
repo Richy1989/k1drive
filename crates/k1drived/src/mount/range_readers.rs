@@ -77,7 +77,7 @@ impl RangeReaders {
             if !self.join_reader(id) {
                 let lingers_until = Instant::now() + READ_LINGERS;
                 crate::panic::lock(&self.readers).insert(id.to_owned(), RangeReader { _slot: slot, in_flight: 1, lingers_until });
-                self.runtime.spawn(Arc::clone(self).expire_reader(id.to_owned()));
+                crate::task_start::task_on(&self.runtime, Arc::clone(self).expire_reader(id.to_owned()));
             }
         }
         ActiveRangeRead { range_readers: Arc::clone(self), cloud_id: id.to_owned() }

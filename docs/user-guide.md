@@ -128,7 +128,8 @@ shows only downloaded files, and an open file gives an error.
 ### Upgrade from KOneDrive
 
 K1Drive was called KOneDrive up to 0.3.1. KOneDrive's repository has moved with it: the system
-still has its old file, and dnf stops every update until it is removed. Remove it:
+still has its old file, which no longer answers, and every update reports it as an error until it
+is removed. Remove it:
 
 ```
 sudo rm /etc/yum.repos.d/konedrive.repo                                              # Fedora

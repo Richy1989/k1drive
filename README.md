@@ -2,6 +2,8 @@
 
 A OneDrive and Google Drive client for Linux with Files On-Demand, as on Windows.
 
+Website: [k1drive.app](https://k1drive.app)
+
 Your OneDrive or Google Drive shows up as an ordinary folder. Every file is there with its real size, but it
 takes no space until you open it: then it downloads by itself. You can keep any file or folder on
 this computer, or free up its space again. It works on KDE Plasma, GNOME and other desktops. In

@@ -10,7 +10,7 @@ this computer or frees its space.
 
 | Status | Issues | Account Settings |
 | --- | --- | --- |
-| ![Status page](docs/screenshots/status.png) | ![Issues page](docs/screenshots/issues.png) | ![Account Settings page](docs/screenshots/account-settings.png) |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/status-dark.png"><img src="docs/screenshots/status.png" width="1024" alt="Status page"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/issues-dark.png"><img src="docs/screenshots/issues.png" width="1024" alt="Issues page"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/account-settings-dark.png"><img src="docs/screenshots/account-settings.png" width="1024" alt="Account Settings page"></picture> |
 
 ## Features
 

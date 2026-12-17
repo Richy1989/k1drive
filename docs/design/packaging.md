@@ -128,8 +128,19 @@ systemd does not run, and a command that fails in one user manager stops nothing
 | When | RPM | `.deb` | What |
 |---|---|---|---|
 | The first install, a move from KOneDrive's packages included | `%post`, `$1` = 1 | `postinst configure` with no version before | `systemctl --global enable k1drived-login.service` |
-| Every install and upgrade | `%posttrans`, once the old packages' scripts ran | `postinst configure` | in each running user manager: stop KOneDrive's daemon, should a client have started it again; `daemon-reload`; `try-restart k1drived.service`, so that a daemon that runs goes on with the new program; `start --no-block k1drived-login.service`, so that where the user has an account the daemon starts, the move first |
+| Every install and upgrade | `%posttrans`, once the old packages' scripts ran | `postinst configure` | in each running user manager: stop KOneDrive's daemon, should a client have started it again; `daemon-reload`; `try-restart k1drived.service`, so that a daemon that runs goes on with the new program; `start k1drived-login.service`, waited for, so that where the user has an account the daemon starts, the move first |
 | The removal, not an upgrade | `%preun`, `$1` = 0 | `prerm remove` | in each running user manager: `disable --now k1drived.service`, stop the start at login and the move; then `systemctl --global disable k1drived-login.service` |
+
+**The start at login is waited for.** On Fedora and openSUSE, systemd's own file triggers run
+right after `%posttrans` in every transaction that installs or removes a user unit, `k1drived`'s
+included, and re-execute each running user manager (`systemctl reload "user@*.service"`;
+`user@.service` re-executes on a reload). A call to a user manager fails while it re-executes. The
+start at login makes such a call to queue the daemon's start: were it not waited for, that call
+could come in that moment, and the daemon and the move would wait for the next login (#408). The
+wait ends once the daemon's start is queued, which outlives the re-execution, not when the move or
+the daemon is done, so the transaction never waits for the wallet. On Debian and Ubuntu only an
+upgrade of systemd or glibc re-executes the user managers; one in the same run may still make a
+call of the scripts fail, which the user's next login makes good.
 
 Removing `k1drive` or `k1drive-kde` leaves the daemon running. The release checks the upgrade from
 the release before, the newest other version in the site under either name, for each package

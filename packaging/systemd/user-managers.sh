@@ -19,13 +19,17 @@ in_user_manager() {
 # After an install or an upgrade. KOneDrive's daemon is stopped, should a client have started it
 # again after its package's scripts stopped it; a K1Drive daemon that runs goes on with the new
 # program; and where the user has an account the daemon starts, with the move from KOneDrive
-# before it.
+# before it. The start at login is waited for: systemd's file triggers, right after the RPM's
+# scripts, re-execute each user manager, and the start at login's own call that queues the
+# daemon's start fails while its user manager re-executes. It ends once that start is queued,
+# which outlives the re-execution, not when the move or the daemon is done
+# (docs/design/packaging.md §4).
 start_in_user_managers() {
     for user in $(user_managers); do
         in_user_manager "$user" stop konedrived.service 2>/dev/null
         in_user_manager "$user" daemon-reload
         in_user_manager "$user" try-restart k1drived.service
-        in_user_manager "$user" start --no-block k1drived-login.service
+        in_user_manager "$user" start k1drived-login.service
     done
 }
 

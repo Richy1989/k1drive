@@ -1,5 +1,5 @@
 // The context menu plugin as KFileItemActions loads and uses it
-// (kio src/widgets/kfileitemactions.cpp), against a stand-in for konedrived
+// (kio src/widgets/kfileitemactions.cpp), against a stand-in for k1drived
 // on a private session bus.
 
 #include "syncclient.h"
@@ -36,15 +36,15 @@ using namespace testsupport;
 
 namespace
 {
-const QString AlwaysKeep = QStringLiteral("konedrive_always_keep");
-const QString FreeUp = QStringLiteral("konedrive_free_up_space");
-const QString Section = QStringLiteral("konedrive_section");
-const QString OpenOnline = QStringLiteral("konedrive_open_online");
-const QString RevisionHistory = QStringLiteral("konedrive_revision_history");
-const QString SectionEnd = QStringLiteral("konedrive_section_end");
-const QString NotRunning = QStringLiteral("konedrive_service_not_running");
-const QString StartService = QStringLiteral("konedrive_start_service");
-const QString DaemonService = QStringLiteral("org.konedrive.Daemon");
+const QString AlwaysKeep = QStringLiteral("k1drive_always_keep");
+const QString FreeUp = QStringLiteral("k1drive_free_up_space");
+const QString Section = QStringLiteral("k1drive_section");
+const QString OpenOnline = QStringLiteral("k1drive_open_online");
+const QString RevisionHistory = QStringLiteral("k1drive_revision_history");
+const QString SectionEnd = QStringLiteral("k1drive_section_end");
+const QString NotRunning = QStringLiteral("k1drive_service_not_running");
+const QString StartService = QStringLiteral("k1drive_start_service");
+const QString DaemonService = QStringLiteral("io.github.kartas39.K1Drive.Daemon");
 } // namespace
 
 class ActionPluginTest : public QObject
@@ -64,7 +64,7 @@ class ActionPluginTest : public QObject
     /// As KFileItemActions does it.
     KAbstractFileItemActionPlugin *createPlugin()
     {
-        const KPluginMetaData metaData(QStringLiteral(KONEDRIVE_ACTIONS_PLUGIN));
+        const KPluginMetaData metaData(QStringLiteral(K1DRIVE_ACTIONS_PLUGIN));
         return KPluginFactory::instantiatePlugin<KAbstractFileItemActionPlugin>(metaData, this).plugin;
     }
 
@@ -330,7 +330,7 @@ private Q_SLOTS:
     }
 
     /// With the daemon on the bus and no answer from it -- a refusal, none
-    /// within two seconds -- KOneDrive's entries are hidden, the section
+    /// within two seconds -- K1Drive's entries are hidden, the section
     /// with them: nothing is decided from the marks instead.
     void noAnswerHidesTheEntries()
     {
@@ -343,7 +343,7 @@ private Q_SLOTS:
         QVERIFY(startFake());
         m_fake->menuDelayMs = daemon == QLatin1String("silent") ? -1 : 0;
         if (daemon == QLatin1String("error")) {
-            m_fake->menuErrorName = QStringLiteral("org.konedrive.Error.Failed");
+            m_fake->menuErrorName = QStringLiteral("io.github.kartas39.K1Drive.Error.Failed");
         }
 
         KAbstractFileItemActionPlugin *plugin = createPlugin();
@@ -361,7 +361,7 @@ private Q_SLOTS:
             }
         }
         if (daemon == QLatin1String("silent")) {
-            const int limit = konedrive::SyncClient::MenuAnswerTimeoutMs;
+            const int limit = k1drive::SyncClient::MenuAnswerTimeoutMs;
             QVERIFY2(took >= limit - 100 && took < limit + 1000, qPrintable(QStringLiteral("hidden after %1 ms").arg(took)));
         }
         QTRY_COMPARE(m_fake->menuCalls(), QList<QStringList>{{doc}});
@@ -394,9 +394,9 @@ private Q_SLOTS:
             }
             QVERIFY(actions.first()->isSeparator() && actions.last()->isSeparator());
             QCOMPARE(actions.first()->text(), QStringLiteral("OneDrive"));
-            QCOMPARE(find(actions, NotRunning)->text(), QStringLiteral("The KOneDrive service is not running"));
+            QCOMPARE(find(actions, NotRunning)->text(), QStringLiteral("The K1Drive service is not running"));
             QVERIFY(!find(actions, NotRunning)->isEnabled());
-            QCOMPARE(find(actions, StartService)->text(), QStringLiteral("Start KOneDrive Service"));
+            QCOMPARE(find(actions, StartService)->text(), QStringLiteral("Start K1Drive Service"));
             QVERIFY(find(actions, StartService)->isEnabled());
         };
         shownAsBuilt();
@@ -415,13 +415,13 @@ private Q_SLOTS:
         QTest::addColumn<QString>("systemd");
         QTest::addColumn<QString>("said"); // the message shown, empty for none
         QTest::newRow("starts it") << QStringLiteral("done") << QString();
-        QTest::newRow("refuses") << QStringLiteral("refuses") << QStringLiteral("The service could not be started: Unit konedrived.service not found.");
+        QTest::newRow("refuses") << QStringLiteral("refuses") << QStringLiteral("The service could not be started: Unit k1drived.service not found.");
         QTest::newRow("starts it, and the start fails") << QStringLiteral("failed") << QStringLiteral("The service stopped as it started (failed).");
         QTest::newRow("says the start failed before answering it")
             << QStringLiteral("failed first") << QStringLiteral("The service stopped as it started (failed).");
     }
 
-    /// "Start KOneDrive Service" starts konedrived.service in the user's
+    /// "Start K1Drive Service" starts k1drived.service in the user's
     /// systemd as the window's Start Service does: Subscribe,
     /// ResetFailedUnit, StartUnit(…, "replace"), then the job's end says how
     /// the start went, and the subscription is let go. A start that fails is
@@ -438,7 +438,7 @@ private Q_SLOTS:
         QVERIFY(manager.start());
         if (systemd == QLatin1String("refuses")) {
             manager.startErrorName = QStringLiteral("org.freedesktop.systemd1.NoSuchUnit");
-            manager.startErrorMessage = QStringLiteral("Unit konedrived.service not found.");
+            manager.startErrorMessage = QStringLiteral("Unit k1drived.service not found.");
         } else {
             manager.jobResult = systemd.section(QLatin1Char(' '), 0, 0);
             manager.jobEndsFirst = systemd.endsWith(QLatin1String(" first"));
@@ -451,8 +451,8 @@ private Q_SLOTS:
         QVERIFY(manager.calls().isEmpty());
         start->trigger();
         const QStringList calls{QStringLiteral("Subscribe"),
-                                QStringLiteral("ResetFailedUnit konedrived.service"),
-                                QStringLiteral("StartUnit konedrived.service replace"),
+                                QStringLiteral("ResetFailedUnit k1drived.service"),
+                                QStringLiteral("StartUnit k1drived.service replace"),
                                 QStringLiteral("Unsubscribe")};
         QTRY_COMPARE(manager.calls(), calls);
         if (said.isEmpty()) {
@@ -486,22 +486,22 @@ private Q_SLOTS:
     /// takes the session bus itself, so this asks through the client it uses.
     void noSessionBusIsAnsweredWithNothingAtOnce()
     {
-        const QDBusConnection noBus(QStringLiteral("konedrive-test-no-such-bus"));
+        const QDBusConnection noBus(QStringLiteral("k1drive-test-no-such-bus"));
         QVERIFY(!noBus.isConnected());
-        konedrive::SyncClient client(noBus);
+        k1drive::SyncClient client(noBus);
         QObject context;
         int answers = 0;
         bool offered = true;
         QElapsedTimer clock;
         clock.start();
-        client.askMenu({QStringLiteral("/somewhere/doc.bin")}, &context, [&answers, &offered](const std::optional<konedrive::MenuAnswer> &answer) {
+        client.askMenu({QStringLiteral("/somewhere/doc.bin")}, &context, [&answers, &offered](const std::optional<k1drive::MenuAnswer> &answer) {
             ++answers;
             offered = answer.has_value();
         });
         QCOMPARE(answers, 0);
-        QTRY_COMPARE_WITH_TIMEOUT(answers, 1, konedrive::SyncClient::MenuAnswerTimeoutMs / 2);
+        QTRY_COMPARE_WITH_TIMEOUT(answers, 1, k1drive::SyncClient::MenuAnswerTimeoutMs / 2);
         QVERIFY(!offered);
-        QVERIFY2(clock.elapsed() < konedrive::SyncClient::MenuAnswerTimeoutMs / 2, qPrintable(QStringLiteral("answered after %1 ms").arg(clock.elapsed())));
+        QVERIFY2(clock.elapsed() < k1drive::SyncClient::MenuAnswerTimeoutMs / 2, qPrintable(QStringLiteral("answered after %1 ms").arg(clock.elapsed())));
         QTest::qWait(100);
         QCOMPARE(answers, 1);
     }
@@ -512,17 +512,17 @@ private Q_SLOTS:
     /// and not an entry of the menu.
     void noSessionBusRefusesEveryCallAtOnce()
     {
-        const QDBusConnection noBus(QStringLiteral("konedrive-test-no-such-bus"));
+        const QDBusConnection noBus(QStringLiteral("k1drive-test-no-such-bus"));
         QVERIFY(!noBus.isConnected());
-        konedrive::SyncClient client(noBus);
-        QSignalSpy failed(&client, &konedrive::SyncClient::failed);
+        k1drive::SyncClient client(noBus);
+        QSignalSpy failed(&client, &k1drive::SyncClient::failed);
         QObject context;
         const QString file = QStringLiteral("/somewhere/doc.bin");
         int answers = 0;
         bool listed = true;
         QString notListed;
         QString notRestored;
-        client.askRevisions(file, &context, [&](const std::optional<konedrive::FileRevisions> &revisions, const QString &why) {
+        client.askRevisions(file, &context, [&](const std::optional<k1drive::FileRevisions> &revisions, const QString &why) {
             ++answers;
             listed = revisions.has_value();
             notListed = why;
@@ -531,16 +531,16 @@ private Q_SLOTS:
             ++answers;
             notRestored = why;
         });
-        client.start(konedrive::Operation::AlwaysKeep, {file}, QStringLiteral("OneDrive"));
+        client.start(k1drive::Operation::AlwaysKeep, {file}, QStringLiteral("OneDrive"));
         QCOMPARE(answers, 0);
         QTRY_COMPARE(answers, 2);
         QVERIFY(!listed);
-        QCOMPARE(notListed, QStringLiteral("Reading the versions of “doc.bin” failed: there is no session bus, so KOneDrive was not asked"));
-        QCOMPARE(notRestored, QStringLiteral("Restoring a version of “doc.bin” failed: there is no session bus, so KOneDrive was not asked"));
+        QCOMPARE(notListed, QStringLiteral("Reading the versions of “doc.bin” failed: there is no session bus, so K1Drive was not asked"));
+        QCOMPARE(notRestored, QStringLiteral("Restoring a version of “doc.bin” failed: there is no session bus, so K1Drive was not asked"));
         QTRY_COMPARE(failed.size(), 1);
-        QCOMPARE(failed.first().first().toString(), QStringLiteral("Keeping “doc.bin” on this device failed: there is no session bus, so KOneDrive was not asked"));
+        QCOMPARE(failed.first().first().toString(), QStringLiteral("Keeping “doc.bin” on this device failed: there is no session bus, so K1Drive was not asked"));
         // The path waits no more: asked again, it is sent again, and refused the same way.
-        client.start(konedrive::Operation::AlwaysKeep, {file}, QStringLiteral("OneDrive"));
+        client.start(k1drive::Operation::AlwaysKeep, {file}, QStringLiteral("OneDrive"));
         QTRY_COMPARE(failed.size(), 2);
         QCOMPARE(failed.last().first().toString(), failed.first().first().toString());
     }
@@ -583,7 +583,7 @@ private Q_SLOTS:
     }
 
     /// The menu KFileItemActions builds -- the one Dolphin shows -- holds
-    /// KOneDrive's entries as one section: the heading, what the daemon
+    /// K1Drive's entries as one section: the heading, what the daemon
     /// answered, the closing separator.
     void inTheContextMenuKioBuilds_data()
     {
@@ -622,7 +622,7 @@ private Q_SLOTS:
 
         // Only the plugins built here, not whatever else is installed.
         const QStringList saved = QCoreApplication::libraryPaths();
-        QCoreApplication::setLibraryPaths({QStringLiteral(KONEDRIVE_PLUGIN_DIR)});
+        QCoreApplication::setLibraryPaths({QStringLiteral(K1DRIVE_PLUGIN_DIR)});
         const auto restore = qScopeGuard([&saved]() {
             QCoreApplication::setLibraryPaths(saved);
         });
@@ -637,7 +637,7 @@ private Q_SLOTS:
         const QList<QAction *> actions = menu.actions();
         QList<QAction *> ours;
         for (QAction *action : actions) {
-            if (action->objectName().startsWith(QLatin1String("konedrive_"))) {
+            if (action->objectName().startsWith(QLatin1String("k1drive_"))) {
                 ours.append(action);
             }
         }
@@ -689,12 +689,12 @@ private Q_SLOTS:
         QCOMPARE(m_fake->calls(), QStringList());
         history->trigger();
 
-        auto *dialog = window.findChild<QDialog *>(QStringLiteral("konedrive_revision_dialog"));
+        auto *dialog = window.findChild<QDialog *>(QStringLiteral("k1drive_revision_dialog"));
         QVERIFY(dialog && dialog->isVisible());
         QCOMPARE(dialog->windowTitle(), QStringLiteral("Version History — notes.odt"));
-        auto *list = dialog->findChild<QTreeWidget *>(QStringLiteral("konedrive_revisions"));
-        auto *restore = dialog->findChild<QPushButton *>(QStringLiteral("konedrive_restore_revision"));
-        auto *status = dialog->findChild<QLabel *>(QStringLiteral("konedrive_revision_status"));
+        auto *list = dialog->findChild<QTreeWidget *>(QStringLiteral("k1drive_revisions"));
+        auto *restore = dialog->findChild<QPushButton *>(QStringLiteral("k1drive_restore_revision"));
+        auto *status = dialog->findChild<QLabel *>(QStringLiteral("k1drive_revision_status"));
         QVERIFY(list && restore && status);
         QTRY_COMPARE(list->topLevelItemCount(), 2);
         QCOMPARE(m_fake->calls(), QStringList{QStringLiteral("Revisions ") + notes});
@@ -709,7 +709,7 @@ private Q_SLOTS:
 
         // The same file again: the dialog that is open, not a second one.
         find(answered(plugin->actions(selection({notes}), &window)), RevisionHistory)->trigger();
-        QCOMPARE(window.findChildren<QDialog *>(QStringLiteral("konedrive_revision_dialog")).size(), 1);
+        QCOMPARE(window.findChildren<QDialog *>(QStringLiteral("k1drive_revision_dialog")).size(), 1);
 
         list->setCurrentItem(list->topLevelItem(1));
         QVERIFY(restore->isEnabled());
@@ -723,7 +723,7 @@ private Q_SLOTS:
         QTest::qWait(100);
         QCOMPARE(m_fake->calls().size(), 1);
 
-        m_fake->restoreErrorName = QStringLiteral("org.konedrive.Error.ItemChanged");
+        m_fake->restoreErrorName = QStringLiteral("io.github.kartas39.K1Drive.Error.ItemChanged");
         restore->click();
         dialog->findChild<QMessageBox *>()->button(QMessageBox::Yes)->click();
         QTRY_VERIFY(status->text().contains(QStringLiteral("changed in OneDrive after its versions were read")));
@@ -781,7 +781,7 @@ private Q_SLOTS:
         find(answered(plugin->actions(selection({doc}), nullptr)), OpenOnline)->trigger();
         QTRY_COMPARE(m_urls->opened, QList<QUrl>{QUrl(QStringLiteral("https://onedrive.example/doc?id=1"))});
         QCOMPARE(m_fake->calls(), QStringList{QStringLiteral("WebUrl ") + doc});
-        QTest::qWait(konedrive::SyncClient::ReportDelayMs + 200);
+        QTest::qWait(k1drive::SyncClient::ReportDelayMs + 200);
         QCOMPARE(errors.count(), 0);
 
         // An answer that is not an address of the web is opened by nothing.
@@ -799,7 +799,7 @@ private Q_SLOTS:
         QTest::addColumn<QString>("expected");
         const QString decoy = QStringLiteral("DAEMON-OWN-WORDS");
         const auto named = [](const char *name) {
-            return QStringLiteral("org.konedrive.Error.") + QLatin1String(name);
+            return QStringLiteral("io.github.kartas39.K1Drive.Error.") + QLatin1String(name);
         };
         QTest::newRow("NotUploaded") << named("NotUploaded") << decoy << QStringLiteral("“doc.bin” is not uploaded yet, so it has no page in OneDrive.");
         QTest::newRow("Unreachable, with the cause") << named("Unreachable") << QStringLiteral("the secret storage is locked")
@@ -807,10 +807,10 @@ private Q_SLOTS:
         QTest::newRow("Unreachable, no message") << named("Unreachable") << QString() << QStringLiteral("OneDrive could not be reached.");
         QTest::newRow("NotSignedIn") << named("NotSignedIn") << decoy
                                      << QStringLiteral("The account is not signed in, so OneDrive cannot be asked for the page of “doc.bin”. Sign in and try again.");
-        QTest::newRow("OutsideRoot") << named("OutsideRoot") << decoy << QStringLiteral("“doc.bin” is not inside any of KOneDrive's folders, so it has no page in OneDrive.");
+        QTest::newRow("OutsideRoot") << named("OutsideRoot") << decoy << QStringLiteral("“doc.bin” is not inside any of K1Drive's folders, so it has no page in OneDrive.");
         QTest::newRow("NotManaged") << named("NotManaged") << decoy
                                     << QStringLiteral("“doc.bin” is not a OneDrive file: it is a file of your own in the sync folder, so it has no page in OneDrive.");
-        QTest::newRow("NoRoot") << named("NoRoot") << decoy << QStringLiteral("The folder holding “doc.bin” is no longer registered with KOneDrive, so nothing was done with it.");
+        QTest::newRow("NoRoot") << named("NoRoot") << decoy << QStringLiteral("The folder holding “doc.bin” is no longer registered with K1Drive, so nothing was done with it.");
         QTest::newRow("Failed") << named("Failed") << QStringLiteral("doc.bin is not in OneDrive any more")
                                 << QStringLiteral("Opening “doc.bin” in OneDrive failed: doc.bin is not in OneDrive any more");
     }
@@ -857,7 +857,7 @@ private Q_SLOTS:
         m_fake.reset();
         open->trigger();
         QTRY_COMPARE(errors.count(), 1);
-        QVERIFY2(errors.at(0).at(0).toString().startsWith(QStringLiteral("KOneDrive is not running, so “doc.bin” was not opened in OneDrive.")),
+        QVERIFY2(errors.at(0).at(0).toString().startsWith(QStringLiteral("K1Drive is not running, so “doc.bin” was not opened in OneDrive.")),
                  qPrintable(errors.at(0).at(0).toString()));
 
         QVERIFY(startFake());
@@ -866,13 +866,13 @@ private Q_SLOTS:
         QTRY_COMPARE(m_fake->calls().size(), 1);
         find(answered(plugin->actions(selection({doc}), nullptr)), OpenOnline)->trigger();
         QTRY_COMPARE(errors.count(), 2);
-        QVERIFY2(errors.at(1).at(0).toString().startsWith(QStringLiteral("KOneDrive has not yet answered an earlier request for “doc.bin”")),
+        QVERIFY2(errors.at(1).at(0).toString().startsWith(QStringLiteral("K1Drive has not yet answered an earlier request for “doc.bin”")),
                  qPrintable(errors.at(1).at(0).toString()));
         QCOMPARE(m_fake->calls().size(), 1);
 
         m_fake->stop();
         QTRY_COMPARE(errors.count(), 3);
-        QVERIFY2(errors.at(2).at(0).toString().startsWith(QStringLiteral("KOneDrive stopped before it found the page of “doc.bin” in OneDrive.")),
+        QVERIFY2(errors.at(2).at(0).toString().startsWith(QStringLiteral("K1Drive stopped before it found the page of “doc.bin” in OneDrive.")),
                  qPrintable(errors.at(2).at(0).toString()));
         QVERIFY(m_urls->opened.isEmpty());
     }
@@ -953,7 +953,7 @@ private Q_SLOTS:
         QTRY_COMPARE(m_fake->calls(), QStringList{QStringLiteral("Pin ") + doc});
         QCOMPARE(m_fake->delayedAnswersSent, 0);
         QTRY_COMPARE_WITH_TIMEOUT(m_fake->delayedAnswersSent, 1, 5000);
-        QTest::qWait(konedrive::SyncClient::ReportDelayMs + 200);
+        QTest::qWait(k1drive::SyncClient::ReportDelayMs + 200);
         QCOMPARE(errors.count(), 0);
     }
 
@@ -972,18 +972,18 @@ private Q_SLOTS:
 
         const QString decoy = QStringLiteral("DAEMON-OWN-WORDS");
         const auto named = [](const char *name) {
-            return QStringLiteral("org.konedrive.Error.") + QLatin1String(name);
+            return QStringLiteral("io.github.kartas39.K1Drive.Error.") + QLatin1String(name);
         };
-        QTest::newRow("Always keep: NoRoot") << true << named("NoRoot") << decoy << QStringLiteral("is no longer registered with KOneDrive") << false << true;
-        QTest::newRow("Always keep: OutsideRoot") << true << named("OutsideRoot") << decoy << QStringLiteral("is not inside any of KOneDrive's folders") << false << true;
-        QTest::newRow("Always keep: NotManaged") << true << named("NotManaged") << decoy << QStringLiteral("nothing for KOneDrive to keep downloaded") << false << true;
+        QTest::newRow("Always keep: NoRoot") << true << named("NoRoot") << decoy << QStringLiteral("is no longer registered with K1Drive") << false << true;
+        QTest::newRow("Always keep: OutsideRoot") << true << named("OutsideRoot") << decoy << QStringLiteral("is not inside any of K1Drive's folders") << false << true;
+        QTest::newRow("Always keep: NotManaged") << true << named("NotManaged") << decoy << QStringLiteral("nothing for K1Drive to keep downloaded") << false << true;
         QTest::newRow("Always keep: ModifiedLocally") << true << named("ModifiedLocally") << decoy << QStringLiteral("downloading it again would overwrite your edits") << false << true;
         QTest::newRow("Always keep: Failed") << true << named("Failed") << QStringLiteral("disk full") << QStringLiteral("Keeping “doc.bin” on this device failed: disk full") << true << true;
         QTest::newRow("Always keep: a name that is not ours")
             << true << QStringLiteral("org.freedesktop.DBus.Error.InUse") << QStringLiteral("something else entirely")
             << QStringLiteral("Keeping “doc.bin” on this device failed: something else entirely") << true << true;
-        QTest::newRow("Free up: NoRoot") << false << named("NoRoot") << decoy << QStringLiteral("is no longer registered with KOneDrive") << false << true;
-        QTest::newRow("Free up: OutsideRoot") << false << named("OutsideRoot") << decoy << QStringLiteral("is not inside any of KOneDrive's folders") << false << true;
+        QTest::newRow("Free up: NoRoot") << false << named("NoRoot") << decoy << QStringLiteral("is no longer registered with K1Drive") << false << true;
+        QTest::newRow("Free up: OutsideRoot") << false << named("OutsideRoot") << decoy << QStringLiteral("is not inside any of K1Drive's folders") << false << true;
         QTest::newRow("Free up: NotManaged") << false << named("NotManaged") << decoy << QStringLiteral("never frees the space of a file it could not download again") << false << true;
         QTest::newRow("Free up: NotHydrated") << false << named("NotHydrated") << decoy << QStringLiteral("is being downloaded, so its space cannot be freed yet") << false << true;
         QTest::newRow("Free up: ModifiedLocally") << false << named("ModifiedLocally") << decoy << QStringLiteral("freeing its space would lose your edits") << false << true;
@@ -1051,21 +1051,21 @@ private Q_SLOTS:
         action->trigger();
         QTRY_COMPARE(errors.count(), 1);
         const QString text = errors.at(0).at(0).toString();
-        QVERIFY2(text.startsWith(QStringLiteral("KOneDrive is not running, so ")), qPrintable(text));
+        QVERIFY2(text.startsWith(QStringLiteral("K1Drive is not running, so ")), qPrintable(text));
         QVERIFY2(text.contains(QStringLiteral("“doc.bin”")), qPrintable(text));
-        QVERIFY2(text.contains(QStringLiteral("systemctl --user start konedrived")), qPrintable(text));
+        QVERIFY2(text.contains(QStringLiteral("systemctl --user start k1drived")), qPrintable(text));
     }
 
     /// The daemon can be started on demand, but starting it fails: that is
     /// the daemon not running too, not an unexplained bus error.
     void daemonFailsToStart()
     {
-        if (qEnvironmentVariableIsEmpty("KONEDRIVE_TEST_ACTIVATING_BUS")) {
+        if (qEnvironmentVariableIsEmpty("K1DRIVE_TEST_ACTIVATING_BUS")) {
             QSKIP("needs a bus where the daemon is activatable; ctest runs it as actionplugintest_activation");
         }
         QVERIFY(QDBusConnection::sessionBus().interface()->activatableServiceNames().value().contains(DaemonService));
         const QDBusMessage probe = QDBusConnection::sessionBus().call(
-            QDBusMessage::createMethodCall(DaemonService, QStringLiteral("/org/konedrive/Accounts"), QStringLiteral("org.konedrive.Files"), QStringLiteral("Pin"))
+            QDBusMessage::createMethodCall(DaemonService, QStringLiteral("/io/github/kartas39/K1Drive/Accounts"), QStringLiteral("io.github.kartas39.K1Drive.Files"), QStringLiteral("Pin"))
             << QStringList{QStringLiteral("/nonexistent")});
         qInfo("the bus answers a failed start with %s", qPrintable(probe.errorName()));
 
@@ -1087,7 +1087,7 @@ private Q_SLOTS:
         alwaysKeep->trigger();
         QTRY_COMPARE(errors.count(), 1);
         const QString text = errors.at(0).at(0).toString();
-        QVERIFY2(text.startsWith(QStringLiteral("KOneDrive is not running, so “doc.bin” was not kept on this device")), qPrintable(text));
+        QVERIFY2(text.startsWith(QStringLiteral("K1Drive is not running, so “doc.bin” was not kept on this device")), qPrintable(text));
     }
 
     /// The daemon leaves the bus while a call waits for it.
@@ -1107,7 +1107,7 @@ private Q_SLOTS:
         m_fake->stop();
         QTRY_COMPARE(errors.count(), 1);
         const QString text = errors.at(0).at(0).toString();
-        QVERIFY2(text.startsWith(QStringLiteral("KOneDrive stopped before it finished downloading everything of “doc.bin”")), qPrintable(text));
+        QVERIFY2(text.startsWith(QStringLiteral("K1Drive stopped before it finished downloading everything of “doc.bin”")), qPrintable(text));
     }
 
     /// Three files refused together (one call, one reason) make one
@@ -1130,10 +1130,10 @@ private Q_SLOTS:
         m_fake.reset();
         alwaysKeep->trigger();
         QTRY_COMPARE(errors.count(), 1);
-        QTest::qWait(3 * konedrive::SyncClient::ReportDelayMs);
+        QTest::qWait(3 * k1drive::SyncClient::ReportDelayMs);
         QCOMPARE(errors.count(), 1);
         const QString text = errors.at(0).at(0).toString();
-        QVERIFY2(text.startsWith(QStringLiteral("KOneDrive is not running, so “a.bin” was not kept on this device")), qPrintable(text));
+        QVERIFY2(text.startsWith(QStringLiteral("K1Drive is not running, so “a.bin” was not kept on this device")), qPrintable(text));
         QVERIFY2(text.contains(QStringLiteral("2 more files were not kept on this device for the same reason.")), qPrintable(text));
     }
 
@@ -1147,7 +1147,7 @@ private Q_SLOTS:
         QVERIFY(tree.file(QStringLiteral("OneDrive/b.bin"), "online-only"));
         const QStringList paths{tree.path(QStringLiteral("OneDrive/a.bin")), tree.path(QStringLiteral("OneDrive/b.bin"))};
         QVERIFY(startFake());
-        m_fake->defaultAnswer = {QStringLiteral("org.konedrive.Error.Failed"), QStringLiteral("disk full"), 0, 0, 0, 0, 0, 0};
+        m_fake->defaultAnswer = {QStringLiteral("io.github.kartas39.K1Drive.Error.Failed"), QStringLiteral("disk full"), 0, 0, 0, 0, 0, 0};
 
         KAbstractFileItemActionPlugin *plugin = createPlugin();
         QSignalSpy errors(plugin, &KAbstractFileItemActionPlugin::error);
@@ -1162,10 +1162,10 @@ private Q_SLOTS:
         QTest::addColumn<QString>("errorName");
         QTest::addColumn<QString>("message");
         QTest::addColumn<QString>("expected");
-        QTest::newRow("NotUploaded") << QStringLiteral("org.konedrive.Error.NotUploaded") << QStringLiteral("DAEMON-OWN-WORDS")
+        QTest::newRow("NotUploaded") << QStringLiteral("io.github.kartas39.K1Drive.Error.NotUploaded") << QStringLiteral("DAEMON-OWN-WORDS")
                                      << QStringLiteral("“b.bin” is not uploaded yet, so freeing it up would lose the changes made here");
         // The daemon's message is still the error's message, with the values after it.
-        QTest::newRow("Failed") << QStringLiteral("org.konedrive.Error.Failed") << QStringLiteral("disk full") << QStringLiteral("Freeing up “b.bin” failed: disk full.");
+        QTest::newRow("Failed") << QStringLiteral("io.github.kartas39.K1Drive.Error.Failed") << QStringLiteral("disk full") << QStringLiteral("Freeing up “b.bin” failed: disk full.");
     }
 
     /// A call on several files is refused for the one its refusal names, and the message
@@ -1212,17 +1212,17 @@ private Q_SLOTS:
         QTRY_COMPARE(m_fake->calls(), QStringList{QStringLiteral("Pin ") + doc});
 
         find(answered(plugin->actions(selection({doc}), nullptr)), AlwaysKeep)->trigger();
-        QTest::qWait(konedrive::SyncClient::ReportDelayMs + 200);
+        QTest::qWait(k1drive::SyncClient::ReportDelayMs + 200);
         QCOMPARE(m_fake->calls().size(), 1);
         QTRY_COMPARE(errors.count(), 1);
-        QVERIFY2(errors.at(0).at(0).toString().startsWith(QStringLiteral("KOneDrive has not yet answered an earlier request for “doc.bin”, so it was not asked again.")),
+        QVERIFY2(errors.at(0).at(0).toString().startsWith(QStringLiteral("K1Drive has not yet answered an earlier request for “doc.bin”, so it was not asked again.")),
                  qPrintable(errors.at(0).at(0).toString()));
 
         // With a path not asked for yet: that one is sent, the other is not.
         find(answered(plugin->actions(selection({doc, fresh}), nullptr)), AlwaysKeep)->trigger();
         QTRY_COMPARE(errors.count(), 2);
         QVERIFY2(!errors.at(1).at(0).toString().contains(QStringLiteral("“new.bin”")), qPrintable(errors.at(1).at(0).toString()));
-        QTest::qWait(konedrive::SyncClient::ReportDelayMs + 200);
+        QTest::qWait(k1drive::SyncClient::ReportDelayMs + 200);
         QCOMPARE(m_fake->calls().size(), 2);
         QCOMPARE(m_fake->calls().at(1), QStringLiteral("Pin ") + fresh);
     }
@@ -1234,7 +1234,7 @@ private Q_SLOTS:
     /// call that is made.
     void callsInFlightAreCapped()
     {
-        const int cap = konedrive::SyncClient::MaxCallsInFlight;
+        const int cap = k1drive::SyncClient::MaxCallsInFlight;
         Tree tree;
         QVERIFY(tree.root(QStringLiteral("OneDrive")));
         QStringList paths;
@@ -1257,7 +1257,7 @@ private Q_SLOTS:
         const QString text = errors.at(0).at(0).toString();
         // The count is written the locale's way ("1,000" here).
         QVERIFY2(QString(text).remove(QLatin1Char(',')).startsWith(QString::number(cap) + QLatin1Char(' ')), qPrintable(text));
-        QVERIFY2(text.contains(QStringLiteral(" requests to KOneDrive are already waiting for an answer, so “f%1.bin” was not kept on this device.")
+        QVERIFY2(text.contains(QStringLiteral(" requests to K1Drive are already waiting for an answer, so “f%1.bin” was not kept on this device.")
                                    .arg(cap, 5, 10, QLatin1Char('0'))),
                  qPrintable(text));
     }
@@ -1266,7 +1266,7 @@ private Q_SLOTS:
     /// default 25-second reply timeout is not reported as a failure.
     void keepingOnThisDeviceLongerThanTheDefaultTimeoutIsNotAFailure()
     {
-        if (qEnvironmentVariableIsEmpty("KONEDRIVE_TEST_SLOW")) {
+        if (qEnvironmentVariableIsEmpty("K1DRIVE_TEST_SLOW")) {
             QSKIP("takes 30 s; ctest runs it as actionplugintest_slow");
         }
         Tree tree;
@@ -1280,7 +1280,7 @@ private Q_SLOTS:
         QSignalSpy errors(plugin, &KAbstractFileItemActionPlugin::error);
         find(answered(plugin->actions(selection({doc}), nullptr)), AlwaysKeep)->trigger();
         QTRY_COMPARE_WITH_TIMEOUT(m_fake->delayedAnswersSent, 1, 40000);
-        QTest::qWait(konedrive::SyncClient::ReportDelayMs + 500);
+        QTest::qWait(k1drive::SyncClient::ReportDelayMs + 500);
         QVERIFY2(errors.isEmpty(), errors.isEmpty() ? "" : qPrintable(errors.at(0).at(0).toString()));
     }
 };

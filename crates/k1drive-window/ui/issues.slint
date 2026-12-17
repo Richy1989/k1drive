@@ -1,0 +1,197 @@
+// Issues: what needs the user, for the account chosen, in three sections. Can't Upload: the
+// changes that can't upload, by what can be done about them — a reason one action fixes is
+// one line with its buttons, files are listed only where each needs something, and only once
+// their reason is opened. Kept Both Versions: the files changed here and in the cloud, each
+// with Show Both and Dismiss. Can't Be Shown in the Folder: what the cloud has that the folder
+// can't show, and why. What waits and goes up by itself is on Status.
+
+import { Button, ScrollView } from "std-widgets.slint";
+import { K, Icons } from "theme.slint";
+import { Store } from "store.slint";
+import { KIcon, Label, DimLabel, FormCard, FormHeader, FormSectionText, FormSeparator, FormButtonRow, FormTextRow, FormPlaceholder, InlineMessage } from "controls.slint";
+
+export component IssuesPage inherits Rectangle {
+    // A section brought to the top when a notice leads there, on the page shown and on the page
+    // made for the notice: Can't Upload heads the list. Once the page is laid out with the
+    // section's rows, on the event loop's next turn: before, they are not there to scroll past.
+    property <int> request: Store.window.section-request;
+    init => {
+        bring.running = true;
+    }
+    changed request => {
+        bring.running = true;
+    }
+    bring := Timer {
+        interval: 0ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            if Store.window.section == "cantUpload" {
+                scroll.content-y = 0;
+            } else if Store.window.section == "keptBothVersions" {
+                scroll.content-y = max(-kept-anchor.y, min(0px, scroll.visible-height - scroll.content-height));
+            } else if Store.window.section == "notInFolder" {
+                scroll.content-y = max(-skipped-anchor.y, min(0px, scroll.visible-height - scroll.content-height));
+            }
+        }
+    }
+    background: K.page;
+    scroll := ScrollView {
+        VerticalLayout {
+            alignment: start;
+            padding-bottom: K.large * 2;
+            if Store.issues.sync-error != "": InlineMessage {
+                text: Store.issues.sync-error;
+            }
+            if Store.issues.nothing: FormCard {
+                top-margin: K.large * 2;
+                FormPlaceholder {
+                    text: "Nothing needs your attention";
+                    explanation: "Changes that can't upload, files whose two versions were both kept, and items that can't be shown in the folder are listed here.";
+                    icon: "checkmark";
+                }
+            }
+            if Store.one-action.length > 0 || Store.per-file.length > 0: FormHeader {
+                title: "Can't Upload";
+            }
+            // One action fixes every file of the reason.
+            if Store.one-action.length > 0: FormCard {
+                for reason in Store.one-action: VerticalLayout {
+                    FormTextRow {
+                        text: reason.text;
+                        description: reason.size;
+                        icon: "warning";
+                    }
+                    // The cloud has no room: its website is where space is made.
+                    if reason.space: FormButtonRow {
+                        text: "Open " + Store.window.service + " on the Web";
+                        description: "Delete or move files there to make room.";
+                        icon: "globe";
+                        clicked => {
+                            Store.open-on-web();
+                        }
+                    }
+                    if reason.space || reason.forbidden: FormButtonRow {
+                        text: "Check Again";
+                        description: reason.forbidden ? "If " + Store.window.service + " allows these changes now, they go up." : "Once there is room in " + Store.window.service + ", these go up.";
+                        icon: "arrow_clockwise";
+                        clicked => {
+                            Store.sync-now();
+                        }
+                    }
+                }
+            }
+            // Each file needs something: listed once its reason is opened.
+            if Store.per-file.length > 0: FormCard {
+                for reason in Store.per-file: VerticalLayout {
+                    FormButtonRow {
+                        text: reason.text;
+                        icon: reason.open ? "chevron_down" : "chevron_right";
+                        arrow: "";
+                        clicked => {
+                            Store.toggle-reason(reason.reason);
+                        }
+                    }
+                    if reason.open: VerticalLayout {
+                        for file in reason.files: FormButtonRow {
+                            text: file.path;
+                            // The service's own words for a refused one.
+                            description: file.why;
+                            icon: "folder_open";
+                            arrow: "";
+                            clicked => {
+                                Store.show-in-folder(file.path);
+                            }
+                        }
+                    }
+                    if reason.open && reason.more != "": FormTextRow {
+                        text: reason.more;
+                        description: "The full list: k1drivectl sync not-uploaded --all";
+                    }
+                }
+            }
+            kept-anchor := Rectangle {
+                height: 0;
+            }
+            if Store.conflicts.length > 0: FormHeader {
+                title: "Kept Both Versions";
+            }
+            if Store.conflicts.length > 0: FormSectionText {
+                text: "These files changed in " + Store.window.service + " while you had changed them here. " + Store.window.service + "'s version keeps the name; yours is the copy beside it. Dismiss takes it off this list; the files stay.";
+            }
+            if Store.conflicts.length > 0: FormCard {
+                for conflict[index] in Store.conflicts: VerticalLayout {
+                    if index > 0: FormSeparator { }
+                    VerticalLayout {
+                        padding-left: K.grid;
+                        padding-right: K.grid;
+                        padding-top: 12px;
+                        padding-bottom: 12px;
+                        spacing: K.small;
+                        Text {
+                            text: conflict.name;
+                            color: K.text;
+                            font-size: K.font;
+                            font-weight: 700;
+                            overflow: elide;
+                        }
+                        DimLabel {
+                            text: conflict.folder;
+                            overflow: elide;
+                        }
+                        DimLabel {
+                            text: conflict.copy;
+                            wrap: word-wrap;
+                        }
+                        DimLabel {
+                            text: conflict.kept;
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            spacing: K.small;
+                            Button {
+                                text: "Show Both";
+                                icon: Icons.get("folder_open", 16, K.dark);
+                                colorize-icon: true;
+                                clicked => {
+                                    Store.show-both(conflict.original-path, conflict.copy-path);
+                                }
+                            }
+                            Button {
+                                text: "Dismiss";
+                                icon: Icons.get("dismiss", 16, K.dark);
+                                colorize-icon: true;
+                                clicked => {
+                                    Store.dismiss-conflict(conflict.copy-path);
+                                }
+                            }
+                        }
+                    }
+                }
+                if Store.issues.conflicts-more != "": FormTextRow {
+                    text: Store.issues.conflicts-more;
+                    description: "The full list: k1drivectl sync conflicts";
+                }
+            }
+            skipped-anchor := Rectangle {
+                height: 0;
+            }
+            if Store.skipped.length > 0: FormHeader {
+                title: "Can't Be Shown in the Folder";
+            }
+            if Store.skipped.length > 0: FormSectionText {
+                text: Store.issues.skipped-intro;
+            }
+            if Store.skipped.length > 0: FormCard {
+                for item in Store.skipped: FormTextRow {
+                    text: item.path;
+                    description: item.why;
+                }
+                if Store.issues.skipped-more != "": FormTextRow {
+                    text: Store.issues.skipped-more;
+                    description: "The full list: k1drivectl sync skipped";
+                }
+            }
+        }
+    }
+}

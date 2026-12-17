@@ -3,7 +3,7 @@
 # guards' tests are, against wiremock. How to run it: docs/developing.md, "The guarded upload
 # harness".
 [package]
-name = "konedrive-write-test"
+name = "k1drive-write-test"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -15,12 +15,12 @@ clap.workspace = true
 http-body-util.workspace = true
 hyper = { workspace = true, features = ["server", "http1"] }
 hyper-util = { workspace = true, features = ["tokio"] }
-konedrived = { path = "../../crates/konedrived" }
-konedrive-cloud = { path = "../../crates/konedrive-cloud" }
-konedrive-google-drive = { path = "../../crates/konedrive-google-drive" }
-konedrive-onedrive = { path = "../../crates/konedrive-onedrive" }
-konedrive-oauth = { path = "../../crates/konedrive-oauth" }
-konedrive-proxy = { path = "../../crates/konedrive-proxy" }
+k1drived = { path = "../../crates/k1drived" }
+k1drive-cloud = { path = "../../crates/k1drive-cloud" }
+k1drive-google-drive = { path = "../../crates/k1drive-google-drive" }
+k1drive-onedrive = { path = "../../crates/k1drive-onedrive" }
+k1drive-oauth = { path = "../../crates/k1drive-oauth" }
+k1drive-proxy = { path = "../../crates/k1drive-proxy" }
 libc.workspace = true
 percent-encoding.workspace = true
 reqwest.workspace = true

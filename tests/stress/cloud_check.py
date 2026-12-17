@@ -5,7 +5,7 @@ pass. So the cloud is read itself, with GET requests only (``cloud_get``): from 
 (``graph_check``), from the Drive API for Google Drive (``drive_check``), and every path, size and
 hash is compared with the disk.
 
-A file of the folder that is not on disk (``user.konedrive.state`` other than ``hydrated``) is
+A file of the folder that is not on disk (``user.k1drive.state`` other than ``hydrated``) is
 never opened here, which would download it: its size alone is compared, as the folder shows it.
 """
 
@@ -21,8 +21,8 @@ import drive_check
 import graph_check
 import quickxor
 
-XATTR_STATE = "user.konedrive.state"
-XATTR_PIN = "user.konedrive.pin"
+XATTR_STATE = "user.k1drive.state"
+XATTR_PIN = "user.k1drive.pin"
 
 
 class TokenError(Exception):
@@ -30,7 +30,7 @@ class TokenError(Exception):
 
 
 class CloudReader:
-    """How one service's cloud is read and hashed: its name as ``konedrivectl status`` says it
+    """How one service's cloud is read and hashed: its name as ``k1drivectl status`` says it
     (``Service:``), its walk, the hash it gives, and that hash of a file on disk."""
 
     def __init__(self, service: str):
@@ -141,14 +141,14 @@ def compare_subtree_with_retry(local_root, reader: CloudReader, token_getter, ac
 
 
 def get_token(ctl, base_tmp_dir: str, allow_read_write: bool) -> str:
-    """A short-lived access token to read the cloud with: ``konedrivectl dev export-access-token``,
+    """A short-lived access token to read the cloud with: ``k1drivectl dev export-access-token``,
     read-only. Neither service narrows a token at a refresh (Google: F311; Microsoft answers the
     test account with ``Files.ReadWrite``), and the daemon then hands out none; with
     ``allow_read_write`` it is asked with ``--read-write``, which it hands out only for a drive in
     ``write_test_drive_ids``. Either is used for GET requests alone (``cloud_get.send``). The file
     is made 0600 in a directory of its own under ``base_tmp_dir`` and deleted as soon as it is
     read, whatever happens."""
-    tmp_dir = tempfile.mkdtemp(prefix="konedrive-stress-token-", dir=base_tmp_dir)
+    tmp_dir = tempfile.mkdtemp(prefix="k1drive-stress-token-", dir=base_tmp_dir)
     os.chmod(tmp_dir, 0o700)
     token_path = os.path.join(tmp_dir, "token")
     try:
@@ -157,9 +157,9 @@ def get_token(ctl, base_tmp_dir: str, allow_read_write: bool) -> str:
             run = ctl.export_access_token(token_path, read_write=True)
         if not run.ok:
             hint = "" if allow_read_write else " (pass --read-write-token to ask for one with --read-write, used for GET requests only)"
-            raise TokenError(f"konedrivectl dev export-access-token gave no token: {run.combined()}{hint}")
+            raise TokenError(f"k1drivectl dev export-access-token gave no token: {run.combined()}{hint}")
         if not os.path.isfile(token_path) or os.path.islink(token_path):
-            raise TokenError("konedrivectl dev export-access-token reported success but wrote no regular file")
+            raise TokenError("k1drivectl dev export-access-token reported success but wrote no regular file")
         mode = stat.S_IMODE(os.stat(token_path).st_mode)
         if mode != 0o600:
             raise TokenError(f"the exported token file is mode {mode:03o}, not 0600: it is not read")

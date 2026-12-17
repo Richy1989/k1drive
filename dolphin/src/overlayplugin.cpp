@@ -10,15 +10,15 @@
 
 #include <KOverlayIconPlugin>
 
-class KonedriveOverlayPlugin : public KOverlayIconPlugin
+class K1DriveOverlayPlugin : public KOverlayIconPlugin
 {
     Q_OBJECT
-    Q_PLUGIN_METADATA(IID "org.kde.overlayicon.konedrive" FILE "konedriveoverlay.json")
+    Q_PLUGIN_METADATA(IID "org.kde.overlayicon.k1drive" FILE "k1driveoverlay.json")
 
 public:
-    KonedriveOverlayPlugin()
+    K1DriveOverlayPlugin()
     {
-        connect(&m_engine, &konedrive::OverlayEngine::overlaysChanged, this, &KOverlayIconPlugin::overlaysChanged);
+        connect(&m_engine, &k1drive::OverlayEngine::overlaysChanged, this, &KOverlayIconPlugin::overlaysChanged);
     }
 
     QStringList getOverlays(const QUrl &item) override
@@ -27,7 +27,7 @@ public:
     }
 
 private:
-    konedrive::OverlayEngine m_engine;
+    k1drive::OverlayEngine m_engine;
 };
 
 #include "overlayplugin.moc"

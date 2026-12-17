@@ -1,13 +1,13 @@
 # Desktop integration
 
-What sits on top of `konedrived`: its D-Bus API, the command line, the window and tray,
+What sits on top of `k1drived`: its D-Bus API, the command line, the window and tray,
 notifications, thumbnails, Baloo and the Dolphin plugins. The daemon's own work is in
 [sync.md](sync.md), [mount.md](mount.md) and [writes.md](writes.md). What the user sees is in
 [the user guide](../user-guide.md), and the commands are in [the command line](../command-line.md).
 
 ## 1. Principles
 
-- **Every client talks to the daemon.** The window, `konedrivectl` and the Dolphin menu call D-Bus
+- **Every client talks to the daemon.** The window, `k1drivectl` and the Dolphin menu call D-Bus
   methods and show what the daemon publishes. Only the Dolphin emblems read the folder (§11.1).
 - **No client opens a file in the folder.** Opening a file that is not on disk downloads it.
 - **The daemon decides, the clients say it.** A client turns `Folder.Overall` (§2.2) into words and
@@ -18,14 +18,15 @@ notifications, thumbnails, Baloo and the Dolphin plugins. The daemon's own work 
 ## 2. The D-Bus API
 
 The full reference is `dbus/*.xml`, one file per interface, with each member's meaning and types.
-`crates/konedrived/tests/dbus_api.rs` holds each file against the live interface.
+`crates/k1drived/tests/dbus_api.rs` holds each file against the live interface.
 
 ### 2.1 Names and objects
 
-- **Service:** `org.konedrive.Daemon` on the session bus. It is D-Bus activated
-  (`SystemdService=konedrived.service`): the first call starts the daemon.
-- **Objects:** `/org/konedrive/Accounts` has `Accounts`, `Files` and the `ObjectManager`. Each
-  account's `/org/konedrive/Accounts/<id>` has `Account`, `Folder`, `Transfers`, `UploadQueue`,
+- **Service:** `io.github.kartas39.K1Drive.Daemon` on the session bus. It is D-Bus activated
+  (`SystemdService=k1drived.service`): the first call starts the daemon, with or without settings.
+  At login it starts where the user has settings ([packaging.md](packaging.md) §3).
+- **Objects:** `/io/github/kartas39/K1Drive/Accounts` has `Accounts`, `Files` and the `ObjectManager`. Each
+  account's `/io/github/kartas39/K1Drive/Accounts/<id>` has `Account`, `Folder`, `Transfers`, `UploadQueue`,
   `Conflicts`, `LocalScan` and `ActivityLog` ([accounts.md](accounts.md) §5).
 - **No versions.** No name carries a version, because the daemon and its clients are installed at
   one version ([packaging.md](packaging.md) §1).
@@ -69,12 +70,13 @@ told as well.
 ### 2.2 The account's state
 
 `Folder.Overall` is the account's state and its reason, which every client shows. One function
-decides it (`crates/konedrived/src/status/overall.rs`), and the first row that holds wins:
+decides it (`crates/k1drived/src/status/overall.rs`), and the first row that holds wins:
 
 | State | Reason | When |
 |---|---|---|
 | `offline` | `signing-in` | The account is signing in |
 | `offline` | `signed-out` | The account is not signed in |
+| `offline` | `waiting-for-secret-service` | The account waits for the Secret Service (`accounts.md` §9.1) |
 | `offline` | `no-folder` | No folder is registered |
 | `syncing` | `starting` | `State` is `waiting` |
 | `warning` | `stopped` | `State` is `error` |
@@ -98,12 +100,12 @@ client shows `offline` by itself.
 `Folder.SyncReason` is the reason that holds when nothing needs the person: what the folder's sync
 is doing, under whatever reason `Overall` says. It is the first of `paused`, `held-back`,
 `throttled`, `listing`, `transferring` and `up-to-date` that holds, in the order above, and empty
-while the folder does not run (the five rows before `conflicts`). The same rules decide it
+while the folder does not run (the six rows before `conflicts`). The same rules decide it
 (`overall::sync_reason`), and it is sent the moment it changes, as `Overall` is.
 
 ### 2.3 `Files`
 
-`org.konedrive.Files` takes paths. Each call is routed by path to the account whose folder holds it
+`io.github.kartas39.K1Drive.Files` takes paths. Each call is routed by path to the account whose folder holds it
 ([accounts.md](accounts.md) §3.3). A path in no folder is refused with `OutsideRoot`, with two
 exceptions: `ItemState` answers `not-managed`, and `Menu` leaves the path out.
 
@@ -120,8 +122,8 @@ OneDrive between that read and the restore is [F305](../limitations/F305.md).
 
 ### 2.4 Errors
 
-A refusal is an error name under `org.konedrive.Error` (`konedrive_dbus::Refusal`). The mapping is
-`crates/konedrived/src/dbus/fault.rs`.
+A refusal is an error name under `io.github.kartas39.K1Drive.Error` (`k1drive_dbus::Refusal`). The mapping is
+`crates/k1drived/src/dbus/fault.rs`.
 
 | Name | Meaning |
 |---|---|
@@ -146,11 +148,11 @@ OneDrive asks to wait is refused `Throttled`.
 
 A bad argument is refused with the bus's `InvalidArgs`. A call `Accounts` or `Account` cannot make
 now gets the bus's `Failed`. `SetMode` and `TokenExport` refuse under the names above instead:
-`NotSignedIn`, `ModeNotGranted`, `WritesNotAllowed` and `org.konedrive.Error.Failed`.
+`NotSignedIn`, `ModeNotGranted`, `WritesNotAllowed` and `io.github.kartas39.K1Drive.Error.Failed`.
 
 **What a refusal carries.** Its body starts with its message: a sentence in the daemon's words, for
 a log, and for a client that has no sentence of its own. A refusal with values carries them after
-the message as `a{sv}` (`konedrive_dbus::RefusalValues`). One without values has the message alone.
+the message as `a{sv}` (`k1drive_dbus::RefusalValues`). One without values has the message alone.
 
 | Value | Carried by |
 |---|---|
@@ -170,7 +172,7 @@ shows `Error return with body of type “(sa{sv})”` instead of the message.
 
 A daemon built with the `dev-tools` feature (`scripts/dev-install.sh`,
 `scripts/build-rpm.sh --dev-tools`) serves two more interfaces. A release has neither, and its
-build stops if `konedrived` holds the token export ([packaging.md](packaging.md) §2).
+build stops if `k1drived` holds the token export ([packaging.md](packaging.md) §2).
 
 | Member | Meaning |
 |---|---|
@@ -184,7 +186,7 @@ build stops if `konedrived` holds the token export ([packaging.md](packaging.md)
 
 ### 2.6 The words for the codes
 
-What a code means to a person is written once, in English, in the crate `konedrive-text`.
+What a code means to a person is written once, in English, in the crate `k1drive-text`.
 
 | Module | The codes |
 |---|---|
@@ -196,19 +198,19 @@ What a code means to a person is written once, in English, in the crate `konedri
 | `service` | No code: the service not running, and a start of it |
 | `download_failures` | `DownloadFailure`: why a download failed (`failed` events, `DownloadEnded`) |
 
-The window and `konedrivectl` read the catalogue directly, and decide by a reason or its group
-(`NotUploadedSummary()`) as `konedrive-reason`'s types, never by their spelling. The Dolphin plugin
+The window and `k1drivectl` read the catalogue directly, and decide by a reason or its group
+(`NotUploadedSummary()`) as `k1drive-reason`'s types, never by their spelling. The Dolphin plugin
 uses C++ generated from it (`dolphin/src/generated/`), each sentence inside `i18nc` for KDE's
 translators. The generated files are in git, so the C++ build needs no cargo. A new code without
 words fails the tests. The steps are in `docs/developing.md`, "A new reason or refusal".
 
 ## 3. The command line
 
-`konedrivectl` calls the same interfaces as the window. Its commands are in
-[the command line](../command-line.md), and `konedrivectl <command> --help` has each in full.
+`k1drivectl` calls the same interfaces as the window. Its commands are in
+[the command line](../command-line.md), and `k1drivectl <command> --help` has each in full.
 
 **Choosing the account** (`choice.rs`). A command for one account takes `--account`, else
-`KONEDRIVE_ACCOUNT`, else the only account. The name matches an id exactly, or a label or email in
+`K1DRIVE_ACCOUNT`, else the only account. The name matches an id exactly, or a label or email in
 any case.
 
 - A name that fits no account or several, or several accounts with none named, stop the command
@@ -222,7 +224,7 @@ is never resolved, so a symbolic link reaches the daemon as a link.
 
 ## 4. The window
 
-The window is `konedrive` (`crates/konedrive-window`): Slint in its Fluent style, with no Qt or KDE
+The window is `k1drive` (`crates/k1drive-window`): Slint in its Fluent style, with no Qt or KDE
 library, under Wayland or X11. Its pages are in [the user guide](../user-guide.md).
 
 **What it asks the daemon.** Every call runs on a tokio worker, and its answer returns to Slint's
@@ -233,7 +235,7 @@ connection with no limit.
 **How it stays current.**
 
 - Each interface is read once with `GetAll`, then followed by `PropertiesChanged`.
-- It hears the signals the daemon sends under `/org/konedrive/Accounts`, matched by its name: what
+- It hears the signals the daemon sends under `/io/github/kartas39/K1Drive/Accounts`, matched by its name: what
   another program sends there is not taken for the daemon's. The notification server's signals are
   matched by its name too. And `NameOwnerChanged` of the service.
 - A list is read again when the count beside it changes.
@@ -284,7 +286,7 @@ The check for a new version is the daemon's, and cannot be turned off ([accounts
 §13): the sidebar says `Accounts.NewerRelease`, and the window tells it once as a notification,
 keeping the version told in `NotifiedRelease`.
 `CheckForNewVersions`, where the window kept the check turned off before, is taken out of
-`konedriverc` as the window starts.
+`k1driverc` as the window starts.
 
 **The proxy.** Settings' Network group shows `Accounts.Proxy`, and a choice calls `SetProxy`. With
 Manual, the manual proxy kept is shown read-only (`ProxyAddress`, and `ProxyUserName` as the
@@ -313,8 +315,8 @@ when it carries the click's serial: winit comes from a fork that sets it (#353).
 **Places.** Each folder gets an entry `OneDrive — <label>` in KDE's `user-places.xbel` and in GTK's
 bookmarks, on any desktop. The user's own entries are never changed.
 
-**One instance.** The window owns `org.konedrive.konedrive`. A second start activates the first and
-exits. Its own settings are in `konedriverc` (`[General]`), and the daemon knows none of them.
+**One instance.** The window owns `io.github.kartas39.K1Drive`. A second start activates the first and
+exits. Its own settings are in `k1driverc` (`[General]`), and the daemon knows none of them.
 
 ## 5. The tray icon
 
@@ -331,13 +333,13 @@ icon if "Show a tray icon for each account" is on. Otherwise one icon shows the 
 | synced | `cloud_checkmark`, blue | `ok` |
 
 The icons are StatusNotifierItems served through ksni (`tray_icons`). Each has a stable id,
-`konedrive-<account id>` or `konedrive`, so the panel remembers whether to show it. The window
+`k1drive-<account id>` or `k1drive`, so the panel remembers whether to show it. The window
 draws them, so they look the same on every desktop.
 
 ## 6. Notifications
 
 The window's process sends them, not the daemon, to `org.freedesktop.Notifications`. They carry
-the hint `desktop-entry=org.konedrive.KOneDrive`, so the desktop's settings control them.
+the hint `desktop-entry=io.github.kartas39.K1Drive`, so the desktop's settings control them.
 `notifier` decides what to tell.
 
 | Event | When |
@@ -370,7 +372,7 @@ transfer's id, so a file renamed meanwhile keeps its job.
 ## 8. Thumbnails
 
 Dolphin draws a preview by reading the file, and reading a file that is not on disk downloads it.
-So KOneDrive writes OneDrive's own thumbnails into the cache KIO reads (`desktop/thumbs.rs`).
+So K1Drive writes OneDrive's own thumbnails into the cache KIO reads (`desktop/thumbs.rs`).
 
 **Why it works.** KIO finds a cached thumbnail by the MD5 of the file's FullyEncoded `file://` URI,
 and draws it without opening the file. `tests/kio/kio_probe.cpp` measured this on KIO 6.30.0 on
@@ -391,7 +393,7 @@ and draws it without opening the file. `tests/kio/kio_probe.cpp` measured this o
   (`desktop/thumbs/request_start.rs`).
 
 The setting is per account and on by default: "Previews without downloading" in the window,
-`konedrivectl sync thumbnails`. Off, Dolphin reads every file it previews. For a name with no
+`k1drivectl sync thumbnails`. Off, Dolphin reads every file it previews. For a name with no
 extension, KIO still reads the first bytes, as a range read (K1).
 
 ## 9. Baloo
@@ -420,9 +422,9 @@ tested never to open a file in the folder (`dolphin/tests/noopentest.cpp`).
 
 The overlay plugin reads attributes by name with `lstat` and `lgetxattr`, and never opens anything
 (`dolphin/src/filestate.cpp`). The mount answers them from the item's row ([mount.md](mount.md)
-§4). The upload mark `user.konedrive.sync` decides alone when it is there.
+§4). The upload mark `user.k1drive.sync` decides alone when it is there.
 
-| `user.konedrive.sync` | Emblem |
+| `user.k1drive.sync` | Emblem |
 |---|---|
 | `pending`, `uploading` | White circular arrows in a solid blue circle |
 | `blocked` | White × in a solid red circle |
@@ -486,9 +488,9 @@ open menu, which gets shorter: Qt's `QMenu` lays itself out again on every chang
 error or no answer within 2 s hides the section. Building a menu never starts the daemon.
 
 **The service not running** is asked of the bus first, which answers at once whatever the daemon
-does: nobody owns `org.konedrive.Daemon`. The plugin then asks the daemon nothing, and the section
-holds a disabled line "The KOneDrive service is not running" and the entry "Start KOneDrive
-Service". The entry starts `konedrived.service` through systemd's `StartUnit(…, "replace")`, as the
+does: nobody owns `io.github.kartas39.K1Drive.Daemon`. The plugin then asks the daemon nothing, and the section
+holds a disabled line "The K1Drive service is not running" and the entry "Start K1Drive
+Service". The entry starts `k1drived.service` through systemd's `StartUnit(…, "replace")`, as the
 window's Start Service does (`service_unit.rs`, `dolphin/src/serviceunit.cpp`). A start that fails
 is said in Dolphin's message bar, in the window's words.
 

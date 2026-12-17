@@ -7,10 +7,10 @@
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
 
-namespace konedrive
+namespace k1drive
 {
 
-const QString ServiceUnit::Unit = QStringLiteral("konedrived.service");
+const QString ServiceUnit::Unit = QStringLiteral("k1drived.service");
 const QString ServiceUnit::SystemdService = QStringLiteral("org.freedesktop.systemd1");
 const QString ServiceUnit::ManagerPath = QStringLiteral("/org/freedesktop/systemd1");
 const QString ServiceUnit::ManagerInterface = QStringLiteral("org.freedesktop.systemd1.Manager");
@@ -147,4 +147,4 @@ QString ServiceUnit::failureOf(const QString &result)
     return result == QLatin1String("done") ? QString() : serviceStoppedAsItStartedSentence(result);
 }
 
-} // namespace konedrive
+} // namespace k1drive

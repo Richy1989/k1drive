@@ -22,7 +22,7 @@ use crate::proxy::{Forward, Gate, Links, Request, Target};
 pub const MIB: u64 = 1 << 20;
 
 /// The folder at the top of the drive every run makes its own folder in.
-pub const TOP: &str = "konedrive-write-test";
+pub const TOP: &str = "k1drive-write-test";
 
 /// Requests held back for the cleanup, so that a run that used up its budget can still put its
 /// folder into the recycle bin.

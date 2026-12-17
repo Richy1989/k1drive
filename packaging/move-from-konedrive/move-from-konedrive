@@ -1,0 +1,340 @@
+#!/bin/sh
+# Moves what KOneDrive left for this user to K1Drive's names, before K1Drive's daemon starts
+# (docs/design/packaging.md §8, "The move from KOneDrive"). k1drive-move-from-konedrive.service
+# runs it as the user, once in each life of the user's service manager, and only while there is
+# something to move: KOneDrive's configuration, its window's settings or entry, or a move begun
+# and not finished, which $XDG_CONFIG_HOME/k1drive/move-from-konedrive marks from step 3 until
+# step 9 ends it. A run cut off anywhere is done whole by the next one.
+#
+#   1. KOneDrive's daemon is not running: its unit is stopped, and one started by hand stops
+#      the move;
+#   2. KOneDrive's window is ended;
+#   3. the configuration and the state directories take the new names, the configuration with the
+#      mark of a move begun;
+#   4. konedriverc becomes k1driverc;
+#   5. the choice of start at login is kept (packaging.md §8.5);
+#   6. the Places entries take the new tag;
+#   7. the links that enabled KOneDrive's unit by hand go;
+#   8. each folder's marks take the new names;
+#   9. the secrets in the Secret Service take the new application, last, since they may wait for
+#      the wallet; then the mark goes.
+#
+# What it writes goes to its unit's journal. A line that says why the move stopped begins with
+# <3>, a warning with <4> (journald's SyslogLevelPrefix=), so that
+#     journalctl --user -u k1drive-move-from-konedrive -p err
+# says why the daemon did not start.
+set -u
+
+config_home=${XDG_CONFIG_HOME:-$HOME/.config}
+state_home=${XDG_STATE_HOME:-$HOME/.local/state}
+data_home=${XDG_DATA_HOME:-$HOME/.local/share}
+config=$config_home/k1drive
+state=$state_home/k1drive
+
+# Why the move stops, and the daemon with it.
+fail() {
+    echo "<3>The move from KOneDrive stopped: $*"
+    exit 1
+}
+
+warn() {
+    echo "<4>$*"
+}
+
+# The value of the key $1 in the TOML file $2: a string on one line, as the toml crate writes it:
+# basic or literal, and multi-line basic or literal ("""…""", '''…''') for one that holds both
+# quotes, or a single quote and a backslash. Nothing when the key is not there; a failure for a
+# value this does not read, such as a basic string with an escape.
+toml_string() {
+    sed -n "s/^$1 *= *//p" "$2" | {
+        IFS= read -r value || exit 0
+        case $value in
+            \'\'\'*\'\'\') value=${value#\'\'\'} && printf '%s\n' "${value%\'\'\'}" ;;
+            \"\"\"*\"\"\")
+                value=${value#\"\"\"} && value=${value%\"\"\"}
+                case $value in *\\*) exit 1 ;; esac
+                printf '%s\n' "$value"
+                ;;
+            \'*\') value=${value#\'} && printf '%s\n' "${value%\'}" ;;
+            \"*\")
+                value=${value#\"} && value=${value%\"}
+                case $value in *\\*) exit 1 ;; esac
+                printf '%s\n' "$value"
+                ;;
+            *) exit 1 ;;
+        esac
+    }
+}
+
+# 1. No daemon of KOneDrive's.
+systemctl --user stop konedrived.service 2>/dev/null
+if pgrep -u "$(id -u)" -x konedrived >/dev/null; then
+    fail "KOneDrive's daemon, konedrived, still runs, started by hand: end it, then start K1Drive again"
+fi
+
+# 2. No window of KOneDrive's, which would write its settings after they moved.
+if pkill -u "$(id -u)" -x konedrive; then
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        pgrep -u "$(id -u)" -x konedrive >/dev/null || break
+        sleep 0.5
+    done
+    pkill -KILL -u "$(id -u)" -x konedrive
+    echo "Ended KOneDrive's window."
+fi
+
+# 3. The two directories, each by one rename within its parent. Both there is a downgrade's or a
+# copy by hand: neither is deleted on a guess. The configuration takes with it the mark of a move
+# begun, which keeps the move running at each start until step 9 ends it.
+pending=$config/move-from-konedrive
+move_directory() {
+    if [ -e "$1" ] && [ -e "$2" ]; then
+        warn "$1 is left as it is: $2 is there already."
+    elif [ -e "$1" ]; then
+        mv -T -- "$1" "$2" || fail "$1 could not be renamed to $2"
+        echo "Renamed $1 to $2."
+    fi
+}
+if [ -d "$config_home/konedrive" ] && [ ! -e "$config" ]; then
+    : >"$config_home/konedrive/move-from-konedrive" || fail "$config_home/konedrive could not be written"
+fi
+move_directory "$config_home/konedrive" "$config"
+move_directory "$state_home/konedrive" "$state"
+
+# 4. The window's settings. Both there is a downgrade's: the old ones go.
+if [ -e "$config_home/konedriverc" ]; then
+    if [ -e "$config_home/k1driverc" ]; then
+        rm -f -- "$config_home/konedriverc" || fail "$config_home/konedriverc could not be removed"
+    else
+        mv -T -- "$config_home/konedriverc" "$config_home/k1driverc" || fail "$config_home/konedriverc could not be renamed"
+    fi
+    echo "Moved the window's settings to $config_home/k1driverc."
+fi
+
+# 5. Start at login, as the person chose it: off where the old entry was turned off, or where the
+# window kept a choice and its entry is gone. Off is K1Drive's entry with Hidden=true, over the
+# system's. The key, then the old entry, go last: a run cut off reads the same choice again.
+old_entry=$config_home/autostart/org.konedrive.KOneDrive.desktop
+new_entry=$config_home/autostart/io.github.kartas39.K1Drive.desktop
+settings=$config_home/k1driverc
+kept_choice=no
+[ -f "$settings" ] && grep -q '^StartAtLogin=' "$settings" && kept_choice=yes
+if [ -e "$old_entry" ] || [ "$kept_choice" = yes ]; then
+    off=no
+    if [ -e "$old_entry" ]; then
+        grep -qx -e 'Hidden=true' -e 'X-GNOME-Autostart-enabled=false' "$old_entry" && off=yes
+    else
+        off=yes
+    fi
+    if [ "$off" = yes ] && [ -f "$new_entry" ]; then
+        if ! grep -qx 'Hidden=true' "$new_entry"; then
+            sed -i '/^\[Desktop Entry\]$/a Hidden=true' "$new_entry" || fail "$new_entry could not be written"
+        fi
+    elif [ "$off" = yes ]; then
+        { mkdir -p "$config_home/autostart" && printf '[Desktop Entry]\nHidden=true\n' >"$new_entry"; } ||
+            fail "$new_entry could not be written"
+    fi
+    if [ "$kept_choice" = yes ]; then
+        sed -i '/^StartAtLogin=/d' "$settings" || fail "$settings could not be written"
+    fi
+    rm -f -- "$old_entry" || fail "$old_entry could not be removed"
+    echo "Kept the choice of start at login: $([ "$off" = yes ] && echo off || echo on)."
+fi
+
+# 6. The Places entries of KDE, by their tag. GTK's bookmarks carry no name.
+places=$data_home/user-places.xbel
+if [ -f "$places" ] && grep -q 'konedrive-account>' "$places"; then
+    { sed 's|<\(/\{0,1\}\)konedrive-account>|<\1k1drive-account>|g' "$places" >"$places.k1drive-move" &&
+        mv -f -- "$places.k1drive-move" "$places"; } || fail "$places could not be written"
+    echo "Moved the Places entries."
+fi
+
+# 7. KOneDrive's unit enabled by hand: its links dangle once its unit is gone.
+for link in "$config_home"/systemd/user/*.wants/konedrived.service; do
+    [ -L "$link" ] || continue
+    rm -f -- "$link" || fail "$link could not be removed"
+    echo "Removed $link."
+done
+
+# 8. Each folder's marks. A folder is done once its root carries no user.konedrive.root. While
+# no mount lies over it every entry is read-only, and even its owner writes no attribute
+# without the write bit: the bits are given for the move and taken again.
+has_old_root() {
+    getfattr -h --absolute-names -n user.konedrive.root -- "$1" >/dev/null 2>&1
+}
+for record in "$state"/accounts/*/folder.toml; do
+    [ -f "$record" ] || continue
+    folder=$(toml_string path "$record") || fail "the folder's path in $record could not be read"
+    [ -n "$folder" ] || continue
+    # A mount of KOneDrive's left over it, a dead daemon's since step 1 allows no live one, answers
+    # nothing: it is taken off before the folder is looked at.
+    if findmnt -n -M "$folder" -t fuse.konedrive >/dev/null 2>&1; then
+        fusermount3 -u -z "$folder" || fail "KOneDrive's mount at $folder could not be taken off"
+    fi
+    if [ ! -d "$folder" ] || ! has_old_root "$folder"; then
+        continue
+    fi
+    echo "Moving the marks of $folder."
+    find "$folder" -xdev ! -type l -exec chmod u+w {} + || fail "the write bits of $folder could not be given"
+    dump=$(find "$folder" -xdev -print0 | xargs -0 -r getfattr -h --absolute-names -d -m '^user\.konedrive\.' -e hex) ||
+        fail "the marks of $folder could not be read"
+    printf '%s\n' "$dump" | sed 's/^user\.konedrive\./user.k1drive./' | setfattr -h --restore=- ||
+        fail "the new marks of $folder could not be written"
+    names=$(printf '%s\n' "$dump" | sed -n 's/^user\.konedrive\.\([a-z-]*\)=.*/\1/p' | sort -u)
+    for name in $names; do
+        find "$folder" -xdev -mindepth 1 -print0 | xargs -0 -r setfattr -h -x "user.konedrive.$name" 2>/dev/null
+        [ "$name" = root ] || setfattr -h -x "user.konedrive.$name" -- "$folder" 2>/dev/null
+    done
+    setfattr -h -x user.konedrive.root -- "$folder" 2>/dev/null
+    if find "$folder" -xdev -print0 | xargs -0 -r getfattr -h --absolute-names -d -m '^user\.konedrive\.' 2>/dev/null |
+        grep -q '^user\.konedrive\.'; then
+        fail "a mark of KOneDrive's is left in $folder"
+    fi
+    find "$folder" -xdev ! -type l -exec chmod u-w {} + || fail "the write bits of $folder could not be taken"
+    echo "Moved the marks of $folder."
+done
+
+# 9. The secrets: this configuration's, by name, never searched for. Each account's token and
+# its app registration's secret, and the manual proxy's password, in the default collection,
+# under the new application. The secret goes through a pipe alone, from secret-tool to
+# secret-tool, never through an argument, a variable or a file. Only in a move begun (step 3),
+# whose mark goes once no secret is left for a later run: a start after it asks nothing of the
+# wallet, and never stores an old secret over one K1Drive changed since.
+[ -e "$pending" ] || exit 0
+service=org.freedesktop.secrets
+secrets=/org/freedesktop/secrets
+on_bus() {
+    busctl --user "$@" 2>/dev/null
+}
+secret_service_is_there() {
+    [ "$(on_bus call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus NameHasOwner s "$service")" = "b true" ] ||
+        on_bus call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ListActivatableNames | grep -q "\"$service\""
+}
+# The paths of the items in the default collection of the application $1 with the attributes
+# "$2"..., one a line, locked or not; a failure when the wallet does not answer. Asking for them
+# unlocks nothing.
+items_of() {
+    application=$1
+    shift
+    found=$(on_bus call "$service" "$secrets" org.freedesktop.Secret.Service SearchItems 'a{ss}' $(($# / 2 + 1)) application "$application" "$@") ||
+        return 1
+    printf '%s\n' "$found" | grep -o '"[^"]*"' | tr -d '"' | grep -F "$collection/"
+    return 0
+}
+
+# What the daemon will look for there: the store is the Secret Service, and an account has its
+# token there (it keeps account.json only while it does), or the manual proxy a password.
+expected=no
+store=secret-service
+if [ -f "$config/config.toml" ]; then
+    kind=$(toml_string secret_store "$config/config.toml") || fail "secret_store in $config/config.toml could not be read"
+    [ -n "$kind" ] && store=$kind
+fi
+proxy_address=$(toml_string proxy_address "$config/config.toml" 2>/dev/null) || proxy_address=
+proxy_user=$(toml_string proxy_user_name "$config/config.toml" 2>/dev/null) || proxy_user=
+if [ "$store" = secret-service ]; then
+    for profile in "$state"/accounts/*/account.json; do
+        [ -f "$profile" ] && expected=yes
+    done
+    [ -n "$proxy_address" ] && [ -n "$proxy_user" ] && expected=yes
+fi
+
+# Deletes the old items $items of the secret "$@"; one that stays is said.
+delete_old_items() {
+    for item in $items; do
+        prompt=$(on_bus call "$service" "$item" org.freedesktop.Secret.Item Delete)
+        [ "$prompt" = 'o "/"' ] || warn "The old copy of a secret of KOneDrive's is left in the wallet: $*."
+    done
+}
+
+# Moves the secret whose attributes are "$@" (without application). One that is not expected may
+# stay where it is for a later run, which $left says. One K1Drive has under its own name already,
+# stored by a run before whose old copy stayed, or by K1Drive since, is never replaced: only the
+# old copy goes.
+left=no
+move_secret() {
+    if ! items=$(items_of konedrive "$@") || ! own=$(items_of k1drive "$@"); then
+        if [ "$expected" = yes ]; then
+            fail "the wallet did not say whether it holds a sign-in of KOneDrive's ($*): K1Drive tries again at its next start"
+        fi
+        warn "A secret of KOneDrive's, if the wallet holds one, stays there until the next login: $*."
+        left=yes
+        return 0
+    fi
+    [ -n "$items" ] || return 0
+    if [ -n "$own" ]; then
+        delete_old_items "$@"
+        echo "Kept K1Drive's own secret, and removed KOneDrive's: $*."
+        return 0
+    fi
+    if [ "$expected" = no ] && [ "$(on_bus get-property "$service" "$collection" org.freedesktop.Secret.Collection Locked)" != "b false" ]; then
+        warn "A secret of KOneDrive's stays in the locked wallet until the next login: $*."
+        left=yes
+        return 0
+    fi
+    item=$(printf '%s\n' "$items" | head -n 1)
+    # As JSON, which escapes only a quote, a backslash and a control character.
+    label=$(on_bus --json=short get-property "$service" "$item" org.freedesktop.Secret.Item Label |
+        sed -n -e 's/^{"type":"s","data":"\(.*\)"}$/\1/' -e 't found' -e d -e ':found' \
+            -e 's/\\\\/\x01/g' -e 's/\\"/"/g' -e 's/\x01/\\/g' -e 's/^KOneDrive/K1Drive/' -e p)
+    statuses=$({ { secret-tool lookup application konedrive "$@"; echo "lookup $?" >&3; } |
+        { secret-tool store --label="$label" application k1drive "$@"; echo "store $?" >&3; }; } 3>&1 >/dev/null 2>&1)
+    case $statuses in
+        *"lookup 0"*"store 0"* | *"store 0"*"lookup 0"*) ;;
+        *)
+            # A lookup that failed stored nothing worth keeping.
+            case $statuses in *"lookup 0"*) ;; *) secret-tool clear application k1drive "$@" 2>/dev/null ;; esac
+            if [ "$expected" = yes ]; then
+                fail "the wallet did not give a sign-in of KOneDrive's ($*): K1Drive waits for the wallet, and tries again at its next start"
+            fi
+            warn "A secret of KOneDrive's stays where it is until the next login: $*."
+            left=yes
+            return 0
+            ;;
+    esac
+    delete_old_items "$@"
+    echo "Moved a secret: $*."
+}
+
+secret_ids=
+for dir in "$state"/accounts/*/; do
+    id=${dir%/}
+    id=${id##*/}
+    case $id in *[!0-9a-f]* | "") continue ;; esac
+    secret_ids="$secret_ids $id"
+done
+if [ -n "$secret_ids" ] || [ -n "$proxy_user" ]; then
+    if ! secret_service_is_there; then
+        if [ "$expected" = no ]; then
+            exit 0
+        fi
+        echo "Waiting for the wallet, where the sign-ins of KOneDrive are kept."
+        until secret_service_is_there; do
+            sleep 2
+        done
+    fi
+    collection=$(on_bus call "$service" "$secrets" org.freedesktop.Secret.Service ReadAlias s default | sed -n 's/^o "\(.*\)"$/\1/p')
+    if [ -z "$collection" ] || [ "$collection" = / ]; then
+        [ "$expected" = no ] && exit 0
+        fail "the wallet has no default collection"
+    fi
+    # The login opens the wallet: a locked one is waited for a while, with no prompt, and then its
+    # own prompt is shown by the first lookup.
+    if [ "$expected" = yes ]; then
+        for _ in $(seq 30); do
+            locked=$(on_bus get-property "$service" "$collection" org.freedesktop.Secret.Collection Locked)
+            [ "$locked" = "b true" ] || break
+            sleep 2
+        done
+    fi
+    for id in $secret_ids; do
+        move_secret kind account-refresh-token account "$id"
+        move_secret kind account-client-secret account "$id"
+    done
+    if [ -n "$proxy_address" ] && [ -n "$proxy_user" ]; then
+        move_secret kind proxy-password proxy "$proxy_address" user "$proxy_user"
+    fi
+fi
+if [ "$left" = no ]; then
+    rm -f -- "$pending" || fail "$pending could not be removed"
+fi
+exit 0

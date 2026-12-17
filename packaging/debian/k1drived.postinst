@@ -1,0 +1,19 @@
+#!/bin/sh
+# k1drived's postinst (scripts/build-deb.sh, which puts packaging/systemd/user-managers.sh in place
+# of the line below; docs/design/packaging.md §4). The first install, the move from KOneDrive's
+# packages included, enables the start at login for every user. Then, at every configure, in each
+# running user manager: a daemon that runs goes on with the new program, and where the user has an
+# account the daemon starts.
+set -e
+
+#@USER_MANAGERS@
+
+if [ "$1" = configure ]; then
+    # $2 is the version configured before: none at a first install.
+    if [ -z "${2-}" ]; then
+        systemctl --global enable k1drived-login.service >/dev/null 2>&1 || true
+    fi
+    start_in_user_managers
+fi
+
+exit 0

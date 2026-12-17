@@ -11,13 +11,13 @@ publish = false
 [dependencies]
 libc = "0.2"
 # The daemon's service and the fake OneDrive of its tests, as a process the suite talks to.
-konedrived = { path = "../../crates/konedrived", features = ["fault-injection"] }
+k1drived = { path = "../../crates/k1drived", features = ["fault-injection"] }
 # The client of a fake OneDrive that runs as a process of its own.
-konedrive-onedrive = { path = "../../crates/konedrive-onedrive" }
+k1drive-onedrive = { path = "../../crates/k1drive-onedrive" }
 # The fixed token the suite's daemon runs with.
-konedrive-oauth = { path = "../../crates/konedrive-oauth" }
+k1drive-oauth = { path = "../../crates/k1drive-oauth" }
 # Its requests go to the fake OneDrive on this machine, through no proxy.
-konedrive-proxy = { path = "../../crates/konedrive-proxy" }
+k1drive-proxy = { path = "../../crates/k1drive-proxy" }
 url = "2"
 # The daemon's log, when a scenario asks for it.
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
@@ -27,6 +27,6 @@ futures-util = "0.3"
 # A scripted answer of the fake OneDrive: a download cut short.
 wiremock = "0.6"
 
-# konedrived needs fuser with FUSE_INTERRUPT handed on (vendor/fuser/README.konedrive.md).
+# k1drived needs fuser with FUSE_INTERRUPT handed on (vendor/fuser/README.konedrive.md).
 [patch.crates-io]
 fuser = { path = "../../vendor/fuser" }

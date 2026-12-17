@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=io.github.kartas39.K1Drive.Daemon
+Exec=/bin/false
+SystemdService=k1drived.service

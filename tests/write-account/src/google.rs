@@ -1,7 +1,7 @@
 //! One run against Google Drive's test account (`docs/design/google-drive.md` §9.4): the guards
 //! that must hold before anything is written (1, 2 and 5), the checks of what is assumed of
 //! Google (§10), and the cleanup. Every request goes through the [`proxy`], decided
-//! by the [`GoogleGuard`]; the run's writes go through konedrive's own `GoogleDrive` where it has
+//! by the [`GoogleGuard`]; the run's writes go through k1drive's own `GoogleDrive` where it has
 //! the operation, so the requests are the ones the steps towards Google send.
 
 mod checks;
@@ -12,11 +12,11 @@ mod tests;
 
 use std::sync::Arc;
 
-use konedrive_google_drive::drive_api::DriveApiClient;
-use konedrive_google_drive::GoogleDrive;
-use konedrive_oauth::token::StaticToken;
-use konedrive_proxy::http_client::HttpClient;
-use konedrived::config::{Config, DriveId};
+use k1drive_google_drive::drive_api::DriveApiClient;
+use k1drive_google_drive::GoogleDrive;
+use k1drive_oauth::token::StaticToken;
+use k1drive_proxy::http_client::HttpClient;
+use k1drived::config::{Config, DriveId};
 use reqwest::Method;
 use serde_json::{json, Value};
 use url::Url;
@@ -59,7 +59,7 @@ pub async fn options(args: &Args, run_id: String) -> Result<Options, String> {
     let config = read_config(&args.daemon_config)?;
     let registration = sign_in::read_registration(client)?;
     let refresh = sign_in::refresh_token(&registration, token_file).await?;
-    let (token, granted) = sign_in::access_token(&registration, &refresh, konedrive_google_drive::sign_in::READ_WRITE_SCOPE).await?;
+    let (token, granted) = sign_in::access_token(&registration, &refresh, k1drive_google_drive::sign_in::READ_WRITE_SCOPE).await?;
     println!("  the read-write token's scope: {granted}");
     Ok(Options {
         upstream: Url::parse(DRIVE_API).expect("the Drive API's base"),

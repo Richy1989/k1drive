@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Stress-tests konedrive's uploads and downloads by driving a real, running daemon through
-`konedrivectl` and the filesystem — see `tests/stress/README.md` for what this is and how to run
-it. The account may be a OneDrive or a Google Drive one: `konedrivectl status` says which.
+"""Stress-tests k1drive's uploads and downloads by driving a real, running daemon through
+`k1drivectl` and the filesystem — see `tests/stress/README.md` for what this is and how to run
+it. The account may be a OneDrive or a Google Drive one: `k1drivectl status` says which.
 
 It refuses to run unless `--account` names a test account — one whose drive is listed in
 `write_test_drive_ids` in the daemon's `config.toml` (`account_guard.py`) — that is already
-read-write, works only inside `<folder>/konedrive-stress-<time>-<pid>/` (plus one temporary
+read-write, works only inside `<folder>/k1drive-stress-<time>-<pid>/` (plus one temporary
 directory outside the folder, for scenarios that move things out and, mostly, back in) and, by
 default, leaves everything it made in place afterwards, locally and in the cloud, so a run can be
 inspected; pass `--cleanup` to delete it all at the end. Every scenario is checked once the upload
@@ -39,7 +39,7 @@ from pathlib import Path
 import account_guard
 import cloud_check
 import cloud_get
-import konedrivectl_wrap
+import k1drivectl_wrap
 import quickxor
 
 FOLDER_NAMES = ["Alpha", "Bravo", "Charlie", "Delta"]
@@ -52,7 +52,7 @@ class Refused(Exception):
 @dataclasses.dataclass
 class RunContext:
     args: argparse.Namespace
-    ctl: konedrivectl_wrap.Ctl
+    ctl: k1drivectl_wrap.Ctl
     folder: Path
     run_root: Path
     run_root_rel: str
@@ -63,7 +63,7 @@ class RunContext:
 
     @property
     def service(self) -> str:
-        """The account's service as `konedrivectl status` names it: `OneDrive`, `Google Drive`."""
+        """The account's service as `k1drivectl status` names it: `OneDrive`, `Google Drive`."""
         return self.reader.service
 
 
@@ -79,13 +79,13 @@ class ScenarioResult:
 # -- setup and teardown --------------------------------------------------------------------------
 
 
-def preflight(args: argparse.Namespace, ctl: konedrivectl_wrap.Ctl) -> RunContext:
+def preflight(args: argparse.Namespace, ctl: k1drivectl_wrap.Ctl) -> RunContext:
     """Every guard this tool has before it writes anything. `--account` is required by argparse
     itself (`required=True`, below) so a run can never fall back to "the only account there is".
 
     First of all, the account must be a test account: its drive in `write_test_drive_ids` of the
     daemon's `config.toml`. That it is read-write does not show it — any account's user can
-    switch it. From there on `konedrivectl` is given the account's id, so that every command of
+    switch it. From there on `k1drivectl` is given the account's id, so that every command of
     the run goes to the account that was checked, or is refused."""
     config_path = Path(args.daemon_config) if args.daemon_config else account_guard.default_config_path()
     try:
@@ -98,7 +98,7 @@ def preflight(args: argparse.Namespace, ctl: konedrivectl_wrap.Ctl) -> RunContex
 
     mode_run = ctl.account_mode()
     if not mode_run.ok:
-        raise Refused(f"`konedrivectl --account {args.account!r} account mode` failed: {mode_run.combined()}")
+        raise Refused(f"`k1drivectl --account {args.account!r} account mode` failed: {mode_run.combined()}")
     first_line = mode_run.stdout.strip().splitlines()[0] if mode_run.stdout.strip() else ""
     mode_value = first_line.rsplit(":", 1)[-1].strip()
     if mode_value != "read-write":
@@ -110,7 +110,7 @@ def preflight(args: argparse.Namespace, ctl: konedrivectl_wrap.Ctl) -> RunContex
     account_run = ctl.status()
     if not account_run.ok:
         raise Refused(f"`status` failed: {account_run.combined()}")
-    service = konedrivectl_wrap.parse_service(account_run.stdout)
+    service = k1drivectl_wrap.parse_service(account_run.stdout)
     try:
         reader = cloud_check.CloudReader(service)
     except ValueError as e:
@@ -119,7 +119,7 @@ def preflight(args: argparse.Namespace, ctl: konedrivectl_wrap.Ctl) -> RunContex
     status_run = ctl.sync_status()
     if not status_run.ok:
         raise Refused(f"`sync status` failed: {status_run.combined()}")
-    status = konedrivectl_wrap.parse_status(status_run.stdout)
+    status = k1drivectl_wrap.parse_status(status_run.stdout)
     folder = status.get("folder", "")
     if not folder or folder == "(none)":
         raise Refused("the account has no folder registered (`sync status` shows no Folder)")
@@ -128,15 +128,15 @@ def preflight(args: argparse.Namespace, ctl: konedrivectl_wrap.Ctl) -> RunContex
         raise Refused(f"the account's folder {folder!r} does not exist on this machine")
 
     run_id = f"{time.strftime('%Y%m%dT%H%M%S')}-{os.getpid()}"
-    run_root = folder_path / f"konedrive-stress-{run_id}"
+    run_root = folder_path / f"k1drive-stress-{run_id}"
     if run_root.exists():
         raise Refused(f"{run_root} already exists")
     run_root.mkdir(parents=False)
 
-    outside_tmp = Path(tempfile.mkdtemp(prefix="konedrive-stress-outside-"))
+    outside_tmp = Path(tempfile.mkdtemp(prefix="k1drive-stress-outside-"))
     if os.path.commonpath([str(outside_tmp), str(folder_path)]) == str(folder_path):
         raise Refused(f"the outside staging directory {outside_tmp} ended up inside the synced folder")
-    token_tmp_base = tempfile.mkdtemp(prefix="konedrive-stress-tokens-")
+    token_tmp_base = tempfile.mkdtemp(prefix="k1drive-stress-tokens-")
 
     return RunContext(
         args=args,
@@ -167,7 +167,7 @@ def teardown(ctx: RunContext) -> None:
 # -- waiting and checking ------------------------------------------------------------------------
 
 
-def wait_for_drain(ctl: konedrivectl_wrap.Ctl, timeout: float, poll: float = 1.0, stable_secs: float = 3.0):
+def wait_for_drain(ctl: k1drivectl_wrap.Ctl, timeout: float, poll: float = 1.0, stable_secs: float = 3.0):
     """Polls `sync upload-queue --all` until it says nothing is waiting, stable for `stable_secs`.
     Returns `(drained, last upload queue text)`."""
     deadline = time.monotonic() + timeout
@@ -177,7 +177,7 @@ def wait_for_drain(ctl: konedrivectl_wrap.Ctl, timeout: float, poll: float = 1.0
         run = ctl.upload_queue_all()
         text = run.stdout if run.ok else last_text or run.combined()
         last_text = text
-        rows = konedrivectl_wrap.parse_upload_queue(run.stdout) if run.ok else []
+        rows = k1drivectl_wrap.parse_upload_queue(run.stdout) if run.ok else []
         if not rows:
             if stable_since is None:
                 stable_since = time.monotonic()
@@ -189,7 +189,7 @@ def wait_for_drain(ctl: konedrivectl_wrap.Ctl, timeout: float, poll: float = 1.0
     return False, last_text
 
 
-def poll_status_until_equal(ctl: konedrivectl_wrap.Ctl, timeout: float, poll: float = 1.0):
+def poll_status_until_equal(ctl: k1drivectl_wrap.Ctl, timeout: float, poll: float = 1.0):
     """After `sync refresh`, waits for `Items: N in <service>, M in the folder` to agree. Returns
     `(status dict, raw text, matched)`."""
     deadline = time.monotonic() + timeout
@@ -199,14 +199,14 @@ def poll_status_until_equal(ctl: konedrivectl_wrap.Ctl, timeout: float, poll: fl
         run = ctl.sync_status()
         if run.ok:
             text = run.stdout
-            status = konedrivectl_wrap.parse_status(text)
+            status = k1drivectl_wrap.parse_status(text)
             if status.get("cloud_items") is not None and status["cloud_items"] == status["folder_items"]:
                 return status, text, True
         time.sleep(poll)
     return status, text, False
 
 
-def wait_for_downloads(ctl: konedrivectl_wrap.Ctl, timeout: float, poll: float = 1.0, stable_secs: float = 3.0):
+def wait_for_downloads(ctl: k1drivectl_wrap.Ctl, timeout: float, poll: float = 1.0, stable_secs: float = 3.0):
     """Polls `sync status`'s `Waiting to download:` and `sync transfers`' downloads until there is
     none of either, stable for `stable_secs`. Returns `(drained, last status and transfers text)`."""
     deadline = time.monotonic() + timeout
@@ -216,8 +216,8 @@ def wait_for_downloads(ctl: konedrivectl_wrap.Ctl, timeout: float, poll: float =
         status_run = ctl.sync_status()
         transfers_run = ctl.transfers()
         last_text = status_run.combined() + "\n\n" + transfers_run.combined()
-        waiting = konedrivectl_wrap.parse_status(status_run.stdout).get("waiting_to_download") if status_run.ok else None
-        downloads = konedrivectl_wrap.parse_downloads(transfers_run.stdout) if transfers_run.ok else ["?"]
+        waiting = k1drivectl_wrap.parse_status(status_run.stdout).get("waiting_to_download") if status_run.ok else None
+        downloads = k1drivectl_wrap.parse_downloads(transfers_run.stdout) if transfers_run.ok else ["?"]
         if waiting == "nothing" and not downloads:
             if stable_since is None:
                 stable_since = time.monotonic()
@@ -230,13 +230,13 @@ def wait_for_downloads(ctl: konedrivectl_wrap.Ctl, timeout: float, poll: float =
 
 
 def file_state(path: Path):
-    """`user.konedrive.state` of a file of the folder — `online-only`, `hydrating` or `hydrated` —
+    """`user.k1drive.state` of a file of the folder — `online-only`, `hydrating` or `hydrated` —
     read without opening it; `None` when it cannot be read."""
     return cloud_check.xattr(str(path), cloud_check.XATTR_STATE)
 
 
 def is_pinned(path: Path) -> bool:
-    """Whether the folder keeps `path` on this device: `user.konedrive.pin` is `1`."""
+    """Whether the folder keeps `path` on this device: `user.k1drive.pin` is `1`."""
     return cloud_check.xattr(str(path), cloud_check.XATTR_PIN) == "1"
 
 
@@ -278,14 +278,14 @@ def check_scenario(ctx: RunContext, tag: str = ""):
         extra["downloads"] = downloads_at_end
 
     queue_run = ctx.ctl.upload_queue_all()
-    rows = konedrivectl_wrap.parse_upload_queue(queue_run.stdout) if queue_run.ok else []
+    rows = k1drivectl_wrap.parse_upload_queue(queue_run.stdout) if queue_run.ok else []
     bad = [r for r in rows if r.state == "blocked"]
     if bad:
         problems.append(f"{len(bad)} row(s) left blocked in the upload queue{suffix}")
         extra["upload_queue"] = queue_run.stdout
 
     nu_run = ctx.ctl.not_uploaded()
-    nu_items = konedrivectl_wrap.parse_not_uploaded(nu_run.stdout) if nu_run.ok else []
+    nu_items = k1drivectl_wrap.parse_not_uploaded(nu_run.stdout) if nu_run.ok else []
     ours = [item for item in nu_items if _under_run_root(item[0], ctx.run_root)]
     if ours:
         problems.append(f"{len(ours)} of this run's files are stuck in not-uploaded{suffix}")
@@ -322,7 +322,7 @@ def check_scenario(ctx: RunContext, tag: str = ""):
     if problems:
         act_run = ctx.ctl.activity(limit=200)
         if act_run.ok:
-            events = konedrivectl_wrap.parse_activity(act_run.stdout)
+            events = k1drivectl_wrap.parse_activity(act_run.stdout)
             failed = [e for e in events if e.kind in ("failed", "upload-failed")]
             if failed:
                 extra["failed_activity"] = "\n".join(
@@ -332,7 +332,7 @@ def check_scenario(ctx: RunContext, tag: str = ""):
     return problems, extra
 
 
-def wait_for_queue_state(ctl: konedrivectl_wrap.Ctl, path: Path, state: str, timeout: float, poll: float = 0.2) -> bool:
+def wait_for_queue_state(ctl: k1drivectl_wrap.Ctl, path: Path, state: str, timeout: float, poll: float = 0.2) -> bool:
     """Polls `sync upload-queue` for `path`'s row to reach `state` (used by scenario 5 to catch a big
     upload while it is `running`)."""
     target = os.path.normpath(str(path))
@@ -340,7 +340,7 @@ def wait_for_queue_state(ctl: konedrivectl_wrap.Ctl, path: Path, state: str, tim
     while time.monotonic() < deadline:
         run = ctl.upload_queue_all()
         if run.ok:
-            for row in konedrivectl_wrap.parse_upload_queue(run.stdout):
+            for row in k1drivectl_wrap.parse_upload_queue(run.stdout):
                 if row.state == state and os.path.normpath(row.path) == target:
                     return True
         time.sleep(poll)
@@ -634,7 +634,7 @@ def _throttle_lines_since(since: datetime) -> int:
     cannot be read."""
     try:
         proc = subprocess.run(
-            ["journalctl", "--user", "-u", "konedrived", "--since", since.strftime("%Y-%m-%d %H:%M:%S"),
+            ["journalctl", "--user", "-u", "k1drived", "--since", since.strftime("%Y-%m-%d %H:%M:%S"),
              "-g", "transfer pool throttled", "--no-pager", "-q"],
             capture_output=True,
             text=True,
@@ -698,7 +698,7 @@ def scenario_pin_many(ctx: RunContext, problems: list, extra: dict) -> None:
     deadline = time.monotonic() + ctx.args.pin_timeout
     left = len(paths)
     while time.monotonic() < deadline:
-        pool = konedrivectl_wrap.parse_pool(ctx.ctl.transfers().stdout)
+        pool = k1drivectl_wrap.parse_pool(ctx.ctl.transfers().stdout)
         if pool and pool[0] > largest_pool:
             largest_pool, ceiling = pool
         left = sum(1 for path in paths if not _downloaded(path))
@@ -735,7 +735,7 @@ DOWNLOAD_ROLES = ["unpin", "delete", "free", "read"]
 
 
 def wait_for_file_state(path: Path, states: tuple, timeout: float, poll: float = 0.02):
-    """Polls `path`'s `user.konedrive.state` until it is one of `states`; answers the state it
+    """Polls `path`'s `user.k1drive.state` until it is one of `states`; answers the state it
     last read."""
     deadline = time.monotonic() + timeout
     state = file_state(path)
@@ -1218,7 +1218,7 @@ def run_soak(ctx: RunContext, args: argparse.Namespace) -> SoakResult:
         now = time.monotonic()
         if now - last_sample >= sample_interval:
             run = ctx.ctl.upload_queue_all()
-            rows = konedrivectl_wrap.parse_upload_queue(run.stdout) if run.ok else []
+            rows = k1drivectl_wrap.parse_upload_queue(run.stdout) if run.ok else []
             samples.append(
                 SoakSample(
                     elapsed_s=now - t_start,
@@ -1267,7 +1267,7 @@ def collect_daemon_log(start_dt: datetime) -> str:
     since = start_dt.strftime("%Y-%m-%d %H:%M:%S")
     try:
         proc = subprocess.run(
-            ["journalctl", "--user", "-u", "konedrived", "--since", since, "-p", "warning", "--no-pager"],
+            ["journalctl", "--user", "-u", "k1drived", "--since", since, "-p", "warning", "--no-pager"],
             capture_output=True,
             text=True,
             timeout=30,
@@ -1294,7 +1294,7 @@ def write_report(args, ctx: RunContext, results: list, soak_result, start_dt: da
     overall_ok = all(r.passed for r in results) and (soak_result is None or soak_result.passed)
 
     lines = [
-        "# KOneDrive stress report",
+        "# K1Drive stress report",
         "",
         f"- Account: `{args.account}` ({ctx.service})",
         f"- Folder: `{ctx.folder}`",
@@ -1394,11 +1394,11 @@ def write_report(args, ctx: RunContext, results: list, soak_result, start_dt: da
 
 def write_report_copy_into_folder(ctx: RunContext, report_path: Path) -> Path:
     """A second copy of the report, written into the account's synced folder itself (a fixed
-    `konedrive-stress-reports` directory, shared across runs) so it syncs to the cloud and stays
+    `k1drive-stress-reports` directory, shared across runs) so it syncs to the cloud and stays
     there for later reference. Always called after every check this run makes, so this copy is
     never itself part of what a check compares — it also lives outside the run folder, so the
     cloud's comparison (scoped to the run folder) never sees it either way."""
-    dest_dir = ctx.folder / "konedrive-stress-reports"
+    dest_dir = ctx.folder / "k1drive-stress-reports"
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest_path = dest_dir / report_path.name
     dest_path.write_text(report_path.read_text(encoding="utf-8"), encoding="utf-8")
@@ -1409,11 +1409,11 @@ def write_report_copy_into_folder(ctx: RunContext, report_path: Path) -> Path:
 
 
 def parse_args(argv=None) -> argparse.Namespace:
-    p = argparse.ArgumentParser(description="Stress-test konedrive's uploads and downloads against a read-write TEST account, of OneDrive or Google Drive.")
+    p = argparse.ArgumentParser(description="Stress-test k1drive's uploads and downloads against a read-write TEST account, of OneDrive or Google Drive.")
     p.add_argument(
         "--account",
         required=True,
-        help="the account to run against (id, label or email, as `konedrivectl account list` shows them); "
+        help="the account to run against (id, label or email, as `k1drivectl account list` shows them); "
         "its drive must be listed in write_test_drive_ids in the daemon's config.toml (a test account), "
         "and it must already be switched to read-write",
     )
@@ -1421,9 +1421,9 @@ def parse_args(argv=None) -> argparse.Namespace:
         "--daemon-config",
         default=None,
         help="the daemon's config.toml, whose write_test_drive_ids must list the account's drive "
-        "(default: $XDG_CONFIG_HOME/konedrive/config.toml, or ~/.config/konedrive/config.toml)",
+        "(default: $XDG_CONFIG_HOME/k1drive/config.toml, or ~/.config/k1drive/config.toml)",
     )
-    p.add_argument("--konedrivectl", default="konedrivectl", help="the konedrivectl binary to use (default: konedrivectl on PATH)")
+    p.add_argument("--k1drivectl", default="k1drivectl", help="the k1drivectl binary to use (default: k1drivectl on PATH)")
     p.add_argument(
         "--files-per-folder", type=int, default=50, help="files created in each of the 4 folders in scenario 1 (default: 50, so 200 total)"
     )
@@ -1498,7 +1498,7 @@ def parse_args(argv=None) -> argparse.Namespace:
 
 def main(argv=None) -> int:
     args = parse_args(argv)
-    ctl = konedrivectl_wrap.Ctl(args.konedrivectl, args.account)
+    ctl = k1drivectl_wrap.Ctl(args.k1drivectl, args.account)
     start_dt = datetime.now()
 
     try:

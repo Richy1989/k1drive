@@ -1,0 +1,86 @@
+[package]
+name = "k1drived"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+# Test-only. Off by default; never enable it in a build that ships.
+# `tests/fuse-probe/Cargo.toml` turns it on for the VM suite's own build of this crate. It
+# builds the fake OneDrive (`crate::fake_onedrive`, on wiremock), which the suite runs the
+# daemon's service against inside the VM, and the test support of `account_folder/` (`account_folder::testing`),
+# which makes a service with a `config.toml` in a temporary directory.
+fault-injection = ["dep:wiremock", "dep:tempfile"]
+# Development builds only (issue #79): each account's `io.github.kartas39.K1Drive.TokenExport`, which
+# hands out access tokens for the stress tests and the test-account harness. Off by default: the released package has no such interface, and
+# its `%build` refuses a daemon that names it. `scripts/dev-install.sh` turns it on.
+dev-tools = []
+# Tests only: the test support of `account/` (`account::testing`: a secret store in memory, one
+# account with no accounts manager). The crate's own tests and `k1drivectl`'s turn it on;
+# no build that ships has it.
+testing = []
+
+[dependencies]
+anyhow.workspace = true
+async-trait.workspace = true
+bytes.workspace = true
+dirs.workspace = true
+futures-util.workspace = true
+# The folder as a FUSE mount (`src/mount/`); `vendor/fuser` through the workspace's patch.
+fuser = { version = "0.18", default-features = false }
+getrandom.workspace = true
+image.workspace = true
+k1drive-dbus = { path = "../k1drive-dbus" }
+k1drive-cloud = { path = "../k1drive-cloud" }
+k1drive-google-drive = { path = "../k1drive-google-drive" }
+k1drive-fs = { path = "../k1drive-fs" }
+k1drive-onedrive = { path = "../k1drive-onedrive" }
+k1drive-oauth = { path = "../k1drive-oauth" }
+k1drive-proxy = { path = "../k1drive-proxy" }
+k1drive-tree = { path = "../k1drive-tree" }
+libc.workspace = true
+md-5.workspace = true
+nix = { workspace = true, features = ["fs"] }
+oo7.workspace = true
+png.workspace = true
+reqwest.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# The file of a manual proxy's password is named by its login's hash (`account::secret_file_store`).
+sha2.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["fs", "process", "signal"] }
+tokio-util.workspace = true
+tokio-tungstenite.workspace = true
+toml.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+url.workspace = true
+xattr.workspace = true
+zbus.workspace = true
+# Only with `fault-injection`: the fake OneDrive of the VM suite, and the temporary
+# `config.toml` of `account_folder::testing`.
+wiremock = { workspace = true, optional = true }
+tempfile = { workspace = true, optional = true }
+
+[dev-dependencies]
+# Tests only: the private session bus.
+k1drive-dbus = { path = "../k1drive-dbus", features = ["testing"] }
+# Tests only: the crate itself with its test support, for the tests under `tests/`.
+k1drived = { path = ".", features = ["testing"] }
+# Tests only: the pool's test helpers.
+k1drive-cloud = { path = "../k1drive-cloud", features = ["testing"] }
+# Tests only: the secret store in memory, and a token seeded without a sign-in.
+k1drive-oauth = { path = "../k1drive-oauth", features = ["testing"] }
+# Tests only: the store's test helpers (`k1drive_tree::off_runtime` and the bench's).
+k1drive-tree = { path = "../k1drive-tree", features = ["testing"] }
+tempfile.workspace = true
+# Tests only: the paused clock, which drives the 5 s spacing of `LocalBytes`
+# and the coalescing of `PropertiesChanged` without a real wait.
+tokio = { workspace = true, features = ["test-util"] }
+wiremock.workspace = true
+
+[lints]
+workspace = true

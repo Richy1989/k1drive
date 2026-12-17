@@ -1,7 +1,7 @@
 # Cloud drive services
 
-`konedrived` talks to one service, OneDrive through Microsoft Graph, and until #388 OneDrive's
-terms reached far past `konedrive-graph`. This document is the interface between the daemon and a
+`k1drived` talks to one service, OneDrive through Microsoft Graph, and until #388 OneDrive's
+terms reached far past `k1drive-graph`. This document is the interface between the daemon and a
 cloud drive service: drawn from what OneDrive, Google Drive, Dropbox and Box have in common and
 from how they differ, so that each later service is one more implementation (#388).
 
@@ -55,7 +55,7 @@ extension, and leaves names twice in a folder to the person (`rclone dedupe`). r
 dependency: it has no conditional write and no store of its own state.
 
 The issue's findings held at `main` when the piece began (2026-12-15), with one number changed: 80
-of the daemon's 367 source files called `konedrive_graph` (359 when the issue was filed).
+of the daemon's 367 source files called `k1drive_graph` (359 when the issue was filed).
 
 ## 2. The components
 
@@ -63,13 +63,13 @@ of the daemon's 367 source files called `konedrive_graph` (359 when the issue wa
 
 Everything a person sees and every rule of the sync is common: the mount and the backing
 directory, the store, the sync plan and its steps, pins, free-up, the transfer pool, the holds,
-status, the D-Bus API, the window, `konedrivectl` and Dolphin. The code of the store, the plan and
+status, the D-Bus API, the window, `k1drivectl` and Dolphin. The code of the store, the plan and
 the daemon speaks of "the cloud" where it said "OneDrive" (§5.1): the cloud version, a cloud
 step, a cloud item. What a person reads, and the bus's words, keep saying OneDrive (§9).
 
 ### 2.2 What moved behind the interface
 
-Each into `konedrive-onedrive`, from where the daemon had it:
+Each into `k1drive-onedrive`, from where the daemon had it:
 
 - How a request is made and answered: Graph's addresses, bodies and headers, and what each status
   and error code means (the daemon's `graph_refusal`; now `cloud_drive/answer_error.rs`, and the
@@ -88,12 +88,12 @@ Each into `konedrive-onedrive`, from where the daemon had it:
 
 ```mermaid
 flowchart TB
-    daemon["konedrived<br/>accounts, mount, listing, steps<br/>CloudService"]
-    tree["konedrive-tree<br/>store and sync plan"]
-    cloud["konedrive-cloud<br/>CloudDrive and its types,<br/>capabilities, errors,<br/>transfer pool, reachability"]
-    oauth["konedrive-oauth<br/>OAuth 2.0 sign-in and tokens"]
-    onedrive["konedrive-onedrive<br/>OneDrive: CloudDrive<br/>Graph, QuickXorHash, socket"]
-    proxy["konedrive-proxy"]
+    daemon["k1drived<br/>accounts, mount, listing, steps<br/>CloudService"]
+    tree["k1drive-tree<br/>store and sync plan"]
+    cloud["k1drive-cloud<br/>CloudDrive and its types,<br/>capabilities, errors,<br/>transfer pool, reachability"]
+    oauth["k1drive-oauth<br/>OAuth 2.0 sign-in and tokens"]
+    onedrive["k1drive-onedrive<br/>OneDrive: CloudDrive<br/>Graph, QuickXorHash, socket"]
+    proxy["k1drive-proxy"]
     daemon --> tree
     daemon --> cloud
     daemon --> oauth
@@ -107,21 +107,21 @@ flowchart TB
 
 | Crate | Holds | Change |
 |---|---|---|
-| `konedrive-cloud` | the interface `CloudDrive`, its types, `CloudError`, `CloudCapabilities`, `ContentHash`, an item's `Placement`; the account's `TransferPool` and `Reachability`, which every implementation reports into. No network. | new; pool and reachability move in from `konedrive-graph` |
-| `konedrive-oauth` | OAuth 2.0 for any service: PKCE, the loopback listener, the token endpoint, device codes (RFC 8628), the refresh-token manager, the secret store | moves out of `konedrive-graph`, without Microsoft's values |
-| `konedrive-onedrive` | `OneDrive`, the implementation; Graph's client; QuickXorHash; the notification socket; Microsoft's sign-in values | `konedrive-graph` renamed, with what §2.2 moves in from the daemon |
-| `konedrive-tree` | the store and the sync plan, in neutral words | takes its item identity, tags and hash from `konedrive-cloud` |
-| `konedrived` | everything else, over `Arc<dyn CloudDrive>`; `CloudService` (§7) | 80 files lose `konedrive_graph` |
+| `k1drive-cloud` | the interface `CloudDrive`, its types, `CloudError`, `CloudCapabilities`, `ContentHash`, an item's `Placement`; the account's `TransferPool` and `Reachability`, which every implementation reports into. No network. | new; pool and reachability move in from `k1drive-graph` |
+| `k1drive-oauth` | OAuth 2.0 for any service: PKCE, the loopback listener, the token endpoint, device codes (RFC 8628), the refresh-token manager, the secret store | moves out of `k1drive-graph`, without Microsoft's values |
+| `k1drive-onedrive` | `OneDrive`, the implementation; Graph's client; QuickXorHash; the notification socket; Microsoft's sign-in values | `k1drive-graph` renamed, with what §2.2 moves in from the daemon |
+| `k1drive-tree` | the store and the sync plan, in neutral words | takes its item identity, tags and hash from `k1drive-cloud` |
+| `k1drived` | everything else, over `Arc<dyn CloudDrive>`; `CloudService` (§7) | 80 files lose `k1drive_graph` |
 
-Each later service is a crate of its own beside `konedrive-onedrive`. The tests that reach OneDrive
-itself (`tests/write-account`, `tests/fuse-probe`, `konedrivectl`'s) take Graph's client from
-`konedrive-onedrive`, as they took it from `konedrive-graph`.
+Each later service is a crate of its own beside `k1drive-onedrive`. The tests that reach OneDrive
+itself (`tests/write-account`, `tests/fuse-probe`, `k1drivectl`'s) take Graph's client from
+`k1drive-onedrive`, as they took it from `k1drive-graph`.
 
 ## 3. The interface
 
 ### 3.1 `CloudDrive`
 
-`CloudDrive` (`konedrive_cloud::cloud_drive`) is one drive at a service, as `konedrived` asks it.
+`CloudDrive` (`k1drive_cloud::cloud_drive`) is one drive at a service, as `k1drived` asks it.
 It is made for an account's drive with the account's tokens, `HttpClient`, `TransferPool` and
 `Reachability`, and holds no state of the folder.
 
@@ -227,8 +227,8 @@ of an item read after a lost answer instead of comparing tags itself.
 
 The implementation decides which of the service's items the folder cannot show, because only it
 knows them (OneDrive's Personal Vault, shared items, OneNote notebooks): `Placement` and
-`SkipReason` move to `konedrive-cloud` with `CloudItemState`. The folder's own rules, a name too
-long and a reserved name (`konedrive_fs::directory_entry_name`), stay common: the listing applies
+`SkipReason` move to `k1drive-cloud` with `CloudItemState`. The folder's own rules, a name too
+long and a reserved name (`k1drive_fs::directory_entry_name`), stay common: the listing applies
 them to every item the implementation places, after the service's reasons
 (`listing/folder_placement.rs`).
 
@@ -237,7 +237,7 @@ them to every item the implementation places, after the service's reasons
 Sign-in comes before any drive, so it is not on `CloudDrive`: it is `CloudService`'s (§7). OneDrive
 and Google Drive sign in with OAuth 2.0 as an installed app: an authorization code, PKCE, a redirect
 to a listener on this machine's loopback, a refresh token. That flow, the token manager and the
-secret store are `konedrive-oauth`'s, as they were `konedrive-graph`'s. The listener takes a
+secret store are `k1drive-oauth`'s, as they were `k1drive-graph`'s. The listener takes a
 port of its own each time, on `127.0.0.1` and `::1`, whatever the service; the host the redirect
 names is the service's.
 
@@ -369,7 +369,7 @@ drive's hexadecimal id) stays on the type.
 
 ### 5.2 The schema change
 
-Version 33 becomes version 34, in place, in one transaction with the new number, as 31 and 32 are
+Version 33 becomes version 34, in place, in one transaction with the new number, as 31 is
 brought to 33 (`schema/old_store.rs`). Nothing is lost: the rows, pins, the activity log,
 conflicts, the step memory, the records of name changes and of requests.
 
@@ -392,7 +392,7 @@ service and no second migration follows.
 
 ### 5.3 What stays OneDrive's
 
-Inside `konedrive-onedrive`, and nowhere else: QuickXorHash; the choice of eTag or cTag for a
+Inside `k1drive-onedrive`, and nowhere else: QuickXorHash; the choice of eTag or cTag for a
 guard; Graph's error codes; the download address and its cache of 30 minutes; the socket and its
 renewal; `fileSize` left out of a session ([F39](../limitations/F39.md)); 10 MiB fragments; the
 names OneDrive refuses (`names.rs`), which the plan's input reads through `refuse_name`. The
@@ -407,7 +407,7 @@ folder's own upload content (every service answers an upload with a hash).
 ### 5.4 What keeps its spelling
 
 Stored and published words keep their spelling, under neutral names in the code: the marks on
-disk (`user.konedrive.ctag`, `.item-id`, `.drive`), `config.toml`'s `source = "onedrive"`, and the
+disk (`user.k1drive.ctag`, `.item-id`, `.drive`), `config.toml`'s `source = "onedrive"`, and the
 bus words of §9.
 
 ## 6. The four services on the interface
@@ -462,14 +462,14 @@ cloud places, finds the id at that path, and drops a removal whose id the same p
   first service case that needs one brings it (§10). A dynamic call costs nothing next to a request
   over the network. The daemon's other seams are traits already (`ContentSource`, `TokenSource`,
   `SecretStore`).
-- **`CloudService` is an enum** (`konedrived`'s `cloud_service`): the services built into the
+- **`CloudService` is an enum** (`k1drived`'s `cloud_service`): the services built into the
   program, `OneDrive` alone. It is what `config.toml` names; it connects an account's tokens to its
   service (`CloudService::connect`), and the `DriveConnection` it answers opens the account's
   `CloudDrive`: once for the folder, reporting into the account's pool and reachability (`open`),
   and alone for the account's own questions, where a throttle is answered at once and not waited
   out (`open_alone`). A closed set, so every place that must answer a new service is a `match` the
   compiler names.
-- **The sign-in stays Microsoft's** in this piece: `konedrive-onedrive`'s `sign_in` gives its
+- **The sign-in stays Microsoft's** in this piece: `k1drive-onedrive`'s `sign_in` gives its
   values, and an account is added and signed in as before. The `SignInRule` of §3.3 and the
   window's offer of a service come with the second service, which is the first to need them.
 
@@ -477,8 +477,9 @@ cloud places, finds the id at that path, and drops a removal whose id the same p
 
 ### 8.1 The service of an account
 
-- **`config.toml`**: `service` in the account's section. Absent reads as `onedrive`, so the files
-  written before need nothing; it is written for every account from the next write on.
+- **`config.toml`**: `service` in the account's section, in every account. The files of 0.2.x and
+  0.3.x have none: the start gives their accounts `onedrive` once, before the file is read
+  ([accounts.md](accounts.md) §4.1).
   `[accounts.root]`'s `source` stays what the folder shows (`onedrive`); a folder whose source is
   not its account's service is never brought up, as a folder of a source the program does not
   know is not.
@@ -503,38 +504,38 @@ piece builds one drive per account, as before.
 Nothing changes in this piece. These say "OneDrive", and would change for another service; they are
 listed, not changed.
 
-- **The product**: KOneDrive, `konedrived`, `konedrivectl`, the bus names `org.konedrive.*`, the
+- **The product**: K1Drive, `k1drived`, `k1drivectl`, the bus names `io.github.kartas39.K1Drive.*`, the
   unit, the packages.
 - **The bus contract**: no interface or member name says OneDrive. The words do:
   `Folder.Source` and `config.toml`'s `source` (`onedrive`); `Transfers`' end reason
   `changed-in-onedrive`; `ActivityLog`'s `name-taken-in-onedrive`; the reason
-  `parent-not-in-onedrive` (`konedrive-reason`); `Folder.Skipped`'s `personal-vault`, `shared`,
+  `parent-not-in-onedrive` (`k1drive-reason`); `Folder.Skipped`'s `personal-vault`, `shared`,
   `onenote`; `Account.QuotaState`'s words are Graph's. The comments of `dbus/*.xml` say OneDrive 77
   times.
 - **Microsoft's shape on the bus**: `Accounts.SignIn` and `…WithDeviceCode` (client ID, tenant),
   `Account.SetAppRegistration…` and its properties, `TokenExport` (a Graph token).
-- **Sentences** (`konedrive-text`): download failures ("OneDrive could not be reached."),
+- **Sentences** (`k1drive-text`): download failures ("OneDrive could not be reached."),
   `files.rs` ("is not a OneDrive file", "has no page in OneDrive", "OneDrive keeps no versions of
   it"), the reasons of `reasons.rs`, the menu's "Not in OneDrive yet.", the skipped items' texts,
   the Dolphin plugin's "Open in OneDrive".
 - **The window**: "Add OneDrive…", "Add OneDrive with Own Application…", "Open OneDrive on the
   Web", "Choose an Empty Folder for OneDrive", "How should this OneDrive sync?", "Your OneDrive on
   this device", the Places entries' text, the Issues page's sentences.
-- **`konedrivectl`**: its own sentences, such as "OneDrive has an item of this name that cannot be
+- **`k1drivectl`**: its own sentences, such as "OneDrive has an item of this name that cannot be
   shown on this computer".
 - **The documents**: README, the user guide, `docs/limitations/`.
 
-One thing changes for whoever reads the journal: the log target `konedrive_graph` becomes
-`konedrive_onedrive`, with `konedrive_cloud` and `konedrive_oauth` beside it; the `RUST_LOG` line
+One thing changes for whoever reads the journal: the log target `k1drive_graph` becomes
+`k1drive_onedrive`, with `k1drive_cloud` and `k1drive_oauth` beside it; the `RUST_LOG` line
 of the user guide and of `developing.md` follows.
 
-Google Drive's piece changed the sentences, the window, `konedrivectl` and the Dolphin plugin: each
+Google Drive's piece changed the sentences, the window, `k1drivectl` and the Dolphin plugin: each
 says the account's service and its company ([google-drive.md](google-drive.md) §7.7). The bus
 words, the product's names and `Folder.Source`'s `onedrive` stay.
 
 ## 10. Tests
 
-- **The implementation against wiremock.** `konedrive-onedrive` keeps the Graph client's tests,
+- **The implementation against wiremock.** `k1drive-onedrive` keeps the Graph client's tests,
   and has its own of what it decides: the `CloudError` of each answer (`answer_error`, a table),
   the guard of each precondition (`write_guard`), the state it makes of an answer (`item_state`),
   and its operations over a mock server (`cloud_drive/tests.rs`): the request each sends and what
@@ -557,12 +558,12 @@ One branch, one pull request, in this order:
 
 1. This document.
 2. The word and the store: "OneDrive" for the cloud side became "cloud" in the names of
-   `konedrive-tree` and `konedrived`, and the store's columns with them, at version 34 with its
+   `k1drive-tree` and `k1drived`, and the store's columns with them, at version 34 with its
    migration. The plan had these as two steps; a column's name is a word of the code, so they are
    one.
-3. `konedrive-cloud` and `konedrive-oauth`: the interface, its types, errors and capabilities; the
-   pool, reachability and sign-in moved out of `konedrive-graph`.
-4. `konedrive-graph` renamed `konedrive-onedrive`.
+3. `k1drive-cloud` and `k1drive-oauth`: the interface, its types, errors and capabilities; the
+   pool, reachability and sign-in moved out of `k1drive-graph`.
+4. `k1drive-graph` renamed `k1drive-onedrive`.
 5. `OneDrive` implements `CloudDrive` and §2.2's parts move in from the daemon; the daemon runs
    over `Arc<dyn CloudDrive>` and `CloudService`, with `service` in `config.toml`; the two
    capability cases of §12; and the rest of the word, in comments and the journal's lines. The
@@ -582,7 +583,7 @@ and its behaviour is measured: `NameRule::NotUnique` (§6.2: a column and new pl
 kinds but QuickXorHash (a hasher and a dependency each), `CaseOnlyRename::ThroughTemporaryName` (a
 new case of the plan's move), `ByteRanges::NotServed` (Dropbox's ranges are to be measured first),
 and the sign-in's `OwnOnly`, client secret and `device_code: NotOffered` (a new way to add an
-account on the bus, in the window and in `konedrivectl`). This document fixes what they do, and the
+account on the bus, in the window and in `k1drivectl`). This document fixes what they do, and the
 compiler names every decision they reach.
 
 The Google Drive piece built `NameRule::NotUnique`, `HashKind::Md5` and the sign-in's client
@@ -598,5 +599,5 @@ secret: [google-drive.md](google-drive.md).
   `WritePrecondition`; §4.6's table reads by `CloudError` case, with OneDrive's statuses beside
   them.
 - `mount.md`: §5's download reads `CloudDrive::read_content`; QuickXorHash is the OneDrive kind.
-- `accounts.md`: `service` in `config.toml`; sign-in through `CloudService` and `konedrive-oauth`.
+- `accounts.md`: `service` in `config.toml`; sign-in through `CloudService` and `k1drive-oauth`.
 - `docs/user-guide.md`, `docs/developing.md`: the `RUST_LOG` line (§9).

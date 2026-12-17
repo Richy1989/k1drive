@@ -16,7 +16,7 @@ class QLabel;
 class QPushButton;
 class QTreeWidget;
 
-namespace konedrive
+namespace k1drive
 {
 
 class SyncClient;
@@ -54,4 +54,4 @@ private:
     QPushButton *m_reload;
 };
 
-} // namespace konedrive
+} // namespace k1drive

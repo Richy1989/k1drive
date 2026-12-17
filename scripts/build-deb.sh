@@ -1,10 +1,10 @@
 #!/bin/sh
 # Builds Debian packages from the committed tree (HEAD), as yourself: no root.
 #
-#     scripts/build-deb.sh konedrive                   # the programs: konedrived (the daemon and
-#                                                      # konedrivectl) and konedrive (the window)
-#     scripts/build-deb.sh konedrive-kde               # the Dolphin plugins: konedrive-kde
-#     scripts/build-deb.sh konedrive --version X.Y.Z   # a release (the release workflow): X.Y.Z
+#     scripts/build-deb.sh k1drive                   # the programs: k1drived (the daemon and
+#                                                      # k1drivectl) and k1drive (the window)
+#     scripts/build-deb.sh k1drive-kde               # the Dolphin plugins: k1drive-kde
+#     scripts/build-deb.sh k1drive --version X.Y.Z   # a release (the release workflow): X.Y.Z
 #                                                      # must be the version in Cargo.toml, and
 #                                                      # not X.Y.99
 #
@@ -38,7 +38,7 @@ build=
 version=
 while [ $# -gt 0 ]; do
     case $1 in
-        konedrive | konedrive-kde) build=$1 ;;
+        k1drive | k1drive-kde) build=$1 ;;
         --version)
             [ $# -ge 2 ] || { echo "--version needs a version, X.Y.Z" >&2; exit 2; }
             version=$2
@@ -48,7 +48,7 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
-[ -n "$build" ] || { echo "which build: konedrive or konedrive-kde (see the top of this script)" >&2; exit 2; }
+[ -n "$build" ] || { echo "which build: k1drive or k1drive-kde (see the top of this script)" >&2; exit 2; }
 
 local_build=no
 if [ -n "$version" ]; then
@@ -56,14 +56,14 @@ if [ -n "$version" ]; then
         echo "--version takes a release's version, X.Y.Z, not '$version'" >&2
         exit 2
     fi
-    konedrive_check_release_version "$root" "$version" || exit 2
+    k1drive_check_release_version "$root" "$version" || exit 2
     deb_version=$version-1
 else
-    version=$(konedrive_file_version "$root")
+    version=$(k1drive_file_version "$root")
     deb_version=$version-0
     local_build=yes
 fi
-commit=$(konedrive_commit "$root")
+commit=$(k1drive_commit "$root")
 
 if [ -n "$(git -C "$root" status --porcelain --untracked-files=no)" ]; then
     echo "note: the working tree has uncommitted changes; only what HEAD holds is packaged." >&2
@@ -74,8 +74,8 @@ fi
 # own, $work/<package>.
 work="$out/work-$build"
 case $build in
-    konedrive) packages="konedrived konedrive" prebuilt="$out/prebuilt/bin" ;;
-    konedrive-kde) packages="konedrive-kde" prebuilt="$out/prebuilt/plugins" ;;
+    k1drive) packages="k1drived k1drive" prebuilt="$out/prebuilt/bin" ;;
+    k1drive-kde) packages="k1drive-kde" prebuilt="$out/prebuilt/plugins" ;;
 esac
 rm -rf "$work" "$prebuilt"
 for package in $packages; do
@@ -87,11 +87,11 @@ mkdir -p "$work/tree" "$prebuilt"
 # The committed tree. Its files take this build's time (-m), not the commit's: two builds of one
 # version unpack at the same path, and Cargo, whose output a local build keeps, tells a changed
 # file only by a time later than its last build.
-tree="$work/tree/konedrive-$version"
-git -C "$root" archive --format=tar --prefix="konedrive-$version/" HEAD | tar -xmf - -C "$work/tree"
+tree="$work/tree/k1drive-$version"
+git -C "$root" archive --format=tar --prefix="k1drive-$version/" HEAD | tar -xmf - -C "$work/tree"
 
 case $build in
-    konedrive)
+    k1drive)
         # The Rust workspace, with crates.io and Skia's archive from the network. A release's build
         # compiles everything anew, in the tree; a local build keeps Cargo's output beside
         # target/deb, so that only what changed is compiled again. fault-injection and dev-tools are
@@ -100,32 +100,42 @@ case $build in
         [ "$local_build" = yes ] && cargo_target="$root/target/deb-cargo"
         export CARGO_TARGET_DIR="$cargo_target"
         # The commit the programs show; the tree has no .git to ask.
-        export KONEDRIVE_COMMIT="$commit"
-        cargo build --release --locked --manifest-path "$tree/Cargo.toml" -p konedrived -p konedrivectl
-        cargo build --release --locked --manifest-path "$tree/Cargo.toml" -p konedrive-window
-        if grep -aq org.konedrive.TokenExport "$cargo_target/release/konedrived"; then
-            echo "konedrived was built with the dev-tools feature" >&2
+        export K1DRIVE_COMMIT="$commit"
+        cargo build --release --locked --manifest-path "$tree/Cargo.toml" -p k1drived -p k1drivectl
+        cargo build --release --locked --manifest-path "$tree/Cargo.toml" -p k1drive-window
+        if grep -aq io.github.kartas39.K1Drive.TokenExport "$cargo_target/release/k1drived"; then
+            echo "k1drived was built with the dev-tools feature" >&2
             exit 1
         fi
-        for program in konedrived konedrivectl konedrive; do
+        for program in k1drived k1drivectl k1drive; do
             install -Dm 0755 "$cargo_target/release/$program" "$prebuilt/$program"
             strip "$prebuilt/$program"
         done
-        install -Dm 0755 -t "$work/konedrived/usr/bin" "$prebuilt/konedrived" "$prebuilt/konedrivectl"
-        install -Dm 0755 -t "$work/konedrive/usr/bin" "$prebuilt/konedrive"
-        # The unit and the D-Bus activation file are the daemon's package's, and the launcher
-        # entry is the window's.
-        (cd "$tree" && sh scripts/install-session-files.sh "$work/konedrived")
-        launcher=usr/share/applications/org.konedrive.KOneDrive.desktop
-        install -Dm 0644 "$work/konedrived/$launcher" "$work/konedrive/$launcher"
-        rm -r "$work/konedrived/usr/share/applications"
-        install -m 0755 "$tree/packaging/debian/konedrived.postinst" "$work/konedrived/DEBIAN/postinst"
-        install -m 0755 "$tree/packaging/debian/konedrived.prerm" "$work/konedrived/DEBIAN/prerm"
+        install -Dm 0755 -t "$work/k1drived/usr/bin" "$prebuilt/k1drived" "$prebuilt/k1drivectl"
+        install -Dm 0755 -t "$work/k1drive/usr/bin" "$prebuilt/k1drive"
+        # The units, the D-Bus activation file, the move from KOneDrive and the repository's
+        # configuration are the daemon's package's; the launcher entry, the window's start at
+        # login and the icon are the window's.
+        (cd "$tree" && sh scripts/install-session-files.sh "$work/k1drived" &&
+            sh scripts/install-package-files.sh "$work/k1drived" deb)
+        for part in usr/share/applications usr/share/icons etc/xdg; do
+            mkdir -p "$(dirname "$work/k1drive/$part")"
+            mv "$work/k1drived/$part" "$work/k1drive/$part"
+        done
+        # The scripts, with the work in the user managers that the RPM's scripts share.
+        for script in postinst prerm; do
+            awk -v fragment="$tree/packaging/systemd/user-managers.sh" '
+                $0 == "#@USER_MANAGERS@" { while ((getline line <fragment) > 0) print line; found = 1; next }
+                { print }
+                END { if (!found) exit 1 }' \
+                "$tree/packaging/debian/k1drived.$script" >"$work/k1drived/DEBIAN/$script"
+            chmod 0755 "$work/k1drived/DEBIAN/$script"
+        done
         ;;
-    konedrive-kde)
+    k1drive-kde)
         # The plugins with KDE's install directories under /usr: on Debian and Ubuntu, Qt's plugin
         # directory is /usr/lib/<triplet>/qt6/plugins.
-        staging="$work/konedrive-kde"
+        staging="$work/k1drive-kde"
         cmake -S "$tree/dolphin" -B "$work/build" -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX=/usr -DBUILD_TESTING=OFF >/dev/null
         cmake --build "$work/build" --parallel
@@ -136,14 +146,14 @@ case $build in
             strip --strip-unneeded "$staging/$object"
             install -Dm 0644 "$staging/$object" "$prebuilt/${object#"$plugins"/}"
         done
-        [ -f "$prebuilt/kf6/overlayicon/konedriveoverlay.so" ]
-        [ -f "$prebuilt/kf6/kfileitemaction/konedriveactions.so" ]
+        [ -f "$prebuilt/kf6/overlayicon/k1driveoverlay.so" ]
+        [ -f "$prebuilt/kf6/kfileitemaction/k1driveactions.so" ]
         ;;
 esac
 
 # dpkg-shlibdeps reads a debian/control beside the packages' trees, which only has to exist.
 mkdir -p "$work/debian"
-echo "Source: konedrive" >"$work/debian/control"
+echo "Source: k1drive" >"$work/debian/control"
 arch=$(dpkg --print-architecture)
 built=
 for package in $packages; do
@@ -162,7 +172,13 @@ for package in $packages; do
     shlibs=$(cd "$work" && dpkg-shlibdeps -O "$@" | sed -n 's/^shlibs:Depends=//p')
     [ -n "$shlibs" ] || { echo "dpkg-shlibdeps found no library for $package" >&2; exit 1; }
 
-    size=$(du -sk "$staging/usr" | cut -f1)
+    # Every file under /etc is a conffile: a person's change to it survives an upgrade, and the
+    # purge removes it (docs/design/packaging.md §6).
+    if [ -d "$staging/etc" ]; then
+        (cd "$staging" && find etc -type f | sort | sed 's|^|/|') >"$staging/DEBIAN/conffiles"
+    fi
+
+    size=$(du -sk "$staging" --exclude=DEBIAN | cut -f1)
     sed -e "s|@VERSION@|$deb_version|g" -e "s|@ARCH@|$arch|" -e "s|@SHLIBS@|$shlibs|" \
         -e "s|@INSTALLED_SIZE@|$size|" "$tree/packaging/debian/$package.control" >"$staging/DEBIAN/control"
     if grep -q '@[A-Z_]*@' "$staging/DEBIAN/control"; then

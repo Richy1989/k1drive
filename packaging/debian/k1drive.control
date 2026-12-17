@@ -1,0 +1,21 @@
+Package: k1drive
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: kartas <kartas39@gmail.com>
+Installed-Size: @INSTALLED_SIZE@
+Depends: k1drived (= @VERSION@), @SHLIBS@, xdg-desktop-portal, xdg-desktop-portal-gtk | xdg-desktop-portal-backend, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libx11-6, libx11-xcb1, libxcursor1, libxi6, hicolor-icon-theme
+Recommends: libegl1
+Conflicts: konedrive
+Replaces: konedrive
+Section: net
+Priority: optional
+Homepage: https://github.com/kartas39/k1drive
+Description: OneDrive and Google Drive client with files on demand: the window and the tray
+ K1Drive shows your OneDrive or Google Drive as a folder of files at their
+ real sizes; a file takes no space until something reads it, and reading it
+ downloads it. This package is its window, with its tray icon and
+ notifications, where OneDrive and Google Drive accounts are added and each
+ one's folder, space, transfers and history are shown. The daemon and the
+ k1drivectl command line are k1drived, and the Dolphin plugins for KDE
+ Plasma are k1drive-kde. Each account is added read-only or for two-way
+ sync, as you choose, and can be switched later.

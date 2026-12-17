@@ -1,5 +1,5 @@
-// Generated from the catalogue in crates/konedrive-text (src/files.rs, src/menu.rs, src/service.rs) by src/cpp.rs.
-// Do not edit: change the catalogue, then run `KONEDRIVE_UPDATE_GENERATED=1 cargo test -p konedrive-text`.
+// Generated from the catalogue in crates/k1drive-text (src/files.rs, src/menu.rs, src/service.rs) by src/cpp.rs.
+// Do not edit: change the catalogue, then run `K1DRIVE_UPDATE_GENERATED=1 cargo test -p k1drive-text`.
 #pragma once
 
 #include "refusaltext.h"
@@ -7,7 +7,7 @@
 
 #include <QString>
 
-namespace konedrive
+namespace k1drive
 {
 
 /// The plugin's sentence for a call of `operation` refused under the D-Bus
@@ -61,4 +61,4 @@ QString serviceNotStartedSentence(const QString &detail);
 /// The start of the service failed: `detail` is the result of its job.
 QString serviceStoppedAsItStartedSentence(const QString &detail);
 
-} // namespace konedrive
+} // namespace k1drive

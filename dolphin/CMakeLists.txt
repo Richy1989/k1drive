@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
 # A placeholder, shown nowhere; the packages' version is Cargo's (docs/releasing.md).
-project(konedrive-dolphin VERSION 0.1.0 LANGUAGES CXX)
+project(k1drive-dolphin VERSION 0.1.0 LANGUAGES CXX)
 
 # Dolphin integration: an overlay emblem for each file's state and pin, and
 # "Always keep on this device" / "Free up space" / "Open in OneDrive" or
@@ -24,24 +24,24 @@ include(KDECompilerSettings NO_POLICY_SCOPE)
 find_package(Qt6 ${QT_MIN_VERSION} REQUIRED COMPONENTS Core Gui Widgets DBus)
 find_package(KF6 ${KF_MIN_VERSION} REQUIRED COMPONENTS KIO CoreAddons I18n)
 
-add_definitions(-DTRANSLATION_DOMAIN=\"konedrive_dolphin\")
+add_definitions(-DTRANSLATION_DOMAIN=\"k1drive_dolphin\")
 
 # Everything the two plugins decide, in one library the tests link directly.
-add_library(konedrive_dolphin_core STATIC
+add_library(k1drive_dolphin_core STATIC
     src/filestate.cpp
     src/generated/refusaltexts.cpp
     src/overlayengine.cpp
     src/refusaltext.cpp
     src/serviceunit.cpp
     src/syncclient.cpp)
-set_target_properties(konedrive_dolphin_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
-target_include_directories(konedrive_dolphin_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(konedrive_dolphin_core PUBLIC Qt6::Core Qt6::DBus KF6::I18n)
+set_target_properties(k1drive_dolphin_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(k1drive_dolphin_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(k1drive_dolphin_core PUBLIC Qt6::Core Qt6::DBus KF6::I18n)
 
-kcoreaddons_add_plugin(konedriveoverlay SOURCES src/overlayplugin.cpp INSTALL_NAMESPACE "kf6/overlayicon")
-target_link_libraries(konedriveoverlay PRIVATE konedrive_dolphin_core KF6::KIOCore)
-qt_add_resources(konedriveoverlay overlay_badges
-    PREFIX "/konedrive/overlays"
+kcoreaddons_add_plugin(k1driveoverlay SOURCES src/overlayplugin.cpp INSTALL_NAMESPACE "kf6/overlayicon")
+target_link_libraries(k1driveoverlay PRIVATE k1drive_dolphin_core KF6::KIOCore)
+qt_add_resources(k1driveoverlay overlay_badges
+    PREFIX "/k1drive/overlays"
     BASE icons
     FILES
         icons/online-only.svg
@@ -52,8 +52,8 @@ qt_add_resources(konedriveoverlay overlay_badges
         icons/syncing.svg
         icons/upload-blocked.svg)
 
-kcoreaddons_add_plugin(konedriveactions SOURCES src/actionplugin.cpp src/revisiondialog.cpp INSTALL_NAMESPACE "kf6/kfileitemaction")
-target_link_libraries(konedriveactions PRIVATE konedrive_dolphin_core KF6::KIOWidgets KF6::CoreAddons KF6::I18n Qt6::Widgets)
+kcoreaddons_add_plugin(k1driveactions SOURCES src/actionplugin.cpp src/revisiondialog.cpp INSTALL_NAMESPACE "kf6/kfileitemaction")
+target_link_libraries(k1driveactions PRIVATE k1drive_dolphin_core KF6::KIOWidgets KF6::CoreAddons KF6::I18n Qt6::Widgets)
 
 if(BUILD_TESTING)
     add_subdirectory(tests)

@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use konedrived::fake_onedrive::{FakeGraph, FakeItem};
+use k1drived::fake_onedrive::{FakeGraph, FakeItem};
 use wiremock::{Mock, Request, ResponseTemplate};
 
 /// The fake OneDrive, and whether it is in an outage. The outage is this type's own: an

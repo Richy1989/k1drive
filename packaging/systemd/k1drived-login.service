@@ -1,0 +1,15 @@
+# K1Drive's sync at login: starts the daemon where the user has K1Drive's configuration, and only
+# there (docs/design/packaging.md §3). The packages enable it for every user (systemctl --global),
+# the AppImage for its own; `systemctl --user mask k1drived-login.service` turns it off for one
+# user. k1drived.service has no [Install]: this starts it at login, and a client's call through
+# D-Bus at any time.
+[Unit]
+Description=Start the K1Drive daemon at login
+ConditionPathExists=|%E/k1drive/config.toml
+
+[Service]
+Type=oneshot
+ExecStart=systemctl --user start --no-block k1drived.service
+
+[Install]
+WantedBy=default.target

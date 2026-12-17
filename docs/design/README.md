@@ -1,7 +1,7 @@
-# KOneDrive design
+# K1Drive design
 
-KOneDrive is a OneDrive and Google Drive client for Linux that works like Windows' Files
-On-Demand. Each account's folder is a FUSE mount that `konedrived` serves as the user. Every file
+K1Drive is a OneDrive and Google Drive client for Linux that works like Windows' Files
+On-Demand. Each account's folder is a FUSE mount that `k1drived` serves as the user. Every file
 of the drive is there at its real name, size and time, and a file that is not on disk is fetched
 when a program reads it.
 
@@ -15,7 +15,7 @@ holds between them, and why. How one function works is in its module doc.
   refuses every change (`EROFS`), and its sign-in asks for `Files.Read` as its only file
   permission (with `User.Read` and `offline_access`). A read-write folder
   ("Two-way sync") uploads what changes in it ([writes.md](writes.md)).
-- **Desktops.** `konedrived`, `konedrivectl` and the window need no Qt or KDE library. The window
+- **Desktops.** `k1drived`, `k1drivectl` and the window need no Qt or KDE library. The window
   runs on any desktop, under Wayland or X11. The Dolphin plugins need KDE Frameworks 6.13 or later.
   Below 6.21, "Move to Trash" in the folder downloads the file first (K34).
 - **System.** FUSE 3. The folder's filesystem must support `O_TMPFILE`, sparse files and `user.*`
@@ -25,14 +25,14 @@ holds between them, and why. How one function works is in its module doc.
 
 ```mermaid
 flowchart LR
-    daemon["konedrived<br/>konedrived, konedrive-tree,<br/>konedrive-cloud, konedrive-onedrive,<br/>konedrive-oauth, konedrive-fs,<br/>konedrive-proxy"]
+    daemon["k1drived<br/>k1drived, k1drive-tree,<br/>k1drive-cloud, k1drive-onedrive,<br/>k1drive-oauth, k1drive-fs,<br/>k1drive-proxy"]
     program["Any program"] -- "open, read, write" --> kernel["Linux kernel<br/>FUSE"]
     dolphin["Dolphin plugins<br/>dolphin/, C++"] -- "lstat, getxattr" --> kernel
     kernel -- "FUSE requests" --> daemon
 
     subgraph clients["Clients"]
-        window["konedrive: window and tray<br/>konedrive-window"]
-        ctl["konedrivectl<br/>konedrivectl"]
+        window["k1drive: window and tray<br/>k1drive-window"]
+        ctl["k1drivectl<br/>k1drivectl"]
     end
     window -- "D-Bus" --> daemon
     ctl -- "D-Bus" --> daemon
@@ -45,17 +45,17 @@ flowchart LR
     daemon --> secrets["Secret Service<br/>refresh tokens"]
 ```
 
-- **`konedrived`** does all the work for every account. It is a systemd user service, started by
+- **`k1drived`** does all the work for every account. It is a systemd user service, started by
   D-Bus activation.
-- **The window** (`konedrive`) shows what the daemon publishes and calls its methods. It never
+- **The window** (`k1drive`) shows what the daemon publishes and calls its methods. It never
   touches the folder.
-- **`konedrivectl`** does from the command line everything the window does.
+- **`k1drivectl`** does from the command line everything the window does.
 - **The Dolphin plugins** draw emblems from the attributes the mount answers, and add three
   entries to the context menu.
 
-The clients share `konedrive-dbus` (the bus names, and the rules of an account's label and of an
-app registration) and `konedrive-text` (the sentences). Every connection to the network is the
-daemon's, through `konedrive-proxy` ([accounts.md](accounts.md) §12): the clients make none. The
+The clients share `k1drive-dbus` (the bus names, and the rules of an account's label and of an
+app registration) and `k1drive-text` (the sentences). Every connection to the network is the
+daemon's, through `k1drive-proxy` ([accounts.md](accounts.md) §12): the clients make none. The
 contract is `dbus/*.xml`. Each source file opens with a `//!` comment that says what it holds.
 
 The mount is put on with `fusermount3`, as any user's FUSE filesystem is: `nosuid`, `nodev`,
@@ -195,8 +195,8 @@ The rest of the design serves these properties.
 
 ## The store
 
-One SQLite database per account, `$XDG_STATE_HOME/konedrive/accounts/<id>/fuse.sqlite`, with the
-schema in `crates/konedrive-tree/src/schema.rs`.
+One SQLite database per account, `$XDG_STATE_HOME/k1drive/accounts/<id>/fuse.sqlite`, with the
+schema in `crates/k1drive-tree/src/schema.rs`.
 
 | Table | Holds |
 |---|---|

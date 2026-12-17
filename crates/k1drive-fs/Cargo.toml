@@ -1,0 +1,18 @@
+[package]
+name = "k1drive-fs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+libc.workspace = true
+nix = { workspace = true, features = ["fs", "user"] }
+thiserror.workspace = true
+xattr.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

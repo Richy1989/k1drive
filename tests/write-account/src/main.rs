@@ -7,11 +7,11 @@
 //!    `write_test_drive_ids` in the daemon's `config.toml` ([`harness`]);
 //! 2. the drive looks like a test account: less than 1 GiB in use, fewer than 1000 items
 //!    ([`harness`]);
-//! 3. every write stays in `/konedrive-write-test/<run id>/`, which the run makes and puts into
+//! 3. every write stays in `/k1drive-write-test/<run id>/`, which the run makes and puts into
 //!    the recycle bin at the end; the [`guard`] asserts it before each request, at the
 //!    [`proxy`] every request goes through;
 //! 4. at most 64 MiB per file, 200 MiB and 500 requests per run ([`guard::Caps`]);
-//! 5. the write token comes from `konedrivectl dev export-access-token --read-write`, which the
+//! 5. the write token comes from `k1drivectl dev export-access-token --read-write`, which the
 //!    daemon hands out only for a drive on the same list ([`args`]).
 //!
 //! With `--service google-drive` it checks Google Drive's test account by the same guards, in
@@ -44,7 +44,7 @@ fn main() -> ExitCode {
                 Ok(options) => options,
                 Err(why) => return refused(&why),
             };
-            println!("konedrive write test {} against drive {}", options.run_id, options.test_drive.as_str());
+            println!("k1drive write test {} against drive {}", options.run_id, options.test_drive.as_str());
             let (caps, run_id) = (options.caps, options.run_id.clone());
             (runtime.block_on(harness::run(options)), caps, run_id)
         }
@@ -53,7 +53,7 @@ fn main() -> ExitCode {
                 Ok(options) => options,
                 Err(why) => return refused(&why),
             };
-            println!("konedrive write test {} against Google Drive {}", options.run_id, options.test_drive.as_str());
+            println!("k1drive write test {} against Google Drive {}", options.run_id, options.test_drive.as_str());
             let (caps, run_id) = (options.caps, options.run_id.clone());
             (runtime.block_on(google::run(options)), caps, run_id)
         }

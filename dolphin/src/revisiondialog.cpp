@@ -16,7 +16,7 @@
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
-namespace konedrive
+namespace k1drive
 {
 
 namespace
@@ -33,15 +33,15 @@ RevisionDialog::RevisionDialog(const QString &path, QWidget *parent)
     , m_list(new QTreeWidget(this))
 {
     setAttribute(Qt::WA_DeleteOnClose);
-    setObjectName(QStringLiteral("konedrive_revision_dialog"));
+    setObjectName(QStringLiteral("k1drive_revision_dialog"));
     setWindowTitle(i18nc("@title:window", "Version History — %1", fileName(path)));
     resize(640, 360);
 
-    m_status->setObjectName(QStringLiteral("konedrive_revision_status"));
+    m_status->setObjectName(QStringLiteral("k1drive_revision_status"));
     m_status->setTextFormat(Qt::PlainText);
     m_status->setWordWrap(true);
 
-    m_list->setObjectName(QStringLiteral("konedrive_revisions"));
+    m_list->setObjectName(QStringLiteral("k1drive_revisions"));
     m_list->setHeaderLabels({i18nc("@title:column", "Version"), i18nc("@title:column", "Modified"), i18nc("@title:column", "Modified by"), i18nc("@title:column", "Size")});
     m_list->setRootIsDecorated(false);
     m_list->setAlternatingRowColors(true);
@@ -51,9 +51,9 @@ RevisionDialog::RevisionDialog(const QString &path, QWidget *parent)
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
     m_restore = buttons->addButton(i18nc("@action:button", "Restore"), QDialogButtonBox::ActionRole);
-    m_restore->setObjectName(QStringLiteral("konedrive_restore_revision"));
+    m_restore->setObjectName(QStringLiteral("k1drive_restore_revision"));
     m_reload = buttons->addButton(i18nc("@action:button", "Reload"), QDialogButtonBox::ActionRole);
-    m_reload->setObjectName(QStringLiteral("konedrive_reload_revisions"));
+    m_reload->setObjectName(QStringLiteral("k1drive_reload_revisions"));
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::close);
     connect(m_reload, &QPushButton::clicked, this, [this]() {
         load(QString());
@@ -163,4 +163,4 @@ void RevisionDialog::restore(const QString &revisionId)
     });
 }
 
-} // namespace konedrive
+} // namespace k1drive

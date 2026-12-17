@@ -1,0 +1,45 @@
+[package]
+name = "k1drivectl"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+# Development builds only (issue #79): `k1drivectl dev`, the token export, beside the
+# daemon's `io.github.kartas39.K1Drive.TokenExport`. Off by default, as the daemon's is; its tests run the
+# daemon with the same feature.
+dev-tools = ["k1drived/dev-tools"]
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+futures-util.workspace = true
+k1drive-dbus = { path = "../k1drive-dbus" }
+k1drive-reason = { path = "../k1drive-reason" }
+k1drive-text = { path = "../k1drive-text" }
+libc.workspace = true
+tokio = { workspace = true, features = ["signal"] }
+zbus.workspace = true
+
+[dev-dependencies]
+# Tests only: the private session bus.
+k1drive-dbus = { path = "../k1drive-dbus", features = ["testing"] }
+# Tests only: the daemon in the test's process, with the secret store in memory (`account::testing`).
+k1drived = { path = "../k1drived", features = ["testing"] }
+k1drive-onedrive = { path = "../k1drive-onedrive" }
+# Tests only: a token seeded without a sign-in, and the client of a sign-in.
+k1drive-oauth = { path = "../k1drive-oauth", features = ["testing"] }
+# Tests only: the drive the tests' folder shows goes direct.
+k1drive-proxy = { path = "../k1drive-proxy" }
+# Tests only: the store in memory (`TreeStore::in_memory`).
+k1drive-tree = { path = "../k1drive-tree", features = ["testing"] }
+nix = { workspace = true, features = ["socket"] }
+serde_json.workspace = true
+tempfile.workspace = true
+url.workspace = true
+wiremock.workspace = true
+xattr.workspace = true
+
+[lints]
+workspace = true

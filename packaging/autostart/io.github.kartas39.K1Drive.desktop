@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=K1Drive
+Comment=OneDrive and Google Drive in your file manager
+Exec=k1drive --background
+Icon=io.github.kartas39.K1Drive
+Terminal=false

@@ -471,10 +471,10 @@ name = "fuse-probe"
 version = "0.1.0"
 dependencies = [
  "futures-util",
- "konedrive-oauth",
- "konedrive-onedrive",
- "konedrive-proxy",
- "konedrived",
+ "k1drive-oauth",
+ "k1drive-onedrive",
+ "k1drive-proxy",
+ "k1drived",
  "libc",
  "tokio",
  "tracing-subscriber",
@@ -996,7 +996,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "konedrive-cloud"
+name = "k1drive-cloud"
 version = "0.3.99"
 dependencies = [
  "async-trait",
@@ -1009,7 +1009,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "konedrive-dbus"
+name = "k1drive-dbus"
 version = "0.3.99"
 dependencies = [
  "serde",
@@ -1017,7 +1017,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "konedrive-fs"
+name = "k1drive-fs"
 version = "0.3.99"
 dependencies = [
  "libc",
@@ -1027,15 +1027,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "konedrive-google-drive"
+name = "k1drive-google-drive"
 version = "0.3.99"
 dependencies = [
  "async-trait",
  "bytes",
  "futures-util",
- "konedrive-cloud",
- "konedrive-oauth",
- "konedrive-proxy",
+ "k1drive-cloud",
+ "k1drive-oauth",
+ "k1drive-proxy",
  "md-5",
  "reqwest",
  "serde",
@@ -1048,13 +1048,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "konedrive-oauth"
+name = "k1drive-oauth"
 version = "0.3.99"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
  "getrandom 0.2.17",
- "konedrive-proxy",
+ "k1drive-proxy",
  "reqwest",
  "serde",
  "sha2",
@@ -1065,16 +1065,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "konedrive-onedrive"
+name = "k1drive-onedrive"
 version = "0.3.99"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
  "bytes",
  "futures-util",
- "konedrive-cloud",
- "konedrive-oauth",
- "konedrive-proxy",
+ "k1drive-cloud",
+ "k1drive-oauth",
+ "k1drive-proxy",
  "reqwest",
  "serde",
  "serde_json",
@@ -1087,7 +1087,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "konedrive-proxy"
+name = "k1drive-proxy"
 version = "0.3.99"
 dependencies = [
  "base64 0.22.1",
@@ -1102,17 +1102,17 @@ dependencies = [
 ]
 
 [[package]]
-name = "konedrive-reason"
+name = "k1drive-reason"
 version = "0.3.99"
 
 [[package]]
-name = "konedrive-tree"
+name = "k1drive-tree"
 version = "0.3.99"
 dependencies = [
  "icu_normalizer",
- "konedrive-cloud",
- "konedrive-fs",
- "konedrive-reason",
+ "k1drive-cloud",
+ "k1drive-fs",
+ "k1drive-reason",
  "rusqlite",
  "serde",
  "thiserror",
@@ -1121,7 +1121,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "konedrived"
+name = "k1drived"
 version = "0.3.99"
 dependencies = [
  "anyhow",
@@ -1132,14 +1132,14 @@ dependencies = [
  "futures-util",
  "getrandom 0.2.17",
  "image",
- "konedrive-cloud",
- "konedrive-dbus",
- "konedrive-fs",
- "konedrive-google-drive",
- "konedrive-oauth",
- "konedrive-onedrive",
- "konedrive-proxy",
- "konedrive-tree",
+ "k1drive-cloud",
+ "k1drive-dbus",
+ "k1drive-fs",
+ "k1drive-google-drive",
+ "k1drive-oauth",
+ "k1drive-onedrive",
+ "k1drive-proxy",
+ "k1drive-tree",
  "libc",
  "md-5",
  "nix",

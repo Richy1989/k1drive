@@ -8,12 +8,12 @@
 
 #include <QHash>
 
-namespace konedrive
+namespace k1drive
 {
 
 namespace
 {
-const QLatin1String KonedriveErrorPrefix("org.konedrive.Error.");
+const QLatin1String DaemonErrorPrefix("io.github.kartas39.K1Drive.Error.");
 
 /// Why the call never reached a running daemon. The bus answers
 /// ServiceUnknown or NameHasNoOwner when nothing owns the name and nothing
@@ -47,7 +47,7 @@ QString reasonKey(const Failure &failure)
     if (failure.errorName == QLatin1String(AlreadyWaitingError) || failure.errorName == QLatin1String(TooManyWaitingError)) {
         return failure.errorName;
     }
-    const QString refusal = failure.errorName.startsWith(KonedriveErrorPrefix) ? failure.errorName.mid(KonedriveErrorPrefix.size()) : QString();
+    const QString refusal = failure.errorName.startsWith(DaemonErrorPrefix) ? failure.errorName.mid(DaemonErrorPrefix.size()) : QString();
     if (!refusal.isEmpty() && refusal != QLatin1String("Failed")) {
         return failure.errorName;
     }
@@ -125,4 +125,4 @@ QString failureSummary(Operation operation, const QList<Failure> &failures)
     return paragraphs.join(QLatin1Char('\n'));
 }
 
-} // namespace konedrive
+} // namespace k1drive

@@ -1,8 +1,9 @@
 # The tests of every pull request (they go into main, the one branch): every
 # test of the Rust workspace, unit and integration tests alike, in two jobs on
 # the runner itself (the window's, which need libraries of their own, and all
-# the others), and the Dolphin plugins' (in a Debian 13 container, with the
-# oldest Qt and KDE Frameworks the packages serve).
+# the others), the Dolphin plugins' (in a Debian 13 container, with the
+# oldest Qt and KDE Frameworks the packages serve), and those of the move from
+# KOneDrive, the packages' script.
 #
 # What never runs here:
 # - the test-account harness (tests/write-account) itself, which writes to a
@@ -36,7 +37,7 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
-  # Every test of the workspace but the window's: the daemon, konedrivectl and
+  # Every test of the workspace but the window's: the daemon, k1drivectl and
   # the crates below them, the integration tests under crates/*/tests, and the
   # test-account harness's own tests. Directly on the runner, as its
   # unprivileged user. Every feature is on, so that the tests of the token
@@ -72,13 +73,13 @@ jobs:
           restore-keys: runner-rust-${{ env.RUST_VERSION }}-
 
       - name: Test the workspace but the window
-        run: cargo test --locked --workspace --all-features --exclude konedrive-window
+        run: cargo test --locked --workspace --all-features --exclude k1drive-window
 
       # Nothing in the daemon that nothing calls (issue #262).
       - name: Check for dead code in the daemon
         run: scripts/check-dead-code.sh
 
-  # The window (crates/konedrive-window): on the runner itself, as the daemon.
+  # The window (crates/k1drive-window): on the runner itself, as the daemon.
   # Its tests use private buses and Slint's testing backend: no display.
   # Skia's build script downloads Skia's prebuilt library.
   window:
@@ -113,22 +114,40 @@ jobs:
           restore-keys: window-rust-${{ env.RUST_VERSION }}-
 
       - name: Test the window
-        run: cargo test --locked -p konedrive-window
+        run: cargo test --locked -p k1drive-window
 
       # Nothing in the window that nothing calls: a program's items are all
       # its own, so the compiler sees every one.
       - name: Check for dead code in the window
         run: |
           deny="-D dead_code -D unused_imports -D private_interfaces -D private_bounds"
-          cargo rustc --locked -p konedrive-window --bin konedrive -- $deny
-          cargo rustc --locked -p konedrive-window --bin konedrive --profile test -- $deny
+          cargo rustc --locked -p k1drive-window --bin k1drive -- $deny
+          cargo rustc --locked -p k1drive-window --bin k1drive --profile test -- $deny
 
       # As doc-links in structure.yml, which leaves this crate out: it needs
       # the libraries above.
       - name: Check the window's doc comments
         env:
           RUSTDOCFLAGS: "-D warnings"
-        run: cargo doc --locked -p konedrive-window --no-deps --document-private-items
+        run: cargo doc --locked -p k1drive-window --no-deps --document-private-items
+
+  # The move from KOneDrive (packaging/move-from-konedrive): its tests, on the
+  # runner itself, as its unprivileged user, with GNOME Keyring on a bus of
+  # their own. The script runs under dash, /bin/sh on Debian and Ubuntu.
+  move-from-konedrive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Set up the runner
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends attr libsecret-tools gnome-keyring dbus-daemon
+
+      - name: Test the move from KOneDrive
+        run: tests/move-from-konedrive/run.sh
 
   # The Dolphin plugins, with the libraries the packages are built with: Debian
   # 13's, the oldest Qt and KDE Frameworks of the releases (release.yml). Their

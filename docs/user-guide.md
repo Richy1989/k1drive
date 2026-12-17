@@ -1,12 +1,12 @@
-# Using KOneDrive
+# Using K1Drive
 
-KOneDrive shows your OneDrive or Google Drive as a folder. Every file is there at its real size,
+K1Drive shows your OneDrive or Google Drive as a folder. Every file is there at its real size,
 and downloads when you open it. To do the same tasks in a terminal, see [command-line.md](command-line.md).
 
 ## Quick start
 
 1. [Install](#install) the packages, or run the AppImage.
-2. Open **KOneDrive** from the launcher, and choose **Add OneDrive…**. For a Google Drive, see
+2. Open **K1Drive** from the launcher, and choose **Add OneDrive…**. For a Google Drive, see
    [Google Drive](#google-drive) first.
 3. Choose **Read-only** or **Two-way sync**. Read-only never changes your OneDrive. Two-way sync
    uploads what you change in the folder. You can switch later.
@@ -14,117 +14,88 @@ and downloads when you open it. To do the same tasks in a terminal, see [command
 5. Choose an empty folder, such as a new `~/OneDrive`.
 
 Your files appear in the folder, and take no space until you open them. If your organization
-blocks KOneDrive, see [Your own app registration](app-registration.md).
+blocks K1Drive, see [Your own app registration](app-registration.md).
 
 ## Install
 
-KOneDrive comes as three packages:
+K1Drive comes as three packages:
 
-- `konedrived`: the service and `konedrivectl`. It needs no desktop.
-- `konedrive`: the window and the tray icon, for any desktop. It brings `konedrived` along.
-- `konedrive-kde`: the Dolphin plugins, which need KDE Frameworks 6.13 or later. Debian 12 has no
-  `konedrive-kde`.
+- `k1drived`: the service and `k1drivectl`. It needs no desktop.
+- `k1drive`: the window and the tray icon, for any desktop. It brings `k1drived` along.
+- `k1drive-kde`: the Dolphin plugins, which need KDE Frameworks 6.13 or later. Debian 12 has no
+  `k1drive-kde`.
 
-Add KOneDrive's package repository once, then install `konedrive` and `konedrive-kde`. After that the system's
-updates bring every new release. The repository serves Fedora 44 and 45, openSUSE Tumbleweed,
-Leap 16.0 and 16.1, Debian 12 and 13, and Ubuntu 26.04 LTS and 26.10, on x86_64 and arm64.
+Install them once, from the [latest release](https://github.com/kartas39/k1drive/releases/latest).
+`k1drived` adds K1Drive's package repository to the system, and after that the system's updates
+bring every new release. The repository serves Fedora 44 and 45, openSUSE Tumbleweed, Leap 16.0
+and 16.1, Debian 12 and 13, and Ubuntu 26.04 LTS and 26.10, on x86_64 and arm64.
 
-The packages and the repository are signed with KOneDrive's key, and the package manager checks
-them with it. Its fingerprint is `145E 4B52 8FDC 2ED9 8ADF 58EE C379 20A8 9213 8E88`. The first
-time, dnf and zypper show the key and ask whether to trust it: answer yes only if it has this
-fingerprint (zypper: `a`, trust always).
-
-Fedora:
-
-```
-sudo dnf install dnf5-plugins
-sudo dnf config-manager addrepo --from-repofile=https://kartas39.github.io/konedrive/rpm/konedrive.repo
-sudo dnf install konedrive konedrive-kde
-```
-
-openSUSE:
-
-```
-sudo zypper addrepo --refresh https://kartas39.github.io/konedrive/rpm/konedrive.repo
-sudo zypper install konedrive konedrive-kde
-```
-
-Debian and Ubuntu: download KOneDrive's key first, and look at its fingerprint.
-
-```
-wget -qO ~/konedrive.asc https://kartas39.github.io/konedrive/konedrive.asc
-gpg --show-keys ~/konedrive.asc
-```
-
-The fingerprint it prints must be `145E4B528FDC2ED98ADF58EEC37920A892138E88`. If it is not, delete
-`~/konedrive.asc` and stop. Then put the key where apt takes it, add the repository and install:
-
-```
-sudo install -m 644 ~/konedrive.asc /etc/apt/keyrings/konedrive.asc
-rm ~/konedrive.asc
-sudo wget -qO /etc/apt/sources.list.d/konedrive.sources https://kartas39.github.io/konedrive/deb/konedrive.sources
-sudo apt update
-sudo apt install konedrive konedrive-kde
-```
-
-Without Dolphin, and on Debian 12, install `konedrive` alone. On a machine without a desktop,
-install `konedrived` alone: see [Without a desktop](#without-a-desktop).
-
-**Without the repository**, download the packages for your system from the
-[latest release](https://github.com/kartas39/konedrive/releases/latest). `uname -m` prints your
-machine's type.
+Download the packages for your system. `uname -m` prints your machine's type.
 
 | `uname -m` | Debian, Ubuntu | openSUSE, Fedora |
 |---|---|---|
 | `x86_64` (Intel, AMD) | `_amd64.deb` | `.x86_64.rpm` |
 | `aarch64` (ARM) | `_arm64.deb` | `.aarch64.rpm` |
 
-Then, in the folder with the files, run:
+`SHA256SUMS` on the release page lists the files' checksums: download it too, and run
+`sha256sum -c --ignore-missing SHA256SUMS`. Then, in the folder with the files, run:
 
 ```
-sudo apt install ./konedrived_*.deb ./konedrive_*.deb ./konedrive-kde_*.deb    # Debian, Ubuntu
-sudo dnf install ./konedrive*.rpm                                               # Fedora
+sudo dnf install ./k1drive*.rpm                                               # Fedora
+sudo apt install ./k1drived_*.deb ./k1drive_*.deb ./k1drive-kde_*.deb    # Debian, Ubuntu
 ```
 
-openSUSE installs them only with KOneDrive's key. Download it first, and look at its fingerprint:
+openSUSE installs them only with K1Drive's key. Download it first, and look at its fingerprint:
 
 ```
-curl -fsSo ~/konedrive.asc https://kartas39.github.io/konedrive/konedrive.asc
-gpg --show-keys ~/konedrive.asc
+curl -fsSo ~/k1drive.asc https://kartas39.github.io/k1drive/k1drive.asc
+gpg --show-keys ~/k1drive.asc
 ```
 
 The fingerprint it prints must be `145E4B528FDC2ED98ADF58EEC37920A892138E88`. If it is not, delete
-`~/konedrive.asc` and stop. Then give rpm the key and install:
+`~/k1drive.asc` and stop. Then give rpm the key and install:
 
 ```
-sudo rpm --import ~/konedrive.asc
-rm ~/konedrive.asc
-sudo zypper install ./konedrive*.rpm
+sudo rpm --import ~/k1drive.asc
+rm ~/k1drive.asc
+sudo zypper install ./k1drive*.rpm
 ```
 
-Without Dolphin, leave out `./konedrive-kde_*.deb`, or name `./konedrived-*.rpm ./konedrive-[0-9]*.rpm`.
-Without a desktop, install `./konedrived_*.deb` or `./konedrived-*.rpm` alone. `SHA256SUMS` on
-the release page lists the files' checksums: download it too, and run
-`sha256sum -c --ignore-missing SHA256SUMS`. Such an install is not updated: install each newer
-release the same way.
+Without Dolphin, and on Debian 12, leave out `./k1drive-kde_*.deb`, or name
+`./k1drived-*.rpm ./k1drive-[0-9]*.rpm`. On a machine without a desktop, install
+`./k1drived_*.deb` or `./k1drived-*.rpm` alone: see [Without a desktop](#without-a-desktop).
+
+**K1Drive's key.** The packages and the repository are signed with it, and the package manager
+checks them with it. Its fingerprint is `145E 4B52 8FDC 2ED9 8ADF 58EE C379 20A8 9213 8E88`. At
+the first update from the repository, dnf shows the key and asks whether to trust it: answer yes
+only if it has this fingerprint. apt and zypper ask nothing: apt has the key from the package,
+and zypper from your `rpm --import`.
+
+**The repository** is the file `/etc/yum.repos.d/k1drive.repo` for dnf,
+`/etc/zypp/repos.d/k1drive.repo` for zypper, or `/etc/apt/sources.list.d/k1drive.sources` for
+apt, which `k1drived` brings. When K1Drive's site cannot be reached, dnf and apt warn and go on
+with the other updates; zypper asks whether to retry or ignore it, and `zypper -n` goes on. To take
+no more updates from it, set `enabled=0` in the `.repo` file
+(`sudo zypper modifyrepo --disable k1drive` does it on openSUSE), or add the line `Enabled: no`
+above `Signed-By:` in the `.sources` file. A change you make there stays across upgrades.
 
 ### The AppImage
 
-Where the packages are not built, KOneDrive installs for your user from an AppImage, with no root:
+Where the packages are not built, K1Drive installs for your user from an AppImage, with no root:
 on Arch Linux and the distributions built on it, on Fedora Silverblue and Kinoite, Bazzite and
-SteamOS, and on others with glibc 2.36 or newer. Download `KOneDrive-x86_64.AppImage`, or
-`KOneDrive-aarch64.AppImage` on ARM, from the
-[latest release](https://github.com/kartas39/konedrive/releases/latest). Make it executable and
+SteamOS, and on others with glibc 2.36 or newer. Download `K1Drive-x86_64.AppImage`, or
+`K1Drive-aarch64.AppImage` on ARM, from the
+[latest release](https://github.com/kartas39/k1drive/releases/latest). Make it executable and
 run it, or open it from the file manager:
 
 ```
-chmod +x KOneDrive-x86_64.AppImage
-./KOneDrive-x86_64.AppImage
+chmod +x K1Drive-x86_64.AppImage
+./K1Drive-x86_64.AppImage
 ```
 
-It installs KOneDrive under `~/.local`, with the Dolphin plugins where Dolphin is, and opens the
-window. From then on, open KOneDrive from the launcher: the AppImage is needed again only to
-upgrade or remove it. Dolphin shows KOneDrive's emblems and menu after your next login. If
+It installs K1Drive under `~/.local`, with the Dolphin plugins where Dolphin is, and opens the
+window. From then on, open K1Drive from the launcher: the AppImage is needed again only to
+upgrade or remove it. Dolphin shows K1Drive's emblems and menu after your next login. If
 something goes wrong, a notification says what.
 
 The system needs:
@@ -136,45 +107,64 @@ The system needs:
 - for the Dolphin plugins, Plasma with Qt 6.8 and KDE Frameworks 6.13 or newer.
 
 The AppImage does not install over the packages. To move from the packages to the AppImage, remove
-them without disconnecting, as step 2 of [Remove](#remove) does: `konedrived` too, which holds the
+them without disconnecting, as step 2 of [Remove](#remove) does: `k1drived` too, which holds the
 service. Then run the AppImage. To move to the packages, install them, run the AppImage with
-`--uninstall`, and open KOneDrive from the launcher. Either way, the accounts and folders carry over
-as they are. `konedrivectl` is in `~/.local/bin`, which Arch Linux's `PATH` does not include: run it
-as `~/.local/bin/konedrivectl`, or add that folder to your `PATH`. Not served: glibc older than 2.36
+`--uninstall`, and open K1Drive from the launcher. Either way, the accounts and folders carry over
+as they are. `k1drivectl` is in `~/.local/bin`, which Arch Linux's `PATH` does not include: run it
+as `~/.local/bin/k1drivectl`, or add that folder to your `PATH`. Not served: glibc older than 2.36
 (Ubuntu 22.04, Linux Mint 21, RHEL 9), systems without systemd, and NixOS.
 
 ## Upgrade
 
-With the repository, the system's updates bring each release, as they bring the system's own
+The system's updates bring each release from the repository, as they bring the system's own
 packages: Discover or GNOME Software, or `sudo dnf upgrade`, `sudo zypper update`
-(`sudo zypper dup` on Tumbleweed), `sudo apt update && sudo apt upgrade`. Without it, install the
-newer packages as [above](#install). With the AppImage, download the newer one and run it, as
-[above](#the-appimage): it replaces the installed KOneDrive and restarts it. The window says when a
-new version is out.
+(`sudo zypper dup` on Tumbleweed), `sudo apt update && sudo apt upgrade`. With the AppImage,
+download the newer one and run it, as [above](#the-appimage): it replaces the installed K1Drive
+and restarts it. The window says when a new version is out.
 
 Close programs that have files of the folder open first. While the service restarts, the folder
 shows only downloaded files, and an open file gives an error.
 
-The upgrade from 0.3.1 or before brings a new package, `konedrived`, which now holds the service.
-`apt upgrade` installs it; `apt-get upgrade` holds KOneDrive back instead, and
-`sudo apt install konedrive` then upgrades it.
+### Upgrade from KOneDrive
+
+K1Drive was called KOneDrive up to 0.3.1. KOneDrive's repository has moved with it: the system
+still has its old file, and dnf stops every update until it is removed. Remove it:
+
+```
+sudo rm /etc/yum.repos.d/konedrive.repo                                              # Fedora
+sudo zypper removerepo konedrive                                                     # openSUSE
+sudo rm /etc/apt/sources.list.d/konedrive.sources /etc/apt/keyrings/konedrive.asc   # Debian, Ubuntu
+```
+
+Then install K1Drive's packages from the release page, as in [Install](#install). The key is
+KOneDrive's, so openSUSE needs no `rpm --import`. They replace KOneDrive's packages, and add
+K1Drive's repository. Your accounts, folders, sign-ins and settings move over to K1Drive's names
+before its service starts, and nothing asks you to sign in again; start at login stays as you had
+it. If the wallet is locked, it asks for its password once. Then restart Dolphin, or log in again:
+a running Dolphin keeps KOneDrive's plugins.
+
+If the service does not start after the upgrade, this says why:
+
+```
+journalctl --user -u k1drive-move-from-konedrive -p err
+```
 
 ## Remove
 
 1. On **Account Settings**, choose **Disconnect This Account…**, for every account.
-2. Remove the packages: `sudo apt remove konedrived`, or the same with `zypper` or `dnf`. It
-   takes `konedrive` and `konedrive-kde` with it.
-3. Remove the repository: `sudo rm /etc/yum.repos.d/konedrive.repo` on Fedora,
-   `sudo zypper removerepo konedrive` on openSUSE, or
-   `sudo rm /etc/apt/sources.list.d/konedrive.sources /etc/apt/keyrings/konedrive.asc` on Debian
-   and Ubuntu.
+2. Remove the packages: `sudo apt purge k1drived`, `sudo dnf remove k1drived` or
+   `sudo zypper remove k1drived`. It takes `k1drive` and `k1drive-kde` with it, and the
+   repository too. `apt remove` keeps the repository, and a repository file you changed stays as
+   `.rpmsave`, which no package manager reads.
+3. Remove K1Drive's key from rpm: `sudo rpmkeys --delete 145e4b528fdc2ed98adf58eec37920a892138e88`
+   on Fedora, `sudo rpmkeys --delete 92138e88` on openSUSE. apt keeps no copy of it.
 
-With the AppImage, after step 1, run it with `--uninstall`. It removes KOneDrive and the Dolphin
+With the AppImage, after step 1, run it with `--uninstall`. It removes K1Drive and the Dolphin
 plugins, and refuses while an account is still connected, or when the service does not answer.
 Then quit the window from its tray icon.
 
 ```
-./KOneDrive-x86_64.AppImage --uninstall
+./K1Drive-x86_64.AppImage --uninstall
 ```
 
 Your folders stay, with the downloaded files and your own. Previews stay in the desktop's
@@ -182,8 +172,8 @@ thumbnail cache, `~/.cache/thumbnails/`. The settings, the service's state and t
 entry stay too. To delete them:
 
 ```
-rm -r ~/.config/konedrive ~/.config/konedriverc ~/.local/state/konedrive
-rm -f ~/.config/autostart/org.konedrive.KOneDrive.desktop
+rm -r ~/.config/k1drive ~/.config/k1driverc ~/.local/state/k1drive
+rm -f ~/.config/autostart/io.github.kartas39.K1Drive.desktop
 ```
 
 **If you removed the packages first**, the folder stays read-only, and the sign-in stays in your
@@ -192,31 +182,31 @@ only, run `chmod -R u+w <folder>`, with the folder you chose. [R3](limitations/R
 
 ## Without a desktop
 
-On a server, or a machine you reach over SSH, install `konedrived` alone, from the repository as
-[above](#install): `sudo apt install konedrived`, or the same with `dnf` or `zypper`. It brings
-nothing of a desktop. [`konedrivectl`](command-line.md) does what the window does.
+On a server, or a machine you reach over SSH, install `k1drived` alone, from the release page as
+[above](#install): `sudo apt install ./k1drived_*.deb`, or the same with `dnf` or `zypper` and
+`./k1drived-*.rpm`. It brings nothing of a desktop. [`k1drivectl`](command-line.md) does what the
+window does.
 
 1. Keep the service running while you are not logged in, and start it when the machine starts:
 
    ```
    sudo loginctl enable-linger $USER
-   systemctl --user enable --now konedrived
    ```
 
-   Without the first line, the service stops when your last session ends. Without the second, it
-   starts only when `konedrivectl` first asks for it.
+   Without it, the service stops when your last session ends. With it, the service starts when the
+   machine starts, once you have added an account; before that, `k1drivectl` starts it.
 2. There is no wallet here: keep the sign-in in files instead, before you sign in:
 
    ```
-   konedrivectl settings secret-store files
+   k1drivectl settings secret-store files
    ```
 3. Add the account with a code, which you enter on any device, such as a phone, then make an
    empty folder for it and choose it:
 
    ```
-   konedrivectl account add --mode read-only --device-code
+   k1drivectl account add --mode read-only --device-code
    mkdir ~/OneDrive
-   konedrivectl sync register ~/OneDrive
+   k1drivectl sync register ~/OneDrive
    ```
 
    For two-way sync, use `--mode read-write`. A Google Drive has no code: its sign-in ends at
@@ -224,19 +214,19 @@ nothing of a desktop. [`konedrivectl`](command-line.md) does what the window doe
    (`redirect_uri=http%3A%2F%2F127.0.0.1%3A<port>`). Over SSH, forward that port with
    `ssh -L <port>:127.0.0.1:<port>`, then open the address in your browser
    ([Google Drive](#google-drive)).
-4. See what the service does: `konedrivectl status`, `konedrivectl sync activity`,
-   `konedrivectl sync upload-queue`, `konedrivectl sync conflicts`, and its log,
-   `journalctl --user -u konedrived`.
+4. See what the service does: `k1drivectl status`, `k1drivectl sync activity`,
+   `k1drivectl sync upload-queue`, `k1drivectl sync conflicts`, and its log,
+   `journalctl --user -u k1drived`.
 
 **Where the sign-in is kept.** On a desktop, in its wallet, such as KWallet or GNOME Keyring.
-After `konedrivectl settings secret-store files`, the service keeps each account's sign-in, and the
-manual proxy's password, in files only you can read, under `~/.local/state/konedrive/`. Root, and
+After `k1drivectl settings secret-store files`, the service keeps each account's sign-in, and the
+manual proxy's password, in files only you can read, under `~/.local/state/k1drive/`. Root, and
 anyone who can read your files, can use them to reach your OneDrive or Google Drive: on a machine
 you share, keep that in mind. A switch moves nothing: each account signs in again, a Google Drive
 with its client secret, and the manual proxy's password is given again ([the command line](command-line.md#where-the-sign-in-is-kept)). If you edit
-`secret_store` in `~/.config/konedrive/config.toml` by hand and the service does not know the
+`secret_store` in `~/.config/k1drive/config.toml` by hand and the service does not know the
 value, it reads and deletes no sign-in until you choose the store your sign-ins are in:
-`konedrivectl settings secret-store files` on a machine without a desktop, or `secret-service` on
+`k1drivectl settings secret-store files` on a machine without a desktop, or `secret-service` on
 a desktop.
 
 ## Everyday use
@@ -264,9 +254,24 @@ Above the page are the account's **Sync Now**, **Pause** and **Open Folder**, an
 
 **Settings**, at the foot of the sidebar, is for the whole app: start at login, the tray, the
 folder in the file manager's places, pausing on a metered connection or on battery, and the proxy.
-Notifications come from the window, so they stop when you choose **Quit KOneDrive**. The foot of
-the sidebar also shows the version, and says **New version available** when one is out: KOneDrive
+**Start at login** starts the window in the tray when you log in; the service syncs without it.
+Notifications come from the window, so they stop when you choose **Quit K1Drive**. The foot of
+the sidebar also shows the version, and says **New version available** when one is out: K1Drive
 asks GitHub once a day, and downloads and installs nothing.
+
+### At login
+
+When you log in, the service starts, if you have an account, and syncs; the window starts in the
+tray. **Settings → Start at login** turns off the window's start. To keep the service from starting
+at login too, run:
+
+```
+systemctl --user mask k1drived-login.service
+```
+
+`systemctl --user unmask k1drived-login.service` undoes it. Either way, opening K1Drive or
+running `k1drivectl` starts the service. A service you stopped stays stopped until then, your next
+login, or K1Drive's next upgrade.
 
 ### The tray
 
@@ -292,7 +297,7 @@ mode. **Sync Anyway** syncs until the connection or the power changes.
 
 **Settings → Network → Proxy** sets how every account connects, the check for new versions too:
 
-- **System settings**, at first: KOneDrive asks the desktop portal which proxy each server is
+- **System settings**, at first: K1Drive asks the desktop portal which proxy each server is
   reached through, as Flatpak apps do. On GNOME, the answer is what **Settings → Network → Proxy**
   says. On KDE Plasma and other desktops, the portal answers through libproxy, which follows
   Plasma's **System Settings → Network → Proxy** only where the system has libproxy's KDE module.
@@ -307,10 +312,10 @@ mode. **Sync Anyway** syncs until the connection or the power changes.
   the user name and password if the proxy asks for them, then **Save**. **Edit** changes it later;
   a password left empty keeps the one saved. The password is kept in the system's wallet (KWallet,
   GNOME Keyring), or in a file only you can read on a machine
-  [without a desktop](#without-a-desktop), not in KOneDrive's settings file. The manual proxy is kept when you choose
+  [without a desktop](#without-a-desktop), not in K1Drive's settings file. The manual proxy is kept when you choose
   **System settings**, and comes back with **Manual**. **No proxy** keeps its address and
   forgets its user name and password. If the wallet cannot delete the password then, the journal
-  says so: in KWallet Manager or Seahorse, remove the item "KOneDrive: the proxy's password"
+  says so: in KWallet Manager or Seahorse, remove the item "K1Drive: the proxy's password"
   whose `proxy` and `user` are that proxy's address and user name (every proxy password has
   that label).
 
@@ -361,10 +366,10 @@ in the folder: **View → Show Previews**.
 
 - **The folder** is in the sidebar of Nautilus, Nemo, Thunar and GTK file dialogs, while **Show in
   Places** is on.
-- **The tray icon** needs a tray: on GNOME, the AppIndicator extension. Without one, open KOneDrive
+- **The tray icon** needs a tray: on GNOME, the AppIndicator extension. Without one, open K1Drive
   from the launcher. Closing the window then quits it, and notifications stop.
 - **Emblems and the menu** are Dolphin's alone. Elsewhere, use
-  [`konedrivectl`](command-line.md#files): `sync state`, `sync pin`, `sync free`, `sync open`.
+  [`k1drivectl`](command-line.md#files): `sync state`, `sync pin`, `sync free`, `sync open`.
 - **The progress of long transfers** shows only in Plasma.
 
 ## Uploading and deleting
@@ -405,14 +410,14 @@ never uploaded cannot be restored.
 History…**. Select a version and choose **Restore**. It becomes the file's content in OneDrive, and
 the content it replaces stays among the versions. The file here follows at the next sync. This
 needs two-way sync, and the file closed and uploaded. From a terminal:
-`konedrivectl sync versions <file>`, then `konedrivectl sync restore-version <file> <version>`.
+`k1drivectl sync versions <file>`, then `k1drivectl sync restore-version <file> <version>`.
 
 **Keep a folder on this computer?** In Dolphin, choose **Always Keep on This Device**, or run
-`konedrivectl sync pin <folder>`. Status shows how much is left to download. Kept files are not
+`k1drivectl sync pin <folder>`. Status shows how much is left to download. Kept files are not
 downloaded past the free space to keep, set on Account Settings: 10 GiB at first.
 
-**See why something is downloading?** Run `konedrivectl sync transfers` to see the files; with
-several accounts, `konedrivectl --account <email> sync transfers`. In Plasma, the long ones also
+**See why something is downloading?** Run `k1drivectl sync transfers` to see the files; with
+several accounts, `k1drivectl --account <email> sync transfers`. In Plasma, the long ones also
 show in the progress in the tray. A file in a kept folder downloads for that. Any other file
 downloads because a program reads it: Dolphin (see [Known problems](#known-problems)), a search
 tool, an indexer or a backup tool.
@@ -433,7 +438,7 @@ open for writing goes up once the program closes it.
 - **"Open in OneDrive" says you have no access**, with two personal accounts. Sign in to that
   account in your browser first. [F295](limitations/F295.md)
 - **The folder shows only downloaded files, and refuses changes.** The service is not running.
-  Choose **Start Service** in the window, or **Start KOneDrive Service** in Dolphin's menu.
+  Choose **Start Service** in the window, or **Start K1Drive Service** in Dolphin's menu.
   [F296](limitations/F296.md)
 - **`sudo`, a backup tool or another user gets "Permission denied".** Only you can open the
   folder. Run backups as yourself. [F301](limitations/F301.md)
@@ -472,51 +477,51 @@ open for writing goes up once the program closes it.
 
 ## Troubleshooting
 
-**See the service's log** with `journalctl --user -u konedrived -f`. For more detail, run
-`systemctl --user edit konedrived`, add these lines where the editor says, and save:
+**See the service's log** with `journalctl --user -u k1drived -f`. For more detail, run
+`systemctl --user edit k1drived`, add these lines where the editor says, and save:
 
 ```
 [Service]
-Environment=RUST_LOG=konedrived=debug,konedrive_onedrive=debug,konedrive_cloud=debug,konedrive_oauth=debug,konedrive_tree=debug
+Environment=RUST_LOG=k1drived=debug,k1drive_onedrive=debug,k1drive_cloud=debug,k1drive_oauth=debug,k1drive_tree=debug
 ```
 
-Then run `systemctl --user restart konedrived`. To undo it, run `systemctl --user edit konedrived`
-again, delete the two lines, save, and restart the service. (`systemctl --user revert konedrived`
+Then run `systemctl --user restart k1drived`. To undo it, run `systemctl --user edit k1drived`
+again, delete the two lines, save, and restart the service. (`systemctl --user revert k1drived`
 also undoes it, but removes every other override of the service too.)
 
 **Every file fails with "Transport endpoint is not connected".** The service ended without taking
-its folder off. Run `systemctl --user start konedrived`. [F296](limitations/F296.md)
+its folder off. Run `systemctl --user start k1drived`. [F296](limitations/F296.md)
 
 **Status says "Syncing stopped".** The line below says why. If you moved or deleted the folder
 while the service was stopped, move it back and choose **Try Again**, or **Use Another Folder…**.
 After other faults, the service tries again by itself.
 
-**A file does not open: "Resource temporarily unavailable".** OneDrive asked KOneDrive to wait,
+**A file does not open: "Resource temporarily unavailable".** OneDrive asked K1Drive to wait,
 for seconds or minutes. The window and a notification say how long. Downloaded files still open.
 Open the file again after the wait.
 
 ## Report a bug
 
 Look in [Known problems](#known-problems) first. Then open an
-[issue on GitHub](https://github.com/kartas39/konedrive/issues) with:
+[issue on GitHub](https://github.com/kartas39/k1drive/issues) with:
 
-- the output of `konedrivectl --version`;
+- the output of `k1drivectl --version`;
 - your system, its release and your desktop;
 - what you did, what you saw, and what you expected;
-- the service's log from that time: `journalctl --user -u konedrived --since "15min ago"`. Turn
+- the service's log from that time: `journalctl --user -u k1drived --since "15min ago"`. Turn
   on more detail first if you can (see [Troubleshooting](#troubleshooting)).
 
-For a problem with the window, choose **Quit KOneDrive** in Settings, run `konedrive` in a
+For a problem with the window, choose **Quit K1Drive** in Settings, run `k1drive` in a
 terminal, and copy what it prints. Logs name your files: check what you paste. Report a security
 problem privately, as [SECURITY.md](../SECURITY.md) says.
 
 ## Google Drive
 
-KOneDrive signs in to Google Drive only with an app registration you make yourself, once, in
+K1Drive signs in to Google Drive only with an app registration you make yourself, once, in
 Google Cloud: [google-app-registration.md](google-app-registration.md) says how, in four steps.
 Then choose **Add Google Drive…** under **Add Account**, or on the first page, and fill in its
 **Client ID** and **Client secret**. From a terminal:
-`konedrivectl account add --service google-drive --client-id <id> --mode <mode>`.
+`k1drivectl account add --service google-drive --client-id <id> --mode <mode>`.
 
 The folder is your **My Drive**. Everything this guide says of OneDrive holds for it, but:
 

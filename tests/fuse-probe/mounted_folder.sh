@@ -10,7 +10,7 @@ start_from_nothing_shows_onedrives_files_and_reads_them() {
     seed_file A R a.txt 'at the top'
     seed_file B D b.txt 'inside docs'
     register_folder read-only
-    check "the folder is a mount of the daemon's" "$(awk -v m="$F" '$2 == m { print $3 }' /proc/self/mounts)" fuse.konedrive
+    check "the folder is a mount of the daemon's" "$(awk -v m="$F" '$2 == m { print $3 }' /proc/self/mounts)" fuse.k1drive
     check_holds "the folder is ready" "$(daemon status)" "state Ready"
     check "the folder shows what OneDrive holds" "$(listing)" "a.txt docs docs/b.txt empty"
     check "a file that was never read has its size and takes no space" "$(user "stat -c '%s %b' docs/b.txt")" "11 0"

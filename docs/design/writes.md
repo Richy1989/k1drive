@@ -81,7 +81,7 @@ cannot write:
 
 What was unsent stays, shown as `waiting`, and is sent when the folder is read-write again. A
 sign-out or a narrower grant goes the same way. Removing the folder or the account is never refused
-for unsent changes; the window and `konedrivectl` read `UploadQueue.UnsentCount` first and warn.
+for unsent changes; the window and `k1drivectl` read `UploadQueue.UnsentCount` first and warn.
 
 Why: a switch must not lose a change, nor leave it unsent without the user knowing.
 
@@ -112,12 +112,12 @@ to items with no binding: what came from OneDrive syncs whatever its name. Each 
 its name is ignored, updated for all rows when the list changes (`item_store/ignored_names.rs`).
 
 **Names OneDrive cannot hold**: one of `" * : < > ? \ |`, a leading or trailing space, a reserved
-name such as `CON` or `desktop.ini`, and a name that is not UTF-8 (`konedrive-onedrive`'s
+name such as `CON` or `desktop.ini`, and a name that is not UTF-8 (`k1drive-onedrive`'s
 `names.rs`, which the plan's input asks through `CloudDrive::refuse_name`). Only what
 Microsoft documents is blocked here. Any other name OneDrive refuses gets a `400`, kept as a refusal
 for good with OneDrive's message.
 
-**Names no program may make** get `EPERM`: `konedrived`'s own `.konedrive-` names
+**Names no program may make** get `EPERM`: `k1drived`'s own `.k1drive-` names
 ([mount.md](mount.md) §3.1), and a `.Trash*` directory in the root, which would be uploaded.
 
 ## 4. The requests to the cloud
@@ -160,14 +160,14 @@ answer comes. The file here follows at the next sync.
 
 A new empty file's `PUT` carries `conflictBehavior=fail` in its URL, because a `PUT` replaces by
 default. Times are sent in whole seconds. An upload URL is a credential for its file: requests to
-it never carry the account's token, and it is never logged (`konedrive-onedrive/src/drive/write.rs`,
+it never carry the account's token, and it is never logged (`k1drive-onedrive/src/drive/write.rs`,
 `upload.rs`).
 
 ### 4.2 The guards
 
 A guard comes from the versions the step was planned from, never from the row at send time: the
 step sends a `WritePrecondition` of them (`cloud_steps/confirmed_item.rs`), and OneDrive's
-implementation makes the `If-Match` of it (`decide_guard`, `konedrive-onedrive`'s
+implementation makes the `If-Match` of it (`decide_guard`, `k1drive-onedrive`'s
 `cloud_drive/write_guard.rs`). OneDrive accepts an eTag or a cTag in `If-Match`.
 
 - **A move or a removal** (`WriteKind::Item`): the planned eTag, else the synced cTag; with
@@ -418,7 +418,7 @@ by itself.
 
 ### 6.4 No answer from Microsoft
 
-Every request tells the account's `Reachability` (`konedrive_cloud::reachability`) whether any
+Every request tells the account's `Reachability` (`k1drive_cloud::reachability`) whether any
 answer came back (OneDrive's: `drive/send.rs`). While none comes, the hold `Unreachable` stands, so
 a pinned file or an unsent change is not tried and failed file by file. Thumbnails wait too. A
 program that opens a file is not held; its download fails at once.
@@ -445,7 +445,7 @@ the step memory and the holds (`upload_queue/mod.rs`). Nothing keeps a running s
 | `waiting` | the quiet time, open for writing, another item, a listing |
 | `ready` | a planned step, or a wait for space |
 
-The mount answers the sync mark that Dolphin's emblem reads (`user.konedrive.sync`: `pending`,
+The mount answers the sync mark that Dolphin's emblem reads (`user.k1drive.sync`: `pending`,
 `uploading`, `blocked`) by the same rule as `blocked` (`decide_sync_mark`). A directory's mark
 covers what is below it ([desktop.md](desktop.md) §11.1). The members and pages are in
 [desktop.md](desktop.md).
@@ -453,25 +453,25 @@ covers what is below it ([desktop.md](desktop.md) §11.1). The members and pages
 ## 8. Testing against the test account
 
 The requests are tested with no account: against wiremock, against the fake OneDrive
-(`crates/konedrived/src/tests/fake_onedrive/`) over the mount's fixture ([sync.md](sync.md) §10),
+(`crates/k1drived/src/tests/fake_onedrive/`) over the mount's fixture ([sync.md](sync.md) §10),
 and in the VM suite. What OneDrive itself does (§9) is checked by two tools run by hand against a
 separate test account, never the user's own. How to run them:
 [developing.md](../developing.md#the-guarded-upload-harness).
 
 ### 8.1 The guarded harness
 
-`konedrive-write-test` (`tests/write-account/`) writes to a real drive, so it guarantees that it
+`k1drive-write-test` (`tests/write-account/`) writes to a real drive, so it guarantees that it
 touches only a test account's scratch folder. It refuses to start unless every guard holds:
 
 1. `--graph-test-drive` is the drive both tokens reach, and is listed in `write_test_drive_ids` in
    the daemon's `config.toml`;
 2. the drive looks like a test account: less than 1 GiB in use and fewer than 1000 items, unless
    `--large-test-drive` says it holds more;
-3. every write stays in `/konedrive-write-test/<run id>/`, which the run recycles at the end. A
+3. every write stays in `/k1drive-write-test/<run id>/`, which the run recycles at the end. A
    proxy on `127.0.0.1` checks every request; a refused one never leaves the machine, and after a
    refusal only the cleanup is sent;
 4. at most 64 MiB per file, 200 MiB of content and 500 requests per run;
-5. the write token comes from `konedrivectl dev export-access-token --read-write`
+5. the write token comes from `k1drivectl dev export-access-token --read-write`
    (`TokenExport.ReadWrite`), which only a development build has, and only for a listed drive.
 
 `write_test_drive_ids` is empty by default; only the user adds a drive to it, by hand.
@@ -499,7 +499,7 @@ What the code relies on, and the check of §8.1 that tests it:
 | a cTag guard passes a rename and fails after an edit | "a content guarded by its cTag" |
 | a removal goes to the recycle bin | "a delete goes to the recycle bin" |
 | a token refreshed after switching to read-only cannot write | "the token exported after the switch back" |
-| the delta listing returns `konedrived`'s own changes with their eTags | "delta returns the run's own changes" |
+| the delta listing returns `k1drived`'s own changes with their eTags | "delta returns the run's own changes" |
 | an open session holds its name; cancelling frees it | `--only placeholders` |
 | a restore of a revision shows its content at once, adds one revision, changes the cTag and comes back in delta; `If-Match` on it is not relied on, as OneDrive personal ignores it (measured 2026-12-13: a stale eTag went through) | "a revision is restored under its eTag" (`--only revisions`) |
 
@@ -518,7 +518,7 @@ From [`../limitations/`](../limitations/README.md):
 - A restore of a revision is guarded by the eTag read just before it ([F305](../limitations/F305.md)).
 - A directory holding what the folder cannot show cannot be removed here
   ([F299](../limitations/F299.md)), nor that item's name used ([F304](../limitations/F304.md)).
-- A change made while `konedrived` is not running is never a move or a removal in OneDrive
+- A change made while `k1drived` is not running is never a move or a removal in OneDrive
   ([F298](../limitations/F298.md)).
 - A file never uploaded keeps a directory OneDrive removed ([F255](../limitations/F255.md)).
 - A move between accounts is a copy and a removal ([F124](../limitations/F124.md)).

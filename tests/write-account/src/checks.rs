@@ -1,15 +1,15 @@
 //! What the run checks against OneDrive itself: the service's behaviour that the uploads
 //! assume (`docs/design/writes.md` §9) and the wiremock suites can only take as given. Every write goes through
-//! konedrive's own `DriveClient`, so the requests are the ones the steps towards OneDrive send.
+//! k1drive's own `DriveClient`, so the requests are the ones the steps towards OneDrive send.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use konedrive_onedrive::drive::{
+use k1drive_onedrive::drive::{
     ChunkOutcome, DeltaFrom, DeltaNext, DriveClient, DriveError, DriveItem, ItemChange, UploadTarget, WriteError, CHUNK_SIZE, FRAGMENT_UNIT,
 };
-use konedrive_onedrive::quickxor::QuickXor;
+use k1drive_onedrive::quickxor::QuickXor;
 use serde_json::{json, Value};
 
 use crate::guard::{Guard, TOP};
@@ -49,7 +49,7 @@ pub fn show(name: &str, outcome: &Outcome) {
     println!("  {}  {name}: {}", outcome.word(), outcome.detail());
 }
 
-/// Makes `/konedrive-write-test` if it is not there, then the run's own folder in it: the only
+/// Makes `/k1drive-write-test` if it is not there, then the run's own folder in it: the only
 /// two writes the guard lets through before the run folder exists.
 pub async fn bootstrap(drive: &DriveClient, guard: &Guard, root: &str, run_id: &str) -> Result<String, String> {
     match drive.create_folder(root, TOP).await {
@@ -464,14 +464,14 @@ impl Run {
                 Pass("the deleted file left the drive and came back from the recycle bin, whole".into())
             }
             (401 | 403, _) => Manual(format!(
-                "the deleted file left the drive. Graph's restore needs Files.ReadWrite.All, which konedrive does not \
+                "the deleted file left the drive. Graph's restore needs Files.ReadWrite.All, which k1drive does not \
                  ask for: look for {name} in the recycle bin on onedrive.live.com"
             )),
             (status, answer) => Fail(format!("the restore answered {status}: {}", message(&answer))),
         }
     }
 
-    /// The consent check (limitations log F66): the token konedrive hands out after the switch
+    /// The consent check (limitations log F66): the token k1drive hands out after the switch
     /// back to read-only can only read, and OneDrive enforces it.
     async fn read_only_token(&mut self) -> Outcome {
         let Some(read_only) = &self.read_only else { return Fail("no read-only token was given".into()) };

@@ -1,16 +1,16 @@
 # The mount
 
-How `konedrived` serves a folder: the mount, the backing directory, the kernel's requests, reading
+How `k1drived` serves a folder: the mount, the backing directory, the kernel's requests, reading
 and downloading, freeing up space, the start-up check, the end of a mount, and how file managers
 learn of changes. The terms are those of the [Glossary](README.md#glossary).
 
 ## 1. Scope
 
-This document covers `crates/konedrived/src/mount/` (its `mod.rs` lists the parts), the disk side
+This document covers `crates/k1drived/src/mount/` (its `mod.rs` lists the parts), the disk side
 of `folder_steps/`, the content sources in `content_source/`, which read through the account's
 `CloudDrive` ([cloud-services.md](cloud-services.md) §3), OneDrive's download client in
-`crates/konedrive-onedrive/src/drive/`, and the transfer pool in
-`crates/konedrive-cloud/src/transfer_pool.rs`.
+`crates/k1drive-onedrive/src/drive/`, and the transfer pool in
+`crates/k1drive-cloud/src/transfer_pool.rs`.
 
 Elsewhere: the item and who writes it in [sync.md](sync.md) §2–§4; the plan and its steps in
 [sync.md](sync.md) §6–§7; a folder's start and stop in [sync.md](sync.md) §9; uploads and the access
@@ -28,7 +28,7 @@ anything reads the rows, and entries still set aside are removed only after it.
 
 `ItemMount::build` answers a mount that is not over the folder yet; `ItemMount::serve` puts it
 there with `fuser`: `nosuid`, `nodev`, no `allow_other`, and four threads with a kernel connection
-each. Before that, a second descriptor of the backing directory goes to the rest of `konedrived`,
+each. Before that, a second descriptor of the backing directory goes to the rest of `k1drived`,
 which from then on reaches the folder on disk only by descriptor. Tests use a mount that is built
 but not served; only the VM suite mounts.
 
@@ -88,15 +88,14 @@ copies, what was made here, and the OneDrive directories that contain something 
 is built in a file with no name (`O_TMPFILE`), so no listing shows a partial file and a crash
 leaves nothing behind.
 
-`konedrived`'s own names begin `.konedrive-` (`konedrive_fs::directory_entry_name`): an entry set
-aside, a temporary name of a swap, a new folder's name, and an older konedrive's holding directory
-(`folder/disk.rs`). The temporary name is made by the sync plan, which owns its beginning
-(`konedrive_tree::TEMPORARY_NAME_PREFIX`). The mount hides them and refuses them to programs. A
-folder that holds an older konedrive's placeholders is not mounted.
+`k1drived`'s own names begin `.k1drive-` (`k1drive_fs::directory_entry_name`): an entry set
+aside, a temporary name of a swap and a new folder's name (`folder/disk.rs`). The temporary name is
+made by the sync plan, which owns its beginning (`k1drive_tree::TEMPORARY_NAME_PREFIX`). The
+mount hides them and refuses them to programs.
 
 ### 3.2 A row finds its file by the path of its local version
 
-No file handle is stored: a row's file is at its local path, since only `konedrived` reaches the
+No file handle is stored: a row's file is at its local path, since only `k1drived` reaches the
 backing directory while the mount is up. For a name change (make, rename, remove) the disk changes
 before the row (§3.3), so a reader could read a row, then open its path after a rename and find
 nothing or another file.
@@ -128,7 +127,7 @@ undo fails, the record stays and the mount asks for its take-down (§8.1).
 
 **Nothing is replaced.** Every move uses `RENAME_NOREPLACE`. A place the rows say is free but the
 disk holds is `EEXIST` to a program and an obstacle to a step. A removal, or a move over an entry,
-first renames that entry to `.konedrive-aside-<id>` in the root and deletes it after the row is
+first renames that entry to `.k1drive-aside-<id>` in the root and deletes it after the row is
 written. A directory holding entries no row knows is not set aside; it stays, without its mark.
 
 Steps towards the folder keep the same order (`folder_steps/mod.rs`, through the part of §3.4).
@@ -139,7 +138,7 @@ loses the user's bytes and never leaves a row pointing at nothing.
 ### 3.4 A name change is recorded before the disk changes
 
 Before a name change touches the disk, it is written to `place_change_records`
-(`crates/konedrive-tree/src/item_store/place_change_records.rs`) in its own transaction. A record
+(`crates/k1drive-tree/src/item_store/place_change_records.rs`) in its own transaction. A record
 (`PlaceChangeRecord`) is an entry made, moved, moved over another, set aside, or a landed file
 linked. It names items by local item id and places by directory and name. It goes in the
 transaction that writes the row, or alone when the change was undone.
@@ -150,7 +149,7 @@ and their row, and turn its answer into an errno or an outcome. A change the dis
 record; one whose row is not written is undone, then its record taken. An undo that fails, or an
 entry set aside that cannot be put back, leaves the record and asks for the take-down (§8.1).
 
-If `konedrived` dies between record and row, the start-up check finishes or undoes exactly that
+If `k1drived` dies between record and row, the start-up check finishes or undoes exactly that
 change (§7.1). The entry can only be at a place the record names, so nothing is guessed. Cost: one
 more transaction per name change.
 
@@ -160,18 +159,18 @@ The backing directory carries extended attributes, the marks:
 
 | Mark | On | Says |
 |---|---|---|
-| `user.konedrive.root`, `.drive` | the folder | its id and its account's drive |
-| `user.konedrive.item-id` | OneDrive entries on disk | which OneDrive item it is |
-| `user.konedrive.state` = `hydrated` | a whole copy | it holds that item's content |
-| `user.konedrive.ctag` | a whole copy | which content |
-| `user.konedrive.progress` | an unfinished download | the content tag and bytes so far (§5.3) |
+| `user.k1drive.root`, `.drive` | the folder | its id and its account's drive |
+| `user.k1drive.item-id` | OneDrive entries on disk | which OneDrive item it is |
+| `user.k1drive.state` = `hydrated` | a whole copy | it holds that item's content |
+| `user.k1drive.ctag` | a whole copy | which content |
+| `user.k1drive.progress` | an unfinished download | the content tag and bytes so far (§5.3) |
 
 A landing, an upload's commit and the start-up check write them. A file the user overwrote carries
 only the item id. No program can write a mark (§4.2) and no kernel request reads them: they serve
 the start-up check and a lost database (§7). Without the content tag, an old clean copy could not be
 told from an edit.
 
-The attributes a program reads through the mount (`user.konedrive.item-id`, `.state`, `.pin`,
+The attributes a program reads through the mount (`user.k1drive.item-id`, `.state`, `.pin`,
 `.sync`) are not these marks. The mount answers them from the row and the plan (`item_lookup.rs`).
 A directory's `.state` and `.sync` describe what is below it ([desktop.md](desktop.md) §11.1).
 Dolphin's emblems read them.
@@ -218,7 +217,7 @@ removed or saved over while open is answered from the handle's own file.
 | symlink, link, special files | `EPERM` ([F300](../limitations/F300.md)) |
 | setxattr, removexattr | `ENOTSUP` ([F300](../limitations/F300.md)) |
 | rename with `RENAME_EXCHANGE` | `EINVAL` |
-| a `.konedrive-` name | hidden: lookup `ENOENT`; make or rename `EPERM` |
+| a `.k1drive-` name | hidden: lookup `ENOENT`; make or rename `EPERM` |
 | `.Trash…` in the root | mkdir `EPERM` |
 
 The trash is refused so that removals go to OneDrive's recycle bin.
@@ -290,7 +289,7 @@ pinned file. A second ask for the same content joins the running download.
 3. **Check** the hash as bytes are written, of the drive's kind (`CloudDrive::content_hasher`;
    OneDrive's is QuickXorHash). A content with a hash never lands unless it matches. A file
    without one lands with a warning ([F34](../limitations/F34.md)).
-4. **Checkpoint** now and then: sync and write `user.konedrive.progress`.
+4. **Checkpoint** now and then: sync and write `user.k1drive.progress`.
 5. **Sync** the data, time and marks, with no lock held.
 6. **Land** (§5.4), end the download in its states, announce (§9), answer the waiters.
 
@@ -343,7 +342,7 @@ Why: a file mixed from two versions is corrupt with no error to say so.
 ### 5.6 The transfer pool, a throttle, a pause
 
 Every transfer of an account takes a slot of its transfer pool
-(`konedrive-cloud/src/transfer_pool.rs`). The pool grows while work waits, up to `[transfers] max`,
+(`k1drive-cloud/src/transfer_pool.rs`). The pool grows while work waits, up to `[transfers] max`,
 and halves on a `429` or `503`. A free slot goes first to a file being opened, then to metadata,
 then to background transfers.
 `[transfers] large` limits the transfers of 100 MiB or more that run at once; an open is never
@@ -385,7 +384,7 @@ Why: a copy changed here is the only one, and the row-first order makes a crash 
 
 The start-up check (`backing_directory_check.rs`) runs while the mount is built, before the mount
 covers the folder and before anything reads the rows. It is the only code that reads the disk to
-learn what the folder holds. **It does not guess what a person did while `konedrived` was not
+learn what the folder holds. **It does not guess what a person did while `k1drived` was not
 running.** It compares the rows with the disk one place at a time, and never matches marks across
 places ([F298](../limitations/F298.md)).
 
@@ -460,22 +459,32 @@ waiting for OneDrive are aborted with `EIO`; the FUSE connection is aborted so a
 file cannot block the unmount; the mount is taken off; and the write bits are removed from the
 folder on disk. A program that held a file gets an error ([F296](../limitations/F296.md)).
 
+The daemon's stop (`daemon/stop.rs`) cuts every request in flight at once ([sync.md](sync.md) §8.5),
+lets the store's writes under way finish, and then stops each folder's mount so. It waits for that
+with no bound of its own: systemd's `TimeoutStopSec` kills a stop that hangs, which is a crash
+(§8.3). A second signal ends the wait: before the process exits, the mount still over a folder is
+taken off, detached (`fusermount3 -u -z`), so that only a crash leaves a mount whose daemon is gone.
+
 ### 8.3 A stale mount
 
-A dead `konedrived` leaves its mount, and every path in it fails with "not connected".
+A dead `k1drived` leaves its mount, and every path in it fails with "not connected".
 `stale_mount.rs` detects this from the kernel's mount table and a `statfs` that fails at once, not
-from the folder's attributes, which the kernel caches. A stale mount is taken off with
-`fusermount3 -u -z`, by the mount's build and by the tidy step.
+from the folder's attributes, which the kernel caches. A stale mount lets nothing into the folder.
+The next start takes it off with `fusermount3 -u -z`, before the folder is looked at
+(`account_folder/bring_up.rs`) and again in the mount's build.
 
-### 8.4 The tidy step and the write bits
+### 8.4 The write bits
 
-While a mount covers the folder, the backing directory has its write bits. While none does, nothing
-has them (`0555`, `0444`), so nothing is put there by mistake. The build gives them back before the
-start-up check; a stop and a failed build take them off. The tidy step (`tidy_step.rs`, `konedrived
---tidy`, the unit's `ExecStopPost`) runs after `konedrived` ends however it ended. For each
-configured folder it takes a stale mount off, removes the write bits when no mount covers it, and
-tells the desktop to re-read the folder. The folder is then a plain directory of the files on disk
+While a mount covers the folder, the backing directory has its write bits. The build gives them
+back before the start-up check; a stop and a failed build take them off (`0555`, `0444`), so that
+nothing is put there by mistake while nothing serves the folder, and the daemon's stop tells the
+desktop to re-read the folder, which is then a plain directory of the files on disk
 ([F296](../limitations/F296.md)). A Forget gives the write bits back for good.
+
+Two ends leave them, until the next start gives them back: a stop that a second signal cut (§8.2)
+leaves them as far as the cut came, and a daemon that dies takes nothing off. Its stale mount (§8.3)
+covers the folder; after a reboot, which takes the mount away, the folder is a plain directory with
+its write bits. What is changed there meanwhile is found by the start-up check alone.
 
 Why: changes made while nothing serves the folder could be found only by the start-up check, which
 does not see moves or removals.
@@ -503,12 +512,12 @@ A change is announced only once everything its attributes are answered from says
 committed, and a download that ended runs no more in its states. A file manager reads the
 attributes again on the event, once; it must read the change's end, never `hydrating`.
 
-Why: file managers watch with inotify, and a row written by `konedrived` raises nothing. Cost: each
+Why: file managers watch with inotify, and a row written by `k1drived` raises nothing. Cost: each
 announcement is extra requests through the mount.
 
 ## 10. Known limits
 
-- No folder while `konedrived` is not running, only the files on disk, read-only
+- No folder while `k1drived` is not running, only the files on disk, read-only
   ([F296](../limitations/F296.md)). Only the user who runs it reaches the folder
   ([F301](../limitations/F301.md)).
 - A range is not checked against the content ([F297](../limitations/F297.md)); a file without a
@@ -516,7 +525,7 @@ announcement is extra requests through the mount.
 - A program that reads a file to look at it may download it ([K1](../limitations/K1.md)).
 - No links, special files or user attributes ([F300](../limitations/F300.md)); the executable bit
   stays local ([F303](../limitations/F303.md)).
-- Changes by hand while `konedrived` is not running are never a move or a removal in OneDrive, and
+- Changes by hand while `k1drived` is not running are never a move or a removal in OneDrive, and
   an edit that keeps size and time is not seen ([F298](../limitations/F298.md)).
 - A lost database costs a full listing and unsent changes that left nothing on disk
   ([D36](../limitations/D36.md)).

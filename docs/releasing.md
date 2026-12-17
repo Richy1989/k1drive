@@ -39,10 +39,10 @@ GitHub Pages. It runs no tests: the pull requests ran them
    ```
 
    Then check that the repository has it: `X.Y.Z-1` is among the versions this prints, within
-   10 minutes of the `deploy` job:
+   10 minutes of the `deploy` job. The address is the one in `packaging/repository/address`:
 
    ```
-   curl -s https://kartas39.github.io/konedrive/deb/dists/stable/main/binary-amd64/Packages | grep '^Version'
+   curl -s https://kartas39.github.io/k1drive/deb/dists/stable/main/binary-amd64/Packages | grep '^Version'
    ```
 
 6. **Move `main` to `X.Y.99`** right after the release: `version` in the root `Cargo.toml` from
@@ -64,6 +64,11 @@ git push origin :refs/tags/vX.Y.Z
 git tag -d vX.Y.Z
 ```
 
+- **The package site's address is not where Pages deploys.** `packaging/repository/address`,
+  which the packages' repository configuration names, must be
+  `https://<owner>.github.io/<repository>`: after a rename of the repository, its site moves
+  there. Nothing was built. Delete the tag, change the address by a pull request, and tag again.
+  A dry run says it as a warning and goes on.
 - **The tag is not `v` and the version in `Cargo.toml`, the version is `X.Y.99`, or the tag's
   commit is not on `main`.** Nothing was built. Delete the tag, then tag the right commit and push
   it. `X.Y.99` is `main` between releases: the release's pull request (step 1) is not merged, or
@@ -76,8 +81,10 @@ git tag -d vX.Y.Z
 - **`main` was moved to `X.Y.99` before the release was published.** A fix on `main` cannot be
   tagged `vX.Y.Z` now, and builds of `X.Y.99` are above it. Delete the tag, and release the fix as
   the next release, by its own pull request (step 1), which renames the notes to its version.
-- **The `repository` job found no signing key.** The `package-signing` environment has no
-  `PACKAGE_SIGNING_KEY` ([below](#the-signing-key)). Set it, then rerun the failed jobs.
+- **The `repository` job found no signing key**, or one that is not the key the packages bring.
+  The `package-signing` environment has no `PACKAGE_SIGNING_KEY`, or its key's fingerprint is not
+  that of `packaging/repository/k1drive.asc` ([below](#the-signing-key)). Set the secret, then
+  rerun the failed jobs; or fix the committed key by a pull request, and tag again.
 - **Publishing failed.** Rerun it. A rerun replaces the files of a release that exists already,
   and publishes one left as a draft. The repository is deployed after it.
 - **Deploying the repository failed.** The release is published already. Rerun the failed jobs:
@@ -91,11 +98,14 @@ A published version keeps its tag and its release. A fix to it is released as th
 
 ## The signing key
 
-The packages and the repository are signed with a key made for KOneDrive's packages alone
+The packages and the repository are signed with a key made for K1Drive's packages alone
 ([design/packaging.md](design/packaging.md) §6): RSA 4096, for signing only, with no expiry, named
-`KOneDrive packages`, with the fingerprint `145E 4B52 8FDC 2ED9 8ADF 58EE C379 20A8 9213 8E88`.
-The user guide and the README show that fingerprint.
+`KOneDrive packages` as it was made before the rename, with the fingerprint
+`145E 4B52 8FDC 2ED9 8ADF 58EE C379 20A8 9213 8E88`. The user guide and the README show that
+fingerprint.
 
+- **In the packages:** the public key is `packaging/repository/k1drive.asc`, which `k1drived`
+  brings with the repository's configuration. A release checks that it signs with this key.
 - **In GitHub:** the private key, armored and with no passphrase, is the secret
   `PACKAGE_SIGNING_KEY` of the environment `package-signing`. That environment admits only tags
   `v*`, so only a release's run reads the key; a branch's run cannot, even with its workflow
@@ -106,26 +116,28 @@ The user guide and the README show that fingerprint.
   only.
 - **A new key**, when the old one is lost, or leaked and revoked. Make it in a directory of its
   own, keep a copy of the private key and of `openpgp-revocs.d/` in it outside GitHub, and set
-  the secret; then remove the directory. Write the new fingerprint into the user guide, the README
-  and this section.
+  the secret; then remove the directory. Commit the public key as
+  `packaging/repository/k1drive.asc`, and write the new fingerprint into the user guide, the README
+  and this section, by a pull request before the next release.
 
   ```
   export GNUPGHOME=$(mktemp -d)
-  gpg --batch --pinentry-mode loopback --passphrase '' --quick-gen-key 'KOneDrive packages' rsa4096 sign never
+  gpg --batch --pinentry-mode loopback --passphrase '' --quick-gen-key 'K1Drive packages' rsa4096 sign never
   gpg --armor --export-secret-keys | gh secret set PACKAGE_SIGNING_KEY --env package-signing
+  gpg --armor --export >packaging/repository/k1drive.asc
   ```
 
   The next release is signed with it, and its deploy puts a site signed with it on Pages. A
   release whose deploy failed before the key change is not rerun: its site is signed with the old
   key, and a whole rerun cannot deploy again, as its run holds a Pages artifact already.
 
-  dnf and zypper then ask each user to trust the new key, which they take from the site, and keep
-  the old one too: each user removes it, on Fedora with `sudo rpmkeys --delete` and the old
-  fingerprint (lowercase, no spaces), on openSUSE with `sudo rpmkeys --delete` and its last 8
-  digits (lowercase). The earlier releases' RPMs, signed with it, then no longer install. On
-  Debian and Ubuntu each user redoes the user guide's key steps
-  ([user-guide.md](user-guide.md#install)): download the key, check its fingerprint, install it.
-  The source file stays as it is.
+  The repository's configuration names the key its package brought, so every system refuses the
+  site signed with the new one: each user installs the next release's packages from the release
+  page, which bring the new key. dnf and zypper then ask to trust it, and keep the old one too:
+  each user removes it, on Fedora with `sudo rpmkeys --delete` and the old fingerprint
+  (lowercase, no spaces), on openSUSE with `sudo rpmkeys --delete` and its last 8 digits
+  (lowercase). The earlier releases' RPMs, signed with it, then no longer install. apt takes the
+  new key from the package's source file, and keeps no other.
 
 ## Writing release notes
 
@@ -136,7 +148,7 @@ request with a line for it makes the file; none is made empty ahead. Write them 
 order. [0.3.0](release-notes/0.3.0.md) is the example.
 
 1. One line: what the release brings.
-2. The beta line: KOneDrive is a beta, so keep a copy of anything you cannot afford to lose.
+2. The beta line: K1Drive is a beta, so keep a copy of anything you cannot afford to lose.
 3. `## New`: one line for each new feature, ending with its issue number: `(#330)`.
 4. `## Fixed`: one line for each bug fixed, ending with its issue number.
 5. `Install:` with a link to the user guide's "Install". Use the full GitHub address: the release
@@ -175,9 +187,9 @@ scripts/version.sh commit           # HEAD's full hash
 scripts/version.sh previous 0.4.0   # the tag before v0.4.0, for the release notes
 ```
 
-**What is shown:** `konedrived --version`, `konedrivectl --version` and `konedrive --version`
-print the program, the version and the commit, `konedrived 0.3.99 (commit 5254595)`; the
+**What is shown:** `k1drived --version`, `k1drivectl --version` and `k1drive --version`
+print the program, the version and the commit, `k1drived 0.3.99 (commit 5254595)`; the
 window's sidebar shows `Version 0.3.99 · commit 5254595`; the daemon's `Version` and `Commit`
 properties hold the version and the full hash. The version is `Cargo.toml`'s
-(`konedrive_dbus::version`). The commit is `KONEDRIVE_COMMIT` when a package build sets it, as its
-tree has no `.git`, else `git rev-parse HEAD`, else `unknown` (`crates/konedrive-dbus/build.rs`).
+(`k1drive_dbus::version`). The commit is `K1DRIVE_COMMIT` when a package build sets it, as its
+tree has no `.git`, else `git rev-parse HEAD`, else `unknown` (`crates/k1drive-dbus/build.rs`).

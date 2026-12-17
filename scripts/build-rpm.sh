@@ -14,7 +14,7 @@
 #
 # Everything lands under target/rpm/ in this repository (rpmbuild's _topdir);
 # the RPMs are listed at the end. Needs rpmbuild (`sudo dnf install rpm-build`)
-# and the spec's build dependencies (`sudo dnf builddep packaging/rpm/konedrive.spec`).
+# and the spec's build dependencies (`sudo dnf builddep packaging/rpm/k1drive.spec`).
 # Uncommitted changes are not packaged.
 #
 # The version: HEAD's Cargo.toml's as it is (scripts/version.sh), such as 0.3.99
@@ -26,7 +26,7 @@
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-spec="$root/packaging/rpm/konedrive.spec"
+spec="$root/packaging/rpm/k1drive.spec"
 top="$root/target/rpm"
 . "$root/scripts/version.sh"
 
@@ -69,8 +69,8 @@ if [ -n "$prebuilt" ]; then
         echo "--prebuilt packs what scripts/build-deb.sh built: no --dev-tools, no --sources-only" >&2
         exit 2
     fi
-    for file in bin/konedrived bin/konedrivectl bin/konedrive \
-                plugins/kf6/overlayicon/konedriveoverlay.so plugins/kf6/kfileitemaction/konedriveactions.so; do
+    for file in bin/k1drived bin/k1drivectl bin/k1drive \
+                plugins/kf6/overlayicon/k1driveoverlay.so plugins/kf6/kfileitemaction/k1driveactions.so; do
         [ -f "$prebuilt/$file" ] || { echo "$prebuilt has no $file: build both Debian packages first" >&2; exit 1; }
     done
 fi
@@ -80,15 +80,15 @@ if [ -n "$version" ]; then
         echo "--version takes a release's version, X.Y.Z, not '$version'" >&2
         exit 2
     fi
-    konedrive_check_release_version "$root" "$version" || exit 2
+    k1drive_check_release_version "$root" "$version" || exit 2
     package_release=1
 else
-    version=$(konedrive_file_version "$root")
+    version=$(k1drive_file_version "$root")
     package_release=0
     local_build=yes
 fi
-commit=$(konedrive_commit "$root")
-name=konedrive-$version
+commit=$(k1drive_commit "$root")
+name=k1drive-$version
 
 if [ -n "$(git -C "$root" status --porcelain --untracked-files=no)" ]; then
     echo "note: the working tree has uncommitted changes; only what HEAD holds is packaged." >&2
@@ -101,7 +101,8 @@ mkdir -p "$top/SOURCES" "$top/SPECS" "$top/tree" "$top/vendor-stage"
 # The committed tree, with the version and the commit written into its copy of
 # the spec (Version:, Release:, the commit global its %build hands to Cargo, and a
 # changelog entry above the others, dated with HEAD's commit, in the name of
-# the spec's newest entry). The build stops if a line it expects is not there.
+# the spec's newest entry), and packaging/systemd/user-managers.sh in place of each
+# line #@USER_MANAGERS@ of its scripts. The build stops if a line it expects is not there.
 # Its files take this build's time (-m), not the commit's: two builds of one
 # version unpack at the same path, and Cargo, whose output a local build keeps,
 # tells a changed file only by a time later than its last build.
@@ -118,11 +119,13 @@ awk -v version="$version" -v package_release="$package_release" \
     /^Release:/ { sub(/[^ ]+$/, package_release "%{?dist}"); print; next }
     /^%global commit / { print "%global commit " commit; next }
     /^%changelog$/ { print; print entry; print "- Built from commit " sha "."; print ""; next }
-    { print }' "$spec" >"$top/SPECS/konedrive.spec"
-grep -qx "Version: *$version" "$top/SPECS/konedrive.spec"
-grep -qx "Release: *$package_release%{?dist}" "$top/SPECS/konedrive.spec"
-grep -qx "%global commit $commit" "$top/SPECS/konedrive.spec"
-cp "$top/SPECS/konedrive.spec" "$tree/packaging/rpm/konedrive.spec"
+    $0 == "#@USER_MANAGERS@" { while ((getline line <fragment) > 0) print line; close(fragment); next }
+    { print }' fragment="$tree/packaging/systemd/user-managers.sh" "$spec" >"$top/SPECS/k1drive.spec"
+grep -qx "Version: *$version" "$top/SPECS/k1drive.spec"
+grep -qx "Release: *$package_release%{?dist}" "$top/SPECS/k1drive.spec"
+grep -qx "%global commit $commit" "$top/SPECS/k1drive.spec"
+[ "$(grep -c '^start_in_user_managers() {$' "$top/SPECS/k1drive.spec")" = 2 ]
+cp "$top/SPECS/k1drive.spec" "$tree/packaging/rpm/k1drive.spec"
 
 # Source0: that tree.
 tar -czf "$top/SOURCES/$name.tar.gz" -C "$top/tree" "$name"
@@ -132,7 +135,7 @@ tar -czf "$top/SOURCES/$name.tar.gz" -C "$top/tree" "$name"
 if [ -n "$prebuilt" ]; then
     tar -czf "$top/SOURCES/$name-prebuilt.tar.gz" -C "$prebuilt" --transform 's|^|prebuilt/|' bin plugins
     rm -rf "$top/tree" "$top/vendor-stage"
-    rpmbuild -bb --define "_topdir $top" --define "dist %{nil}" --with prebuilt "$top/SPECS/konedrive.spec"
+    rpmbuild -bb --define "_topdir $top" --define "dist %{nil}" --with prebuilt "$top/SPECS/k1drive.spec"
     echo
     echo "Built ($version-$package_release, from $prebuilt):"
     find "$top/RPMS" -name '*.rpm' | sort
@@ -159,7 +162,7 @@ skia=$stage/crates-io/skia-bindings
 skia_version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$skia/Cargo.toml" | head -n 1)
 skia_commit=$(sed -n 's/^ *"sha1": "\([0-9a-f]\{20\}\)[0-9a-f]*",*$/\1/p' "$skia/.cargo_vcs_info.json")
 target=$(rustc -vV | sed -n 's/^host: //p')
-skia_features=$(cargo tree --locked --manifest-path "$tree/Cargo.toml" -p konedrive-window \
+skia_features=$(cargo tree --locked --manifest-path "$tree/Cargo.toml" -p k1drive-window \
         -e features -i skia-bindings --target "$target" --prefix none |
     sed -n 's/^skia-bindings feature "\([^"]*\)".*$/\1/p' | LC_ALL=C sort -u | awk '
         BEGIN {
@@ -193,13 +196,13 @@ with=
 cargo_target=target
 [ "$local_build" = yes ] && cargo_target="$root/target/rpm-cargo"
 # shellcheck disable=SC2086 # $with is empty or two words
-rpmbuild -ba --define "_topdir $top" --define "cargo_target $cargo_target" $with "$top/SPECS/konedrive.spec"
+rpmbuild -ba --define "_topdir $top" --define "cargo_target $cargo_target" $with "$top/SPECS/k1drive.spec"
 
 echo
 echo "Built ($version-$package_release$([ "$dev_tools" = yes ] && echo ", with dev-tools")):"
 find "$top/RPMS" "$top/SRPMS" -name '*.rpm' | sort
 echo
 echo "Install the packages (see docs/user-guide.md, \"Install\"):"
-echo "    sudo dnf install $top/RPMS/*/konedrive*-$version-$package_release.*.rpm"
+echo "    sudo dnf install $top/RPMS/*/k1drive*-$version-$package_release.*.rpm"
 echo "Over an installed build of the same version, such as another build of main:"
-echo "    sudo dnf reinstall $top/RPMS/*/konedrive*-$version-$package_release.*.rpm"
+echo "    sudo dnf reinstall $top/RPMS/*/k1drive*-$version-$package_release.*.rpm"

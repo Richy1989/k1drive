@@ -1,0 +1,31 @@
+[package]
+name = "k1drive-google-drive"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+async-trait.workspace = true
+bytes.workspace = true
+futures-util.workspace = true
+k1drive-cloud = { path = "../k1drive-cloud" }
+k1drive-oauth = { path = "../k1drive-oauth" }
+k1drive-proxy = { path = "../k1drive-proxy" }
+md-5.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+# Tests only: the paused clock of the throttling tests.
+tokio = { workspace = true, features = ["test-util"] }
+wiremock.workspace = true
+
+[lints]
+workspace = true

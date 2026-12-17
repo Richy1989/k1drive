@@ -1,5 +1,5 @@
-//! Graph's change notifications: the drive's Socket.IO endpoint is opened with konedrive's own
-//! client (`konedrive_onedrive::drive::socket`), one small file is written in the run folder, and
+//! Graph's change notifications: the drive's Socket.IO endpoint is opened with k1drive's own
+//! client (`k1drive_onedrive::drive::socket`), one small file is written in the run folder, and
 //! the check waits for the `notification` event the daemon's live task relies on. It reports how
 //! long the event took, the Engine.IO timings the service sent, and whether the endpoint said when
 //! it expires (without it, the daemon renews after an hour). The endpoint is a `GET` through the
@@ -7,7 +7,7 @@
 
 use std::time::{Duration, Instant, SystemTime};
 
-use konedrive_onedrive::drive::socket::NotificationSocket;
+use k1drive_onedrive::drive::socket::NotificationSocket;
 
 use super::{show, Outcome, Run, T0};
 use Outcome::{Fail, Pass};

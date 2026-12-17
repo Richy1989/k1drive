@@ -1,10 +1,10 @@
 # Google Drive
 
-KOneDrive syncs a Google Drive account as it syncs OneDrive: a folder whose files are downloaded
+K1Drive syncs a Google Drive account as it syncs OneDrive: a folder whose files are downloaded
 when they are opened, pins, and two-way sync (#393). Google Drive is the second implementation of
 the interface of [cloud-services.md](cloud-services.md): `CloudDrive` and `CloudService`. This
 document is the design of that piece: the implementation, the cases of the interface it adds, and
-what changes in the store, the sign-in, the bus, the window and `konedrivectl`.
+what changes in the store, the sign-in, the bus, the window and `k1drivectl`.
 
 Google's own pages are the source (read 2026-12-15): the Drive API v3 reference (`files`,
 `changes`, `generateIds`), its guides to uploads, changes and errors, and the OAuth 2.0 pages for
@@ -13,7 +13,7 @@ assumed.
 
 ## 1. What a person sees
 
-- **Add Google Drive…** in the window, `konedrivectl account add --service google-drive`: with
+- **Add Google Drive…** in the window, `k1drivectl account add --service google-drive`: with
   the person's own app registration (what Google's console calls an OAuth client: its client ID
   and secret, [google-app-registration.md]), and the mode, read-only or read-write, as for
   OneDrive.
@@ -35,13 +35,13 @@ assumed.
 
 ```mermaid
 flowchart TB
-    daemon["konedrived<br/>CloudService::GoogleDrive"]
-    google["konedrive-google-drive<br/>GoogleDrive: CloudDrive<br/>Drive API v3, web links, MD5"]
-    onedrive["konedrive-onedrive"]
-    cloud["konedrive-cloud<br/>interface, capabilities"]
-    oauth["konedrive-oauth<br/>sign-in, client secret"]
-    tree["konedrive-tree<br/>store v35, plan"]
-    proxy["konedrive-proxy"]
+    daemon["k1drived<br/>CloudService::GoogleDrive"]
+    google["k1drive-google-drive<br/>GoogleDrive: CloudDrive<br/>Drive API v3, web links, MD5"]
+    onedrive["k1drive-onedrive"]
+    cloud["k1drive-cloud<br/>interface, capabilities"]
+    oauth["k1drive-oauth<br/>sign-in, client secret"]
+    tree["k1drive-tree<br/>store v35, plan"]
+    proxy["k1drive-proxy"]
     daemon --> google
     daemon --> onedrive
     daemon --> tree
@@ -53,18 +53,18 @@ flowchart TB
 
 | Crate | Change |
 |---|---|
-| `konedrive-google-drive` | new: the implementation (§2.1) |
-| `konedrive-cloud` | `CloudService`, moved here from `konedrived` (§7.7); the new cases of §3.4; `QuotaState::Unlimited` and `Quota`'s restated rule (§3.5); `CloudItemState::web_link_extension` (§5); `CloudDrive::request_item_id` and the id a new item is made with (§3.2) |
-| `konedrive-oauth` | a client secret in the code exchange and the refresh; the service's own parameters of the authorization address (§4) |
-| `konedrive-tree` | store v35 (§7.1); names compared by the store's `NameRule` (§6.1); the duplicate number (§6.2); the shown name of a web link (§5.2) |
-| `konedrived` | `CloudService::GoogleDrive` in the dispatch; the sign-in by `SignInRule` (§4); the client secret in the secret store; the mount's refusals for a web link (§5.3); the steps' requested ids; the bus members of §7.4 |
-| `konedrive-text` | the sentences of a cloud's answers, a table per service (§7.7) |
-| `konedrive-window`, `konedrivectl`, `dolphin/` | adding a Google Drive account; the sentences of the account's service (§7.5–§7.7) |
+| `k1drive-google-drive` | new: the implementation (§2.1) |
+| `k1drive-cloud` | `CloudService`, moved here from `k1drived` (§7.7); the new cases of §3.4; `QuotaState::Unlimited` and `Quota`'s restated rule (§3.5); `CloudItemState::web_link_extension` (§5); `CloudDrive::request_item_id` and the id a new item is made with (§3.2) |
+| `k1drive-oauth` | a client secret in the code exchange and the refresh; the service's own parameters of the authorization address (§4) |
+| `k1drive-tree` | store v35 (§7.1); names compared by the store's `NameRule` (§6.1); the duplicate number (§6.2); the shown name of a web link (§5.2) |
+| `k1drived` | `CloudService::GoogleDrive` in the dispatch; the sign-in by `SignInRule` (§4); the client secret in the secret store; the mount's refusals for a web link (§5.3); the steps' requested ids; the bus members of §7.4 |
+| `k1drive-text` | the sentences of a cloud's answers, a table per service (§7.7) |
+| `k1drive-window`, `k1drivectl`, `dolphin/` | adding a Google Drive account; the sentences of the account's service (§7.5–§7.7) |
 | `tests/write-account` | the guarded harness for a Google test account (§9.4) |
 
-### 2.1 `konedrive-google-drive`
+### 2.1 `k1drive-google-drive`
 
-The crate's name says the service, as `konedrive-onedrive` does. Its parts, each a type and its
+The crate's name says the service, as `k1drive-onedrive` does. Its parts, each a type and its
 module:
 
 | Part | Owns | Answers for |
@@ -81,7 +81,7 @@ module:
 MD5 comes from the RustCrypto crate `md-5` (MIT or Apache-2.0).
 
 **Drive v3 over `reqwest`, not `google-drive3`.** The generated client of `google-apis-rs` was
-weighed and not taken. It brings its own `hyper` client, outside `konedrive-proxy`, so the
+weighed and not taken. It brings its own `hyper` client, outside `k1drive-proxy`, so the
 account's proxy (#209), the pool and the reachability would not reach its requests. Its upload
 is one call that runs the whole loop of parts inside it: the session cannot be kept across a
 restart, read for its progress, nor the item read before the last part (§3.2); nor are its
@@ -222,7 +222,7 @@ another item of the same bytes, which is then the one shown here, and nothing is
 
 `answer_error` maps an answer by its status and Google's `reason` to the `CloudError` the daemon
 decides by. What a person reads of it is Google's own sentence, from Google's table in
-`konedrive-text` (§7.7), not OneDrive's with the name changed:
+`k1drive-text` (§7.7), not OneDrive's with the name changed:
 
 | Google's answer | `CloudError` |
 |---|---|
@@ -286,12 +286,12 @@ hold uploads for a full Google Drive, nor lift the hold `NoSpace` set.
 | `tenant` | `Used` | `NotUsed` |
 | `device_code` | `Offered` | `NotOffered`: Google's device flow takes only `drive.file` and `drive.appdata` |
 
-Google's values (`konedrive-google-drive`'s `sign_in`):
+Google's values (`k1drive-google-drive`'s `sign_in`):
 
 - **Addresses**: `https://accounts.google.com/o/oauth2/v2/auth`,
   `https://oauth2.googleapis.com/token`.
 - **Redirect**: `http://127.0.0.1:<port>`, the form Google recommends for Linux desktop apps; the
-  listener is `konedrive-oauth`'s, as for OneDrive. A Desktop app client takes a loopback address
+  listener is `k1drive-oauth`'s, as for OneDrive. A Desktop app client takes a loopback address
   with any port, none registered (measured, §10).
 - **Scopes**: read-only `https://www.googleapis.com/auth/drive.readonly`, read-write
   `https://www.googleapis.com/auth/drive`. A granted scope writes when it holds `…/auth/drive`; it
@@ -309,7 +309,7 @@ Google's values (`konedrive-google-drive`'s `sign_in`):
 **Where the secret is kept.** In the secret store, beside the refresh token, under the names #390
 gives the secrets layer: `SecretId::AccountClientSecret(id)`, kept by `AccountSecrets` in either
 store `config.toml`'s `secret_store` chooses. In `SecretServiceStore` it is an item
-`application=konedrive`, `kind=account-client-secret`, `account=<id>`; in `SecretFileStore` a
+`application=k1drive`, `kind=account-client-secret`, `account=<id>`; in `SecretFileStore` a
 file of its own, as the refresh token is. Never in `config.toml`, a property, a signal, the
 journal or a refusal: it comes in as an argument of a method (§7.4) and goes to the secret store.
 `config.toml` keeps the client ID (`client_id`). Removing the account deletes both secrets; an
@@ -339,7 +339,7 @@ decision 8): under the Google account that is synced, Personal mode, which makes
 type "Desktop app", whose secret is kept at once, as Google shows it only then; the Google Drive
 API enabled in that project, which Personal mode does not do (measured: a project made beforehand
 another way is not one Personal mode makes its client in; Google: "existing External or Internal
-projects cannot be switched to Personal"); its ID and secret into KOneDrive. Each step links the
+projects cannot be switched to Personal"); its ID and secret into K1Drive. Each step links the
 console's screen. In Personal mode only the account that made the project signs in with its
 clients; the person sets up no consent screen, and Google asks for no verification and no
 publishing, so its refresh tokens do not expire after 7 days as a "Testing" app's do. Another
@@ -348,7 +348,7 @@ with the step that mends each: `invalid_client` (a wrong client ID or secret, or
 secret), `client_user_mismatch` (another account than the client's), `admin_policy_enforced` (a
 Workspace administrator's block), `deleted_client` (deleted by hand, or by Google when unused;
 restorable for 30 days), and the Drive API not enabled (`accessNotConfigured`). External clients and **Publish app** are not in the docs; a client of
-KOneDrive's own, verified by Google, is #396.
+K1Drive's own, verified by Google, is #396.
 
 ## 5. Documents as web links
 
@@ -453,7 +453,7 @@ have two names in Drive and one here, and clash on it.
 
 cloud-services.md §6.2 is built so:
 
-- **`DuplicateNumber`** (`konedrive-tree`'s `duplicate_number`): the number a second item of one
+- **`DuplicateNumber`** (`k1drive-tree`'s `duplicate_number`): the number a second item of one
   shown name (§6.1) is shown with, 2 or more, before the name's last dot as a conflict copy's mark
   is (`Report (2).docx`, `.bashrc (2)`), and before a web link's extension. It is the first number
   whose shown name is free among the local names and the cloud names of the directory; the name an
@@ -568,7 +568,7 @@ secret is in no property and in no answer.
 - The sidebar, the pages, the tray's tooltips and Places name the account's service (`Google
   Drive — <label>`).
 
-### 7.6 `konedrivectl`
+### 7.6 `k1drivectl`
 
 - `account add --service google-drive --client-id <ID> --mode <MODE>` asks for the secret in the
   terminal without echo, or reads one line from standard input when that is no terminal, as
@@ -582,14 +582,14 @@ secret is in no property and in no answer.
 `CloudError` stays one enum for every service: the daemon decides by it. What a person reads of a
 cloud's answer is the service's own (§14, decision 1):
 
-- `konedrive-text` holds a table of sentences per service, keyed by the service and the case of
+- `k1drive-text` holds a table of sentences per service, keyed by the service and the case of
   `CloudError`. Google's says what OneDrive never does: its own limits ("Google Drive's daily
   upload limit is reached") and causes; OneDrive's says Microsoft's. A new case or a new service
   without its sentence fails the crate's tests, as a new code does now.
-- So that the catalogue can key by it, `CloudService` moves from `konedrived` to
-  `konedrive-cloud`, beside `CloudError`; the dispatch (`DriveConnection`) stays in `konedrived`.
+- So that the catalogue can key by it, `CloudService` moves from `k1drived` to
+  `k1drive-cloud`, beside `CloudError`; the dispatch (`DriveConnection`) stays in `k1drived`.
 - The daemon's sentences (`LastError`, the account's refusals) and the clients' (the window, the
-  tray, `konedrivectl`, Dolphin) take the account's table; a client knows the service by
+  tray, `k1drivectl`, Dolphin) take the account's table; a client knows the service by
   `Account.Service`, Dolphin by `Files.Menu`.
 - Sentences that name the service without being an answer of it ("Open in Google Drive", the
   Places entry) name the account's service.
@@ -625,7 +625,7 @@ real `OneDrive`. A drive in memory would test a path no person runs (§14, decis
 
 ### 9.2 The implementation against wiremock
 
-As `konedrive-onedrive`'s: the `CloudError` of each answer (a table), `precondition_read` for each
+As `k1drive-onedrive`'s: the `CloudError` of each answer (a table), `precondition_read` for each
 kind and tag, the state of each kind of `files` resource (a file, a folder, each web link kind, a
 shortcut, a trashed item), `MyDriveWalk` over folders shared from outside and a stop in the walk,
 the web link's bytes, and each operation over a mock server: the request it sends and what it
@@ -633,7 +633,7 @@ makes of the answer.
 
 ### 9.3 The fake Google Drive and the VM suite
 
-`FakeGoogleDrive` (`konedrived`'s `tests/fake_google_drive`): a wiremock server with the drive's
+`FakeGoogleDrive` (`k1drived`'s `tests/fake_google_drive`): a wiremock server with the drive's
 items in memory, as `FakeGraph` is for OneDrive. The daemon's tests of the second service use it,
 and the VM suite gets a group `google_drive`, run by `fake-google-drive` as `fake-onedrive` runs:
 two items of one name and their numbers; a web link opened, refused a write and a rename onto it,
@@ -643,13 +643,13 @@ fake OneDrive as now: the groups are not run twice.
 
 ### 9.4 The guarded harness for the test account
 
-`konedrive-write-test --service google-drive` (`tests/write-account`), with OneDrive's guards in
+`k1drive-write-test --service google-drive` (`tests/write-account`), with OneDrive's guards in
 Google's terms:
 
 1. The drive the token reaches is the test drive named on the command line, and is in
    `write_test_drive_ids`.
 2. It looks like a test account: less than 1 GiB in Drive and fewer than 1000 items.
-3. Every write stays in the folder `konedrive-write-test/<run id>` it makes in My Drive's root. A
+3. Every write stays in the folder `k1drive-write-test/<run id>` it makes in My Drive's root. A
    proxy on `127.0.0.1` checks each request by id, since no request names a path: a create's parent
    is that folder or an item the run made; a change names such an item; an upload goes to a
    session the run opened. A refused request never leaves the machine. At the end the run deletes
@@ -722,8 +722,8 @@ and an upload), so it is an issue.
 One branch, one pull request, in this order:
 
 1. This document.
-2. `konedrive-cloud`'s new cases and fields; `konedrive-oauth`'s client secret and authorization
-   parameters; `konedrive-google-drive` with its wiremock tests.
+2. `k1drive-cloud`'s new cases and fields; `k1drive-oauth`'s client secret and authorization
+   parameters; `k1drive-google-drive` with its wiremock tests.
 3. The guarded harness; then the measurements, which need the user: the test account, its OAuth
    client, its drive in `write_test_drive_ids`, and his sign-in in the browser. Their results go
    into this document; one that changes what a person sees goes to the coordinator first.
@@ -732,13 +732,13 @@ One branch, one pull request, in this order:
    steps and lost answers.
 5. The daemon: `CloudService::GoogleDrive`, `SignInRule`, `config.toml`, the bus members. The
    client secret in the secret store comes after #390 is in `main`, merged then.
-6. The window, `konedrivectl`, Dolphin, and the sentences per service (§7.7).
+6. The window, `k1drivectl`, Dolphin, and the sentences per service (§7.7).
 7. `FakeGoogleDrive` and the VM group; the documents: `docs/design/` (§13), the user guide, the
    command line, `google-app-registration.md`, the limitations, the release notes of 0.4.0.
 8. The whole checks, the VM suite once.
 
 About 15,000 changed lines: the crate and its tests 4,000; the store and the plan 2,000; the
-daemon 2,500; the window, `konedrivectl` and Dolphin 1,500; the sentences 1,000; the fake Google
+daemon 2,500; the window, `k1drivectl` and Dolphin 1,500; the sentences 1,000; the fake Google
 Drive and the VM group 1,800; the harness 1,200; the documents 1,000. Measuring takes the user's
 time in step 3.
 
@@ -758,7 +758,7 @@ time in step 3.
 Decided on 2026-12-15; the design above follows them.
 
 1. **What a person reads is the service's own** (§7.7): a table of sentences per service in
-   `konedrive-text`, keyed by the service and the case of `CloudError`, so Google's sentences say
+   `k1drive-text`, keyed by the service and the case of `CloudError`, so Google's sentences say
    Google's limits and causes; not neutral words, and not one template with the service's name
    filled in.
 2. **Shared drives and "Shared with me"**: not in this piece (§8). Shared drives come after #70
@@ -782,5 +782,5 @@ Decided on 2026-12-15; the design above follows them.
    a VM group of Google's cases, and no `CloudDrive` in memory beside it.
 8. **The person's client is made in Personal mode** (§4): the docs page covers that way alone,
    under the account that is synced, one client per account; the code takes any client. External
-   clients and publishing are left out of the docs. A client of KOneDrive's own, verified by
+   clients and publishing are left out of the docs. A client of K1Drive's own, verified by
    Google, is #396.

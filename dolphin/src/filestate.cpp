@@ -11,7 +11,7 @@
 #include <sys/xattr.h>
 #include <unistd.h>
 
-namespace konedrive
+namespace k1drive
 {
 
 ItemState readItemState(const QString &path)
@@ -213,19 +213,19 @@ QStringList overlayNames(Emblem emblem)
     // The overlay plugin embeds all seven badges.
     switch (emblem) {
     case Emblem::Cloud:
-        return {QStringLiteral(":/konedrive/overlays/online-only.svg")};
+        return {QStringLiteral(":/k1drive/overlays/online-only.svg")};
     case Emblem::Syncing:
-        return {QStringLiteral(":/konedrive/overlays/syncing.svg")};
+        return {QStringLiteral(":/k1drive/overlays/syncing.svg")};
     case Emblem::CheckOutline:
-        return {QStringLiteral(":/konedrive/overlays/locally-available.svg")};
+        return {QStringLiteral(":/k1drive/overlays/locally-available.svg")};
     case Emblem::CheckFilled:
-        return {QStringLiteral(":/konedrive/overlays/kept-on-device.svg")};
+        return {QStringLiteral(":/k1drive/overlays/kept-on-device.svg")};
     case Emblem::CheckHalf:
-        return {QStringLiteral(":/konedrive/overlays/partly-kept.svg")};
+        return {QStringLiteral(":/k1drive/overlays/partly-kept.svg")};
     case Emblem::CloudHalf:
-        return {QStringLiteral(":/konedrive/overlays/partly-kept-online-only.svg")};
+        return {QStringLiteral(":/k1drive/overlays/partly-kept-online-only.svg")};
     case Emblem::Error:
-        return {QStringLiteral(":/konedrive/overlays/upload-blocked.svg")};
+        return {QStringLiteral(":/k1drive/overlays/upload-blocked.svg")};
     case Emblem::None:
         break;
     }
@@ -325,4 +325,4 @@ bool anyInSyncFolder(const QStringList &paths, const RootMarkReader &hasRoot)
     return false;
 }
 
-} // namespace konedrive
+} // namespace k1drive

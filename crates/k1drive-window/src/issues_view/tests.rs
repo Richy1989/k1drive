@@ -1,0 +1,97 @@
+use k1drive_dbus::rows::{Conflict, KeptBack, KeptBackFiles, KeptBackReason};
+use slint::Model;
+use zbus::zvariant::OwnedObjectPath;
+
+use super::*;
+use crate::account_record::{AccountRecord, SkippedRow};
+
+const NOW: i64 = 1_765_000_000;
+
+fn record() -> AccountRecord {
+    AccountRecord::new(OwnedObjectPath::try_from("/io/github/kartas39/K1Drive/Accounts/0123456789ab").unwrap())
+}
+
+fn reason(group: &str, reason: &str, count: u32, bytes: u64) -> KeptBackReason {
+    KeptBackReason { group: group.into(), reason: reason.into(), count, bytes }
+}
+
+#[test]
+fn nothing_needs_attention_until_something_is_listed() {
+    let mut record = record();
+    assert!(data(Some(&record)).nothing);
+    record.not_uploaded.summary = vec![reason("waiting", "quiet-time", 1, 0)];
+    assert!(data(Some(&record)).nothing);
+    assert!(!cant_upload(Some(&record)));
+    record.folder.skipped_count = 1;
+    assert!(!data(Some(&record)).nothing);
+}
+
+#[test]
+fn a_reason_one_action_fixes_says_its_count_and_size() {
+    let mut record = record();
+    record.not_uploaded.summary = vec![reason("one-action", "quota-exceeded", 2, 2048), reason("one-action", "forbidden", 1, 0)];
+    let rows = one_action(Some(&record));
+    assert_eq!(rows[0].text, "2 changes: OneDrive is full: free some space in OneDrive.");
+    assert_eq!(rows[0].size, "2.00 KiB");
+    assert!(rows[0].space && !rows[0].forbidden);
+    assert!(rows[1].text.starts_with("1 change: OneDrive does not allow this change"));
+    assert_eq!(rows[1].size, "");
+    assert!(rows[1].forbidden && !rows[1].space);
+}
+
+#[test]
+fn files_of_a_reason_are_listed_once_it_is_opened() {
+    let mut record = record();
+    record.not_uploaded.summary = vec![reason("per-file", "name-reserved", 3, 0)];
+    record.not_uploaded.files.insert(
+        "name-reserved".into(),
+        KeptBackFiles {
+            items: vec![
+                KeptBack { path: "/f/CON".into(), reason: "name-reserved".into() },
+                KeptBack { path: "/f/x".into(), reason: "refused: no".into() },
+            ],
+            total: 3,
+        },
+    );
+    let rows = per_file(Some(&record));
+    assert_eq!(rows[0].text, "3 files: A name OneDrive reserves: rename it to upload it.");
+    assert!(!rows[0].open);
+    assert_eq!(rows[0].files.row_count(), 0);
+    record.not_uploaded.shown.insert("name-reserved".into());
+    let rows = per_file(Some(&record));
+    assert!(rows[0].open);
+    assert_eq!(rows[0].files.row_data(0).unwrap().why, "Show in folder");
+    assert_eq!(rows[0].files.row_data(1).unwrap().why, "OneDrive refused it: no");
+    assert_eq!(rows[0].more, "and 1 more");
+}
+
+#[test]
+fn kept_versions_say_where_under_which_name_and_when() {
+    let mut record = record();
+    record.conflicts =
+        vec![Conflict { at: NOW, original: "/h/OneDrive/a.txt".into(), kept: "/h/OneDrive/a (copy).txt".into(), how: "copy".into() }];
+    record.conflicts_total = 3;
+    let rows = conflicts(Some(&record), NOW);
+    assert_eq!(rows[0].name, "a.txt");
+    assert_eq!(rows[0].folder, "In /h/OneDrive");
+    assert_eq!(rows[0].copy, "Changed here and in OneDrive: OneDrive's version keeps the name, yours is a (copy).txt");
+    assert!(rows[0].kept.starts_with("Kept "));
+    assert_eq!(data(Some(&record)).conflicts_more, "and 2 more");
+}
+
+#[test]
+fn only_the_first_skipped_are_listed() {
+    let mut record = record();
+    record.skipped = (0..SKIPPED_SHOWN + 2).map(|i| SkippedRow { path: format!("/p{i}"), why: "why".into() }).collect();
+    assert_eq!(skipped(Some(&record)).len(), SKIPPED_SHOWN);
+    assert_eq!(data(Some(&record)).skipped_more, "and 2 more");
+}
+
+#[test]
+fn the_badge_counts_kept_versions_and_blocked_changes() {
+    let mut record = record();
+    record.conflict_count = 2;
+    record.queue.blocked_count = 1;
+    assert_eq!(badge(Some(&record)), 3);
+    assert_eq!(badge(None), 0);
+}

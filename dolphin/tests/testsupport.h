@@ -1,5 +1,5 @@
 // Shared by the Dolphin plugin tests: sync folders built from real files and
-// real extended attributes, a stand-in for konedrived on the private bus, and
+// real extended attributes, a stand-in for k1drived on the private bus, and
 // an inotify watch that reports every open.
 
 #pragma once
@@ -39,7 +39,7 @@
 #include <sys/xattr.h>
 #include <unistd.h>
 
-namespace konedrive
+namespace k1drive
 {
 /// A revision into Revisions' a(sxsx), as the stand-in sends it.
 inline QDBusArgument &operator<<(QDBusArgument &argument, const FileRevision &revision)
@@ -49,7 +49,7 @@ inline QDBusArgument &operator<<(QDBusArgument &argument, const FileRevision &re
     argument.endStructure();
     return argument;
 }
-} // namespace konedrive
+} // namespace k1drive
 
 namespace testsupport
 {
@@ -80,38 +80,38 @@ inline bool removeAttribute(const QString &path, const char *name)
 /// By path, as `setfattr` would: this opens nothing.
 inline bool setState(const QString &path, const QByteArray &state)
 {
-    return setAttribute(path, "user.konedrive.state", state);
+    return setAttribute(path, "user.k1drive.state", state);
 }
 
-/// `user.konedrive.sync`, as the daemon writes it on an item with changes
+/// `user.k1drive.sync`, as the daemon writes it on an item with changes
 /// waiting to be uploaded; by path, opening nothing.
 inline bool setUploadState(const QString &path, const QByteArray &value)
 {
-    return setAttribute(path, "user.konedrive.sync", value);
+    return setAttribute(path, "user.k1drive.sync", value);
 }
 
-/// `user.konedrive.item-id`, as the daemon writes it on what OneDrive has.
+/// `user.k1drive.item-id`, as the daemon writes it on what OneDrive has.
 inline bool setItemId(const QString &path, const QByteArray &id = QByteArrayLiteral("ITEM1"))
 {
-    return setAttribute(path, "user.konedrive.item-id", id);
+    return setAttribute(path, "user.k1drive.item-id", id);
 }
 
 inline bool markRoot(const QString &dir)
 {
-    return setAttribute(dir, "user.konedrive.root", QByteArrayLiteral("1c2e4f5a-0b3c-4d5e-8f60-71829a3b4c5d"));
+    return setAttribute(dir, "user.k1drive.root", QByteArrayLiteral("1c2e4f5a-0b3c-4d5e-8f60-71829a3b4c5d"));
 }
 
-/// "Always keep on this device": `user.konedrive.pin` as the mount answers it
+/// "Always keep on this device": `user.k1drive.pin` as the mount answers it
 /// on a file or a folder a pin holds for; `partial` on a folder with an
 /// exception from the pin below it.
 inline bool pin(const QString &path, const QByteArray &value = QByteArrayLiteral("1"))
 {
-    return setAttribute(path, "user.konedrive.pin", value);
+    return setAttribute(path, "user.k1drive.pin", value);
 }
 
 inline bool unpin(const QString &path)
 {
-    return removeAttribute(path, "user.konedrive.pin");
+    return removeAttribute(path, "user.k1drive.pin");
 }
 
 inline QUrl url(const QString &path)
@@ -123,7 +123,7 @@ inline QUrl url(const QString &path)
 /// for the daemon's answer.
 inline bool waiting(const QList<QAction *> &actions)
 {
-    return !actions.isEmpty() && actions.first()->property(konedrive::WaitingProperty).toBool();
+    return !actions.isEmpty() && actions.first()->property(k1drive::WaitingProperty).toBool();
 }
 
 /// The entries the action plugin handed over for a menu, once the daemon's
@@ -135,7 +135,7 @@ inline QList<QAction *> answered(const QList<QAction *> &actions)
             [&actions]() {
                 return !waiting(actions);
             },
-            2 * konedrive::SyncClient::MenuAnswerTimeoutMs)) {
+            2 * k1drive::SyncClient::MenuAnswerTimeoutMs)) {
         qWarning("the entries were never set from an answer");
         return {};
     }
@@ -167,13 +167,13 @@ public:
         return QDir().mkpath(path(relative));
     }
 
-    /// A sync root: a folder carrying `user.konedrive.root`.
+    /// A sync root: a folder carrying `user.k1drive.root`.
     bool root(const QString &relative)
     {
         return dir(relative) && markRoot(path(relative));
     }
 
-    /// An empty regular file, with `user.konedrive.state` set to `state`
+    /// An empty regular file, with `user.k1drive.state` set to `state`
     /// unless it is empty. Creating it opens it -- only ever done before
     /// anything watches for opens.
     bool file(const QString &relative, const QByteArray &state = {})
@@ -200,8 +200,8 @@ private:
     QTemporaryDir m_dir;
 };
 
-/// Stands in for konedrived's `org.konedrive.Files` at
-/// `/org/konedrive/Accounts` on the private session bus, on a connection of
+/// Stands in for k1drived's `io.github.kartas39.K1Drive.Files` at
+/// `/io/github/kartas39/K1Drive/Accounts` on the private session bus, on a connection of
 /// its own -- so calls to it really cross the bus -- and on a thread of its
 /// own, as the daemon is a process of its own: it answers whether or not the
 /// test's event loop runs.
@@ -217,7 +217,7 @@ private:
 class FakeSync : public QObject, protected QDBusContext
 {
     Q_OBJECT
-    Q_CLASSINFO("D-Bus Interface", "org.konedrive.Files")
+    Q_CLASSINFO("D-Bus Interface", "io.github.kartas39.K1Drive.Files")
 
 public:
     struct Answer {
@@ -255,15 +255,15 @@ public:
     /// Answers of Menu sent so far, delayed or not.
     std::atomic<int> menuAnswersSent = 0;
     /// Revisions' answer, when `defaultAnswer` is not a refusal.
-    konedrive::FileRevisions revisions;
+    k1drive::FileRevisions revisions;
     /// RestoreRevision answers with this error instead, when it is not
     /// empty; it is otherwise answered as `defaultAnswer` says.
     QString restoreErrorName;
 
     FakeSync()
     {
-        qDBusRegisterMetaType<konedrive::FileRevision>();
-        qDBusRegisterMetaType<QList<konedrive::FileRevision>>();
+        qDBusRegisterMetaType<k1drive::FileRevision>();
+        qDBusRegisterMetaType<QList<k1drive::FileRevision>>();
         moveToThread(&m_thread);
         m_thread.start();
     }
@@ -308,15 +308,15 @@ public:
 
     static QString connectionName()
     {
-        return QStringLiteral("fake-konedrived");
+        return QStringLiteral("fake-k1drived");
     }
 
     bool start()
     {
         QDBusConnection bus = QDBusConnection::connectToBus(QDBusConnection::SessionBus, connectionName());
         return bus.isConnected()
-            && bus.registerObject(QStringLiteral("/org/konedrive/Accounts"), this, QDBusConnection::ExportAllSlots)
-            && bus.registerService(QStringLiteral("org.konedrive.Daemon"));
+            && bus.registerObject(QStringLiteral("/io/github/kartas39/K1Drive/Accounts"), this, QDBusConnection::ExportAllSlots)
+            && bus.registerService(QStringLiteral("io.github.kartas39.K1Drive.Daemon"));
     }
 
     /// Leaves the bus as a daemon that stops does: a call still waiting for
@@ -482,8 +482,8 @@ public:
             && bus.registerService(QStringLiteral("org.freedesktop.systemd1"));
     }
 
-    /// "Subscribe", "ResetFailedUnit konedrived.service",
-    /// "StartUnit konedrived.service replace", "Unsubscribe", in the order
+    /// "Subscribe", "ResetFailedUnit k1drived.service",
+    /// "StartUnit k1drived.service replace", "Unsubscribe", in the order
     /// they arrived.
     QStringList calls() const
     {

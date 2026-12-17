@@ -17,7 +17,7 @@
 # repository's root as its first argument.
 
 # The version in [workspace.package] of HEAD's Cargo.toml; fails unless it is X.Y.Z.
-konedrive_file_version() {
+k1drive_file_version() {
     kv_file=$(git -C "$1" show HEAD:Cargo.toml | sed -n '/^\[workspace\.package\]$/,/^\[/s/^version = "\(.*\)"$/\1/p' | head -n 1)
     if ! echo "$kv_file" | grep -qx '[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*'; then
         echo "no X.Y.Z version in [workspace.package] of HEAD's Cargo.toml in $1 (found '$kv_file')" >&2
@@ -28,8 +28,8 @@ konedrive_file_version() {
 
 # A release's version: the file's. Fails, saying why, when it is X.Y.99: that is main between
 # releases, and a development version is never released.
-konedrive_release_version() {
-    kv_release=$(konedrive_file_version "$1") || return 1
+k1drive_release_version() {
+    kv_release=$(k1drive_file_version "$1") || return 1
     case $kv_release in
         *.99)
             echo "Cargo.toml holds $kv_release, a development version (X.Y.99): it is never released; the release's pull request sets the release's version first (docs/releasing.md)" >&2
@@ -40,14 +40,14 @@ konedrive_release_version() {
 }
 
 # HEAD's full hash.
-konedrive_commit() {
+k1drive_commit() {
     git -C "$1" rev-parse HEAD
 }
 
 # Fails, saying why, unless $2 is the file's version and that is a release's: a release is built
 # only with the version the repository holds.
-konedrive_check_release_version() {
-    kv_want=$(konedrive_release_version "$1") || return 1
+k1drive_check_release_version() {
+    kv_want=$(k1drive_release_version "$1") || return 1
     if [ "$2" != "$kv_want" ]; then
         echo "--version $2 is not the version in Cargo.toml ($kv_want); a release carries the file's version (docs/releasing.md)" >&2
         return 1
@@ -55,7 +55,7 @@ konedrive_check_release_version() {
 }
 
 # Every tag vX.Y.Z of the repository as X.Y.Z, lowest first.
-konedrive_tagged_versions() {
+k1drive_tagged_versions() {
     git -C "$1" tag --list 'v[0-9]*' |
         sed -n 's/^v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$/\1/p' |
         sort -t. -k1,1n -k2,2n -k3,3n
@@ -63,8 +63,8 @@ konedrive_tagged_versions() {
 
 # The highest tag below version $2, as vX.Y.Z; nothing if there is none. Only
 # tags the checkout has are seen (the release workflow fetches them all).
-konedrive_previous_tag() {
-    konedrive_tagged_versions "$1" | awk -F. -v want="$2" '
+k1drive_previous_tag() {
+    k1drive_tagged_versions "$1" | awk -F. -v want="$2" '
         BEGIN { split(want, w, ".") }
         ($1 < w[1]) || ($1 == w[1] && $2 < w[2]) || ($1 == w[1] && $2 == w[2] && $3 < w[3]) { last = $0 }
         END { if (last != "") print "v" last }'
@@ -76,10 +76,10 @@ case $0 in
         set -eu
         kv_root=$(cd "$(dirname "$0")/.." && pwd)
         case ${1-} in
-            build) konedrive_file_version "$kv_root" ;;
-            release) konedrive_release_version "$kv_root" ;;
-            commit) konedrive_commit "$kv_root" ;;
-            previous) konedrive_previous_tag "$kv_root" "${2:?previous needs a version}" ;;
+            build) k1drive_file_version "$kv_root" ;;
+            release) k1drive_release_version "$kv_root" ;;
+            commit) k1drive_commit "$kv_root" ;;
+            previous) k1drive_previous_tag "$kv_root" "${2:?previous needs a version}" ;;
             *) echo "usage: $0 build | release | commit | previous X.Y.Z" >&2; exit 2 ;;
         esac
         ;;

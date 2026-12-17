@@ -1,5 +1,5 @@
 //! What the run checks against Google Drive itself: the table of what is assumed of Google
-//! (`docs/design/google-drive.md` §10). Writes go through konedrive's own `GoogleDrive` where it
+//! (`docs/design/google-drive.md` §10). Writes go through k1drive's own `GoogleDrive` where it
 //! has the operation; what it has none for (a Google document, a change made by another client,
 //! a question of the feed) goes through the harness's own requests, by the proxy all the same.
 //! A `LOOK` line is a measurement to be read by hand and written into the design.
@@ -8,12 +8,12 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use bytes::Bytes;
-use konedrive_cloud::{
+use k1drive_cloud::{
     CloudDrive, CloudError, CloudItemId, CloudItemState, ItemMove, UploadPartAnswer, UploadTarget, WritePrecondition,
 };
-use konedrive_google_drive::md5_hasher::Md5Hasher;
-use konedrive_google_drive::sign_in::READ_ONLY_SCOPE;
-use konedrive_google_drive::GoogleDrive;
+use k1drive_google_drive::md5_hasher::Md5Hasher;
+use k1drive_google_drive::sign_in::READ_ONLY_SCOPE;
+use k1drive_google_drive::GoogleDrive;
 use reqwest::Method;
 use serde_json::{json, Value};
 use url::Url;
@@ -352,11 +352,11 @@ impl Run {
     async fn refresh_without_secret(&self) -> Outcome {
         let Some((registration, refresh)) = &self.sign_in else { return Manual("no sign-in in this run".into()) };
         let without = AppRegistration { client_secret: String::new(), ..registration.clone() };
-        let client = konedrive_oauth::oauth_client::OAuthClient::new(
-            konedrive_proxy::http_client::HttpClient::direct(),
-            konedrive_google_drive::sign_in::Endpoints::google().oauth_endpoints(),
+        let client = k1drive_oauth::oauth_client::OAuthClient::new(
+            k1drive_proxy::http_client::HttpClient::direct(),
+            k1drive_google_drive::sign_in::Endpoints::google().oauth_endpoints(),
             without.client_id,
-            konedrive_google_drive::sign_in::READ_WRITE_SCOPE,
+            k1drive_google_drive::sign_in::READ_WRITE_SCOPE,
         );
         match client.refresh(refresh).await {
             Ok(_) => Manual("refreshed without the secret".into()),

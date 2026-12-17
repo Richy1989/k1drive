@@ -36,7 +36,7 @@
 
 class QSocketNotifier;
 
-namespace konedrive
+namespace k1drive
 {
 
 class OverlayEngine : public QObject
@@ -46,7 +46,7 @@ class OverlayEngine : public QObject
 public:
     static constexpr int DefaultDirectoryLimit = 256;
 
-    explicit OverlayEngine(QObject *parent = nullptr, int directoryLimit = DefaultDirectoryLimit, RootMarkReader hasMark = hasRootMark, PinReader readPin = konedrive::readPin);
+    explicit OverlayEngine(QObject *parent = nullptr, int directoryLimit = DefaultDirectoryLimit, RootMarkReader hasMark = hasRootMark, PinReader readPin = k1drive::readPin);
     ~OverlayEngine() override;
 
     /// The overlay icon names for `url`. Called on Dolphin's UI thread for
@@ -104,4 +104,4 @@ private:
     QHash<int, QStringList> m_pathsByWatch;
 };
 
-} // namespace konedrive
+} // namespace k1drive

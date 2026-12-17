@@ -5,10 +5,10 @@
 #      more than 1,500 and a Markdown document of more than 1,200 are listed,
 #      and nothing more;
 #   2. no Rust source file holds tests;
-#   3. in konedrived, a directory uses only the directories before it in the
+#   3. in k1drived, a directory uses only the directories before it in the
 #      layer order, and listing/ does not use cloud_steps/. Test code is exempt.
 #   7. a lock of std::sync is taken through the one function that goes on
-#      after a panic (konedrived: panic::lock, read, write), never with
+#      after a panic (k1drived: panic::lock, read, write), never with
 #      `.lock().unwrap()` or a recovery written out. Test code is exempt.
 #   8. a `// test: <name>` line of a module's doc names a test function
 #      (`#[test]`, `#[tokio::test]`) that is in the checkout.
@@ -27,7 +27,7 @@
 # `tests/`.
 #
 # A file under a `generated` directory is written by a generator
-# (crates/konedrive-text): the size advice leaves it out.
+# (crates/k1drive-text): the size advice leaves it out.
 #
 # It reads lines, not Rust. What it does not see:
 #
@@ -42,8 +42,8 @@
 #     `if let Ok(…) = ….lock()`, `try_lock`, a `Condvar`'s wait, a result handed to a function or
 #     returned with `?`, a lock taken through another name, and a chain whose next call is two or
 #     more code lines away. Any other `.read()` or `.write()` that takes nothing and whose result
-#     is unwrapped is taken for a lock (none in the code today). konedrivectl, konedrive-dbus and
-#     konedrive-fs take no lock of std::sync today: the first one there needs a function of its
+#     is unwrapped is taken for a lock (none in the code today). k1drivectl, k1drive-dbus and
+#     k1drive-fs take no lock of std::sync today: the first one there needs a function of its
 #     own and its file in locks_checked below;
 #   - rule 8: only that each name is a test function, not that the test checks the module that
 #     names it, nor that the list is whole;
@@ -59,7 +59,7 @@ BEGIN {
     MARKDOWN_MAX = 1200
 
     # The daemon: its directories in layer order.
-    DAEMON = "crates/konedrived/src/"
+    DAEMON = "crates/k1drived/src/"
     count = split("config account folder conditions status content_source local sync_parts mount folder_steps cloud_steps listing desktop upload_queue sync_plan_task sync_tasks account_folder daemon sentences dbus", order, " ")
     for (i = 1; i <= count; i++)
         layer[order[i]] = i
@@ -120,7 +120,7 @@ function uses(file, number, line, own, top,    text, name) {
 # function and not of test doubles (`testing.rs`, `testing/`):
 # CONTRIBUTING.md, rule 7.
 function locks_checked(file) {
-    if (file == DAEMON "panic.rs" || file == "crates/konedrive-cloud/src/lib.rs" || file == "crates/konedrive-google-drive/src/lib.rs" || file == "crates/konedrive-oauth/src/lib.rs" || file == "crates/konedrive-onedrive/src/lib.rs" || file == "crates/konedrive-proxy/src/lib.rs")
+    if (file == DAEMON "panic.rs" || file == "crates/k1drive-cloud/src/lib.rs" || file == "crates/k1drive-google-drive/src/lib.rs" || file == "crates/k1drive-oauth/src/lib.rs" || file == "crates/k1drive-onedrive/src/lib.rs" || file == "crates/k1drive-proxy/src/lib.rs")
         return 0
     return file !~ /(^|\/)testing(\.rs$|\/)/
 }

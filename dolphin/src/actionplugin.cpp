@@ -29,29 +29,29 @@
 
 #include <optional>
 
-class KonedriveActionPlugin : public KAbstractFileItemActionPlugin
+class K1DriveActionPlugin : public KAbstractFileItemActionPlugin
 {
     Q_OBJECT
 
 public:
-    KonedriveActionPlugin(QObject *parent, const QVariantList &)
+    K1DriveActionPlugin(QObject *parent, const QVariantList &)
         : KAbstractFileItemActionPlugin(parent)
-        , m_client(new konedrive::SyncClient(QDBusConnection::sessionBus(), this))
-        , m_unit(new konedrive::ServiceUnit(QDBusConnection::sessionBus(), this))
+        , m_client(new k1drive::SyncClient(QDBusConnection::sessionBus(), this))
+        , m_unit(new k1drive::ServiceUnit(QDBusConnection::sessionBus(), this))
     {
-        connect(m_client, &konedrive::SyncClient::failed, this, &KAbstractFileItemActionPlugin::error);
-        connect(m_unit, &konedrive::ServiceUnit::failed, this, &KAbstractFileItemActionPlugin::error);
-        connect(m_client, &konedrive::SyncClient::webUrlReady, this, [this](const QString &path, const QString &address) {
+        connect(m_client, &k1drive::SyncClient::failed, this, &KAbstractFileItemActionPlugin::error);
+        connect(m_unit, &k1drive::ServiceUnit::failed, this, &KAbstractFileItemActionPlugin::error);
+        connect(m_client, &k1drive::SyncClient::webUrlReady, this, [this](const QString &path, const QString &address) {
             // Only an address of the web is handed to the desktop, whatever
             // answered on the bus: never a local file or another scheme.
             const QUrl url(address, QUrl::StrictMode);
             if (!url.isValid() || url.scheme() != QLatin1String("https") || !QDesktopServices::openUrl(url)) {
-                Q_EMIT error(i18nc("@info", "The page of “%1” in %2 could not be opened.", konedrive::fileName(path), m_service));
+                Q_EMIT error(i18nc("@info", "The page of “%1” in %2 could not be opened.", k1drive::fileName(path), m_service));
             }
         });
     }
 
-    ~KonedriveActionPlugin() override
+    ~K1DriveActionPlugin() override
     {
         discardPreviousMenu();
     }
@@ -74,7 +74,7 @@ public:
         // By the marks alone: a right click outside every sync folder costs
         // no call. Everything else is the daemon's answer, and nothing is
         // decided here from the marks instead.
-        if (!konedrive::anyInSyncFolder(paths)) {
+        if (!k1drive::anyInSyncFolder(paths)) {
             return {};
         }
 
@@ -89,20 +89,20 @@ public:
         menu->heading->setSeparator(true);
         // The service's name, as the last answer said it; this menu's answer says it again.
         menu->heading->setText(menu->service);
-        menu->heading->setObjectName(QStringLiteral("konedrive_section"));
+        menu->heading->setObjectName(QStringLiteral("k1drive_section"));
         menu->end = new QAction(parentWidget);
         menu->end->setSeparator(true);
-        menu->end->setObjectName(QStringLiteral("konedrive_section_end"));
+        menu->end->setObjectName(QStringLiteral("k1drive_section_end"));
 
         // The bus itself says the daemon is not running, at once: there is
         // nobody to ask, and the section says so, with the way to start it.
         // Building the menu starts nothing; only the click does.
         if (m_client->isDaemonOffTheBus()) {
-            menu->notRunning = new QAction(konedrive::serviceNotRunningText(), parentWidget);
-            menu->notRunning->setObjectName(QStringLiteral("konedrive_service_not_running"));
+            menu->notRunning = new QAction(k1drive::serviceNotRunningText(), parentWidget);
+            menu->notRunning->setObjectName(QStringLiteral("k1drive_service_not_running"));
             menu->notRunning->setEnabled(false);
-            menu->startService = new QAction(QIcon::fromTheme(QString::fromLatin1(konedrive::StartServiceIcon)), konedrive::startServiceText(), parentWidget);
-            menu->startService->setObjectName(QStringLiteral("konedrive_start_service"));
+            menu->startService = new QAction(QIcon::fromTheme(QString::fromLatin1(k1drive::StartServiceIcon)), k1drive::startServiceText(), parentWidget);
+            menu->startService->setObjectName(QStringLiteral("k1drive_start_service"));
             connect(menu->startService, &QAction::triggered, menu, [this]() {
                 m_unit->start();
             });
@@ -114,10 +114,10 @@ public:
         // to ask the daemon for -- and are set when the answer comes. An
         // entry the answer hides is taken out of the open menu, which gets
         // shorter: QMenu lays itself out again on every change of an action.
-        menu->heading->setProperty(konedrive::WaitingProperty, true);
+        menu->heading->setProperty(k1drive::WaitingProperty, true);
 
-        menu->alwaysKeep = new QAction(QIcon::fromTheme(QString::fromLatin1(konedrive::AlwaysKeepIcon)), i18nc("@action:inmenu", "Always Keep on This Device"), parentWidget);
-        menu->alwaysKeep->setObjectName(QStringLiteral("konedrive_always_keep"));
+        menu->alwaysKeep = new QAction(QIcon::fromTheme(QString::fromLatin1(k1drive::AlwaysKeepIcon)), i18nc("@action:inmenu", "Always Keep on This Device"), parentWidget);
+        menu->alwaysKeep->setObjectName(QStringLiteral("k1drive_always_keep"));
         menu->alwaysKeep->setCheckable(true);
         menu->alwaysKeep->setEnabled(false);
         // The calls are the menu's own: with the menu discarded they are
@@ -125,27 +125,27 @@ public:
         connect(menu->alwaysKeep, &QAction::triggered, menu, [this, menu](bool checked) {
             // Windows-like (D-A): unchecking it only unpins -- it never
             // frees space on its own, "Free up space" does that.
-            m_client->start(checked ? konedrive::Operation::AlwaysKeep : konedrive::Operation::Unpin, menu->paths, menu->service);
+            m_client->start(checked ? k1drive::Operation::AlwaysKeep : k1drive::Operation::Unpin, menu->paths, menu->service);
         });
 
-        menu->freeUp = new QAction(QIcon::fromTheme(QString::fromLatin1(konedrive::FreeUpSpaceIcon)), i18nc("@action:inmenu", "Free Up Space"), parentWidget);
-        menu->freeUp->setObjectName(QStringLiteral("konedrive_free_up_space"));
+        menu->freeUp = new QAction(QIcon::fromTheme(QString::fromLatin1(k1drive::FreeUpSpaceIcon)), i18nc("@action:inmenu", "Free Up Space"), parentWidget);
+        menu->freeUp->setObjectName(QStringLiteral("k1drive_free_up_space"));
         menu->freeUp->setEnabled(false);
         connect(menu->freeUp, &QAction::triggered, menu, [this, menu]() {
-            m_client->start(konedrive::Operation::FreeUpSpace, menu->paths, menu->service);
+            m_client->start(k1drive::Operation::FreeUpSpace, menu->paths, menu->service);
         });
 
-        menu->openOnline = new QAction(QIcon::fromTheme(QString::fromLatin1(konedrive::OpenOnlineIcon)), konedrive::openOnlineText(menu->service), parentWidget);
-        menu->openOnline->setObjectName(QStringLiteral("konedrive_open_online"));
+        menu->openOnline = new QAction(QIcon::fromTheme(QString::fromLatin1(k1drive::OpenOnlineIcon)), k1drive::openOnlineText(menu->service), parentWidget);
+        menu->openOnline->setObjectName(QStringLiteral("k1drive_open_online"));
         menu->openOnline->setEnabled(false);
         connect(menu->openOnline, &QAction::triggered, menu, [this, menu]() {
             if (!menu->openOnlinePath.isEmpty()) {
-                m_client->start(konedrive::Operation::OpenOnline, {menu->openOnlinePath}, menu->service);
+                m_client->start(k1drive::Operation::OpenOnline, {menu->openOnlinePath}, menu->service);
             }
         });
 
-        menu->revisionHistory = new QAction(QIcon::fromTheme(QString::fromLatin1(konedrive::RevisionHistoryIcon)), i18nc("@action:inmenu", "Version History…"), parentWidget);
-        menu->revisionHistory->setObjectName(QStringLiteral("konedrive_revision_history"));
+        menu->revisionHistory = new QAction(QIcon::fromTheme(QString::fromLatin1(k1drive::RevisionHistoryIcon)), i18nc("@action:inmenu", "Version History…"), parentWidget);
+        menu->revisionHistory->setObjectName(QStringLiteral("k1drive_revision_history"));
         menu->revisionHistory->setEnabled(false);
         connect(menu->revisionHistory, &QAction::triggered, menu, [this, menu, window = QPointer<QWidget>(parentWidget)]() {
             if (!menu->revisionHistoryPath.isEmpty()) {
@@ -154,13 +154,13 @@ public:
         });
 
         // The answer is the menu's too: it is dropped with it.
-        m_client->askMenu(paths, menu, [this, menu](const std::optional<konedrive::MenuAnswer> &answer) {
+        m_client->askMenu(paths, menu, [this, menu](const std::optional<k1drive::MenuAnswer> &answer) {
             if (answer && !answer->service.isEmpty()) {
                 m_service = answer->service;
             }
             // No answer -- no daemon, an error, none in time -- is an answer
             // that offers nothing.
-            menu->show(answer.value_or(konedrive::MenuAnswer()));
+            menu->show(answer.value_or(k1drive::MenuAnswer()));
         });
 
         return {menu->heading, menu->alwaysKeep, menu->freeUp, menu->openOnline, menu->revisionHistory, menu->end};
@@ -179,7 +179,7 @@ private:
         if (m_revisions) {
             m_revisions->close();
         }
-        m_revisions = new konedrive::RevisionDialog(path, window);
+        m_revisions = new k1drive::RevisionDialog(path, window);
         m_revisions->show();
     }
 
@@ -216,11 +216,11 @@ private:
         QString service;
 
         /// Sets every entry that is still there from `answer`.
-        void show(const konedrive::MenuAnswer &answer)
+        void show(const k1drive::MenuAnswer &answer)
         {
-            using Keep = konedrive::MenuAnswer::AlwaysKeep;
-            using Offer = konedrive::MenuAnswer::Offer;
-            using Why = konedrive::MenuAnswer::FreeUpWhy;
+            using Keep = k1drive::MenuAnswer::AlwaysKeep;
+            using Offer = k1drive::MenuAnswer::Offer;
+            using Why = k1drive::MenuAnswer::FreeUpWhy;
             paths = answer.paths;
             openOnlinePath = answer.openOnlinePath;
             if (!answer.service.isEmpty()) {
@@ -230,7 +230,7 @@ private:
                 heading->setText(service);
             }
             if (openOnline) {
-                openOnline->setText(konedrive::openOnlineText(service));
+                openOnline->setText(k1drive::openOnlineText(service));
             }
             revisionHistoryPath = answer.revisionHistory == Offer::Enabled ? answer.paths.first() : QString();
 
@@ -243,9 +243,9 @@ private:
                 freeUp->setVisible(answer.freeUp != Offer::Hidden);
                 freeUp->setEnabled(answer.freeUp == Offer::Enabled);
                 // Why FreeUp() would be refused, in a tooltip's length: the
-                // catalogue's words (crates/konedrive-text, src/menu.rs),
+                // catalogue's words (crates/k1drive-text, src/menu.rs),
                 // beside those of the refusal itself.
-                const QString why = konedrive::freeUpWhyToolTip(answer.freeUp == Offer::Disabled ? answer.freeUpWhy : Why::NotSaid);
+                const QString why = k1drive::freeUpWhyToolTip(answer.freeUp == Offer::Disabled ? answer.freeUpWhy : Why::NotSaid);
                 if (!why.isEmpty()) {
                     freeUp->setToolTip(why);
                 }
@@ -254,14 +254,14 @@ private:
                 openOnline->setVisible(answer.openOnline != Offer::Hidden);
                 openOnline->setEnabled(answer.openOnline == Offer::Enabled);
                 if (answer.openOnline == Offer::Disabled) {
-                    openOnline->setToolTip(konedrive::notInServiceToolTip(service));
+                    openOnline->setToolTip(k1drive::notInServiceToolTip(service));
                 }
             }
             if (revisionHistory) {
                 revisionHistory->setVisible(answer.revisionHistory != Offer::Hidden);
                 revisionHistory->setEnabled(answer.revisionHistory == Offer::Enabled);
                 if (answer.revisionHistory == Offer::Disabled) {
-                    revisionHistory->setToolTip(konedrive::notInServiceToolTip(service));
+                    revisionHistory->setToolTip(k1drive::notInServiceToolTip(service));
                 }
             }
             // With nothing offered the section goes too.
@@ -272,7 +272,7 @@ private:
             }
             if (heading) {
                 heading->setVisible(any);
-                heading->setProperty(konedrive::WaitingProperty, false);
+                heading->setProperty(k1drive::WaitingProperty, false);
             }
         }
 
@@ -290,16 +290,16 @@ private:
         delete m_menu.data();
     }
 
-    konedrive::SyncClient *m_client;
-    konedrive::ServiceUnit *m_unit;
+    k1drive::SyncClient *m_client;
+    k1drive::ServiceUnit *m_unit;
     QPointer<Menu> m_menu;
-    QPointer<konedrive::RevisionDialog> m_revisions;
+    QPointer<k1drive::RevisionDialog> m_revisions;
     /// The name of the service the last answer of Menu named: a menu waiting
     /// for its answer names it, so that the entries of a person whose
     /// accounts are of one service never change their words as it comes.
-    QString m_service = konedrive::serviceName(QStringLiteral("onedrive"));
+    QString m_service = k1drive::serviceName(QStringLiteral("onedrive"));
 };
 
-K_PLUGIN_CLASS_WITH_JSON(KonedriveActionPlugin, "konedriveactions.json")
+K_PLUGIN_CLASS_WITH_JSON(K1DriveActionPlugin, "k1driveactions.json")
 
 #include "actionplugin.moc"

@@ -26,7 +26,7 @@ command line, Dolphin and the window are in [desktop.md](desktop.md).
 ### 2.1 In the store
 
 The store's table `pins` holds marks by OneDrive item id
-(`crates/konedrive-tree/src/item_store/item_pins.rs`). A mark is one of two:
+(`crates/k1drive-tree/src/item_store/item_pins.rs`). A mark is one of two:
 
 - **a pin** (`is_kept` 1): keep the item, and everything the folder shows below it;
 - **an exception** (`is_kept` 0): "not this one", below a pinned directory.
@@ -51,7 +51,7 @@ The pins are rows of the store, so a store that is rebuilt loses them (D36).
 
 ### 2.2 What the mount answers
 
-The mount answers the extended attribute `user.konedrive.pin` (`mount/item_lookup.rs`):
+The mount answers the extended attribute `user.k1drive.pin` (`mount/item_lookup.rs`):
 
 - `1` on every item a pin holds for, by its own mark or by a directory's above;
 - `partial` on a pinned directory with an exception somewhere below it, which its emblem shows
@@ -118,7 +118,7 @@ it records or links anything:
   less free is not started, and a smaller one after it still is.
 
 **The free space kept** is `free_space_reserve_gb` in the account's section of `config.toml`, 10 by
-default. `Folder.SetFreeSpaceReserve`, `konedrivectl sync free-space` and Account Settings change
+default. `Folder.SetFreeSpaceReserve`, `k1drivectl sync free-space` and Account Settings change
 it. The free space is measured anew for every choice, on the filesystem of the backing directory.
 A running download counts with its whole size, and space that cannot be measured holds nothing.
 After a plan held a download for space, the next plan is made a minute later. `Folder.LastError`
@@ -132,8 +132,8 @@ downloaded again.
 
 ## 4. The calls
 
-`Pin`, `Unpin` and `FreeUp` are members of `org.konedrive.Files`. What each does to the marks,
-and what it answers, is in `dbus/org.konedrive.Files.xml`. The owners are `account_folder/pins.rs`
+`Pin`, `Unpin` and `FreeUp` are members of `io.github.kartas39.K1Drive.Files`. What each does to the marks,
+and what it answers, is in `dbus/io.github.kartas39.K1Drive.Files.xml`. The owners are `account_folder/pins.rs`
 and `free_up.rs`. What the interface does not say:
 
 - Every path is checked before any mark changes. A mark that cannot be written stops the call, and
@@ -160,7 +160,7 @@ The three calls that free:
   has nothing on disk to free: it does not land, and its partial file is deleted (§3). One whose
   landing had begun lands, and is left. Each path that freed anything gets one `freed` event.
 - **`Files.Dehydrate(path)`** frees one file. It is refused `NotAllowed` for a file a pin holds for,
-  with the message `<path> is pinned: unpin it first`, which `konedrivectl` reads back.
+  with the message `<path> is pinned: unpin it first`, which `k1drivectl` reads back.
 - **`Folder.FreeUpSpace()`** frees every downloaded file of the folder. It leaves every file a pin
   holds for, and counts it with the others it left.
 
@@ -169,11 +169,11 @@ The three calls that free:
 `Files.Menu(paths)` (`account_folder/menu.rs`) answers what `Pin`, `Unpin`, `FreeUp` and `WebUrl`
 would do with a selection, so the menu and the calls cannot drift apart. It asks the mount the same
 questions the calls ask, on the store's reading connection, which never waits for a sync that is
-writing. Its keys are in `dbus/org.konedrive.Files.xml`.
+writing. Its keys are in `dbus/io.github.kartas39.K1Drive.Files.xml`.
 
 ## 5. The clients
 
-- `konedrivectl sync pin`, `unpin`, `free`, `menu`, `dehydrate`, `free-up-space` and
+- `k1drivectl sync pin`, `unpin`, `free`, `menu`, `dehydrate`, `free-up-space` and
   `free-space` call the members above ([command-line.md](../command-line.md)).
 - Dolphin shows the emblems and the menu ([desktop.md](desktop.md) §11.1, §11.2).
 - The window's Status shows the pins and **Unpin All…**, and Account Settings has the free space

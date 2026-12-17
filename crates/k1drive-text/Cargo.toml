@@ -1,0 +1,17 @@
+[package]
+name = "k1drive-text"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# The codes the sentences explain and the services they name, and nothing else:
+# `k1drivectl` reads the catalogue, and the window and the Dolphin plugin get
+# C++ generated from it.
+[dependencies]
+k1drive-cloud = { path = "../k1drive-cloud" }
+k1drive-dbus = { path = "../k1drive-dbus" }
+k1drive-reason = { path = "../k1drive-reason" }
+
+[lints]
+workspace = true

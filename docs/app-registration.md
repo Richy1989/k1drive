@@ -1,9 +1,9 @@
 # Your own app registration
 
-KOneDrive signs in to Microsoft with its own app registration in Microsoft Entra. Some
+K1Drive signs in to Microsoft with its own app registration in Microsoft Entra. Some
 organizations allow only apps their administrator approved, and then the sign-in fails. For such
 an organization, make an app registration there, or ask the administrator to, and sign in with it.
-Anyone may also use an app registration of their own instead of KOneDrive's.
+Anyone may also use an app registration of their own instead of K1Drive's.
 
 It is made in the [Microsoft Entra admin center](https://entra.microsoft.com), in the four steps
 below. Microsoft renames things on these pages from time to time: if a name here is missing, look
@@ -13,11 +13,11 @@ for the nearest one.
 
 **Entra ID → App registrations → New registration**.
 
-- **Name**: anything, such as `KOneDrive`.
+- **Name**: anything, such as `K1Drive`.
 - **Supported account types**: who may sign in with it. It decides what to type into
-  **Directory (tenant) ID** in KOneDrive in step 4:
+  **Directory (tenant) ID** in K1Drive in step 4:
 
-  | Supported account types | Directory (tenant) ID in KOneDrive |
+  | Supported account types | Directory (tenant) ID in K1Drive |
   |---|---|
   | Single tenant only | the **Directory (tenant) ID** from the registration's **Overview**, or the organization's domain, such as `contoso.onmicrosoft.com` |
   | Multiple Entra ID tenants | `organizations` |
@@ -31,7 +31,7 @@ Choose **Register**.
 On the registration, under **Manage**, choose **Authentication**.
 
 - **Add Redirect URI** (on some pages **Add a platform**), choose **Mobile and desktop
-  applications**, and add the custom redirect URI `http://localhost`, with no port: KOneDrive
+  applications**, and add the custom redirect URI `http://localhost`, with no port: K1Drive
   takes a different port each time, and Microsoft accepts any port for `localhost`. Not under
   **Web**: there the sign-in fails.
 - **Allow public client flows**: **Yes**. Only a sign-in with a code on another device
@@ -50,7 +50,7 @@ If people in the organization may not consent to apps themselves, the administra
 
 ## 4. Sign in with it
 
-Copy the **Application (client) ID** from the registration's **Overview**. In KOneDrive:
+Copy the **Application (client) ID** from the registration's **Overview**. In K1Drive:
 
 - for a new account, choose **Add OneDrive with Own Application…** in the menu of **Add Account**,
   or on the first page when there is no account yet;
@@ -58,12 +58,12 @@ Copy the **Application (client) ID** from the registration's **Overview**. In KO
   **Account Settings**, and sign in again. Its folder and its files stay as they are.
 
 Fill in **Application (client) ID**, and **Directory (tenant) ID** as step 1 says. From the
-command line, it is `konedrivectl account add --client-id` and
-`konedrivectl account app-registration` ([command-line.md](command-line.md)).
+command line, it is `k1drivectl account add --client-id` and
+`k1drivectl account app-registration` ([command-line.md](command-line.md)).
 
 ## If the sign-in fails
 
-Microsoft shows an error with a code instead of its sign-in page, or KOneDrive says it:
+Microsoft shows an error with a code instead of its sign-in page, or K1Drive says it:
 
 | Code | What is wrong | Where to fix it |
 |---|---|---|

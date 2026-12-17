@@ -1,21 +1,21 @@
 # Sync
 
-How `konedrived` keeps a folder and OneDrive in step: the item and its versions, the listing, the
+How `k1drived` keeps a folder and OneDrive in step: the item and its versions, the listing, the
 sync plan, steps, and a folder's start and stop. The mount is in [mount.md](mount.md); what an
 upload sends is in [writes.md](writes.md).
 
 ## 1. Scope
 
-Everything here runs in `konedrived`, once per account's folder.
+Everything here runs in `k1drived`, once per account's folder.
 
 | Part | Entry point | Section |
 |---|---|---|
-| The database | `crates/konedrive-tree/src/item_store.rs` | §2, §3 |
-| The listing | `crates/konedrived/src/listing/listing_cycle.rs` | §5 |
-| The sync plan | `crates/konedrive-tree/src/sync_plan.rs` | §6 |
-| The steps | `crates/konedrived/src/cloud_steps/`, `folder_steps/` | §7 |
-| The plan's task | `crates/konedrived/src/sync_plan_task/` | §8 |
-| Start and stop | `crates/konedrived/src/sync_tasks/` | §9 |
+| The database | `crates/k1drive-tree/src/item_store.rs` | §2, §3 |
+| The listing | `crates/k1drived/src/listing/listing_cycle.rs` | §5 |
+| The sync plan | `crates/k1drive-tree/src/sync_plan.rs` | §6 |
+| The steps | `crates/k1drived/src/cloud_steps/`, `folder_steps/` | §7 |
+| The plan's task | `crates/k1drived/src/sync_plan_task/` | §8 |
+| Start and stop | `crates/k1drived/src/sync_tasks/` | §9 |
 
 Three writers change rows: the mount's write operations, the listing, and the commit of a step.
 Each wakes the plan's task, which reads what differs, makes a plan and starts its steps.
@@ -32,7 +32,7 @@ flowchart LR
 
 ### 2.1 The row
 
-An item is one row of `items` (`Item`, `crates/konedrive-tree/src/model.rs`):
+An item is one row of `items` (`Item`, `crates/k1drive-tree/src/model.rs`):
 
 | Field | Holds |
 |---|---|
@@ -93,7 +93,7 @@ generation is always 0 and no table of node ids exists. A request for a gone or 
   ignored.
 - Whether the folder can show an item (`FolderVisibility`). A name the folder can take is the name
   of a directory entry: not empty, not `.` or `..`, no `/` or NUL, at most 255 bytes. One rule
-  says so (`konedrive_fs::directory_entry_name`), and the listing, the plan and the rows ask it.
+  says so (`k1drive_fs::directory_entry_name`), and the listing, the plan and the rows ask it.
   The rows do not ask the length: their names are ones the backing directory took.
 
 Why: the difference from the synced version is the upload record, so no change queue can lose an
@@ -101,7 +101,7 @@ item.
 
 ### 2.6 The database
 
-`$XDG_STATE_HOME/konedrive/accounts/<account id>/fuse.sqlite`, SQLite in WAL mode. One thread owns
+`$XDG_STATE_HOME/k1drive/accounts/<account id>/fuse.sqlite`, SQLite in WAL mode. One thread owns
 the writing connection (`Store`); readers (`ItemReader`) never wait for it. It also holds the step
 memory, the records of name changes ([mount.md](mount.md) §3.4), pins, conflicts, the activity log
 and the change cursor. A database of another layout is rebuilt ([D36](../limitations/D36.md)).
@@ -207,11 +207,11 @@ is a plain test, and each plan sees what the last steps did. The cost is a new p
 ### 6.1 What it is given
 
 `SyncPlanInput`: a bounded set of rows, with their directories and the items that have or could
-take their names; facts only `konedrived` knows (open files, running steps, a listing under way,
+take their names; facts only `k1drived` knows (open files, running steps, a listing under way,
 OneDrive full); and the step memory. The plan's own reading gathers it
-(`konedrive-tree/src/sync_plan_reading.rs`): it reads the rows in one read transaction, closes the
+(`k1drive-tree/src/sync_plan_reading.rs`): it reads the rows in one read transaction, closes the
 set by the plan's rules (the conflict copy and temporary names the plan tries, a directory removed
-here), and widens it by every row the plan says it was not given. `konedrived` tells it what only
+here), and widens it by every row the plan says it was not given. `k1drived` tells it what only
 the daemon knows (`sync_plan_task/plan_input.rs`). The convergence test plans through the same
 reading, so the plan and its gathering are tested as the daemon runs them.
 
@@ -444,7 +444,6 @@ stop the tasks.
 
 `start_order::start_folder_sync` runs as its own task and is never cut:
 
-0. Cancel the upload sessions of an old database before it is removed.
 1. Open, make or rebuild the database.
 2. Decide the drive for the start-up check.
 3. Build the mount, which runs the start-up check, and serve it ([mount.md](mount.md) §7).
@@ -459,10 +458,11 @@ Nothing is sent until the first listing ends.
 ### 9.3 The stop
 
 The owner cancels the stop token, then takes the write lock, then awaits the stop
-(`stop_order::stop_folder_sync`). Cancel comes first because a step towards the folder holds a read
-of that lock. The tasks end in order: poller, plan's task (§8.5), thumbnail filler. The database
-and the mount are then started again, taken down, or forgotten (`forget_folder` gives the backing
-directory its write bits back).
+(`stop_order::stop_folder_sync`). At the daemon's end a start under way is not stopped but cut: its
+requests end at once (`FolderStartInput::daemon_end`), and the stop then ends what it made. Cancel
+comes first because a step towards the folder holds a read of that lock. The tasks end in order:
+poller, plan's task (§8.5), thumbnail filler. The database and the mount are then started again,
+taken down, or forgotten (`forget_folder` gives the backing directory its write bits back).
 
 ### 9.4 The take-down and its growing pause
 
@@ -493,7 +493,7 @@ From [`../limitations/`](../limitations/README.md):
   ([F299](../limitations/F299.md)), and that item's name cannot be used here
   ([F304](../limitations/F304.md)).
 - A file never uploaded keeps a directory OneDrive removed ([F255](../limitations/F255.md)).
-- A change made on disk while `konedrived` is not running is never a move or a removal in
+- A change made on disk while `k1drived` is not running is never a move or a removal in
   OneDrive ([F298](../limitations/F298.md)).
 - An unfinished upload holds its name ([F172](../limitations/F172.md)).
 - A database of another version is rebuilt ([D36](../limitations/D36.md)).

@@ -1,4 +1,0 @@
-[D-BUS Service]
-Name=org.konedrive.Daemon
-Exec=/bin/false
-SystemdService=konedrived.service

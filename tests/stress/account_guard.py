@@ -1,5 +1,5 @@
 """The stress tool's proof that it runs against a test account: the account's drive must be in
-``write_test_drive_ids`` of the daemon's ``config.toml``, the list ``konedrive-write-test``
+``write_test_drive_ids`` of the daemon's ``config.toml``, the list ``k1drive-write-test``
 checks too (``tests/write-account/src/harness.rs``).
 
 "The account is read-write" proves nothing: any signed-in account can be switched to read-write
@@ -27,10 +27,10 @@ class NotATestAccount(Exception):
 
 
 def default_config_path() -> Path:
-    """Where the daemon keeps ``config.toml`` (``crates/konedrived/src/config/paths.rs``)."""
+    """Where the daemon keeps ``config.toml`` (``crates/k1drived/src/config/paths.rs``)."""
     base = os.environ.get("XDG_CONFIG_HOME", "")
     config = Path(base) if os.path.isabs(base) else Path.home() / ".config"
-    return config / "konedrive" / "config.toml"
+    return config / "k1drive" / "config.toml"
 
 
 def test_account_id(config_path: Path, wanted: str) -> str:
@@ -39,9 +39,9 @@ def test_account_id(config_path: Path, wanted: str) -> str:
     file missing or unreadable, no account or several by that name, no drive recorded, the list
     empty, the drive not on it.
 
-    ``wanted`` is matched as ``konedrivectl`` matches it (``crates/konedrivectl/src/choice.rs``):
+    ``wanted`` is matched as ``k1drivectl`` matches it (``crates/k1drivectl/src/choice.rs``):
     the id exactly, or the label or the email whatever the case; the email is the one
-    ``config.toml`` keeps (``login_hint``). The caller then names the account to ``konedrivectl``
+    ``config.toml`` keeps (``login_hint``). The caller then names the account to ``k1drivectl``
     by the id returned, so that the account checked here is the one the run writes to.
     """
     if tomllib is None:
@@ -75,7 +75,7 @@ def test_account_id(config_path: Path, wanted: str) -> str:
     if len(named) != 1:
         raise NotATestAccount(
             f"{config_path} has {len(named)} accounts whose id, label or email is {wanted!r}; exactly one is needed "
-            "(name it by its id, as `konedrivectl account list` shows it)"
+            "(name it by its id, as `k1drivectl account list` shows it)"
         )
     account = named[0]
     account_id = text(account, "id")

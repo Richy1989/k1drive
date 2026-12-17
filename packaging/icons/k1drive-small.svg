@@ -1,0 +1,7 @@
+<!-- K1Drive's icon for 16 to 24 pixels: k1drive.svg's cloud filling the square, without its
+     shadow, with "K1" in Noto Sans Black (SIL Open Font License 1.1) as outlines. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+<defs><linearGradient id="g" x1="0" y1="40" x2="0" y2="216" gradientUnits="userSpaceOnUse">
+<stop offset="0" stop-color="#6fcbf5"/><stop offset="1" stop-color="#1d99f3"/></linearGradient></defs>
+<g transform="translate(128 128) scale(1.33) translate(-128 -128)"><g fill="url(#g)"><circle cx="78" cy="150" r="44"/><circle cx="130" cy="122" r="60"/><circle cx="186" cy="158" r="36"/><rect x="78" y="134" width="108" height="60"/></g>
+<path fill="#fff" d="M132.641 173.0H114.76499999999999L103.20299999999999 150.614L98.529 153.402V173.0H82.62099999999998V114.452H98.529V139.872Q99.51299999999999 137.986 100.82499999999999 136.059Q102.13699999999999 134.132 103.36699999999999 132.41L115.66699999999999 114.452H132.969L114.51899999999999 140.692ZM171.361 173.0H155.289V144.054Q155.289 143.234 155.289 141.102Q155.289 138.97 155.37099999999998 136.346Q155.453 133.722 155.535 131.672Q154.469 132.902 153.608 133.80399999999997Q152.74699999999999 134.706 151.845 135.444L145.203 140.938L137.003 130.852L157.093 114.452H171.361Z"/></g></svg>

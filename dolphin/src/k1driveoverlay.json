@@ -1,0 +1,7 @@
+{
+    "KPlugin": {
+        "Description": "Shows whether each file in the K1Drive folder is online-only, downloading or downloaded",
+        "Icon": "cloudstatus",
+        "Name": "K1Drive file states"
+    }
+}

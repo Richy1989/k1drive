@@ -1,0 +1,21 @@
+# Moves what KOneDrive left for the user to K1Drive's names, before K1Drive's daemon starts, which
+# requires it (k1drived.service.d/move-from-konedrive.conf): once in each life of the user's
+# service manager, and a run that failed again at the daemon's next start
+# (docs/design/packaging.md §8).
+[Unit]
+Description=Move KOneDrive's settings, folders and sign-ins to K1Drive
+# Only while there is something to move: KOneDrive's configuration, its window's settings or its
+# entry of start at login, or the mark of a move begun and not finished, which the move writes as
+# it renames the configuration and removes once the secrets are moved. Any other start runs
+# nothing, and asks nothing of the wallet.
+ConditionPathExists=|%E/konedrive
+ConditionPathExists=|%E/konedriverc
+ConditionPathExists=|%E/autostart/org.konedrive.KOneDrive.desktop
+ConditionPathExists=|%E/k1drive/move-from-konedrive
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# It waits for the wallet, where the sign-ins are, for as long as it takes to come.
+TimeoutStartSec=infinity
+ExecStart=/usr/lib/k1drive/move-from-konedrive

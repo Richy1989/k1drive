@@ -25,7 +25,7 @@ FIELDS = "nextPageToken,files(id,name,mimeType,size,md5Checksum,webViewLink)"
 # The hash Google gives every file with bytes, as the comparison names it.
 HASH_NAME = "md5Checksum"
 
-# `crates/konedrive-google-drive/src/cloud_drive/web_link.rs`, `extension_of`.
+# `crates/k1drive-google-drive/src/cloud_drive/web_link.rs`, `extension_of`.
 WEB_LINK_EXTENSIONS = {
     "document": ".gdoc.html",
     "spreadsheet": ".gsheet.html",

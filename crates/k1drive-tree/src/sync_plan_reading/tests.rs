@@ -1,0 +1,153 @@
+//! What a plan is made from, over a store in memory: the store's rows read through the
+//! plan's own reading.
+
+use super::*;
+use crate::item_store::tests::listed_drive::{listed_file, store_with_listed_root, write_listing_of_changes};
+use crate::item_store::tests::shown_items::{bound, show_listed_file};
+use crate::item_store::tests::{make_file, place};
+use crate::model::LocalVersionChange;
+use crate::sync_plan::make_temporary_name;
+use crate::{FactStanding, FolderStep, CloudStep, Refusal, RefusedVersion, SyncStep, TreeStore};
+
+#[test]
+fn each_case_of_a_reading_is_enough_or_reads_more() {
+    let window = ReadWindow { unsent: 4, of_each_other_kind: 4 };
+    let reading = WindowReading { unsent_read: 4, is_unsent_read_whole: false, unsent_waiting_for_user: 0, is_all_read: false, has_step: true };
+    assert_eq!(decide_window(4, window, reading), WindowDecision::Enough, "a window of unsent items that can have a step");
+    assert_eq!(decide_window(4, window, WindowReading { is_all_read: true, has_step: false, unsent_waiting_for_user: 4, ..reading }), WindowDecision::Enough, "everything was read");
+    assert_eq!(decide_window(4, window, WindowReading { has_step: false, ..reading }), WindowDecision::ReadMore(ReadWindow { unsent: 8, of_each_other_kind: 8 }), "no step at all, and more is there");
+    assert_eq!(decide_window(4, window, WindowReading { unsent_waiting_for_user: 1, ..reading }), WindowDecision::ReadMore(ReadWindow { unsent: 8, of_each_other_kind: 4 }), "one of the window waits for the user: the window moves on");
+    let wider = ReadWindow { unsent: 8, of_each_other_kind: 4 };
+    assert_eq!(decide_window(4, wider, WindowReading { unsent_read: 8, unsent_waiting_for_user: 4, ..reading }), WindowDecision::Enough, "four that can have a step are in it");
+    assert_eq!(decide_window(4, wider, WindowReading { unsent_read: 6, is_unsent_read_whole: true, unsent_waiting_for_user: 5, ..reading }), WindowDecision::Enough, "no more unsent items are there");
+}
+
+const ROOT: LocalItemId = LocalItemId::ROOT;
+
+/// What a caller tells the reading when it knows nothing of its own: the reader of pinned
+/// files asked, 100 of each kind read at first.
+fn facts() -> CallerFacts {
+    CallerFacts {
+        items_with_running_step: BTreeSet::new(),
+        destinations_of_running_steps: BTreeSet::new(),
+        is_cloud_full: false,
+        now: 10_000,
+        computer_name: "pc".into(),
+        items_left_by_start_up_check: BTreeSet::new(),
+        next_tries: BTreeMap::new(),
+        items_read_at_once: 100,
+        is_pinned_files_reader_asked: true,
+    }
+}
+
+fn plan(store: &mut TreeStore, facts: &CallerFacts) -> SyncPlanReading {
+    store.read_items(|items| plan_next_steps(items, facts, &|_| ItemFacts::default())).unwrap()
+}
+
+fn step_of(reading: &SyncPlanReading, item: LocalItemId) -> Option<SyncStep> {
+    reading.plan.steps.iter().find(|step| step.local_item_id() == item).cloned()
+}
+
+/// The cloud refuses `item` for good as it is.
+fn refuse_for_good(store: &mut TreeStore, item: LocalItemId) {
+    let row = store.item_store().find_item(item).unwrap().expect("a row");
+    let refusal = Refusal { reason: Reason::Forbidden, version: RefusedVersion::Shown(row.local.expect("shown")) };
+    assert_eq!(store.step_memory().remember_refusal(item, row.unsent_since, &refusal).unwrap(), FactStanding::StillSaid);
+}
+
+/// A window full of unsent items that cannot be sent, a step of another kind planned, and
+/// a newer unsent item beyond the window.
+#[test]
+fn unsent_items_that_wait_for_the_user_do_not_hold_the_window_while_another_step_is_planned() {
+    let mut store = store_with_listed_root();
+    let refused: Vec<LocalItemId> = (0..3).map(|number| make_file(&mut store, ROOT, &format!("refused-{number}.txt"))).collect();
+    for item in &refused {
+        refuse_for_good(&mut store, *item);
+    }
+    let newer = make_file(&mut store, ROOT, "newer.txt");
+    write_listing_of_changes(&mut store, &[listed_file("T", "R", "theirs.txt", (3, "h-t"), "e-T")]);
+    let listed = bound(&mut store, "T").local_item_id;
+
+    let reading = plan(&mut store, &CallerFacts { items_read_at_once: 2, ..facts() });
+    assert!(matches!(step_of(&reading, listed), Some(SyncStep::Folder(_))), "the step that kept the window from being widened: {:?}", reading.plan);
+    assert!(matches!(step_of(&reading, newer), Some(SyncStep::Cloud(_))), "the newer unsent item is planned past those that wait for the user: {:?}", reading.plan);
+    assert_eq!(count_unsent_waiting_for_user(&refused.iter().copied().chain([newer]).collect::<Vec<_>>(), &reading.plan), 3);
+}
+
+#[test]
+fn the_pinned_to_download_are_read_while_the_reader_is_asked_and_not_otherwise() {
+    let mut store = store_with_listed_root();
+    assert_eq!(plan(&mut store, &facts()).pinned_files_reading, PinnedFilesReading::NoneMissing, "no pin");
+    let pinned = show_listed_file(&mut store, "P", "R", "pinned.txt", "h-p");
+    store.set_pin("P", true).unwrap();
+
+    let asked = plan(&mut store, &facts());
+    assert_eq!(asked.pinned_files_reading, PinnedFilesReading::SomeMissing(PinnedDownloadTotal { count: 1, bytes: 3 }), "with all that is missing, counted");
+    assert_eq!(asked.pinned_files_reading.find_total(), Some(PinnedDownloadTotal { count: 1, bytes: 3 }));
+    assert_eq!(PinnedFilesReading::NoneMissing.find_total(), Some(PinnedDownloadTotal::default()));
+    assert!(matches!(step_of(&asked, pinned), Some(SyncStep::Folder(FolderStep::DownloadContent { .. }))), "{:?}", asked.plan);
+
+    let not_asked = plan(&mut store, &CallerFacts { is_pinned_files_reader_asked: false, ..facts() });
+    assert_eq!(not_asked.pinned_files_reading, PinnedFilesReading::NotAsked);
+    assert_eq!(not_asked.pinned_files_reading.find_total(), None, "nothing is known anew");
+    assert_eq!(not_asked.plan.steps, Vec::new(), "the file agrees on everything, and nothing else gives it to a plan");
+}
+
+/// A file made here under the name of one the folder shows, as the cloud compares names,
+/// steps aside; the first two names of its conflict copy are held by files the folder
+/// shows, which agree on everything and so are read for nothing else. The plan takes the
+/// third.
+#[test]
+fn the_holders_of_every_conflict_copy_name_the_plan_tries_until_a_free_one_are_given() {
+    let mut store = store_with_listed_root();
+    show_listed_file(&mut store, "N", "R", "Report.txt", "h-n");
+    let first = show_listed_file(&mut store, "C1", "R", "Report-pc.txt", "h-c1");
+    let second = show_listed_file(&mut store, "C2", "R", "Report-pc-2.txt", "h-c2");
+    let file = make_file(&mut store, ROOT, "report.txt");
+
+    let reading = plan(&mut store, &facts());
+    let given: BTreeSet<LocalItemId> = reading.input.items.iter().map(|row| row.local_item_id).collect();
+    assert!(given.contains(&first) && given.contains(&second), "{given:?}");
+    match step_of(&reading, file) {
+        Some(SyncStep::Folder(FolderStep::RenameToConflictCopy { name, .. })) => assert_eq!(name, "report-pc-3.txt"),
+        other => panic!("the file steps aside: {other:?}\n{:?}", reading.plan),
+    }
+}
+
+/// Two files exchange their names here: one goes through a temporary name in the cloud.
+/// The first two temporary names of each are held by files the folder shows, which agree
+/// on everything and so are read for nothing else. The plan takes the third.
+#[test]
+fn the_holders_of_every_temporary_name_the_plan_tries_until_a_free_one_are_given() {
+    let mut store = store_with_listed_root();
+    let a = show_listed_file(&mut store, "A", "R", "a", "h-a");
+    let b = show_listed_file(&mut store, "B", "R", "b", "h-b");
+    let mut holders = Vec::new();
+    for item in [a, b] {
+        for attempt in 1..=2 {
+            let name = make_temporary_name(item, attempt);
+            holders.push(show_listed_file(&mut store, &format!("T{item}-{attempt}"), "R", name.to_str().unwrap(), &format!("h-t{item}-{attempt}")));
+        }
+    }
+    let mut move_here = |item, name: &str| store.item_store().apply(&LocalVersionChange::Moved { item, place: place(ROOT, name), is_name_ignored: false }).unwrap();
+    move_here(a, "c");
+    move_here(b, "a");
+    move_here(a, "b");
+
+    let reading = plan(&mut store, &facts());
+    let given: BTreeSet<LocalItemId> = reading.input.items.iter().map(|row| row.local_item_id).collect();
+    assert!(holders.iter().all(|holder| given.contains(holder)), "{given:?}");
+    let through_temporary_name: Vec<(LocalItemId, OsString)> = reading
+        .plan
+        .steps
+        .iter()
+        .filter_map(|step| match step {
+            SyncStep::Cloud(CloudStep::SendMove { item, name, .. }) if name.as_encoded_bytes().starts_with(b".k1drive-swap-") => Some((item.local_item_id, name.clone())),
+            _ => None,
+        })
+        .collect();
+    match through_temporary_name.as_slice() {
+        [(item, name)] => assert_eq!(*name, make_temporary_name(*item, 3)),
+        other => panic!("one of the two goes through a temporary name: {other:?}\n{:?}", reading.plan),
+    }
+}

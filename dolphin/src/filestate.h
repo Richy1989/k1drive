@@ -13,29 +13,29 @@
 #include <functional>
 #include <optional>
 
-namespace konedrive
+namespace k1drive
 {
 
-/// The attribute names, as `crates/konedrive-fs/src/placeholder.rs` defines them.
-inline constexpr char StateAttribute[] = "user.konedrive.state";
-inline constexpr char RootAttribute[] = "user.konedrive.root";
+/// The attribute names, as `crates/k1drive-fs/src/placeholder.rs` defines them.
+inline constexpr char StateAttribute[] = "user.k1drive.state";
+inline constexpr char RootAttribute[] = "user.k1drive.root";
 /// "Always keep on this device": the mount answers it on every item a pin
 /// holds for -- the pinned file or folder and everything below it, but an
 /// item excepted from a folder's pin (`docs/design/pinning.md`): `1`, and
 /// `partial` on a folder with such an exception below it. The item's own
 /// answer is the whole of it: nothing above or below the item is read.
-inline constexpr char PinAttribute[] = "user.konedrive.pin";
+inline constexpr char PinAttribute[] = "user.k1drive.pin";
 /// Written by the daemon on an item with changes waiting to be uploaded
 /// (an unsent change, `docs/design/writes.md` §7): "pending", "uploading" or "blocked";
 /// removed once the upload is committed.
-inline constexpr char SyncAttribute[] = "user.konedrive.sync";
+inline constexpr char SyncAttribute[] = "user.k1drive.sync";
 
-/// What `user.konedrive.state` says. A folder's says what is below it, at any
+/// What `user.k1drive.state` says. A folder's says what is below it, at any
 /// depth: `hydrating` while a file below it is being downloaded, else
 /// `online-only` while a file below it is not on disk, else `hydrated`
 /// (`docs/design/desktop.md` §11.1).
 enum class ItemState {
-    /// A regular file or a directory with no `user.konedrive.state`: not in
+    /// A regular file or a directory with no `user.k1drive.state`: not in
     /// OneDrive (yet).
     Unmanaged,
     OnlineOnly,
@@ -48,7 +48,7 @@ enum class ItemState {
     NotAnItem,
 };
 
-/// What `user.konedrive.sync` says.
+/// What `user.k1drive.sync` says.
 enum class UploadState {
     /// No attribute, or a value this plugin does not know: the item's other
     /// attributes decide its emblem.
@@ -60,7 +60,7 @@ enum class UploadState {
     Blocked,
 };
 
-/// What `user.konedrive.pin` says.
+/// What `user.k1drive.pin` says.
 enum class Pin {
     /// No attribute: no pin holds for the item.
     None,
@@ -98,7 +98,7 @@ ItemState readItemState(const QString &path);
 /// never follows a symbolic link. Read on files and folders alike.
 UploadState readUploadState(const QString &path);
 
-/// Whether `dir` itself carries `user.konedrive.root`. Does not follow a
+/// Whether `dir` itself carries `user.k1drive.root`. Does not follow a
 /// symbolic link: links are resolved beforehand (physicalDirectory), so a
 /// link to the root counts through that one mechanism only.
 bool hasRootMark(const QString &dir);
@@ -120,7 +120,7 @@ QString physicalDirectory(const QString &dir);
 /// it does not.
 std::optional<QString> rootOf(const QString &dir, const RootMarkReader &hasMark = hasRootMark);
 
-/// What `user.konedrive.pin` on `path` itself -- a file or a folder, never
+/// What `user.k1drive.pin` on `path` itself -- a file or a folder, never
 /// following a symbolic link -- says. Any value but `partial` is a whole pin.
 Pin readPin(const QString &path);
 
@@ -148,7 +148,7 @@ Emblem emblemForItem(ItemState state, bool isDir, Pin pin, UploadState upload = 
 
 /// `path`'s emblem, from its own attributes alone: its upload state first,
 /// and only without one its state and pin.
-Emblem itemEmblem(const QString &path, const PinReader &readPin = konedrive::readPin);
+Emblem itemEmblem(const QString &path, const PinReader &readPin = k1drive::readPin);
 
 /// The overlay icon names Dolphin draws for `emblem`; empty for `Emblem::None`.
 QStringList overlayNames(Emblem emblem);
@@ -174,4 +174,4 @@ QString joinPath(const QString &dir, const QString &name);
 /// daemon's answer (SyncClient::menu).
 bool anyInSyncFolder(const QStringList &paths, const RootMarkReader &hasRoot = hasRootMark);
 
-} // namespace konedrive
+} // namespace k1drive

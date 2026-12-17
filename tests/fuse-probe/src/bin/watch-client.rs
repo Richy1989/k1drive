@@ -3,7 +3,7 @@
 //! watch is set: a scenario waits for it before it changes the directory.
 //!
 //! With `attributes`, an event that names an entry is printed with what the entry's
-//! `user.konedrive.state`, `user.konedrive.sync` and `user.konedrive.pin` say, read by
+//! `user.k1drive.state`, `user.k1drive.sync` and `user.k1drive.pin` say, read by
 //! lgetxattr(2) as soon as the event is read: what the Dolphin plugin reads to draw the
 //! entry's emblem anew (`dolphin/src/overlayengine.cpp`).
 
@@ -55,7 +55,7 @@ fn main() {
                     .join("|");
                 if reads_attributes && !name.is_empty() {
                     let path = CString::new(format!("{dir}/{name}")).unwrap();
-                    let [state, sync, pin] = ["state", "sync", "pin"].map(|attribute| read_attribute(&path, &format!("user.konedrive.{attribute}")));
+                    let [state, sync, pin] = ["state", "sync", "pin"].map(|attribute| read_attribute(&path, &format!("user.k1drive.{attribute}")));
                     println!("inotify: {kind} {name} state={state} sync={sync} pin={pin}");
                 } else {
                     println!("inotify: {kind} {name}");

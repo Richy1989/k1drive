@@ -1,0 +1,30 @@
+[package]
+name = "k1drive-tree"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+# What the daemon's tests use of the store that nothing shipped does: a store
+# in memory, `off_runtime` and the bench's `bench_sql`. Only tests turn it on (the
+# daemon's as a dev-dependency); nothing that ships is built with it.
+testing = []
+
+[dependencies]
+icu_normalizer.workspace = true
+k1drive-cloud = { path = "../k1drive-cloud" }
+k1drive-fs = { path = "../k1drive-fs" }
+k1drive-reason = { path = "../k1drive-reason" }
+rusqlite.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+libc.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

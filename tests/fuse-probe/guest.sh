@@ -5,7 +5,7 @@
 # The groups: `service`, the daemon's service command by command, whose lines are read by a
 # person; `mounted_folder`, `file_writes`, `file_reads` and `daemon_restarts` (a file each),
 # scenarios with checks; `google_drive`, Google Drive's own cases over a fake Google Drive;
-# `cli`, `konedrivectl`'s tests of a mounted folder. By name only:
+# `cli`, `k1drivectl`'s tests of a mounted folder. By name only:
 # `kio_trash`, what KIO does when a file of the folder is moved to the trash. ONLY, when set,
 # names the scenarios to run of the groups asked for.
 set -u
@@ -89,7 +89,7 @@ service() {
 import os, sys
 def has(name):
     try:
-        os.getxattr(sys.argv[1], 'user.konedrive.' + name)
+        os.getxattr(sys.argv[1], 'user.k1drive.' + name)
         return True
     except OSError:
         return False
@@ -137,7 +137,7 @@ print([n for n in ('root', 'drive', 'item-id') if has(n)], 'listed:', os.listxat
     head -c 4194304 /dev/urandom > $src/first; chown 1000:1000 $src/first
     ask file F R first.bin $src/first > /dev/null; ask refresh > /dev/null; sleep 1
     # As the user: root cannot look into the mount.
-    hydrated() { $U python3 -c "import os,sys; d=sys.argv[1]; print(sum(os.getxattr(os.path.join(d,n),'user.konedrive.state')==b'hydrated' for n in os.listdir(d)))" $f/queue; }
+    hydrated() { $U python3 -c "import os,sys; d=sys.argv[1]; print(sum(os.getxattr(os.path.join(d,n),'user.k1drive.state')==b'hydrated' for n in os.listdir(d)))" $f/queue; }
     ask delay GET dl/F 3000 1 > /dev/null
     $U cat $f/first.bin > /dev/null &
     c=$!
@@ -164,10 +164,10 @@ print([n for n in ('root', 'drive', 'item-id') if has(n)], 'listed:', os.listxat
     echo "-- the daemon killed and started again"
     kill -KILL $svc; wait $svc 2> /dev/null; exec 8>&-
     echo "killed: $($U ls $f 2>&1)"
-    # What the unit runs after the daemon's end: the dead mount goes and the folder is locked.
-    $U "$bin/fuse-service" --tidy $f
+    # The dead mount taken off by hand, as a person or a reboot takes it off.
+    $U fusermount3 -u -z $f
     echo "the folder itself, the daemon dead: $($U find $f | sort | tr '\n' ' ')"
-    echo "its modes: $($U stat -c '%a' $f $f/docs $f/a.txt | tr '\n' ' '); a file put into it: $($U sh -c "echo x > $f/mine.txt" 2>&1 | sed 's/.*: //'); a downloaded file read: $($U cat $f/a.txt)"
+    echo "its modes, as the daemon left them: $($U stat -c '%a' $f $f/docs $f/a.txt | tr '\n' ' '); a downloaded file read: $($U cat $f/a.txt)"
     # Only on purpose: the user unlocks a directory and puts a file of their own where an item
     # that is not downloaded has its name.
     $U sh -c "chmod u+w $f/docs && echo 'the user own file' > $f/docs/big.bin"
@@ -191,8 +191,8 @@ print([n for n in ('root', 'drive', 'item-id') if has(n)], 'listed:', os.listxat
     grep -E " (WARN|ERROR) " $W/logs/svc.err | tail -8
 }
 
-# The daemon on a private bus, `konedrivectl` and plain file calls on a folder served through
-# FUSE: the tests of crates/konedrivectl/tests/sync_cli that an ordinary run ignores, because
+# The daemon on a private bus, `k1drivectl` and plain file calls on a folder served through
+# FUSE: the tests of crates/k1drivectl/tests/sync_cli that an ordinary run ignores, because
 # they mount a filesystem. One at a time: each has a daemon and a mount of its own. Every test
 # is counted as a scenario, under its own name.
 cli() {

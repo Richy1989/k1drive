@@ -53,24 +53,24 @@ except OSError as e:
     print(errno.errorcode[e.errno])" "$F"
 }
 
-# state_of <path in the folder>: what the mount's `user.konedrive.state` says; `none` for a
+# state_of <path in the folder>: what the mount's `user.k1drive.state` says; `none` for a
 # file that has no such attribute, which is one that is not in OneDrive.
 state_of() {
     $U python3 -c "
 import os, sys
 try:
-    print(os.getxattr(sys.argv[1], 'user.konedrive.state').decode())
+    print(os.getxattr(sys.argv[1], 'user.k1drive.state').decode())
 except OSError:
     print('none')" "$F/$1"
 }
 
-# pin_of <path in the folder>: what the mount's `user.konedrive.pin` says; `none` where no pin
+# pin_of <path in the folder>: what the mount's `user.k1drive.pin` says; `none` where no pin
 # holds.
 pin_of() {
     $U python3 -c "
 import os, sys
 try:
-    print(os.getxattr(sys.argv[1], 'user.konedrive.pin').decode())
+    print(os.getxattr(sys.argv[1], 'user.k1drive.pin').decode())
 except OSError:
     print('none')" "$F/$1"
 }
@@ -182,7 +182,7 @@ kill_service() {
 }
 
 # The service stopped as the daemon is stopped, by SIGTERM: how it says its stop ended
-# (`Finished`, or `Bound` when the stop's bound passed first); nothing when it did not end.
+# (`Finished`); nothing when it did not end.
 stop_service() {
     kill -TERM "$SERVICE_PID"
     wait_for 20 service_has_ended
@@ -191,9 +191,9 @@ stop_service() {
     sed -n 's/^stopped: //p' "$LOGS/service.out"
 }
 
-# What the unit runs after the daemon's end, run as the unit runs it, at once: the dead mount
-# goes and the folder is locked.
-tidy_folder() { $U "$bin/fuse-service" --tidy "$F"; }
+# The mount a killed daemon left, taken off by hand, as a person or a reboot takes it off: the
+# folder on disk is then as the daemon left it, with its write bits.
+take_off_dead_mount() { $U fusermount3 -u -z "$F"; }
 
 # The service started again over the same state, and its folder waited for.
 restart_service() {
@@ -208,7 +208,7 @@ stop_folder() {
         wait_for 5 service_has_ended || kill -KILL "$SERVICE_PID"
         wait "$SERVICE_PID" 2> /dev/null
     fi
-    mounted "$F" && tidy_folder
+    mounted "$F" && take_off_dead_mount
     mountpoint -q "$WORLD/disk" 2> /dev/null && umount "$WORLD/disk"
     exec 9>&-
     [ -n "$CLOUD_PID" ] && wait "$CLOUD_PID" 2> /dev/null

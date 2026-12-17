@@ -14,7 +14,6 @@ upload_session_cut_by_a_kill_goes_on_where_it_stood() {
     fragments_sent() { [ "$(onedrive count PUT upload/)" -ge 3 ]; }
     check_within 60 "the session is half sent" fragments_sent
     kill_service
-    tidy_folder
     check_lacks "OneDrive does not hold the file whole yet" "$(onedrive compare big.bin "$SRC/big")" equal
     restart_service
     wait_for 90 onedrive_holds big.bin "$SRC/big"
@@ -105,7 +104,6 @@ daemon_killed_after_its_changes_were_sent_sends_nothing_again() {
     sent=$(onedrive changes)
     shown=$(listing)
     kill_service
-    tidy_folder
     restart_service
     daemon refresh > /dev/null
     sleep 3
@@ -120,8 +118,8 @@ daemon_killed_after_its_changes_were_sent_sends_nothing_again() {
     check_folder_holds online.txt 'never read'
 }
 
-# Only on purpose: the daemon dead, the folder is locked, and the user unlocks it to put a
-# file in.
+# Only on purpose: the daemon dead, its mount lets nothing in; the user takes the mount off and
+# puts a file in.
 file_put_in_while_the_daemon_is_dead_is_uploaded_once_it_runs() {
     begin_folder
     seed_folder D R docs
@@ -129,8 +127,8 @@ file_put_in_while_the_daemon_is_dead_is_uploaded_once_it_runs() {
     register_folder
     download docs/a.txt
     kill_service
-    tidy_folder
-    check "the folder is locked, the daemon dead" "$($U sh -c "echo x > '$F/refused.txt'" 2>&1 | sed 's/.*: //')" "Permission denied"
+    check "the dead mount lets nothing in" "$($U sh -c "echo x > '$F/refused.txt'" 2>&1 | sed 's/.*: //')" "Transport endpoint is not connected"
+    take_off_dead_mount
     $U sh -c "chmod u+w '$F' '$F/docs' && printf 'put in while the daemon was dead' > '$F/docs/offline.txt' && mkdir '$F/offline' && printf 'inside' > '$F/offline/inside.txt'"
     restart_service
     check_folder_holds docs/offline.txt 'put in while the daemon was dead'
@@ -147,7 +145,7 @@ file_edited_while_the_daemon_is_dead_is_uploaded_once_it_runs() {
     register_folder
     download a.txt
     kill_service
-    tidy_folder
+    take_off_dead_mount
     $U sh -c "chmod u+w '$F/a.txt' && printf 'changed while the daemon was dead' > '$F/a.txt'"
     restart_service
     check_folder_holds a.txt 'changed while the daemon was dead'
@@ -179,21 +177,19 @@ readers_waiting_when_the_daemon_is_killed_get_an_error() {
     wait "${readers[@]}" 2> /dev/null
     check "each with an error" "$(cat "$SRC"/got/*.status | grep -vc '^0$')" 8
     check "none was given a byte" "$(cat "$SRC"/got/[1-8] | wc -c)" 0
-    tidy_folder
     restart_service read-only
     check_folder_holds f3.txt 'the content of file 3, long enough to tell from a run of zero bytes'
     check_folder_holds f8.txt 'the content of file 8, long enough to tell from a run of zero bytes'
 }
 
-file_that_is_not_downloaded_is_absent_while_the_daemon_is_dead() {
+file_that_is_not_downloaded_is_absent_while_the_daemon_is_stopped() {
     begin_folder
     seed_file A R downloaded.txt 'downloaded'
     seed_file B R online.txt 'online'
     register_folder read-only
     download downloaded.txt
-    kill_service
-    check "before the dead mount is taken off, the folder answers that it is not connected" "$($U cat "$F/online.txt" 2>&1 | sed 's/.*: //')" "Transport endpoint is not connected"
-    tidy_folder
+    check "the service stops by itself" "$(stop_service)" Finished
+    check "the mount is off the folder" "$(mounted "$F" && echo mounted || echo off)" off
     check "the folder itself holds the downloaded file alone" "$($U ls -A "$F" | tr '\n' ' ')" "downloaded.txt "
     check "which is read" "$($U cat "$F/downloaded.txt")" downloaded
     check "the file that is not downloaded is not there" "$($U cat "$F/online.txt" 2>&1 | sed 's/.*: //')" "No such file or directory"
@@ -203,19 +199,8 @@ file_that_is_not_downloaded_is_absent_while_the_daemon_is_dead() {
     check_state downloaded.txt hydrated
 }
 
-# What the unit runs after the daemon's end, run as the unit runs it: at once.
-dead_mount_is_taken_off_at_once_after_a_kill() {
-    begin_folder
-    seed_file A R downloaded.txt 'downloaded'
-    register_folder read-only
-    download downloaded.txt
-    kill_service
-    tidy_folder
-    check "the dead mount is off the folder" "$(mounted "$F" && echo mounted || echo off)" off
-    check "the folder itself shows the downloaded file" "$($U cat "$F/downloaded.txt" 2>&1 | sed 's/.*: //')" downloaded
-}
-
-# No tidy step in between, and no second waited: the daemon started again by hand.
+# The mount a killed daemon left stays and lets nothing in, until the next start takes it off;
+# no second waited: the daemon started again by hand.
 daemon_started_at_once_after_a_kill_serves_the_folder() {
     begin_folder
     seed_file A R downloaded.txt 'downloaded'
@@ -223,6 +208,7 @@ daemon_started_at_once_after_a_kill_serves_the_folder() {
     register_folder read-only
     download downloaded.txt
     kill_service
+    check "the dead mount answers that it is not connected" "$($U cat "$F/downloaded.txt" 2>&1 | sed 's/.*: //')" "Transport endpoint is not connected"
     start_service
     wait_for 10 first_cycle_is_over
     check_holds "the folder is up" "$(daemon status)" "state Ready"
@@ -242,8 +228,7 @@ daemon_restarts() {
         file_put_in_while_the_daemon_is_dead_is_uploaded_once_it_runs \
         file_edited_while_the_daemon_is_dead_is_uploaded_once_it_runs \
         readers_waiting_when_the_daemon_is_killed_get_an_error \
-        file_that_is_not_downloaded_is_absent_while_the_daemon_is_dead \
-        dead_mount_is_taken_off_at_once_after_a_kill \
+        file_that_is_not_downloaded_is_absent_while_the_daemon_is_stopped \
         daemon_started_at_once_after_a_kill_serves_the_folder; do
         folder_scenario $name
     done

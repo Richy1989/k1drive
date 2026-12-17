@@ -1,9 +1,9 @@
-// Asks konedrived to keep files on this device or free up their space,
+// Asks k1drived to keep files on this device or free up their space,
 // without ever waiting for it.
 //
 // Pin, Unpin and FreeUp each take the whole selection in one D-Bus call
 // (the Files interface's `Pin(as) -> u`, `Unpin(as) -> u` and `FreeUp(as) -> (u,t,u)`
-// at `/org/konedrive/Accounts`, routed by path to the right account), unlike
+// at `/io/github/kartas39/K1Drive/Accounts`, routed by path to the right account), unlike
 // the old per-file Hydrate/Dehydrate this replaced: one call, one
 // aggregate answer. The call
 // is asynchronous and made with no reply timeout: freeing up a big folder can
@@ -56,10 +56,10 @@
 #include <limits>
 #include <optional>
 
-namespace konedrive
+namespace k1drive
 {
 
-/// What Files.Menu answers about a selection (dbus/org.konedrive.Files.xml):
+/// What Files.Menu answers about a selection (dbus/io.github.kartas39.K1Drive.Files.xml):
 /// what the context menu shows, and what its entries then ask for.
 struct MenuAnswer {
     enum class AlwaysKeep {
@@ -116,10 +116,10 @@ struct FileRevisions {
     QList<FileRevision> revisions;
 };
 
-/// A property of the heading of KOneDrive's entries in a menu: true while
+/// A property of the heading of K1Drive's entries in a menu: true while
 /// the entries wait for the daemon's answer, false once they are set from it
 /// (or hidden for the lack of one).
-inline constexpr char WaitingProperty[] = "konedriveWaiting";
+inline constexpr char WaitingProperty[] = "k1driveWaiting";
 
 /// A revision out of Revisions' a(sxsx).
 const QDBusArgument &operator>>(const QDBusArgument &argument, FileRevision &revision);
@@ -205,4 +205,4 @@ private:
     QSet<QString> m_waiting;
 };
 
-} // namespace konedrive
+} // namespace k1drive

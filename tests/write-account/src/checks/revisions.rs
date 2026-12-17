@@ -1,5 +1,5 @@
 //! The restore of a file's earlier revision (issue #64), as the daemon sends it
-//! (`konedrive_onedrive::drive::DriveClient::restore_revision`): one
+//! (`k1drive_onedrive::drive::DriveClient::restore_revision`): one
 //! `POST …/versions/{id}/restoreVersion` with no body, guarded by the file's eTag. A file in the
 //! run folder is written three times, its revisions are listed, and the oldest is restored twice:
 //! first with the eTag of the first write, then — when that one is refused — with the current one.
@@ -9,7 +9,7 @@
 //! once and a new cTag, whether the content it replaced is one more revision, and whether the delta
 //! feed brings the new cTag. A stale guard that goes through is measured as the restore it is.
 
-use konedrive_onedrive::drive::{DriveItem, WriteError};
+use k1drive_onedrive::drive::{DriveItem, WriteError};
 
 use super::{follow, quickxor, show, Outcome, Run, T0};
 use Outcome::{Fail, Manual, Pass};

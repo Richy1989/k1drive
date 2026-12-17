@@ -2,7 +2,7 @@
 //! standing in for the Drive API, and on the guard itself. Nothing here reaches Google.
 
 use clap::Parser;
-use konedrived::config::{Config, DriveId};
+use k1drived::config::{Config, DriveId};
 use reqwest::header::{self, HeaderMap, HeaderValue};
 use reqwest::Method;
 use serde_json::{json, Value};
@@ -195,7 +195,7 @@ fn a_content_sent_whole_is_read_for_its_metadata() {
 fn googles_flags_are_required_for_google() {
     let all = [("--google-test-drive", "R"), ("--google-client", "client.json"), ("--google-token", "refresh.token"), ("--daemon-config", "config.toml")];
     let argv = |skip: Option<&str>| {
-        let mut argv = vec!["konedrive-write-test", "--service", "google-drive"];
+        let mut argv = vec!["k1drive-write-test", "--service", "google-drive"];
         for (flag, value) in all.iter().filter(|(flag, _)| Some(*flag) != skip) {
             argv.extend([*flag, *value]);
         }

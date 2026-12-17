@@ -1,0 +1,7 @@
+<!-- K1Drive's icon: a cloud in Breeze's blue, with "K1" in Noto Sans Black (SIL Open Font
+     License 1.1) as outlines. k1drive-small.svg is the one for 16 to 24 pixels. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+<defs><linearGradient id="g" x1="0" y1="40" x2="0" y2="216" gradientUnits="userSpaceOnUse">
+<stop offset="0" stop-color="#6fcbf5"/><stop offset="1" stop-color="#1d99f3"/></linearGradient></defs>
+<g transform=""><g fill="#000" opacity=".14" transform="translate(0 7)"><circle cx="78" cy="150" r="44"/><circle cx="130" cy="122" r="60"/><circle cx="186" cy="158" r="36"/><rect x="78" y="134" width="108" height="60"/></g><g fill="url(#g)"><circle cx="78" cy="150" r="44"/><circle cx="130" cy="122" r="60"/><circle cx="186" cy="158" r="36"/><rect x="78" y="134" width="108" height="60"/></g>
+<path fill="#fff" d="M132.035 173.0H116.775L106.905 153.89L102.91499999999999 156.27V173.0H89.335V123.02H102.91499999999999V144.72Q103.755 143.10999999999999 104.875 141.46499999999997Q105.99499999999999 139.82 107.04499999999999 138.35L117.54499999999999 123.02H132.315L116.565 145.42ZM165.235 173.0H151.515V148.29Q151.515 147.59 151.515 145.76999999999998Q151.515 143.95 151.58499999999998 141.70999999999998Q151.655 139.47 151.725 137.72Q150.815 138.76999999999998 150.07999999999998 139.54Q149.345 140.31 148.575 140.94L142.905 145.63L135.905 137.01999999999998L153.055 123.02H165.235Z"/></g></svg>

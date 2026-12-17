@@ -1,0 +1,12 @@
+[package]
+name = "k1drive-reason"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# No dependencies: `k1drivectl` and the window read the reasons without the store.
+[dependencies]
+
+[lints]
+workspace = true

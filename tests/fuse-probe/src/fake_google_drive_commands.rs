@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use konedrived::fake_google_drive::FakeGoogleDrive;
+use k1drived::fake_google_drive::FakeGoogleDrive;
 use wiremock::{Mock, Request, ResponseTemplate};
 
 /// The fake Google Drive, and whether it is in an outage: an answer put before the fake's,

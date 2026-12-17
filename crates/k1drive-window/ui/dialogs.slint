@@ -1,0 +1,501 @@
+// The dialogs, drawn over the window as Fluent's content dialog: the window under a smoke, and
+// a card in its middle with its buttons in a band at its foot.
+
+import { Button, LineEdit, ScrollView, TextEdit } from "std-widgets.slint";
+import { K, Icons } from "theme.slint";
+import { Store, RegistrationCheck } from "store.slint";
+import { KIcon, Label, DimLabel, SmallLabel, RadioRow, LinkLabel } from "controls.slint";
+
+// A content dialog: its title, what it asks, what else it holds (its children), and the
+// button that does it, the accent one, beside Cancel. It keeps the keys while it is open:
+// Escape answers no, and Tab and Shift+Tab go round its own controls, never to the page under
+// it.
+export component PromptDialog inherits Rectangle {
+    in property <string> title;
+    in property <string> text;
+    in property <string> accept-text;
+    in property <bool> accept-enabled: true;
+    // The button that answers no: Cancel, or Close for a dialog that only shows.
+    in property <string> reject-text: "Cancel";
+    in property <length> box-width: 28 * K.grid;
+    // The dialog's child, a field, comes first among its controls and takes the focus itself as
+    // the dialog opens; `focus-child` gives it the focus again.
+    in property <bool> child-first;
+    // A child that comes first but leaves the focus to the dialog as it opens: choices of which
+    // none may look chosen, not even by the focus ring. Tab reaches it first.
+    in property <bool> child-takes-focus: true;
+    // A child after the first has the focus: Shift+Tab goes back to the one before it.
+    in property <bool> later-child-focused;
+    callback focus-child();
+    callback accepted();
+    callback rejected();
+    background: K.dim-overlay;
+    // Read as a key comes through the dialog: none of the dialog's own controls has the focus,
+    // so its child has.
+    property <bool> child-focused: root.child-first && !root.later-child-focused && !keys.has-focus && !accept-button.has-focus
+        && !reject-button.has-focus;
+    keys := FocusScope {
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        init => {
+            if !root.child-first || !root.child-takes-focus {
+                self.focus();
+            }
+        }
+        capture-key-pressed(event) => {
+            if event.modifiers.control || event.modifiers.alt || event.modifiers.meta {
+                return reject;
+            }
+            if event.text == Key.Escape {
+                root.rejected();
+                return accept;
+            }
+            if event.text == Key.Backtab || (event.text == Key.Tab && event.modifiers.shift) {
+                // Back from the first: to the last.
+                if self.has-focus || root.child-focused || (!root.child-first && accept-button.has-focus) {
+                    reject-button.focus();
+                    return accept;
+                }
+                return reject;
+            }
+            if event.text == Key.Tab && reject-button.has-focus {
+                // On from the last: to the first.
+                if root.child-first {
+                    root.focus-child();
+                } else {
+                    accept-button.focus();
+                }
+                return accept;
+            }
+            reject
+        }
+        // Takes the clicks off the window under it.
+        TouchArea { }
+        Rectangle {
+            width: min(root.box-width, root.width - 2 * K.grid);
+            // No taller than the window leaves: a child that stretches, as the service's log,
+            // takes that height, and what does not fit scrolls above the buttons, which stay in
+            // the window.
+            height: min(box.preferred-height, root.height - 2 * K.grid);
+            background: K.view;
+            border-radius: K.overlay-radius;
+            border-width: 1px;
+            border-color: K.frame;
+            drop-shadow-blur: 32px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: K.shadow;
+            clip: true;
+            box := VerticalLayout {
+                scroll := ScrollView {
+                    vertical-stretch: 1;
+                    min-height: 0;
+                    preferred-height: body.preferred-height;
+                    content-width: self.visible-width;
+                    content-height: max(body.min-height, self.visible-height);
+                    body := VerticalLayout {
+                        width: scroll.content-width;
+                        height: scroll.content-height;
+                        padding: 24px;
+                        spacing: 12px;
+                        Text {
+                            text: root.title;
+                            color: K.text;
+                            font-size: K.subtitle-font;
+                            font-weight: 600;
+                            wrap: word-wrap;
+                        }
+                        if root.text != "": Label {
+                            text: root.text;
+                            wrap: word-wrap;
+                        }
+                        @children
+                    }
+                }
+                Rectangle {
+                    background: K.window;
+                    HorizontalLayout {
+                        padding: 24px;
+                        spacing: K.large;
+                        accept-button := Button {
+                            horizontal-stretch: 1;
+                            text: root.accept-text;
+                            primary: true;
+                            enabled: root.accept-enabled;
+                            clicked => {
+                                root.accepted();
+                            }
+                        }
+                        reject-button := Button {
+                            horizontal-stretch: 1;
+                            text: root.reject-text;
+                            clicked => {
+                                root.rejected();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Rename: the name K1Drive shows for the account, checked against the rules as it is typed.
+export component RenameDialog inherits PromptDialog {
+    property <string> name: Store.window.rename-name;
+    property <string> problem: Store.rename-problem(field.text);
+    title: "Rename";
+    text: "The name K1Drive shows for this account, in the sidebar, the tray and Places.";
+    accept-text: "Rename";
+    accept-enabled: Store.rename-ready(field.text);
+    child-first: true;
+    focus-child => {
+        field.focus();
+    }
+    accepted => {
+        Store.rename(field.text);
+    }
+    field := LineEdit {
+        accessible-label: "Name";
+        init => {
+            self.text = root.name;
+            self.focus();
+            self.select-all();
+        }
+        accepted(text) => {
+            Store.rename(text);
+        }
+    }
+    if field.text != "" && root.problem != "": SmallLabel {
+        text: root.problem;
+        color: K.negative;
+        wrap: word-wrap;
+    }
+}
+
+// The folder of an account, typed: the desktop has no dialog to pick it with. A folder refused
+// keeps the dialog open, with why under the field.
+export component TypedFolderDialog inherits PromptDialog {
+    title: "Choose an Empty Folder for " + Store.accounts[Store.window.dialog-account].service;
+    text: "The desktop has no folder chooser: its FileChooser portal is missing or does not answer. Type the full path of an empty folder instead.";
+    accept-text: "Use This Folder";
+    accept-enabled: field.text != "";
+    child-first: true;
+    focus-child => {
+        field.focus();
+    }
+    accepted => {
+        Store.folder-typed(field.text);
+    }
+    field := LineEdit {
+        accessible-label: "Folder";
+        init => {
+            self.focus();
+        }
+        accepted(text) => {
+            if text != "" {
+                Store.folder-typed(text);
+            }
+        }
+    }
+    if Store.window.dialog-text != "": SmallLabel {
+        text: Store.window.dialog-text;
+        color: K.negative;
+        wrap: word-wrap;
+    }
+}
+
+// How an account being added syncs, asked before its sign-in: read-only or two-way sync, nothing
+// chosen until the user chooses, and Sign In… only then, which starts the sign-in in the
+// browser for that mode.
+export component ModeChoiceDialog inherits PromptDialog {
+    // read-only or read-write; empty until one is chosen.
+    property <string> mode;
+    title: "Add " + Store.window.adding-service;
+    text: "How should this " + Store.window.adding-service + " sync?";
+    accept-text: "Sign In…";
+    accept-enabled: root.mode != "";
+    child-first: true;
+    child-takes-focus: false;
+    later-child-focused: two-way.has-focus;
+    focus-child => {
+        read-only.focus();
+    }
+    accepted => {
+        Store.add-in-mode(root.mode);
+    }
+    VerticalLayout {
+        spacing: 8px;
+        read-only := RadioRow {
+            text: "Read-only";
+            description: "Files from " + Store.window.adding-service + " arrive and open as usual, but can't be changed here, and nothing is uploaded.";
+            checked: root.mode == "read-only";
+            clicked => {
+                root.mode = "read-only";
+            }
+        }
+        two-way := RadioRow {
+            text: "Two-way sync";
+            description: "What you add, change, rename, move or delete in the folder is uploaded to " + Store.window.adding-service + " and shows on your other devices.";
+            checked: root.mode == "read-write";
+            clicked => {
+                root.mode = "read-write";
+            }
+        }
+    }
+    DimLabel {
+        text: "You can change this later with Two-way sync in Account Settings. Sign In… opens " + Store.window.adding-company + "'s sign-in in your browser.";
+        wrap: word-wrap;
+    }
+}
+
+// An app registration of the user's own in Microsoft Entra: its Application (client) ID and its
+// Directory (tenant) ID, checked by the daemon's rules as they are typed. For adding an account
+// with it, whose Next asks how the account syncs before its sign-in, or for changing the
+// registration of the account shown (`change`), which opens with what it has, or with what its
+// last change asked for until a change goes through, and whose Sign In… starts the sign-in in
+// the browser.
+export component AppRegistrationDialog inherits PromptDialog {
+    in property <bool> change;
+    in-out property <string> client-id;
+    in-out property <string> tenant;
+    property <RegistrationCheck> check: Store.registration-check(root.client-id, root.tenant);
+    title: root.change ? "Change App Registration" : "Add OneDrive with Own Application";
+    text: root.change
+        ? "Sign in again with another app registration, to this same OneDrive: its folder, its files and its changes not yet uploaded stay as they are. Leave the Application (client) ID empty to go back to K1Drive's own."
+        : "Sign in with an app registration of your own in Microsoft Entra, for example one your organization made. This account keeps it until you change it in its Account Settings; your other accounts are not affected.";
+    accept-text: root.change ? "Sign In…" : "Next";
+    accept-enabled: root.check.ready;
+    child-first: true;
+    later-child-focused: tenant-field.has-focus;
+    focus-child => {
+        client-id-field.focus();
+    }
+    accepted => {
+        Store.registration-accepted(root.client-id, root.tenant);
+    }
+    Label {
+        text: "Application (client) ID";
+    }
+    client-id-field := LineEdit {
+        accessible-label: "Application (client) ID";
+        text <=> root.client-id;
+        placeholder-text: root.change ? "Empty: K1Drive's own app registration" : "00000000-0000-0000-0000-000000000000";
+        init => {
+            self.focus();
+        }
+        accepted => {
+            Store.registration-accepted(root.client-id, root.tenant);
+        }
+    }
+    if root.check.client-id-problem != "": SmallLabel {
+        text: root.check.client-id-problem;
+        color: K.negative;
+        wrap: word-wrap;
+    }
+    Label {
+        text: "Directory (tenant) ID";
+    }
+    tenant-field := LineEdit {
+        accessible-label: "Directory (tenant) ID";
+        text <=> root.tenant;
+        placeholder-text: "Empty: any organization and personal accounts";
+        accepted => {
+            Store.registration-accepted(root.client-id, root.tenant);
+        }
+    }
+    if root.check.tenant-problem != "": SmallLabel {
+        text: root.check.tenant-problem;
+        color: K.negative;
+        wrap: word-wrap;
+    }
+    SmallLabel {
+        text: "Your organization's tenant ID or domain for an app made for one organization; organizations for one made for work or school accounts only; consumers for one made for personal accounts only.";
+        wrap: word-wrap;
+    }
+    Label {
+        text: "Microsoft asks for your email in the browser.";
+        wrap: word-wrap;
+    }
+}
+
+// An app registration of the user's own in Google's console, what it calls an OAuth client of type
+// Desktop app: its client ID, checked as it is typed, and its client secret, hidden as it is
+// typed. For adding a Google Drive, whose Next asks how it syncs before its sign-in, or for
+// changing the registration of the Google Drive shown (`change`), which opens with its client ID,
+// the secret typed again, and whose Sign In… starts the sign-in in the browser: the same client
+// with a new secret too.
+export component GoogleRegistrationDialog inherits PromptDialog {
+    in property <bool> change;
+    in-out property <string> client-id;
+    property <string> secret;
+    property <RegistrationCheck> check: Store.google-registration-check(root.client-id, root.secret);
+    title: root.change ? "Change App Registration" : "Add Google Drive";
+    text: root.change
+        ? "Sign in again with another app registration, or the same one with a new client secret, to this same Google Drive: its folder, its files and its changes not yet uploaded stay as they are."
+        : "A Google Drive signs in with an app registration of your own: what Google's console calls an OAuth client, of type Desktop app. This account keeps it until you change it in its Account Settings.";
+    accept-text: root.change ? "Sign In…" : "Next";
+    accept-enabled: root.check.ready;
+    child-first: true;
+    later-child-focused: secret-field.has-focus;
+    focus-child => {
+        client-id-field.focus();
+    }
+    accepted => {
+        Store.google-registration-accepted(root.client-id, root.secret);
+    }
+    Label {
+        text: "Client ID";
+    }
+    client-id-field := LineEdit {
+        accessible-label: "Client ID";
+        text <=> root.client-id;
+        placeholder-text: "…apps.googleusercontent.com";
+        init => {
+            self.focus();
+        }
+        accepted => {
+            Store.google-registration-accepted(root.client-id, root.secret);
+        }
+    }
+    if root.check.client-id-problem != "": SmallLabel {
+        text: root.check.client-id-problem;
+        color: K.negative;
+        wrap: word-wrap;
+    }
+    Label {
+        text: "Client secret";
+    }
+    secret-field := LineEdit {
+        accessible-label: "Client secret";
+        input-type: password;
+        text <=> root.secret;
+        accepted => {
+            Store.google-registration-accepted(root.client-id, root.secret);
+        }
+    }
+    HorizontalLayout {
+        alignment: start;
+        spacing: K.small;
+        SmallLabel {
+            text: "Make your own Google app first:";
+        }
+        LinkLabel {
+            text: "How?";
+            clicked => {
+                Store.open-url(Store.window.google-app-page);
+            }
+        }
+    }
+    Label {
+        text: "Google asks for your email in the browser.";
+        wrap: word-wrap;
+    }
+}
+
+// The K1Drive service's log, to see why it stopped, with Copy.
+export component ServiceLogDialog inherits PromptDialog {
+    title: "K1Drive Service Log";
+    accept-text: "Copy";
+    reject-text: "Close";
+    box-width: 40 * K.grid;
+    child-first: true;
+    focus-child => {
+        log.focus();
+    }
+    accepted => {
+        log.select-all();
+        log.copy();
+        log.clear-selection();
+    }
+    // As tall as the window leaves it, the card being no taller than the window: never so tall
+    // that the buttons go off its foot.
+    log := TextEdit {
+        vertical-stretch: 1;
+        min-height: 3 * K.grid;
+        preferred-height: 100 * K.grid;
+        read-only: true;
+        init => {
+            self.focus();
+        }
+        wrap: word-wrap;
+        font-size: K.small-font;
+        text: Store.window.dialog-text != "" ? Store.window.dialog-text : "Reading the log…";
+    }
+}
+
+// The window while the desktop's dialog that picks a folder is open, over it or on its own: a
+// smoke that takes the clicks and the keys until that dialog closes, so that no other account or
+// page takes the place of the one it picks for, and a card in its middle that says what the
+// window waits for. That dialog is the desktop's, in a process of its own: the window cannot
+// bring it forward, so the card says where to find it, and offers to type the folder's path
+// instead, for a dialog that never shows.
+export component FolderDialogSmoke inherits Rectangle {
+    background: K.dim-overlay;
+    FocusScope {
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        init => {
+            self.focus();
+        }
+        // Tab reaches Type the Path Instead, and Return or Space presses it; no other key goes
+        // to the window under the smoke.
+        capture-key-pressed(event) => {
+            if event.text == Key.Tab || event.text == Key.Backtab {
+                type-button.focus();
+                return accept;
+            }
+            if type-button.has-focus && (event.text == Key.Return || event.text == " ") {
+                return reject;
+            }
+            accept
+        }
+        TouchArea { }
+        Rectangle {
+            width: min(28 * K.grid, root.width - 2 * K.grid);
+            height: box.preferred-height;
+            background: K.view;
+            border-radius: K.overlay-radius;
+            border-width: 1px;
+            border-color: K.frame;
+            drop-shadow-blur: 32px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: K.shadow;
+            box := VerticalLayout {
+                padding: 24px;
+                spacing: 12px;
+                HorizontalLayout {
+                    spacing: K.large;
+                    KIcon {
+                        name: "folder_open";
+                        size: K.icon-medium;
+                    }
+                    Text {
+                        text: "Choose the Folder in the Open Dialog";
+                        color: K.text;
+                        font-size: K.subtitle-font;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                    }
+                }
+                Label {
+                    text: "The window waits until you choose a folder there, or cancel it to leave everything as it is.";
+                    wrap: word-wrap;
+                }
+                DimLabel {
+                    text: "Can't see it? Find it among your windows, with Alt+Tab, or type the folder's path instead.";
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    type-button := Button {
+                        text: "Type the Path Instead";
+                        clicked => {
+                            Store.type-folder-instead();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -15,7 +15,7 @@
 
 #include <memory>
 
-namespace konedrive
+namespace k1drive
 {
 
 namespace
@@ -38,9 +38,9 @@ QString refusedPath(const QDBusMessage &error)
 
 } // namespace
 
-const QString SyncClient::ServiceName = QStringLiteral("org.konedrive.Daemon");
-const QString SyncClient::ObjectPath = QStringLiteral("/org/konedrive/Accounts");
-const QString SyncClient::InterfaceName = QStringLiteral("org.konedrive.Files");
+const QString SyncClient::ServiceName = QStringLiteral("io.github.kartas39.K1Drive.Daemon");
+const QString SyncClient::ObjectPath = QStringLiteral("/io/github/kartas39/K1Drive/Accounts");
+const QString SyncClient::InterfaceName = QStringLiteral("io.github.kartas39.K1Drive.Files");
 
 namespace
 {
@@ -132,7 +132,7 @@ QDBusPendingCall sent(const QDBusConnection &bus, const QDBusMessage &call, int 
 {
     if (!bus.isConnected()) {
         return QDBusPendingCall::fromError(
-            QDBusError(QDBusError::Disconnected, i18nc("@info the reason a call to KOneDrive failed", "there is no session bus, so KOneDrive was not asked")));
+            QDBusError(QDBusError::Disconnected, i18nc("@info the reason a call to K1Drive failed", "there is no session bus, so K1Drive was not asked")));
     }
     return bus.asyncCall(call, timeout);
 }
@@ -355,4 +355,4 @@ void SyncClient::start(Operation operation, const QStringList &paths, const QStr
     });
 }
 
-} // namespace konedrive
+} // namespace k1drive

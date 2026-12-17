@@ -22,13 +22,13 @@ using namespace testsupport;
 
 namespace
 {
-const QStringList Cloud{QStringLiteral(":/konedrive/overlays/online-only.svg")};
-const QStringList Syncing{QStringLiteral(":/konedrive/overlays/syncing.svg")};
-const QStringList CheckOutline{QStringLiteral(":/konedrive/overlays/locally-available.svg")};
-const QStringList CheckFilled{QStringLiteral(":/konedrive/overlays/kept-on-device.svg")};
-const QStringList CheckHalf{QStringLiteral(":/konedrive/overlays/partly-kept.svg")};
-const QStringList CloudHalf{QStringLiteral(":/konedrive/overlays/partly-kept-online-only.svg")};
-const QStringList Error{QStringLiteral(":/konedrive/overlays/upload-blocked.svg")};
+const QStringList Cloud{QStringLiteral(":/k1drive/overlays/online-only.svg")};
+const QStringList Syncing{QStringLiteral(":/k1drive/overlays/syncing.svg")};
+const QStringList CheckOutline{QStringLiteral(":/k1drive/overlays/locally-available.svg")};
+const QStringList CheckFilled{QStringLiteral(":/k1drive/overlays/kept-on-device.svg")};
+const QStringList CheckHalf{QStringLiteral(":/k1drive/overlays/partly-kept.svg")};
+const QStringList CloudHalf{QStringLiteral(":/k1drive/overlays/partly-kept-online-only.svg")};
+const QStringList Error{QStringLiteral(":/k1drive/overlays/upload-blocked.svg")};
 } // namespace
 
 class OverlayPluginTest : public QObject
@@ -46,7 +46,7 @@ private Q_SLOTS:
     void initTestCase()
     {
         QStandardPaths::setTestModeEnabled(true);
-        QPluginLoader loader(QStringLiteral(KONEDRIVE_OVERLAY_PLUGIN));
+        QPluginLoader loader(QStringLiteral(K1DRIVE_OVERLAY_PLUGIN));
         m_plugin = qobject_cast<KOverlayIconPlugin *>(loader.instance());
         QVERIFY2(m_plugin, qPrintable(loader.errorString()));
     }
@@ -55,7 +55,7 @@ private Q_SLOTS:
     void foundWhereDolphinLooks()
     {
         const QList<KPluginMetaData> plugins = KPluginMetaData::findPlugins(QStringLiteral("kf6/overlayicon"), {}, KPluginMetaData::AllowEmptyMetaData);
-        const QString built = QFileInfo(QStringLiteral(KONEDRIVE_OVERLAY_PLUGIN)).canonicalFilePath();
+        const QString built = QFileInfo(QStringLiteral(K1DRIVE_OVERLAY_PLUGIN)).canonicalFilePath();
         KPluginMetaData ours;
         for (const KPluginMetaData &plugin : plugins) {
             if (QFileInfo(plugin.fileName()).canonicalFilePath() == built) {
@@ -63,7 +63,7 @@ private Q_SLOTS:
             }
         }
         QVERIFY2(ours.isValid(), "kf6/overlayicon does not list the built plugin");
-        QCOMPARE(ours.pluginId(), QStringLiteral("konedriveoverlay"));
+        QCOMPARE(ours.pluginId(), QStringLiteral("k1driveoverlay"));
         QCOMPARE(qobject_cast<KOverlayIconPlugin *>(QPluginLoader(ours.fileName()).instance()), m_plugin);
     }
 
@@ -142,7 +142,7 @@ private Q_SLOTS:
         QTest::newRow("an upload value we do not know: the state's emblem") << QByteArray("hydrated") << QByteArray("later") << CheckFilled;
     }
 
-    /// `user.konedrive.sync` wins over the state and the pin (every item
+    /// `user.k1drive.sync` wins over the state and the pin (every item
     /// here is pinned) while it is there.
     void emblemWhileWaitingToUpload()
     {
@@ -301,10 +301,10 @@ private Q_SLOTS:
     }
 
     /// Emblems come from the file's attribute, not from the daemon: with no
-    /// konedrived on the bus at all, they are still drawn.
+    /// k1drived on the bus at all, they are still drawn.
     void emblemsNeedNoDaemon()
     {
-        QVERIFY(!QDBusConnection::sessionBus().interface()->isServiceRegistered(QStringLiteral("org.konedrive.Daemon")));
+        QVERIFY(!QDBusConnection::sessionBus().interface()->isServiceRegistered(QStringLiteral("io.github.kartas39.K1Drive.Daemon")));
         Tree tree;
         QVERIFY(tree.root(QStringLiteral("OneDrive")));
         QVERIFY(tree.file(QStringLiteral("OneDrive/doc.bin"), "online-only"));
@@ -331,12 +331,12 @@ private Q_SLOTS:
         // As the daemon does it: fsetxattr on its own descriptor.
         const int fd = ::open(native(doc).constData(), O_RDONLY | O_CLOEXEC);
         QVERIFY(fd >= 0);
-        QCOMPARE(::fsetxattr(fd, "user.konedrive.state", "hydrated", 8, 0), 0);
+        QCOMPARE(::fsetxattr(fd, "user.k1drive.state", "hydrated", 8, 0), 0);
         ::close(fd);
         QTRY_COMPARE(changed.count(), 2);
         QCOMPARE(changed.at(1).at(1).toStringList(), CheckOutline);
 
-        QVERIFY(removeAttribute(doc, "user.konedrive.state"));
+        QVERIFY(removeAttribute(doc, "user.k1drive.state"));
         QTRY_COMPARE(changed.count(), 3);
         QCOMPARE(changed.at(2).at(1).toStringList(), QStringList());
     }
@@ -367,7 +367,7 @@ private Q_SLOTS:
         QCOMPARE(overlays(doc), Cloud);
 
         QSignalSpy changed(m_plugin, &KOverlayIconPlugin::overlaysChanged);
-        QVERIFY(removeAttribute(tree.path(QStringLiteral("OneDrive")), "user.konedrive.root"));
+        QVERIFY(removeAttribute(tree.path(QStringLiteral("OneDrive")), "user.k1drive.root"));
         QTRY_COMPARE(changed.count(), 1);
         QCOMPARE(changed.at(0).at(0).toUrl(), url(doc));
         QCOMPARE(changed.at(0).at(1).toStringList(), QStringList());

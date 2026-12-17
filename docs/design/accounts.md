@@ -1,6 +1,6 @@
 # Several accounts
 
-`konedrived` holds several accounts at once, OneDrive or Google Drive
+`k1drived` holds several accounts at once, OneDrive or Google Drive
 ([google-drive.md](google-drive.md)), each with its own sign-in and its own folder.
 This document says what an account is, where its files are, what keeps two accounts apart, and how
 an account is added and removed. One folder's sync is in [sync.md](sync.md), the mount in
@@ -34,9 +34,9 @@ D-Bus API, the window and the tray in [desktop.md](desktop.md).
 The id names the account's D-Bus object, its state directory and its Places entry; nobody types
 it. The label starts as the account's email (§8.2) and can be renamed. It is 1 to 40 characters,
 with no `/` or control character, unique whatever the case, and never 12 hexadecimal digits, so it
-is never taken for an id. The rule of the label itself is `konedrive_dbus::account_label`; whether
+is never taken for an id. The rule of the label itself is `k1drive_dbus::account_label`; whether
 another account has it is the configuration's to say (`config::check_label`). The daemon, the
-window and `konedrivectl` each put what is wrong into their own words. Nothing on disk is named
+window and `k1drivectl` each put what is wrong into their own words. Nothing on disk is named
 after it. The drive is recorded at the first
 sign-in or the first read of the drive's id, and never changes.
 
@@ -47,13 +47,13 @@ Accounts keep the order in which they were added, in every list.
 ### 3.1 The parts
 
 ```text
-konedrived
+k1drived
  ├─ ConfigStore ────── config.toml: one owner, one lock, every change through it
  ├─ Registry ───────── the accounts' folders as they see each other; the hold's settings
  │                     and the machine's conditions, told to every account
  ├─ ProxyResolver ──── the proxy every connection of every account goes through (§12)
- ├─ AccountManager ─── /org/konedrive/Accounts: Accounts, Files, ObjectManager
- │    └─ Account <id> ── /org/konedrive/Accounts/<id>: Account and the folder's interfaces
+ ├─ AccountManager ─── /io/github/kartas39/K1Drive/Accounts: Accounts, Files, ObjectManager
+ │    └─ Account <id> ── /io/github/kartas39/K1Drive/Accounts/<id>: Account and the folder's interfaces
  │         ├─ AccountService  sign-in, tokens, its secret, its drive, its mode
  │         └─ SyncService     its folder: registration, mount, sync, pins, thumbnails, Baloo
  └─ watchers ───────── the network, and power and metering
@@ -69,12 +69,12 @@ its own folder ([sync.md](sync.md) §9).
 Every object a client may call is on the bus before the bus name is claimed
 (`daemon/startup.rs`):
 
-1. The daemon stops if `org.konedrive.Daemon` has an owner, or if another daemon holds
+1. The daemon stops if `io.github.kartas39.K1Drive.Daemon` has an owner, or if another daemon holds
    `config.toml.lock`. It keeps the lock while it runs: two daemons would run the same accounts.
-2. `config.toml` is loaded, and keys of an older layout move (§4.1).
+2. `config.toml` is loaded (§4.1).
 3. Each account is loaded in file order: its session is restored, and its folder taken up but not
    brought up yet. `Folder.State` reads `waiting`.
-4. Every object is exported. Only then is `org.konedrive.Daemon` claimed.
+4. Every object is exported. Only then is `io.github.kartas39.K1Drive.Daemon` claimed.
 5. Every folder is brought up, one after another: mounted, and its sync started. A panic in one
    leaves that folder down, saying so, and the next is brought up all the same.
    Beside it, this configuration's secrets are deleted from the store not in use (§9), then what
@@ -84,7 +84,7 @@ Every object a client may call is on the bus before the bus name is claimed
 
 ### 3.3 Which account a path belongs to
 
-The calls of `org.konedrive.Files` take a path, because Dolphin and `konedrivectl` know a path, not
+The calls of `io.github.kartas39.K1Drive.Files` take a path, because Dolphin and `k1drivectl` know a path, not
 an account (`AccountManager::route`). The account is the one whose folder is a component prefix of
 the path. The path's directory part is resolved first, through `..` and symbolic links such as
 `/home` to `/var/home`; when it cannot be, the path as given counts if it has no `.` or `..`. The
@@ -100,8 +100,6 @@ a failure in a later account leaves what the earlier ones did.
 ### 4.1 `config.toml`
 
 ```toml
-config_version = 2
-
 [[accounts]]
 id = "3f9a1c0e5b7d"
 label = "ann@contoso.com"
@@ -114,14 +112,15 @@ tenant = "contoso.onmicrosoft.com"                    # absent: common
 
 [accounts.root]                 # absent while the account has no folder
 path = "/home/ann/OneDrive"
-id = "1c2e4f5a-0b3c-4d5e-8f60-71829a3b4c5d"   # the folder's user.konedrive.root
+id = "1c2e4f5a-0b3c-4d5e-8f60-71829a3b4c5d"   # the folder's user.k1drive.root
 source = "onedrive"
 baloo_excluded = true
 ```
 
 `service` is the cloud service the account is at: `onedrive` or `google-drive`
-([cloud-services.md](cloud-services.md) §8.1). An account written without it reads as `onedrive`,
-and has it from the next write on. A folder's `source` is its account's `service`. A Google Drive
+([cloud-services.md](cloud-services.md) §8.1). A folder's `source` is its account's `service`.
+`id`, `label`, `mode` and `service` are in every account, and every key of `[accounts.root]` in
+its folder: a file without one is not read. A Google Drive
 account keeps `client_id` and never a `tenant` ([google-drive.md](google-drive.md) §4). The other keys are absent until set (`config/model.rs`), and each
 is described where it is used:
 
@@ -131,13 +130,13 @@ is described where it is used:
 - in an account: `ignore` and `machine_name` ([writes.md](writes.md) §3, §5), `thumbnails`,
   `free_space_reserve_gb` ([pinning.md](pinning.md) §3), `paused_until`, `read_only_wanted`
   ([writes.md](writes.md) §2.3);
-- in `[accounts.root]`: a missing `source` reads as `local`, and such a folder is never brought up.
+- in `[accounts.root]`: a `source` that is not the account's `service` is kept as written, and
+  such a folder is never brought up.
 
-At the start, keys of an older layout move: an account's own hold settings to the top, the
-strictest winning, and a top-level `client_id` to the accounts (§8.1). A file with no
-`config_version`, or with `1`, is read as version 2: what version 2 does not know is ignored, and
-such a file has no account. The file is written whole, mode `0600`, so comments and unknown keys
-are lost at the next write.
+A key this version does not know is ignored. A file an earlier release wrote is made today's
+once, at the start, before it is read (`config/old_config.rs`): the one place that knows an
+earlier format. 0.2.x and 0.3.x wrote no `service`, and their accounts get `onedrive`. The file is
+written whole, mode `0600`, so comments and unknown keys are lost at the next write.
 
 ### 4.2 One owner
 
@@ -145,9 +144,8 @@ are lost at the next write.
 writes the result atomically, under one lock. A refused change, or one that changes nothing, writes
 nothing. A check and the write it allows are one step, which the identity guard relies on (§6.2).
 
-**What cannot be read is never overwritten.** A file that cannot be parsed, has a bad
-`config_version`, or was written by a newer version *poisons* the store for the life of the
-process. No account is loaded, every write is
+**What cannot be read is never overwritten.** A file that cannot be read or parsed *poisons* the
+store for the life of the process. No account is loaded, every write is
 refused, and `Accounts.LastError` names the file and the reason.
 
 **Validation at load.** Accounts are checked in file order, and nothing is rewritten:
@@ -165,13 +163,13 @@ refused, and `Accounts.LastError` names the file and the reason.
 
 | What | Where |
 |---|---|
-| The configuration | `~/.config/konedrive/config.toml` |
-| The store | `$XDG_STATE_HOME/konedrive/accounts/<id>/fuse.sqlite` |
+| The configuration | `~/.config/k1drive/config.toml` |
+| The store | `$XDG_STATE_HOME/k1drive/accounts/<id>/fuse.sqlite` |
 | Cached profile, quota, last token's scopes and drive | `…/accounts/<id>/account.json` |
 | The folder, as `config.toml` records it | `…/accounts/<id>/folder.toml` (§4.4) |
 | Refresh token | the secret store: the Secret Service, or `…/accounts/<id>/refresh-token` (§4.4, §9) |
-| The manual proxy's password | the secret store: the Secret Service, or `$XDG_STATE_HOME/konedrive/proxy-passwords/<key>` (§9, §12) |
-| The folder's root id and drive | `user.konedrive.root`, `user.konedrive.drive` (§6.3) |
+| The manual proxy's password | the secret store: the Secret Service, or `$XDG_STATE_HOME/k1drive/proxy-passwords/<key>` (§9, §12) |
+| The folder's root id and drive | `user.k1drive.root`, `user.k1drive.drive` (§6.3) |
 | Thumbnails | the freedesktop cache, keyed by file URI |
 
 `accounts/<id>/` has mode `0700`, and goes whole when the account is removed. Losing the store
@@ -181,8 +179,8 @@ loses no file; what goes with it is in D36.
 
 Each account's refresh token is kept in the secret store `config.toml` names (§9), under the
 account's id (`account/secret.rs`). In the Secret Service it is an item of its own, with the
-attributes `application=konedrive`, `kind=account-refresh-token` and `account=<id>`, labelled
-"KOneDrive: <email>", or "KOneDrive refresh token" while the email is not known. In files it is
+attributes `application=k1drive`, `kind=account-refresh-token` and `account=<id>`, labelled
+"K1Drive: <email>", or "K1Drive refresh token" while the email is not known. In files it is
 `accounts/<id>/refresh-token`, and goes with that directory. The access token stays in the
 daemon's memory.
 
@@ -221,12 +219,12 @@ changes. The files in its folder stay.
 
 ## 5. On the bus
 
-The interfaces are under `org.konedrive.`, and their members are in [desktop.md](desktop.md) §2.
+The interfaces are under `io.github.kartas39.K1Drive.`, and their members are in [desktop.md](desktop.md) §2.
 
-- `/org/konedrive/Accounts`: `Accounts` and `Files`, and `DevTools` in a development build. It is
+- `/io/github/kartas39/K1Drive/Accounts`: `Accounts` and `Files`, and `DevTools` in a development build. It is
   also an `org.freedesktop.DBus.ObjectManager`, which announces the account objects for tools such
-  as `busctl`. konedrive's own clients follow `Accounts.List`.
-- `/org/konedrive/Accounts/<id>`, one per account: `Account`, `Folder`, `Transfers`,
+  as `busctl`. K1Drive's own clients follow `Accounts.List`.
+- `/io/github/kartas39/K1Drive/Accounts/<id>`, one per account: `Account`, `Folder`, `Transfers`,
   `UploadQueue`, `Conflicts`, `LocalScan` and `ActivityLog`, and `TokenExport` in a development
   build.
 
@@ -275,7 +273,7 @@ not.
   another account's folder, whether that one is up, held back or only recorded. Resolved paths are
   compared by component, and directories by device and inode. Every registration holds the
   registry's lock from this check to its end, so two cannot both pass it.
-- **A folder remembers its drive.** The folder's directory carries `user.konedrive.drive`, written
+- **A folder remembers its drive.** The folder's directory carries `user.k1drive.drive`, written
   once the drive is known, where it carries none. A folder with our root id may be registered again
   without being empty (§7.1). So that no account takes over another's forgotten folder, one that
   carries another drive than the account's (any drive, for an account with none recorded) is
@@ -298,10 +296,10 @@ refused, before anything is touched, in this order:
 6. the folder is no directory, a symbolic link, or on a filesystem that fails the probe:
    `Unsupported`; it is not empty and has no root id of ours: `NotEmpty`.
 
-**The probe** (`konedrive_fs::probe`) checks that the filesystem keeps a sparse size and a `user.*`
+**The probe** (`k1drive_fs::probe`) checks that the filesystem keeps a sparse size and a `user.*`
 extended attribute, on one nameless file. A folder that has our root id is not probed again.
 
-**The root id** is a random UUID in `user.konedrive.root`. A folder keeps the one it has, so that a
+**The root id** is a random UUID in `user.k1drive.root`. A folder keeps the one it has, so that a
 registration made again after a failure, a Forget or a restart names the same folder.
 
 The folder then comes up: kept out of Baloo ([desktop.md](desktop.md) §9), marked with the drive,
@@ -325,18 +323,18 @@ registration that fails leaves nothing recorded.
 ### 8.1 The app registration
 
 Each account signs in with an app registration in Microsoft Entra, at
-`https://login.microsoftonline.com/<tenant>/oauth2/v2.0/`. The flow is `konedrive-oauth`'s (PKCE,
+`https://login.microsoftonline.com/<tenant>/oauth2/v2.0/`. The flow is `k1drive-oauth`'s (PKCE,
 the loopback listener, the token endpoint, device codes, the token manager); Microsoft's values, the
-authority, the scopes and what a granted scope says, are `konedrive-onedrive`'s `sign_in`
-([cloud-services.md](cloud-services.md) §3.3). konedrive ships its own (`DEFAULT_CLIENT_ID`) at
+authority, the scopes and what a granted scope says, are `k1drive-onedrive`'s `sign_in`
+([cloud-services.md](cloud-services.md) §3.3). K1Drive ships its own (`DEFAULT_CLIENT_ID`) at
 `common`, so signing in needs nothing from the user. An account added with a registration of its own
 keeps it as `client_id` and `tenant` (absent: `common`), and every sign-in and refresh uses it. A
 refresh token is bound to the client ID it was made for.
 
 A client ID is a GUID. A tenant is letters, digits, `.` and `-`: a tenant ID, a domain,
 `organizations` or `consumers`; empty, or `common` in any case, is `common`. A tenant needs a client
-ID. Two empty strings, or `DEFAULT_CLIENT_ID` at `common`, mean konedrive's own. The rule is
-`konedrive_dbus::app_registration`: the daemon refuses what breaks it, and the window says so as it
+ID. Two empty strings, or `DEFAULT_CLIENT_ID` at `common`, mean K1Drive's own. The rule is
+`k1drive_dbus::app_registration`: the daemon refuses what breaks it, and the window says so as it
 is typed, each in its own words.
 
 **A change** (`Account.SetAppRegistration`) answers the URL of a sign-in with the new registration;
@@ -367,7 +365,7 @@ for a new account, with that registration (§8.1) and the mode the user chose (�
 number and the URL to open; `Accounts.SignInWithDeviceCode`, with the same arguments, answers a
 number and a device code (§8.4). `Accounts.SignInToService(service, client_id, client_secret,
 mode)` does the same for the account of another service: for `google-drive`, with the person's
-own client and its secret ([google-drive.md](google-drive.md) §7.4). The window asks the mode first; `konedrivectl account add` needs
+own client and its secret ([google-drive.md](google-drive.md) §7.4). The window asks the mode first; `k1drivectl account add` needs
 `--mode`. `SignIn` is refused `InvalidArgs` for what is no app registration or mode, and `Failed`
 when `config.toml` cannot be read or the listener cannot be bound.
 
@@ -429,7 +427,7 @@ seconds the code works; where no sign-in is needed, empty strings and 0.
 
 The daemon asks `<authority>/devicecode` for the code with the scopes the sign-in in the browser
 would ask, then polls `<authority>/token` at the interval Microsoft gives
-(`konedrive_oauth::device_code`): slower when asked to slow down, and up to a minute apart while
+(`k1drive_oauth::device_code`): slower when asked to slow down, and up to a minute apart while
 Microsoft cannot be reached. The tokens it ends with go where the browser's go: the drive checks
 (§6.2), then the account made (§8.2), the mode (§10) or the registration (§8.1). A code that
 expires, a sign-in the person declined, or any other refusal ends the sign-in with `LastError`, or
@@ -446,8 +444,8 @@ The refresh tokens (§4.4) and the manual proxy's password (§12) are kept in on
 `config.toml`'s `secret_store` says (`account/secret.rs`):
 
 - `secret-service`, the default, and what a missing key means: the desktop's own, over the session
-  bus: KWallet, GNOME Keyring. With none on the bus, a sign-in is refused, and why says to switch
-  to files;
+  bus: KWallet, GNOME Keyring. With none on the bus at a start, the accounts wait for it (§9.1),
+  and a sign-in is refused meanwhile, saying to open the wallet or switch to files;
 - `files`: a file for each secret, in the state directory (`account/secret_file_store.rs`): an
   account's token is `accounts/<id>/refresh-token`, and the manual proxy's password is
   `proxy-passwords/<key>`, one file for each login, `<key>` the SHA-256 of the proxy's address
@@ -464,16 +462,16 @@ named at the moment it is needed.
 load and are shown, signed out, but no secret is read from either store, none is stored, and
 nothing is deleted from either: no clean-up of the store not in use, none of the tokens no account
 owns, and `Accounts.Remove` is refused before its first step. `Accounts.SecretStore` is the value
-as it is, and `Accounts.LastError` and `konedrivectl status` say what to do:
+as it is, and `Accounts.LastError` and `k1drivectl status` say what to do:
 `secret_store = "file" in config.toml is not known: choose the store your sign-ins are in:
-konedrivectl settings secret-store files on a machine without a desktop, or secret-service on a
+k1drivectl settings secret-store files on a machine without a desktop, or secret-service on a
 desktop`. A switch from there asks the store it goes to whether it answers, as every
 switch does (step 1 below), then writes it and nothing else: no store was in use, so none is
 cleared and no account signed out. The accounts and the proxy's password are then
 read from the store named, as at a start, and the next start clears the other.
 
 `Accounts.SetSecretStore` takes `secret-service` or `files`, through
-`konedrivectl settings secret-store`; `Accounts.SecretStore` says which is set. The same store
+`k1drivectl settings secret-store`; `Accounts.SecretStore` says which is set. The same store
 changes nothing. The running daemon's store changes only so: a `config.toml` that says another
 meanwhile, edited by hand or written by a switch whose write failed after the rename, is written
 back with the store in use at the next write of the file. Another, under `changing` (`daemon/manager/secret_store_switch.rs`):
@@ -528,6 +526,54 @@ both stores, and keep `accounts/<id>/`, the record of it, until it is gone from 
 A proxy password of a login no longer kept that a failed clean-up left in the Secret Service
 stays there: the person's own password, in their own wallet, after two failures in a row.
 
+### 9.1 Before the wallet
+
+At login the daemon may start before the Secret Service is on the session bus: KWallet's comes
+when the person opens it. So the start asks the store first what of it is missing
+(`SecretStore::missing`), and asks nothing else of a store that is missing. Files never are. Of
+the Secret Service, none of the questions starts it:
+
+- **The store**, when `org.freedesktop.secrets` has no owner and the bus cannot start one for it
+  (`ListActivatableNames`, as for GNOME Keyring). One the bus can start is asked nothing more: it
+  makes its default collection when one is first needed.
+- **Its default collection**, when the owner's alias `default` is no collection (`/`), as
+  KWallet's before any wallet is made. Then only the restore of an account that was signed in
+  (its `account.json` is there) waits for the collection that may keep its sign-in. The account is
+  shown signed out meanwhile, as on any start that finds no sign-in kept, with nothing of its
+  cache, and nothing of it is refused. Every other account is restored as at any start, and the
+  rest of the start goes on. A sign-in, a new account's or one of those, goes on as with any store:
+  `SecretStore::exists` finds no secret, and the store makes the collection when the token is
+  stored, with its own prompt. When a collection is the default one, each account signed out
+  with its `account.json` there is restored as at a start.
+
+The move from KOneDrive, which runs before the daemon, waits for the wallet itself when it has a
+sign-in to move ([packaging.md](packaging.md) §8.6).
+
+When the store is missing (`daemon/manager/secret_service_wait.rs`):
+
+- each account loads waiting: `Account.State` is `waiting-for-secret-service`, and
+  `Folder.Overall` is `offline` for the reason of the same spelling. Its name, email and quota are
+  `account.json`'s, which needs no store, and go if the wait ends signed out. Its folder comes up
+  as at any start, the files already on the device there; nothing syncs, as for an account not
+  signed in;
+- a sign-in, a new account's too, a sign-out, a switch of the mode, a change of the app
+  registration, a token export and `Accounts.Remove` are refused: `waiting for the system's
+  wallet, where the sign-ins are kept: open the wallet, or keep the secrets in files (k1drivectl
+  settings secret-store files)`. `Accounts.SetSecretStore` is not: a switch to files signs the
+  accounts out, which ends their wait. The window offers none of them meanwhile: no Sign In, and
+  the app registration's Change… and Disconnect This Account… are turned off;
+- the manual proxy's password is not read, and the start's clean-ups (§4.4, "The store not in
+  use") do not run.
+
+The daemon waits for the name's owner (`NameOwnerChanged`) and for a collection the owner makes
+or changes (`CollectionCreated`, `CollectionChanged`), which may be its default one now, with no
+bound; it listens first, then asks again at each, so that a change between the two is not
+missed. When the store comes, with no restart and under `changing`, each account still waiting is
+restored as at a start, then the proxy's password is read and the clean-ups run; a store that
+comes with no default collection defers the restore of the accounts signed in, as above. A
+folder that was up starts syncing, as after a sign-in. An account a switch to files signed out
+meanwhile is left as it is.
+
 ## 10. The mode
 
 Every account has a mode, `read-only` or `read-write`, in `config.toml`. A new account has the one
@@ -563,13 +609,13 @@ The account's side (`account/mode.rs`):
 
 ## 11. The clients
 
-The window, the tray and `konedrivectl`'s choice of account are in [desktop.md](desktop.md) §3 to
+The window, the tray and `k1drivectl`'s choice of account are in [desktop.md](desktop.md) §3 to
 §5.
 
 ## 12. The proxy
 
 One setting for the whole app, beside the hold's, set in the window's Settings and with
-`konedrivectl settings proxy`:
+`k1drivectl settings proxy`:
 
 - `system`, the default: what the system's settings say for each host;
 - `none`: every connection goes direct;
@@ -584,10 +630,10 @@ takes them again; `none` keeps the address and forgets the login, its user name 
 so that no password is left behind for a proxy no longer used: the user name goes from
 `config.toml`, and the password from the secret store once the connections go direct. A password
 the secret store cannot delete stays there, with a warning in the journal. In the Secret Service it
-is removed by hand in KWallet Manager or Seahorse: the item "KOneDrive: the proxy's password" whose
+is removed by hand in KWallet Manager or Seahorse: the item "K1Drive: the proxy's password" whose
 `proxy` and `user` attributes are the forgotten login's, since every proxy password has that label.
 The login it belonged to is forgotten, and no later choice deletes it. The password is the secret
-store's alone (§9): in the Secret Service, an item with `application=konedrive`,
+store's alone (§9): in the Secret Service, an item with `application=k1drive`,
 `kind=proxy-password`, `proxy=<address>` and `user=<user name>` (`daemon/manager/manual_proxy.rs`);
 in files, `proxy-passwords/<key>`. It comes in as an argument of `SetManualProxy`, and is never in
 `config.toml`, a property, a signal, the journal or a refusal. A value that cannot be read, or
@@ -609,7 +655,7 @@ secret store that has none, or cannot be read, leaves it so, with a warning. The
 account's: the cleanup of tokens no account owns (§4.4) passes it by. A switch of the secret store
 deletes it, and it is given again (§9).
 
-The crate `konedrive-proxy` holds the parts. The daemon has one of each, made at the start; every
+The crate `k1drive-proxy` holds the parts. The daemon has one of each, made at the start; every
 connection of the daemon is made through them, and the window makes none to the network.
 
 - **`ProxyResolver`**: the setting, and what the system said for each host lately; it answers
@@ -628,7 +674,7 @@ connection of the daemon is made through them, and the window makes none to the 
 **The system's settings.** The desktop portal is asked, on the session bus, with
 `org.freedesktop.portal.ProxyResolver.Lookup` for `scheme://host:port/` only: a path or a query
 may hold a token. The question waits at most 5 s. The answer for a host is kept 60 s, and
-forgotten at a change of setting. The first entry KOneDrive can use is taken: `direct://`,
+forgotten at a change of setting. The first entry K1Drive can use is taken: `direct://`,
 `http://`, `https://`, `socks://`, `socks5://` or `socks5h://`, with the scheme's own port when it
 names none. `socks4://` and another scheme are skipped. An entry's login
 (`scheme://user:password@host:port`, as GNOME's resolver puts the one of its settings) is given to
@@ -646,12 +692,12 @@ request to its host (#209). A change of setting renews it at once, the new socke
 
 ## 13. The check for a new version
 
-The daemon asks GitHub for KOneDrive's latest release as it starts, then once a day, and an hour
+The daemon asks GitHub for K1Drive's latest release as it starts, then once a day, and an hour
 later when it did not answer, through its `HttpClient` and so through the proxy set; nothing is
 downloaded. The check cannot be turned off: it is one request a day, and each release is told
 once. A release newer than the daemon's own version is `Accounts.NewerRelease` (its version and
 its page). The window tells it once as a notification and in its sidebar
-([desktop.md](desktop.md) §4); `konedrivectl status` says it on a line of its own. The daemon of a
+([desktop.md](desktop.md) §4); `k1drivectl status` says it on a line of its own. The daemon of a
 test asks nothing (`Options::latest_release`); the check ends with the accounts manager.
 
 ## 14. Known limits

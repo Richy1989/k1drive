@@ -1,0 +1,18 @@
+[Unit]
+Description=K1Drive daemon
+
+[Service]
+Type=dbus
+BusName=io.github.kartas39.K1Drive.Daemon
+ExecStart=%h/.local/bin/k1drived
+Restart=on-failure
+# The daemon leaves with a failure when a task it cannot work without is gone.
+# Each start brings every folder up again, so a
+# failure that comes back at every start is tried every few seconds, not in a
+# tight loop.
+RestartSec=5
+# Deliberately an order of magnitude clear of anything the daemon can plausibly need, rather
+# than systemd's default of 1024.
+LimitNOFILE=16384
+# No [Install]: k1drived-login.service starts the daemon at login, and a client's call through
+# D-Bus at any time.

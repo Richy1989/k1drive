@@ -13,7 +13,7 @@
 #
 # - the generated C++ of the Dolphin plugins (dolphin/src/generated/) is what
 #   the catalogue of sentences gives now, and every code has its words there
-#   (crates/konedrive-text; docs/developing.md, "A new reason or refusal"). The
+#   (crates/k1drive-text; docs/developing.md, "A new reason or refusal"). The
 #   C++ build does not run cargo, so nothing else sees a catalogue changed
 #   without its generated files.
 name: Structure
@@ -72,7 +72,7 @@ jobs:
       - name: Check the doc comments, their links and every other warning of rustdoc
         env:
           RUSTDOCFLAGS: "-D warnings"
-        run: cargo doc --locked --workspace --exclude konedrive-window --no-deps --document-private-items
+        run: cargo doc --locked --workspace --exclude k1drive-window --no-deps --document-private-items
 
   generated-texts:
     runs-on: ubuntu-latest
@@ -103,4 +103,4 @@ jobs:
       # The catalogue against the codes, and the generated files in git
       # against what the generator writes now.
       - name: Check the sentences and the generated files
-        run: cargo test -p konedrive-text --locked
+        run: cargo test -p k1drive-text --locked

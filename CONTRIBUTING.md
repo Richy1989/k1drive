@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for looking at KOneDrive. It is a beta, so expect things to move.
+Thanks for looking at K1Drive. It is a beta, so expect things to move.
 
 ## Before you start
 
@@ -28,8 +28,8 @@ works: [docs/design/](docs/design/README.md).
 2. `scripts/check-structure.sh`
 3. `RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps --document-private-items`
 4. If `dolphin/` changed: its tests, with `ctest` ([how](docs/developing.md#the-dolphin-plugins)).
-5. If a sentence in `crates/konedrive-text` changed, write the generated C++ again and commit
-   it: `KONEDRIVE_UPDATE_GENERATED=1 cargo test -p konedrive-text`
+5. If a sentence in `crates/k1drive-text` changed, write the generated C++ again and commit
+   it: `K1DRIVE_UPDATE_GENERATED=1 cargo test -p k1drive-text`
    ([why](docs/developing.md#a-new-reason-or-refusal)).
 6. If the mount, the steps, the listing or a folder's sync tasks changed: the VM suite,
    `tests/fuse-probe/run.sh` ([how](docs/developing.md#the-vm-suite)).
@@ -60,25 +60,25 @@ comment that says what it holds. These rules hold for every change:
    file of 1,200. Split a file when it holds two subjects.
 2. **No tests in a source file.** The unit tests of `x.rs` go in `x/tests.rs`, or in `x/tests/`
    by topic. Integration tests go in `crates/*/tests/`.
-3. **Layers.** In `crates/konedrived/src`, a directory uses only the directories before it in
+3. **Layers.** In `crates/k1drived/src`, a directory uses only the directories before it in
    this order: `config`, `account`, `folder`, `conditions`, `status`, `content_source`, `local`,
    `sync_parts`, `mount`, `folder_steps`, `cloud_steps`, `listing`, `desktop`, `upload_queue`,
    `sync_plan_task`, `sync_tasks`, `account_folder`, `daemon`, `sentences`, `dbus`. `listing`
    does not use `cloud_steps`. A lower directory reaches a higher one through a trait.
-4. **One D-Bus interface, one file** in `crates/konedrived/src/dbus/`, named like its XML in
+4. **One D-Bus interface, one file** in `crates/k1drived/src/dbus/`, named like its XML in
    `dbus/`.
 5. **Every `impl SyncService` is in `account_folder/`.** The directories before it do not know
    `SyncService`.
 6. **The guard**, `scripts/check-structure.sh`, checks rules 1–3, 7 and 8 on every pull request.
 7. **Locks.** Take a `std::sync` lock through `crate::panic::lock`, `read` or `write` in
-   `konedrived`, or `crate::lock` in `konedrive-cloud`, `konedrive-oauth`, `konedrive-onedrive`
-   and `konedrive-proxy`, never with `.lock().unwrap()`. These go on after a holder of the lock
+   `k1drived`, or `crate::lock` in `k1drive-cloud`, `k1drive-oauth`, `k1drive-onedrive`
+   and `k1drive-proxy`, never with `.lock().unwrap()`. These go on after a holder of the lock
    panicked, so what runs under a lock must not leave data half-changed.
 8. **A module names its tests.** Below its module doc, a module lists the tests that check it
    alone, one `// test: <name>` line each, or says it has none.
 
-Test code is exempt from rules 3 and 7. `konedrive-cloud`, `konedrive-oauth`, `konedrive-onedrive` and
-`konedrive-tree` know nothing of the daemon; the compiler keeps that order. A technical limit you
+Test code is exempt from rules 3 and 7. `k1drive-cloud`, `k1drive-oauth`, `k1drive-onedrive` and
+`k1drive-tree` know nothing of the daemon; the compiler keeps that order. A technical limit you
 cannot remove gets an entry in [docs/limitations/](docs/limitations/README.md); what a change in the
 code could remove is an issue.
 

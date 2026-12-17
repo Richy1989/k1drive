@@ -704,7 +704,7 @@ daemon_killed_with_unsent_changes_sends_them_once_started_again() {
     wait_for 10 upload_queue_has_rows
     check_lacks "the changes wait" "$(daemon upload-queue-status)" "pending 0,"
     kill_service
-    tidy_folder
+    take_off_dead_mount
     check "the folder itself holds the content changed here, the daemon dead" "$($U cat "$F/edited.txt" "$F/made/new.txt")" 'changed heremade here'
     check "nothing was changed in OneDrive" "$(onedrive paths)" "docs docs/moved.txt edited.txt removed.txt renamed.txt"
     onedrive outage off > /dev/null
@@ -769,14 +769,14 @@ file_moved_out_of_the_folder_takes_its_content_and_leaves_onedrive() {
 }
 
 # `mv` copies a file's extended attributes with it, and the mount lists its own among them.
-file_moved_out_of_the_folder_carries_none_of_konedrives_attributes() {
+file_moved_out_of_the_folder_carries_none_of_k1drives_attributes() {
     begin_folder
     seed_file A R a.txt 'downloaded before it left'
     register_folder
     download a.txt
     $U sh -c "mkdir '$WORLD/out' && mv '$F/a.txt' '$WORLD/out/'"
     check "the file has its content where it went" "$($U cat "$WORLD/out/a.txt")" 'downloaded before it left'
-    check "and none of konedrive's attributes" "$($U python3 -c "import os,sys; print(sorted(a for a in os.listxattr(sys.argv[1]) if 'konedrive' in a))" "$WORLD/out/a.txt")" "[]"
+    check "and none of k1drive's attributes" "$($U python3 -c "import os,sys; print(sorted(a for a in os.listxattr(sys.argv[1]) if 'k1drive' in a))" "$WORLD/out/a.txt")" "[]"
 }
 
 # Create, edit, rename, move, a new directory and a removal, one after the other; then
@@ -865,7 +865,7 @@ file_writes() {
         file_that_is_not_downloaded_moved_into_new_directory_is_read_there \
         tree_moved_in_from_outside_is_uploaded \
         file_moved_out_of_the_folder_takes_its_content_and_leaves_onedrive \
-        file_moved_out_of_the_folder_carries_none_of_konedrives_attributes \
+        file_moved_out_of_the_folder_carries_none_of_k1drives_attributes \
         round_trip_leaves_onedrive_and_the_folder_alike; do
         folder_scenario $name
     done

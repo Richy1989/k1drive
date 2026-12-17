@@ -1,6 +1,6 @@
-// The KOneDrive service's unit, konedrived.service, in the user's systemd:
+// The K1Drive service's unit, k1drived.service, in the user's systemd:
 // starting it from the menu, as the window's Start Service does
-// (crates/konedrive-window/src/service_unit.rs).
+// (crates/k1drive-window/src/service_unit.rs).
 //
 // A start is four calls to systemd's manager on the session bus, sent in
 // order without waiting for each other: Subscribe, so that systemd says how
@@ -25,7 +25,7 @@
 #include <QString>
 #include <QTimer>
 
-namespace konedrive
+namespace k1drive
 {
 
 class ServiceUnit : public QObject
@@ -79,4 +79,4 @@ private:
     QTimer m_limit;
 };
 
-} // namespace konedrive
+} // namespace k1drive

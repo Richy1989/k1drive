@@ -5,26 +5,26 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use clap::{Parser, ValueEnum};
-use konedrived::config::{Config, DriveId};
+use k1drived::config::{Config, DriveId};
 use url::Url;
 
 use crate::guard::Caps;
 use crate::harness::{Options, GRAPH};
 
-/// Checks, against OneDrive itself, what konedrive's uploads assume of the service. It writes,
+/// Checks, against OneDrive itself, what k1drive's uploads assume of the service. It writes,
 /// so it runs only against a test account, and refuses to start unless every guard holds: the
 /// drive both tokens reach is --graph-test-drive and is in write_test_drive_ids; it has less than
 /// 1 GiB in use and fewer than 1000 items, unless --large-test-drive says it is a test account
-/// that holds more; every write stays in the run's own folder under /konedrive-write-test/,
+/// that holds more; every write stays in the run's own folder under /k1drive-write-test/,
 /// which the run makes and puts into the recycle bin at the end; at most 64 MiB per file,
 /// 200 MiB and 500 requests per run. See docs/design/writes.md §8.1.
 ///
 /// With --service google-drive it checks Google Drive's test account in the same way: the drive
 /// is --google-test-drive, the id of its My Drive root; every write stays in the run's own folder
-/// under konedrive-write-test in My Drive, which the run deletes at the end. The run signs in by
+/// under k1drive-write-test in My Drive, which the run deletes at the end. The run signs in by
 /// itself the first time. See docs/design/google-drive.md §9.4.
 #[derive(Debug, Parser)]
-#[command(name = "konedrive-write-test")]
+#[command(name = "k1drive-write-test")]
 pub struct Args {
     /// The service of the test account.
     #[arg(long, value_enum, default_value = "onedrive")]
@@ -33,10 +33,10 @@ pub struct Args {
     /// list it.
     #[arg(long, value_name = "ID", required_unless_present = "google_test_drive")]
     pub graph_test_drive: Option<String>,
-    /// A 0600 file holding the token `konedrivectl dev export-access-token --read-write` wrote.
+    /// A 0600 file holding the token `k1drivectl dev export-access-token --read-write` wrote.
     #[arg(long, value_name = "FILE", required_unless_present = "google_test_drive")]
     pub graph_token: Option<PathBuf>,
-    /// A 0600 file holding the token `konedrivectl dev export-access-token` wrote after the
+    /// A 0600 file holding the token `k1drivectl dev export-access-token` wrote after the
     /// account was switched back to read-only. Required unless --only names checks that do not
     /// use it.
     #[arg(long, value_name = "FILE", required_unless_present_any(["only", "google_test_drive"]))]
@@ -116,7 +116,7 @@ pub fn run_id() -> String {
     format!("run-{now}-{}", std::process::id())
 }
 
-/// A token file as `konedrivectl dev export-access-token` writes it: a private file
+/// A token file as `k1drivectl dev export-access-token` writes it: a private file
 /// ([`read_private`]) holding one token.
 pub fn read_token(path: &Path) -> Result<String, String> {
     let shown = path.display();

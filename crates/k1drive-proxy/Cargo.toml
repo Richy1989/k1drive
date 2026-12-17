@@ -1,0 +1,32 @@
+[package]
+name = "k1drive-proxy"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Which proxy each connection of K1Drive goes through, and the HTTP clients that follow it"
+
+[features]
+# Tests only: a small HTTP proxy, a small SOCKS5 proxy and a portal's proxy resolver, for the tests
+# of the crates that use this one. No build that ships has it.
+testing = []
+
+[dependencies]
+base64.workspace = true
+http.workspace = true
+# Which proxy the environment's variables name for a URL, `no_proxy` included.
+hyper-util = { workspace = true, features = ["client-proxy"] }
+percent-encoding.workspace = true
+reqwest.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+url.workspace = true
+zbus.workspace = true
+
+[dev-dependencies]
+k1drive-dbus = { path = "../k1drive-dbus", features = ["testing"] }
+k1drive-proxy = { path = ".", features = ["testing"] }
+wiremock.workspace = true
+
+[lints]
+workspace = true

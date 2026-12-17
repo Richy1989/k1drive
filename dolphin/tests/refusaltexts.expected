@@ -1,47 +1,47 @@
-keep|org.konedrive.Error.NotEmpty||Keeping “doc.bin” on this device failed: org.konedrive.Error.NotEmpty
-keep|org.konedrive.Error.NotEmpty|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Keeping “doc.bin” on this device failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-keep|org.konedrive.Error.Unsupported||Keeping “doc.bin” on this device failed: org.konedrive.Error.Unsupported
-keep|org.konedrive.Error.Unsupported|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Keeping “doc.bin” on this device failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-keep|org.konedrive.Error.InUse||“doc.bin” is open in another program, so its space cannot be freed right now. Close it there and try again.
-keep|org.konedrive.Error.InUse|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|“doc.bin” is open in another program, so its space cannot be freed right now. Close it there and try again.
-keep|org.konedrive.Error.NoRoot||The folder holding “doc.bin” is no longer registered with KOneDrive, so nothing was done with it.
-keep|org.konedrive.Error.NoRoot|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|The folder holding “doc.bin” is no longer registered with KOneDrive, so nothing was done with it.
-keep|org.konedrive.Error.NotManaged||“doc.bin” is not a OneDrive file: it is a file of your own in the sync folder, so there is nothing for KOneDrive to keep downloaded.
-keep|org.konedrive.Error.NotManaged|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|“doc.bin” is not a OneDrive file: it is a file of your own in the sync folder, so there is nothing for KOneDrive to keep downloaded.
-keep|org.konedrive.Error.NotHydrated||“doc.bin” is being downloaded, so its space cannot be freed yet: try again once it is downloaded.
-keep|org.konedrive.Error.NotHydrated|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|“doc.bin” is being downloaded, so its space cannot be freed yet: try again once it is downloaded.
-keep|org.konedrive.Error.ModifiedLocally||“doc.bin” was changed here and has not been uploaded, so downloading it again would overwrite your edits. It was left exactly as it is.
-keep|org.konedrive.Error.ModifiedLocally|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|“doc.bin” was changed here and has not been uploaded, so downloading it again would overwrite your edits. It was left exactly as it is.
-keep|org.konedrive.Error.OutsideRoot||“doc.bin” is not inside any of KOneDrive's folders, so nothing was done with it. Only files and folders inside them can be kept on this device or freed up.
-keep|org.konedrive.Error.OutsideRoot|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|“doc.bin” is not inside any of KOneDrive's folders, so nothing was done with it. Only files and folders inside them can be kept on this device or freed up.
-keep|org.konedrive.Error.AlreadyRegistered||Keeping “doc.bin” on this device failed: org.konedrive.Error.AlreadyRegistered
-keep|org.konedrive.Error.AlreadyRegistered|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Keeping “doc.bin” on this device failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-keep|org.konedrive.Error.NotSignedIn||Keeping “doc.bin” on this device failed: org.konedrive.Error.NotSignedIn
-keep|org.konedrive.Error.NotSignedIn|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Keeping “doc.bin” on this device failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-keep|org.konedrive.Error.NoSource||The folder is not connected to OneDrive yet, so “doc.bin” cannot be downloaded. Try again in a moment.
-keep|org.konedrive.Error.NoSource|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|The folder is not connected to OneDrive yet, so “doc.bin” cannot be downloaded. Try again in a moment.
-keep|org.konedrive.Error.NoConflict||Keeping “doc.bin” on this device failed: org.konedrive.Error.NoConflict
-keep|org.konedrive.Error.NoConflict|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Keeping “doc.bin” on this device failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-keep|org.konedrive.Error.NotAllowed||Could not change what is kept on this device: 
-keep|org.konedrive.Error.NotAllowed|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Could not change what is kept on this device: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-keep|org.konedrive.Error.Overlaps||Keeping “doc.bin” on this device failed: org.konedrive.Error.Overlaps
-keep|org.konedrive.Error.Overlaps|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Keeping “doc.bin” on this device failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-keep|org.konedrive.Error.NoAccount||Keeping “doc.bin” on this device failed: org.konedrive.Error.NoAccount
-keep|org.konedrive.Error.NoAccount|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Keeping “doc.bin” on this device failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-keep|org.konedrive.Error.NotUploaded||Keeping “doc.bin” on this device failed: org.konedrive.Error.NotUploaded
-keep|org.konedrive.Error.NotUploaded|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Keeping “doc.bin” on this device failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-keep|org.konedrive.Error.Unreachable||OneDrive could not be reached.
-keep|org.konedrive.Error.Unreachable|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|OneDrive could not be reached: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-keep|org.konedrive.Error.NotUp||Keeping “doc.bin” on this device failed: org.konedrive.Error.NotUp
-keep|org.konedrive.Error.NotUp|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Keeping “doc.bin” on this device failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-keep|org.konedrive.Error.Failed||Keeping “doc.bin” on this device failed: org.konedrive.Error.Failed
-keep|org.konedrive.Error.Failed|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Keeping “doc.bin” on this device failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-keep|org.konedrive.Error.WritesNotAllowed||Keeping “doc.bin” on this device failed: org.konedrive.Error.WritesNotAllowed
-keep|org.konedrive.Error.WritesNotAllowed|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Keeping “doc.bin” on this device failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-keep|org.konedrive.Error.ModeNotGranted||Keeping “doc.bin” on this device failed: org.konedrive.Error.ModeNotGranted
-keep|org.konedrive.Error.ModeNotGranted|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Keeping “doc.bin” on this device failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-keep|org.konedrive.Error.SomethingNew||Keeping “doc.bin” on this device failed: org.konedrive.Error.SomethingNew
-keep|org.konedrive.Error.SomethingNew|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Keeping “doc.bin” on this device failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+keep|io.github.kartas39.K1Drive.Error.NotEmpty||Keeping “doc.bin” on this device failed: io.github.kartas39.K1Drive.Error.NotEmpty
+keep|io.github.kartas39.K1Drive.Error.NotEmpty|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Keeping “doc.bin” on this device failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+keep|io.github.kartas39.K1Drive.Error.Unsupported||Keeping “doc.bin” on this device failed: io.github.kartas39.K1Drive.Error.Unsupported
+keep|io.github.kartas39.K1Drive.Error.Unsupported|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Keeping “doc.bin” on this device failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+keep|io.github.kartas39.K1Drive.Error.InUse||“doc.bin” is open in another program, so its space cannot be freed right now. Close it there and try again.
+keep|io.github.kartas39.K1Drive.Error.InUse|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|“doc.bin” is open in another program, so its space cannot be freed right now. Close it there and try again.
+keep|io.github.kartas39.K1Drive.Error.NoRoot||The folder holding “doc.bin” is no longer registered with K1Drive, so nothing was done with it.
+keep|io.github.kartas39.K1Drive.Error.NoRoot|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|The folder holding “doc.bin” is no longer registered with K1Drive, so nothing was done with it.
+keep|io.github.kartas39.K1Drive.Error.NotManaged||“doc.bin” is not a OneDrive file: it is a file of your own in the sync folder, so there is nothing for K1Drive to keep downloaded.
+keep|io.github.kartas39.K1Drive.Error.NotManaged|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|“doc.bin” is not a OneDrive file: it is a file of your own in the sync folder, so there is nothing for K1Drive to keep downloaded.
+keep|io.github.kartas39.K1Drive.Error.NotHydrated||“doc.bin” is being downloaded, so its space cannot be freed yet: try again once it is downloaded.
+keep|io.github.kartas39.K1Drive.Error.NotHydrated|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|“doc.bin” is being downloaded, so its space cannot be freed yet: try again once it is downloaded.
+keep|io.github.kartas39.K1Drive.Error.ModifiedLocally||“doc.bin” was changed here and has not been uploaded, so downloading it again would overwrite your edits. It was left exactly as it is.
+keep|io.github.kartas39.K1Drive.Error.ModifiedLocally|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|“doc.bin” was changed here and has not been uploaded, so downloading it again would overwrite your edits. It was left exactly as it is.
+keep|io.github.kartas39.K1Drive.Error.OutsideRoot||“doc.bin” is not inside any of K1Drive's folders, so nothing was done with it. Only files and folders inside them can be kept on this device or freed up.
+keep|io.github.kartas39.K1Drive.Error.OutsideRoot|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|“doc.bin” is not inside any of K1Drive's folders, so nothing was done with it. Only files and folders inside them can be kept on this device or freed up.
+keep|io.github.kartas39.K1Drive.Error.AlreadyRegistered||Keeping “doc.bin” on this device failed: io.github.kartas39.K1Drive.Error.AlreadyRegistered
+keep|io.github.kartas39.K1Drive.Error.AlreadyRegistered|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Keeping “doc.bin” on this device failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+keep|io.github.kartas39.K1Drive.Error.NotSignedIn||Keeping “doc.bin” on this device failed: io.github.kartas39.K1Drive.Error.NotSignedIn
+keep|io.github.kartas39.K1Drive.Error.NotSignedIn|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Keeping “doc.bin” on this device failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+keep|io.github.kartas39.K1Drive.Error.NoSource||The folder is not connected to OneDrive yet, so “doc.bin” cannot be downloaded. Try again in a moment.
+keep|io.github.kartas39.K1Drive.Error.NoSource|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|The folder is not connected to OneDrive yet, so “doc.bin” cannot be downloaded. Try again in a moment.
+keep|io.github.kartas39.K1Drive.Error.NoConflict||Keeping “doc.bin” on this device failed: io.github.kartas39.K1Drive.Error.NoConflict
+keep|io.github.kartas39.K1Drive.Error.NoConflict|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Keeping “doc.bin” on this device failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+keep|io.github.kartas39.K1Drive.Error.NotAllowed||Could not change what is kept on this device: 
+keep|io.github.kartas39.K1Drive.Error.NotAllowed|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Could not change what is kept on this device: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+keep|io.github.kartas39.K1Drive.Error.Overlaps||Keeping “doc.bin” on this device failed: io.github.kartas39.K1Drive.Error.Overlaps
+keep|io.github.kartas39.K1Drive.Error.Overlaps|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Keeping “doc.bin” on this device failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+keep|io.github.kartas39.K1Drive.Error.NoAccount||Keeping “doc.bin” on this device failed: io.github.kartas39.K1Drive.Error.NoAccount
+keep|io.github.kartas39.K1Drive.Error.NoAccount|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Keeping “doc.bin” on this device failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+keep|io.github.kartas39.K1Drive.Error.NotUploaded||Keeping “doc.bin” on this device failed: io.github.kartas39.K1Drive.Error.NotUploaded
+keep|io.github.kartas39.K1Drive.Error.NotUploaded|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Keeping “doc.bin” on this device failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+keep|io.github.kartas39.K1Drive.Error.Unreachable||OneDrive could not be reached.
+keep|io.github.kartas39.K1Drive.Error.Unreachable|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|OneDrive could not be reached: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+keep|io.github.kartas39.K1Drive.Error.NotUp||Keeping “doc.bin” on this device failed: io.github.kartas39.K1Drive.Error.NotUp
+keep|io.github.kartas39.K1Drive.Error.NotUp|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Keeping “doc.bin” on this device failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+keep|io.github.kartas39.K1Drive.Error.Failed||Keeping “doc.bin” on this device failed: io.github.kartas39.K1Drive.Error.Failed
+keep|io.github.kartas39.K1Drive.Error.Failed|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Keeping “doc.bin” on this device failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+keep|io.github.kartas39.K1Drive.Error.WritesNotAllowed||Keeping “doc.bin” on this device failed: io.github.kartas39.K1Drive.Error.WritesNotAllowed
+keep|io.github.kartas39.K1Drive.Error.WritesNotAllowed|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Keeping “doc.bin” on this device failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+keep|io.github.kartas39.K1Drive.Error.ModeNotGranted||Keeping “doc.bin” on this device failed: io.github.kartas39.K1Drive.Error.ModeNotGranted
+keep|io.github.kartas39.K1Drive.Error.ModeNotGranted|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Keeping “doc.bin” on this device failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+keep|io.github.kartas39.K1Drive.Error.SomethingNew||Keeping “doc.bin” on this device failed: io.github.kartas39.K1Drive.Error.SomethingNew
+keep|io.github.kartas39.K1Drive.Error.SomethingNew|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Keeping “doc.bin” on this device failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
 keep|org.freedesktop.DBus.Error.InvalidArgs||Keeping “doc.bin” on this device failed: org.freedesktop.DBus.Error.InvalidArgs
 keep|org.freedesktop.DBus.Error.InvalidArgs|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Keeping “doc.bin” on this device failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
 keep|org.freedesktop.DBus.Error.Failed||Keeping “doc.bin” on this device failed: org.freedesktop.DBus.Error.Failed
@@ -54,68 +54,68 @@ keep|org.freedesktop.DBus.Error.UnknownInterface||Keeping “doc.bin” on this 
 keep|org.freedesktop.DBus.Error.UnknownInterface|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Keeping “doc.bin” on this device failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
 keep|org.freedesktop.zbus.Error||Keeping “doc.bin” on this device failed: org.freedesktop.zbus.Error
 keep|org.freedesktop.zbus.Error|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Keeping “doc.bin” on this device failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-keep|org.freedesktop.DBus.Error.ServiceUnknown||KOneDrive is not running, so “doc.bin” was not kept on this device. Start it with “systemctl --user start konedrived” and try again.
-keep|org.freedesktop.DBus.Error.ServiceUnknown|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|KOneDrive is not running, so “doc.bin” was not kept on this device. Start it with “systemctl --user start konedrived” and try again.
-keep|org.freedesktop.DBus.Error.NameHasNoOwner||KOneDrive is not running, so “doc.bin” was not kept on this device. Start it with “systemctl --user start konedrived” and try again.
-keep|org.freedesktop.DBus.Error.NameHasNoOwner|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|KOneDrive is not running, so “doc.bin” was not kept on this device. Start it with “systemctl --user start konedrived” and try again.
-keep|org.freedesktop.DBus.Error.TimedOut||KOneDrive is not running, so “doc.bin” was not kept on this device. Start it with “systemctl --user start konedrived” and try again.
-keep|org.freedesktop.DBus.Error.TimedOut|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|KOneDrive is not running, so “doc.bin” was not kept on this device. Start it with “systemctl --user start konedrived” and try again.
-keep|org.freedesktop.DBus.Error.Spawn.ChildExited||KOneDrive is not running, so “doc.bin” was not kept on this device. Start it with “systemctl --user start konedrived” and try again.
-keep|org.freedesktop.DBus.Error.Spawn.ChildExited|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|KOneDrive is not running, so “doc.bin” was not kept on this device. Start it with “systemctl --user start konedrived” and try again.
-keep|org.freedesktop.systemd1.NoSuchUnit||KOneDrive is not running, so “doc.bin” was not kept on this device. Start it with “systemctl --user start konedrived” and try again.
-keep|org.freedesktop.systemd1.NoSuchUnit|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|KOneDrive is not running, so “doc.bin” was not kept on this device. Start it with “systemctl --user start konedrived” and try again.
-keep|org.freedesktop.DBus.Error.NoReply||KOneDrive stopped before it finished downloading everything of “doc.bin”. Its emblem shows whether it is fully downloaded yet; if it is not, start KOneDrive again (“systemctl --user start konedrived”) and try again.
-keep|org.freedesktop.DBus.Error.NoReply|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|KOneDrive stopped before it finished downloading everything of “doc.bin”. Its emblem shows whether it is fully downloaded yet; if it is not, start KOneDrive again (“systemctl --user start konedrived”) and try again.
+keep|org.freedesktop.DBus.Error.ServiceUnknown||K1Drive is not running, so “doc.bin” was not kept on this device. Start it with “systemctl --user start k1drived” and try again.
+keep|org.freedesktop.DBus.Error.ServiceUnknown|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|K1Drive is not running, so “doc.bin” was not kept on this device. Start it with “systemctl --user start k1drived” and try again.
+keep|org.freedesktop.DBus.Error.NameHasNoOwner||K1Drive is not running, so “doc.bin” was not kept on this device. Start it with “systemctl --user start k1drived” and try again.
+keep|org.freedesktop.DBus.Error.NameHasNoOwner|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|K1Drive is not running, so “doc.bin” was not kept on this device. Start it with “systemctl --user start k1drived” and try again.
+keep|org.freedesktop.DBus.Error.TimedOut||K1Drive is not running, so “doc.bin” was not kept on this device. Start it with “systemctl --user start k1drived” and try again.
+keep|org.freedesktop.DBus.Error.TimedOut|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|K1Drive is not running, so “doc.bin” was not kept on this device. Start it with “systemctl --user start k1drived” and try again.
+keep|org.freedesktop.DBus.Error.Spawn.ChildExited||K1Drive is not running, so “doc.bin” was not kept on this device. Start it with “systemctl --user start k1drived” and try again.
+keep|org.freedesktop.DBus.Error.Spawn.ChildExited|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|K1Drive is not running, so “doc.bin” was not kept on this device. Start it with “systemctl --user start k1drived” and try again.
+keep|org.freedesktop.systemd1.NoSuchUnit||K1Drive is not running, so “doc.bin” was not kept on this device. Start it with “systemctl --user start k1drived” and try again.
+keep|org.freedesktop.systemd1.NoSuchUnit|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|K1Drive is not running, so “doc.bin” was not kept on this device. Start it with “systemctl --user start k1drived” and try again.
+keep|org.freedesktop.DBus.Error.NoReply||K1Drive stopped before it finished downloading everything of “doc.bin”. Its emblem shows whether it is fully downloaded yet; if it is not, start K1Drive again (“systemctl --user start k1drived”) and try again.
+keep|org.freedesktop.DBus.Error.NoReply|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|K1Drive stopped before it finished downloading everything of “doc.bin”. Its emblem shows whether it is fully downloaded yet; if it is not, start K1Drive again (“systemctl --user start k1drived”) and try again.
 keep|org.example.Error.InUse||Keeping “doc.bin” on this device failed: org.example.Error.InUse
 keep|org.example.Error.InUse|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Keeping “doc.bin” on this device failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-keep|org.konedrive.Dolphin.AlreadyWaiting||KOneDrive has not yet answered an earlier request for “doc.bin”, so it was not asked again.
-keep|org.konedrive.Dolphin.AlreadyWaiting|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|KOneDrive has not yet answered an earlier request for “doc.bin”, so it was not asked again.
-keep|org.konedrive.Dolphin.TooManyWaiting||1,000 requests to KOneDrive are already waiting for an answer, so “doc.bin” was not kept on this device. Try again once some of them have finished.
-keep|org.konedrive.Dolphin.TooManyWaiting|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|1,000 requests to KOneDrive are already waiting for an answer, so “doc.bin” was not kept on this device. Try again once some of them have finished.
-unpin|org.konedrive.Error.NotEmpty||Unpinning “doc.bin” failed: org.konedrive.Error.NotEmpty
-unpin|org.konedrive.Error.NotEmpty|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Unpinning “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-unpin|org.konedrive.Error.Unsupported||Unpinning “doc.bin” failed: org.konedrive.Error.Unsupported
-unpin|org.konedrive.Error.Unsupported|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Unpinning “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-unpin|org.konedrive.Error.InUse||“doc.bin” is open in another program, so its space cannot be freed right now. Close it there and try again.
-unpin|org.konedrive.Error.InUse|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|“doc.bin” is open in another program, so its space cannot be freed right now. Close it there and try again.
-unpin|org.konedrive.Error.NoRoot||The folder holding “doc.bin” is no longer registered with KOneDrive, so nothing was done with it.
-unpin|org.konedrive.Error.NoRoot|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|The folder holding “doc.bin” is no longer registered with KOneDrive, so nothing was done with it.
-unpin|org.konedrive.Error.NotManaged||“doc.bin” is not a OneDrive file: it is a file of your own in the sync folder, so it was never pinned.
-unpin|org.konedrive.Error.NotManaged|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|“doc.bin” is not a OneDrive file: it is a file of your own in the sync folder, so it was never pinned.
-unpin|org.konedrive.Error.NotHydrated||“doc.bin” is being downloaded, so its space cannot be freed yet: try again once it is downloaded.
-unpin|org.konedrive.Error.NotHydrated|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|“doc.bin” is being downloaded, so its space cannot be freed yet: try again once it is downloaded.
-unpin|org.konedrive.Error.ModifiedLocally||“doc.bin” was changed here and has not been uploaded, so it was left exactly as it is.
-unpin|org.konedrive.Error.ModifiedLocally|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|“doc.bin” was changed here and has not been uploaded, so it was left exactly as it is.
-unpin|org.konedrive.Error.OutsideRoot||“doc.bin” is not inside any of KOneDrive's folders, so nothing was done with it. Only files and folders inside them can be kept on this device or freed up.
-unpin|org.konedrive.Error.OutsideRoot|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|“doc.bin” is not inside any of KOneDrive's folders, so nothing was done with it. Only files and folders inside them can be kept on this device or freed up.
-unpin|org.konedrive.Error.AlreadyRegistered||Unpinning “doc.bin” failed: org.konedrive.Error.AlreadyRegistered
-unpin|org.konedrive.Error.AlreadyRegistered|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Unpinning “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-unpin|org.konedrive.Error.NotSignedIn||Unpinning “doc.bin” failed: org.konedrive.Error.NotSignedIn
-unpin|org.konedrive.Error.NotSignedIn|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Unpinning “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-unpin|org.konedrive.Error.NoSource||The folder is not connected to OneDrive yet, so “doc.bin” cannot be downloaded. Try again in a moment.
-unpin|org.konedrive.Error.NoSource|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|The folder is not connected to OneDrive yet, so “doc.bin” cannot be downloaded. Try again in a moment.
-unpin|org.konedrive.Error.NoConflict||Unpinning “doc.bin” failed: org.konedrive.Error.NoConflict
-unpin|org.konedrive.Error.NoConflict|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Unpinning “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-unpin|org.konedrive.Error.NotAllowed||Could not change what is kept on this device: 
-unpin|org.konedrive.Error.NotAllowed|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Could not change what is kept on this device: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-unpin|org.konedrive.Error.Overlaps||Unpinning “doc.bin” failed: org.konedrive.Error.Overlaps
-unpin|org.konedrive.Error.Overlaps|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Unpinning “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-unpin|org.konedrive.Error.NoAccount||Unpinning “doc.bin” failed: org.konedrive.Error.NoAccount
-unpin|org.konedrive.Error.NoAccount|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Unpinning “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-unpin|org.konedrive.Error.NotUploaded||Unpinning “doc.bin” failed: org.konedrive.Error.NotUploaded
-unpin|org.konedrive.Error.NotUploaded|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Unpinning “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-unpin|org.konedrive.Error.Unreachable||OneDrive could not be reached.
-unpin|org.konedrive.Error.Unreachable|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|OneDrive could not be reached: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-unpin|org.konedrive.Error.NotUp||Unpinning “doc.bin” failed: org.konedrive.Error.NotUp
-unpin|org.konedrive.Error.NotUp|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Unpinning “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-unpin|org.konedrive.Error.Failed||Unpinning “doc.bin” failed: org.konedrive.Error.Failed
-unpin|org.konedrive.Error.Failed|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Unpinning “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-unpin|org.konedrive.Error.WritesNotAllowed||Unpinning “doc.bin” failed: org.konedrive.Error.WritesNotAllowed
-unpin|org.konedrive.Error.WritesNotAllowed|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Unpinning “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-unpin|org.konedrive.Error.ModeNotGranted||Unpinning “doc.bin” failed: org.konedrive.Error.ModeNotGranted
-unpin|org.konedrive.Error.ModeNotGranted|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Unpinning “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-unpin|org.konedrive.Error.SomethingNew||Unpinning “doc.bin” failed: org.konedrive.Error.SomethingNew
-unpin|org.konedrive.Error.SomethingNew|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Unpinning “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+keep|io.github.kartas39.K1Drive.Dolphin.AlreadyWaiting||K1Drive has not yet answered an earlier request for “doc.bin”, so it was not asked again.
+keep|io.github.kartas39.K1Drive.Dolphin.AlreadyWaiting|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|K1Drive has not yet answered an earlier request for “doc.bin”, so it was not asked again.
+keep|io.github.kartas39.K1Drive.Dolphin.TooManyWaiting||1,000 requests to K1Drive are already waiting for an answer, so “doc.bin” was not kept on this device. Try again once some of them have finished.
+keep|io.github.kartas39.K1Drive.Dolphin.TooManyWaiting|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|1,000 requests to K1Drive are already waiting for an answer, so “doc.bin” was not kept on this device. Try again once some of them have finished.
+unpin|io.github.kartas39.K1Drive.Error.NotEmpty||Unpinning “doc.bin” failed: io.github.kartas39.K1Drive.Error.NotEmpty
+unpin|io.github.kartas39.K1Drive.Error.NotEmpty|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Unpinning “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+unpin|io.github.kartas39.K1Drive.Error.Unsupported||Unpinning “doc.bin” failed: io.github.kartas39.K1Drive.Error.Unsupported
+unpin|io.github.kartas39.K1Drive.Error.Unsupported|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Unpinning “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+unpin|io.github.kartas39.K1Drive.Error.InUse||“doc.bin” is open in another program, so its space cannot be freed right now. Close it there and try again.
+unpin|io.github.kartas39.K1Drive.Error.InUse|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|“doc.bin” is open in another program, so its space cannot be freed right now. Close it there and try again.
+unpin|io.github.kartas39.K1Drive.Error.NoRoot||The folder holding “doc.bin” is no longer registered with K1Drive, so nothing was done with it.
+unpin|io.github.kartas39.K1Drive.Error.NoRoot|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|The folder holding “doc.bin” is no longer registered with K1Drive, so nothing was done with it.
+unpin|io.github.kartas39.K1Drive.Error.NotManaged||“doc.bin” is not a OneDrive file: it is a file of your own in the sync folder, so it was never pinned.
+unpin|io.github.kartas39.K1Drive.Error.NotManaged|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|“doc.bin” is not a OneDrive file: it is a file of your own in the sync folder, so it was never pinned.
+unpin|io.github.kartas39.K1Drive.Error.NotHydrated||“doc.bin” is being downloaded, so its space cannot be freed yet: try again once it is downloaded.
+unpin|io.github.kartas39.K1Drive.Error.NotHydrated|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|“doc.bin” is being downloaded, so its space cannot be freed yet: try again once it is downloaded.
+unpin|io.github.kartas39.K1Drive.Error.ModifiedLocally||“doc.bin” was changed here and has not been uploaded, so it was left exactly as it is.
+unpin|io.github.kartas39.K1Drive.Error.ModifiedLocally|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|“doc.bin” was changed here and has not been uploaded, so it was left exactly as it is.
+unpin|io.github.kartas39.K1Drive.Error.OutsideRoot||“doc.bin” is not inside any of K1Drive's folders, so nothing was done with it. Only files and folders inside them can be kept on this device or freed up.
+unpin|io.github.kartas39.K1Drive.Error.OutsideRoot|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|“doc.bin” is not inside any of K1Drive's folders, so nothing was done with it. Only files and folders inside them can be kept on this device or freed up.
+unpin|io.github.kartas39.K1Drive.Error.AlreadyRegistered||Unpinning “doc.bin” failed: io.github.kartas39.K1Drive.Error.AlreadyRegistered
+unpin|io.github.kartas39.K1Drive.Error.AlreadyRegistered|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Unpinning “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+unpin|io.github.kartas39.K1Drive.Error.NotSignedIn||Unpinning “doc.bin” failed: io.github.kartas39.K1Drive.Error.NotSignedIn
+unpin|io.github.kartas39.K1Drive.Error.NotSignedIn|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Unpinning “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+unpin|io.github.kartas39.K1Drive.Error.NoSource||The folder is not connected to OneDrive yet, so “doc.bin” cannot be downloaded. Try again in a moment.
+unpin|io.github.kartas39.K1Drive.Error.NoSource|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|The folder is not connected to OneDrive yet, so “doc.bin” cannot be downloaded. Try again in a moment.
+unpin|io.github.kartas39.K1Drive.Error.NoConflict||Unpinning “doc.bin” failed: io.github.kartas39.K1Drive.Error.NoConflict
+unpin|io.github.kartas39.K1Drive.Error.NoConflict|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Unpinning “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+unpin|io.github.kartas39.K1Drive.Error.NotAllowed||Could not change what is kept on this device: 
+unpin|io.github.kartas39.K1Drive.Error.NotAllowed|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Could not change what is kept on this device: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+unpin|io.github.kartas39.K1Drive.Error.Overlaps||Unpinning “doc.bin” failed: io.github.kartas39.K1Drive.Error.Overlaps
+unpin|io.github.kartas39.K1Drive.Error.Overlaps|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Unpinning “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+unpin|io.github.kartas39.K1Drive.Error.NoAccount||Unpinning “doc.bin” failed: io.github.kartas39.K1Drive.Error.NoAccount
+unpin|io.github.kartas39.K1Drive.Error.NoAccount|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Unpinning “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+unpin|io.github.kartas39.K1Drive.Error.NotUploaded||Unpinning “doc.bin” failed: io.github.kartas39.K1Drive.Error.NotUploaded
+unpin|io.github.kartas39.K1Drive.Error.NotUploaded|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Unpinning “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+unpin|io.github.kartas39.K1Drive.Error.Unreachable||OneDrive could not be reached.
+unpin|io.github.kartas39.K1Drive.Error.Unreachable|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|OneDrive could not be reached: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+unpin|io.github.kartas39.K1Drive.Error.NotUp||Unpinning “doc.bin” failed: io.github.kartas39.K1Drive.Error.NotUp
+unpin|io.github.kartas39.K1Drive.Error.NotUp|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Unpinning “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+unpin|io.github.kartas39.K1Drive.Error.Failed||Unpinning “doc.bin” failed: io.github.kartas39.K1Drive.Error.Failed
+unpin|io.github.kartas39.K1Drive.Error.Failed|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Unpinning “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+unpin|io.github.kartas39.K1Drive.Error.WritesNotAllowed||Unpinning “doc.bin” failed: io.github.kartas39.K1Drive.Error.WritesNotAllowed
+unpin|io.github.kartas39.K1Drive.Error.WritesNotAllowed|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Unpinning “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+unpin|io.github.kartas39.K1Drive.Error.ModeNotGranted||Unpinning “doc.bin” failed: io.github.kartas39.K1Drive.Error.ModeNotGranted
+unpin|io.github.kartas39.K1Drive.Error.ModeNotGranted|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Unpinning “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+unpin|io.github.kartas39.K1Drive.Error.SomethingNew||Unpinning “doc.bin” failed: io.github.kartas39.K1Drive.Error.SomethingNew
+unpin|io.github.kartas39.K1Drive.Error.SomethingNew|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Unpinning “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
 unpin|org.freedesktop.DBus.Error.InvalidArgs||Unpinning “doc.bin” failed: org.freedesktop.DBus.Error.InvalidArgs
 unpin|org.freedesktop.DBus.Error.InvalidArgs|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Unpinning “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
 unpin|org.freedesktop.DBus.Error.Failed||Unpinning “doc.bin” failed: org.freedesktop.DBus.Error.Failed
@@ -128,68 +128,68 @@ unpin|org.freedesktop.DBus.Error.UnknownInterface||Unpinning “doc.bin” faile
 unpin|org.freedesktop.DBus.Error.UnknownInterface|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Unpinning “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
 unpin|org.freedesktop.zbus.Error||Unpinning “doc.bin” failed: org.freedesktop.zbus.Error
 unpin|org.freedesktop.zbus.Error|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Unpinning “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-unpin|org.freedesktop.DBus.Error.ServiceUnknown||KOneDrive is not running, so “doc.bin” was not unpinned. Start it with “systemctl --user start konedrived” and try again.
-unpin|org.freedesktop.DBus.Error.ServiceUnknown|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|KOneDrive is not running, so “doc.bin” was not unpinned. Start it with “systemctl --user start konedrived” and try again.
-unpin|org.freedesktop.DBus.Error.NameHasNoOwner||KOneDrive is not running, so “doc.bin” was not unpinned. Start it with “systemctl --user start konedrived” and try again.
-unpin|org.freedesktop.DBus.Error.NameHasNoOwner|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|KOneDrive is not running, so “doc.bin” was not unpinned. Start it with “systemctl --user start konedrived” and try again.
-unpin|org.freedesktop.DBus.Error.TimedOut||KOneDrive is not running, so “doc.bin” was not unpinned. Start it with “systemctl --user start konedrived” and try again.
-unpin|org.freedesktop.DBus.Error.TimedOut|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|KOneDrive is not running, so “doc.bin” was not unpinned. Start it with “systemctl --user start konedrived” and try again.
-unpin|org.freedesktop.DBus.Error.Spawn.ChildExited||KOneDrive is not running, so “doc.bin” was not unpinned. Start it with “systemctl --user start konedrived” and try again.
-unpin|org.freedesktop.DBus.Error.Spawn.ChildExited|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|KOneDrive is not running, so “doc.bin” was not unpinned. Start it with “systemctl --user start konedrived” and try again.
-unpin|org.freedesktop.systemd1.NoSuchUnit||KOneDrive is not running, so “doc.bin” was not unpinned. Start it with “systemctl --user start konedrived” and try again.
-unpin|org.freedesktop.systemd1.NoSuchUnit|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|KOneDrive is not running, so “doc.bin” was not unpinned. Start it with “systemctl --user start konedrived” and try again.
-unpin|org.freedesktop.DBus.Error.NoReply||KOneDrive stopped before it finished unpinning “doc.bin”. Its emblem shows whether it is still pinned; if it is, start KOneDrive again (“systemctl --user start konedrived”) and try again.
-unpin|org.freedesktop.DBus.Error.NoReply|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|KOneDrive stopped before it finished unpinning “doc.bin”. Its emblem shows whether it is still pinned; if it is, start KOneDrive again (“systemctl --user start konedrived”) and try again.
+unpin|org.freedesktop.DBus.Error.ServiceUnknown||K1Drive is not running, so “doc.bin” was not unpinned. Start it with “systemctl --user start k1drived” and try again.
+unpin|org.freedesktop.DBus.Error.ServiceUnknown|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|K1Drive is not running, so “doc.bin” was not unpinned. Start it with “systemctl --user start k1drived” and try again.
+unpin|org.freedesktop.DBus.Error.NameHasNoOwner||K1Drive is not running, so “doc.bin” was not unpinned. Start it with “systemctl --user start k1drived” and try again.
+unpin|org.freedesktop.DBus.Error.NameHasNoOwner|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|K1Drive is not running, so “doc.bin” was not unpinned. Start it with “systemctl --user start k1drived” and try again.
+unpin|org.freedesktop.DBus.Error.TimedOut||K1Drive is not running, so “doc.bin” was not unpinned. Start it with “systemctl --user start k1drived” and try again.
+unpin|org.freedesktop.DBus.Error.TimedOut|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|K1Drive is not running, so “doc.bin” was not unpinned. Start it with “systemctl --user start k1drived” and try again.
+unpin|org.freedesktop.DBus.Error.Spawn.ChildExited||K1Drive is not running, so “doc.bin” was not unpinned. Start it with “systemctl --user start k1drived” and try again.
+unpin|org.freedesktop.DBus.Error.Spawn.ChildExited|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|K1Drive is not running, so “doc.bin” was not unpinned. Start it with “systemctl --user start k1drived” and try again.
+unpin|org.freedesktop.systemd1.NoSuchUnit||K1Drive is not running, so “doc.bin” was not unpinned. Start it with “systemctl --user start k1drived” and try again.
+unpin|org.freedesktop.systemd1.NoSuchUnit|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|K1Drive is not running, so “doc.bin” was not unpinned. Start it with “systemctl --user start k1drived” and try again.
+unpin|org.freedesktop.DBus.Error.NoReply||K1Drive stopped before it finished unpinning “doc.bin”. Its emblem shows whether it is still pinned; if it is, start K1Drive again (“systemctl --user start k1drived”) and try again.
+unpin|org.freedesktop.DBus.Error.NoReply|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|K1Drive stopped before it finished unpinning “doc.bin”. Its emblem shows whether it is still pinned; if it is, start K1Drive again (“systemctl --user start k1drived”) and try again.
 unpin|org.example.Error.InUse||Unpinning “doc.bin” failed: org.example.Error.InUse
 unpin|org.example.Error.InUse|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Unpinning “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-unpin|org.konedrive.Dolphin.AlreadyWaiting||KOneDrive has not yet answered an earlier request for “doc.bin”, so it was not asked again.
-unpin|org.konedrive.Dolphin.AlreadyWaiting|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|KOneDrive has not yet answered an earlier request for “doc.bin”, so it was not asked again.
-unpin|org.konedrive.Dolphin.TooManyWaiting||1,000 requests to KOneDrive are already waiting for an answer, so “doc.bin” was not unpinned. Try again once some of them have finished.
-unpin|org.konedrive.Dolphin.TooManyWaiting|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|1,000 requests to KOneDrive are already waiting for an answer, so “doc.bin” was not unpinned. Try again once some of them have finished.
-free-up|org.konedrive.Error.NotEmpty||Freeing up “doc.bin” failed: org.konedrive.Error.NotEmpty
-free-up|org.konedrive.Error.NotEmpty|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Freeing up “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-free-up|org.konedrive.Error.Unsupported||Freeing up “doc.bin” failed: org.konedrive.Error.Unsupported
-free-up|org.konedrive.Error.Unsupported|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Freeing up “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-free-up|org.konedrive.Error.InUse||“doc.bin” is open in another program, so its space cannot be freed right now. Close it there and try again.
-free-up|org.konedrive.Error.InUse|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|“doc.bin” is open in another program, so its space cannot be freed right now. Close it there and try again.
-free-up|org.konedrive.Error.NoRoot||The folder holding “doc.bin” is no longer registered with KOneDrive, so nothing was done with it.
-free-up|org.konedrive.Error.NoRoot|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|The folder holding “doc.bin” is no longer registered with KOneDrive, so nothing was done with it.
-free-up|org.konedrive.Error.NotManaged||“doc.bin” is not a OneDrive file: it is a file of your own in the sync folder, and KOneDrive never frees the space of a file it could not download again.
-free-up|org.konedrive.Error.NotManaged|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|“doc.bin” is not a OneDrive file: it is a file of your own in the sync folder, and KOneDrive never frees the space of a file it could not download again.
-free-up|org.konedrive.Error.NotHydrated||“doc.bin” is being downloaded, so its space cannot be freed yet: try again once it is downloaded.
-free-up|org.konedrive.Error.NotHydrated|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|“doc.bin” is being downloaded, so its space cannot be freed yet: try again once it is downloaded.
-free-up|org.konedrive.Error.ModifiedLocally||“doc.bin” was changed here and has not been uploaded, so freeing its space would lose your edits. It was left exactly as it is.
-free-up|org.konedrive.Error.ModifiedLocally|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|“doc.bin” was changed here and has not been uploaded, so freeing its space would lose your edits. It was left exactly as it is.
-free-up|org.konedrive.Error.OutsideRoot||“doc.bin” is not inside any of KOneDrive's folders, so nothing was done with it. Only files and folders inside them can be kept on this device or freed up.
-free-up|org.konedrive.Error.OutsideRoot|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|“doc.bin” is not inside any of KOneDrive's folders, so nothing was done with it. Only files and folders inside them can be kept on this device or freed up.
-free-up|org.konedrive.Error.AlreadyRegistered||Freeing up “doc.bin” failed: org.konedrive.Error.AlreadyRegistered
-free-up|org.konedrive.Error.AlreadyRegistered|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Freeing up “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-free-up|org.konedrive.Error.NotSignedIn||Freeing up “doc.bin” failed: org.konedrive.Error.NotSignedIn
-free-up|org.konedrive.Error.NotSignedIn|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Freeing up “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-free-up|org.konedrive.Error.NoSource||The folder is not connected to OneDrive yet, so “doc.bin” cannot be downloaded. Try again in a moment.
-free-up|org.konedrive.Error.NoSource|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|The folder is not connected to OneDrive yet, so “doc.bin” cannot be downloaded. Try again in a moment.
-free-up|org.konedrive.Error.NoConflict||Freeing up “doc.bin” failed: org.konedrive.Error.NoConflict
-free-up|org.konedrive.Error.NoConflict|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Freeing up “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-free-up|org.konedrive.Error.NotAllowed||Could not free up space: 
-free-up|org.konedrive.Error.NotAllowed|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Could not free up space: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-free-up|org.konedrive.Error.Overlaps||Freeing up “doc.bin” failed: org.konedrive.Error.Overlaps
-free-up|org.konedrive.Error.Overlaps|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Freeing up “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-free-up|org.konedrive.Error.NoAccount||Freeing up “doc.bin” failed: org.konedrive.Error.NoAccount
-free-up|org.konedrive.Error.NoAccount|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Freeing up “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-free-up|org.konedrive.Error.NotUploaded||“doc.bin” is not uploaded yet, so freeing it up would lose the changes made here. It was left exactly as it is.
-free-up|org.konedrive.Error.NotUploaded|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|“doc.bin” is not uploaded yet, so freeing it up would lose the changes made here. It was left exactly as it is.
-free-up|org.konedrive.Error.Unreachable||OneDrive could not be reached.
-free-up|org.konedrive.Error.Unreachable|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|OneDrive could not be reached: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-free-up|org.konedrive.Error.NotUp||Freeing up “doc.bin” failed: org.konedrive.Error.NotUp
-free-up|org.konedrive.Error.NotUp|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Freeing up “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-free-up|org.konedrive.Error.Failed||Freeing up “doc.bin” failed: org.konedrive.Error.Failed
-free-up|org.konedrive.Error.Failed|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Freeing up “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-free-up|org.konedrive.Error.WritesNotAllowed||Freeing up “doc.bin” failed: org.konedrive.Error.WritesNotAllowed
-free-up|org.konedrive.Error.WritesNotAllowed|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Freeing up “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-free-up|org.konedrive.Error.ModeNotGranted||Freeing up “doc.bin” failed: org.konedrive.Error.ModeNotGranted
-free-up|org.konedrive.Error.ModeNotGranted|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Freeing up “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-free-up|org.konedrive.Error.SomethingNew||Freeing up “doc.bin” failed: org.konedrive.Error.SomethingNew
-free-up|org.konedrive.Error.SomethingNew|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Freeing up “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+unpin|io.github.kartas39.K1Drive.Dolphin.AlreadyWaiting||K1Drive has not yet answered an earlier request for “doc.bin”, so it was not asked again.
+unpin|io.github.kartas39.K1Drive.Dolphin.AlreadyWaiting|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|K1Drive has not yet answered an earlier request for “doc.bin”, so it was not asked again.
+unpin|io.github.kartas39.K1Drive.Dolphin.TooManyWaiting||1,000 requests to K1Drive are already waiting for an answer, so “doc.bin” was not unpinned. Try again once some of them have finished.
+unpin|io.github.kartas39.K1Drive.Dolphin.TooManyWaiting|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|1,000 requests to K1Drive are already waiting for an answer, so “doc.bin” was not unpinned. Try again once some of them have finished.
+free-up|io.github.kartas39.K1Drive.Error.NotEmpty||Freeing up “doc.bin” failed: io.github.kartas39.K1Drive.Error.NotEmpty
+free-up|io.github.kartas39.K1Drive.Error.NotEmpty|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Freeing up “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+free-up|io.github.kartas39.K1Drive.Error.Unsupported||Freeing up “doc.bin” failed: io.github.kartas39.K1Drive.Error.Unsupported
+free-up|io.github.kartas39.K1Drive.Error.Unsupported|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Freeing up “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+free-up|io.github.kartas39.K1Drive.Error.InUse||“doc.bin” is open in another program, so its space cannot be freed right now. Close it there and try again.
+free-up|io.github.kartas39.K1Drive.Error.InUse|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|“doc.bin” is open in another program, so its space cannot be freed right now. Close it there and try again.
+free-up|io.github.kartas39.K1Drive.Error.NoRoot||The folder holding “doc.bin” is no longer registered with K1Drive, so nothing was done with it.
+free-up|io.github.kartas39.K1Drive.Error.NoRoot|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|The folder holding “doc.bin” is no longer registered with K1Drive, so nothing was done with it.
+free-up|io.github.kartas39.K1Drive.Error.NotManaged||“doc.bin” is not a OneDrive file: it is a file of your own in the sync folder, and K1Drive never frees the space of a file it could not download again.
+free-up|io.github.kartas39.K1Drive.Error.NotManaged|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|“doc.bin” is not a OneDrive file: it is a file of your own in the sync folder, and K1Drive never frees the space of a file it could not download again.
+free-up|io.github.kartas39.K1Drive.Error.NotHydrated||“doc.bin” is being downloaded, so its space cannot be freed yet: try again once it is downloaded.
+free-up|io.github.kartas39.K1Drive.Error.NotHydrated|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|“doc.bin” is being downloaded, so its space cannot be freed yet: try again once it is downloaded.
+free-up|io.github.kartas39.K1Drive.Error.ModifiedLocally||“doc.bin” was changed here and has not been uploaded, so freeing its space would lose your edits. It was left exactly as it is.
+free-up|io.github.kartas39.K1Drive.Error.ModifiedLocally|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|“doc.bin” was changed here and has not been uploaded, so freeing its space would lose your edits. It was left exactly as it is.
+free-up|io.github.kartas39.K1Drive.Error.OutsideRoot||“doc.bin” is not inside any of K1Drive's folders, so nothing was done with it. Only files and folders inside them can be kept on this device or freed up.
+free-up|io.github.kartas39.K1Drive.Error.OutsideRoot|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|“doc.bin” is not inside any of K1Drive's folders, so nothing was done with it. Only files and folders inside them can be kept on this device or freed up.
+free-up|io.github.kartas39.K1Drive.Error.AlreadyRegistered||Freeing up “doc.bin” failed: io.github.kartas39.K1Drive.Error.AlreadyRegistered
+free-up|io.github.kartas39.K1Drive.Error.AlreadyRegistered|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Freeing up “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+free-up|io.github.kartas39.K1Drive.Error.NotSignedIn||Freeing up “doc.bin” failed: io.github.kartas39.K1Drive.Error.NotSignedIn
+free-up|io.github.kartas39.K1Drive.Error.NotSignedIn|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Freeing up “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+free-up|io.github.kartas39.K1Drive.Error.NoSource||The folder is not connected to OneDrive yet, so “doc.bin” cannot be downloaded. Try again in a moment.
+free-up|io.github.kartas39.K1Drive.Error.NoSource|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|The folder is not connected to OneDrive yet, so “doc.bin” cannot be downloaded. Try again in a moment.
+free-up|io.github.kartas39.K1Drive.Error.NoConflict||Freeing up “doc.bin” failed: io.github.kartas39.K1Drive.Error.NoConflict
+free-up|io.github.kartas39.K1Drive.Error.NoConflict|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Freeing up “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+free-up|io.github.kartas39.K1Drive.Error.NotAllowed||Could not free up space: 
+free-up|io.github.kartas39.K1Drive.Error.NotAllowed|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Could not free up space: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+free-up|io.github.kartas39.K1Drive.Error.Overlaps||Freeing up “doc.bin” failed: io.github.kartas39.K1Drive.Error.Overlaps
+free-up|io.github.kartas39.K1Drive.Error.Overlaps|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Freeing up “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+free-up|io.github.kartas39.K1Drive.Error.NoAccount||Freeing up “doc.bin” failed: io.github.kartas39.K1Drive.Error.NoAccount
+free-up|io.github.kartas39.K1Drive.Error.NoAccount|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Freeing up “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+free-up|io.github.kartas39.K1Drive.Error.NotUploaded||“doc.bin” is not uploaded yet, so freeing it up would lose the changes made here. It was left exactly as it is.
+free-up|io.github.kartas39.K1Drive.Error.NotUploaded|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|“doc.bin” is not uploaded yet, so freeing it up would lose the changes made here. It was left exactly as it is.
+free-up|io.github.kartas39.K1Drive.Error.Unreachable||OneDrive could not be reached.
+free-up|io.github.kartas39.K1Drive.Error.Unreachable|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|OneDrive could not be reached: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+free-up|io.github.kartas39.K1Drive.Error.NotUp||Freeing up “doc.bin” failed: io.github.kartas39.K1Drive.Error.NotUp
+free-up|io.github.kartas39.K1Drive.Error.NotUp|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Freeing up “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+free-up|io.github.kartas39.K1Drive.Error.Failed||Freeing up “doc.bin” failed: io.github.kartas39.K1Drive.Error.Failed
+free-up|io.github.kartas39.K1Drive.Error.Failed|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Freeing up “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+free-up|io.github.kartas39.K1Drive.Error.WritesNotAllowed||Freeing up “doc.bin” failed: io.github.kartas39.K1Drive.Error.WritesNotAllowed
+free-up|io.github.kartas39.K1Drive.Error.WritesNotAllowed|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Freeing up “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+free-up|io.github.kartas39.K1Drive.Error.ModeNotGranted||Freeing up “doc.bin” failed: io.github.kartas39.K1Drive.Error.ModeNotGranted
+free-up|io.github.kartas39.K1Drive.Error.ModeNotGranted|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Freeing up “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+free-up|io.github.kartas39.K1Drive.Error.SomethingNew||Freeing up “doc.bin” failed: io.github.kartas39.K1Drive.Error.SomethingNew
+free-up|io.github.kartas39.K1Drive.Error.SomethingNew|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Freeing up “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
 free-up|org.freedesktop.DBus.Error.InvalidArgs||Freeing up “doc.bin” failed: org.freedesktop.DBus.Error.InvalidArgs
 free-up|org.freedesktop.DBus.Error.InvalidArgs|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Freeing up “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
 free-up|org.freedesktop.DBus.Error.Failed||Freeing up “doc.bin” failed: org.freedesktop.DBus.Error.Failed
@@ -202,68 +202,68 @@ free-up|org.freedesktop.DBus.Error.UnknownInterface||Freeing up “doc.bin” fa
 free-up|org.freedesktop.DBus.Error.UnknownInterface|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Freeing up “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
 free-up|org.freedesktop.zbus.Error||Freeing up “doc.bin” failed: org.freedesktop.zbus.Error
 free-up|org.freedesktop.zbus.Error|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Freeing up “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-free-up|org.freedesktop.DBus.Error.ServiceUnknown||KOneDrive is not running, so “doc.bin” was not freed up. Start it with “systemctl --user start konedrived” and try again.
-free-up|org.freedesktop.DBus.Error.ServiceUnknown|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|KOneDrive is not running, so “doc.bin” was not freed up. Start it with “systemctl --user start konedrived” and try again.
-free-up|org.freedesktop.DBus.Error.NameHasNoOwner||KOneDrive is not running, so “doc.bin” was not freed up. Start it with “systemctl --user start konedrived” and try again.
-free-up|org.freedesktop.DBus.Error.NameHasNoOwner|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|KOneDrive is not running, so “doc.bin” was not freed up. Start it with “systemctl --user start konedrived” and try again.
-free-up|org.freedesktop.DBus.Error.TimedOut||KOneDrive is not running, so “doc.bin” was not freed up. Start it with “systemctl --user start konedrived” and try again.
-free-up|org.freedesktop.DBus.Error.TimedOut|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|KOneDrive is not running, so “doc.bin” was not freed up. Start it with “systemctl --user start konedrived” and try again.
-free-up|org.freedesktop.DBus.Error.Spawn.ChildExited||KOneDrive is not running, so “doc.bin” was not freed up. Start it with “systemctl --user start konedrived” and try again.
-free-up|org.freedesktop.DBus.Error.Spawn.ChildExited|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|KOneDrive is not running, so “doc.bin” was not freed up. Start it with “systemctl --user start konedrived” and try again.
-free-up|org.freedesktop.systemd1.NoSuchUnit||KOneDrive is not running, so “doc.bin” was not freed up. Start it with “systemctl --user start konedrived” and try again.
-free-up|org.freedesktop.systemd1.NoSuchUnit|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|KOneDrive is not running, so “doc.bin” was not freed up. Start it with “systemctl --user start konedrived” and try again.
-free-up|org.freedesktop.DBus.Error.NoReply||KOneDrive stopped before it finished freeing up “doc.bin”. Its emblem shows whether it still takes space; if it does, start KOneDrive again (“systemctl --user start konedrived”) and try again.
-free-up|org.freedesktop.DBus.Error.NoReply|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|KOneDrive stopped before it finished freeing up “doc.bin”. Its emblem shows whether it still takes space; if it does, start KOneDrive again (“systemctl --user start konedrived”) and try again.
+free-up|org.freedesktop.DBus.Error.ServiceUnknown||K1Drive is not running, so “doc.bin” was not freed up. Start it with “systemctl --user start k1drived” and try again.
+free-up|org.freedesktop.DBus.Error.ServiceUnknown|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|K1Drive is not running, so “doc.bin” was not freed up. Start it with “systemctl --user start k1drived” and try again.
+free-up|org.freedesktop.DBus.Error.NameHasNoOwner||K1Drive is not running, so “doc.bin” was not freed up. Start it with “systemctl --user start k1drived” and try again.
+free-up|org.freedesktop.DBus.Error.NameHasNoOwner|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|K1Drive is not running, so “doc.bin” was not freed up. Start it with “systemctl --user start k1drived” and try again.
+free-up|org.freedesktop.DBus.Error.TimedOut||K1Drive is not running, so “doc.bin” was not freed up. Start it with “systemctl --user start k1drived” and try again.
+free-up|org.freedesktop.DBus.Error.TimedOut|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|K1Drive is not running, so “doc.bin” was not freed up. Start it with “systemctl --user start k1drived” and try again.
+free-up|org.freedesktop.DBus.Error.Spawn.ChildExited||K1Drive is not running, so “doc.bin” was not freed up. Start it with “systemctl --user start k1drived” and try again.
+free-up|org.freedesktop.DBus.Error.Spawn.ChildExited|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|K1Drive is not running, so “doc.bin” was not freed up. Start it with “systemctl --user start k1drived” and try again.
+free-up|org.freedesktop.systemd1.NoSuchUnit||K1Drive is not running, so “doc.bin” was not freed up. Start it with “systemctl --user start k1drived” and try again.
+free-up|org.freedesktop.systemd1.NoSuchUnit|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|K1Drive is not running, so “doc.bin” was not freed up. Start it with “systemctl --user start k1drived” and try again.
+free-up|org.freedesktop.DBus.Error.NoReply||K1Drive stopped before it finished freeing up “doc.bin”. Its emblem shows whether it still takes space; if it does, start K1Drive again (“systemctl --user start k1drived”) and try again.
+free-up|org.freedesktop.DBus.Error.NoReply|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|K1Drive stopped before it finished freeing up “doc.bin”. Its emblem shows whether it still takes space; if it does, start K1Drive again (“systemctl --user start k1drived”) and try again.
 free-up|org.example.Error.InUse||Freeing up “doc.bin” failed: org.example.Error.InUse
 free-up|org.example.Error.InUse|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Freeing up “doc.bin” failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-free-up|org.konedrive.Dolphin.AlreadyWaiting||KOneDrive has not yet answered an earlier request for “doc.bin”, so it was not asked again.
-free-up|org.konedrive.Dolphin.AlreadyWaiting|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|KOneDrive has not yet answered an earlier request for “doc.bin”, so it was not asked again.
-free-up|org.konedrive.Dolphin.TooManyWaiting||1,000 requests to KOneDrive are already waiting for an answer, so “doc.bin” was not freed up. Try again once some of them have finished.
-free-up|org.konedrive.Dolphin.TooManyWaiting|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|1,000 requests to KOneDrive are already waiting for an answer, so “doc.bin” was not freed up. Try again once some of them have finished.
-open-online|org.konedrive.Error.NotEmpty||Opening “doc.bin” in OneDrive failed: org.konedrive.Error.NotEmpty
-open-online|org.konedrive.Error.NotEmpty|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Opening “doc.bin” in OneDrive failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-open-online|org.konedrive.Error.Unsupported||Opening “doc.bin” in OneDrive failed: org.konedrive.Error.Unsupported
-open-online|org.konedrive.Error.Unsupported|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Opening “doc.bin” in OneDrive failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-open-online|org.konedrive.Error.InUse||“doc.bin” is open in another program, so its space cannot be freed right now. Close it there and try again.
-open-online|org.konedrive.Error.InUse|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|“doc.bin” is open in another program, so its space cannot be freed right now. Close it there and try again.
-open-online|org.konedrive.Error.NoRoot||The folder holding “doc.bin” is no longer registered with KOneDrive, so nothing was done with it.
-open-online|org.konedrive.Error.NoRoot|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|The folder holding “doc.bin” is no longer registered with KOneDrive, so nothing was done with it.
-open-online|org.konedrive.Error.NotManaged||“doc.bin” is not a OneDrive file: it is a file of your own in the sync folder, so it has no page in OneDrive.
-open-online|org.konedrive.Error.NotManaged|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|“doc.bin” is not a OneDrive file: it is a file of your own in the sync folder, so it has no page in OneDrive.
-open-online|org.konedrive.Error.NotHydrated||“doc.bin” is being downloaded, so its space cannot be freed yet: try again once it is downloaded.
-open-online|org.konedrive.Error.NotHydrated|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|“doc.bin” is being downloaded, so its space cannot be freed yet: try again once it is downloaded.
-open-online|org.konedrive.Error.ModifiedLocally||Opening “doc.bin” in OneDrive failed: org.konedrive.Error.ModifiedLocally
-open-online|org.konedrive.Error.ModifiedLocally|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Opening “doc.bin” in OneDrive failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-open-online|org.konedrive.Error.OutsideRoot||“doc.bin” is not inside any of KOneDrive's folders, so it has no page in OneDrive.
-open-online|org.konedrive.Error.OutsideRoot|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|“doc.bin” is not inside any of KOneDrive's folders, so it has no page in OneDrive.
-open-online|org.konedrive.Error.AlreadyRegistered||Opening “doc.bin” in OneDrive failed: org.konedrive.Error.AlreadyRegistered
-open-online|org.konedrive.Error.AlreadyRegistered|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Opening “doc.bin” in OneDrive failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-open-online|org.konedrive.Error.NotSignedIn||The account is not signed in, so OneDrive cannot be asked for the page of “doc.bin”. Sign in and try again.
-open-online|org.konedrive.Error.NotSignedIn|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|The account is not signed in, so OneDrive cannot be asked for the page of “doc.bin”. Sign in and try again.
-open-online|org.konedrive.Error.NoSource||The folder is not connected to OneDrive yet, so “doc.bin” cannot be downloaded. Try again in a moment.
-open-online|org.konedrive.Error.NoSource|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|The folder is not connected to OneDrive yet, so “doc.bin” cannot be downloaded. Try again in a moment.
-open-online|org.konedrive.Error.NoConflict||Opening “doc.bin” in OneDrive failed: org.konedrive.Error.NoConflict
-open-online|org.konedrive.Error.NoConflict|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Opening “doc.bin” in OneDrive failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-open-online|org.konedrive.Error.NotAllowed||Could not change what is kept on this device: 
-open-online|org.konedrive.Error.NotAllowed|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Could not change what is kept on this device: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-open-online|org.konedrive.Error.Overlaps||Opening “doc.bin” in OneDrive failed: org.konedrive.Error.Overlaps
-open-online|org.konedrive.Error.Overlaps|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Opening “doc.bin” in OneDrive failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-open-online|org.konedrive.Error.NoAccount||Opening “doc.bin” in OneDrive failed: org.konedrive.Error.NoAccount
-open-online|org.konedrive.Error.NoAccount|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Opening “doc.bin” in OneDrive failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-open-online|org.konedrive.Error.NotUploaded||“doc.bin” is not uploaded yet, so it has no page in OneDrive.
-open-online|org.konedrive.Error.NotUploaded|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|“doc.bin” is not uploaded yet, so it has no page in OneDrive.
-open-online|org.konedrive.Error.Unreachable||OneDrive could not be reached.
-open-online|org.konedrive.Error.Unreachable|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|OneDrive could not be reached: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-open-online|org.konedrive.Error.NotUp||Opening “doc.bin” in OneDrive failed: org.konedrive.Error.NotUp
-open-online|org.konedrive.Error.NotUp|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Opening “doc.bin” in OneDrive failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-open-online|org.konedrive.Error.Failed||Opening “doc.bin” in OneDrive failed: org.konedrive.Error.Failed
-open-online|org.konedrive.Error.Failed|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Opening “doc.bin” in OneDrive failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-open-online|org.konedrive.Error.WritesNotAllowed||Opening “doc.bin” in OneDrive failed: org.konedrive.Error.WritesNotAllowed
-open-online|org.konedrive.Error.WritesNotAllowed|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Opening “doc.bin” in OneDrive failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-open-online|org.konedrive.Error.ModeNotGranted||Opening “doc.bin” in OneDrive failed: org.konedrive.Error.ModeNotGranted
-open-online|org.konedrive.Error.ModeNotGranted|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Opening “doc.bin” in OneDrive failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-open-online|org.konedrive.Error.SomethingNew||Opening “doc.bin” in OneDrive failed: org.konedrive.Error.SomethingNew
-open-online|org.konedrive.Error.SomethingNew|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Opening “doc.bin” in OneDrive failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+free-up|io.github.kartas39.K1Drive.Dolphin.AlreadyWaiting||K1Drive has not yet answered an earlier request for “doc.bin”, so it was not asked again.
+free-up|io.github.kartas39.K1Drive.Dolphin.AlreadyWaiting|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|K1Drive has not yet answered an earlier request for “doc.bin”, so it was not asked again.
+free-up|io.github.kartas39.K1Drive.Dolphin.TooManyWaiting||1,000 requests to K1Drive are already waiting for an answer, so “doc.bin” was not freed up. Try again once some of them have finished.
+free-up|io.github.kartas39.K1Drive.Dolphin.TooManyWaiting|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|1,000 requests to K1Drive are already waiting for an answer, so “doc.bin” was not freed up. Try again once some of them have finished.
+open-online|io.github.kartas39.K1Drive.Error.NotEmpty||Opening “doc.bin” in OneDrive failed: io.github.kartas39.K1Drive.Error.NotEmpty
+open-online|io.github.kartas39.K1Drive.Error.NotEmpty|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Opening “doc.bin” in OneDrive failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+open-online|io.github.kartas39.K1Drive.Error.Unsupported||Opening “doc.bin” in OneDrive failed: io.github.kartas39.K1Drive.Error.Unsupported
+open-online|io.github.kartas39.K1Drive.Error.Unsupported|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Opening “doc.bin” in OneDrive failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+open-online|io.github.kartas39.K1Drive.Error.InUse||“doc.bin” is open in another program, so its space cannot be freed right now. Close it there and try again.
+open-online|io.github.kartas39.K1Drive.Error.InUse|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|“doc.bin” is open in another program, so its space cannot be freed right now. Close it there and try again.
+open-online|io.github.kartas39.K1Drive.Error.NoRoot||The folder holding “doc.bin” is no longer registered with K1Drive, so nothing was done with it.
+open-online|io.github.kartas39.K1Drive.Error.NoRoot|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|The folder holding “doc.bin” is no longer registered with K1Drive, so nothing was done with it.
+open-online|io.github.kartas39.K1Drive.Error.NotManaged||“doc.bin” is not a OneDrive file: it is a file of your own in the sync folder, so it has no page in OneDrive.
+open-online|io.github.kartas39.K1Drive.Error.NotManaged|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|“doc.bin” is not a OneDrive file: it is a file of your own in the sync folder, so it has no page in OneDrive.
+open-online|io.github.kartas39.K1Drive.Error.NotHydrated||“doc.bin” is being downloaded, so its space cannot be freed yet: try again once it is downloaded.
+open-online|io.github.kartas39.K1Drive.Error.NotHydrated|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|“doc.bin” is being downloaded, so its space cannot be freed yet: try again once it is downloaded.
+open-online|io.github.kartas39.K1Drive.Error.ModifiedLocally||Opening “doc.bin” in OneDrive failed: io.github.kartas39.K1Drive.Error.ModifiedLocally
+open-online|io.github.kartas39.K1Drive.Error.ModifiedLocally|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Opening “doc.bin” in OneDrive failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+open-online|io.github.kartas39.K1Drive.Error.OutsideRoot||“doc.bin” is not inside any of K1Drive's folders, so it has no page in OneDrive.
+open-online|io.github.kartas39.K1Drive.Error.OutsideRoot|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|“doc.bin” is not inside any of K1Drive's folders, so it has no page in OneDrive.
+open-online|io.github.kartas39.K1Drive.Error.AlreadyRegistered||Opening “doc.bin” in OneDrive failed: io.github.kartas39.K1Drive.Error.AlreadyRegistered
+open-online|io.github.kartas39.K1Drive.Error.AlreadyRegistered|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Opening “doc.bin” in OneDrive failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+open-online|io.github.kartas39.K1Drive.Error.NotSignedIn||The account is not signed in, so OneDrive cannot be asked for the page of “doc.bin”. Sign in and try again.
+open-online|io.github.kartas39.K1Drive.Error.NotSignedIn|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|The account is not signed in, so OneDrive cannot be asked for the page of “doc.bin”. Sign in and try again.
+open-online|io.github.kartas39.K1Drive.Error.NoSource||The folder is not connected to OneDrive yet, so “doc.bin” cannot be downloaded. Try again in a moment.
+open-online|io.github.kartas39.K1Drive.Error.NoSource|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|The folder is not connected to OneDrive yet, so “doc.bin” cannot be downloaded. Try again in a moment.
+open-online|io.github.kartas39.K1Drive.Error.NoConflict||Opening “doc.bin” in OneDrive failed: io.github.kartas39.K1Drive.Error.NoConflict
+open-online|io.github.kartas39.K1Drive.Error.NoConflict|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Opening “doc.bin” in OneDrive failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+open-online|io.github.kartas39.K1Drive.Error.NotAllowed||Could not change what is kept on this device: 
+open-online|io.github.kartas39.K1Drive.Error.NotAllowed|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Could not change what is kept on this device: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+open-online|io.github.kartas39.K1Drive.Error.Overlaps||Opening “doc.bin” in OneDrive failed: io.github.kartas39.K1Drive.Error.Overlaps
+open-online|io.github.kartas39.K1Drive.Error.Overlaps|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Opening “doc.bin” in OneDrive failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+open-online|io.github.kartas39.K1Drive.Error.NoAccount||Opening “doc.bin” in OneDrive failed: io.github.kartas39.K1Drive.Error.NoAccount
+open-online|io.github.kartas39.K1Drive.Error.NoAccount|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Opening “doc.bin” in OneDrive failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+open-online|io.github.kartas39.K1Drive.Error.NotUploaded||“doc.bin” is not uploaded yet, so it has no page in OneDrive.
+open-online|io.github.kartas39.K1Drive.Error.NotUploaded|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|“doc.bin” is not uploaded yet, so it has no page in OneDrive.
+open-online|io.github.kartas39.K1Drive.Error.Unreachable||OneDrive could not be reached.
+open-online|io.github.kartas39.K1Drive.Error.Unreachable|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|OneDrive could not be reached: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+open-online|io.github.kartas39.K1Drive.Error.NotUp||Opening “doc.bin” in OneDrive failed: io.github.kartas39.K1Drive.Error.NotUp
+open-online|io.github.kartas39.K1Drive.Error.NotUp|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Opening “doc.bin” in OneDrive failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+open-online|io.github.kartas39.K1Drive.Error.Failed||Opening “doc.bin” in OneDrive failed: io.github.kartas39.K1Drive.Error.Failed
+open-online|io.github.kartas39.K1Drive.Error.Failed|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Opening “doc.bin” in OneDrive failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+open-online|io.github.kartas39.K1Drive.Error.WritesNotAllowed||Opening “doc.bin” in OneDrive failed: io.github.kartas39.K1Drive.Error.WritesNotAllowed
+open-online|io.github.kartas39.K1Drive.Error.WritesNotAllowed|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Opening “doc.bin” in OneDrive failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+open-online|io.github.kartas39.K1Drive.Error.ModeNotGranted||Opening “doc.bin” in OneDrive failed: io.github.kartas39.K1Drive.Error.ModeNotGranted
+open-online|io.github.kartas39.K1Drive.Error.ModeNotGranted|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Opening “doc.bin” in OneDrive failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
+open-online|io.github.kartas39.K1Drive.Error.SomethingNew||Opening “doc.bin” in OneDrive failed: io.github.kartas39.K1Drive.Error.SomethingNew
+open-online|io.github.kartas39.K1Drive.Error.SomethingNew|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Opening “doc.bin” in OneDrive failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
 open-online|org.freedesktop.DBus.Error.InvalidArgs||Opening “doc.bin” in OneDrive failed: org.freedesktop.DBus.Error.InvalidArgs
 open-online|org.freedesktop.DBus.Error.InvalidArgs|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Opening “doc.bin” in OneDrive failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
 open-online|org.freedesktop.DBus.Error.Failed||Opening “doc.bin” in OneDrive failed: org.freedesktop.DBus.Error.Failed
@@ -276,21 +276,21 @@ open-online|org.freedesktop.DBus.Error.UnknownInterface||Opening “doc.bin” i
 open-online|org.freedesktop.DBus.Error.UnknownInterface|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Opening “doc.bin” in OneDrive failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
 open-online|org.freedesktop.zbus.Error||Opening “doc.bin” in OneDrive failed: org.freedesktop.zbus.Error
 open-online|org.freedesktop.zbus.Error|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Opening “doc.bin” in OneDrive failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-open-online|org.freedesktop.DBus.Error.ServiceUnknown||KOneDrive is not running, so “doc.bin” was not opened in OneDrive. Start it with “systemctl --user start konedrived” and try again.
-open-online|org.freedesktop.DBus.Error.ServiceUnknown|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|KOneDrive is not running, so “doc.bin” was not opened in OneDrive. Start it with “systemctl --user start konedrived” and try again.
-open-online|org.freedesktop.DBus.Error.NameHasNoOwner||KOneDrive is not running, so “doc.bin” was not opened in OneDrive. Start it with “systemctl --user start konedrived” and try again.
-open-online|org.freedesktop.DBus.Error.NameHasNoOwner|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|KOneDrive is not running, so “doc.bin” was not opened in OneDrive. Start it with “systemctl --user start konedrived” and try again.
-open-online|org.freedesktop.DBus.Error.TimedOut||KOneDrive is not running, so “doc.bin” was not opened in OneDrive. Start it with “systemctl --user start konedrived” and try again.
-open-online|org.freedesktop.DBus.Error.TimedOut|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|KOneDrive is not running, so “doc.bin” was not opened in OneDrive. Start it with “systemctl --user start konedrived” and try again.
-open-online|org.freedesktop.DBus.Error.Spawn.ChildExited||KOneDrive is not running, so “doc.bin” was not opened in OneDrive. Start it with “systemctl --user start konedrived” and try again.
-open-online|org.freedesktop.DBus.Error.Spawn.ChildExited|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|KOneDrive is not running, so “doc.bin” was not opened in OneDrive. Start it with “systemctl --user start konedrived” and try again.
-open-online|org.freedesktop.systemd1.NoSuchUnit||KOneDrive is not running, so “doc.bin” was not opened in OneDrive. Start it with “systemctl --user start konedrived” and try again.
-open-online|org.freedesktop.systemd1.NoSuchUnit|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|KOneDrive is not running, so “doc.bin” was not opened in OneDrive. Start it with “systemctl --user start konedrived” and try again.
-open-online|org.freedesktop.DBus.Error.NoReply||KOneDrive stopped before it found the page of “doc.bin” in OneDrive. Start KOneDrive again (“systemctl --user start konedrived”) and try again.
-open-online|org.freedesktop.DBus.Error.NoReply|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|KOneDrive stopped before it found the page of “doc.bin” in OneDrive. Start KOneDrive again (“systemctl --user start konedrived”) and try again.
+open-online|org.freedesktop.DBus.Error.ServiceUnknown||K1Drive is not running, so “doc.bin” was not opened in OneDrive. Start it with “systemctl --user start k1drived” and try again.
+open-online|org.freedesktop.DBus.Error.ServiceUnknown|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|K1Drive is not running, so “doc.bin” was not opened in OneDrive. Start it with “systemctl --user start k1drived” and try again.
+open-online|org.freedesktop.DBus.Error.NameHasNoOwner||K1Drive is not running, so “doc.bin” was not opened in OneDrive. Start it with “systemctl --user start k1drived” and try again.
+open-online|org.freedesktop.DBus.Error.NameHasNoOwner|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|K1Drive is not running, so “doc.bin” was not opened in OneDrive. Start it with “systemctl --user start k1drived” and try again.
+open-online|org.freedesktop.DBus.Error.TimedOut||K1Drive is not running, so “doc.bin” was not opened in OneDrive. Start it with “systemctl --user start k1drived” and try again.
+open-online|org.freedesktop.DBus.Error.TimedOut|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|K1Drive is not running, so “doc.bin” was not opened in OneDrive. Start it with “systemctl --user start k1drived” and try again.
+open-online|org.freedesktop.DBus.Error.Spawn.ChildExited||K1Drive is not running, so “doc.bin” was not opened in OneDrive. Start it with “systemctl --user start k1drived” and try again.
+open-online|org.freedesktop.DBus.Error.Spawn.ChildExited|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|K1Drive is not running, so “doc.bin” was not opened in OneDrive. Start it with “systemctl --user start k1drived” and try again.
+open-online|org.freedesktop.systemd1.NoSuchUnit||K1Drive is not running, so “doc.bin” was not opened in OneDrive. Start it with “systemctl --user start k1drived” and try again.
+open-online|org.freedesktop.systemd1.NoSuchUnit|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|K1Drive is not running, so “doc.bin” was not opened in OneDrive. Start it with “systemctl --user start k1drived” and try again.
+open-online|org.freedesktop.DBus.Error.NoReply||K1Drive stopped before it found the page of “doc.bin” in OneDrive. Start K1Drive again (“systemctl --user start k1drived”) and try again.
+open-online|org.freedesktop.DBus.Error.NoReply|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|K1Drive stopped before it found the page of “doc.bin” in OneDrive. Start K1Drive again (“systemctl --user start k1drived”) and try again.
 open-online|org.example.Error.InUse||Opening “doc.bin” in OneDrive failed: org.example.Error.InUse
 open-online|org.example.Error.InUse|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|Opening “doc.bin” in OneDrive failed: /home/u/OneDrive/Docs/doc.bin is pinned: unpin it first
-open-online|org.konedrive.Dolphin.AlreadyWaiting||KOneDrive has not yet answered an earlier request for “doc.bin”, so it was not asked again.
-open-online|org.konedrive.Dolphin.AlreadyWaiting|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|KOneDrive has not yet answered an earlier request for “doc.bin”, so it was not asked again.
-open-online|org.konedrive.Dolphin.TooManyWaiting||1,000 requests to KOneDrive are already waiting for an answer, so “doc.bin” was not opened in OneDrive. Try again once some of them have finished.
-open-online|org.konedrive.Dolphin.TooManyWaiting|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|1,000 requests to KOneDrive are already waiting for an answer, so “doc.bin” was not opened in OneDrive. Try again once some of them have finished.
+open-online|io.github.kartas39.K1Drive.Dolphin.AlreadyWaiting||K1Drive has not yet answered an earlier request for “doc.bin”, so it was not asked again.
+open-online|io.github.kartas39.K1Drive.Dolphin.AlreadyWaiting|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|K1Drive has not yet answered an earlier request for “doc.bin”, so it was not asked again.
+open-online|io.github.kartas39.K1Drive.Dolphin.TooManyWaiting||1,000 requests to K1Drive are already waiting for an answer, so “doc.bin” was not opened in OneDrive. Try again once some of them have finished.
+open-online|io.github.kartas39.K1Drive.Dolphin.TooManyWaiting|/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first|1,000 requests to K1Drive are already waiting for an answer, so “doc.bin” was not opened in OneDrive. Try again once some of them have finished.

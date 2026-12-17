@@ -2,8 +2,8 @@
 //
 // Matches the D-Bus error *name*, never the message, and says what happened
 // to their file and what they can do. The sentences are not written here:
-// they are the catalogue's (crates/konedrive-text, src/files.rs), which
-// `konedrivectl` reads too, generated into generated/refusaltexts.cpp. What
+// they are the catalogue's (crates/k1drive-text, src/files.rs), which
+// `k1drivectl` reads too, generated into generated/refusaltexts.cpp. What
 // is here is which sentence a failure gets, and how several are summed up.
 
 #pragma once
@@ -11,7 +11,7 @@
 #include <QList>
 #include <QString>
 
-namespace konedrive
+namespace k1drive
 {
 
 enum class Operation {
@@ -35,8 +35,8 @@ enum class Operation {
 /// Not D-Bus errors: the names under which a file that was not sent at all
 /// is reported -- one still waiting for an earlier answer, or one past the
 /// cap on calls waiting at once.
-inline constexpr char AlreadyWaitingError[] = "org.konedrive.Dolphin.AlreadyWaiting";
-inline constexpr char TooManyWaitingError[] = "org.konedrive.Dolphin.TooManyWaiting";
+inline constexpr char AlreadyWaitingError[] = "io.github.kartas39.K1Drive.Dolphin.AlreadyWaiting";
+inline constexpr char TooManyWaitingError[] = "io.github.kartas39.K1Drive.Dolphin.TooManyWaiting";
 
 struct Failure {
     QString path;
@@ -54,4 +54,4 @@ QString refusalText(Operation operation, const Failure &failure);
 /// explained for the first file it happened to, with a count of the others.
 QString failureSummary(Operation operation, const QList<Failure> &failures);
 
-} // namespace konedrive
+} // namespace k1drive

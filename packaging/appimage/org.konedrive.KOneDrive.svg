@@ -1,4 +1,0 @@
-<!-- The AppImage's icon: cloud_checkmark_48_filled of Fluent UI System Icons (MIT), from the npm
-     package @fluentui/svg-icons 1.1.347 as the window's icons are, in the tray's blue for a folder
-     that syncs (crates/konedrive-window/src/tray_icons.rs). -->
-<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48"><path fill="#2b88d8" d="M24 6a12 12 0 0 0-11.96 11h-.54a8.5 8.5 0 0 0 0 17H21a13 13 0 0 1 23.89-7.1q.1-.7.11-1.4c0-4.7-3.8-8.5-8.5-8.5h-.54A12 12 0 0 0 24 6m21 28a11 11 0 1 1-22 0 11 11 0 0 1 22 0m-4.3-4.7a1 1 0 0 0-1.4 0L32 36.58l-3.3-3.3a1 1 0 0 0-1.4 1.42l4 4a1 1 0 0 0 1.4 0l8-8a1 1 0 0 0 0-1.42"/></svg>

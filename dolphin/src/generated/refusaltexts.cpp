@@ -1,15 +1,15 @@
-// Generated from the catalogue in crates/konedrive-text (src/files.rs, src/menu.rs, src/service.rs) by src/cpp.rs.
-// Do not edit: change the catalogue, then run `KONEDRIVE_UPDATE_GENERATED=1 cargo test -p konedrive-text`.
+// Generated from the catalogue in crates/k1drive-text (src/files.rs, src/menu.rs, src/service.rs) by src/cpp.rs.
+// Do not edit: change the catalogue, then run `K1DRIVE_UPDATE_GENERATED=1 cargo test -p k1drive-text`.
 #include "refusaltexts.h"
 
 #include <KLocalizedString>
 
-namespace konedrive
+namespace k1drive
 {
 
 QString refusalSentence(Operation operation, const QString &errorName, const QString &file, const QString &detail, const QString &service)
 {
-    if (errorName == QLatin1String("org.konedrive.Error.Unsupported")) {
+    if (errorName == QLatin1String("io.github.kartas39.K1Drive.Error.Unsupported")) {
         switch (operation) {
         case Operation::AlwaysKeep:
         case Operation::Unpin:
@@ -22,7 +22,7 @@ QString refusalSentence(Operation operation, const QString &errorName, const QSt
         }
         return QString();
     }
-    if (errorName == QLatin1String("org.konedrive.Error.InUse")) {
+    if (errorName == QLatin1String("io.github.kartas39.K1Drive.Error.InUse")) {
         switch (operation) {
         case Operation::AlwaysKeep:
         case Operation::Unpin:
@@ -36,17 +36,17 @@ QString refusalSentence(Operation operation, const QString &errorName, const QSt
         }
         return QString();
     }
-    if (errorName == QLatin1String("org.konedrive.Error.NoRoot")) {
-        return i18nc("@info", "The folder holding “%1” is no longer registered with KOneDrive, so nothing was done with it.", file);
+    if (errorName == QLatin1String("io.github.kartas39.K1Drive.Error.NoRoot")) {
+        return i18nc("@info", "The folder holding “%1” is no longer registered with K1Drive, so nothing was done with it.", file);
     }
-    if (errorName == QLatin1String("org.konedrive.Error.NotManaged")) {
+    if (errorName == QLatin1String("io.github.kartas39.K1Drive.Error.NotManaged")) {
         switch (operation) {
         case Operation::AlwaysKeep:
-            return i18nc("@info", "“%1” is not a %2 file: it is a file of your own in the sync folder, so there is nothing for KOneDrive to keep downloaded.", file, service);
+            return i18nc("@info", "“%1” is not a %2 file: it is a file of your own in the sync folder, so there is nothing for K1Drive to keep downloaded.", file, service);
         case Operation::Unpin:
             return i18nc("@info", "“%1” is not a %2 file: it is a file of your own in the sync folder, so it was never pinned.", file, service);
         case Operation::FreeUpSpace:
-            return i18nc("@info", "“%1” is not a %2 file: it is a file of your own in the sync folder, and KOneDrive never frees the space of a file it could not download again.", file, service);
+            return i18nc("@info", "“%1” is not a %2 file: it is a file of your own in the sync folder, and K1Drive never frees the space of a file it could not download again.", file, service);
         case Operation::OpenOnline:
             return i18nc("@info", "“%1” is not a %2 file: it is a file of your own in the sync folder, so it has no page in %2.", file, service);
         case Operation::RevisionHistory:
@@ -55,7 +55,7 @@ QString refusalSentence(Operation operation, const QString &errorName, const QSt
         }
         return QString();
     }
-    if (errorName == QLatin1String("org.konedrive.Error.NotHydrated")) {
+    if (errorName == QLatin1String("io.github.kartas39.K1Drive.Error.NotHydrated")) {
         switch (operation) {
         case Operation::AlwaysKeep:
         case Operation::Unpin:
@@ -68,7 +68,7 @@ QString refusalSentence(Operation operation, const QString &errorName, const QSt
         }
         return QString();
     }
-    if (errorName == QLatin1String("org.konedrive.Error.ModifiedLocally")) {
+    if (errorName == QLatin1String("io.github.kartas39.K1Drive.Error.ModifiedLocally")) {
         switch (operation) {
         case Operation::AlwaysKeep:
             return i18nc("@info", "“%1” was changed here and has not been uploaded, so downloading it again would overwrite your edits. It was left exactly as it is.", file);
@@ -84,21 +84,21 @@ QString refusalSentence(Operation operation, const QString &errorName, const QSt
         }
         return QString();
     }
-    if (errorName == QLatin1String("org.konedrive.Error.OutsideRoot")) {
+    if (errorName == QLatin1String("io.github.kartas39.K1Drive.Error.OutsideRoot")) {
         switch (operation) {
         case Operation::AlwaysKeep:
         case Operation::Unpin:
         case Operation::FreeUpSpace:
-            return i18nc("@info", "“%1” is not inside any of KOneDrive's folders, so nothing was done with it. Only files and folders inside them can be kept on this device or freed up.", file);
+            return i18nc("@info", "“%1” is not inside any of K1Drive's folders, so nothing was done with it. Only files and folders inside them can be kept on this device or freed up.", file);
         case Operation::OpenOnline:
-            return i18nc("@info", "“%1” is not inside any of KOneDrive's folders, so it has no page in %2.", file, service);
+            return i18nc("@info", "“%1” is not inside any of K1Drive's folders, so it has no page in %2.", file, service);
         case Operation::RevisionHistory:
         case Operation::RestoreRevision:
-            return i18nc("@info", "“%1” is not inside any of KOneDrive's folders, so %2 keeps no versions of it.", file, service);
+            return i18nc("@info", "“%1” is not inside any of K1Drive's folders, so %2 keeps no versions of it.", file, service);
         }
         return QString();
     }
-    if (errorName == QLatin1String("org.konedrive.Error.NotSignedIn")) {
+    if (errorName == QLatin1String("io.github.kartas39.K1Drive.Error.NotSignedIn")) {
         switch (operation) {
         case Operation::AlwaysKeep:
         case Operation::Unpin:
@@ -113,7 +113,7 @@ QString refusalSentence(Operation operation, const QString &errorName, const QSt
         }
         return QString();
     }
-    if (errorName == QLatin1String("org.konedrive.Error.NoSource")) {
+    if (errorName == QLatin1String("io.github.kartas39.K1Drive.Error.NoSource")) {
         switch (operation) {
         case Operation::AlwaysKeep:
         case Operation::Unpin:
@@ -126,7 +126,7 @@ QString refusalSentence(Operation operation, const QString &errorName, const QSt
         }
         return QString();
     }
-    if (errorName == QLatin1String("org.konedrive.Error.NotAllowed")) {
+    if (errorName == QLatin1String("io.github.kartas39.K1Drive.Error.NotAllowed")) {
         switch (operation) {
         case Operation::AlwaysKeep:
         case Operation::Unpin:
@@ -140,7 +140,7 @@ QString refusalSentence(Operation operation, const QString &errorName, const QSt
         }
         return QString();
     }
-    if (errorName == QLatin1String("org.konedrive.Error.NotUploaded")) {
+    if (errorName == QLatin1String("io.github.kartas39.K1Drive.Error.NotUploaded")) {
         switch (operation) {
         case Operation::AlwaysKeep:
         case Operation::Unpin:
@@ -155,10 +155,10 @@ QString refusalSentence(Operation operation, const QString &errorName, const QSt
         }
         return QString();
     }
-    if (errorName == QLatin1String("org.konedrive.Error.Unreachable")) {
+    if (errorName == QLatin1String("io.github.kartas39.K1Drive.Error.Unreachable")) {
         return detail.isEmpty() ? i18nc("@info", "%1 could not be reached.", service) : i18nc("@info", "%1 could not be reached: %2", service, detail);
     }
-    if (errorName == QLatin1String("org.konedrive.Error.ModeNotGranted")) {
+    if (errorName == QLatin1String("io.github.kartas39.K1Drive.Error.ModeNotGranted")) {
         switch (operation) {
         case Operation::AlwaysKeep:
         case Operation::Unpin:
@@ -171,7 +171,7 @@ QString refusalSentence(Operation operation, const QString &errorName, const QSt
         }
         return QString();
     }
-    if (errorName == QLatin1String("org.konedrive.Error.ItemChanged")) {
+    if (errorName == QLatin1String("io.github.kartas39.K1Drive.Error.ItemChanged")) {
         switch (operation) {
         case Operation::AlwaysKeep:
         case Operation::Unpin:
@@ -185,7 +185,7 @@ QString refusalSentence(Operation operation, const QString &errorName, const QSt
         }
         return QString();
     }
-    if (errorName == QLatin1String("org.konedrive.Error.Paused")) {
+    if (errorName == QLatin1String("io.github.kartas39.K1Drive.Error.Paused")) {
         switch (operation) {
         case Operation::AlwaysKeep:
         case Operation::Unpin:
@@ -198,7 +198,7 @@ QString refusalSentence(Operation operation, const QString &errorName, const QSt
         }
         return QString();
     }
-    if (errorName == QLatin1String("org.konedrive.Error.Throttled")) {
+    if (errorName == QLatin1String("io.github.kartas39.K1Drive.Error.Throttled")) {
         switch (operation) {
         case Operation::AlwaysKeep:
         case Operation::Unpin:
@@ -207,7 +207,7 @@ QString refusalSentence(Operation operation, const QString &errorName, const QSt
         case Operation::RevisionHistory:
             break;
         case Operation::RestoreRevision:
-            return i18nc("@info", "%1 asked KOneDrive to wait, so nothing was restored. Try again in a few minutes.", service);
+            return i18nc("@info", "%1 asked K1Drive to wait, so nothing was restored. Try again in a few minutes.", service);
         }
         return QString();
     }
@@ -254,36 +254,36 @@ QString wasNotWords(Operation operation, const QString &service)
 
 QString notRunningSentence(Operation operation, const QString &file, const QString &service)
 {
-    return i18nc("@info", "KOneDrive is not running, so “%1” was not %2. Start it with “systemctl --user start konedrived” and try again.", file, wasNotWords(operation, service));
+    return i18nc("@info", "K1Drive is not running, so “%1” was not %2. Start it with “systemctl --user start k1drived” and try again.", file, wasNotWords(operation, service));
 }
 
 QString stoppedSentence(Operation operation, const QString &file, const QString &service)
 {
     switch (operation) {
     case Operation::AlwaysKeep:
-        return i18nc("@info", "KOneDrive stopped before it finished downloading everything of “%1”. Its emblem shows whether it is fully downloaded yet; if it is not, start KOneDrive again (“systemctl --user start konedrived”) and try again.", file);
+        return i18nc("@info", "K1Drive stopped before it finished downloading everything of “%1”. Its emblem shows whether it is fully downloaded yet; if it is not, start K1Drive again (“systemctl --user start k1drived”) and try again.", file);
     case Operation::Unpin:
-        return i18nc("@info", "KOneDrive stopped before it finished unpinning “%1”. Its emblem shows whether it is still pinned; if it is, start KOneDrive again (“systemctl --user start konedrived”) and try again.", file);
+        return i18nc("@info", "K1Drive stopped before it finished unpinning “%1”. Its emblem shows whether it is still pinned; if it is, start K1Drive again (“systemctl --user start k1drived”) and try again.", file);
     case Operation::FreeUpSpace:
-        return i18nc("@info", "KOneDrive stopped before it finished freeing up “%1”. Its emblem shows whether it still takes space; if it does, start KOneDrive again (“systemctl --user start konedrived”) and try again.", file);
+        return i18nc("@info", "K1Drive stopped before it finished freeing up “%1”. Its emblem shows whether it still takes space; if it does, start K1Drive again (“systemctl --user start k1drived”) and try again.", file);
     case Operation::OpenOnline:
-        return i18nc("@info", "KOneDrive stopped before it found the page of “%1” in %2. Start KOneDrive again (“systemctl --user start konedrived”) and try again.", file, service);
+        return i18nc("@info", "K1Drive stopped before it found the page of “%1” in %2. Start K1Drive again (“systemctl --user start k1drived”) and try again.", file, service);
     case Operation::RevisionHistory:
-        return i18nc("@info", "KOneDrive stopped before %1 told the versions of “%2”. Start KOneDrive again (“systemctl --user start konedrived”) and try again.", service, file);
+        return i18nc("@info", "K1Drive stopped before %1 told the versions of “%2”. Start K1Drive again (“systemctl --user start k1drived”) and try again.", service, file);
     case Operation::RestoreRevision:
-        return i18nc("@info", "KOneDrive stopped before %1 answered the restore of “%2”, which may have been made all the same. Start KOneDrive again (“systemctl --user start konedrived”) and look at its versions.", service, file);
+        return i18nc("@info", "K1Drive stopped before %1 answered the restore of “%2”, which may have been made all the same. Start K1Drive again (“systemctl --user start k1drived”) and look at its versions.", service, file);
     }
     return QString();
 }
 
 QString alreadyWaitingSentence(const QString &file)
 {
-    return i18nc("@info", "KOneDrive has not yet answered an earlier request for “%1”, so it was not asked again.", file);
+    return i18nc("@info", "K1Drive has not yet answered an earlier request for “%1”, so it was not asked again.", file);
 }
 
 QString tooManyWaitingSentence(Operation operation, const QString &file, int count, const QString &service)
 {
-    return i18nc("@info", "%1 requests to KOneDrive are already waiting for an answer, so “%2” was not %3. Try again once some of them have finished.", count, file, wasNotWords(operation, service));
+    return i18nc("@info", "%1 requests to K1Drive are already waiting for an answer, so “%2” was not %3. Try again once some of them have finished.", count, file, wasNotWords(operation, service));
 }
 
 QString freeUpWhyToolTip(MenuAnswer::FreeUpWhy why)
@@ -320,12 +320,12 @@ QString notInServiceToolTip(const QString &service)
 
 QString serviceNotRunningText()
 {
-    return i18nc("@action:inmenu", "The KOneDrive service is not running");
+    return i18nc("@action:inmenu", "The K1Drive service is not running");
 }
 
 QString startServiceText()
 {
-    return i18nc("@action:inmenu", "Start KOneDrive Service");
+    return i18nc("@action:inmenu", "Start K1Drive Service");
 }
 
 QString serviceNotStartedSentence(const QString &detail)
@@ -338,4 +338,4 @@ QString serviceStoppedAsItStartedSentence(const QString &detail)
     return i18nc("@info", "The service stopped as it started (%1).", detail);
 }
 
-} // namespace konedrive
+} // namespace k1drive

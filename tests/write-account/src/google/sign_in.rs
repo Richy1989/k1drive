@@ -12,11 +12,11 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::time::Duration;
 
-use konedrive_google_drive::sign_in::{Endpoints, READ_WRITE_SCOPE, REDIRECT_HOST};
-use konedrive_oauth::loopback::{Callback, LoopbackListener};
-use konedrive_oauth::oauth_client::OAuthClient;
-use konedrive_oauth::pkce::{random_token, Pkce};
-use konedrive_proxy::http_client::HttpClient;
+use k1drive_google_drive::sign_in::{Endpoints, READ_WRITE_SCOPE, REDIRECT_HOST};
+use k1drive_oauth::loopback::{Callback, LoopbackListener};
+use k1drive_oauth::oauth_client::OAuthClient;
+use k1drive_oauth::pkce::{random_token, Pkce};
+use k1drive_proxy::http_client::HttpClient;
 use serde_json::Value;
 
 use crate::args::{read_private, read_token};

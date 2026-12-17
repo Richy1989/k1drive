@@ -107,7 +107,7 @@ void writeOwnThumbnail(const QString &file, const QString &sizeDir, int edge, co
     stat(QFile::encodeName(file).constData(), &st);
     image.setText(QStringLiteral("Thumb::URI"), QString::fromUtf8(uri));
     image.setText(QStringLiteral("Thumb::MTime"), QString::number(st.st_mtime));
-    image.setText(QStringLiteral("Software"), QStringLiteral("konedrive kio probe"));
+    image.setText(QStringLiteral("Software"), QStringLiteral("k1drive kio probe"));
     const QString dir = thumbs + QLatin1Char('/') + sizeDir;
     QDir().mkpath(dir);
     image.save(dir + QLatin1Char('/') + md5Png(uri), "PNG");
@@ -200,7 +200,7 @@ QString previewAndWatch(const QString &name, int edge)
 
 // B: a file with no data and our own cached thumbnail — drawn from the cache
 // without an open, or opened anyway? An image, and a PDF, whose thumbnail
-// konedrive writes the same way.
+// k1drive writes the same way.
 void cacheHonoured()
 {
     const time_t mtime = 1700000000;

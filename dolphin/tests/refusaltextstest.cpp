@@ -5,7 +5,7 @@
 
 /// The plugin's words for every operation and every refusal, as they were
 /// while `dolphin/src/refusaltext.cpp` kept its own table of them (before
-/// the catalogue in `crates/konedrive-text`): `refusaltexts.expected` was
+/// the catalogue in `crates/k1drive-text`): `refusaltexts.expected` was
 /// written from that table, a line for each operation, error name and
 /// message, so the generated table says the same, string for string.
 class RefusalTextsTest : public QObject
@@ -15,14 +15,14 @@ class RefusalTextsTest : public QObject
     static QStringList names()
     {
         QStringList names;
-        // Every name the daemon refuses a call under (konedrive-dbus, `Refusal`).
+        // Every name the daemon refuses a call under (k1drive-dbus, `Refusal`).
         for (const char *refusal : {"NotEmpty",       "Unsupported",       "InUse",       "NoRoot",         "NotManaged",
                                     "NotHydrated",    "ModifiedLocally",   "OutsideRoot", "AlreadyRegistered", "NotSignedIn", "NoSource",
                                     "NoConflict",     "NotAllowed",        "Overlaps",    "NoAccount",      "NotUploaded",
                                     "Unreachable",    "NotUp",             "Failed",      "WritesNotAllowed", "ModeNotGranted",
                                     // One this plugin does not know.
                                     "SomethingNew"}) {
-            names.append(QStringLiteral("org.konedrive.Error.") + QLatin1String(refusal));
+            names.append(QStringLiteral("io.github.kartas39.K1Drive.Error.") + QLatin1String(refusal));
         }
         // The bus's own, the daemon not running or stopped, a name that only ends like ours.
         for (const char *name : {"org.freedesktop.DBus.Error.InvalidArgs",
@@ -38,8 +38,8 @@ class RefusalTextsTest : public QObject
                                  "org.freedesktop.systemd1.NoSuchUnit",
                                  "org.freedesktop.DBus.Error.NoReply",
                                  "org.example.Error.InUse",
-                                 konedrive::AlreadyWaitingError,
-                                 konedrive::TooManyWaitingError}) {
+                                 k1drive::AlreadyWaitingError,
+                                 k1drive::TooManyWaitingError}) {
             names.append(QLatin1String(name));
         }
         return names;
@@ -48,7 +48,7 @@ class RefusalTextsTest : public QObject
 private Q_SLOTS:
     void everyRefusalReadsAsItDid()
     {
-        using konedrive::Operation;
+        using k1drive::Operation;
         const QList<QPair<QString, Operation>> operations = {
             {QStringLiteral("keep"), Operation::AlwaysKeep},
             {QStringLiteral("unpin"), Operation::Unpin},
@@ -57,7 +57,7 @@ private Q_SLOTS:
         };
         const QStringList messages = {QString(), QStringLiteral("/home/u/OneDrive/Docs/doc.bin is pinned: unpin it first")};
 
-        QFile file(QStringLiteral(KONEDRIVE_EXPECTED_TEXTS));
+        QFile file(QStringLiteral(K1DRIVE_EXPECTED_TEXTS));
         QVERIFY2(file.open(QIODevice::ReadOnly), qPrintable(file.fileName()));
         const QStringList expected = QString::fromUtf8(file.readAll()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
 
@@ -65,8 +65,8 @@ private Q_SLOTS:
         for (const auto &[word, operation] : operations) {
             for (const QString &name : names()) {
                 for (const QString &message : messages) {
-                    const konedrive::Failure failure{QStringLiteral("/home/u/OneDrive/Docs/doc.bin"), name, message, QStringLiteral("OneDrive")};
-                    lines.append(QStringList{word, name, message, konedrive::refusalText(operation, failure)}.join(QLatin1Char('|')));
+                    const k1drive::Failure failure{QStringLiteral("/home/u/OneDrive/Docs/doc.bin"), name, message, QStringLiteral("OneDrive")};
+                    lines.append(QStringList{word, name, message, k1drive::refusalText(operation, failure)}.join(QLatin1Char('|')));
                 }
             }
         }

@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use konedrive_onedrive::drive::{ChunkOutcome, WriteError, CHUNK_SIZE};
+use k1drive_onedrive::drive::{ChunkOutcome, WriteError, CHUNK_SIZE};
 use serde_json::{json, Value};
 
 use super::{follow, message, show, Outcome, Run, T0};
@@ -21,7 +21,7 @@ description,createdBy,lastModifiedBy,parentReference,file,pendingOperations";
 const T0_ISO: &str = "2023-11-14T22:13:20Z";
 
 /// What a session request marks its file with, to see whether the empty file shows it.
-const DESCRIPTION: &str = "konedrive write test: made on this machine";
+const DESCRIPTION: &str = "k1drive write test: made on this machine";
 
 /// How long an open session is left alone before its empty file is read again.
 const QUIET: Duration = Duration::from_secs(120);

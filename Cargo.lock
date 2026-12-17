@@ -2823,23 +2823,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "keyboard-types"
-version = "0.8.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0fbe853b403ae61a04233030ae8a79d94975281ed9770a1f9e246732b534b28d"
-dependencies = [
- "bitflags 2.13.2",
- "serde",
-]
-
-[[package]]
-name = "khronos_api"
-version = "3.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
-
-[[package]]
-name = "konedrive-cloud"
+name = "k1drive-cloud"
 version = "0.3.99"
 dependencies = [
  "async-trait",
@@ -2853,10 +2837,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "konedrive-dbus"
+name = "k1drive-dbus"
 version = "0.3.99"
 dependencies = [
- "konedrive-dbus",
+ "k1drive-dbus",
  "serde",
  "tempfile",
  "tokio",
@@ -2864,7 +2848,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "konedrive-fs"
+name = "k1drive-fs"
 version = "0.3.99"
 dependencies = [
  "libc",
@@ -2875,15 +2859,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "konedrive-google-drive"
+name = "k1drive-google-drive"
 version = "0.3.99"
 dependencies = [
  "async-trait",
  "bytes",
  "futures-util",
- "konedrive-cloud",
- "konedrive-oauth",
- "konedrive-proxy",
+ "k1drive-cloud",
+ "k1drive-oauth",
+ "k1drive-proxy",
  "md-5",
  "reqwest",
  "serde",
@@ -2897,14 +2881,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "konedrive-oauth"
+name = "k1drive-oauth"
 version = "0.3.99"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
  "futures-util",
  "getrandom 0.2.17",
- "konedrive-proxy",
+ "k1drive-proxy",
  "reqwest",
  "serde",
  "serde_json",
@@ -2917,7 +2901,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "konedrive-onedrive"
+name = "k1drive-onedrive"
 version = "0.3.99"
 dependencies = [
  "async-trait",
@@ -2925,9 +2909,9 @@ dependencies = [
  "bytes",
  "futures-util",
  "http",
- "konedrive-cloud",
- "konedrive-oauth",
- "konedrive-proxy",
+ "k1drive-cloud",
+ "k1drive-oauth",
+ "k1drive-proxy",
  "reqwest",
  "serde",
  "serde_json",
@@ -2941,14 +2925,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "konedrive-proxy"
+name = "k1drive-proxy"
 version = "0.3.99"
 dependencies = [
  "base64 0.22.1",
  "http",
  "hyper-util",
- "konedrive-dbus",
- "konedrive-proxy",
+ "k1drive-dbus",
+ "k1drive-proxy",
  "percent-encoding",
  "reqwest",
  "tokio",
@@ -2959,26 +2943,26 @@ dependencies = [
 ]
 
 [[package]]
-name = "konedrive-reason"
+name = "k1drive-reason"
 version = "0.3.99"
 
 [[package]]
-name = "konedrive-text"
+name = "k1drive-text"
 version = "0.3.99"
 dependencies = [
- "konedrive-cloud",
- "konedrive-dbus",
- "konedrive-reason",
+ "k1drive-cloud",
+ "k1drive-dbus",
+ "k1drive-reason",
 ]
 
 [[package]]
-name = "konedrive-tree"
+name = "k1drive-tree"
 version = "0.3.99"
 dependencies = [
  "icu_normalizer",
- "konedrive-cloud",
- "konedrive-fs",
- "konedrive-reason",
+ "k1drive-cloud",
+ "k1drive-fs",
+ "k1drive-reason",
  "libc",
  "rusqlite",
  "serde",
@@ -2989,16 +2973,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "konedrive-window"
+name = "k1drive-window"
 version = "0.3.99"
 dependencies = [
  "ashpd",
  "futures-util",
  "i-slint-backend-testing",
- "konedrive-dbus",
- "konedrive-reason",
- "konedrive-text",
- "konedrive-tree",
+ "k1drive-dbus",
+ "k1drive-reason",
+ "k1drive-text",
+ "k1drive-tree",
  "ksni",
  "libc",
  "roxmltree",
@@ -3014,7 +2998,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "konedrive-write-test"
+name = "k1drive-write-test"
 version = "0.3.99"
 dependencies = [
  "bytes",
@@ -3022,12 +3006,12 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
- "konedrive-cloud",
- "konedrive-google-drive",
- "konedrive-oauth",
- "konedrive-onedrive",
- "konedrive-proxy",
- "konedrived",
+ "k1drive-cloud",
+ "k1drive-google-drive",
+ "k1drive-oauth",
+ "k1drive-onedrive",
+ "k1drive-proxy",
+ "k1drived",
  "libc",
  "percent-encoding",
  "reqwest",
@@ -3040,20 +3024,20 @@ dependencies = [
 ]
 
 [[package]]
-name = "konedrivectl"
+name = "k1drivectl"
 version = "0.3.99"
 dependencies = [
  "anyhow",
  "clap",
  "futures-util",
- "konedrive-dbus",
- "konedrive-oauth",
- "konedrive-onedrive",
- "konedrive-proxy",
- "konedrive-reason",
- "konedrive-text",
- "konedrive-tree",
- "konedrived",
+ "k1drive-dbus",
+ "k1drive-oauth",
+ "k1drive-onedrive",
+ "k1drive-proxy",
+ "k1drive-reason",
+ "k1drive-text",
+ "k1drive-tree",
+ "k1drived",
  "libc",
  "nix",
  "serde_json",
@@ -3066,7 +3050,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "konedrived"
+name = "k1drived"
 version = "0.3.99"
 dependencies = [
  "anyhow",
@@ -3077,15 +3061,15 @@ dependencies = [
  "futures-util",
  "getrandom 0.2.17",
  "image",
- "konedrive-cloud",
- "konedrive-dbus",
- "konedrive-fs",
- "konedrive-google-drive",
- "konedrive-oauth",
- "konedrive-onedrive",
- "konedrive-proxy",
- "konedrive-tree",
- "konedrived",
+ "k1drive-cloud",
+ "k1drive-dbus",
+ "k1drive-fs",
+ "k1drive-google-drive",
+ "k1drive-oauth",
+ "k1drive-onedrive",
+ "k1drive-proxy",
+ "k1drive-tree",
+ "k1drived",
  "libc",
  "md-5",
  "nix",
@@ -3109,6 +3093,22 @@ dependencies = [
  "xattr",
  "zbus",
 ]
+
+[[package]]
+name = "keyboard-types"
+version = "0.8.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0fbe853b403ae61a04233030ae8a79d94975281ed9770a1f9e246732b534b28d"
+dependencies = [
+ "bitflags 2.13.2",
+ "serde",
+]
+
+[[package]]
+name = "khronos_api"
+version = "3.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "ksni"

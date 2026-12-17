@@ -1,4 +1,4 @@
-//! The one way out to the service: a forwarder on `127.0.0.1` that konedrive's own client of the
+//! The one way out to the service: a forwarder on `127.0.0.1` that k1drive's own client of the
 //! service (OneDrive's `DriveClient`, Google's `DriveApiClient`) and the harness's few requests of
 //! its own are pointed at. It hands each request to the service's guard, a [`Gate`], before
 //! anything of it is sent, and forwards only what the guard admits. So the guard sees every
@@ -251,7 +251,7 @@ fn strip_hop_by_hop(headers: &mut HeaderMap) {
 fn refuse(guard: &dyn Gate, why: String) -> Response<Full<Bytes>> {
     guard.record_refusal(&why);
     eprintln!("  GUARD  refused: {why}");
-    let body = serde_json::json!({ "error": { "code": "konedriveGuardRefused", "message": why } });
+    let body = serde_json::json!({ "error": { "code": "k1driveGuardRefused", "message": why } });
     let mut response = Response::new(Full::new(Bytes::from(body.to_string())));
     *response.status_mut() = StatusCode::from_u16(REFUSED).expect("a valid status");
     response.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));

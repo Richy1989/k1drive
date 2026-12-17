@@ -2,10 +2,10 @@
 resolver = "2"
 # fuser with FUSE_INTERRUPT handed on (vendor/fuser/README.konedrive.md).
 exclude = ["vendor/fuser"]
-members = ["crates/konedrive-dbus", "crates/konedrived", "crates/konedrivectl", "crates/konedrive-cloud", "crates/konedrive-fs", "crates/konedrive-google-drive", "crates/konedrive-onedrive", "crates/konedrive-oauth", "crates/konedrive-proxy", "crates/konedrive-reason", "crates/konedrive-text", "crates/konedrive-tree", "crates/konedrive-window", "tests/write-account"]
-# The test-account harness is built only when asked for (`-p konedrive-write-test`, or
+members = ["crates/k1drive-dbus", "crates/k1drived", "crates/k1drivectl", "crates/k1drive-cloud", "crates/k1drive-fs", "crates/k1drive-google-drive", "crates/k1drive-onedrive", "crates/k1drive-oauth", "crates/k1drive-proxy", "crates/k1drive-reason", "crates/k1drive-text", "crates/k1drive-tree", "crates/k1drive-window", "tests/write-account"]
+# The test-account harness is built only when asked for (`-p k1drive-write-test`, or
 # `--workspace`): a plain `cargo build --release` builds what ships (safety review m11).
-default-members = ["crates/konedrive-dbus", "crates/konedrived", "crates/konedrivectl", "crates/konedrive-cloud", "crates/konedrive-fs", "crates/konedrive-google-drive", "crates/konedrive-onedrive", "crates/konedrive-oauth", "crates/konedrive-proxy", "crates/konedrive-reason", "crates/konedrive-text", "crates/konedrive-tree", "crates/konedrive-window"]
+default-members = ["crates/k1drive-dbus", "crates/k1drived", "crates/k1drivectl", "crates/k1drive-cloud", "crates/k1drive-fs", "crates/k1drive-google-drive", "crates/k1drive-onedrive", "crates/k1drive-oauth", "crates/k1drive-proxy", "crates/k1drive-reason", "crates/k1drive-text", "crates/k1drive-tree", "crates/k1drive-window"]
 
 [workspace.package]
 # The version, and the only place it is kept (docs/releasing.md, "The version"): X.Y.99 on main
@@ -42,7 +42,7 @@ nix = { version = "0.31", default-features = false }
 oo7 = { version = "0.6", features = ["unstable"] }
 percent-encoding = "2"
 png = "0.18"
-# `socks`: a proxy, the person's or the system's, may be SOCKS5 (`konedrive-proxy`); reqwest takes it from
+# `socks`: a proxy, the person's or the system's, may be SOCKS5 (`k1drive-proxy`); reqwest takes it from
 # hyper-util, with no crate more.
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots", "socks", "stream"] }
 rusqlite = { version = "0.40", features = ["bundled", "hooks"] }

@@ -1,10 +1,10 @@
 # Limitations
 
-This is the developers' log of KOneDrive's limits. If you use KOneDrive, read
+This is the developers' log of K1Drive's limits. If you use K1Drive, read
 [Known problems](../user-guide.md#known-problems) in the user guide instead: it lists the problems
 you may meet, and what to do about each.
 
-The log holds the technical limits KOneDrive has and cannot simply remove: the kernel, the
+The log holds the technical limits K1Drive has and cannot simply remove: the kernel, the
 filesystem, the cloud service or the desktop decides, or removing the limit would give up something
 we chose to keep. Each entry says what does not work, why, and why it stays.
 

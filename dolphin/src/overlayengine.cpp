@@ -12,9 +12,9 @@
 #include <sys/inotify.h>
 #include <unistd.h>
 
-Q_LOGGING_CATEGORY(KONEDRIVE_OVERLAY, "konedrive.dolphin.overlay", QtWarningMsg)
+Q_LOGGING_CATEGORY(K1DRIVE_OVERLAY, "k1drive.dolphin.overlay", QtWarningMsg)
 
-namespace konedrive
+namespace k1drive
 {
 
 namespace
@@ -100,7 +100,7 @@ OverlayEngine::Directory *OverlayEngine::directoryFor(QString dir)
     if (watch < 0) {
         if (errno == ENOSPC && !m_warnedOutOfWatches) {
             m_warnedOutOfWatches = true;
-            qCWarning(KONEDRIVE_OVERLAY) << "out of inotify watches (fs.inotify.max_user_watches): emblems are still drawn, but no longer update on their own";
+            qCWarning(K1DRIVE_OVERLAY) << "out of inotify watches (fs.inotify.max_user_watches): emblems are still drawn, but no longer update on their own";
         }
         return nullptr;
     }
@@ -153,7 +153,7 @@ bool OverlayEngine::ensureInotify()
     m_inotify = ::inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     if (m_inotify < 0) {
         m_inotifyUnavailable = true;
-        qCWarning(KONEDRIVE_OVERLAY) << "cannot use inotify:" << std::strerror(errno) << "- emblems will not update on their own";
+        qCWarning(K1DRIVE_OVERLAY) << "cannot use inotify:" << std::strerror(errno) << "- emblems will not update on their own";
         return false;
     }
     m_notifier = new QSocketNotifier(m_inotify, QSocketNotifier::Read, this);
@@ -376,4 +376,4 @@ void OverlayEngine::readEvents()
     }
 }
 
-} // namespace konedrive
+} // namespace k1drive

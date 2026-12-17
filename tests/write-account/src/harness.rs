@@ -4,10 +4,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use konedrived::config::{Config, DriveId};
-use konedrive_onedrive::drive::{DeltaFrom, DeltaNext, DriveClient};
-use konedrive_oauth::token::StaticToken;
-use konedrive_proxy::http_client::HttpClient;
+use k1drived::config::{Config, DriveId};
+use k1drive_onedrive::drive::{DeltaFrom, DeltaNext, DriveClient};
+use k1drive_oauth::token::StaticToken;
+use k1drive_proxy::http_client::HttpClient;
 use serde_json::Value;
 use url::Url;
 
@@ -28,9 +28,9 @@ pub const MAX_ITEMS: u64 = 1000;
 pub struct Options {
     /// Graph's base, ending in `/`: [`GRAPH`], or a mock server's in the tests.
     pub upstream: Url,
-    /// From `konedrivectl dev export-access-token --read-write` (guard 5).
+    /// From `k1drivectl dev export-access-token --read-write` (guard 5).
     pub token: String,
-    /// From `konedrivectl dev export-access-token`, after the account was switched back to
+    /// From `k1drivectl dev export-access-token`, after the account was switched back to
     /// read-only; none when `--only` picks checks that do not use it.
     pub read_only_token: Option<String>,
     /// `--graph-test-drive`, as the daemon reads a drive id: a hexadecimal one spelled in

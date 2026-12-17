@@ -1,0 +1,700 @@
+// Account Settings (the account chosen in the sidebar), Settings (the whole app's) and the
+// page that adds an account.
+
+import { Button, ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
+import { K, Icons } from "theme.slint";
+import { Store } from "store.slint";
+import { KIcon, Label, DimLabel, FormCard, FormHeader, FormSeparator, FormButtonRow, FormTextRow, FormSwitchRow, FormPlaceholder, InlineMessage, BusyRow } from "controls.slint";
+
+// The free space the account's downloads leave, in GiB. The box takes input only after Edit,
+// which turns into Save, so that scrolling the page over it changes nothing.
+component FreeSpaceReserve inherits VerticalLayout {
+    // The number is being changed: the box takes input, and the button saves it.
+    in-out property <bool> editing;
+    property <int> kept: Store.account-settings.free-space-reserve;
+    property <string> account: Store.window.current-id;
+    changed kept => {
+        if !root.editing {
+            box.text = root.kept;
+        }
+    }
+    // Another account shown: its own number, not the one being typed.
+    changed account => {
+        root.editing = false;
+        box.text = root.kept;
+    }
+    function save() {
+        Store.save-free-space-reserve(box.text);
+        root.editing = false;
+        box.text = root.kept;
+    }
+    padding-left: K.grid;
+    padding-right: K.grid;
+    padding-top: 10px;
+    padding-bottom: 10px;
+    spacing: K.small;
+    Label {
+        text: "Keep at least this much free space on this device, in GiB";
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        spacing: K.small;
+        box := LineEdit {
+            horizontal-stretch: 1;
+            input-type: number;
+            enabled: root.editing;
+            accessible-label: "Keep at least this much free space on this device, in GiB";
+            init => {
+                self.text = root.kept;
+            }
+            accepted => {
+                root.save();
+            }
+        }
+        Button {
+            text: root.editing ? "Save" : "Edit";
+            icon: Icons.get(root.editing ? "save" : "edit", 16, K.dark);
+            colorize-icon: true;
+            clicked => {
+                if root.editing {
+                    root.save();
+                } else {
+                    root.editing = true;
+                    box.focus();
+                    box.select-all();
+                }
+            }
+        }
+    }
+}
+
+// The manual proxy: its address, and the user name it is logged in with, as kept. Edit opens
+// them, with the password; Save, or Enter, gives them to the service, and Cancel puts back what
+// is kept. A refused Save stays open, with the reason above it.
+component ManualProxyFields inherits VerticalLayout {
+    property <bool> editing: Store.app-settings.proxy-editing;
+    property <bool> saving: Store.app-settings.proxy-saving;
+    property <string> kept-address: Store.app-settings.proxy-address;
+    property <string> kept-user: Store.app-settings.proxy-user-name;
+    property <bool> secrets-in-files: Store.app-settings.secrets-in-files;
+    property <string> typed-address: root.kept-address;
+    property <string> typed-user: root.kept-user;
+    property <string> typed-password;
+    // Not being edited: what is kept, as it changes. Being edited: what is typed stays.
+    changed kept-address => {
+        if !root.editing {
+            root.typed-address = root.kept-address;
+        }
+    }
+    changed kept-user => {
+        if !root.editing {
+            root.typed-user = root.kept-user;
+        }
+    }
+    changed editing => {
+        if root.editing {
+            address.focus();
+        } else {
+            root.typed-address = root.kept-address;
+            root.typed-user = root.kept-user;
+            root.typed-password = "";
+        }
+    }
+    function save() {
+        if root.editing && !root.saving {
+            Store.save-manual-proxy(root.typed-address, root.typed-user, root.typed-password);
+        }
+    }
+    spacing: K.small;
+    if Store.app-settings.proxy-refusal != "": Label {
+        text: Store.app-settings.proxy-refusal;
+        color: K.negative;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        spacing: K.small;
+        address := LineEdit {
+            horizontal-stretch: 1;
+            enabled: root.editing && !root.saving;
+            placeholder-text: "http://proxy.example:3128";
+            accessible-label: "Proxy address";
+            text <=> root.typed-address;
+            accepted => {
+                root.save();
+            }
+        }
+        Button {
+            text: root.editing ? "Save" : "Edit";
+            icon: Icons.get(root.editing ? "save" : "edit", 16, K.dark);
+            colorize-icon: true;
+            enabled: Store.app-settings.available && !root.saving;
+            clicked => {
+                if root.editing {
+                    root.save();
+                } else {
+                    Store.edit-manual-proxy();
+                }
+            }
+        }
+        if root.editing: Button {
+            text: "Cancel";
+            enabled: !root.saving;
+            clicked => {
+                Store.cancel-manual-proxy();
+            }
+        }
+    }
+    if root.editing: HorizontalLayout {
+        spacing: K.small;
+        LineEdit {
+            horizontal-stretch: 1;
+            enabled: !root.saving;
+            placeholder-text: "User name, if the proxy asks for one";
+            accessible-label: "Proxy user name";
+            text <=> root.typed-user;
+            accepted => {
+                root.save();
+            }
+        }
+        LineEdit {
+            horizontal-stretch: 1;
+            enabled: !root.saving;
+            input-type: password;
+            placeholder-text: root.kept-user != "" ? "Password, if it changed" : "Password";
+            accessible-label: "Proxy password";
+            text <=> root.typed-password;
+            accepted => {
+                root.save();
+            }
+        }
+    }
+    if !root.editing && root.kept-user != "": DimLabel {
+        text: "Logged in as " + root.kept-user + ".";
+        wrap: word-wrap;
+    }
+    DimLabel {
+        text: "http://, https:// or socks5://, with a host and a port. The password is kept in "
+            + (root.secrets-in-files ? "a file only you can read." : "the system's wallet.");
+        wrap: word-wrap;
+    }
+}
+
+// The settings of the account chosen in the sidebar — its folder and how it
+// syncs, as one: its name and the account of its service, two-way sync, its folder (or another one), its
+// previews and the free space its downloads leave, what is never uploaded, signing out, and
+// disconnecting it. Signing in again and opening the folder are on Status.
+export component AccountSettingsPage inherits Rectangle {
+    property <string> new-pattern;
+    background: K.page;
+    ScrollView {
+        VerticalLayout {
+            alignment: start;
+            padding-bottom: K.large * 2;
+            if Store.account-settings.available && Store.account-settings.account-error != "": InlineMessage {
+                text: Store.account-settings.account-error;
+            }
+            if Store.account-settings.available && Store.account-settings.sync-error != "": InlineMessage {
+                text: Store.account-settings.sync-error;
+            }
+            // A Remove of this account that was refused.
+            if Store.account-settings.available && Store.account-settings.remove-error != "": InlineMessage {
+                text: Store.account-settings.remove-error;
+            }
+            // The account: its name here, and the account of its service behind it.
+            if Store.account-settings.available: FormHeader {
+                title: "Account";
+            }
+            if Store.account-settings.available: FormCard {
+                FormTextRow {
+                    text: "Name";
+                    description: Store.account-settings.label;
+                    VerticalLayout {
+                        alignment: center;
+                        Button {
+                            text: "Rename…";
+                            icon: Icons.get("rename", 16, K.dark);
+                            colorize-icon: true;
+                            clicked => {
+                                Store.open-dialog("rename");
+                            }
+                        }
+                    }
+                }
+                if Store.account-settings.signed-in: FormSeparator { }
+                if Store.account-settings.signed-in: FormTextRow {
+                    text: Store.account-settings.person;
+                    description: Store.account-settings.email;
+                    VerticalLayout {
+                        alignment: center;
+                        Button {
+                            icon: Icons.get("arrow_clockwise", 16, K.dark);
+                            colorize-icon: true;
+                            accessible-label: "Read the name and the storage again";
+                            clicked => {
+                                Store.refresh-account-info();
+                            }
+                        }
+                    }
+                }
+                // The app registration it signs in with, and its change.
+                FormSeparator { }
+                FormTextRow {
+                    text: "App registration";
+                    description: Store.account-settings.registration;
+                    VerticalLayout {
+                        alignment: center;
+                        Button {
+                            text: "Change…";
+                            icon: Icons.get("edit", 16, K.dark);
+                            colorize-icon: true;
+                            // Not while another sign-in of this account is asked for or waits.
+                            enabled: Store.account-settings.change-registration-enabled;
+                            clicked => {
+                                Store.open-dialog("appRegistration");
+                            }
+                        }
+                    }
+                }
+                if Store.account-settings.registration-sign-in-pending: FormTextRow {
+                    text: "Waiting for you to sign in with the new app registration in your browser…";
+                    description: Store.account-settings.registration-hint;
+                    icon: "arrow_sync";
+                }
+                if Store.account-settings.registration-sign-in-pending: FormButtonRow {
+                    text: "Copy Sign-In Link";
+                    icon: "copy";
+                    enabled: Store.account-settings.copy-link-enabled;
+                    clicked => {
+                        Store.copy-sign-in-link();
+                    }
+                }
+                if Store.account-settings.registration-sign-in-pending: FormButtonRow {
+                    text: "Cancel";
+                    icon: "dismiss";
+                    clicked => {
+                        Store.cancel-registration-change();
+                    }
+                }
+            }
+            // How the folder syncs: the account's mode. While a switch is under way the switch
+            // shows the mode asked for, and what it waits for is below it with its ways out.
+            if Store.account-settings.has-folder: FormHeader {
+                title: "Sync";
+            }
+            if Store.account-settings.has-folder: FormCard {
+                FormSwitchRow {
+                    text: "Two-way sync";
+                    description: Store.account-settings.two-way-description;
+                    checked: Store.account-settings.two-way;
+                    enabled: Store.account-settings.two-way-enabled;
+                    toggled(on) => {
+                        Store.set-two-way(on);
+                    }
+                }
+                if Store.account-settings.mode-line != "": FormTextRow {
+                    text: Store.account-settings.mode-line;
+                    icon: "arrow_sync";
+                }
+                if Store.account-settings.mode-sign-in-pending: FormButtonRow {
+                    text: "Copy Sign-In Link";
+                    icon: "copy";
+                    enabled: Store.account-settings.copy-link-enabled;
+                    clicked => {
+                        Store.copy-sign-in-link();
+                    }
+                }
+                if Store.account-settings.mode-sign-in-pending: FormButtonRow {
+                    text: "Cancel";
+                    icon: "dismiss";
+                    clicked => {
+                        Store.cancel-mode-switch();
+                    }
+                }
+                if Store.account-settings.read-only-pending: FormButtonRow {
+                    text: "Switch Now";
+                    description: "What is not uploaded stays on this device, and is uploaded once two-way sync is on again.";
+                    icon: "lock_closed";
+                    enabled: Store.account-settings.read-only-buttons-enabled;
+                    clicked => {
+                        Store.switch-to-read-only-now();
+                    }
+                }
+                if Store.account-settings.read-only-pending: FormButtonRow {
+                    text: "Keep Two-Way Sync";
+                    icon: "dismiss";
+                    enabled: Store.account-settings.read-only-buttons-enabled;
+                    clicked => {
+                        Store.keep-two-way();
+                    }
+                }
+            }
+            // The folder: where the drive shows up on this device.
+            if Store.account-settings.has-folder: FormHeader {
+                title: "Folder";
+            }
+            if Store.account-settings.has-folder: FormCard {
+                FormTextRow {
+                    text: Store.account-settings.folder-text;
+                    description: "Your " + Store.window.service + " on this device";
+                    icon: "cloud";
+                }
+                // A folder that stopped is given another on Status, by its own Use Another Folder….
+                if Store.account-settings.another-folder: FormButtonRow {
+                    text: "Use Another Folder…";
+                    description: "Your " + Store.window.service + " moves to another empty folder; this one keeps its files as plain files.";
+                    icon: "folder_open";
+                    clicked => {
+                        Store.open-dialog("anotherFolder");
+                    }
+                }
+            }
+            // What the folder shows and keeps on this device: the account's own sync settings.
+            // Pausing on metered connections and on battery is the whole app's, on Settings.
+            if Store.account-settings.has-folder: FormHeader {
+                title: "On This Device";
+            }
+            if Store.account-settings.has-folder: FormCard {
+                FormSwitchRow {
+                    text: "Previews without downloading";
+                    description: "Dolphin shows previews of images, videos, PDFs and office documents from the small thumbnails " + Store.window.service + " makes.";
+                    checked: Store.account-settings.thumbnails;
+                    toggled(on) => {
+                        Store.set-thumbnails(on);
+                    }
+                }
+                if !Store.account-settings.thumbnails: FormTextRow {
+                    text: "While Dolphin shows previews, it downloads a file that is only in " + Store.window.service + " in full to make its preview.";
+                    icon: "warning";
+                }
+                FormSeparator { }
+                FreeSpaceReserve { }
+                FormTextRow {
+                    text: "A file always kept on this device is not downloaded while its download would leave less free space than this.";
+                }
+            }
+            // What is seldom changed.
+            if Store.account-settings.available: FormHeader {
+                title: "Advanced";
+            }
+            if Store.account-settings.available: FormCard {
+                if Store.account-settings.has-folder: FormTextRow {
+                    text: "Never uploaded";
+                    description: "Files of your own whose names match one of these stay on this device and are never uploaded. A pattern matches a name, not a path: * stands for anything, ? for one character. Files that came from " + Store.window.service + " are not affected.";
+                }
+                for pattern in Store.patterns: FormTextRow {
+                    text: pattern;
+                    VerticalLayout {
+                        alignment: center;
+                        Button {
+                            icon: Icons.get("dismiss", 16, K.dark);
+                            colorize-icon: true;
+                            accessible-label: "Remove";
+                            clicked => {
+                                Store.remove-ignore-pattern(pattern);
+                            }
+                        }
+                    }
+                }
+                if Store.account-settings.has-folder: VerticalLayout {
+                    // Another account shown: the pattern typed was for the one before.
+                    property <string> account: Store.window.current-id;
+                    changed account => {
+                        pattern-field.text = "";
+                        root.new-pattern = "";
+                    }
+                    padding-left: K.grid;
+                    padding-right: K.grid;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    spacing: K.small;
+                    Label {
+                        text: "Add a pattern";
+                    }
+                    pattern-field := LineEdit {
+                        placeholder-text: "*.tmp";
+                        accessible-label: "Add a pattern";
+                        edited(text) => {
+                            root.new-pattern = text;
+                        }
+                        accepted(text) => {
+                            if text != "" {
+                                Store.add-ignore-pattern(text);
+                                self.text = "";
+                                root.new-pattern = "";
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        Button {
+                            text: "Add";
+                            icon: Icons.get("add", 16, K.dark);
+                            colorize-icon: true;
+                            enabled: root.new-pattern != "";
+                            clicked => {
+                                Store.add-ignore-pattern(root.new-pattern);
+                                pattern-field.text = "";
+                                root.new-pattern = "";
+                            }
+                        }
+                    }
+                }
+                if Store.account-settings.has-folder && Store.account-settings.signed-in: FormSeparator { }
+                if Store.account-settings.signed-in: FormButtonRow {
+                    text: "Sign Out";
+                    description: "The folder stays with the files already downloaded, but nothing syncs until you sign in again.";
+                    icon: "sign_out";
+                    clicked => {
+                        Store.sign-out();
+                    }
+                }
+            }
+            if Store.account-settings.available: FormCard {
+                top-margin: K.large * 3;
+                // One Remove at a time: it forgets the folder first, which can take a while.
+                FormButtonRow {
+                    text: "Disconnect This Account…";
+                    description: "K1Drive stops syncing this folder and signs out of the account. Nothing in OneDrive is deleted.";
+                    icon: "person_delete";
+                    enabled: Store.account-settings.remove-enabled;
+                    clicked => {
+                        Store.open-dialog("disconnect");
+                    }
+                }
+                if Store.account-settings.removing: BusyRow {
+                    text: "Disconnecting…";
+                }
+            }
+        }
+    }
+}
+
+// The whole app's settings: start at login, download progress, Places, the tray icons, when
+// every account pauses by itself (metered connections, battery), the proxy, and Quit. Each
+// account's own things are in its Account Settings.
+export component SettingsPage inherits Rectangle {
+    property <int> battery: Store.app-settings.on-battery;
+    changed battery => {
+        battery-box.current-index = root.battery;
+    }
+    property <int> proxy: Store.app-settings.proxy;
+    changed proxy => {
+        proxy-box.current-index = root.proxy;
+    }
+    background: K.page;
+    ScrollView {
+        VerticalLayout {
+            alignment: start;
+            padding-bottom: K.large * 2;
+            if Store.app-settings.action-error != "": InlineMessage {
+                text: Store.app-settings.action-error;
+            }
+            FormHeader {
+                title: "App";
+            }
+            FormCard {
+                FormSwitchRow {
+                    text: "Start at login";
+                    description: "K1Drive starts in the system tray when you log in. Notifications come from it, so with it closed nothing notifies.";
+                    checked: Store.app-settings.start-at-login;
+                    toggled(on) => {
+                        Store.set-start-at-login(on);
+                    }
+                }
+                if Store.app-settings.autostart-error != "": InlineMessage {
+                    padding-bottom: K.small;
+                    text: Store.app-settings.autostart-error;
+                }
+                FormSeparator { }
+                FormSwitchRow {
+                    text: "Show download and upload progress";
+                    description: "A long download or upload shows its progress in Plasma, the same way Dolphin's copying does.";
+                    checked: Store.app-settings.show-progress;
+                    toggled(on) => {
+                        Store.set-show-progress(on);
+                    }
+                }
+                FormSeparator { }
+                FormSwitchRow {
+                    text: "Show in Places";
+                    description: "Each account's folder gets an entry named after the account and its service in the file manager's Places and in file dialogs.";
+                    checked: Store.app-settings.show-in-places;
+                    toggled(on) => {
+                        Store.set-show-in-places(on);
+                    }
+                }
+                FormSeparator { }
+                FormSwitchRow {
+                    text: "Show a tray icon for each account";
+                    description: "With several accounts, each has its own icon with its own state and menu. When off, one icon shows the most serious state of them all.";
+                    checked: Store.app-settings.tray-per-account;
+                    toggled(on) => {
+                        Store.set-tray-per-account(on);
+                    }
+                }
+            }
+            // When every account holds back by itself: the daemon's settings, written to
+            // config.toml; the controls show what it says, and a change goes through it.
+            FormHeader {
+                title: "Sync";
+            }
+            FormCard {
+                FormSwitchRow {
+                    text: "Pause on metered connections";
+                    description: "On a connection marked as metered, such as a phone's hotspot, nothing is uploaded or downloaded in the background. Opening a file still downloads it.";
+                    checked: Store.app-settings.pause-on-metered;
+                    enabled: Store.app-settings.available;
+                    toggled(on) => {
+                        Store.set-pause-on-metered(on);
+                    }
+                }
+                FormSeparator { }
+                VerticalLayout {
+                    padding-left: K.grid;
+                    padding-right: K.grid;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    spacing: K.small;
+                    Label {
+                        text: "On battery";
+                        color: Store.app-settings.available ? K.text : K.disabled-text;
+                    }
+                    battery-box := ComboBox {
+                        enabled: Store.app-settings.available;
+                        accessible-label: "On battery";
+                        model: ["Sync as usual", "Pause in power-saver mode", "Pause"];
+                        init => {
+                            self.current-index = root.battery;
+                        }
+                        selected => {
+                            Store.set-on-battery(self.current-index);
+                            self.current-index = root.battery;
+                        }
+                    }
+                }
+            }
+            // Which proxy every connection goes through, the check for a new version included:
+            // the daemon's setting too, as above.
+            FormHeader {
+                title: "Network";
+            }
+            FormCard {
+                VerticalLayout {
+                    padding-left: K.grid;
+                    padding-right: K.grid;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    spacing: K.small;
+                    Label {
+                        text: "Proxy";
+                        color: Store.app-settings.available ? K.text : K.disabled-text;
+                    }
+                    proxy-box := ComboBox {
+                        // Not while a Save waits: its answer is the editing's.
+                        enabled: Store.app-settings.available && !Store.app-settings.proxy-saving;
+                        accessible-label: "Proxy";
+                        model: ["System settings", "No proxy", "Manual"];
+                        init => {
+                            self.current-index = root.proxy;
+                        }
+                        selected => {
+                            Store.choose-proxy(self.current-index);
+                            self.current-index = root.proxy;
+                        }
+                    }
+                    if root.proxy == 2: ManualProxyFields { }
+                }
+            }
+            FormCard {
+                top-margin: K.large * 3;
+                FormButtonRow {
+                    text: "Quit K1Drive";
+                    description: "Closes the window and the tray icon. Your files stay; nothing notifies until K1Drive starts again.";
+                    icon: "power";
+                    clicked => {
+                        Store.quit();
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Adding an account. With no account yet, what adding one means, and Add OneDrive…, which asks how
+// the account syncs and then opens Microsoft's sign-in in the browser, Add OneDrive with Own
+// Application…, which asks for the user's own app registration first, or Add Google Drive…,
+// which asks for the user's own Google app registration first; one more is added from the
+// sidebar's Add Account, whose menu asks the same. While it waits, its link can be copied and the
+// sign-in given up; a sign-in that adds nothing says why, and Try Again asks it again as it was
+// asked. Once the account is added, the window shows its Status and the dialog that picks its
+// folder.
+export component SignInPage inherits Rectangle {
+    background: K.page;
+    ScrollView {
+        VerticalLayout {
+            alignment: start;
+            padding-bottom: K.large * 2;
+            FormCard {
+                top-margin: K.large * 2;
+                if Store.sign-in.intro: FormPlaceholder {
+                    text: "Add your account";
+                    explanation: "Sign in with your Microsoft or Google account in the browser, then choose an empty folder: your OneDrive or Google Drive shows up in it, and files download when you open them.";
+                    icon: "cloud";
+                }
+                if Store.sign-in.intro: FormSeparator { }
+                if Store.sign-in.add-error != "": FormTextRow {
+                    text: Store.sign-in.add-error;
+                    icon: "error_circle";
+                }
+                if Store.sign-in.add-error != "" && !Store.sign-in.adding: FormButtonRow {
+                    text: "Try Again";
+                    icon: "arrow_clockwise";
+                    clicked => {
+                        Store.retry-sign-in();
+                    }
+                }
+                if Store.sign-in.add-error == "" && !Store.sign-in.adding: FormButtonRow {
+                    text: "Add OneDrive…";
+                    icon: "arrow_right";
+                    clicked => {
+                        Store.add-account();
+                    }
+                }
+                if Store.sign-in.add-error == "" && !Store.sign-in.adding: FormButtonRow {
+                    text: "Add OneDrive with Own Application…";
+                    icon: "arrow_right";
+                    clicked => {
+                        Store.add-own-application();
+                    }
+                }
+                if Store.sign-in.add-error == "" && !Store.sign-in.adding: FormButtonRow {
+                    text: "Add Google Drive…";
+                    icon: "arrow_right";
+                    clicked => {
+                        Store.add-google-drive();
+                    }
+                }
+                if Store.sign-in.adding: FormTextRow {
+                    text: "Waiting for you to sign in in your browser…";
+                    description: Store.sign-in.wait-description;
+                    icon: "arrow_sync";
+                }
+                if Store.sign-in.adding: FormButtonRow {
+                    text: "Copy Sign-In Link";
+                    icon: "copy";
+                    enabled: Store.sign-in.copy-link-enabled;
+                    clicked => {
+                        Store.copy-add-link();
+                    }
+                }
+                if Store.sign-in.adding: FormButtonRow {
+                    text: "Cancel";
+                    icon: "dismiss";
+                    clicked => {
+                        Store.cancel-add();
+                    }
+                }
+            }
+        }
+    }
+}

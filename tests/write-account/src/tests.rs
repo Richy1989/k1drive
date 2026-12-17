@@ -5,10 +5,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use clap::Parser;
-use konedrived::config::{Config, DriveId};
-use konedrive_onedrive::drive::{DriveClient, UploadTarget};
-use konedrive_oauth::token::StaticToken;
-use konedrive_proxy::http_client::HttpClient;
+use k1drived::config::{Config, DriveId};
+use k1drive_onedrive::drive::{DriveClient, UploadTarget};
+use k1drive_oauth::token::StaticToken;
+use k1drive_proxy::http_client::HttpClient;
 use reqwest::header::{self as http_header, HeaderMap};
 use reqwest::Method;
 use serde_json::{json, Value};
@@ -348,7 +348,7 @@ fn every_write_outside_the_run_folder_is_refused() {
         (&Method::POST, "me/drive/items/IN/versions/../restoreVersion", None, String::new()),
         (&Method::POST, "me/drive/items/IN/versions/1.0/restoreVersion/x", None, String::new()),
         (&Method::DELETE, "me/drive/items/IN/versions/1.0", None, String::new()),
-        (&Method::POST, "me/drive/root:/konedrive-write-test/run-1:/children", None, folder_body("x", "fail")),
+        (&Method::POST, "me/drive/root:/k1drive-write-test/run-1:/children", None, folder_body("x", "fail")),
         (&Method::POST, "me/drive/items/IN/copy", None, json!({ "parentReference": { "id": "RUN" } }).to_string()),
         (&copy, "me/drive/items/IN", None, String::new()),
     ];
@@ -469,7 +469,7 @@ fn the_cleanup_deletes_the_run_folder_and_nothing_else() {
     assert_eq!(guard.admit(&graph(&Method::DELETE, "me/drive/items/RUN", None, b"")), Ok(Forward::Api));
 }
 
-// Guards 3 and 4 at the wire: konedrive's own client, through the proxy, against wiremock.
+// Guards 3 and 4 at the wire: k1drive's own client, through the proxy, against wiremock.
 
 async fn bootstrapped(server: &MockServer) -> (Arc<Guard>, proxy::Proxy, DriveClient) {
     root(server).await;
@@ -587,7 +587,7 @@ fn every_flag_is_required() {
         ("--daemon-config", "config.toml"),
     ];
     let argv = |skip: Option<&str>| {
-        let mut argv = vec!["konedrive-write-test"];
+        let mut argv = vec!["k1drive-write-test"];
         for (flag, value) in all.iter().filter(|(flag, _)| Some(*flag) != skip) {
             argv.extend([*flag, *value]);
         }
@@ -622,7 +622,7 @@ fn a_token_file_must_be_private_and_hold_one_token() {
 fn the_allow_list_is_the_daemons() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("config.toml");
-    std::fs::write(&file, "config_version = 2\nwrite_test_drive_ids = [\"D1\"]\n").unwrap();
+    std::fs::write(&file, "write_test_drive_ids = [\"D1\"]\n").unwrap();
     let config = read_config(&file).unwrap();
     assert!(config.read_write_export_allowed(&DriveId::new("D1").unwrap()) && !config.read_write_export_allowed(&DriveId::new("D2").unwrap()));
     std::fs::write(&file, "not toml at all [").unwrap();

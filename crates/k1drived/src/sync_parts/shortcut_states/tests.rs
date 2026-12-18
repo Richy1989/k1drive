@@ -27,15 +27,14 @@ fn a_refused_read_of_a_shared_folder_is_its_trouble_and_any_other_failure_none()
 }
 
 #[test]
-fn a_trouble_holds_before_the_access_and_the_access_before_the_quiet_time() {
-    let removed = Some(NOW);
+fn a_trouble_holds_before_the_access() {
     let given = AllFilesConsent::Given;
-    assert_eq!(decide_shortcut_hold(&troubled(ShortcutTrouble::TargetRefused), given, removed, NOW), Some(ShortcutHold::Unreachable));
-    assert_eq!(decide_shortcut_hold(&troubled(ShortcutTrouble::ChangesNotListed), given, removed, NOW), Some(ShortcutHold::ChangesNotListed));
-    assert_eq!(decide_shortcut_hold(&read(ItemAccess::Read), given, removed, NOW), Some(ShortcutHold::ReadOnly));
-    assert_eq!(decide_shortcut_hold(&read(ItemAccess::Write), given, removed, NOW), Some(ShortcutHold::RemovalsQuiet { until: NOW + REMOVALS_QUIET_SECONDS }));
-    assert_eq!(decide_shortcut_hold(&read(ItemAccess::Unknown), given, None, NOW), None);
-    assert_eq!(decide_shortcut_hold(&ShortcutState::default(), given, None, NOW), None);
+    assert_eq!(decide_shortcut_hold(&troubled(ShortcutTrouble::TargetRefused), given), Some(ShortcutHold::Unreachable));
+    assert_eq!(decide_shortcut_hold(&troubled(ShortcutTrouble::ChangesNotListed), given), Some(ShortcutHold::ChangesNotListed));
+    assert_eq!(decide_shortcut_hold(&read(ItemAccess::Read), given), Some(ShortcutHold::ReadOnly));
+    assert_eq!(decide_shortcut_hold(&read(ItemAccess::Write), given), None);
+    assert_eq!(decide_shortcut_hold(&read(ItemAccess::Unknown), given), None);
+    assert_eq!(decide_shortcut_hold(&ShortcutState::default(), given), None);
 }
 
 #[test]
@@ -48,17 +47,17 @@ fn a_refused_folder_is_not_granted_while_the_account_has_not_given_its_consent()
         (AllFilesConsent::NotKnown, ShortcutHold::Unreachable),
     ];
     for (consent, hold) in table {
-        assert_eq!(decide_shortcut_hold(&refused, consent, None, NOW), Some(hold), "{consent:?}");
+        assert_eq!(decide_shortcut_hold(&refused, consent), Some(hold), "{consent:?}");
     }
 }
 
 #[test]
 fn removals_wait_two_seconds_after_the_folders_last_removal() {
-    let state = read(ItemAccess::Write);
-    let hold = |removed_at: i64| decide_shortcut_hold(&state, AllFilesConsent::NotNeeded, Some(removed_at), NOW);
-    assert_eq!(hold(NOW - 1), Some(ShortcutHold::RemovalsQuiet { until: NOW + 1 }));
-    assert_eq!(hold(NOW - REMOVALS_QUIET_SECONDS), None);
-    assert_eq!(hold(NOW - 60), None);
+    assert_eq!(decide_removals_quiet(Some(NOW), NOW), Some(NOW + REMOVALS_QUIET_SECONDS));
+    assert_eq!(decide_removals_quiet(Some(NOW - 1), NOW), Some(NOW + 1));
+    assert_eq!(decide_removals_quiet(Some(NOW - REMOVALS_QUIET_SECONDS), NOW), None);
+    assert_eq!(decide_removals_quiet(Some(NOW - 60), NOW), None);
+    assert_eq!(decide_removals_quiet(None, NOW), None);
 }
 
 #[test]
@@ -101,7 +100,8 @@ fn the_states_hold_each_shortcut_and_forget_one_whose_row_went() {
     assert!(states.set_consent(AllFilesConsent::NotGiven));
     states.note_removal();
 
-    assert_eq!(states.list_holds(NOW), BTreeMap::from([(viewed, ShortcutHold::ReadOnly), (edited, ShortcutHold::RemovalsQuiet { until: NOW + 2 }), (gone, ShortcutHold::NotGranted)]));
+    assert_eq!(states.list_holds(), BTreeMap::from([(viewed, ShortcutHold::ReadOnly), (gone, ShortcutHold::NotGranted)]));
+    assert_eq!(states.find_removals_quiet(NOW), Some(NOW + REMOVALS_QUIET_SECONDS));
     assert_eq!(states.list_unwritable(), BTreeSet::from([viewed]));
 
     states.ask_access_again();
@@ -113,7 +113,8 @@ fn the_states_hold_each_shortcut_and_forget_one_whose_row_went() {
 
     states.keep_only(&BTreeSet::from([viewed, edited]));
     assert_eq!(states.find(gone), ShortcutState::default());
-    assert_eq!(states.list_holds(NOW + 2), BTreeMap::from([(viewed, ShortcutHold::ReadOnly)]));
+    assert_eq!(states.list_holds(), BTreeMap::from([(viewed, ShortcutHold::ReadOnly)]));
+    assert_eq!(states.find_removals_quiet(NOW + 2), None);
 }
 
 #[test]

@@ -28,8 +28,11 @@
 //!   drive of its binding's row, as a store before 36 has one drive; a pin of no row was of
 //!   nothing and goes. And a OneDrive store asks for a full listing: its change cursor was
 //!   taken without the header that has Graph name the shortcuts, and a full listing writes
-//!   each shortcut with its target in place of the item skipped as shared. To a store of
-//!   version 31, 33, 34 or 35;
+//!   each shortcut with its target in place of the item skipped as shared. Those rows go
+//!   first, the folder showing none of them: an older build wrote a shortcut as a file, and a
+//!   listing does not change a row's kind. A personal drive's id of 15 digits, which Graph
+//!   gave without its leading zero, is given it in every column that names a drive and in
+//!   `meta`, as `DriveId` spells it from 36 on. To a store of version 31, 33, 34 or 35;
 //! - version 35 adds the columns [`COLUMNS_OF_35`] of `items` and `request_records`, for
 //!   Google Drive: the duplicate number and the web link extension of a cloud name, and the
 //!   id a new item was asked to be made with, to a store of version 31, 33 or 34. A
@@ -52,6 +55,8 @@
 // test: a_store_of_an_older_version_is_rebuilt_and_never_migrated
 // test: a_store_of_a_version_before_is_migrated_in_place_and_keeps_what_it_held
 // test: a_column_of_a_store_before_34_is_named_as_the_clouds_and_any_other_keeps_its_name
+// test: a_shortcut_an_older_build_skipped_as_shared_is_written_with_its_target_after_the_step_to_36
+// test: a_personal_drive_id_stored_without_its_leading_zero_is_given_it_by_the_step_to_36
 // test: a_store_of_an_unknown_version_is_rebuilt
 // test: a_file_that_is_no_database_is_rebuilt
 // test: a_store_that_cannot_be_read_for_another_reason_is_left_alone
@@ -67,6 +72,7 @@ use k1drive_cloud::NameRule;
 
 use super::{at_version, cloud_indexes, COLUMNS_OF_35, COLUMNS_OF_36, PINS_TABLE, SCHEMA_VERSION, SHORTCUT_INDEX};
 use crate::item_store::{count_below_anew, counts_below_schema, shortcut_listings_schema, COUNTS_BELOW_COLUMNS, COUNTS_BELOW_TRIGGERS};
+use crate::model::{encode_placement, Placement, SkipReason};
 use crate::{meta, TreeError};
 
 /// The versions before this build's: those a store is brought from in place ([`migrate`]).
@@ -187,7 +193,8 @@ fn add_columns(tx: &Connection, columns: &[(&str, &str)]) -> Result<(), TreeErro
 
 /// Version 36's step in the store behind `tx`: the columns of a shortcut's target and their
 /// index, the table of the shortcuts' listings, the pins by the drive of their binding's row,
-/// and, in a OneDrive store, a full listing asked for.
+/// and, in a OneDrive store, the rows of the items skipped as shared that the folder does not
+/// show deleted, which the full listing then asked for writes anew.
 fn add_shortcuts_for_36(tx: &Connection) -> Result<(), TreeError> {
     add_columns(tx, &COLUMNS_OF_36)?;
     tx.execute_batch(&format!(
@@ -199,9 +206,39 @@ fn add_shortcuts_for_36(tx: &Connection) -> Result<(), TreeError> {
          DROP TABLE pins_of_35;",
         shortcut_listings = shortcut_listings_schema()
     ))?;
-    if meta::name_rule(tx)? != NameRule::NotUnique && meta::get(tx, meta::FULL_LISTING_REQUESTED)?.is_none() {
-        meta::set(tx, meta::FULL_LISTING_REQUESTED, Some(FULL_LISTING_FOR_36))?;
+    if meta::name_rule(tx)? != NameRule::NotUnique {
+        give_drive_ids_their_zero_for_36(tx)?;
+        let skipped_as_shared = encode_placement(Placement::Skipped(SkipReason::Shared));
+        tx.execute("DELETE FROM items WHERE placement = ?1 AND local_parent_id IS NULL", [skipped_as_shared])?;
+        if meta::get(tx, meta::FULL_LISTING_REQUESTED)?.is_none() {
+            meta::set(tx, meta::FULL_LISTING_REQUESTED, Some(FULL_LISTING_FOR_36))?;
+        }
     }
+    Ok(())
+}
+
+/// The columns a store before 36 names a drive in, each by its table.
+const DRIVE_COLUMNS_BEFORE_36: [(&str, &str); 6] = [
+    ("items", "cloud_drive_id"),
+    ("pins", "drive_id"),
+    ("request_records", "cloud_drive_id"),
+    ("request_records", "parent_drive_id"),
+    ("step_memory", "mismatched_drive_id"),
+    ("mismatched_item_removals", "cloud_drive_id"),
+];
+
+/// Gives a personal drive's id of 15 hexadecimal digits, as Graph gave it with its leading zero
+/// dropped, that zero, in each of [`DRIVE_COLUMNS_BEFORE_36`] the OneDrive store behind `tx` has
+/// and in `meta`: `DriveId::new` spells it so from 36 on. Part of version 36's step.
+fn give_drive_ids_their_zero_for_36(tx: &Connection) -> Result<(), TreeError> {
+    const DROPPED_ZERO: &str = "length({c}) = 15 AND {c} NOT GLOB '*[^0-9a-fA-F]*'";
+    for (table, column) in DRIVE_COLUMNS_BEFORE_36 {
+        let has: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)", [table, column], |row| row.get(0))?;
+        if has {
+            tx.execute(&format!("UPDATE {table} SET {column} = '0' || lower({column}) WHERE {}", DROPPED_ZERO.replace("{c}", column)), [])?;
+        }
+    }
+    tx.execute(&format!("UPDATE meta SET value = '0' || lower(value) WHERE key = ?1 AND {}", DROPPED_ZERO.replace("{c}", "value")), [meta::DRIVE_ID])?;
     Ok(())
 }
 

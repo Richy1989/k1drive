@@ -377,7 +377,8 @@ a store's folded names change with a new schema version then (§5.2).
 
 `DriveId` stays: Graph, Google Drive (shared drives) and Dropbox (namespaces) each have one, and
 an account's own drive is its identity. Its spelling rule (Graph varies the case of a personal
-drive's hexadecimal id) stays on the type.
+drive's hexadecimal id, and drops its leading zero now and then in a shared folder's `driveId`,
+[shared-folders.md](shared-folders.md) §1.2) stays on the type.
 
 ### 5.2 The schema change
 

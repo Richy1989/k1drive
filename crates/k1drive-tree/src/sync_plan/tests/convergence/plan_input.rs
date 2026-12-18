@@ -55,6 +55,7 @@ impl CallerFacts {
             items_read_at_once: self.items_read_at_once,
             is_pinned_files_reader_asked: true,
             shortcut_holds: Default::default(),
+            removals_quiet_until: None,
         }
     }
 

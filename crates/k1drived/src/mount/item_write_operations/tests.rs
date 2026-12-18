@@ -413,12 +413,12 @@ fn a_rename_between_two_listing_roots_is_exdev_and_a_removal_is_noted() {
     assert_eq!(operations.rename("mine.txt", "shared/mine.txt"), Err(Errno::EXDEV));
     assert_eq!(operations.rename("shared/inner.txt", "inner.txt"), Err(Errno::EXDEV));
     operations.rename("shared/inner.txt", "shared/renamed.txt").expect("a rename within the shared folder");
-    let holds = || operations.fixture.shortcut_states.list_holds((operations.fixture.clock())());
-    assert_eq!(holds().get(&shared), None);
+    let quiet = || operations.fixture.shortcut_states.find_removals_quiet((operations.fixture.clock())());
+    assert_eq!(quiet(), None);
 
     operations.remove("shared/renamed.txt", ItemKind::File).expect("a removal in the shared folder");
 
-    assert!(matches!(holds().get(&shared), Some(k1drive_tree::ShortcutHold::RemovalsQuiet { .. })), "{:?}", holds());
+    assert!(quiet().is_some(), "the folder's removals wait");
     assert_eq!(operations.list_records(), []);
     operations.fixture.assert_rows_and_disk_agree();
 }

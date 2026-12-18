@@ -13,6 +13,7 @@
 // test: a_hash_is_kept_as_its_kind_writes_it_and_one_that_cannot_be_read_is_none
 // test: an_item_whose_answer_names_no_parent_is_never_the_root
 // test: a_shortcut_to_a_folder_of_another_drive_is_a_directory_with_its_target
+// test: a_shared_folders_drive_named_without_its_leading_zero_is_the_drive_its_items_name
 // test: a_shortcut_to_a_file_a_library_or_the_own_drive_is_skipped
 
 use k1drive_cloud::{CloudChange, CloudContent, CloudItemId, CloudItemKind, CloudItemReference, CloudItemState, ContentHash, ContentTag, DriveId, ItemTag, Placement, SkipReason};

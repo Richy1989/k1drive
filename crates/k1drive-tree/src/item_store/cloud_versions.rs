@@ -105,7 +105,10 @@ use std::ffi::OsString;
 use rusqlite::Transaction;
 
 use super::bindings::{bind_root, make_cloud_item};
-use super::item_row::{clear_cloud_version, clear_cloud_versions_below, clear_cloud_versions_unseen, delete_rows_of_binding_alone, find_bound_item, find_item, find_listing_root, list_left_below_in_cloud, set_cloud_item_tag, set_cloud_version, shown_cloud_version, CloudVersionFacts};
+use super::item_row::{
+    clear_cloud_version, clear_cloud_versions_below, clear_cloud_versions_unseen, delete_rows_of_binding_alone, find_bound_item, find_item, find_listing_root, find_listing_root_within, list_left_below_in_cloud, list_shortcuts, set_cloud_item_tag, set_cloud_version,
+    shown_cloud_version, CloudVersionFacts,
+};
 use crate::listing_root::{ListingRoot, Shortcut};
 use super::{refuse, ItemStore};
 use crate::model::{ChangePageEnd, CloudChange, CloudItemId, CloudItemKind, CloudItemReference, CloudItemState, ContentVersion, DriveId, Item, ItemKind, ItemPlace, ItemVersion, LocalItemId};
@@ -327,6 +330,17 @@ pub(crate) fn write_listed_changes(tx: &Transaction<'_>, listing: ListingId, cha
         }
     }
 
+    // The targets of the other shortcuts into the drive a shortcut's page lists: what is in
+    // them is theirs to list, whichever folder of the owner's holds them; of two shortcuts to
+    // one folder, the first row's.
+    let other_targets: Vec<CloudItemId> = match &page_root.shortcut {
+        Some(own) => list_shortcuts(tx)?
+            .into_iter()
+            .filter(|other| other.shortcut != own.shortcut && other.target.drive_id == drive_id && (other.target.item_id != own.target.item_id || other.shortcut < own.shortcut))
+            .map(|other| other.target.item_id)
+            .collect(),
+        None => Vec::new(),
+    };
     for (at, change) in counted() {
         let CloudChange::Present(listed_state) = change else { continue };
         let listed = listed_item_of(listed_state);
@@ -340,6 +354,9 @@ pub(crate) fn write_listed_changes(tx: &Transaction<'_>, listing: ListingId, cha
             continue;
         }
         let (row, parent_row) = (find_row(&listed.item_id)?, find_directory_row(&listed.parent_id)?);
+        if !other_targets.is_empty() && is_other_shortcuts(tx, &listed, parent_row.as_ref(), &other_targets, listing.root)? {
+            continue;
+        }
         outcomes[at] = decide_listed_item(&listed, row.as_ref(), parent_row.as_ref(), fetch_began_at_count);
         match outcomes[at] {
             ListedChangeOutcome::Written => write_listed_item(tx, &listed, row.as_ref(), parent_row.as_ref(), &drive_id, full_listing)?,
@@ -434,6 +451,22 @@ pub(crate) fn write_listed_changes(tx: &Transaction<'_>, listing: ListingId, cha
     // Each change of an item has the outcome of the last one of it.
     let changes = changes.iter().enumerate().map(|(at, change)| outcomes[last_change_of.get(change.item_id().as_str()).copied().unwrap_or(at)]).collect();
     Ok(ListedPageOutcome { changes, outdated_items })
+}
+
+/// Whether `listed`, said by the listing of `root`, a shortcut's, in the directory whose row is
+/// `parent_row`, is another shortcut's to list, `other_targets` being the targets of the
+/// shortcuts into the same drive (`docs/design/shared-folders.md` §3.3): such a target, an item
+/// in one, or an item in a directory another root lists. A folder of the owner's is then shown
+/// once, at the shortcut that points to it, and no two listings move its items between them.
+fn is_other_shortcuts(tx: &Transaction<'_>, listed: &ListedItem, parent_row: Option<&Item>, other_targets: &[CloudItemId], root: ListingRoot) -> Result<bool, TreeError> {
+    let is_target = |item_id: &str| other_targets.iter().any(|target| target.as_str() == item_id);
+    if is_target(&listed.item_id) || is_target(&listed.parent_id) {
+        return Ok(true);
+    }
+    match parent_row {
+        Some(parent) => Ok(find_listing_root_within(tx, parent.local_item_id)? != root),
+        None => Ok(false),
+    }
 }
 
 /// Where a page of a listing is written: the drive it lists, and for a shortcut's listing,

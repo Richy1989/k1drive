@@ -246,6 +246,68 @@ fn a_store_of_a_version_before_is_migrated_in_place_and_keeps_what_it_held() {
     }
 }
 
+/// A shortcut a build before 36 listed is a file row skipped as shared, which the folder does not
+/// show; a listing writes no other kind into a row. The step to 36 deletes it, and the full
+/// listing it asks for writes the shortcut anew, a directory with its target; a row the folder
+/// shows stays (`docs/design/shared-folders.md` §3.3).
+#[test]
+fn a_shortcut_an_older_build_skipped_as_shared_is_written_with_its_target_after_the_step_to_36() {
+    use crate::item_store::tests::listed_drive::{listed_file, listed_root, listed_shortcut};
+    use crate::item_store::tests::shown_items::bound;
+    use crate::model::{ChangePageEnd, CloudChange, Placement, SkipReason};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = store_path(&dir);
+    let mut store = store_in_file_with_listed_root(&path);
+    let skipped_as_shared = |change: CloudChange| match change {
+        CloudChange::Present(state) => CloudChange::Present(k1drive_cloud::CloudItemState { placement: Placement::Skipped(SkipReason::Shared), ..state }),
+        other => other,
+    };
+    let listing = store.item_store().begin_delta_listing(ListingRoot::Drive).unwrap();
+    let page = [skipped_as_shared(listed_file("S", "R", "Trips", (0, "h-s"), "e-S")), listed_file("F", "R", "f", (3, "h-f"), "e-F")];
+    store.item_store().write_listed_changes(listing.id, &page, listing.began_at_count, &ChangePageEnd::UpToDate("link".into())).unwrap();
+    let file = show_listed_file(&mut store, "F", "R", "f", "h-f");
+    assert_eq!(bound(&mut store, "S").kind, ItemKind::File, "as an older build wrote it");
+    drop(store);
+    shape_as_before_36(&Connection::open(&path).unwrap());
+    set_stored_version(&path, "35");
+
+    let mut store = TreeStore::open(&path).unwrap();
+    assert_eq!(store.item_store().find_bound_item(&crate::item_store::tests::listed_drive::reference("S")).unwrap(), None, "the row skipped as shared goes");
+    assert!(store.item_store().find_item(file).unwrap().is_some(), "a row the folder shows stays");
+    let listing = store.item_store().begin_full_listing(ListingRoot::Drive).unwrap();
+    let page = [listed_root(), listed_shortcut("S", "R", "Trips", "T"), listed_file("F", "R", "f", (3, "h-f"), "e-F")];
+    let outcome = store.item_store().write_listed_changes(listing.id, &page, listing.began_at_count, &ChangePageEnd::UpToDate("link-2".into())).unwrap();
+    assert!(outcome.changes.iter().all(|change| *change == crate::ListedChangeOutcome::Written), "{outcome:?}");
+    let shortcut = bound(&mut store, "S");
+    assert_eq!((shortcut.kind, shortcut.shortcut_target), (ItemKind::Directory, Some(crate::item_store::tests::listed_drive::other_reference("T"))));
+}
+
+/// A personal drive whose id begins with a zero, which an older build stored as Graph gave it,
+/// without that zero: the step to 36 spells it as `DriveId` does from then on, in the store's
+/// drive, the rows' bindings and the pins, so that every row is found by its binding again.
+#[test]
+fn a_personal_drive_id_stored_without_its_leading_zero_is_given_it_by_the_step_to_36() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = store_path(&dir);
+    let mut store = store_in_file_with_listed_root(&path);
+    let file = show_listed_file(&mut store, "F", "R", "f", "h1");
+    store.set_pin(&crate::item_store::tests::listed_drive::reference("F"), true).unwrap();
+    drop(store);
+    let conn = Connection::open(&path).unwrap();
+    shape_as_before_36(&conn);
+    conn.execute_batch("UPDATE meta SET value = '24470056F5C3E43' WHERE key = 'drive_id'; UPDATE items SET cloud_drive_id = '24470056f5c3e43' WHERE cloud_drive_id = 'd1';").unwrap();
+    drop(conn);
+    set_stored_version(&path, "35");
+
+    let mut store = TreeStore::open(&path).unwrap();
+    let drive = crate::model::DriveId::new("024470056f5c3e43").unwrap();
+    assert_eq!(store.meta("drive_id").unwrap().as_deref(), Some(drive.as_str()));
+    let reference = crate::model::CloudItemReference { drive_id: drive.clone(), item_id: crate::model::CloudItemId::new("F") };
+    assert_eq!(store.item_store().find_bound_item(&reference).unwrap().map(|row| row.local_item_id), Some(file), "the row is found by its binding");
+    assert_eq!(store.pins().unwrap(), [reference]);
+}
+
 #[test]
 fn a_store_of_an_unknown_version_is_rebuilt() {
     assert_eq!(decide_old_store(&StoredVersion::Version("99".to_owned())), OldStoreDecision::Rebuild, "a newer daemon's");

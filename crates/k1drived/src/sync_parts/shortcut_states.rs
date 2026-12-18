@@ -12,15 +12,19 @@
 //! shortcuts whose access changed (`take_access_changes`) and announces their marks: Dolphin
 //! reads `user.k1drive.shared` again.
 //!
-//! **Answers for:** what holds the items below a shortcut ([`decide_shortcut_hold`]), what a
+//! **Answers for:** what holds the items below a shortcut ([`decide_shortcut_hold`]), until when
+//! the removals below every shortcut wait ([`decide_removals_quiet`]), what a
 //! refused read of a shared folder says of it ([`decide_shortcut_trouble`]), whether the items
 //! below it take changes ([`is_shortcut_writable`]), when its access is read again
 //! ([`is_access_due`]), and what the bus says of it ([`decide_shared_folder_state`]). The first listing that has not ended is no state of here: the store
-//! says it (a shortcut with no change cursor), and the plan's reading adds its hold.
+//! says it (a shortcut with no change cursor), and the plan's reading adds its hold. Nor are the
+//! shortcuts the quiet time of removals holds: the folder's, it is given once, and the plan's
+//! reading holds every shortcut the rows have by it, a shortcut no listing of this run told of
+//! as well.
 //!
 //! **Tested without the rest**, a test per case of each decision:
 // test: a_refused_read_of_a_shared_folder_is_its_trouble_and_any_other_failure_none
-// test: a_trouble_holds_before_the_access_and_the_access_before_the_quiet_time
+// test: a_trouble_holds_before_the_access
 // test: a_refused_folder_is_not_granted_while_the_account_has_not_given_its_consent
 // test: removals_wait_two_seconds_after_the_folders_last_removal
 // test: a_folder_to_view_only_and_one_whose_changes_are_not_listed_take_no_change
@@ -119,25 +123,25 @@ pub(crate) fn decide_shared_folder_state(state: &ShortcutState, consent: AllFile
     }
 }
 
-/// What holds the items below a shortcut in `state`, the account's consent being `consent`,
-/// the folder's last removal made at `last_removal_at`, at `now` (Unix seconds); `None` when
-/// nothing does. A trouble first: a refused folder is `NotGranted` while the account has not given
-/// its consent to reach all files, and `Unreachable` otherwise; then a folder to view only; then,
-/// for removals alone, the quiet time after the last removal. Pure.
-pub(crate) fn decide_shortcut_hold(state: &ShortcutState, consent: AllFilesConsent, last_removal_at: Option<i64>, now: i64) -> Option<ShortcutHold> {
+/// What holds the items below a shortcut in `state`, the account's consent being `consent`;
+/// `None` when nothing does. A trouble first: a refused folder is `NotGranted` while the account
+/// has not given its consent to reach all files, and `Unreachable` otherwise; then a folder to
+/// view only. Pure.
+pub(crate) fn decide_shortcut_hold(state: &ShortcutState, consent: AllFilesConsent) -> Option<ShortcutHold> {
     match state.trouble {
-        Some(ShortcutTrouble::TargetRefused) if consent == AllFilesConsent::NotGiven => return Some(ShortcutHold::NotGranted),
-        Some(ShortcutTrouble::TargetRefused) => return Some(ShortcutHold::Unreachable),
-        Some(ShortcutTrouble::ChangesNotListed) => return Some(ShortcutHold::ChangesNotListed),
-        None => {}
+        Some(ShortcutTrouble::TargetRefused) if consent == AllFilesConsent::NotGiven => Some(ShortcutHold::NotGranted),
+        Some(ShortcutTrouble::TargetRefused) => Some(ShortcutHold::Unreachable),
+        Some(ShortcutTrouble::ChangesNotListed) => Some(ShortcutHold::ChangesNotListed),
+        None if state.access.as_ref().map(|reading| reading.access) == Some(ItemAccess::Read) => Some(ShortcutHold::ReadOnly),
+        None => None,
     }
-    if state.access.as_ref().map(|reading| reading.access) == Some(ItemAccess::Read) {
-        return Some(ShortcutHold::ReadOnly);
-    }
-    match last_removal_at.map(|at| at + REMOVALS_QUIET_SECONDS) {
-        Some(until) if until > now => Some(ShortcutHold::RemovalsQuiet { until }),
-        Some(_) | None => None,
-    }
+}
+
+/// Until when the removals below every shortcut wait at `now` (Unix seconds), the folder's last
+/// removal made at `last_removal_at`: [`REMOVALS_QUIET_SECONDS`] after it; `None` once that
+/// passed, or with no removal. Pure.
+pub(crate) fn decide_removals_quiet(last_removal_at: Option<i64>, now: i64) -> Option<i64> {
+    last_removal_at.map(|at| at + REMOVALS_QUIET_SECONDS).filter(|&until| until > now)
 }
 
 /// Whether the items below a shortcut in `state` take changes: not in a folder shared to view
@@ -243,11 +247,17 @@ impl ShortcutStates {
         std::mem::replace(&mut inner.consent, consent) != consent
     }
 
-    /// What holds each shortcut at `now` ([`decide_shortcut_hold`]): the plan's
+    /// What holds each shortcut a listing told of ([`decide_shortcut_hold`]): the plan's
     /// `CallerFacts::shortcut_holds`.
-    pub(crate) fn list_holds(&self, now: i64) -> BTreeMap<LocalItemId, ShortcutHold> {
+    pub(crate) fn list_holds(&self) -> BTreeMap<LocalItemId, ShortcutHold> {
         let inner = crate::panic::lock(&self.inner);
-        inner.shortcuts.iter().filter_map(|(&shortcut, state)| Some((shortcut, decide_shortcut_hold(state, inner.consent, inner.last_removal_at, now)?))).collect()
+        inner.shortcuts.iter().filter_map(|(&shortcut, state)| Some((shortcut, decide_shortcut_hold(state, inner.consent)?))).collect()
+    }
+
+    /// Until when the removals below every shortcut wait at `now` ([`decide_removals_quiet`]):
+    /// the plan's `CallerFacts::removals_quiet_until`.
+    pub(crate) fn find_removals_quiet(&self, now: i64) -> Option<i64> {
+        decide_removals_quiet(crate::panic::lock(&self.inner).last_removal_at, now)
     }
 
     /// What the bus says of the shared folder of `shortcut`: its owner's name, the access and

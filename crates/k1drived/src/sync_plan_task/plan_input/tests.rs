@@ -16,6 +16,7 @@ fn facts() -> DaemonFacts {
         local_step_tries: LocalStepTries::default(),
         is_pinned_files_reader_asked: true,
         shortcut_holds: BTreeMap::new(),
+        removals_quiet_until: None,
         settings: PlanSettings { computer_name: "here".into(), quiet_time: 0, items_read_at_once: 100 },
     }
 }

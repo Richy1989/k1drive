@@ -2,12 +2,12 @@
 //! plan's own reading.
 
 use super::*;
-use crate::item_store::tests::listed_drive::{listed_file, store_with_listed_root, write_listing_of_changes};
+use crate::item_store::tests::listed_drive::{listed_file, listed_shortcut, store_with_listed_root, write_listing_of_changes};
 use crate::item_store::tests::shown_items::{bound, show_listed_file};
 use crate::item_store::tests::{make_file, place};
-use crate::model::LocalVersionChange;
+use crate::model::{ChangePageEnd, LocalVersionChange};
 use crate::sync_plan::make_temporary_name;
-use crate::{FactStanding, FolderStep, CloudStep, Refusal, RefusedVersion, SyncStep, TreeStore};
+use crate::{FactStanding, FolderStep, CloudStep, ListingRoot, Refusal, RefusedVersion, SyncStep, TreeStore};
 
 #[test]
 fn each_case_of_a_reading_is_enough_or_reads_more() {
@@ -38,6 +38,7 @@ fn facts() -> CallerFacts {
         items_read_at_once: 100,
         is_pinned_files_reader_asked: true,
         shortcut_holds: Default::default(),
+        removals_quiet_until: None,
     }
 }
 
@@ -151,4 +152,27 @@ fn the_holders_of_every_temporary_name_the_plan_tries_until_a_free_one_are_given
         [(item, name)] => assert_eq!(*name, make_temporary_name(*item, 3)),
         other => panic!("one of the two goes through a temporary name: {other:?}\n{:?}", reading.plan),
     }
+}
+
+/// The quiet time of removals is the whole folder's: while it is given, it holds every shortcut
+/// the rows have, one the caller knows nothing of (a start, before the shortcut's own listing
+/// ran) as well; a hold the caller knows comes first, then a first listing that has not ended;
+/// with no quiet time, a shortcut listed holds nothing (`docs/design/shared-folders.md` §3.5).
+#[test]
+fn removals_wait_below_every_shortcut_the_rows_have_and_a_caller_hold_comes_first() {
+    let mut store = store_with_listed_root();
+    write_listing_of_changes(&mut store, &[listed_shortcut("S", "R", "listed", "T"), listed_shortcut("V", "R", "viewed", "U"), listed_shortcut("N", "R", "new", "W")]);
+    let [listed, viewed, new] = ["S", "V", "N"].map(|id| bound(&mut store, id).local_item_id);
+    for shortcut in [listed, viewed] {
+        let listing = store.item_store().begin_full_listing(ListingRoot::Shortcut(shortcut)).unwrap();
+        let outcome = store.item_store().write_listed_changes(listing.id, &[], listing.began_at_count, &ChangePageEnd::UpToDate("folder-link".into())).unwrap();
+        assert!(outcome.is_cursor_written());
+    }
+    let holds = |store: &mut TreeStore, quiet: Option<i64>| {
+        let facts = CallerFacts { shortcut_holds: BTreeMap::from([(viewed, ShortcutHold::ReadOnly)]), removals_quiet_until: quiet, ..facts() };
+        store.read_items(|items| describe_shortcut_holds(items, &facts)).unwrap()
+    };
+    let quiet = ShortcutHold::RemovalsQuiet { until: 10_002 };
+    assert_eq!(holds(&mut store, Some(10_002)), BTreeMap::from([(listed, quiet), (viewed, ShortcutHold::ReadOnly), (new, ShortcutHold::FirstListingNotEnded)]));
+    assert_eq!(holds(&mut store, None), BTreeMap::from([(viewed, ShortcutHold::ReadOnly), (new, ShortcutHold::FirstListingNotEnded)]));
 }

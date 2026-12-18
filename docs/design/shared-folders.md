@@ -335,10 +335,13 @@ OneDrive; items 1 and 4 on a work account wait for such a pair.
 
 The decisions, each a function of typed cases with a test per case:
 
-- `decide_shortcut_hold(state, consent, last removal, now) -> Option<ShortcutHold>`: `ReadOnly`,
-  `Unreachable`, `NotGranted`, `ChangesNotListed`, `RemovalsQuiet { until }`; what holds an item
-  below the shortcut (§3.5, §3.6). `FirstListingNotEnded` is the store's: the shortcut has no
-  change cursor yet.
+- `decide_shortcut_hold(state, consent) -> Option<ShortcutHold>`: `ReadOnly`, `Unreachable`,
+  `NotGranted`, `ChangesNotListed`; what holds an item below the shortcut (§3.6, §3.9).
+  `FirstListingNotEnded` is the store's: the shortcut has no change cursor yet.
+- `decide_removals_quiet(last removal, now) -> Option<until>`: the whole folder's quiet time of
+  removals (§3.5). The plan's reading holds every shortcut the rows have by it
+  (`RemovalsQuiet { until }`), after a stronger hold: so does one that no listing of this run told
+  of yet, as after a start.
 - `is_rename_across_roots(source, target) -> bool`: a rename the mount answers `EXDEV` (§3.5).
 - `decide_item_writability(folder's mode, listing root, unwritable shortcuts) -> AccessMode` for
   `EROFS` (§3.6), with `is_shortcut_writable(state)`.
@@ -370,7 +373,10 @@ The mount, its node ids, pins, the plan and the bus need no second store.
   place in the owner's drive are not the person's. So a folder of another drive is shown once,
   whichever shortcut lists it: a shortcut inside a shared folder that the person also added shows
   its folder at its own place, and the outer folder's listing writes nothing of it (Windows refuses
-  that case [R9]; here it simply works).
+  that case [R9]; here it simply works). So does a shortcut to a folder inside another shortcut's:
+  the outer listing leaves that folder, and what is in it, to the inner one (the page's
+  `is_other_shortcuts`). Of two shortcuts to one folder, the first row's lists it, and the other's
+  directory stays empty: no two listings move an item between them.
 - **`shortcut_listings`**: per shortcut row, its listing under way (id, kind, the count it began at,
   the next page's cursor) and its change cursor, deleted with the row. The account's own stay in
   `meta`. Listing ids come from one count, so the full listing mark on a row stays one column.
@@ -378,7 +384,10 @@ The mount, its node ids, pins, the plan and the bus need no second store.
   cloud item has it.
 - **The schema** goes from 35 to 36, in place (`schema/old_store`): the two columns, the table, the
   drive of every pin (the store's own drive), and a full listing asked for, so that the shortcuts
-  skipped until now are listed with their targets.
+  skipped until now are listed with their targets. Their rows go first: an older build wrote a
+  shortcut as a file skipped `shared`, and a listing never changes a row's kind. A personal
+  drive's id stored with 15 digits is given its leading zero, as `DriveId` spells it from then on
+  (§3.3, the drive of a request).
 
 **On disk**, the backing directory holds a shared folder like any directory. A shortcut's
 directory alone carries `user.k1drive.drive`: the drive of the items in it, as the folder's root
@@ -396,9 +405,10 @@ item's binding from `CloudDrives`. #51 calls `CloudDrives::open` with a shortcut
 the account's listing first writes that shortcut, so the target's drive is opened before any row
 of it exists; its requests share the folder's token, transfer pool and reachability.
 
-A drive id in an answer goes through `DriveId`'s spelling rule unchanged: measured, a personal
-drive id in `remoteItem` has its 16 characters (§1.8, item 9), so no padding is needed, and drive
-ids are compared without case.
+A drive id in an answer goes through `DriveId`'s spelling rule: a personal drive id is compared
+without case, and one of 15 digits is given back the leading zero Graph dropped (§1.2). Measured,
+the test account's id in `remoteItem` has its 16 characters (§1.8, item 9), but it begins with no
+zero, so the measurement cannot rule the dropped zero out.
 
 ### 3.4 Its change listing
 
@@ -471,7 +481,7 @@ wait for the shortcuts'. The plan's reading gives each row the shortcut it is be
   shortcut's row removed here is sent as one unguarded `DELETE` of the shortcut, whatever the cloud
   has below it, since that removal takes nothing of the owner's; what was removed below waits for
   it and is forgotten with it. A removal below a shortcut waits for 2 s with no removal in the
-  folder (`ShortcutHold::RemovalsQuiet`, from `ShortcutStates`), so an `rm -r` of the whole shared
+  folder (`ShortcutHold::RemovalsQuiet`, given for every shortcut the rows have), so an `rm -r` of the whole shared
   folder reaches its root first ([F315](../limitations/F315.md)).
 - **The owner's drive is full.** A `NoSpace` from another drive is no case of `CloudSpace`, which
   owns "the account's OneDrive is full": the step is refused `OwnerFull`

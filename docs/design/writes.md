@@ -424,8 +424,8 @@ A folder shared with the account has holds of its own, on the items below its sh
 (`ShortcutHold`, from `ShortcutStates`): `ReadOnly` while it is shared to view only (the entry is
 `waiting`, with the reason `shared-read-only`, and goes once the owner gives Edit back),
 `Unreachable`, `NotGranted` (the reason `not-granted`), `ChangesNotListed`, and
-`RemovalsQuiet` for 2 s after a removal in the folder, which holds its removals
-([shared-folders.md](shared-folders.md) §3.5, §3.6). The queue's `Hold` property names the first hold in this order. Only two holds change an
+`RemovalsQuiet` for 2 s after a removal in the folder, which holds the removals below every
+shortcut the rows have ([shared-folders.md](shared-folders.md) §3.5, §3.6). The queue's `Hold` property names the first hold in this order. Only two holds change an
 entry's own state: `FolderReadOnly` makes it `waiting`, and `Paused` makes it `paused`. Under any
 other hold, `Unreachable` for one, an entry keeps its own state (`ready`, for example), and the
 folder's state says the hold (`upload_queue/mod.rs`).

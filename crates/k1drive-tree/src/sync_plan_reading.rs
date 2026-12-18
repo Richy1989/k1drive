@@ -22,6 +22,7 @@
 // test: the_pinned_to_download_are_read_while_the_reader_is_asked_and_not_otherwise
 // test: the_holders_of_every_conflict_copy_name_the_plan_tries_until_a_free_one_are_given
 // test: the_holders_of_every_temporary_name_the_plan_tries_until_a_free_one_are_given
+// test: removals_wait_below_every_shortcut_the_rows_have_and_a_caller_hold_comes_first
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -68,9 +69,15 @@ pub struct CallerFacts {
     pub is_pinned_files_reader_asked: bool,
     /// What holds back what is sent into each shared folder, by its shortcut's row, as the
     /// caller knows the shortcut's rights and troubles. The plan's `shortcut_holds` are
-    /// these, and for a shortcut with none of them whose first listing has not ended, as the
-    /// store says it (`ItemReader::list_shortcuts_not_listed`), `FirstListingNotEnded`.
+    /// these; for a shortcut with none of them whose first listing has not ended, as the
+    /// store says it (`ItemReader::list_shortcuts_not_listed`), `FirstListingNotEnded`; and
+    /// for every other shortcut the rows have, `RemovalsQuiet` while `removals_quiet_until` is
+    /// given.
     pub shortcut_holds: BTreeMap<LocalItemId, ShortcutHold>,
+    /// Until when (Unix seconds) the removals below every shortcut wait, the folder's last
+    /// removal being too recent; `None` when they do not (`docs/design/shared-folders.md`
+    /// §3.5). The whole folder's: a shortcut the caller knows nothing of yet waits as well.
+    pub removals_quiet_until: Option<i64>,
 }
 
 /// What only the caller of a plan knows of one row it is given: asked once of each row.
@@ -511,17 +518,16 @@ fn describe_folder(items: &ItemReader<'_>, facts: &CallerFacts) -> Result<SyncPl
     })
 }
 
-/// The holds of the shared folders: the caller's, and the first listing that has not ended of
-/// a shortcut the caller holds nothing of but the quiet time of removals, which it holds more
-/// than.
+/// The holds of the shared folders, the first that holds of each shortcut the rows have: the
+/// caller's; its first listing that has not ended; the quiet time of the folder's removals.
 fn describe_shortcut_holds(items: &ItemReader<'_>, facts: &CallerFacts) -> Result<BTreeMap<LocalItemId, ShortcutHold>, TreeError> {
     let mut holds = facts.shortcut_holds.clone();
     for shortcut in items.list_shortcuts_not_listed()? {
-        match holds.get(&shortcut) {
-            None | Some(ShortcutHold::RemovalsQuiet { .. }) => {
-                holds.insert(shortcut, ShortcutHold::FirstListingNotEnded);
-            }
-            Some(_) => {}
+        holds.entry(shortcut).or_insert(ShortcutHold::FirstListingNotEnded);
+    }
+    if let Some(until) = facts.removals_quiet_until {
+        for shortcut in items.list_shortcuts()? {
+            holds.entry(shortcut.shortcut).or_insert(ShortcutHold::RemovalsQuiet { until });
         }
     }
     Ok(holds)

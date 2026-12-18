@@ -110,6 +110,21 @@ fn a_shortcut_to_a_folder_of_another_drive_is_a_directory_with_its_target() {
     assert_eq!(plain.shortcut_target, None, "an item that is itself has none");
 }
 
+/// A shortcut whose `remoteItem` names the owner's personal drive with its leading zero dropped,
+/// and an item of that folder's listing that names it whole, are of one drive: the listing of
+/// the shortcut writes what is in it.
+#[test]
+fn a_shared_folders_drive_named_without_its_leading_zero_is_the_drive_its_items_name() {
+    let shortcut = present(json!({
+        "id": "d0!s1", "name": "shared_test", "parentReference": {"id": "R", "driveId": "d0"},
+        "remoteItem": {"id": "T", "folder": {"childCount": 1}, "parentReference": {"driveId": "24470056F5C3E43", "driveType": "personal"}}
+    }));
+    let inside = present(json!({"id": "X", "name": "x.txt", "file": {}, "parentReference": {"id": "T", "driveId": "024470056f5c3e43"}}));
+    let target = shortcut.shortcut_target.expect("a target");
+    assert_eq!(target.drive_id, inside.item.drive_id);
+    assert_eq!(target.drive_id.as_str(), "024470056f5c3e43");
+}
+
 /// What a shortcut points to decides whether the folder shows it: a file is `shared`, a
 /// SharePoint library `library` whatever it is, and a target in the drive's own items, or one
 /// whose id or drive the answer leaves out, `shared`. None of them has a target.

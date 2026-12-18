@@ -21,6 +21,7 @@ this computer or frees its space.
 - **Two-way sync or read-only**, chosen for each account.
 - **Several accounts**, OneDrive personal or work and school, and Google Drive, each with its own
   folder.
+- **Folders shared with you**, once added to your OneDrive files, sync as your own.
 - **No lost changes.** A file changed in two places is kept twice.
 - **A window and a tray icon**: what is moving, what needs your attention, and why.
 - **Dolphin emblems and menu**:
@@ -40,7 +41,6 @@ this computer or frees its space.
 
 ## Not supported
 
-- Folders other people shared with you, even when added to your files. They are not shown.
 - The Personal Vault and OneNote notebooks. They are not shown.
 - Google Drive's shared drives. Google Docs, Sheets and Slides are links that open them in the
   browser.

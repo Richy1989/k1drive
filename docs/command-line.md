@@ -36,7 +36,8 @@ k1drivectl account consent                    # a work or school account: reach 
   Drive's client secret, and its data on this computer. The folder keeps the downloaded files and your own. If changes were not
   uploaded, it says how many and asks first. `--yes` skips the question.
 - `account consent` opens the browser for Microsoft's permission to reach every file a work or
-  school account can open: folders shared with it and its organization's libraries. It waits, and
+  school account can open: folders shared with it and its organization's libraries. Once it is
+  allowed, the folders shared with the account and added to its files sync. It waits, and
   nothing changes until you allow it. If Microsoft says "Need admin approval", your organization's
   administrator must approve K1Drive first; the account then syncs as before. A personal account
   and a Google Drive need none of it, and the command says so.
@@ -95,12 +96,15 @@ k1drivectl sync pin <paths…>                  # always keep on this device
 k1drivectl sync unpin <paths…>                # what is downloaded stays downloaded
 k1drivectl sync free <paths…>                 # free up space for files or folders; unpins them
 k1drivectl sync free-up-space                 # ...for every downloaded file that is not in use
-k1drivectl sync state <path>                  # one file's state
+k1drivectl sync state <path>                  # one file's state; in a folder shared with you, whose and the access
 k1drivectl sync open <path> [--print]         # its page in OneDrive's web interface
 k1drivectl sync menu <paths…>                 # what the file manager's menu would offer
 k1drivectl sync versions <path>               # the earlier versions OneDrive keeps of a file
 k1drivectl sync restore-version <path> <version> [--yes]   # make one its content
 ```
+
+`sync state` of a file in a folder shared with you says whose folder it is, whether you can edit
+it or only view it, and what keeps it from syncing.
 
 `sync restore-version` asks first; `--yes` skips the question. The content it replaces stays
 among the file's versions, and the file here follows at the next sync. It needs two-way sync, and

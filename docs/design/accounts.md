@@ -652,8 +652,10 @@ The account's side (`account/mode.rs`):
   reaches every file the person can open. `Account.AllFilesConsent` says where it stands, from the
   kind, the mode and the grant; `Account.BeginAllFilesConsent` asks for it with a sign-in pinned to
   the account, as the switch to read-write (`account/grant_request.rs`), and only its grant for the
-  account's own drive is taken. Nothing of it is written to `config.toml`. Refused ("Need admin
-  approval"), the account syncs as before. Personal accounts and Google Drive accounts need none.
+  account's own drive is taken. Nothing of it is written to `config.toml`. Given, the folders
+  shared with the account and added to its files sync ([shared-folders.md](shared-folders.md)
+  §3.10); refused ("Need admin approval"), the account syncs as before, and its shared folders say
+  `not-granted`. Personal accounts and Google Drive accounts need none.
 - **To read-write**, `Account.SetMode` answers the URL of a sign-in pinned to the account: the
   password asked again, the email filled in. `SetModeWithDeviceCode` answers a device code
   instead, which cannot be pinned; the drive checks refuse another account (§8.4). Only a grant of `Files.ReadWrite` for the account's own

@@ -166,13 +166,22 @@ into the cloud versions, page by page:
 
 Cycles never overlap. A cycle is cancelled only between requests.
 
+**A shortcut's cycle** (`ListingCycle::run_shortcut`) lists a folder shared with the account from
+its target, in the owner's drive (`CloudDrive::read_folder_changes`), into the rows below the
+shortcut's row, with a listing under way and a change cursor of its own (`shortcut_listings`). Each
+listing's end, and a full listing's sweep, take only what is of their own root: the account's
+drive what is below no shortcut, a shortcut what is below its row
+([shared-folders.md](shared-folders.md) §3.4).
+
 ### 5.2 The poller and the notification socket
 
 `ListingPoller` runs a cycle at start, then every minute, or every 5 minutes while the drive's push
 channel (`listing/live.rs`; OneDrive's notification socket) is up. A drive that offers none
 (`PushChannelOffer::NotOffered`) is polled alone. An event, a reconnection or a refresh asks for a
 cycle at once. No cycle runs while the account is paused or held back
-([writes.md](writes.md) §6.3).
+([writes.md](writes.md) §6.3). The shortcuts are listed after the account's cycle, one at a time:
+every 5 minutes, at the start, on a refresh, and when the account's listing writes a shortcut's
+row; a shortcut has no push channel ([F313](../limitations/F313.md)).
 
 ### 5.3 The guard against an outdated listing
 
@@ -207,8 +216,9 @@ is a plain test, and each plan sees what the last steps did. The cost is a new p
 ### 6.1 What it is given
 
 `SyncPlanInput`: a bounded set of rows, with their directories and the items that have or could
-take their names; facts only `k1drived` knows (open files, running steps, a listing under way,
-OneDrive full); and the step memory. The plan's own reading gathers it
+take their names; facts only `k1drived` knows (open files, running steps, a listing under way of
+each listing root, OneDrive full, what holds the items below each shortcut: `ShortcutHold`); and
+the step memory. The plan's own reading gathers it
 (`k1drive-tree/src/sync_plan_reading.rs`): it reads the rows in one read transaction, closes the
 set by the plan's rules (the conflict copy and temporary names the plan tries, a directory removed
 here), and widens it by every row the plan says it was not given. `k1drived` tells it what only
@@ -314,8 +324,10 @@ included, is folded by it.
 ### 6.6 What is not sent
 
 Before a step towards OneDrive, `sync_plan/sending_obstacle.rs` checks what holds the item back:
-an ignored name, a name OneDrive refuses, a kept refusal, the quiet time, a retry not due, or a
-full OneDrive. The list and its order are in [writes.md](writes.md) §3. A refusal for good is kept
+an ignored name, a name OneDrive refuses, a kept refusal, the quiet time, a retry not due, a full
+OneDrive, or a hold of the shared folder the item is in (view only, unreachable, the consent not
+given, its changes not listed, a removal in it a moment ago:
+[shared-folders.md](shared-folders.md) §3.5, §3.6). The list and its order are in [writes.md](writes.md) §3. A refusal for good is kept
 until the item changes.
 
 ### 6.7 The access mode's part
@@ -539,4 +551,6 @@ From [`../limitations/`](../limitations/README.md):
   OneDrive ([F298](../limitations/F298.md)).
 - An unfinished upload holds its name ([F172](../limitations/F172.md)).
 - A database of another version is rebuilt ([D36](../limitations/D36.md)).
-- Graph lists a drive only from its root, so the whole drive is listed.
+- A move between the account's files and a folder shared with it is a copy and a removal
+  ([F312](../limitations/F312.md)), and a change in a shared folder comes within five minutes
+  ([F313](../limitations/F313.md)).

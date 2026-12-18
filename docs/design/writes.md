@@ -132,6 +132,13 @@ survive a crash before its request, sends with no lock held, and commits under t
 planned from, and reads each refusal as a `CloudError` (§4.6). The requests below are those
 OneDrive's implementation sends.
 
+A step into a folder shared with the account asks the owner's drive: every request that names an
+item takes the drive of its binding (`CloudDrives::of`), and a new item in the shortcut's directory
+is sent into the shortcut's target. The guards, sessions and request records are the same. The
+removal of the shortcut's own row is one unguarded `DELETE` of the shortcut, the account's item,
+whatever the cloud has below it: what was removed below it waits for it and goes with it
+([shared-folders.md](shared-folders.md) §3.5, [F315](../limitations/F315.md)).
+
 Google Drive's are in [google-drive.md](google-drive.md) §3. Google has no conditional write, so
 `GoogleDrive` reads the item just before each guarded write and sends nothing when it changed
 ([F306](../limitations/F306.md)); a new directory and an empty file are made with an id asked for
@@ -350,7 +357,11 @@ could not keep, kept so as `index-error`.
   `507` to one of those is a failed try, retried.
 
 The quota is read again while OneDrive is full or a file is too big, on a refresh, and at the
-folder's start, since "full" is not kept across a restart. `CloudSpace` decides when the plan's
+folder's start, since "full" is not kept across a restart.
+
+A refusal for lack of space from another drive, the owner's of a shared folder, is no case of
+`CloudSpace`: the step is refused `OwnerFull`, a failed try of that file with the reason
+`owner-full`, tried again with the growing wait. The owner's quota is not read. `CloudSpace` decides when the plan's
 task reads it itself, and waits a minute after such a read that failed
 (`CloudSpace::is_own_read_due`).
 
@@ -407,7 +418,14 @@ has its own owner, and every change wakes the plan.
 | `FirstListingNotEnded` | the folder's start, until a listing ends | no |
 
 Every hold stops every step towards OneDrive. Steps towards the folder and of the rows are never
-held. The queue's `Hold` property names the first hold in this order. Only two holds change an
+held.
+
+A folder shared with the account has holds of its own, on the items below its shortcut alone
+(`ShortcutHold`, from `ShortcutStates`): `ReadOnly` while it is shared to view only (the entry is
+`waiting`, with the reason `shared-read-only`, and goes once the owner gives Edit back),
+`Unreachable`, `NotGranted` (the reason `not-granted`), `ChangesNotListed`, and
+`RemovalsQuiet` for 2 s after a removal in the folder, which holds its removals
+([shared-folders.md](shared-folders.md) §3.5, §3.6). The queue's `Hold` property names the first hold in this order. Only two holds change an
 entry's own state: `FolderReadOnly` makes it `waiting`, and `Paused` makes it `paused`. Under any
 other hold, `Unreachable` for one, an entry keeps its own state (`ready`, for example), and the
 folder's state says the hold (`upload_queue/mod.rs`).
@@ -549,7 +567,9 @@ From [`../limitations/`](../limitations/README.md):
 - A change made while `k1drived` is not running is never a move or a removal in OneDrive
   ([F298](../limitations/F298.md)).
 - A file never uploaded keeps a directory OneDrive removed ([F255](../limitations/F255.md)).
-- A move between accounts is a copy and a removal ([F124](../limitations/F124.md)).
+- A move between accounts is a copy and a removal ([F124](../limitations/F124.md)), and so is one
+  between the account's files and a folder shared with it ([F312](../limitations/F312.md)).
+- Removing a shared folder removes its shortcut alone ([F315](../limitations/F315.md)).
 - No links or special files ([F300](../limitations/F300.md)); the executable bit stays here
   ([F303](../limitations/F303.md)).
 - Move to Trash downloads the file before KDE Frameworks 6.21 ([K34](../limitations/K34.md)).

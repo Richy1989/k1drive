@@ -25,7 +25,8 @@ command line, Dolphin and the window are in [desktop.md](desktop.md).
 
 ### 2.1 In the store
 
-The store's table `pins` holds marks by OneDrive item id
+The store's table `pins` holds marks by cloud item reference, the drive and the item id, so that
+a pin below a folder shared with the account follows its item in the owner's drive
 (`crates/k1drive-tree/src/item_store/item_pins.rs`). A mark is one of two:
 
 - **a pin** (`is_kept` 1): keep the item, and everything the folder shows below it;

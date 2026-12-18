@@ -11,6 +11,8 @@ holds between them, and why. How one function works is in its module doc.
 ## What it supports
 
 - **Accounts.** Several Microsoft accounts, personal or work or school, each with its own folder.
+- **Folders shared with the account** and added to its files sync as its own, in the owner's
+  drive ([shared-folders.md](shared-folders.md)). A SharePoint library added so is not synced.
 - **Access mode**, chosen when an account is added and changeable later. A read-only folder
   refuses every change (`EROFS`), and its sign-in asks for `Files.Read` as its only file
   permission (with `User.Read` and `offline_access`). A read-write folder
@@ -219,7 +221,8 @@ schema in `crates/k1drive-tree/src/schema.rs`.
 | `own_upload_contents` | Content an upload left in the cloud in place of what it sent |
 | `place_change_records` | Backing-directory name changes, from before the disk is touched |
 | `thumbnail_marks` | Which content and path a thumbnail was last made for |
-| `pins` | Pins and exceptions from a folder's pin, by cloud item id |
+| `pins` | Pins and exceptions from a folder's pin, by cloud item reference |
+| `shortcut_listings` | Each shortcut's listing under way and change cursor |
 | `activity` | The activity log |
 | `conflicts` | Conflict copies and the files they came from |
 | `meta` | Schema version, drive, the rule of names, the listing under way and its change cursor, counters |
@@ -323,6 +326,7 @@ around it (CONTRIBUTING.md, rule 9).
 | [cloud-services.md](cloud-services.md) | The interface to a cloud drive service, OneDrive's implementation, the capabilities |
 | [google-drive.md](google-drive.md) | Google Drive's implementation: two items under one name, web links, requested ids |
 | [account-drives.md](account-drives.md) | An account's drives on one sign-in, the folder's drives, the all-files consent |
+| [shared-folders.md](shared-folders.md) | Folders shared with the account and added to its files: shortcuts, their listings, writes, view-only |
 | [desktop.md](desktop.md) | The D-Bus API, window, tray, notifications, thumbnails, Dolphin |
 | [packaging.md](packaging.md) | The deb and rpm packages, upgrades, the developer install |
 | [`../limitations/`](../limitations/README.md) | Limits we cannot simply remove (K1, F296, …) |
@@ -342,6 +346,10 @@ One word per thing, in these documents, in the code and in the window.
 | drive address | How Graph's client names the drive it asks: the account's own (`me/drive`) or one by its id (`drives/{id}`) |
 | all-files consent | Microsoft's consent that K1Drive reach every file a work or school account can open, not only its own: a consent of its own, never part of the sign-in |
 | binding | Which item a cloud item reference belongs to; it can move to another item |
+| shortcut | An item of the account's drive that points to a folder of another drive, shown as a directory with that folder's items |
+| shared folder | The folder a shortcut points to, in its owner's drive; the word a person reads |
+| shortcut target | The cloud item reference of the shared folder |
+| listing root | Where one listing reads from: the account's drive from its root, or a shortcut's target |
 | place | The directory an item is in, and its name there |
 | content version | The cloud's hash and content tag, or a count of local changes before a hash is known |
 | item tag | The cloud's tag of a whole item, which any change of it moves: OneDrive's eTag |

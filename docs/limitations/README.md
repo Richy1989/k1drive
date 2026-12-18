@@ -38,6 +38,8 @@ its text. An id is never given twice: a new entry takes the next number its lett
 - [F295](F295.md) — "Open in OneDrive" opens under whichever personal account the browser is signed in to
 - [F305](F305.md) — A restore of a version is guarded by an eTag read just before it
 - [F300](F300.md) — No links, special files or extended attributes of the user's own in the folder
+- [F312](F312.md) — A move between the account's files and a folder shared with it is a copy and a removal
+- [F314](F314.md) — A folder shared from a drive that does not list a folder's changes stays empty
 
 ## What Google decides
 
@@ -65,3 +67,5 @@ its text. An id is never given twice: a new entry takes the next number its lett
 - [F255](F255.md) — A file that is never uploaded keeps a directory that OneDrive removed
 - [D36](D36.md) — A store of another version, or a lost one, is rebuilt
 - [A31](A31.md) — While a wallet prompt is open at the end of a sign-in, other account changes wait
+- [F313](F313.md) — A change made in a folder shared with the account comes here within five minutes
+- [F315](F315.md) — Removing a folder shared with the account removes the shortcut alone; one shared to view only is removed on the web

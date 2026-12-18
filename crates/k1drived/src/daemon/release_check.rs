@@ -1,13 +1,14 @@
-//! The check for a newer release (`docs/design/accounts.md` §13): GitHub's latest release of
-//! K1Drive is asked once a day, and an hour later again when it did not answer ([`run`]),
-//! through the service's client and so through the proxy set. A release newer than the running
-//! service is `Accounts.NewerRelease` ([`newer`]); the window tells it, `k1drivectl status`
-//! says it.
+//! The check for a newer release (`docs/design/accounts.md` §13): the package site's
+//! `latest.json` ([`latest_release_address`]) is asked once a day, and an hour later again when it
+//! did not answer ([`run`]), through the service's client and so through the proxy set. A release
+//! newer than the running service is `Accounts.NewerRelease` ([`newer`]); the window tells it,
+//! `k1drivectl status` says it.
 //!
 //! **State owned:** none; what was found is the accounts manager's.
 //!
 //! **Tested without the rest:**
-// test: githubs_answer_is_read
+// test: the_sites_answer_is_read
+// test: the_latest_release_is_asked_at_the_package_site
 // test: only_a_newer_release_is_said
 // test: a_newer_release_found_is_said
 
@@ -19,8 +20,9 @@ use url::Url;
 
 use crate::daemon::build_version::BuildVersion;
 
-/// Where GitHub says which release is the latest.
-pub const LATEST_RELEASE: &str = "https://api.github.com/repos/kartas39/k1drive/releases/latest";
+/// The package site's address, where the packages' repositories are too
+/// (`packaging/repository/address`, `docs/design/packaging.md` §6).
+const PACKAGE_SITE: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../packaging/repository/address")).trim_ascii_end();
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 const RETRY: Duration = Duration::from_secs(60 * 60);
 const ASK_LIMIT: Duration = Duration::from_secs(30);
@@ -40,7 +42,13 @@ pub struct NewerRelease {
     pub page: String,
 }
 
-/// GitHub's answer, read; `None` for one that is not a release with an https page.
+/// Where the package site names the latest release: its `latest.json`, which the release writes.
+pub fn latest_release_address() -> Option<Url> {
+    Url::parse(&format!("{PACKAGE_SITE}/latest.json")).ok()
+}
+
+/// The site's `latest.json`, read: its `tag_name` and `html_url`, as GitHub names a release's;
+/// `None` for one that is not a release with an https page.
 pub fn read(answer: &[u8]) -> Option<LatestRelease> {
     let release: serde_json::Value = serde_json::from_slice(answer).ok()?;
     let tag = release.get("tag_name")?.as_str()?.to_owned();
@@ -63,7 +71,7 @@ async fn ask(http: &HttpClient, url: &Url) -> Option<LatestRelease> {
             return None;
         }
     };
-    let answer = client.get(url.clone()).header("Accept", "application/vnd.github+json").timeout(ASK_LIMIT).send().await;
+    let answer = client.get(url.clone()).timeout(ASK_LIMIT).send().await;
     let answer = match answer {
         Ok(answer) if answer.status() == reqwest::StatusCode::OK => answer,
         Ok(answer) => {

@@ -73,7 +73,7 @@ async fn run() -> anyhow::Result<std::convert::Infallible> {
         drive: k1drived::daemon::manager::own_drive(),
         bus: Arc::new(k1drived::dbus::export::OnBus),
         proxy_environment: k1drive_proxy::system_proxy::ProxyEnvironment::of_process(),
-        latest_release: url::Url::parse(k1drived::daemon::release_check::LATEST_RELEASE).ok(),
+        latest_release: k1drived::daemon::release_check::latest_release_address(),
     };
     // `config.toml` loaded, every account's folder taken up, every object exported, and
     // only then the bus name claimed: a D-Bus-activated client's first call is never answered from

@@ -192,7 +192,7 @@ changes.
 
 ## New versions
 
-The service asks GitHub once a day whether a new version of K1Drive is out. Nothing is
+The service checks once a day whether a new version of K1Drive is out. Nothing is
 downloaded or installed. When one is out, `status` says so on a `Release:` line, with its page.
 
 ## Other

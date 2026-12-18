@@ -259,7 +259,7 @@ folder in the file manager's places, pausing on a metered connection or on batte
 **Start at login** starts the window in the tray when you log in; the service syncs without it.
 Notifications come from the window, so they stop when you choose **Quit K1Drive**. The foot of
 the sidebar also shows the version, and says **New version available** when one is out: K1Drive
-asks GitHub once a day, and downloads and installs nothing.
+checks once a day whether a new version is out, and downloads and installs nothing.
 
 ### At login
 

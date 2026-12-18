@@ -28,7 +28,8 @@ use crate::daemon::build_version::BuildVersion;
 use crate::daemon::release_check::{self, NewerRelease};
 use crate::account_folder::{AccountSection, Cloud, FolderLifecycle, SyncError, SyncPaths, SyncService, Transfers, Wiring};
 
-/// How every request of the service names it: to the cloud, and to GitHub for a new version.
+/// How every request of the service names it: to the cloud, and to the package site for a new
+/// version.
 const USER_AGENT: &str = concat!("k1drive/", env!("CARGO_PKG_VERSION"));
 
 /// The drive an account's folder shows, asked once as the account is made
@@ -47,7 +48,7 @@ pub fn no_drive() -> DriveOf {
 
 /// What the daemon's accounts are made with. `main` gives Microsoft, the Secret Service, the
 /// real `balooctl6`, the freedesktop thumbnail cache, each account's own drive, the
-/// process's proxy variables and GitHub; a test gives wiremock, stores in memory
+/// process's proxy variables and the package site; a test gives wiremock, stores in memory
 /// (`account::testing::SecretMemoryStore`), [`Baloo::disabled`], no thumbnails, the drive its
 /// folders show, or none, no proxy variables, and no check for a newer release.
 pub struct Options {

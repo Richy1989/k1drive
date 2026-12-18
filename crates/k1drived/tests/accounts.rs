@@ -343,17 +343,18 @@ async fn the_proxy_password_is_taken_from_the_secret_store_at_start() {
     assert_eq!(d.manager.proxy_user_name().await.unwrap(), "ann");
 }
 
-/// A release newer than the daemon that GitHub names is `NewerRelease`, asked for as the
-/// daemon starts, and announced.
+/// A release newer than the daemon that the package site names is `NewerRelease`, asked for as
+/// the daemon starts, with the user agent that names the daemon's version, and announced.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_newer_release_is_said_and_announced() {
-    use wiremock::matchers::{method, path};
+    use wiremock::matchers::{header, method, path};
     const PAGE: &str = "https://github.com/kartas39/k1drive/releases/tag/v999.0.0";
-    let github = wiremock::MockServer::start().await;
+    let site = wiremock::MockServer::start().await;
     wiremock::Mock::given(method("GET"))
-        .and(path("/releases/latest"))
+        .and(path("/latest.json"))
+        .and(header("user-agent", concat!("k1drive/", env!("CARGO_PKG_VERSION"))))
         .respond_with(wiremock::ResponseTemplate::new(200).set_body_string(format!(r#"{{"tag_name": "v999.0.0", "html_url": "{PAGE}"}}"#)))
-        .mount(&github)
+        .mount(&site)
         .await;
     let bus = TestBus::start();
     let config = tempfile::tempdir().unwrap();
@@ -366,7 +367,7 @@ async fn a_newer_release_is_said_and_announced() {
         drive: k1drived::daemon::manager::no_drive(),
         bus: Arc::new(k1drived::dbus::export::OnBus),
         proxy_environment: Default::default(),
-        latest_release: Some(url::Url::parse(&format!("{}/releases/latest", github.uri())).unwrap()),
+        latest_release: Some(url::Url::parse(&format!("{}/latest.json", site.uri())).unwrap()),
     };
     // Listened to before the daemon is up, so that its first answer cannot come unheard.
     let client = bus.connect().await;

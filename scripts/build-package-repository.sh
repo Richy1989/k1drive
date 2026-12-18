@@ -4,15 +4,18 @@
 # Fedora and openSUSE and an apt repository for Debian and Ubuntu, each of both architectures,
 # signed with the one secret key of the GnuPG keyring ($GNUPGHOME).
 #
-#     scripts/build-package-repository.sh SITE NEW [EARLIER...]
+#     scripts/build-package-repository.sh SITE VERSION NEW [EARLIER...]
 #
 # The site is published at the address in packaging/repository/address, where the packages'
-# configuration of the repository points (scripts/install-package-files.sh). SITE is made anew.
-# NEW holds this build's packages, whose RPMs are signed here. Each EARLIER holds packages of
+# configuration of the repository points (scripts/install-package-files.sh), and where k1drived
+# asks for the latest release. SITE is made anew. VERSION is this build's, X.Y.Z, which latest.json
+# names. NEW holds this build's packages, whose RPMs are signed here. Each EARLIER holds packages of
 # earlier releases as their release pages have them, signed already. The .rpm and .deb files are
 # taken from anywhere below each directory. What SITE holds:
 #
 #   index.html                 what the site is, with links to the install and the release
+#   latest.json                this build's release, its tag_name and html_url as GitHub names
+#                              them, which k1drived reads (docs/design/accounts.md §13)
 #   k1drive.asc                the public key
 #   rpm/*.rpm, rpm/repodata/   createrepo_c's metadata; repomd.xml.asc is its signature
 #   deb/pool/main/*.deb
@@ -38,9 +41,10 @@
 # runs it on Debian 13.
 set -eu
 
-site=${1:?usage: $0 SITE NEW [EARLIER...]}
-new=${2:?usage: $0 SITE NEW [EARLIER...]}
-shift 2
+site=${1:?usage: $0 SITE VERSION NEW [EARLIER...]}
+version=${2:?usage: $0 SITE VERSION NEW [EARLIER...]}
+new=${3:?usage: $0 SITE VERSION NEW [EARLIER...]}
+shift 3
 url=$(cat "$(dirname "$0")/../packaging/repository/address")
 
 # The key: the keyring's one secret key.
@@ -186,6 +190,11 @@ with the key <a href="k1drive.asc"><code>k1drive.asc</code></a>, whose fingerpri
 </body>
 </html>
 EOF
+
+# The release the site is of, for k1drived's check for a new version: its page exists once the
+# release is published, which comes before the site is deployed.
+printf '{"tag_name": "v%s", "html_url": "%s/releases/tag/v%s"}\n' "$version" "$repository" "$version" \
+    >"$site/latest.json"
 
 echo "Built the package repository for $url in $site, signed with $key:"
 find "$site" -type f \( -name '*.rpm' -o -name '*.deb' \) -printf '%P\n' | sort

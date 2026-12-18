@@ -748,13 +748,17 @@ request to its host (#209). A change of setting renews it at once, the new socke
 
 ## 13. The check for a new version
 
-The daemon asks GitHub for K1Drive's latest release as it starts, then once a day, and an hour
-later when it did not answer, through its `HttpClient` and so through the proxy set; nothing is
-downloaded. The check cannot be turned off: it is one request a day, and each release is told
-once. A release newer than the daemon's own version is `Accounts.NewerRelease` (its version and
-its page). The window tells it once as a notification and in its sidebar
-([desktop.md](desktop.md) §4); `k1drivectl status` says it on a line of its own. The daemon of a
-test asks nothing (`Options::latest_release`); the check ends with the accounts manager.
+The daemon asks the package site ([packaging.md](packaging.md) §6) for K1Drive's latest release as
+it starts, then once a day, and an hour later when it did not answer, through its `HttpClient` and
+so through the proxy set, with its user agent `k1drive/<version>`; nothing is downloaded. It asks
+`latest.json` at the site's address, which `release_check` takes from `packaging/repository/address`
+at build time, as the packages' configuration of the repository does. The release writes the file:
+GitHub's form of a release, its `tag_name` and `html_url` alone. The check cannot be turned off: it
+is one request a day, and each release is told once. A release newer than the daemon's own version
+is `Accounts.NewerRelease` (its version and its page). The window tells it once as a notification
+and in its sidebar ([desktop.md](desktop.md) §4); `k1drivectl status` says it on a line of its own.
+The daemon of a test asks nothing (`Options::latest_release`); the check ends with the accounts
+manager.
 
 ## 14. Known limits
 

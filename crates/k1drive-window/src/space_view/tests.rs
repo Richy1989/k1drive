@@ -3,6 +3,7 @@ use k1drive_text::CloudService;
 use zbus::zvariant::OwnedObjectPath;
 
 use super::*;
+use crate::quota_parts::QuotaReading;
 
 const FOLDER: &str = "/home/me/OneDrive";
 
@@ -86,4 +87,15 @@ fn a_reading_that_failed_is_said() {
 fn counts_have_a_thin_space_between_thousands() {
     assert_eq!(count_text(31_204), "31\u{2009}204");
     assert_eq!(count_text(999), "999");
+}
+
+#[test]
+fn the_quota_bar_of_an_empty_drive_says_what_is_free() {
+    let mut record = record(&[]);
+    record.space.folder_reading = Some(FolderReading { files: 0, quota: Default::default() });
+    let empty = data(&record);
+    assert!(empty.has_quota);
+    assert_eq!((empty.quota_text.as_str(), empty.free_text.as_str()), ("0 bytes of 9.77 KiB used", "9.77 KiB"));
+    record.account.quota_total = 0;
+    assert!(!data(&record).has_quota, "neither the space nor what is used is known");
 }

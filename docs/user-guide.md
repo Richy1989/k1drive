@@ -294,8 +294,8 @@ files always kept on this device. To free those too, choose **Unpin All…** fir
 **Space** shows the folder as rings, like Filelight: its folders and files on the first ring,
 theirs on the next. Click a folder to open it, and the centre to go back up. **In the Cloud** and
 **On This Device** switch the size the rings show; **Table** lists the folder with both sizes and
-their numbers of files, and a click on a column's head sorts by it. Pick an item to see it beside
-the chart, open it in the file manager or free up its space. At the top of your drive are also the
+their numbers of files, and a click on a column's head sorts by it. Pick an item to see its
+figures, open it in the file manager or free up its space. At the top of your drive are also the
 recycle bin, Gmail and Google Photos for a Google account, and the earlier versions of files: they
 take quota but are not in the folder.
 

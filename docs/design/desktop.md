@@ -129,9 +129,10 @@ directory is one entry of smaller items, with their count. It is read from the s
 statement on its reading connection (`k1drive-tree`, `item_store/space_breakdown`), never by a walk
 of the folder. A file counts its size and one file in the cloud while the cloud has it; while its
 whole content is on disk, one file on this device and its local size rounded up to the block of
-the backing directory's filesystem (`f_frsize`), which is what `du` counts of a file written whole.
-A file made here and not uploaded counts on this device alone. A path not in the cloud is refused
-with `NotInCloud`.
+the backing directory's filesystem (`f_frsize`), which is what `du` counts of a file with no holes.
+A file made here and not uploaded counts on this device alone, and a directory not in the cloud yet
+is answered as any other. A name the folder does not show is refused with `NotManaged`, a path in
+no account's folder with `OutsideRoot`.
 
 ### 2.4 Errors
 
@@ -301,11 +302,13 @@ warn when changes are unsent.
   (`SpaceTree`); and the item picked, found again by its names when its directory is read again.
   The tree is laid out once for each answer, size and order (`SpaceLayout`, numbered), and the
   window makes the lists of the chart and the table only for a new one, never on its clock.
+  When the account's folder becomes another one, what was read is forgotten, so that nothing
+  picked in the folder before is freed in the new one.
 - **What it reads.** The page shown, a directory opened, the centre or the path above the chart
-  clicked, and a Free Up Space done each read the directory with `Files.SpaceBreakdown` (§2.3),
-  four levels and the share below which no ring draws (`ring_chart::smallest_share`). An answer
-  for another directory than the one wanted is dropped. A reading that fails says why over the
-  page and keeps what was shown.
+  clicked, a Free Up Space done and a new reading of the account's quota each read the directory
+  with `Files.SpaceBreakdown` (§2.3), four levels and the share below which no ring draws
+  (`ring_chart::smallest_share`). An answer for another directory than the one wanted is dropped.
+  A reading that fails says why over the page, and the directory shown stays the one wanted.
 - **The quota beside the files.** At the folder itself the tree has, beside its files, what else
   of `Account.QuotaUsed` is used: `QuotaInRecycleBin` (OneDrive's `quota.deleted`, Google Drive's
   `usageInDriveTrash`), `QuotaInOtherServices` (Google Drive's only: its `usage` less
@@ -314,7 +317,7 @@ warn when changes are unsent.
   and those two, and none when the files take more than that: a file another person shared counts
   in the folder and not in this account's quota, and a quota read before the last uploads is
   behind. Each part is shown only when it is more than nothing. The bar over the page has the
-  same parts and what is free.
+  same parts and what is free, the files and the quota of one moment (`FolderReading`).
 - **The ring chart** (`ring_chart`) puts the directory's items on the first ring and theirs
   outward: at most four rings, never more than the tree is deep, each sector's angle its share of
   the directory. A sector whose arc at its ring's inner edge is shorter than 14 of the chart's
@@ -326,10 +329,13 @@ warn when changes are unsent.
   (`Store.space-sector-at`), and the page keeps it, so moving the pointer updates nothing else; a
   click is found again from its point.
 - **The table** lists the directory's first level whole, with the size and the files in the
-  cloud and on this device, sorted by a click on a column's head.
+  cloud and on this device, sorted by a click on a column's head. Tab reaches its rows: the arrows
+  pick one, Return opens a folder, Backspace goes up.
 - **The panel** shows the item picked, or the directory: where it is, what it is, the four
   figures, Open in File Manager (`FileManager1`) and Free Up Space (`Files.FreeUp`, as Dolphin's
-  menu has it).
+  menu has it), with what it did, after the item's name. Where the window has no room for it
+  beside the table, as at its usual size, it is a strip under the table, and the table has no bars
+  of share; narrower yet, the table scrolls sideways, and the chart too has the strip.
 
 The page is a view and has no command of its own (§3): Free Up Space is `k1drivectl sync free`.
 

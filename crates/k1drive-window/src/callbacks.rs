@@ -100,6 +100,9 @@ pub fn connect(window: &MainWindow, handler: Rc<dyn Handler>) {
     store.on_space_open_crumb({ let h = handler.clone(); move |depth| h.act(Action::Space(SpaceAction::OpenCrumb(usize::try_from(depth).unwrap_or_default()))) });
     store.on_space_pick({ let h = handler.clone(); move |item| { if let Ok(item) = usize::try_from(item) { h.act(Action::Space(SpaceAction::Pick(item))) } } });
     store.on_space_open_item({ let h = handler.clone(); move |item| { if let Ok(item) = usize::try_from(item) { h.act(Action::Space(SpaceAction::OpenItem(item))) } } });
+    store.on_space_pick_next_row({ let h = handler.clone(); move || h.act(Action::Space(SpaceAction::PickNextRow)) });
+    store.on_space_pick_previous_row({ let h = handler.clone(); move || h.act(Action::Space(SpaceAction::PickPreviousRow)) });
+    store.on_space_open_picked({ let h = handler.clone(); move || h.act(Action::Space(SpaceAction::OpenPicked)) });
     store.on_space_show_in_file_manager({ let h = handler.clone(); move || h.act(Action::Space(SpaceAction::ShowInFileManager)) });
     store.on_space_free_up({ let h = handler.clone(); move || h.act(Action::Space(SpaceAction::FreeUp)) });
 

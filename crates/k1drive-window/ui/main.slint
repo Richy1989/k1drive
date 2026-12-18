@@ -124,6 +124,7 @@ export component MainWindow inherits Window {
                 vertical-stretch: 1;
             }
             if root.page == "space": SpacePage {
+                room: root.sidebar-fits ? root.width - 16 * K.grid : root.width;
                 vertical-stretch: 1;
             }
             if root.page == "accountSettings": AccountSettingsPage {

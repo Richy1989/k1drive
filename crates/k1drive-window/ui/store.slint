@@ -364,6 +364,8 @@ export struct SpaceFacts {
     device: string,
     cloud-files: string,
     device-files: string,
+    // The four figures in one line.
+    line: string,
     can-open: bool,
     can-free-up: bool,
 }
@@ -382,8 +384,9 @@ export struct SpaceData {
     centre-title: string,
     centre-size: string,
     can-go-up: bool,
-    // The item picked, or -1.
+    // The item picked, and its row in the table, or -1.
     picked: int,
+    picked-row: int,
     facts: SpaceFacts,
     // What the last Free Up Space did.
     note: string,
@@ -511,6 +514,10 @@ export global Store {
     callback space-open-crumb(int);
     callback space-pick(int);
     callback space-open-item(int);
+    // The keys in the table: the row under the one picked, the row over it, and opening it.
+    callback space-pick-next-row();
+    callback space-pick-previous-row();
+    callback space-open-picked();
     callback space-show-in-file-manager();
     callback space-free-up();
 

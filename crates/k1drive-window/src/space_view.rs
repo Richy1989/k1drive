@@ -2,14 +2,14 @@
 //! its lists ([`SpaceLists`]: the chart's sectors and names, the path above it, the table's
 //! rows), made from a [`SpaceLayout`] once for each layout.
 
+use k1drive_dbus::rows;
 use k1drive_text::CloudService;
 use slint::Color;
 
 use crate::account_record::AccountRecord;
-use crate::quota_parts::{parts_of, QuotaReading};
+use crate::quota_parts::parts_of;
 use crate::ring_chart::{SectorItem, SizeBasis};
-use crate::space_page::{path_below, SpaceDisplay, SpaceLayout, SpacePage};
-use crate::space_table::sorted_children;
+use crate::space_page::{path_below, FolderReading, SpaceDisplay, SpaceLayout, SpacePage};
 use crate::space_tree::{SpaceItemKind, SpaceTree, SHOWN};
 use crate::{data_size, SpaceCrumb, SpaceData, SpaceFacts, SpaceLabel, SpaceRow, SpaceSector};
 
@@ -143,9 +143,10 @@ pub fn lists(layout: &SpaceLayout, folder_name: &str) -> SpaceLists {
     let mut crumbs = vec![SpaceCrumb { name: folder_name.into(), depth: 0 }];
     crumbs.extend(tree.directory.iter().enumerate().map(|(at, name)| SpaceCrumb { name: name.clone().into(), depth: at as i32 + 1 }));
     let whole = tree.items[SHOWN].usage.cloud_bytes.max(1);
-    let rows = sorted_children(tree, layout.order)
-        .into_iter()
-        .map(|at| {
+    let rows = layout
+        .rows
+        .iter()
+        .map(|&at| {
             let it = &tree.items[at];
             let quota_part = it.kind.is_quota_part();
             let dash = || "—".into();
@@ -166,6 +167,16 @@ pub fn lists(layout: &SpaceLayout, folder_name: &str) -> SpaceLists {
     SpaceLists { sectors, labels, crumbs, rows }
 }
 
+/// The figures of an item in one line.
+fn figures_line(kind: SpaceItemKind, usage: &rows::SpaceUsage) -> String {
+    let cloud = format!("{} in the cloud", data_size::text(usage.cloud_bytes));
+    if kind.is_quota_part() {
+        return cloud;
+    }
+    let device = data_size::text(usage.device_bytes);
+    format!("{cloud} · {device} on this device · files: {} in the cloud, {} here", count_text(usage.cloud_files), count_text(usage.device_files))
+}
+
 fn facts(page: &SpacePage, folder_name: &str, service: CloudService) -> SpaceFacts {
     let Some((item, tree)) = page.acted_on() else { return SpaceFacts::default() };
     let it = &tree.items[item];
@@ -180,6 +191,7 @@ fn facts(page: &SpacePage, folder_name: &str, service: CloudService) -> SpaceFac
         device: if quota_part { dash() } else { data_size::text(it.usage.device_bytes).into() },
         cloud_files: if quota_part { dash() } else { count_text(it.usage.cloud_files).into() },
         device_files: if quota_part { dash() } else { count_text(it.usage.device_files).into() },
+        line: figures_line(it.kind, &it.usage).into(),
         can_open: !quota_part,
         can_free_up: !quota_part && it.usage.device_bytes > 0,
     }
@@ -203,6 +215,7 @@ pub fn data(record: &AccountRecord) -> SpaceData {
         sort_column: page.order.column.index(),
         sort_descending: page.order.descending,
         picked: page.picked.map_or(-1, |item| item as i32),
+        picked_row: page.picked_row().map_or(-1, |row| row as i32),
         facts: facts(page, &folder_name, service),
         note: page.note.clone().into(),
         ..SpaceData::default()
@@ -224,22 +237,26 @@ pub fn data(record: &AccountRecord) -> SpaceData {
 }
 
 /// The quota bar over the page: the folder's files, the parts of the quota beside them, and
-/// what is free.
+/// what is free, all of the last reading of the folder itself. None before it, nor while the
+/// quota is not known.
 fn quota_bar(record: &AccountRecord, data: &mut SpaceData) {
     let account = &record.account;
-    let (Some(files), true) = (record.space.folder_files, account.quota_used > 0) else { return };
-    let reading = QuotaReading { used: account.quota_used, in_recycle_bin: account.quota_in_recycle_bin, in_other_services: account.quota_in_other_services };
-    let parts = parts_of(reading, files);
-    let whole = account.quota_total.max(account.quota_used) as f32;
+    let Some(FolderReading { files, quota }) = record.space.folder_reading else { return };
+    let whole = account.quota_total.max(quota.used);
+    if whole == 0 {
+        return;
+    }
+    let parts = parts_of(quota, files);
+    let whole = whole as f32;
     let share = |bytes: u64| bytes as f32 / whole;
     data.has_quota = true;
     data.quota_text = if account.quota_total > 0 {
-        format!("{} of {} used", data_size::text(account.quota_used), data_size::text(account.quota_total)).into()
+        format!("{} of {} used", data_size::text(quota.used), data_size::text(account.quota_total)).into()
     } else {
-        format!("{} used", data_size::text(account.quota_used)).into()
+        format!("{} used", data_size::text(quota.used)).into()
     };
     // The files take what the quota used leaves them: at most all of it.
-    let files = files.min(account.quota_used.saturating_sub(parts.recycle_bin + parts.other_services));
+    let files = files.min(quota.used.saturating_sub(parts.recycle_bin + parts.other_services));
     data.files_part = share(files);
     data.recycle_bin_part = share(parts.recycle_bin);
     data.other_services_part = share(parts.other_services);
@@ -252,7 +269,7 @@ fn quota_bar(record: &AccountRecord, data: &mut SpaceData) {
     };
     data.other_services_text = if parts.other_services > 0 { data_size::text(parts.other_services).into() } else { Default::default() };
     data.versions_text = if parts.versions_and_other > 0 { data_size::text(parts.versions_and_other).into() } else { Default::default() };
-    data.free_text = if account.quota_total > 0 { data_size::text(account.quota_total.saturating_sub(account.quota_used)).into() } else { Default::default() };
+    data.free_text = if account.quota_total > 0 { data_size::text(account.quota_total.saturating_sub(quota.used)).into() } else { Default::default() };
 }
 
 #[cfg(test)]

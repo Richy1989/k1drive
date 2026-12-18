@@ -1,13 +1,14 @@
 // Space: what the account's quota is used by. The quota bar over the page; under it the path of
 // the folder shown, and the folder as a ring chart or as a table, by the size in the cloud or on
 // this device. A folder clicked on the chart opens, its centre goes up; a row of the table is
-// picked by a click and a folder opened by a double click. The panel beside it shows the item
-// picked, or the folder, with what can be done with it.
+// picked by a click and a folder opened by a double click, or with the keys. The panel beside it
+// shows the item picked, or the folder, with what can be done with it; in a narrow window it is a
+// strip under it.
 
-import { Button, ListView } from "std-widgets.slint";
+import { Button, ListView, ScrollView } from "std-widgets.slint";
 import { K, Icons } from "theme.slint";
 import { Store } from "store.slint";
-import { KIcon, Label, DimLabel, SmallLabel, HSeparator, InlineMessage, BusyRow } from "controls.slint";
+import { KIcon, Label, DimLabel, SmallLabel, HSeparator, InlineMessage, BusyRow, KeyActivation } from "controls.slint";
 
 // Options side by side, the current one highlighted.
 component Segmented inherits Rectangle {
@@ -40,6 +41,11 @@ component Segmented inherits Rectangle {
                     text: option;
                     color: i == root.current ? K.highlighted-text : K.text;
                     vertical-alignment: center;
+                }
+            }
+            KeyActivation {
+                activated => {
+                    root.chosen(i);
                 }
             }
             touch := TouchArea {
@@ -116,6 +122,11 @@ component HeadCell inherits Rectangle {
             vertical-alignment: center;
             color: K.dim-text;
             font-size: 9px;
+        }
+    }
+    KeyActivation {
+        activated => {
+            root.clicked();
         }
     }
     touch := TouchArea {
@@ -271,9 +282,13 @@ component RingChart inherits VerticalLayout {
             }
         }
         for label in Store.space-labels: VerticalLayout {
-            width: chart.side * label.width;
+            // In a small chart a name is wider than its ring: it runs outward, into the next one,
+            // of the same colour, never over the centre.
+            property <length> ring-width: chart.side * label.width;
+            property <float> outward: clamp((label.x - 0.5) / 0.17, -1, 1);
+            width: max(self.ring-width, 72px);
             height: 34px;
-            x: chart.left + label.x * chart.side - self.width / 2;
+            x: chart.left + label.x * chart.side - self.width / 2 + (self.width - self.ring-width) / 2 * self.outward;
             y: chart.top + label.y * chart.side - self.height / 2;
             Text {
                 text: label.name;
@@ -319,146 +334,214 @@ component RingChart inherits VerticalLayout {
     }
 }
 
+// The folder's first level. Wider than its place, it scrolls sideways, its head with it. Tab
+// reaches the rows: the arrows pick one, Return opens a folder, Backspace goes up.
 component SpaceTable inherits Rectangle {
+    // With the bar of each item's share.
+    in property <bool> bars;
+    property <length> row-height: 32px;
+    property <length> bar-width: 110px;
+    property <length> cloud-width: 104px;
+    property <length> device-width: 120px;
+    property <length> cloud-files-width: 138px;
+    property <length> device-files-width: 150px;
+    // The figures, the paddings of a row, and a name of a readable length.
+    property <length> least-width: 150px + 32px + (root.bars ? root.bar-width : 0px) + root.cloud-width + root.device-width + root.cloud-files-width + root.device-files-width;
     background: K.view;
     border-radius: K.overlay-radius;
     border-width: 1px;
     border-color: K.frame;
-    VerticalLayout {
-        padding: 6px;
-        spacing: 2px;
-        HorizontalLayout {
-            height: 30px;
-            padding-left: 8px;
-            padding-right: 8px;
-            HeadCell {
-                horizontal-stretch: 1;
-                text: "Name";
-                align: left;
-                sorted: Store.space.sort-column == 0;
-                descending: Store.space.sort-descending;
-                clicked => {
-                    Store.space-sort-by(0);
-                }
-            }
-            Rectangle {
-                width: 110px;
-            }
-            HeadCell {
-                width: 120px;
-                text: "In the Cloud";
-                sorted: Store.space.sort-column == 1;
-                descending: Store.space.sort-descending;
-                clicked => {
-                    Store.space-sort-by(1);
-                }
-            }
-            HeadCell {
-                width: 130px;
-                text: "On This Device";
-                sorted: Store.space.sort-column == 2;
-                descending: Store.space.sort-descending;
-                clicked => {
-                    Store.space-sort-by(2);
-                }
-            }
-            HeadCell {
-                width: 140px;
-                text: "Files in the Cloud";
-                sorted: Store.space.sort-column == 3;
-                descending: Store.space.sort-descending;
-                clicked => {
-                    Store.space-sort-by(3);
-                }
-            }
-            HeadCell {
-                width: 150px;
-                text: "Files on This Device";
-                sorted: Store.space.sort-column == 4;
-                descending: Store.space.sort-descending;
-                clicked => {
-                    Store.space-sort-by(4);
-                }
+    // The row picked with the keys stays in sight.
+    property <int> picked-row: Store.space.picked-row;
+    changed picked-row => {
+        if root.picked-row >= 0 && keys.has-focus {
+            if root.picked-row * root.row-height < -list.content-y {
+                list.content-y = -(root.picked-row * root.row-height);
+            } else if (root.picked-row + 1) * root.row-height > list.visible-height - list.content-y {
+                list.content-y = list.visible-height - (root.picked-row + 1) * root.row-height;
             }
         }
-        HSeparator { }
-        ListView {
-            for row in Store.space-rows: Rectangle {
-                height: 32px;
-                border-radius: K.radius;
-                background: row.item == Store.space.picked ? K.selected : row-touch.has-hover ? K.hover : transparent;
+    }
+    VerticalLayout {
+        padding: 6px;
+        sideways := ScrollView {
+            content-width: max(self.visible-width, root.least-width);
+            content-height: self.visible-height;
+            VerticalLayout {
+                width: sideways.content-width;
+                height: sideways.content-height;
+                spacing: 2px;
                 HorizontalLayout {
-                    padding-left: 16px;
-                    padding-right: 16px;
-                    HorizontalLayout {
+                    height: 30px;
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    HeadCell {
                         horizontal-stretch: 1;
-                        spacing: 8px;
-                        VerticalLayout {
-                            alignment: center;
-                            KIcon {
-                                name: row.icon;
-                                tint: row.quota-part ? K.dim-text : K.text;
-                            }
-                        }
-                        Text {
-                            text: row.name;
-                            vertical-alignment: center;
-                            overflow: elide;
-                            color: row.quota-part ? K.dim-text : K.text;
-                            horizontal-stretch: 1;
+                        text: "Name";
+                        align: left;
+                        sorted: Store.space.sort-column == 0;
+                        descending: Store.space.sort-descending;
+                        clicked => {
+                            Store.space-sort-by(0);
                         }
                     }
-                    Rectangle {
-                        width: 110px;
-                        Rectangle {
-                            x: 8px;
-                            y: (parent.height - self.height) / 2;
-                            width: parent.width - 16px;
-                            height: 8px;
-                            border-radius: 4px;
-                            background: K.track;
-                            Rectangle {
-                                x: 0;
-                                width: parent.width * row.share;
-                                border-radius: 4px;
-                                background: row.quota-part ? SpaceColours.recycle-bin : K.highlight;
-                            }
+                    if root.bars: Rectangle {
+                        width: root.bar-width;
+                    }
+                    HeadCell {
+                        width: root.cloud-width;
+                        text: "In the Cloud";
+                        sorted: Store.space.sort-column == 1;
+                        descending: Store.space.sort-descending;
+                        clicked => {
+                            Store.space-sort-by(1);
                         }
                     }
-                    Text {
-                        width: 120px;
-                        text: row.cloud;
-                        horizontal-alignment: right;
-                        vertical-alignment: center;
+                    HeadCell {
+                        width: root.device-width;
+                        text: "On This Device";
+                        sorted: Store.space.sort-column == 2;
+                        descending: Store.space.sort-descending;
+                        clicked => {
+                            Store.space-sort-by(2);
+                        }
                     }
-                    Text {
-                        width: 130px;
-                        text: row.device;
-                        horizontal-alignment: right;
-                        vertical-alignment: center;
-                        color: K.dim-text;
+                    HeadCell {
+                        width: root.cloud-files-width;
+                        text: "Files in the Cloud";
+                        sorted: Store.space.sort-column == 3;
+                        descending: Store.space.sort-descending;
+                        clicked => {
+                            Store.space-sort-by(3);
+                        }
                     }
-                    Text {
-                        width: 140px;
-                        text: row.cloud-files;
-                        horizontal-alignment: right;
-                        vertical-alignment: center;
-                    }
-                    Text {
-                        width: 150px;
-                        text: row.device-files;
-                        horizontal-alignment: right;
-                        vertical-alignment: center;
-                        color: K.dim-text;
+                    HeadCell {
+                        width: root.device-files-width;
+                        text: "Files on This Device";
+                        sorted: Store.space.sort-column == 4;
+                        descending: Store.space.sort-descending;
+                        clicked => {
+                            Store.space-sort-by(4);
+                        }
                     }
                 }
-                row-touch := TouchArea {
-                    mouse-cursor: row.opens ? MouseCursor.pointer : MouseCursor.default;
-                    clicked => {
-                        Store.space-pick(row.item);
+                HSeparator { }
+                keys := FocusScope {
+                    vertical-stretch: 1;
+                    focus-on-click: false;
+                    key-pressed(event) => {
+                        if event.text == Key.DownArrow {
+                            Store.space-pick-next-row();
+                            return accept;
+                        }
+                        if event.text == Key.UpArrow {
+                            Store.space-pick-previous-row();
+                            return accept;
+                        }
+                        if event.text == Key.Return {
+                            Store.space-open-picked();
+                            return accept;
+                        }
+                        if event.text == Key.Backspace {
+                            Store.space-go-up();
+                            return accept;
+                        }
+                        reject
                     }
-                    double-clicked => {
-                        Store.space-open-item(row.item);
+                    list := ListView {
+                        for row in Store.space-rows: Rectangle {
+                            height: root.row-height;
+                            border-radius: K.radius;
+                            background: row.item == Store.space.picked ? K.selected : row-touch.has-hover ? K.hover : transparent;
+                            border-width: keys.has-focus && row.item == Store.space.picked ? 2px : 0px;
+                            border-color: K.text;
+                            accessible-role: list-item;
+                            accessible-label: row.name;
+                            accessible-item-selected: row.item == Store.space.picked;
+                            accessible-action-default => {
+                                Store.space-pick(row.item);
+                            }
+                            HorizontalLayout {
+                                padding-left: 16px;
+                                padding-right: 16px;
+                                HorizontalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 8px;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        KIcon {
+                                            name: row.icon;
+                                            tint: row.quota-part ? K.dim-text : K.text;
+                                        }
+                                    }
+                                    Text {
+                                        text: row.name;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                        color: row.quota-part ? K.dim-text : K.text;
+                                        horizontal-stretch: 1;
+                                    }
+                                }
+                                if root.bars: Rectangle {
+                                    width: root.bar-width;
+                                    Rectangle {
+                                        x: 8px;
+                                        y: (parent.height - self.height) / 2;
+                                        width: parent.width - 16px;
+                                        height: 8px;
+                                        border-radius: 4px;
+                                        background: K.track;
+                                        Rectangle {
+                                            x: 0;
+                                            width: parent.width * row.share;
+                                            border-radius: 4px;
+                                            background: row.quota-part ? SpaceColours.recycle-bin : K.highlight;
+                                        }
+                                    }
+                                }
+                                Text {
+                                    width: root.cloud-width;
+                                    text: row.cloud;
+                                    horizontal-alignment: right;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    width: root.device-width;
+                                    text: row.device;
+                                    horizontal-alignment: right;
+                                    vertical-alignment: center;
+                                    color: K.dim-text;
+                                }
+                                Text {
+                                    width: root.cloud-files-width;
+                                    text: row.cloud-files;
+                                    horizontal-alignment: right;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    width: root.device-files-width;
+                                    text: row.device-files;
+                                    horizontal-alignment: right;
+                                    vertical-alignment: center;
+                                    color: K.dim-text;
+                                }
+                            }
+                            row-touch := TouchArea {
+                                mouse-cursor: row.opens ? MouseCursor.pointer : MouseCursor.default;
+                                clicked => {
+                                    Store.space-pick(row.item);
+                                }
+                                double-clicked => {
+                                    Store.space-open-item(row.item);
+                                }
+                            }
+                        }
+                    }
+                    // Reached by Tab with no row picked yet: the ring is round them all.
+                    Rectangle {
+                        border-radius: K.radius;
+                        border-width: keys.has-focus && Store.space.picked-row < 0 ? 2px : 0px;
+                        border-color: K.text;
                     }
                 }
             }
@@ -539,7 +622,68 @@ component FactsPanel inherits Rectangle {
     }
 }
 
+// What the panel shows, as a strip under the chart or the table of a narrow window.
+component FactsStrip inherits Rectangle {
+    vertical-stretch: 0;
+    background: K.view;
+    border-radius: K.overlay-radius;
+    border-width: 1px;
+    border-color: K.frame;
+    HorizontalLayout {
+        padding: 12px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            KIcon {
+                name: Store.space.facts.icon;
+                size: 24px;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Label {
+                text: Store.space.facts.title;
+                font-weight: 600;
+                overflow: elide;
+            }
+            SmallLabel {
+                text: Store.space.facts.line;
+                overflow: elide;
+            }
+            SmallLabel {
+                text: Store.space.note != "" ? Store.space.note : Store.space.facts.path;
+                overflow: elide;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 6px;
+            Button {
+                text: "Open in File Manager";
+                enabled: Store.space.facts.can-open;
+                clicked => {
+                    Store.space-show-in-file-manager();
+                }
+            }
+            Button {
+                text: "Free Up Space";
+                enabled: Store.space.facts.can-free-up;
+                clicked => {
+                    Store.space-free-up();
+                }
+            }
+        }
+    }
+}
+
 export component SpacePage inherits Rectangle {
+    // The page's width as the window gives it: not the page's own, which would come from what
+    // it decides.
+    in property <length> room;
+    // The panel has its place beside the table with its bars, or beside a chart of some size.
+    property <bool> panel-beside: root.room >= (Store.space.table ? 74 * K.grid : 40 * K.grid);
     background: K.page;
     VerticalLayout {
         if Store.space.failure != "": InlineMessage {
@@ -573,6 +717,12 @@ export component SpacePage inherits Rectangle {
                             accessible-label: crumb.name;
                             accessible-action-default => {
                                 Store.space-open-crumb(crumb.depth);
+                            }
+                            KeyActivation {
+                                enabled: i < Store.space-crumbs.length - 1;
+                                activated => {
+                                    Store.space-open-crumb(crumb.depth);
+                                }
                             }
                             crumb-touch := TouchArea {
                                 mouse-cursor: i == Store.space-crumbs.length - 1 ? MouseCursor.default : MouseCursor.pointer;
@@ -614,11 +764,13 @@ export component SpacePage inherits Rectangle {
                 }
                 if Store.space.read && Store.space.table: SpaceTable {
                     horizontal-stretch: 1;
+                    bars: root.panel-beside;
                 }
-                if Store.space.read: FactsPanel {
+                if Store.space.read && root.panel-beside: FactsPanel {
                     width: 300px;
                 }
             }
+            if Store.space.read && !root.panel-beside: FactsStrip { }
 
             if Store.space.read: SmallLabel {
                 vertical-stretch: 0;

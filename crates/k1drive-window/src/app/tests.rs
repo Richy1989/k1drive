@@ -538,6 +538,20 @@ fn space_reads_the_folder_when_shown_again_for_another_account_and_not_on_the_cl
     assert_eq!(calls(&commands), vec![AccountCall::SpaceBreakdown("/home/u/bbbb".into())], "each showing reads anew");
 }
 
+/// The quota may be told after the folder was read: the parts of it beside the files come then.
+#[test]
+fn space_reads_the_folder_again_when_the_quota_is_told() {
+    let mut app = app(&[FIRST]);
+    let start = Instant::now();
+    app.action(Action::ShowPage("space".into()), start);
+    let told = || {
+        let properties = Ok(of([("QuotaInRecycleBin", Value::from(300_u64))]));
+        Message::Bus(Event::Account(path(FIRST), AccountEvent::AccountFetched { then_mode_call: None, properties }))
+    };
+    assert_eq!(calls(&app.message(told(), start)), vec![AccountCall::SpaceBreakdown("/home/u/aaaa".into())]);
+    assert!(calls(&app.message(told(), start)).is_empty(), "the same quota reads nothing");
+}
+
 #[test]
 fn a_dialog_acts_on_its_account_and_closes_when_another_is_shown() {
     let mut app = app(&[FIRST, SECOND]);

@@ -87,8 +87,8 @@ pub enum AccountCall {
     UnpinAll(String),
     /// `Files.SpaceBreakdown` of a directory of the folder, for the Space page.
     SpaceBreakdown(String),
-    /// `Files.FreeUp` of these items.
-    FreeUp(Vec<String>),
+    /// `Files.FreeUp` of the item at this path.
+    FreeUp(String),
 }
 
 /// A refused call: the D-Bus error's name and message.
@@ -140,8 +140,8 @@ pub enum AccountEvent {
     WebUrl(Result<String, String>),
     /// `Files.SpaceBreakdown` answered for the directory `path`.
     SpaceRead { path: String, answer: Result<SpaceBreakdown, String> },
-    /// `Files.FreeUp` answered.
-    ItemsFreedUp(Result<Freed, String>),
+    /// `Files.FreeUp` answered for the item at `path`.
+    ItemFreedUp { path: String, answer: Result<Freed, String> },
 }
 
 fn text<T>(answer: zbus::Result<T>) -> Result<T, String> {
@@ -271,9 +271,9 @@ impl AccountCall {
                 let answer = text(async { files(limited).await?.space_breakdown(&path, RINGS, smallest_share()).await }.await);
                 AccountEvent::SpaceRead { path, answer }
             }
-            Self::FreeUp(paths) => {
-                let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
-                AccountEvent::ItemsFreedUp(text(async { files(unlimited).await?.free_up(&paths).await }.await))
+            Self::FreeUp(path) => {
+                let answer = text(async { files(unlimited).await?.free_up(&[path.as_str()]).await }.await);
+                AccountEvent::ItemFreedUp { path, answer }
             }
         }
     }

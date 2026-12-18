@@ -86,6 +86,13 @@ pub struct AccountProperties {
     pub quota_in_other_services: u64,
 }
 
+impl AccountProperties {
+    /// The quota as last told.
+    pub fn quota_reading(&self) -> QuotaReading {
+        QuotaReading { used: self.quota_used, in_recycle_bin: self.quota_in_recycle_bin, in_other_services: self.quota_in_other_services }
+    }
+}
+
 impl Default for AccountProperties {
     fn default() -> Self {
         Self {
@@ -748,15 +755,12 @@ impl AccountRecord {
                 Effects::none()
             }
             AccountEvent::SpaceRead { path, answer } => {
-                let quota = QuotaReading {
-                    used: self.account.quota_used,
-                    in_recycle_bin: self.account.quota_in_recycle_bin,
-                    in_other_services: self.account.quota_in_other_services,
-                };
-                self.space.answered(&path, answer, &self.folder.path, quota, self.account.service);
+                self.space.answered(&path, answer, &self.folder.path, self.account.quota_reading(), self.account.service);
                 Effects::none()
             }
-            AccountEvent::ItemsFreedUp(answer) => Effects::call(self.space.freed_up(answer, &self.folder.path)),
+            AccountEvent::ItemFreedUp { path, answer } => {
+                self.space.freed_up(&path, answer, &self.folder.path).map_or_else(Effects::none, Effects::call)
+            }
             AccountEvent::WebUrl(answer) => match answer {
                 Ok(url) => Effects { calls: Vec::new(), open: Some(url) },
                 Err(error) => {
@@ -916,9 +920,11 @@ impl AccountRecord {
             }
             _ => {}
         }
-        // Registered or forgotten: what a call could not do was about the folder before.
+        // Registered or forgotten: what a call could not do was about the folder before, and so
+        // is what the Space page read.
         if self.folder.path != previous_root {
             self.sync_error.clear();
+            self.space.forget_folder();
         }
         // GetAll's own answer loads the lists; a change on the way loads them again.
         if !self.sync_available {

@@ -13,7 +13,7 @@ use crate::account_connection::AccountCall;
 use crate::data_size;
 use crate::quota_parts::{parts_of, QuotaReading};
 use crate::ring_chart::{self, find_target, PointTarget, RingChart, SectorItem, SizeBasis};
-use crate::space_table::{SortColumn, SortOrder};
+use crate::space_table::{sorted_children, SortColumn, SortOrder};
 use crate::space_tree::{SpaceItemKind, SpaceTree, SHOWN};
 
 /// How the directory is shown.
@@ -39,6 +39,11 @@ pub enum SpaceAction {
     /// A click on an item of the table, and a double click.
     Pick(usize),
     OpenItem(usize),
+    /// The arrows in the table: the row under the one picked, or over it.
+    PickNextRow,
+    PickPreviousRow,
+    /// Return in the table: the directory picked opens.
+    OpenPicked,
     /// Open in the File Manager, for the item acted on.
     ShowInFileManager,
     FreeUp,
@@ -56,6 +61,8 @@ pub struct SpaceLayout {
     pub generation: u64,
     pub tree: SpaceTree,
     pub chart: RingChart,
+    /// The items of the first level in the table's order.
+    pub rows: Vec<usize>,
     pub basis: SizeBasis,
     pub order: SortOrder,
 }
@@ -78,9 +85,16 @@ pub struct SpacePage {
     pub picked: Option<usize>,
     /// What the last Free Up Space here did, or could not do.
     pub note: String,
-    /// The bytes of the folder's files in the cloud, as last read at the folder itself: what the
-    /// quota bar tells from the rest of the quota used.
-    pub folder_files: Option<u64>,
+    /// What the quota bar shows: the last reading of the folder itself.
+    pub folder_reading: Option<FolderReading>,
+}
+
+/// The folder's files and the quota, of one moment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FolderReading {
+    /// The bytes of the folder's files in the cloud.
+    pub files: u64,
+    pub quota: QuotaReading,
 }
 
 /// `names` below `folder`, as a path.
@@ -118,9 +132,24 @@ impl SpacePage {
                 None
             }
             SpaceAction::OpenItem(item) => self.open_item(item, folder),
+            SpaceAction::PickNextRow => {
+                self.pick_next_row();
+                None
+            }
+            SpaceAction::PickPreviousRow => {
+                self.pick_previous_row();
+                None
+            }
+            SpaceAction::OpenPicked => self.picked.and_then(|item| self.open_item(item, folder)),
             SpaceAction::ShowInFileManager => None,
             SpaceAction::FreeUp => self.free_up(folder),
         }
+    }
+
+    /// The account's folder is another one, or none: what was read of the one before is gone,
+    /// and how the page shows stays.
+    pub fn forget_folder(&mut self) {
+        *self = Self { display: self.display, basis: self.basis, order: self.order, ..Self::default() };
     }
 
     /// Reads the directory wanted of `folder` anew.
@@ -139,19 +168,24 @@ impl SpacePage {
 
     /// Takes the answer for `path`: a tree of the directory wanted, whose items at the folder
     /// itself have what else of `quota` is used beside them. An answer for another directory is
-    /// dropped.
+    /// dropped. When the directory could not be read, the one shown is wanted again.
     pub fn answered(&mut self, path: &str, answer: Result<rows::SpaceBreakdown, String>, folder: &str, quota: QuotaReading, service: CloudService) {
         if path != path_below(folder, &self.wanted) {
             return;
         }
         self.reading = false;
         match answer {
-            Err(error) => self.failure = error,
+            Err(error) => {
+                self.failure = error;
+                if let Some(layout) = &self.layout {
+                    self.wanted = layout.tree.directory.clone();
+                }
+            }
             Ok(breakdown) => {
                 self.failure.clear();
                 let name = self.wanted.last().cloned().unwrap_or_else(|| folder_name(folder));
                 if self.wanted.is_empty() {
-                    self.folder_files = Some(breakdown.usage.cloud_bytes);
+                    self.folder_reading = Some(FolderReading { files: breakdown.usage.cloud_bytes, quota });
                 }
                 let parts = parts_of(quota, breakdown.usage.cloud_bytes);
                 let tree = SpaceTree::of(self.wanted.clone(), name, breakdown, parts, service);
@@ -170,7 +204,8 @@ impl SpacePage {
         static LAYOUTS: AtomicU64 = AtomicU64::new(0);
         let generation = LAYOUTS.fetch_add(1, Ordering::Relaxed) + 1;
         let chart = ring_chart::lay_out(&tree, self.basis);
-        self.layout = Some(Rc::new(SpaceLayout { generation, tree, chart, basis: self.basis, order: self.order }));
+        let rows = sorted_children(&tree, self.order);
+        self.layout = Some(Rc::new(SpaceLayout { generation, tree, chart, rows, basis: self.basis, order: self.order }));
     }
 
     fn lay_out_again(&mut self) {
@@ -229,6 +264,32 @@ impl SpacePage {
         }
     }
 
+    /// The place of the item picked among the table's rows.
+    pub fn picked_row(&self) -> Option<usize> {
+        let picked = self.picked?;
+        self.layout.as_ref()?.rows.iter().position(|item| *item == picked)
+    }
+
+    /// Picks the row under the one picked: the first when none is, and the last stays.
+    fn pick_next_row(&mut self) {
+        let row = self.picked_row().map_or(0, |row| row + 1);
+        self.pick_row(row);
+    }
+
+    /// Picks the row over the one picked: the last when none is, and the first stays.
+    fn pick_previous_row(&mut self) {
+        let Some(layout) = &self.layout else { return };
+        let row = self.picked_row().unwrap_or(layout.rows.len()).saturating_sub(1);
+        self.pick_row(row);
+    }
+
+    fn pick_row(&mut self, row: usize) {
+        let item = self.layout.as_ref().and_then(|layout| layout.rows.get(row).copied());
+        if let Some(item) = item {
+            self.pick(item);
+        }
+    }
+
     /// Opens `item` of the tree shown when it is a directory.
     fn open_item(&mut self, item: usize, folder: &str) -> Option<AccountCall> {
         let layout = self.layout.clone()?;
@@ -280,13 +341,18 @@ impl SpacePage {
     fn free_up(&mut self, folder: &str) -> Option<AccountCall> {
         let (path, _) = self.acted_on_path(folder)?;
         self.note.clear();
-        Some(AccountCall::FreeUp(vec![path]))
+        Some(AccountCall::FreeUp(path))
     }
 
-    /// Takes what Free Up Space did, and reads the directory again.
-    pub fn freed_up(&mut self, answer: Result<Freed, String>, folder: &str) -> AccountCall {
-        self.note = freed_text(answer);
-        self.read(folder)
+    /// Takes what Free Up Space did with the item at `path`, and reads the directory again. The
+    /// note names the item: another one may be picked by now. Nothing of a folder that is no
+    /// longer the account's is said.
+    pub fn freed_up(&mut self, path: &str, answer: Result<Freed, String>, folder: &str) -> Option<AccountCall> {
+        if folder.is_empty() || !std::path::Path::new(path).starts_with(folder) {
+            return None;
+        }
+        self.note = format!("{}: {}", folder_name(path), freed_text(answer));
+        Some(self.read(folder))
     }
 }
 
@@ -294,15 +360,15 @@ fn folder_name(folder: &str) -> String {
     folder.trim_end_matches('/').rsplit('/').next().unwrap_or_default().to_owned()
 }
 
-/// What Free Up Space did, in a line.
+/// What Free Up Space did with an item, after the item's name.
 fn freed_text(answer: Result<Freed, String>) -> String {
     match answer {
-        Err(error) => format!("Could not free up space: {error}"),
+        Err(error) => format!("could not free up space: {error}"),
         Ok(freed) => {
             let done = match freed.files {
-                0 => "Nothing was freed up.".to_owned(),
-                1 => format!("Freed 1 file ({}).", data_size::text(freed.bytes)),
-                files => format!("Freed {files} files ({}).", data_size::text(freed.bytes)),
+                0 => "nothing was freed up.".to_owned(),
+                1 => format!("freed 1 file ({}).", data_size::text(freed.bytes)),
+                files => format!("freed {files} files ({}).", data_size::text(freed.bytes)),
             };
             match freed.pinned {
                 0 => done,

@@ -7,9 +7,10 @@
 //!
 //! **What is counted.** Only what the folder shows. A file the cloud has counts its cloud size
 //! and one file in the cloud. A file whose whole content is on disk counts one file on this
-//! device, and its local size rounded up to the block of the backing directory's filesystem:
-//! what the file takes there, as `st_blocks` says it of a file written whole. So a file made here
-//! and not uploaded counts on this device alone, and one that is not downloaded in the cloud alone.
+//! device, and its local size rounded up to the block of the backing directory's filesystem: its
+//! size in whole blocks, not the blocks it has, which are fewer for a file with holes. So a file
+//! made here and not uploaded counts on this device alone, and one that is not downloaded in the
+//! cloud alone.
 //! A directory counts what is below it at any depth.
 //!
 //! **What is sent.** The directory's first level whole, since a table lists it; below it, down
@@ -190,6 +191,7 @@ fn break_down(rows: Vec<SpaceRow>, directory: i64, smallest_share: f64) -> Space
     let mut entries = Vec::new();
     // The smaller items of a kept entry (or of the directory asked, `None`), by that entry.
     let mut smaller: Vec<(Option<usize>, u64, SpaceUsage)> = Vec::new();
+    let mut smaller_of: std::collections::HashMap<Option<usize>, usize> = std::collections::HashMap::new();
     for (at, row) in rows.into_iter().enumerate() {
         let parent = match parents[at] {
             None => None,
@@ -200,13 +202,13 @@ fn break_down(rows: Vec<SpaceRow>, directory: i64, smallest_share: f64) -> Space
             },
         };
         if row.level > 1 && !is_seen(&usages[at]) {
-            match smaller.iter_mut().find(|(of, ..)| *of == parent) {
-                Some((_, items, usage)) => {
-                    *items += 1;
-                    usage.add(usages[at]);
-                }
-                None => smaller.push((parent, 1, usages[at])),
-            }
+            let place = *smaller_of.entry(parent).or_insert_with(|| {
+                smaller.push((parent, 0, SpaceUsage::default()));
+                smaller.len() - 1
+            });
+            let (_, items, usage) = &mut smaller[place];
+            *items += 1;
+            usage.add(usages[at]);
             continue;
         }
         new_place[at] = Some(entries.len());

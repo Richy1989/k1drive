@@ -23,6 +23,7 @@ use crate::window_view::{
     self, Presence, APP_REGISTRATION, GOOGLE_DRIVE, GOOGLE_REGISTRATION, ISSUES, MODE_CHOICE, OWN_APPLICATION, REFUSED_ANOTHER_FOLDER,
     REFUSED_FOLDER, SIGN_IN, SPACE, STATUS, TYPED_ANOTHER_FOLDER, TYPED_FOLDER,
 };
+use crate::quota_parts::QuotaReading;
 use crate::space_page::{SpaceAction, AT_NOTHING};
 use crate::{folder_choice, issues_view, settings_view, status_view};
 
@@ -205,6 +206,7 @@ struct Loads {
     skipped_count: u64,
     adding: bool,
     folder: String,
+    quota: QuotaReading,
 }
 
 /// The window's state.
@@ -995,6 +997,7 @@ impl App {
             skipped_count: record.map_or(0, |record| record.folder.skipped_count),
             adding: self.list.adding.is_some(),
             folder: record.map(|record| record.folder.path.clone()).unwrap_or_default(),
+            quota: record.map(|record| record.account.quota_reading()).unwrap_or_default(),
         };
         let before = self.loads.replace(loads.clone());
         let before = before.as_ref();
@@ -1040,9 +1043,14 @@ impl App {
             }
         }
         // The space: read when Space is shown, another account is, its folder, or the service
-        // again; it changes as the folder syncs, so each showing reads it anew.
+        // again, and when the quota was read, so that the files and the quota beside them are of
+        // one moment; it changes as the folder syncs, so each showing reads it anew.
         let space_again = before.is_none_or(|before| {
-            before.page != loads.page || before.account != loads.account || before.folder != loads.folder || before.sync_available != loads.sync_available
+            before.page != loads.page
+                || before.account != loads.account
+                || before.folder != loads.folder
+                || before.sync_available != loads.sync_available
+                || before.quota != loads.quota
         });
         if shown(SPACE) && loads.sync_available && space_again {
             self.on_current(commands, AccountRecord::read_space);

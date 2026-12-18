@@ -225,7 +225,7 @@ pub(crate) struct SyncPlanTaskParts {
     /// waits for "nothing is left to send" — the account that keeps a wish for read-only
     /// (`FolderAccount::tell_unsent_count`): a switch waits for what will be sent, and
     /// what will not stays here under the hold as after a forced switch. It is NOT the
-    /// count a Forget warns with (`SyncService::count_unsent`: every unsent change, as
+    /// count a Forget warns with (`UnsyncedItems::count_unsent`: every unsent change, as
     /// all of them stay only here). The task is the ONE that says it; nobody asks the
     /// count on a timer. It must not block.
     pub(crate) unsent_count_report: Arc<dyn Fn(u64) + Send + Sync>,

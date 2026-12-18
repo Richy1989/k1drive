@@ -16,8 +16,10 @@
 #      which hands on the span of whoever starts it: no `tokio::spawn(`,
 #      `spawn_blocking(`, `thread::spawn(`, or `.spawn(` with an argument
 #      (a handle's, a JoinSet's, a thread builder's, a scope's) anywhere else;
-#      every method of AccountService and SyncService but the private ones
-#      carries `#[tracing::instrument(parent = &self.span, …)]`, and every
+#      every method of AccountService, SyncService and the parts of an account's
+#      folder (FolderLifecycle, SyncSettings, FileCalls, UnsyncedItems,
+#      FolderActivity) but the private ones carries
+#      `#[tracing::instrument(parent = &self.span, …)]`, and every
 #      method of KernelRequests' Filesystem opens with
 #      `let _span = self.span.enter();`. Test code and test doubles are exempt.
 #
@@ -55,7 +57,7 @@
 #   - rule 8: only that each name is a test function, not that the test checks the module that
 #     names it, nor that the list is whole;
 #   - rule 9: a start through another name (`use tokio::spawn as …`, a function passed as a
-#     value, a macro's), a method in a block `impl … for SyncService` or `AccountService`, a
+#     value, a macro's), a method in a block `impl … for` one of the account's services or parts, a
 #     method whose receiver is neither on its `fn` line nor on the next one, and an attribute
 #     written over several lines;
 #   - rules 4 and 5 of CONTRIBUTING.md.
@@ -174,7 +176,7 @@ function bare_start(file, number, line,    text) {
 # request of KernelRequests that does not enter it. What is being read is kept in
 # `in_service`, `instrumented`, `receiver_next`, `in_requests` and `awaiting`.
 function span_kept(file, number, line) {
-    if (line ~ /^impl (SyncService|AccountService) \{/) {
+    if (line ~ /^impl (SyncService|AccountService|FolderLifecycle|SyncSettings|FileCalls|UnsyncedItems|FolderActivity) \{/) {
         in_service = 1
         instrumented = 0
         return
@@ -193,7 +195,7 @@ function span_kept(file, number, line) {
         if (receiver_next) {
             receiver_next = 0
             if (line ~ /^[ \t]*(&self|&mut self|self)[,:)]/ && !instrumented)
-                not_in_span(file, number - 1, "a method of AccountService or SyncService outside the account span")
+                not_in_span(file, number - 1, "a method of an account service or part outside the account span")
             instrumented = 0
             return
         }
@@ -202,7 +204,7 @@ function span_kept(file, number, line) {
             return
         }
         if (line ~ /^    pub(\([^)]*\))? (async )?fn [a-z_][a-z_0-9]*(<[^>]*>)?\((&self|&mut self|self)[,:)]/ && !instrumented)
-            not_in_span(file, number, "a method of AccountService or SyncService outside the account span")
+            not_in_span(file, number, "a method of an account service or part outside the account span")
         if (line ~ /^    pub(\([^)]*\))? (async )?fn [a-z_][a-z_0-9]*(<[^>]*>)?\($/) {
             receiver_next = 1
             return

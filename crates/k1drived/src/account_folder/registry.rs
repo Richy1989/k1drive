@@ -81,7 +81,7 @@ impl Registry {
         let told = *crate::panic::lock(&self.told);
         {
             let _telling = Telling::begin();
-            account.hold_by(told.hold, told.conditions);
+            account.sync_settings().hold_by(told.hold, told.conditions);
         }
         accounts.push((account.id().clone(), Arc::downgrade(account)));
     }
@@ -158,7 +158,7 @@ impl Registry {
         };
         let _telling = Telling::begin();
         for account in accounts.iter().filter_map(|(_, a)| a.upgrade()) {
-            alone(&account, "taking the hold's settings", || account.hold_by(now.hold, now.conditions));
+            alone(&account, "taking the hold's settings", || account.sync_settings().hold_by(now.hold, now.conditions));
         }
         true
     }
@@ -169,7 +169,7 @@ impl Registry {
     /// while none of these is it (`daemon/manager/unowned_tokens.rs`).
     pub(crate) async fn hold_registrations(&self) -> HeldRegistrations<'_> {
         let held = self.registering.lock().await;
-        let folders = self.accounts().iter().flat_map(|account| account.folders()).collect();
+        let folders = self.accounts().iter().flat_map(|account| account.folder_lifecycle().folders()).collect();
         HeldRegistrations { _held: held, folders }
     }
 
@@ -198,10 +198,10 @@ impl Registry {
         let identity = |path: &Path| std::fs::metadata(path).ok().map(|m| (m.dev(), m.ino()));
         let here = identity(&resolved);
         self.others(me).into_iter().find_map(|other| {
-            let nests = other.folders().iter().any(|folder| {
+            let nests = other.folder_lifecycle().folders().iter().any(|folder| {
                 resolved.starts_with(folder) || folder.starts_with(&resolved) || (here.is_some() && identity(folder) == here)
             });
-            nests.then(|| other.label())
+            nests.then(|| other.account_section().read_label())
         })
     }
 }
@@ -231,7 +231,7 @@ impl crate::conditions::Accounts for Registry {
 
     fn refresh_now(&self) {
         for account in self.accounts() {
-            alone(&account, "asking for a cycle", || account.refresh_now());
+            alone(&account, "asking for a cycle", || account.folder_lifecycle().refresh_now());
         }
     }
 }

@@ -75,9 +75,9 @@ async fn serve() {
     let paths = SyncPaths { tree_db: state.join("fuse.sqlite"), thumbnails: None };
     // The folder is recorded in a `config.toml` that stays: a second run finds it there, as a
     // daemon started again does, and brings it up, in the mode recorded with it.
-    let persist = testing::persist(&state.join("config.toml"));
+    let section = testing::make_account_section(&state.join("config.toml"));
     let record_mode = |mode: Mode| {
-        let recorded = persist.store.update_account(&persist.account, |account| {
+        let recorded = section.store().update_account(section.account_id(), |account| {
             account.mode = mode;
             account.drive_id = DriveId::new(fake_drive);
             Ok::<_, ConfigError>(())
@@ -87,7 +87,7 @@ async fn serve() {
     if arguments.iter().any(|a| a == "--read-write") {
         record_mode(Mode::ReadWrite);
     }
-    let mode = persist.store.account(&persist.account).map_or(Mode::ReadOnly, |account| account.mode);
+    let mode = section.store().account(section.account_id()).map_or(Mode::ReadOnly, |account| account.mode);
     // What a read-write account needs to be allowed to write, besides `config.toml`: a sign-in that
     // allows changes, last seen to reach the drive recorded.
     let account = StateHandle::new(AccountSnapshot {
@@ -97,11 +97,11 @@ async fn serve() {
         live_drive: fake_drive.into(),
         ..AccountSnapshot::default()
     });
-    let service = testing::wiring().account(account.clone()).persist(persist.clone()).cloud(connection, paths).build();
+    let service = testing::wiring().account(account.clone()).account_section(section.clone()).cloud(connection, paths).build();
     // The folder takes the account's mode before it is brought up, as the accounts manager
     // has it.
-    service.follow_mode(mode).await;
-    service.resume().await;
+    service.folder_lifecycle().follow_mode(mode).await;
+    service.folder_lifecycle().resume().await;
     // From now on SIGTERM stops the service as it stops the daemon (`k1drived`'s `main`): the one call of the
     // daemon's end for the account's folder.
     let mut signals = stop::Signals::install().expect("the handlers of the signals");
@@ -110,7 +110,7 @@ async fn serve() {
     loop {
         let line = tokio::select! {
             _ = signals.next() => {
-                let ended = stop::wind_down(service.end_at_daemon_stop().map(drop), std::future::pending()).await;
+                let ended = stop::wind_down(service.folder_lifecycle().end_at_daemon_stop().map(drop), std::future::pending()).await;
                 println!("stopped: {ended:?}");
                 std::process::exit(0);
             }
@@ -130,18 +130,18 @@ async fn serve() {
         }
         let answer = match words.as_slice() {
             ["staged"] => format!("{:?}", testing::staged(&service).await),
-            ["register", p] => said(service.register_root(&path(p)).await.map(|()| "registered".into()).map_err(|e| e.to_string())),
-            ["forget"] => said(service.unregister_root().await.map(|()| "forgotten".into()).map_err(|e| e.to_string())),
-            ["refresh"] => said(service.refresh().await.map(|()| "refreshed".into()).map_err(|e| e.to_string())),
-            ["hydrate", p] => said(service.hydrate_now(&path(p)).await.map(|()| "downloaded".into()).map_err(|e| e.to_string())),
-            ["dehydrate", p] => said(service.dehydrate(&path(p)).await.map(|()| "freed".into()).map_err(|e| e.to_string())),
-            ["free-up", p] => said(service.free_up(&[path(p)]).await.map(|f| format!("{f:?}")).map_err(|e| e.to_string())),
-            ["free-up-space"] => said(service.free_up_space().await.map(|f| format!("{f:?}")).map_err(|e| e.to_string())),
-            ["pin", p] => said(service.pin(&[path(p)]).await.map(|n| format!("{n} pinned")).map_err(|e| e.to_string())),
-            ["unpin", p] => said(service.unpin(&[path(p)]).await.map(|n| format!("{n} unpinned")).map_err(|e| e.to_string())),
-            ["state", p] => service.item_state(&path(p)).await,
+            ["register", p] => said(service.folder_lifecycle().register_root(&path(p)).await.map(|()| "registered".into()).map_err(|e| e.to_string())),
+            ["forget"] => said(service.folder_lifecycle().unregister_root().await.map(|()| "forgotten".into()).map_err(|e| e.to_string())),
+            ["refresh"] => said(service.folder_lifecycle().refresh().await.map(|()| "refreshed".into()).map_err(|e| e.to_string())),
+            ["hydrate", p] => said(service.file_calls().hydrate_now(&path(p)).await.map(|()| "downloaded".into()).map_err(|e| e.to_string())),
+            ["dehydrate", p] => said(service.file_calls().dehydrate(&path(p)).await.map(|()| "freed".into()).map_err(|e| e.to_string())),
+            ["free-up", p] => said(service.file_calls().free_up(&[path(p)]).await.map(|f| format!("{f:?}")).map_err(|e| e.to_string())),
+            ["free-up-space"] => said(service.file_calls().free_up_space().await.map(|f| format!("{f:?}")).map_err(|e| e.to_string())),
+            ["pin", p] => said(service.file_calls().pin(&[path(p)]).await.map(|n| format!("{n} pinned")).map_err(|e| e.to_string())),
+            ["unpin", p] => said(service.file_calls().unpin(&[path(p)]).await.map(|n| format!("{n} unpinned")).map_err(|e| e.to_string())),
+            ["state", p] => service.file_calls().item_state(&path(p)).await,
             ["menu", p] => {
-                let part = service.menu_part(&[path(p)]).await;
+                let part = service.file_calls().menu_part(&[path(p)]).await;
                 format!("taken {:?}, free-up refused {:?}", part.taken, part.free_up_refused)
             }
             ["status"] => {
@@ -151,7 +151,7 @@ async fn serve() {
                     s.folder.root_state, s.cycle.items_listed, s.cycle.items_placed, s.local.pinned_count, s.local.local_bytes, s.cycle.last_checked > 0, k1drived::status::snapshot::published_error(&s)
                 )
             }
-            ["activity"] => said(service.recent_activity(20).await.map(|recent| recent.iter().map(|e| format!("{e:?}")).collect::<Vec<_>>().join(" | ")).map_err(|e| e.to_string())),
+            ["activity"] => said(service.folder_activity().recent_activity(20).await.map(|recent| recent.iter().map(|e| format!("{e:?}")).collect::<Vec<_>>().join(" | ")).map_err(|e| e.to_string())),
             ["mode", "read-write"] => {
                 record_mode(Mode::ReadWrite);
                 follow(&service, &account, Mode::ReadWrite).await
@@ -161,12 +161,13 @@ async fn serve() {
             ["mode", "read-only"] => {
                 record_mode(Mode::ReadOnly);
                 account.update(|snapshot| snapshot.mode = Mode::ReadOnly);
-                service.hold_unsent_changes().await;
-                service.mode().as_str().to_owned()
+                service.folder_lifecycle().hold_unsent_changes().await;
+                service.folder_lifecycle().mode().as_str().to_owned()
             }
             ["mode", "read-only", "keep"] => follow(&service, &account, Mode::ReadOnly).await,
             ["upload-queue"] => said(
                 service
+                    .unsynced_items()
                     .upload_queue(0)
                     .await
                     .map(|rows| rows.iter().map(|row| format!("{} {} {} {}", row.kind, row.path, row.state, row.reason).trim_end().to_owned()).collect::<Vec<_>>().join(" | "))
@@ -177,17 +178,18 @@ async fn serve() {
                 format!("pending {}, blocked {}, note {:?}", upload_queue.pending_count, upload_queue.blocked_count, upload_queue.note)
             }
             ["not-uploaded"] => said(
-                service.not_uploaded().await.map(|kept| kept.iter().map(|k| format!("{} {}", k.path, k.reason)).collect::<Vec<_>>().join(" | ")).map_err(|e| e.to_string()),
+                service.unsynced_items().not_uploaded().await.map(|kept| kept.iter().map(|k| format!("{} {}", k.path, k.reason)).collect::<Vec<_>>().join(" | ")).map_err(|e| e.to_string()),
             ),
             ["conflicts"] => said(
                 service
+                    .folder_activity()
                     .conflicts()
                     .await
                     .map(|rows| rows.iter().map(|row| format!("{} {}", row.original, row.kept_copy)).collect::<Vec<_>>().join(" | "))
                     .map_err(|e| e.to_string()),
             ),
-            ["pause"] => said(service.pause_syncing(0).await.map(|()| "paused".into()).map_err(|e| e.to_string())),
-            ["resume"] => said(service.resume_syncing().await.map(|()| "resumed".into()).map_err(|e| e.to_string())),
+            ["pause"] => said(service.sync_settings().pause_syncing(0).await.map(|()| "paused".into()).map_err(|e| e.to_string())),
+            ["resume"] => said(service.sync_settings().resume_syncing().await.map(|()| "resumed".into()).map_err(|e| e.to_string())),
             _ => "not a command".into(),
         };
         println!("done {line}: {answer}");
@@ -209,6 +211,6 @@ fn to_drive_client(address: &str) -> DriveClient {
 /// in afterwards.
 async fn follow(service: &SyncService, account: &StateHandle, mode: Mode) -> String {
     account.update(|snapshot| snapshot.mode = mode);
-    service.follow_mode(mode).await;
-    service.mode().as_str().to_owned()
+    service.folder_lifecycle().follow_mode(mode).await;
+    service.folder_lifecycle().mode().as_str().to_owned()
 }

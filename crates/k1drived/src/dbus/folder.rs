@@ -20,44 +20,44 @@ impl Folder {
 #[interface(name = "io.github.kartas39.K1Drive.Folder")]
 impl Folder {
     async fn register(&self, path: &str) -> Result<()> {
-        Ok(self.service.register_root(Path::new(path)).await?)
+        Ok(self.service.folder_lifecycle().register_root(Path::new(path)).await?)
     }
 
     async fn unregister(&self) -> Result<()> {
-        Ok(self.service.unregister_root().await?)
+        Ok(self.service.folder_lifecycle().unregister_root().await?)
     }
 
     async fn refresh(&self) -> Result<()> {
-        Ok(self.service.refresh().await?)
+        Ok(self.service.folder_lifecycle().refresh().await?)
     }
 
     async fn skipped(&self) -> Result<Vec<(String, String, String, String)>> {
-        Ok(self.service.skipped().await?)
+        Ok(self.service.unsynced_items().skipped().await?)
     }
 
     #[zbus(out_args("files", "bytes"))]
     async fn free_up_space(&self) -> Result<(u32, u64)> {
-        let freed = self.service.free_up_space().await?;
+        let freed = self.service.file_calls().free_up_space().await?;
         Ok((freed.files, freed.bytes))
     }
 
     /// Nothing is uploaded, and the cloud is not asked for changes, for
     /// `seconds` — or until `Resume()` when 0.
     async fn pause(&self, seconds: u32, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> Result<()> {
-        self.service.pause_syncing(seconds).await?;
+        self.service.sync_settings().pause_syncing(seconds).await?;
         self.send_changed(&emitter).await;
         Ok(())
     }
 
     async fn resume(&self, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> Result<()> {
-        self.service.resume_syncing().await?;
+        self.service.sync_settings().resume_syncing().await?;
         self.send_changed(&emitter).await;
         Ok(())
     }
 
     /// The account's ignore list from now on; the rows' flags of ignored names are gone over.
     async fn set_ignore_patterns(&self, patterns: Vec<String>, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> Result<()> {
-        self.service.set_ignore_patterns(patterns).await?;
+        self.service.sync_settings().set_ignore_patterns(patterns).await?;
         self.send_changed(&emitter).await;
         Ok(())
     }
@@ -65,7 +65,7 @@ impl Folder {
     /// Whether the cloud's thumbnails of images, videos and documents are fetched; written to
     /// `config.toml`.
     async fn set_thumbnails(&self, on: bool, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> Result<()> {
-        self.service.change_run_settings(move |s| s.thumbnails = on).await?;
+        self.service.sync_settings().change_run_settings(move |s| s.thumbnails = on).await?;
         self.send_changed(&emitter).await;
         Ok(())
     }
@@ -73,7 +73,7 @@ impl Folder {
     /// How many gigabytes of the free space of this computer's disk the downloads of
     /// pinned files leave; written to `config.toml`.
     async fn set_free_space_reserve(&self, gigabytes: u64, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> Result<()> {
-        self.service.set_free_space_reserve(gigabytes).await?;
+        self.service.sync_settings().set_free_space_reserve(gigabytes).await?;
         self.send_changed(&emitter).await;
         Ok(())
     }
@@ -81,7 +81,7 @@ impl Folder {
     /// Lifts the automatic hold now, until a source or the global `Accounts.PauseOnMetered` /
     /// `OnBattery` changes.
     async fn sync_anyway(&self, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> Result<()> {
-        self.service.sync_anyway()?;
+        self.service.sync_settings().sync_anyway()?;
         self.send_changed(&emitter).await;
         Ok(())
     }

@@ -109,13 +109,13 @@ while the folder does not run (the six rows before `conflicts`). The same rules 
 ([accounts.md](accounts.md) §3.3). A path in no folder is refused with `OutsideRoot`, with two
 exceptions: `ItemState` answers `not-managed`, and `Menu` leaves the path out.
 
-`Files.Menu` decides in one place what the calls behind it would do (`account_folder/menu.rs`). It
+`Files.Menu` decides in one place what the calls behind it would do (`account_folder/file_calls/menu.rs`). It
 changes nothing, opens no file, and never waits for the store's writer.
 
 `Files.Revisions` asks OneDrive for the revisions it keeps of one file, newest first, and the
 file's eTag now; nothing of the file here is read. `Files.RestoreRevision` names that eTag: the
 daemon reads the eTag again, then sends one `restoreVersion` guarded by it
-(`account_folder/file_revisions.rs`). Before anything is sent, `decide_restore` refuses what holds
+(`account_folder/file_calls/file_revisions.rs`). Before anything is sent, `decide_restore` refuses what holds
 every write to OneDrive ([writes.md](writes.md) §6.1), a read-only folder, a file open for writing
 and a file changed here and not uploaded. The file here follows at the next sync. A change in
 OneDrive between that read and the restore is [F305](../limitations/F305.md).

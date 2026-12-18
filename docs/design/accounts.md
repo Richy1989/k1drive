@@ -55,7 +55,13 @@ k1drived
  ├─ AccountManager ─── /io/github/kartas39/K1Drive/Accounts: Accounts, Files, ObjectManager
  │    └─ Account <id> ── /io/github/kartas39/K1Drive/Accounts/<id>: Account and the folder's interfaces
  │         ├─ AccountService  sign-in, tokens, its secret, its drive, its mode
- │         └─ SyncService     its folder: registration, mount, sync, pins, thumbnails, Baloo
+ │         └─ SyncService     its folder, made of its parts (§7.3):
+ │              ├─ FolderLifecycle  what the folder is: registration, mount, sync, Baloo, Forget
+ │              ├─ SyncSettings     the pause, the hold, the ignore list, the folder's settings
+ │              ├─ FileCalls        the calls on one file: download, free-up, pins, versions
+ │              ├─ UnsyncedItems    what is not in step with the cloud, and why
+ │              ├─ FolderActivity   the activity log and the conflicts
+ │              └─ AccountSection   the account's section of config.toml, and its folder.toml
  └─ watchers ───────── the network, and power and metering
 ```
 
@@ -285,7 +291,7 @@ not.
 
 ### 7.1 Register
 
-`Folder.Register(path)` binds a folder to the account (`account_folder/bring_up.rs`). It is
+`Folder.Register(path)` binds a folder to the account (`account_folder/folder_lifecycle/bring_up.rs`). It is
 refused, before anything is touched, in this order:
 
 1. the account is held back, or being removed: `Failed`;
@@ -317,6 +323,42 @@ registration that fails leaves nothing recorded.
   stay only on this computer: a client warns first with `UploadQueue.UnsentCount`.
   It removes `folder.toml` first (§4.4); if that fails, Forget is refused with `Failed` and
   nothing changes.
+
+### 7.3 What a folder is made of
+
+`SyncService` (`account_folder/`) holds the parts of one account's folder and the handles they
+share (the state the bus reads, the `Report`, the transfer pool), gives each part out, and does
+nothing itself. Every part but `AccountSection` holds the account's span, and every method of it
+that is not private runs in that span ([README.md](README.md), "The log").
+
+| Part | Its state | Changed by | On the bus | Fields of `SyncSnapshot` it writes |
+|---|---|---|---|---|
+| `FolderLifecycle` | what the folder is (`Folder`: absent, down, or up with its sync running or stopped), under the folder's lock; the published folder; the start or stop under way; the daemon's end | its own methods alone: `Folder` only behind its two doors, `change` and `hold_folder` | `Folder.Register`, `Unregister`, `Refresh` | `folder.*` and `cycle.sync_trouble`, at each publish; at a Forget, `cycle.*` and `local.*` back to 0 |
+| `SyncSettings` | the ignore list in memory, the pause as shown and its timer, the account's run settings and the hold (`Running`) | its own methods; the registry tells it the hold's settings | `Folder.Pause`, `Resume`, `SyncAnyway`, `SetIgnorePatterns`, `SetThumbnails`, `SetFreeSpaceReserve` | `settings.*` and `pause.*` |
+| `FileCalls` | the restores of a version whose request is in flight | `RestoreRevision` alone begins one | `Files` (`Hydrate`, `Dehydrate`, `ItemState`, `Pin`, `Unpin`, `FreeUp`, `WebUrl`, `Revisions`, `RestoreRevision`, the account's share of `Menu`), `Folder.FreeUpSpace` | `local.pinned_count` and `local.pinned_bytes` (and so does the lifecycle's start) |
+| `UnsyncedItems` | none | — | `UploadQueue`, `Folder.Skipped` | none |
+| `FolderActivity` | none | — | `ActivityLog`, `Conflicts` | none |
+| `AccountSection` | none of its own: `config.toml` is the `ConfigStore`'s (§4.2), `folder.toml` is `config::folder_record`'s | — | none | none |
+
+The rest of `SyncSnapshot` is written by the running sync's parts, the `Report`, the pool's
+observer, and `TotalsTask` (`status::totals`), the task that counts the queue's totals for as long
+as the account lives.
+
+- **The parts read the folder, the lifecycle changes it.** The lifecycle publishes the folder
+  after every change on a `watch` channel (`PublishedFolder`: the record, the mount, the store,
+  the running sync's handles). `SyncSettings`, `FileCalls` and `UnsyncedItems` each read the
+  folder as last published, once a call, and take no lock of it. The folder's lock is taken for
+  writing only by `change` and `hold_folder`, and for reading by `refresh`, `follow_account`,
+  the retry of a take-down, and the plan's lease while a step changes the folder.
+- **The lifecycle takes what a start needs from the others**: the run settings and the ignore
+  list from `SyncSettings`, then shows the pins and the pause after its publish. The restores in
+  flight are one count for the account's life, which `FileCalls` begins and the lifecycle reads
+  at the switch to read-only (§10).
+- **`AccountSection` is the folder's one way into `config.toml`**: every read and write of the
+  account's section by a part goes through it. Around it, the start's `DriveRecord` writes
+  `drive_id` from the listing, and the account writes its own fields: its mode
+  (`account/mode.rs`), its sign-in (`account/sign_in.rs`) and the app registration's change
+  (`account/app_registration_change.rs`).
 
 ## 8. Adding and removing
 

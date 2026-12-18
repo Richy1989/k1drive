@@ -3,7 +3,7 @@
 //!
 //! **State owned:** none.
 //!
-//! **Who calls it, and with what:** the owner of the folder's state (`SyncService`), inside
+//! **Who calls it, and with what:** the owner of the folder's state (`FolderLifecycle`), inside
 //! a change of the folder, with a `FolderStartInput`: everything the folder's record,
 //! the account and the daemon's wiring hold that a start needs. The answer
 //! (`StartedFolder`) is kept in the folder's state by that owner; a start that is
@@ -128,11 +128,10 @@ use crate::cloud_steps::content_upload::Limits;
 /// `stop_order::stop_folder_sync`, given back by a start that is refused, and ended by
 /// `stop_order::take_folder_down` or `stop_order::forget_folder`.
 ///
-/// The ONE type of what a stopped sync keeps: the owner of the folder's state holds this
-/// very value between a stop and the next start (`account_folder::folder::Kept::parts`),
-/// never its fields apart, and gives it back as `FolderStartInput::kept`. A clone shares
-/// every part (each is a handle); the owner drops every clone before a take-down or a
-/// Forget closes the store.
+/// The ONE type of what a stopped sync keeps: the owner of the folder's state holds this very value
+/// between a stop and the next start (`account_folder::folder_lifecycle::folder::Kept::parts`),
+/// never its fields apart, and gives it back as `FolderStartInput::kept`. A clone shares every part
+/// (each is a handle); the owner drops every clone before a take-down or a Forget closes the store.
 #[derive(Clone)]
 pub(crate) struct KeptFolderParts {
     pub(crate) store: Store,
@@ -165,7 +164,7 @@ pub(crate) struct StandingSendingHolds {
     /// Why the account may not write to the cloud now, as the account says it; `None` when
     /// it may. As `SendingHolds::set_writes_refusal` takes it. Computed by the owner with
     /// the same function its watcher of the account sets it by afterwards
-    /// (`account_folder::mode::decide_account_holds`), from the account's snapshot read
+    /// (`account_folder::folder_lifecycle::mode::decide_account_holds`), from the account's snapshot read
     /// when the start begins.
     pub(crate) writes_refusal: Option<WritesRefusal>,
 }
@@ -219,7 +218,7 @@ pub(crate) struct FolderStartInput {
     /// The access mode the account wants.
     pub(crate) wanted: Mode,
     /// Who is told that the mount must be taken down: the caller itself
-    /// (`SyncService::take_down_report`), whose task then stops the sync, calls
+    /// (`FolderLifecycle::take_down_report`), whose task then stops the sync, calls
     /// `stop_order::take_folder_down` inside a change of the folder, and starts the folder
     /// again after its pause.
     pub(crate) take_down_report: TakeDownReport,
@@ -266,7 +265,7 @@ pub(crate) enum StartRefusal {
     /// is known. No task of the sync exists then, so nothing here watches the account:
     /// the owner of the folder's state starts the folder again when the account changes
     /// (its sign-in, its profile read): its watcher of the account does
-    /// (`account_folder::mode::watch_account`, for a sync that is
+    /// (`account_folder::folder_lifecycle::mode::watch_account`, for a sync that is
     /// `Why::CannotStart` with `StartRefusal::DriveNotKnown`).
     DriveNotKnown,
     /// The backing directory, the mount or a thread of it.

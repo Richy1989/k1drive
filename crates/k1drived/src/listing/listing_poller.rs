@@ -10,7 +10,7 @@
 //! (`conditions::running`). How long it waits is decided in `poll_wait`, from typed cases.
 //! While the account's work is stopped the poller wakes by the clock (a timed pause), at
 //! its interval and on a refresh, and by nothing else: whoever ends a pause or a hold asks
-//! for a cycle (`account_folder/pause.rs`, `show_pause`), or the first cycle after it comes
+//! for a cycle (`account_folder/sync_settings/pause.rs`, `show_pause`), or the first cycle after it comes
 //! up to an interval late.
 //! A refresh given while a cycle runs is kept, and several are one: one more cycle runs
 //! after the one under way. It holds no cycle back for a read-only folder with unsent

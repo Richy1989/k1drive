@@ -345,7 +345,7 @@ pub struct RootConfig {
     /// The root id the folder carried when it was registered (`user.k1drive.root`).
     pub(crate) id: String,
     /// The account's service as `config.toml` spells it: the folder is listed from its drive.
-    /// Any other value is kept as it is, and the folder is not brought up (`SyncService`).
+    /// Any other value is kept as it is, and the folder is not brought up (`FolderLifecycle`).
     pub(crate) source: String,
     /// Whether this daemon excluded the folder from Baloo, so a Forget takes off only an
     /// exclusion it added.

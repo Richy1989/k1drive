@@ -168,7 +168,7 @@ pub struct HeldUnsentChanges {
 /// What the account asks of its folder: at a switch between the modes, how many changes
 /// are left to send, and holding what is unsent here when the switch is made; and that a
 /// quota it read is applied. Nothing is ever
-/// dropped. The account's `SyncService` answers (`crate::account_folder::mode`).
+/// dropped. The account's `FolderLifecycle` answers (`crate::account_folder::folder_lifecycle::mode`).
 #[async_trait::async_trait]
 pub trait AccountFolder: Send + Sync {
     /// How many changes made here are unsent now and will be sent without the user doing
@@ -545,12 +545,13 @@ impl AccountService {
     /// - its last token carrying `Files.ReadWrite`.
     ///
     /// Which of them fails is [`decide_writes_refusal`]'s to say, the one rule of it: said in
-    /// `LastError` while the account is signed in. The folder holds its sending by the same
-    /// rule, with `config.toml` as it reads it (`crate::account_folder::mode::decide_account_holds`).
+    /// `LastError` while the account is signed in. The folder holds its sending by the same rule,
+    /// with `config.toml` as it reads it
+    /// (`crate::account_folder::folder_lifecycle::mode::decide_account_holds`).
     ///
     /// Called whenever one of them may have changed, the folder finding that the
     /// account may not write included ([`FolderAccount::recheck_mode`]). The folder follows
-    /// `Mode` (`crate::account_folder::mode::watch_account`).
+    /// `Mode` (`crate::account_folder::folder_lifecycle::mode::watch_account`).
     fn recompute_mode(&self) {
         self.update_with_mode(|_| {});
     }

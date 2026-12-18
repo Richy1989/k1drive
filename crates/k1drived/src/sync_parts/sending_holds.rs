@@ -201,7 +201,7 @@ impl SendingHolds {
         ends.min()
     }
 
-    /// The account's pause began or ended. Called by `account_folder/pause.rs`.
+    /// The account's pause began or ended. Called by `account_folder/sync_settings/pause.rs`.
     pub(crate) fn set_paused(&self, paused_until: Option<Option<i64>>) {
         self.change(|holds| holds.paused_until = paused_until);
     }
@@ -212,11 +212,11 @@ impl SendingHolds {
     }
 
     /// Why the account may not write to the cloud now, or none
-    /// (`account_folder::mode::decide_account_holds`, by the account's own rule
+    /// (`account_folder::folder_lifecycle::mode::decide_account_holds`, by the account's own rule
     /// `account::mode::decide_writes_refusal`: `config.toml` cannot be read or records no
     /// drive, the token reaches another drive than the recorded one, the sign-in grants no
     /// writes, the drive is not seen yet). Called by the owner's watcher of the account
-    /// (`account_folder::mode::watch_account`) whenever what that function answers
+    /// (`account_folder::folder_lifecycle::mode::watch_account`) whenever what that function answers
     /// changed; what stands at the start is given with the start
     /// (`StandingSendingHolds::writes_refusal`). That the folder is read-only is NOT
     /// given here: that is a hold of its own

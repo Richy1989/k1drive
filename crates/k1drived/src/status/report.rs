@@ -4,7 +4,7 @@
 //! ([`LocalSpace`]), and the wait the cloud asked for ([`ThrottleWait`]).
 //!
 //! [`Report`] bundles them, so that everything that downloads, frees up or
-//! changes the folder — `SyncService`, the mount, a cloud folder's
+//! changes the folder — the account folder's parts, the mount, the folder's
 //! listing and the plan's steps — reports into the same places, and
 //! `dbus::signals` publishes from there.
 

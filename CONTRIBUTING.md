@@ -67,8 +67,8 @@ comment that says what it holds. These rules hold for every change:
    does not use `cloud_steps`. A lower directory reaches a higher one through a trait.
 4. **One D-Bus interface, one file** in `crates/k1drived/src/dbus/`, named like its XML in
    `dbus/`.
-5. **Every `impl SyncService` is in `account_folder/`.** The directories before it do not know
-   `SyncService`.
+5. **`SyncService` and its parts are in `account_folder/`.** The directories before it do not
+   know `SyncService` or any of its parts.
 6. **The guard**, `scripts/check-structure.sh`, checks rules 1–3 and 7–9 on every pull request.
 7. **Locks.** Take a `std::sync` lock through `crate::panic::lock`, `read` or `write` in
    `k1drived`, or `crate::lock` in `k1drive-cloud`, `k1drive-oauth`, `k1drive-onedrive`
@@ -79,7 +79,8 @@ comment that says what it holds. These rules hold for every change:
 9. **The account's work in the account's span.** In `k1drived`, a task or a thread is started
    through `task_start` alone, which hands on the span of whoever starts it: never with
    `tokio::spawn`, `spawn_blocking`, `thread::spawn` or another `.spawn(…)`. Every method of
-   `AccountService` and `SyncService` but the private ones carries
+   `AccountService`, `SyncService` and the parts of an account's folder (`FolderLifecycle`,
+   `SyncSettings`, `FileCalls`, `UnsyncedItems`, `FolderActivity`) but the private ones carries
    `#[tracing::instrument(parent = &self.span, …)]`, and every method of `KernelRequests`'
    `Filesystem` opens with `let _span = self.span.enter();`. So each line of an account's work
    names the account ([docs/design/README.md](docs/design/README.md), "The log").

@@ -275,16 +275,18 @@ the subscriber and the panic hook. Only the programs depend on it.
 
 **The account.** Each account has a span (`account_span`, target `k1drive_account`, always on),
 made by `AccountService::new` from the account's entry in `config.toml`, with its label as a
-field; its folder (`SyncService`) has the same one. A line in it names the account by its label,
-as a person knows it (`k1drivectl account list`; an email for an account a sign-in added), and
-`SetLabel` records the new label on it. One account's lines are found by their text:
+field; its folder (`SyncService`) and each of the folder's parts have the same one. A line in it
+names the account by its label, as a person knows it (`k1drivectl account list`; an email for an
+account a sign-in added), and `SetLabel` records the new label on it. One account's lines are found by their text:
 `journalctl --user -u k1drived --grep '\[kartas39\]'`. The service's own lines (the start and
 the stop, a metered connection, the battery, the network, the release check) name no account.
 A line is in the span in one of three ways:
 
-1. **The entry points.** Every method of `AccountService` and `SyncService` but the private ones
-   runs in a span of its own under the account's (`#[tracing::instrument(parent = &self.span,
-   …)]`), whoever calls it: a bus object, the manager, the registry.
+1. **The entry points.** Every method of `AccountService`, `SyncService` and the folder's parts
+   (`FolderLifecycle`, `SyncSettings`, `FileCalls`, `UnsyncedItems`, `FolderActivity`) but the
+   private ones runs in a span of its own under the account's
+   (`#[tracing::instrument(parent = &self.span, …)]`), whoever calls it: a bus object, the
+   manager, the registry.
 2. **The starts.** A task or a thread starts in no span unless it is handed one: every start in
    `k1drived` goes through `task_start`, which hands on the current span. The library crates take
    no part of ours: the tree store's thread enters the span it is opened in, and the transfer

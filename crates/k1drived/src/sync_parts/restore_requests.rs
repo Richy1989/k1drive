@@ -4,8 +4,9 @@
 //!
 //! **State owned:** how many such requests are in flight, each counted while its
 //! [`RestoreRequest`] is held: from the last check of the folder before the request is sent
-//! until the cloud answers it. Nothing of it is stored. Kept by the account's folder service
-//! for its whole life (`SyncService`), apart from the folder's parts: a restore begun under a
+//! until the cloud answers it. Nothing of it is stored. Made once for the account's life
+//! (`SyncService::new`), begun by `FileCalls` and read by `FolderLifecycle`, apart from the
+//! folder's parts: a restore begun under a
 //! sync that was replaced, a mount that was taken down, or a folder that was forgotten is
 //! still counted until the cloud answers it.
 //!

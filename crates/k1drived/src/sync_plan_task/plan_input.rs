@@ -112,7 +112,7 @@ pub(crate) struct PlannedRound {
     /// plan answers will not be sent by themselves ([`count_unsent_not_to_send`]). What
     /// the task reports after the plan (`SyncPlanTaskParts::unsent_count_report`), and
     /// what a kept wish for read-only waits for to be 0. NOT the count a Forget warns
-    /// with (`SyncService::count_unsent`), which is of every unsent change.
+    /// with (`UnsyncedItems::count_unsent`), which is of every unsent change.
     pub(crate) unsent_to_send_count: u64,
     /// How many unsent items this plan answers will not be sent by themselves
     /// ([`count_unsent_not_to_send`]): what the task publishes with the answers

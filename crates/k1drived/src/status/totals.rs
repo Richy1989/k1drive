@@ -24,7 +24,7 @@
 //!
 //! [`run`] counts them into the published state at most once a
 //! [`PUBLISH_EVERY`](k1drive_cloud::transfer_pool::PUBLISH_EVERY), as the pool publishes its
-//! speeds.
+//! speeds, in the task a [`TotalsTask`] holds for as long as it lives.
 
 use std::collections::BTreeMap;
 
@@ -106,10 +106,28 @@ pub(crate) fn count_downloads_left(pinned: PinnedDownloadTotal, transfers: &BTre
     (u32::try_from(count).unwrap_or(u32::MAX), pinned.bytes.saturating_sub(received_of_pins).saturating_add(left_of_opened))
 }
 
+/// The task that counts the queue's totals into an account's state ([`run`]), for as long
+/// as this lives: dropped, it aborts the task, as `LocalSpace` stops its walker.
+pub(crate) struct TotalsTask {
+    task: tokio::task::AbortHandle,
+}
+
+impl TotalsTask {
+    /// Starts counting the totals into `state`, from it and `transfers`, on the runtime.
+    pub(crate) fn start(state: SyncStateHandle, transfers: Transfers) -> Self {
+        Self { task: crate::task_start::task(run(state, transfers)).abort_handle() }
+    }
+}
+
+impl Drop for TotalsTask {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
 /// Counts the totals into `state`: at once, then whenever the state or the downloads under way
 /// change — at most once a [`PUBLISH_EVERY`](k1drive_cloud::transfer_pool::PUBLISH_EVERY). Never
-/// returns while `state` is held here: the account's folder, which starts it, aborts it as it goes
-/// (`account_folder::SyncService`).
+/// returns while `state` is held here: its [`TotalsTask`] aborts it as it goes.
 pub async fn run(state: SyncStateHandle, transfers: Transfers) {
     let mut changes = state.subscribe();
     let mut moving = transfers.subscribe();

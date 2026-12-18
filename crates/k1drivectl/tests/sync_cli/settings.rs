@@ -97,13 +97,13 @@ async fn binary_shows_and_changes_the_settings_every_account_shares() {
     assert!(out.status.success(), "{out:?}");
     assert_eq!(out_text(&out).trim(), "On a metered connection: sync as usual.");
     assert_eq!(out_text(&run(addr, &["settings", "on-metered"])).trim(), "On a metered connection: sync as usual.");
-    assert!(!f.service.hold_settings().pause_on_metered);
+    assert!(!f.service.sync_settings().hold_settings().pause_on_metered);
     assert!(config().contains("pause_on_metered = false"), "{}", config());
 
     assert_eq!(out_text(&run(addr, &["settings", "on-battery"])).trim(), "On battery: pause in power-saver mode.");
     assert_eq!(out_text(&run(addr, &["settings", "on-battery", "pause"])).trim(), "On battery: pause.");
     assert_eq!(out_text(&run(addr, &["settings", "on-battery"])).trim(), "On battery: pause.");
-    assert_eq!(f.service.hold_settings().on_battery, OnBattery::Pause);
+    assert_eq!(f.service.sync_settings().hold_settings().on_battery, OnBattery::Pause);
     assert!(config().contains("on_battery = \"pause\""), "{}", config());
 
     assert_eq!(run(addr, &["settings", "on-battery", "sometimes"]).status.code(), Some(2));
@@ -208,7 +208,7 @@ async fn binary_status_says_why_the_account_paused_by_itself_and_anyway_lifts_it
     let line = |status: &str| status.lines().find(|l| l.starts_with("Paused by itself:")).map(str::to_owned);
 
     assert_eq!(out_text(&run(addr, &["sync", "anyway"])).trim(), "Not paused by itself: nothing to lift.");
-    f.service.registry().set_conditions(k1drived::conditions::running::Conditions { metered: true, ..Default::default() });
+    f._daemon.manager.registry().set_conditions(k1drived::conditions::running::Conditions { metered: true, ..Default::default() });
     let status = out_text(&run(addr, &["sync", "status"]));
     let said = line(&status).unwrap_or_else(|| panic!("{status}"));
     assert!(said.contains("metered connection (`k1drivectl sync anyway` syncs now)"), "{said}");
@@ -245,7 +245,7 @@ async fn binary_status_says_how_changes_arrive_and_anyway_all_lifts_every_hold()
     assert_eq!(out.status.code(), Some(2), "{out:?}");
     assert_eq!(out_text(&run(addr, &["sync", "anyway", "--all"])).trim(), "No account is paused by itself: nothing to lift.");
 
-    f.service.registry().set_conditions(k1drived::conditions::running::Conditions { metered: true, ..Default::default() });
+    f._daemon.manager.registry().set_conditions(k1drived::conditions::running::Conditions { metered: true, ..Default::default() });
     wait_for(|| live() == LiveChanges::Off).await;
     let status = out_text(&run(addr, &["sync", "status"]));
     assert_eq!(line(&status), None, "{status}");

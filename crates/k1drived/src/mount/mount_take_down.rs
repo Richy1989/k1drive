@@ -6,15 +6,15 @@
 //! further change is taken, and reports to the owner of the folder's state through the
 //! report it was made with.
 //!
-//! **Answers for:** a row that cannot be written is undone on disk; if the undo fails
-//! too, the mount is taken down and the folder starts over through the start-up check
-//! (`docs/design/mount.md` §3.3, §8.1). The report is received by a task of the owner of the folder's state
-//! (`account_folder::take_down`, `SyncService::take_folder_down_for_fault`): inside a
-//! change of the folder it stops the sync, takes the folder down
-//! (`sync_tasks::stop_order::take_folder_down`), shows the trouble with its cause, and
-//! starts the folder again by itself after a growing pause
-//! (`account_folder::take_down::decide_retry_wait`: 1 min, 5 min, 30 min, then hourly; the
-//! user's refresh tries at once; the count starts over after a start that stayed up).
+//! **Answers for:** a row that cannot be written is undone on disk; if the undo fails too, the
+//! mount is taken down and the folder starts over through the start-up check
+//! (`docs/design/mount.md` §3.3, §8.1). The report is received by a task of the owner of the
+//! folder's state (`account_folder::folder_lifecycle::take_down`,
+//! `FolderLifecycle::take_folder_down_for_fault`): inside a change of the folder it stops the
+//! sync, takes the folder down (`sync_tasks::stop_order::take_folder_down`), shows the trouble
+//! with its cause, and starts the folder again by itself after a growing pause
+//! (`account_folder::folder_lifecycle::take_down::decide_retry_wait`: 1 min, 5 min, 30 min, then
+//! hourly; the user's refresh tries at once; the count starts over after a start that stayed up).
 //! Nothing of the mount and no task of the sync starts the folder.
 //!
 //! **Tested without the rest:**
@@ -26,9 +26,9 @@ use super::access_mode_switch::AccessModeSwitch;
 pub(crate) use crate::status::folder_trouble::TakeDownCause;
 
 /// Who is told of a take-down: the owner of the folder's state
-/// (`SyncService::take_down_report` makes it). Called once, from the write-operation
+/// (`FolderLifecycle::take_down_report` makes it). Called once, from the write-operation
 /// thread: it must not block (it spawns the owner's task,
-/// `SyncService::take_folder_down_for_fault`).
+/// `FolderLifecycle::take_folder_down_for_fault`).
 pub(crate) type TakeDownReport = Arc<dyn Fn(TakeDownCause) + Send + Sync>;
 
 /// The request of one mount.

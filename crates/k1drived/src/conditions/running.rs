@@ -1,7 +1,7 @@
 //! What background work an account runs now (`docs/design/writes.md` §6.3): the one place
 //! that decides it, from the user's pause, the automatic hold (a metered connection, the
 //! battery: [`Conditions`], told by `conditions`) and the settings. Every
-//! reader of the pause — the transfer pool (through `SyncService::show_pause`), the holds
+//! reader of the pause — the transfer pool (through `SyncSettings::show_pause`), the holds
 //! of sending, the poll, the thumbnail filler — asks here.
 //!
 //! The user's pause is one of the account's settings ([`Settings::paused_until`]), kept in
@@ -238,6 +238,9 @@ impl Running {
         }
     }
 
+    /// The global hold settings now, as the account's folder was told them: for the tests,
+    /// which check that every account took them.
+    #[cfg(any(test, feature = "testing", feature = "fault-injection"))]
     pub fn hold_settings(&self) -> HoldSettings {
         crate::panic::lock(&self.inner).hold
     }

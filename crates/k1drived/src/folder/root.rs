@@ -194,7 +194,7 @@ pub(crate) async fn recorded_root_id(path: &Path) -> Option<String> {
 }
 
 /// Whether the directory at `path` is the folder recorded with `root_id`, as a bring-up tells
-/// it (`account_folder::bring_up`): it carries that root id. `Ok(false)` for nothing at
+/// it (`account_folder::folder_lifecycle::bring_up`): it carries that root id. `Ok(false)` for nothing at
 /// `path`, no directory, a symbolic link, or a
 /// directory that carries another id or none; the error for one that cannot be read now.
 /// Read through a descriptor, never followed through a symlink. Blocking.

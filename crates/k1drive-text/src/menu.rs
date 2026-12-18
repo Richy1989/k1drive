@@ -3,7 +3,7 @@
 //! `Files.Menu` as it is).
 //!
 //! "Free up space" is disabled with a code (`free-up-why`, the daemon's
-//! `account_folder/menu.rs`), which says beforehand what a refusal of the call
+//! `account_folder/file_calls/menu.rs`), which says beforehand what a refusal of the call
 //! would say: [`WhyText::refusal`] names it, and its long sentence is in
 //! [`crate::files`]. A tooltip has no place to fill.
 

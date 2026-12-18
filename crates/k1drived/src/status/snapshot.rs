@@ -108,7 +108,7 @@ pub struct SyncSnapshot {
     pub settings: FolderSettings,
 }
 
-/// The account's own settings, as they are taken (`account_folder/settings.rs`).
+/// The account's own settings, as they are taken (`account_folder/sync_settings/mod.rs`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FolderSettings {
     /// `Thumbnails`.
@@ -120,7 +120,7 @@ pub struct FolderSettings {
 }
 
 /// The folder's registration, worked out from the folder's state in one place
-/// (`account_folder::publish`).
+/// (`account_folder::folder_lifecycle::publish`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FolderStatus {
     pub root_path: String,
@@ -198,7 +198,7 @@ pub struct UploadQueueStatus {
     pub(crate) too_big_bytes: u64,
 }
 
-/// Whether the account's background work stops (`account_folder/pause.rs`).
+/// Whether the account's background work stops (`account_folder/sync_settings/pause.rs`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PauseStatus {
     /// `Paused` and `PausedUntil`: `Some(until)` while paused, unix seconds,

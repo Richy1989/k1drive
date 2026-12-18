@@ -34,7 +34,7 @@ use std::time::Duration;
 /// How long a `balooctl6` call is allowed to run before it is treated as
 /// unavailable (real Baloo answers in milliseconds; this is only a backstop
 /// against a hung one — e.g. blocked on an unresponsive Baloo D-Bus service).
-/// Every call runs with `SyncService`'s `folder` lock held for writing, so a
+/// Every call runs with `FolderLifecycle`'s `folder` lock held for writing, so a
 /// call that never returned would block every registration and every Forget
 /// forever.
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);

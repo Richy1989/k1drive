@@ -1,15 +1,15 @@
 //! The tasks of a folder's sync by the sync plan — the listing's poller and the plan's
 //! task — and the order in which a folder starts, stops and changes its access mode.
 //!
-//! **State owned:** the poller, the plan's task with the handle of its loop, the
-//! thumbnail filler, and the token that stops them all. No task of the sync watches the
-//! account: the owner's one watcher does (`account_folder::mode::watch_account`), and sets
-//! and releases what the account holds through [`SyncTasks`].
-//! [`SyncTasks`] holds them and hands out the things others ask of a running sync (what
-//! holds sending, the poll, the wake, the stop's token); what each task does is its own.
-//! A folder has every task in either access mode: a read-only folder too.
+//! **State owned:** the poller, the plan's task with the handle of its loop, the thumbnail filler,
+//! and the token that stops them all. No task of the sync watches the account: the owner's one
+//! watcher does (`account_folder::folder_lifecycle::mode::watch_account`), and sets and releases
+//! what the account holds through [`SyncTasks`]. [`SyncTasks`] holds them and hands out the things
+//! others ask of a running sync (what holds sending, the poll, the wake, the stop's token); what
+//! each task does is its own. A folder has every task in either access mode: a read-only folder
+//! too.
 //!
-//! **Who owns a folder's start and stop:** the owner of the folder's state — `SyncService`,
+//! **Who owns a folder's start and stop:** the owner of the folder's state — `FolderLifecycle`,
 //! inside a change of the folder, which holds the folder's write lock. It calls
 //! `start_order::start_folder_sync` with everything a start needs, keeps the answer
 //! (`StartedFolder`) in the folder's state, and ends it with `stop_order::stop_folder_sync`
@@ -19,9 +19,10 @@
 //! its take-down reaches that owner through the report the start was given
 //! (`FolderStartInput::take_down_report`): no task of the sync takes the folder down or
 //! starts it. After a take-down for a fault the OWNER starts the folder again by itself,
-//! after a growing pause (`account_folder::take_down`: 1 min, 5 min, 30 min, then hourly;
-//! the user's refresh tries at once; the count starts over after a start that stayed
-//! up): the timer and the count are the owner's state, and nothing here keeps either.
+//! after a growing pause (`account_folder::folder_lifecycle::take_down`: 1 min, 5 min,
+//! 30 min, then hourly; the user's refresh tries at once; the count starts over after a
+//! start that stayed up): the timer and the count are the owner's state, and nothing here
+//! keeps either.
 //!
 //! **What the owner's change must do:**
 //!

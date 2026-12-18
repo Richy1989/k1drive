@@ -110,7 +110,7 @@ async fn run() -> anyhow::Result<std::convert::Infallible> {
     // The stop (`daemon::stop`): every request in flight is cut at once, and nothing new is sent; then each folder
     // is closed. Read first, every folder there is: one whose end a second signal cuts still holds its lock.
     tracing::info!("stopping");
-    let folders: Vec<std::path::PathBuf> = registry.accounts().iter().filter_map(|sync| sync.folder_path()).collect();
+    let folders: Vec<std::path::PathBuf> = registry.accounts().iter().filter_map(|sync| sync.folder_lifecycle().folder_path()).collect();
     // One call per account: its sync is stopped, then its folder loses its mount and is locked.
     // The folders that got there are kept, for the desktop to be told.
     let ended: Arc<std::sync::Mutex<Vec<std::path::PathBuf>>> = Arc::default();
@@ -120,7 +120,7 @@ async fn run() -> anyhow::Result<std::convert::Infallible> {
         .map(|sync| {
             let ended = Arc::clone(&ended);
             async move {
-                if let Some(folder) = sync.end_at_daemon_stop().await {
+                if let Some(folder) = sync.folder_lifecycle().end_at_daemon_stop().await {
                     k1drived::panic::lock(&ended).push(folder);
                 }
             }

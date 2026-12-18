@@ -72,7 +72,7 @@ fn there(path: &str) -> bool {
 ///
 /// - once [`detach`](Self::detach) returns, no write under way still holds a
 ///   clone of the store, which is what lets a Forget remove the store's files
-///   (`account_folder/start_stop.rs` detaches before the store goes);
+///   (`account_folder/folder_lifecycle/start_stop.rs` detaches before the store goes);
 /// - [`attach`](Self::attach) moves what memory holds into the store and
 ///   hands the store over in the same hold, so nothing recorded meanwhile can
 ///   fall between the two.
@@ -83,9 +83,9 @@ fn there(path: &str) -> bool {
 /// thread; with memory alone nothing blocks.
 ///
 /// An event is kept only while its path is inside the folder registered now
-/// (`SyncSnapshot::folder`'s `root_path`): a download that ends after its folder was
-/// forgotten — `Hydrate` does not hold the folder's lock (`SyncService`'s `folder`) — records nothing,
-/// in memory or in the next folder's store.
+/// (`SyncSnapshot::folder`'s `root_path`): a download that ends after its folder was forgotten —
+/// `Hydrate` does not hold the folder's lock (`FolderLifecycle`'s `folder`) — records nothing, in
+/// memory or in the next folder's store.
 pub struct Activity {
     backing: Mutex<Backing>,
     /// The kept copy's path the last [`prune`](Self::prune) stopped at.

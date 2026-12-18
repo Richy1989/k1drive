@@ -167,7 +167,7 @@ async fn the_hold_settings_are_one_pair_for_every_account() {
     assert_eq!(accounts.len(), 2);
     assert!(!d.manager.pause_on_metered().await.unwrap());
     assert_eq!(d.manager.on_battery().await.unwrap(), "pause");
-    let hold = |path: &OwnedObjectPath| d.account(path).sync.hold_settings();
+    let hold = |path: &OwnedObjectPath| d.account(path).sync.sync_settings().hold_settings();
     assert!(accounts.iter().all(|a| hold(a).on_battery == OnBattery::Pause && !hold(a).pause_on_metered));
 
     let properties = zbus::fdo::PropertiesProxy::builder(&d.client)

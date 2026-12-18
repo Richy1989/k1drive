@@ -10,7 +10,7 @@ impl ActivityLog {
     /// The newest `limit` events, newest first: (unix time, kind, full path,
     /// detail).
     async fn recent(&self, limit: u32) -> Result<Vec<Event>> {
-        let events = self.service.recent_activity(limit).await?;
+        let events = self.service.folder_activity().recent_activity(limit).await?;
         Ok(events.into_iter().map(|e| Event { at: e.at, kind: e.kind.as_str().to_owned(), path: e.path, detail: e.detail }).collect())
     }
 

@@ -21,12 +21,12 @@ use sign_in::SignIns;
 use crate::config::{AccountConfig, AccountId, AccountPaths, ConfigError, ConfigStore, ConfigTrouble, OnBattery, Paths};
 use crate::account::secret::{AccountSecrets, Missing, SecretStores};
 use crate::desktop::baloo::Baloo;
-use crate::account_folder::menu::{self, Menu};
+use crate::account_folder::file_calls::menu::{self, Menu};
 use crate::account_folder::registry::Registry;
 use crate::conditions::running::HoldSettings;
 use crate::daemon::build_version::BuildVersion;
 use crate::daemon::release_check::{self, NewerRelease};
-use crate::account_folder::{Cloud, Persist, SyncError, SyncPaths, SyncService, Transfers, Wiring};
+use crate::account_folder::{AccountSection, Cloud, FolderLifecycle, SyncError, SyncPaths, SyncService, Transfers, Wiring};
 
 /// How every request of the service names it: to the cloud, and to GitHub for a new version.
 const USER_AGENT: &str = concat!("k1drive/", env!("CARGO_PKG_VERSION"));
@@ -320,9 +320,9 @@ impl AccountManager {
                     // The folder starts in the mode the account does, before it is restored.
                     follow_mode(&account).await;
                     if let Some(why) = &held {
-                        account.sync.hold_back(why).await;
+                        account.sync.folder_lifecycle().hold_back(why).await;
                     }
-                    account.sync.restore().await;
+                    account.sync.folder_lifecycle().restore().await;
                 }
                 Err(e) => self.config.note_trouble(ConfigTrouble::AccountNotBuilt { label: entry.label.clone(), detail: e.to_string() }),
             }
@@ -349,12 +349,7 @@ impl AccountManager {
             &self.http,
         );
         self.siblings.add(&account);
-        let persist = Persist {
-            store: Arc::clone(&self.config),
-            account: entry.id.clone(),
-            service: entry.service,
-            record: paths.folder_record.clone(),
-        };
+        let account_section = AccountSection::new(Arc::clone(&self.config), entry.id.clone(), entry.service, paths.folder_record.clone());
         let config = self.config.snapshot();
         // The folder asks its account for the sign-in, the one quota, the mode
         // worked out again when the folder finds that the account may not write, and tells it
@@ -373,10 +368,10 @@ impl AccountManager {
             baloo: (self.options.baloo)(),
             desktop_bus: self.desktop_bus.clone(),
             transfers: Transfers { ceiling: config.transfer_ceiling(), large: config.transfer_large(), download_after: config.download_after() },
-            ..Wiring::new(Arc::clone(&self.registry), Arc::clone(&account) as Arc<dyn crate::account::FolderAccount>, persist)
+            ..Wiring::new(Arc::clone(&self.registry), Arc::clone(&account) as Arc<dyn crate::account::FolderAccount>, account_section)
         });
         // A switch to read-only asks the folder what waits to be uploaded (`docs/design/writes.md` §2.3).
-        let uploads: std::sync::Weak<SyncService> = Arc::downgrade(&sync);
+        let uploads: std::sync::Weak<FolderLifecycle> = Arc::downgrade(sync.folder_lifecycle());
         account.set_uploads(uploads);
         Ok(Arc::new(Account { id: entry.id.clone(), path, account, sync, paths, signals: Mutex::new(Vec::new()) }))
     }
@@ -469,14 +464,14 @@ impl AccountManager {
         // Retired first, each under its own lock, so that no call on the account's own
         // objects can register a folder or store a sign-in in between: the folder
         // forgotten (a held account's too), then the sign-in.
-        let forgotten = account.sync.retire().await?;
+        let forgotten = account.sync.folder_lifecycle().retire().await?;
         let failed = match account.account.retire().await {
             Err(e) => Some((ManagerError::Failed(format!("cannot delete the sign-in: {e}")), false)),
             Ok(()) => self.config.remove_account(&account.id).err().map(|e| (ManagerError::from(e), true)),
         };
         if let Some((error, signed_out)) = failed {
             account.account.unretire();
-            account.sync.unretire().await;
+            account.sync.folder_lifecycle().unretire().await;
             let left = HalfRemoved {
                 forgotten,
                 still_recorded: self.config.account(&account.id).is_some_and(|a| a.root.is_some()),
@@ -571,7 +566,7 @@ impl AccountManager {
 
     /// The accounts that have a folder, each with it.
     fn folders(&self) -> Vec<(Arc<Account>, PathBuf)> {
-        self.accounts().into_iter().filter_map(|account| account.sync.root().map(|root| (account, root.path))).collect()
+        self.accounts().into_iter().filter_map(|account| account.sync.folder_lifecycle().root().map(|root| (account, root.path))).collect()
     }
 
     /// The account whose folder `path` itself is, for `Files.WebUrl`: the parent resolved
@@ -609,7 +604,7 @@ impl AccountManager {
     /// `Files.Menu`: what the context menu may offer for the selection `paths`
     /// ([`menu::decide`]). Each path is routed as `Pin` routes
     /// it, and each account says what it would take and refuse of its own
-    /// ([`SyncService::menu_part`]); a path in no account's folder is in nobody's share,
+    /// ([`FileCalls::menu_part`](crate::account_folder::FileCalls::menu_part)); a path in no account's folder is in nobody's share,
     /// and neither is an account's folder itself, which is offered "Open in …" alone.
     /// Nothing is changed and no file is opened.
     ///
@@ -642,7 +637,7 @@ impl AccountManager {
         let mut parts = Vec::new();
         for (account, indices) in groups {
             let own: Vec<PathBuf> = indices.iter().map(|index| PathBuf::from(&paths[*index])).collect();
-            let part = account.sync.menu_part(&own).await;
+            let part = account.sync.file_calls().menu_part(&own).await;
             parts.push((indices, part));
         }
         menu::decide(paths, &parts, account_folder)
@@ -657,10 +652,10 @@ impl AccountManager {
     pub(crate) async fn resume_all(&self) {
         use futures_util::FutureExt;
         for account in self.accounts() {
-            let Err(panic) = std::panic::AssertUnwindSafe(account.sync.resume()).catch_unwind().await else { continue };
+            let Err(panic) = std::panic::AssertUnwindSafe(account.sync.folder_lifecycle().resume()).catch_unwind().await else { continue };
             let panic = crate::panic::message(panic);
             tracing::error!("bringing up the folder of the account {} panicked: {panic}", account.id);
-            if std::panic::AssertUnwindSafe(account.sync.bring_up_panicked(&panic)).catch_unwind().await.is_err() {
+            if std::panic::AssertUnwindSafe(account.sync.folder_lifecycle().bring_up_panicked(&panic)).catch_unwind().await.is_err() {
                 tracing::error!("the folder of the account {} could not be left down either; it stays as the panic left it", account.id);
             }
         }
@@ -753,8 +748,8 @@ fn remove_account_dir(dir: &Path) -> bool {
 async fn follow_mode(account: &Account) {
     let changes = account.account.state().subscribe();
     let mode = changes.borrow().mode;
-    account.sync.follow_mode(mode).await;
-    let follower = crate::task_start::task(crate::account_folder::mode::watch_account(changes, Arc::downgrade(&account.sync)));
+    account.sync.folder_lifecycle().follow_mode(mode).await;
+    let follower = crate::task_start::task(crate::account_folder::folder_lifecycle::mode::watch_account(changes, Arc::downgrade(account.sync.folder_lifecycle())));
     crate::panic::lock(&account.signals).push(follower);
 }
 

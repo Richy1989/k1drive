@@ -146,7 +146,7 @@ pub async fn apply_wanted_access_mode(mount: &ItemMount, sending_holds: &Sending
 /// The account's list of ignored names changed: the rows are gone over once
 /// (`ItemMount::rewrite_ignored_names`: a job of the write-operation thread, so under the
 /// tree lock) and the plan woken (`WakeCause::SendingHoldChanged`). Called by
-/// `account_folder/settings.rs` for a folder whose mount is served, whether or not its
+/// `account_folder/sync_settings/mod.rs` for a folder whose mount is served, whether or not its
 /// sync runs: `sync_plan_wake` is the one the mount was built with
 /// (`KeptFolderParts::sync_plan_wake`). How many rows changed.
 pub(crate) async fn apply_ignore_list_change(mount: &ItemMount, sync_plan_wake: &SyncPlanWake) -> Result<u64, String> {

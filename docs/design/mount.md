@@ -481,7 +481,7 @@ A dead `k1drived` leaves its mount, and every path in it fails with "not connect
 `stale_mount.rs` detects this from the kernel's mount table and a `statfs` that fails at once, not
 from the folder's attributes, which the kernel caches. A stale mount lets nothing into the folder.
 The next start takes it off with `fusermount3 -u -z`, before the folder is looked at
-(`account_folder/bring_up.rs`) and again in the mount's build.
+(`account_folder/folder_lifecycle/bring_up.rs`) and again in the mount's build.
 
 ### 8.4 The write bits
 

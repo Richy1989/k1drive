@@ -133,7 +133,7 @@ downloaded again.
 ## 4. The calls
 
 `Pin`, `Unpin` and `FreeUp` are members of `io.github.kartas39.K1Drive.Files`. What each does to the marks,
-and what it answers, is in `dbus/io.github.kartas39.K1Drive.Files.xml`. The owners are `account_folder/pins.rs`
+and what it answers, is in `dbus/io.github.kartas39.K1Drive.Files.xml`. The owners are `account_folder/file_calls/pins.rs`
 and `free_up.rs`. What the interface does not say:
 
 - Every path is checked before any mark changes. A mark that cannot be written stops the call, and
@@ -166,7 +166,7 @@ The three calls that free:
 
 ### 4.2 What the menu is told
 
-`Files.Menu(paths)` (`account_folder/menu.rs`) answers what `Pin`, `Unpin`, `FreeUp` and `WebUrl`
+`Files.Menu(paths)` (`account_folder/file_calls/menu.rs`) answers what `Pin`, `Unpin`, `FreeUp` and `WebUrl`
 would do with a selection, so the menu and the calls cannot drift apart. It asks the mount the same
 questions the calls ask, on the store's reading connection, which never waits for a sync that is
 writing. Its keys are in `dbus/io.github.kartas39.K1Drive.Files.xml`.

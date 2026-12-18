@@ -15,12 +15,12 @@ impl Conflicts {
     /// `copy`, the one way there is), newest first; one whose kept copy is gone is
     /// dropped.
     async fn list(&self) -> Result<Vec<Conflict>> {
-        let rows = self.service.conflicts().await?;
+        let rows = self.service.folder_activity().conflicts().await?;
         Ok(rows.into_iter().map(|c| Conflict { at: c.at, original: c.original, kept: c.kept_copy, how: KEPT_AS_COPY.to_owned() }).collect())
     }
 
     async fn dismiss(&self, kept_path: &str) -> Result<()> {
-        Ok(self.service.dismiss_conflict(kept_path).await?)
+        Ok(self.service.folder_activity().dismiss_conflict(kept_path).await?)
     }
 
     #[zbus(property)]
@@ -30,6 +30,6 @@ impl Conflicts {
 
     #[zbus(property)]
     async fn machine_name(&self) -> String {
-        self.service.machine_name()
+        self.service.folder_activity().machine_name()
     }
 }

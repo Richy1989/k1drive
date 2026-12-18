@@ -76,7 +76,7 @@ use rusqlite::{Connection, Transaction};
 
 use super::bindings::{bind_item, give_up_binding, merge_items};
 use super::local_content::with_modified_time;
-use super::item_row::{confirm_removal_below, find_bound_item, find_item, list_below_in_cloud, write_item};
+use super::item_row::{confirm_removal_below, find_bound_item, find_item, list_below_in_cloud, list_shortcuts_to, write_item};
 use super::cloud_versions::{confirm_cloud_version, ListingUnderWay};
 use super::own_upload_content::find_own_upload_content;
 use super::place_change_records::{forget_place_change_record_when_written, PlaceChangeRecordId};
@@ -423,9 +423,22 @@ fn is_directory_removal_as_planned(conn: &Connection, item: &ItemVersions, below
 }
 
 /// The directory that has the binding `directory`, when a row has it and says the cloud has
-/// the directory: nothing is confirmed to be in a directory the cloud removed meanwhile.
-fn find_bound_directory(conn: &Connection, directory: &CloudItemReference) -> Result<Option<LocalItemId>, TreeError> {
-    Ok(find_bound_item(conn, directory)?.filter(|row| row.kind == ItemKind::Directory && row.cloud.is_some()).map(|row| row.local_item_id))
+/// the directory: nothing is confirmed to be in a directory the cloud removed meanwhile. A
+/// shared folder has no row of its own: with no row bound to it, `directory` is in the row of
+/// a shortcut whose target it is (`docs/design/shared-folders.md` §3.3), of several such the
+/// one `near` names, the directory the item is in here, else the first.
+fn find_bound_directory(conn: &Connection, directory: &CloudItemReference, near: Option<LocalItemId>) -> Result<Option<LocalItemId>, TreeError> {
+    if let Some(row) = find_bound_item(conn, directory)? {
+        return Ok(Some(row).filter(|row| row.kind == ItemKind::Directory && row.cloud.is_some()).map(|row| row.local_item_id));
+    }
+    let shortcuts = list_shortcuts_to(conn, directory)?;
+    Ok(near.filter(|near| shortcuts.contains(near)).or_else(|| shortcuts.first().copied()))
+}
+
+/// The directory `item` is in here, by its row: what a shared folder's directory is told by
+/// when two shortcuts point to it ([`find_bound_directory`]).
+fn find_directory_here(conn: &Connection, item: LocalItemId) -> Result<Option<LocalItemId>, TreeError> {
+    Ok(find_item(conn, item)?.and_then(|row| row.local).and_then(|local| local.place).map(|place| place.parent_local_item_id))
 }
 
 /// Whether a check of the rows' rules held: a refusal says it did not, and anything else
@@ -460,7 +473,7 @@ fn read_row(conn: &Connection, item: LocalItemId) -> Result<Item, TreeError> {
 /// directory resolved, and its item tag, written by the one confirmation. `false`, with
 /// nothing written, when no row has the binding of the directory the cloud has it in.
 fn confirm_item(tx: &Transaction<'_>, item: LocalItemId, confirmed: &ConfirmedItem) -> Result<bool, TreeError> {
-    let Some(directory) = find_bound_directory(tx, &confirmed.parent)? else { return Ok(false) };
+    let Some(directory) = find_bound_directory(tx, &confirmed.parent, find_directory_here(tx, item)?)? else { return Ok(false) };
     let version = ItemVersion { place: Some(ItemPlace { parent_local_item_id: directory, name: confirmed.name.clone() }), content: confirmed.content.clone() };
     confirm_cloud_version(tx, item, &ConfirmedCloudVersion::Present { version, item_tag: confirmed.item_tag.clone(), web_link_extension: confirmed.web_link_extension.clone() })?;
     Ok(true)
@@ -496,7 +509,8 @@ pub(crate) fn commit_new_item(
     if row.kind != kind || row.cloud_item.is_some() || row.local.is_none() {
         return Err(refuse_step(id, "it is of another kind, has a binding, or the folder does not show it"));
     }
-    let (Some(sent_directory), Some(_)) = (find_bound_directory(tx, parent)?, find_bound_directory(tx, &made.parent)?) else { return Ok(StepCommitOutcome::RowsChanged) };
+    let here = find_directory_here(tx, id)?;
+    let (Some(sent_directory), Some(_)) = (find_bound_directory(tx, parent, here)?, find_bound_directory(tx, &made.parent, here)?) else { return Ok(StepCommitOutcome::RowsChanged) };
     // A listing brought the new item, and the folder shows it as an item of its own.
     let listed = find_bound_item(tx, &made.item)?;
     if listed.as_ref().is_some_and(|holder| holder.local.is_some()) {
@@ -559,7 +573,7 @@ pub(crate) fn commit_send_content(tx: &Transaction<'_>, item: &ItemVersions, sen
 /// [`ItemStore::commit_send_move`], inside the caller's transaction, which is dropped on any
 /// error.
 pub(crate) fn commit_send_move(tx: &Transaction<'_>, item: &ItemVersions, parent: &CloudItemReference, name: &OsStr, moved: &ConfirmedItem) -> Result<StepCommitOutcome, TreeError> {
-    let Some(sent_directory) = find_bound_directory(tx, parent)? else { return Ok(StepCommitOutcome::RowsChanged) };
+    let Some(sent_directory) = find_bound_directory(tx, parent, find_directory_here(tx, item.local_item_id)?)? else { return Ok(StepCommitOutcome::RowsChanged) };
     let Some(id) = find_planned_item_of_cloud(tx, item, moved)?.map(|row| row.local_item_id) else { return Ok(StepCommitOutcome::RowsChanged) };
     if !confirm_item(tx, id, moved)? {
         return Ok(StepCommitOutcome::RowsChanged);

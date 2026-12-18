@@ -82,6 +82,19 @@ fn only_a_file_the_folder_shows_has_a_file_sync_state() {
     assert_eq!(Item { local: None, ..file_item(true, ContentPresence::NotOnDisk, "x", Some("x")) }.file_sync_state(), None);
 }
 
+/// What a directory holds is sent into its binding; a shortcut's, into the shared folder it
+/// points to; a directory with no binding has none.
+#[test]
+fn what_a_directory_holds_is_sent_into_its_binding_and_a_shortcuts_into_its_target() {
+    let mut directory = file_item(true, ContentPresence::NotOnDisk, "x", None);
+    directory.kind = ItemKind::Directory;
+    assert_eq!(directory.contents_binding(), directory.cloud_item.as_ref());
+    let target = CloudItemReference { drive_id: DriveId::new("d2").unwrap(), item_id: CloudItemId::new("T") };
+    let shortcut = Item { shortcut_target: Some(target.clone()), ..directory.clone() };
+    assert_eq!(shortcut.contents_binding(), Some(&target));
+    assert_eq!(Item { cloud_item: None, ..directory }.contents_binding(), None);
+}
+
 /// The words `items` keeps for a kind and for whether content is on disk, spelled out; a
 /// presence that cannot be read is not on disk.
 #[test]

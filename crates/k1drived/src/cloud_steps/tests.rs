@@ -639,6 +639,46 @@ async fn a_step_about_a_drive_the_folder_opened_goes_to_it_and_nothing_moves_acr
     assert_eq!((folder.count("PATCH", ""), folder.records()), (0, vec![]));
 }
 
+/// A new file made in a folder of another drive, a shared folder, goes up in one session to that
+/// drive, and the session's answer, an item of that drive in the shortcut's target, is the
+/// commit: the file is bound in that drive, below the shortcut's row, and nothing is sent again.
+/// So too when the answer of the last part is lost: the session is kept, and the next try finds
+/// it ended and reads the file where it was sent (`docs/design/shared-folders.md` §3.3, §3.5).
+#[tokio::test]
+async fn a_new_file_in_a_shared_folder_goes_up_in_one_session_and_its_answer_or_its_read_is_committed() {
+    for is_answer_lost in [false, true] {
+        let fixture = ItemFixture::new();
+        let shortcut = fixture.show_cloud_directory("shared").local_item_id;
+        fixture.write_rows(move |store| store.bench_sql(&format!("UPDATE items SET target_drive_id = 'd2', target_item_id = 'T' WHERE local_item_id = {shortcut}")));
+        let made = fixture.make_own_file("shared/trip.txt", b"some bytes").local_item_id;
+        let item = fixture.versions_of(made);
+        let folder = StepsFolder::start(fixture).await;
+        folder.graph.with(|cloud| {
+            let shared = cloud.other_drive("d2");
+            shared.add(crate::fake_onedrive::FakeItem { id: "T".into(), parent: Some("R".into()), name: "Trips".into(), folder: true, content: Vec::new(), hash: None, size: 0, item_tag: "e-T".into(), content_tag: "c-T".into(), mtime: 0 });
+            if is_answer_lost {
+                cloud.lose_answers("PUT", "drives/d2/upload", 1);
+            }
+        });
+        let other = k1drive_tree::DriveId::new("d2").expect("a drive id");
+        folder.steps.cloud.drives.open_with(&crate::cloud_service::DriveConnection::new(folder.graph.client()), &other).expect("OneDrive opens a drive by its id");
+        let parent = CloudItemReference { drive_id: other.clone(), item_id: k1drive_tree::CloudItemId::new("T") };
+
+        let step = CloudStep::SendNewFile { item, parent, name: "trip.txt".into() };
+        if is_answer_lost {
+            let outcome = folder.run(step.clone()).await;
+            assert!(matches!(outcome, StepOutcome::Refused(StepRefusal::Transient { .. })), "the session is kept: {outcome:?}");
+        }
+        let outcome = folder.run(step).await;
+        assert!(matches!(outcome, StepOutcome::Written { .. }), "answer lost {is_answer_lost}: {outcome:?}");
+        assert_eq!((folder.count("POST", "createUploadSession"), folder.count("PUT", "drives/d2/upload")), (1, 1), "answer lost {is_answer_lost}: nothing is sent twice");
+        let row = folder.fixture.read_rows(move |items| items.find_item(made)).expect("the row");
+        assert_eq!(row.cloud_item.map(|bound| bound.drive_id), Some(other), "answer lost {is_answer_lost}: bound in the shared folder's drive");
+        let cloud_parent = row.cloud.and_then(|cloud| cloud.place).map(|place| place.parent_local_item_id);
+        assert_eq!(cloud_parent, Some(shortcut), "answer lost {is_answer_lost}: the cloud has it in the shortcut's row");
+    }
+}
+
 /// A `NoSpace` of a drive shared with the account is the owner's drive full: the account's quota
 /// is not read, and its cloud is not full (`docs/design/shared-folders.md` §3.5).
 #[tokio::test]

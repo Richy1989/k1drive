@@ -429,7 +429,7 @@ fn find_local_directory_binding(input: &SyncPlanInput, items: &PlanItems<'_>, it
     if input.ignored_items.contains(&id) {
         return LocalDirectoryBinding::LeftHere(id);
     }
-    match directory.cloud.as_ref().and(directory.shortcut_target.clone().or_else(|| directory.cloud_item.clone())) {
+    match directory.cloud.as_ref().and(directory.contents_binding().cloned()) {
         Some(_) if find_folder_visibility(input, items, directory) == FolderVisibility::CannotBeShown => LocalDirectoryBinding::CannotBeShown(id),
         Some(directory) => LocalDirectoryBinding::Bound(directory),
         None => LocalDirectoryBinding::NotBound(id),

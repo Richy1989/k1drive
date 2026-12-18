@@ -404,13 +404,14 @@ impl ContentUpload {
 
     /// What the session `session` sends to: `target` for an existing item; for
     /// a new file the place of the session's empty file, the directory by the binding its
-    /// row has now. None when that directory has no binding any more, or the session
-    /// names no place: the session cannot be gone on with.
+    /// row has now, a shortcut's by its target (`Item::contents_binding`). None when that
+    /// directory has no binding any more, or the session names no place: the session cannot
+    /// be gone on with.
     async fn find_session_target(&self, target: &ContentTarget, session: &UploadSessionRecord) -> Result<Option<ContentTarget>, StepOutcome> {
         let ContentTarget::NewFile(_) = target else { return Ok(Some(target.clone())) };
         let Some(empty_file_place) = session.empty_file_place.clone() else { return Ok(None) };
         let directory = empty_file_place.parent_local_item_id;
-        let parent = self.cloud.store.read_items(move |items| Ok(items.find_item(directory)?.and_then(|row| row.cloud_item))).await.map_err(fail_store)?;
+        let parent = self.cloud.store.read_items(move |items| Ok(items.find_item(directory)?.and_then(|row| row.contents_binding().cloned()))).await.map_err(fail_store)?;
         Ok(parent.filter(|parent| self.cloud.is_reached(&parent.drive_id)).map(|parent| ContentTarget::NewFile(NewFilePlace { parent, name: empty_file_place.name })))
     }
 

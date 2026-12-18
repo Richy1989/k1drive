@@ -363,7 +363,9 @@ The mount, its node ids, pins, the plan and the bus need no second store.
   `target_drive_id` and `target_item_id`: a directory only, both or neither, unique. The account's
   listing writes them with the cloud version and clears them with it.
 - **The rows below it** are bound in the target's drive. A listed item whose directory is the
-  target is in the shortcut's row.
+  target is in the shortcut's row, and so is one a step's answer says is there (the commit's
+  `find_bound_directory`); what is made in the shortcut's row is sent into the target
+  (`Item::contents_binding`).
 - **The target itself has no row.** What its own listing says of it is not a place: its name and
   place in the owner's drive are not the person's. So a folder of another drive is shown once,
   whichever shortcut lists it: a shortcut inside a shared folder that the person also added shows
@@ -722,9 +724,8 @@ is merged in before the VM run.
    added (§1.1): the view-only case is the owner switching that same folder to Can view after it
    was added, and back to Can edit; the user does it on the web when a test asks, so the tests in
    it run one after another. One folder is enough (the user's word). The work pair is still open.
-   The first plan follows.
-   Needed: two personal test accounts, one sharing two folders with the other
-   (one Can edit, one Can view), both added to My files on the web; and, if there is one, a pair of
-   work or school accounts in one tenant. Both drives go into `write_test_drive_ids`, and the
-   guarded harness learns to write into the shared folder of the second account. The user does the
-   sharing on the web; reads go with an exported token of the test account.
+   The first plan, two personal test accounts sharing two folders (Can edit, Can view), a work
+   pair, and a guarded harness that writes into the shared folder, is not needed: the owner's
+   drive of that one folder is the user's own, which no harness is given, and the writes of §1.8
+   were measured once in a run folder of their own, removed after, with the user's word. What the
+   code sends into another drive is tested against wiremock, the fake OneDrive and the VM suite.

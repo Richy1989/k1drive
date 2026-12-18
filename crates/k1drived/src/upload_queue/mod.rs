@@ -6,7 +6,10 @@
 //! **State owned:** none. The functions below the line "thin" read the sources and call
 //! the pure ones; nothing here keeps a sum. What the properties of the bus are read from
 //! is the folder's state (`SyncSnapshot::upload_queue`), which [`publish_queue_status`] writes
-//! and nothing else does.
+//! (through `write_queue_status`, the one writer of its counts and uploads) and nothing
+//! else does but the stop ([`publish_stopped_queue`]). The uploads `Transfers.Uploads`
+//! listed ([`listed_uploads::ListedUploads`]) are beside it: noted by the one writer, held
+//! by the plan's task.
 //!
 //! **One answer is of two moments, and no more.** The plan's answers
 //! (`PublishedPlan::list_answers`) and the running steps (`RunningSteps::list_steps`) are
@@ -33,8 +36,9 @@
 //! the properties are empty, as the stop published them ([`publish_stopped_queue`]).
 //!
 //! **Called from below and from above.** The plan's task publishes the properties
-//! ([`publish_queue_status`]: this directory is before `sync_plan_task` in the layer
-//! order); the owner of the folder's state answers the methods of the bus. `io.github.kartas39.K1Drive.Conflicts`
+//! ([`publish_queue_status`], with its parts as [`UploadQueueParts`]: this directory is
+//! before `sync_plan_task` in the layer order); the owner of the folder's state answers
+//! the methods of the bus. `io.github.kartas39.K1Drive.Conflicts`
 //! reads the conflict record. The interface has no member that drops one unsent change
 //! or chooses a side of a conflict.
 //!
@@ -89,18 +93,26 @@
 // test: the_uploads_are_the_running_steps_that_send_content_under_their_paths
 // test: a_folder_that_shows_all_of_cloud_has_no_row_of_what_is_not_shown
 // test: the_properties_are_written_by_the_one_writer_and_emptied_at_a_stop
+// test: the_note_is_that_of_a_throttle_or_of_an_account_that_may_not_write
+// test: the_queues_status_is_published_from_the_rows_the_answers_and_the_running_uploads
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use k1drive_dbus::rows::{Change, KeptBack, KeptBackFiles, KeptBackReason, NotInFolder, Transfer};
-use k1drive_tree::{ContentVersion, Group, Item, ItemKind, ItemMemory, ItemNotShown, ItemReader, LocalItemId, Reason, TreeError, UnsentTotal, WaitReason, WaitsFor, READ_ONLY_FOLDER};
+use k1drive_tree::{ContentVersion, Group, Item, ItemKind, ItemMemory, ItemNotShown, ItemReader, LocalItemId, Reason, Store, TreeError, UnsentTotal, WaitReason, WaitsFor, READ_ONLY_FOLDER};
 
-use crate::sync_parts::published_plan::{decide_is_shown_blocked, ItemAnswer};
-use crate::sync_parts::running_steps::{RunningStep, StepClass};
-use crate::status::snapshot::SyncStateHandle;
+use crate::sync_parts::published_plan::{decide_is_shown_blocked, ItemAnswer, PublishedPlan};
+use crate::sync_parts::running_steps::{RunningStep, RunningSteps, StepClass};
+use crate::status::snapshot::{SyncStateHandle, UploadQueueNote};
 use crate::sync_parts::cloud_space::CloudSpace;
 use crate::sync_parts::sending_holds::{SendingHold, SendingHolds};
+
+/// The uploads listed whose end is not told yet.
+pub(crate) mod listed_uploads;
+
+use listed_uploads::ListedUploads;
 
 /// What of an item is unsent, in the five words of `Changes()`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -629,6 +641,18 @@ fn describe_kept_back(entry: &UnsentEntry, paths: &BTreeMap<LocalItemId, PathBuf
     Some(KeptBack { path: describe_full_path(folder, path), reason: reason.to_string() })
 }
 
+/// The note of the queue (`SyncSnapshot::upload_queue`'s `note`) under `hold`, the hold
+/// that is shown: a throttle and an account that may not write, each as the note of its
+/// name; none under any other hold and with none. Written by the plan's task with every
+/// plan it publishes, also to none (`SyncPlanTask::publish_round`). Pure.
+pub(crate) fn decide_queue_note(hold: Option<&SendingHold>) -> Option<UploadQueueNote> {
+    match hold {
+        Some(SendingHold::Throttled { until }) => Some(UploadQueueNote::Throttled(*until)),
+        Some(SendingHold::WritesNotAllowed { reason }) => Some(UploadQueueNote::WritesNotAllowed(reason.clone())),
+        Some(SendingHold::Stopping | SendingHold::SignedOut | SendingHold::FolderReadOnly | SendingHold::Paused { .. } | SendingHold::Unreachable | SendingHold::FirstListingNotEnded) | None => None,
+    }
+}
+
 // ---- thin: the sources read ----
 
 /// The state of the sending as a whole, now: `SendingHolds::find(now)` and
@@ -777,31 +801,80 @@ pub(crate) fn read_items_not_shown(items: &ItemReader<'_>, answers: &BTreeMap<Lo
     Ok(rows)
 }
 
+/// The parts of a folder's sync that the queue's status is read from and written into,
+/// borrowed for one publish ([`publish_queue_status`]): the plan's task gives its own.
+pub(crate) struct UploadQueueParts<'a> {
+    pub(crate) store: &'a Store,
+    /// The folder's state, written.
+    pub(crate) state: &'a SyncStateHandle,
+    pub(crate) sending_holds: &'a SendingHolds,
+    pub(crate) cloud_space: &'a CloudSpace,
+    pub(crate) published_plan: &'a PublishedPlan,
+    pub(crate) running_steps: &'a RunningSteps,
+    /// The folder's path: what the uploads' full paths are under.
+    pub(crate) folder: &'a Path,
+    /// Unix seconds: when the hold is read at.
+    pub(crate) now: i64,
+}
+
+/// Publishes what the properties of the bus say of the queue, from ONE `Store::read_items`
+/// ([`read_queue_totals`], [`count_queue`], [`read_running_upload_paths`],
+/// [`describe_running_uploads`]) with the published answers, the running steps and
+/// [`read_queue_conditions`] taken before it; the uploads published are noted in
+/// `listed_uploads`, whose ends the plan's task tells. With `is_counts_read` false only
+/// the bytes of the running uploads are published, with the counts as they were last
+/// published: the tick's round, which reads no row but the paths of the uploads. A read
+/// that fails is a warning and publishes nothing.
+///
+/// Called by the plan's task alone (`SyncPlanTask::run`), after every plan it published,
+/// after every round of steps it settled, and by its timer while a step that sends content
+/// runs, at most once a second, for the bytes of `uploads` (`RunningSteps::tell_progress`
+/// wakes nobody). The stop of a folder's sync publishes through [`publish_stopped_queue`].
+pub(crate) async fn publish_queue_status(parts: &UploadQueueParts<'_>, listed_uploads: &Mutex<ListedUploads>, is_counts_read: bool) {
+    let conditions = read_queue_conditions(parts.sending_holds, parts.cloud_space, parts.now);
+    let answers = parts.published_plan.list_answers();
+    let running = parts.running_steps.list_steps();
+    let read = {
+        let running = running.clone();
+        move |items: &ItemReader<'_>| {
+            let totals = if is_counts_read { Some(read_queue_totals(items, &answers, &running)?) } else { None };
+            Ok((totals, read_running_upload_paths(items, &running)?))
+        }
+    };
+    let (totals, upload_paths) = match parts.store.read_items(read).await {
+        Ok(read) => read,
+        Err(error) => {
+            tracing::warn!("cannot read the upload queue of {}: {error}", parts.folder.display());
+            return;
+        }
+    };
+    let counts = totals.map(|totals| count_queue(&totals, &conditions));
+    // The bytes are those the steps said before the read: a step that began since is published with the next round.
+    let uploads = describe_running_uploads(&running, &upload_paths, parts.folder);
+    crate::panic::lock(listed_uploads).note(&uploads, &running);
+    write_queue_status(parts.state, counts, uploads, conditions.is_cloud_full);
+}
+
 /// Writes what the properties of the bus are read from, when it changed
 /// (`SyncStateHandle::update_if_changed`): `counts` into `SyncSnapshot::upload_queue`'s seven
-/// counts, `uploads` into its `uploads` (path, done, total) and `is_cloud_full` into
-/// its `quota_full`. The note there is the plan's task's and is left as it is. The one
-/// writer of these fields: the properties' change signals, the folder's overall state
-/// (`status::overall`) and what is left to upload (`status::totals`) follow from it.
-///
-/// Called by the plan's task alone (`SyncPlanTask::publish_queue_status`), after every
-/// plan it published and after every round of steps it settled, with the counts of one
-/// `Store::read_items`
-/// ([`read_queue_totals`], [`count_queue`], [`read_running_upload_paths`],
-/// [`describe_running_uploads`]) — and, with the counts as they were, by its timer while
-/// a step that sends content runs, at most once a second, for the bytes of `uploads`
-/// (`RunningSteps::tell_progress` wakes nobody). The stop of a folder's sync publishes
-/// through [`publish_stopped_queue`].
-pub fn publish_queue_status(state: &SyncStateHandle, counts: QueueCounts, uploads: Vec<Transfer>, is_cloud_full: bool) {
+/// counts — `None` leaves them as they were last written —, `uploads` into its `uploads`
+/// (path, done, total) and `is_cloud_full` into its `quota_full`. The note there is the
+/// plan's task's and is left as it is. The one writer of these fields but the stop: the
+/// properties' change signals, the folder's overall state (`status::overall`) and what is
+/// left to upload (`status::totals`) follow from it. Called by
+/// [`publish_queue_status`] alone.
+fn write_queue_status(state: &SyncStateHandle, counts: Option<QueueCounts>, uploads: Vec<Transfer>, is_cloud_full: bool) {
     state.update_if_changed(|snapshot| {
         let upload_queue = &mut snapshot.upload_queue;
-        upload_queue.pending_count = counts.pending;
-        upload_queue.pending_bytes = counts.pending_bytes;
-        upload_queue.blocked_count = counts.blocked;
-        upload_queue.space_waiting_count = counts.space_waiting;
-        upload_queue.space_waiting_bytes = counts.space_waiting_bytes;
-        upload_queue.too_big_count = counts.too_big;
-        upload_queue.too_big_bytes = counts.too_big_bytes;
+        if let Some(counts) = counts {
+            upload_queue.pending_count = counts.pending;
+            upload_queue.pending_bytes = counts.pending_bytes;
+            upload_queue.blocked_count = counts.blocked;
+            upload_queue.space_waiting_count = counts.space_waiting;
+            upload_queue.space_waiting_bytes = counts.space_waiting_bytes;
+            upload_queue.too_big_count = counts.too_big;
+            upload_queue.too_big_bytes = counts.too_big_bytes;
+        }
         upload_queue.uploads = uploads;
         upload_queue.quota_full = is_cloud_full;
     });
@@ -810,8 +883,8 @@ pub fn publish_queue_status(state: &SyncStateHandle, counts: QueueCounts, upload
 /// Publishes the queue of a sync that stopped: every count 0, no upload, the cloud not
 /// full, and the note none — the note is the plan's task's too, and a stopped task says
 /// nothing. Called by the plan's loop as the last thing before it returns at a stop
-/// (`SyncPlanTask::run`), so by the one writer of these fields; and by nobody else: a
-/// Forget finds them empty.
+/// (`SyncPlanTask::run`), so by the task that publishes these fields; and by nobody else:
+/// a Forget finds them empty.
 pub fn publish_stopped_queue(state: &SyncStateHandle) {
     state.update_if_changed(|snapshot| {
         let upload_queue = &mut snapshot.upload_queue;

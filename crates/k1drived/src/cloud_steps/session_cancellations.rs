@@ -13,7 +13,8 @@
 //!
 //! **Answers for:** an abandoned session's empty file not holding a name for days; and
 //! a session that cannot be cancelled now neither being asked with every plan nor keeping
-//! those behind it from being asked.
+//! those behind it from being asked; what one cleaning does, and when it is to be tried
+//! again (`SessionCancellations::clean`, which the plan's task runs, one at a time).
 //!
 //! **Tested without the rest**, against the fixture's fake OneDrive:
 // test: a_session_to_cancel_is_cancelled_and_forgotten
@@ -27,6 +28,11 @@
 // test: an_item_an_upload_left_that_is_gone_is_forgotten_and_one_that_cannot_be_read_waits
 // test: a_leftover_removed_by_the_daemon_takes_the_cloud_version_of_its_listed_row
 // test: a_record_whose_step_runs_is_passed_over_and_one_refused_for_certain_is_left_to_a_listing
+// test: a_cleaning_with_nothing_left_asks_nothing_and_has_no_next_try
+// test: a_cleaning_goes_on_while_something_goes_through_and_wakes_the_plan_for_a_settled_record
+// test: a_cleaning_ends_at_a_cancel_that_failed_and_answers_its_next_try
+// test: a_cleaning_asks_the_listing_for_a_record_the_cloud_refuses_to_be_read_for
+// test: a_cleaning_asks_nothing_while_sending_is_held_or_after_the_stop
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -35,11 +41,15 @@ use k1drive_cloud::transfer_pool::Class;
 use k1drive_cloud::CloudError;
 use k1drive_tree::{LocalItemId, MismatchedItem, CloudItemReference, UploadSessionAddress, UPLOAD_SESSION_OPENING_KEPT};
 
+use tokio_util::sync::CancellationToken;
+
 use super::confirmed_item::to_precondition_of_answer;
 use super::lost_answers::{LostAnswers, SettledRecord};
 use super::CloudAccess;
-use crate::sync_parts::running_steps::RunningSteps;
+use crate::sync_parts::running_steps::{RunningSteps, StepClass};
+use crate::sync_parts::sending_holds::SendingHolds;
 use crate::sync_parts::step_outcome::StepRefusal;
+use crate::sync_parts::sync_plan_wake::{SyncPlanWake, WakeCause};
 
 /// What a failed try was of.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -202,11 +212,10 @@ impl SessionCancellations {
     /// lists `limit` more than wait, so that a session that cannot be cancelled keeps
     /// none behind it from being asked). One that fails waits
     /// ([`decide_next_cancellation_try`]); it is not asked a second time in the call.
-    /// Called by the plan's task, one at a time, at each round in which sending is not
-    /// held, while the list is not empty: a removal of a file by a program puts a session
-    /// there with no step at all. The task goes on while `done_count` is not 0, and
-    /// otherwise leaves what is left to a later plan.
-    pub(crate) async fn cancel_sessions(&self, limit: usize) -> CancellationRound {
+    /// Called by [`clean`](Self::clean) while the list is not empty: a removal of a file by
+    /// a program puts a session there with no step at all. The cleaning goes on while
+    /// `done_count` is not 0, and otherwise leaves what is left to a later one.
+    async fn cancel_sessions(&self, limit: usize) -> CancellationRound {
         let is_session = |thing: &CleanedThing| matches!(thing, CleanedThing::UploadSession(_));
         let mut round = CancellationRound::default();
         let listed_count = limit.saturating_add(self.count_tried(is_session));
@@ -287,7 +296,7 @@ impl SessionCancellations {
     /// another (`StepMemory::forget_mismatched_item`). The list never holds an item the folder
     /// has. One that fails waits, and those that wait are passed over, as
     /// [`cancel_sessions`](Self::cancel_sessions) does; called as it is.
-    pub(crate) async fn remove_mismatched_items(&self, limit: usize) -> CancellationRound {
+    async fn remove_mismatched_items(&self, limit: usize) -> CancellationRound {
         let is_item = |thing: &CleanedThing| matches!(thing, CleanedThing::MismatchedItem(_));
         let mut round = CancellationRound::default();
         let listed_count = limit.saturating_add(self.count_tried(is_item));
@@ -320,13 +329,14 @@ impl SessionCancellations {
     /// through). A record whose item has a running step is that step's and is passed
     /// over, as one whose next try is not due is; one that cannot be read now waits
     /// ([`decide_next_cancellation_try`], not before a time the cloud named). While a
-    /// record stands, its item and its destination are busy to the plan: the caller wakes
-    /// the plan when `done_count` is not 0 (`WakeCause::RequestRecordSettled`), asks the
-    /// listing for a cycle when `left_to_listing_count` is not 0, and its
-    /// timer takes `next_try_at` (`sync_plan_task::decide_next_wake`). Called by the plan's task as
+    /// record stands, its item and its destination are busy to the plan:
+    /// [`clean`](Self::clean) wakes the plan when `done_count` is not 0
+    /// (`WakeCause::RequestRecordSettled`), asks the listing for a cycle when
+    /// `left_to_listing_count` is not 0, and answers `next_try_at` for the plan's timer
+    /// (`sync_plan_task::decide_next_wake`). Called by `clean` as
     /// [`cancel_sessions`](Self::cancel_sessions) is, which is after the first listing of
     /// a start ended.
-    pub(crate) async fn settle_request_records(&self, limit: usize) -> CancellationRound {
+    pub(super) async fn settle_request_records(&self, limit: usize) -> CancellationRound {
         let is_record = |thing: &CleanedThing| matches!(thing, CleanedThing::RequestRecord(_));
         let mut round = CancellationRound::default();
         // Those of the running steps are listed too, and passed over.
@@ -363,6 +373,54 @@ impl SessionCancellations {
         }
         round.next_try_at = self.find_next_try(is_record);
         round
+    }
+
+    /// Cleans what is left, one of each kind at a time — a session cancelled
+    /// ([`cancel_sessions`](Self::cancel_sessions)), an item removed
+    /// ([`remove_mismatched_items`](Self::remove_mismatched_items)), a record settled
+    /// ([`settle_request_records`](Self::settle_request_records)), so that the stop is
+    /// heard between two requests — for as long as something goes through, sending is not
+    /// held (`SendingHolds::is_held` for `StepClass::Metadata`) and `stop` did not come. A
+    /// settled record wakes the plan (`WakeCause::RequestRecordSettled`); a record the
+    /// cloud refuses to be read for calls `ask_listing`. Answers the soonest next try of
+    /// what failed or waits, as each kind's last round answered it; `None` when nothing
+    /// does. Called by the plan's task, one cleaning at a time, as it applies the causes of
+    /// a round; its timer takes the answer.
+    pub(crate) async fn clean(&self, sending_holds: &SendingHolds, sync_plan_wake: &SyncPlanWake, ask_listing: impl Fn(), stop: &CancellationToken) -> Option<i64> {
+        let is_held = || sending_holds.is_held(StepClass::Metadata, (self.cloud.clock)());
+        // What one round of a kind did: its next try is kept, a record left to the listing asks it for a cycle; whether something went through.
+        let note_round = |round: CancellationRound, next_try: &mut Option<i64>| {
+            *next_try = round.next_try_at;
+            // A record the cloud refuses to be read for: the listing brings what became of its request.
+            if round.left_to_listing_count > 0 {
+                ask_listing();
+            }
+            round.done_count > 0
+        };
+        // The next try of each kind, as its last round answered it.
+        let (mut next_cancellation_try, mut next_removal_try, mut next_settlement_try) = (None, None, None);
+        while !stop.is_cancelled() && !is_held() {
+            let read = |items: &k1drive_tree::ItemReader<'_>| Ok((!items.list_upload_session_cancellations(1)?.is_empty(), !items.list_mismatched_item_removals(1)?.is_empty(), !items.list_request_records(1)?.is_empty()));
+            let (has_cancellation, has_removal, has_request_record) = match self.cloud.store.read_items(read).await {
+                Ok(left) => left,
+                Err(error) => {
+                    tracing::warn!("cannot read what uploads left to cancel and to remove: {error}");
+                    break;
+                }
+            };
+            // One of each at a time. What failed waits for its next try and is passed over, the tries being kept here: a round that gets nothing through ends this cleaning, and a later plan starts another.
+            let is_cancelled = has_cancellation && !stop.is_cancelled() && note_round(self.cancel_sessions(1).await, &mut next_cancellation_try);
+            let is_removed = has_removal && !stop.is_cancelled() && note_round(self.remove_mismatched_items(1).await, &mut next_removal_try);
+            // A request whose answer was never committed is settled by reading the cloud: its item and its destination are busy to the plan until then, so the plan is made again once one is.
+            let is_settled = has_request_record && !stop.is_cancelled() && note_round(self.settle_request_records(1).await, &mut next_settlement_try);
+            if is_settled {
+                sync_plan_wake.wake(WakeCause::RequestRecordSettled);
+            }
+            if !is_cancelled && !is_removed && !is_settled {
+                break;
+            }
+        }
+        [next_cancellation_try, next_removal_try, next_settlement_try].into_iter().flatten().min()
     }
 
     /// Forgets the openings that name no file and whose last try is older than

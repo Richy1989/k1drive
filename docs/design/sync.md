@@ -397,12 +397,44 @@ upload session is cancelled.
 
 ## 8. The plan's task
 
-`SyncPlanTask` runs one loop per folder, in either access mode.
+`SyncPlanTask` runs one loop per folder, in either access mode. It keeps only what the loop alone
+changes: the steps of the last plan not started yet, the next wake, the steps that ended and wait
+to be settled, the plan count, the cleaning that runs and its next try, the uploads
+`Transfers.Uploads` listed (`upload_queue::listed_uploads`), and its own parts under
+`sync_plan_task/` (`LocalStepTries`, `FirstFilling`, `MissingPinnedFiles`, `PlanFaults`).
+Everything else belongs to an owner that the loop calls:
+
+| Owner | What it owns and decides |
+|---|---|
+| `RunningSteps` | the steps that run; a download withdrawn |
+| `SendingHolds` | what holds all sending |
+| `CloudSpace` | whether OneDrive is full; when the task reads the quota itself |
+| `PublishedPlan` | the last plan's answers; which marks turn and which items are blocked |
+| `SessionCancellations` | the failed tries of the cleaning; what one cleaning does |
+| `upload_queue` | the queue's status on the bus, and its note |
+| the store | the rows and the step memory, read at each plan |
 
 ### 8.1 A round
 
-A round makes a plan, continues the last one, or sleeps (`decide_round`). A new plan is published
-in `PublishedPlan` for the bus and the sync mark ([writes.md](writes.md) §7).
+A round settles the steps that ended, then makes a plan, continues the last one, or sleeps
+(`decide_round`). A round that makes a plan does this, in order:
+
+1. Gives up the downloads of files no pin holds any more.
+2. Forgets old openings of upload sessions, once a day.
+3. Applies the wake causes:
+   - a quota another read, or the task's own read when `CloudSpace` says it is due, lets what
+     now fits be asked again;
+   - a refresh forgets what was not allowed and makes the next tries due;
+   - a listing that ended lets the full listings be asked again;
+   - a cleaning starts if none runs and sending is not held.
+4. Makes the plan.
+5. Publishes it: the answers in `PublishedPlan` for the bus and the sync mark
+   ([writes.md](writes.md) §7), the marks that turned, the counts and the note in one update of
+   the folder's state, the new faults once, and a full listing for each item that needs one.
+6. Publishes the queue's status (`upload_queue::publish_queue_status`).
+7. Sets the next wake and starts the steps.
+
+A plan that cannot be read is tried again a minute later.
 
 ### 8.2 What bounds the plans
 
@@ -424,9 +456,13 @@ limit holds across a restart of the sync. A download starts only if it leaves th
 ### 8.4 What wakes it
 
 `SyncPlanWake` collects the causes (`WakeCause`): a row written, a listing page, a finished step,
-a pin, a refresh, a quota read, a hold changed. The loop also wakes at a plan's next timed wait.
-The folder's start makes the wake before the mount, so write operations can use it from their
-first job.
+a pin, a refresh, a quota read, a hold changed, a request record settled, the cleaning's next try
+changed. The loop also wakes at the soonest of these times: a plan's next timed wait, the end of a
+hold, the quota's next read (`CloudSpace::find_next_read_try`), the cleaning's next try, and, while
+a download waits for space on the disk, a minute after the plan (`disk_space::SPACE_CHECKED_EVERY`):
+nothing else says that space was freed. While an upload runs, it also wakes every second to
+publish its bytes. The folder's start makes the wake before the mount, so write operations can use
+it from their first job.
 
 ### 8.5 The stop
 
@@ -434,7 +470,8 @@ At the stop, sending is held, requests in flight are aborted before they write a
 downloads are withdrawn: one a
 program also waits for goes on for that program ([pinning.md](pinning.md) §3). A step whose commit
 began, and every step towards the folder, finishes. Each new plan also withdraws downloads that no
-pin holds any more.
+pin holds any more. The loop settles the steps that still run, publishes an empty queue
+(`upload_queue::publish_stopped_queue`), and waits for the cleaning that runs before it returns.
 
 ## 9. A folder's start and stop
 

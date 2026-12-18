@@ -737,19 +737,85 @@ fn a_folder_that_shows_all_of_cloud_has_no_row_of_what_is_not_shown() {
 
 // ---- the properties ----
 
+/// The status published from one read: the store's counts, the bytes of the running
+/// uploads under their files' full paths, noted as listed, and whether the cloud is full;
+/// the tick reads no count.
+#[test]
+fn the_queues_status_is_published_from_the_rows_the_answers_and_the_running_uploads() {
+    let fixture = ItemFixture::new();
+    let (state, listed_uploads, folder) = (SyncStateHandle::new(SyncSnapshot::default()), Mutex::new(ListedUploads::default()), fixture.folder());
+    let publish = |is_counts_read| {
+        let parts = UploadQueueParts { store: &fixture.store, state: &state, sending_holds: &fixture.sending_holds, cloud_space: &fixture.cloud_space, published_plan: &fixture.published_plan, running_steps: &fixture.running_steps, folder: &folder, now: (fixture.clock())() };
+        fixture.runtime().block_on(publish_queue_status(&parts, &listed_uploads, is_counts_read));
+        state.get().upload_queue
+    };
+    let first = fixture.make_own_file("first.txt", b"12345").local_item_id;
+    let published = publish(true);
+    assert_eq!((published.pending_count, published.pending_bytes, published.uploads), (1, 5, vec![]), "the store's count, with no plan made yet");
+
+    // An upload runs: its bytes are published under its step's number and the file's full path.
+    assert!(fixture.running_steps.begin(RunningStep { id: 0, class: StepClass::Content, item: first, other_items: Vec::new(), destination: None, sent: 2, total: 5 }));
+    let number = fixture.running_steps.list_steps()[0].id;
+    let upload = |done| Transfer { id: number, path: fixture.disk_path("first.txt").display().to_string(), done, total: 5 };
+    assert_eq!(publish(true).uploads, [upload(2)]);
+
+    // The tick: the bytes of the uploads alone, the counts as they were last published.
+    fixture.make_own_file("second.txt", b"123");
+    fixture.running_steps.tell_progress(first, 4, 5);
+    let published = publish(false);
+    assert_eq!((published.pending_count, published.pending_bytes), (1, 5), "no count is read at the tick");
+    assert_eq!(published.uploads, [upload(4)]);
+    // The next round that reads the counts says the file made since.
+    fixture.running_steps.end(first);
+    let published = publish(true);
+    assert_eq!((published.pending_count, published.pending_bytes, published.uploads.clone()), (2, 8, vec![]));
+    let listed = crate::panic::lock(&listed_uploads).take(number).map(|listed| (listed.item, listed.path));
+    assert_eq!(listed, Some((first, upload(4).path)), "listed until its end is told, under the path it was listed with last");
+
+    // Whether the cloud is full is published with them.
+    assert!(!published.quota_full);
+    fixture.cloud_space.apply_quota(&k1drive_cloud::Quota { total: 10, used: 10, remaining: Some(0), state: k1drive_cloud::QuotaState::Exceeded }, (fixture.clock())());
+    assert!(publish(false).quota_full);
+}
+
 #[test]
 fn the_properties_are_written_by_the_one_writer_and_emptied_at_a_stop() {
     let state = SyncStateHandle::new(SyncSnapshot::default());
     state.update(|snapshot| snapshot.upload_queue.note = Some(UploadQueueNote::Throttled(77)));
     let counts = QueueCounts { pending: 9, pending_bytes: 900, blocked: 2, space_waiting: 3, space_waiting_bytes: 30, too_big: 4, too_big_bytes: 40 };
-    publish_queue_status(&state, counts, vec![Transfer { id: 7, path: "/folder/a".into(), done: 1, total: 2 }], true);
+    write_queue_status(&state, Some(counts), vec![Transfer { id: 7, path: "/folder/a".into(), done: 1, total: 2 }], true);
     let upload_queue = state.get().upload_queue;
     assert_eq!((upload_queue.pending_count, upload_queue.pending_bytes, upload_queue.blocked_count), (9, 900, 2));
     assert_eq!((upload_queue.space_waiting_count, upload_queue.space_waiting_bytes, upload_queue.too_big_count, upload_queue.too_big_bytes), (3, 30, 4, 40));
     assert_eq!(upload_queue.uploads, [Transfer { id: 7, path: "/folder/a".into(), done: 1, total: 2 }]);
     assert!(upload_queue.quota_full);
     assert_eq!(upload_queue.note, Some(UploadQueueNote::Throttled(77)), "the note is the plan's task's");
+    // No counts read: those written last stay.
+    write_queue_status(&state, None, vec![], false);
+    let upload_queue = state.get().upload_queue;
+    assert_eq!((upload_queue.pending_count, upload_queue.too_big_bytes, upload_queue.uploads, upload_queue.quota_full), (9, 40, vec![], false));
 
     publish_stopped_queue(&state);
     assert_eq!(state.get().upload_queue, SyncSnapshot::default().upload_queue, "every count 0, no upload, not full, no note");
+}
+
+/// A case per hold, and none.
+#[test]
+fn the_note_is_that_of_a_throttle_or_of_an_account_that_may_not_write() {
+    let refusal = crate::account::state::WritesRefusal::SignInToWrite;
+    let cases = [
+        (None, None),
+        (Some(SendingHold::Throttled { until: 900 }), Some(UploadQueueNote::Throttled(900))),
+        (Some(SendingHold::WritesNotAllowed { reason: refusal.clone() }), Some(UploadQueueNote::WritesNotAllowed(refusal))),
+        (Some(SendingHold::Stopping), None),
+        (Some(SendingHold::SignedOut), None),
+        (Some(SendingHold::FolderReadOnly), None),
+        (Some(SendingHold::Paused { until: Some(900) }), None),
+        (Some(SendingHold::Paused { until: None }), None),
+        (Some(SendingHold::Unreachable), None),
+        (Some(SendingHold::FirstListingNotEnded), None),
+    ];
+    for (hold, note) in cases {
+        assert_eq!(decide_queue_note(hold.as_ref()), note, "{hold:?}");
+    }
 }

@@ -1,6 +1,9 @@
+use std::cell::Cell;
+use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use futures_util::FutureExt;
 use k1drive_tree::{ContentVersion, ItemPlace, LocalItemId, MismatchedItem, RecordedRequest, RequestRecord, UploadSessionRecord, UploadSessionAddress, UPLOAD_SESSION_OPENING_KEPT};
 
 use super::*;
@@ -234,4 +237,85 @@ async fn openings_that_name_no_file_go_after_the_time_they_are_kept() {
     folder.fixture.now.store(start + UPLOAD_SESSION_OPENING_KEPT + 1, Ordering::SeqCst);
     folder.cancellations.forget_old_openings().await;
     assert_eq!((windows(&folder, "gone.txt"), windows(&folder, "kept.txt")), (0, 1), "one that names a file stays");
+}
+
+/// What one cleaning of `folder` did, as the plan's task runs it with `stop`: the next
+/// try it answered, what it woke the plan for (on a wake of its own), and how many times
+/// it asked the listing for a cycle.
+async fn clean(folder: &StepsFolder, stop: &CancellationToken) -> (Option<i64>, BTreeSet<WakeCause>, usize) {
+    let (wake, asked_count) = (SyncPlanWake::new(), Cell::new(0));
+    let next_try = folder.cancellations.clean(&folder.fixture.sending_holds, &wake, || asked_count.set(asked_count.get() + 1), stop).await;
+    (next_try, wake.wait().now_or_never().unwrap_or_default(), asked_count.get())
+}
+
+/// A folder whose step memory holds a request of item `b.txt`, moved here from `a.txt`,
+/// whose answer was never committed; the item.
+async fn folder_with_a_request_record() -> (StepsFolder, LocalItemId) {
+    let fixture = ItemFixture::new();
+    let shown = fixture.show_cloud_file("a.txt", b"old");
+    let item = fixture.move_here(shown.local_item_id, "b.txt").local_item_id;
+    let folder = StepsFolder::start(fixture).await;
+    let record = RequestRecord { item, cloud_item: Some(ItemFixture::cloud_reference_of("a.txt")), request: RecordedRequest::SendMove { parent: StepsFolder::root(), name: "b.txt".into() }, sent_at: 5 };
+    folder.fixture.write_rows(move |store| store.step_memory().remember_request_record(&record));
+    (folder, item)
+}
+
+#[tokio::test]
+async fn a_cleaning_with_nothing_left_asks_nothing_and_has_no_next_try() {
+    let folder = StepsFolder::start(ItemFixture::new()).await;
+    assert_eq!(clean(&folder, &CancellationToken::new()).await, (None, BTreeSet::new(), 0));
+    assert_eq!((folder.count("DELETE", ""), folder.count("GET", "items")), (0, 0));
+}
+
+/// Sessions are cancelled one at a time, for as long as one goes through; a record that is
+/// settled wakes the plan: its item and its destination are busy to it no more.
+#[tokio::test]
+async fn a_cleaning_goes_on_while_something_goes_through_and_wakes_the_plan_for_a_settled_record() {
+    let (folder, _) = folder_with_abandoned_sessions(3).await;
+    assert_eq!(clean(&folder, &CancellationToken::new()).await, (None, BTreeSet::new(), 0), "nothing settled: no wake");
+    assert_eq!((listed_cancellations(&folder), folder.graph.with(|cloud| cloud.open_sessions())), (vec![], 0));
+    assert_eq!(folder.count("DELETE", "upload/"), 3, "each asked once");
+
+    let (folder, _) = folder_with_a_request_record().await;
+    assert_eq!(clean(&folder, &CancellationToken::new()).await, (None, BTreeSet::from([WakeCause::RequestRecordSettled]), 0));
+    assert_eq!(folder.records(), vec![]);
+}
+
+/// A round that gets nothing through ends the cleaning, with the next try of what failed;
+/// the next cleaning passes that one over and cleans what is behind it.
+#[tokio::test]
+async fn a_cleaning_ends_at_a_cancel_that_failed_and_answers_its_next_try() {
+    let (folder, addresses) = folder_with_abandoned_sessions(2).await;
+    let start = folder.fixture.now.load(Ordering::SeqCst);
+    folder.refuse("DELETE", "upload/", 500, 1);
+    assert_eq!(clean(&folder, &CancellationToken::new()).await, (Some(start + 60), BTreeSet::new(), 0));
+    assert_eq!((listed_cancellations(&folder), folder.count("DELETE", "upload/")), (addresses.clone(), 1), "the one behind is left to the next cleaning");
+
+    assert_eq!(clean(&folder, &CancellationToken::new()).await.0, Some(start + 60), "the one that failed still waits");
+    assert_eq!(listed_cancellations(&folder), addresses[..1].to_vec());
+}
+
+/// A record the cloud refuses to be read for goes, and the listing is asked for what
+/// became of its request.
+#[tokio::test]
+async fn a_cleaning_asks_the_listing_for_a_record_the_cloud_refuses_to_be_read_for() {
+    let (folder, _) = folder_with_a_request_record().await;
+    folder.refuse("GET", "items/a.txt", 403, 1);
+    assert_eq!(clean(&folder, &CancellationToken::new()).await, (None, BTreeSet::from([WakeCause::RequestRecordSettled]), 1));
+    assert_eq!(folder.records(), vec![]);
+}
+
+#[tokio::test]
+async fn a_cleaning_asks_nothing_while_sending_is_held_or_after_the_stop() {
+    let (folder, addresses) = folder_with_abandoned_sessions(1).await;
+    folder.fixture.sending_holds.set_signed_out(true);
+    assert_eq!(clean(&folder, &CancellationToken::new()).await, (None, BTreeSet::new(), 0));
+    folder.fixture.sending_holds.set_signed_out(false);
+    let stop = CancellationToken::new();
+    stop.cancel();
+    assert_eq!(clean(&folder, &stop).await, (None, BTreeSet::new(), 0));
+    assert_eq!((listed_cancellations(&folder), folder.count("DELETE", "upload/")), (addresses, 0));
+
+    assert_eq!(clean(&folder, &CancellationToken::new()).await, (None, BTreeSet::new(), 0));
+    assert_eq!(listed_cancellations(&folder), vec![]);
 }

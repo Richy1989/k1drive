@@ -250,9 +250,10 @@ impl SyncSnapshot {
 }
 
 /// What keeps the folder's changes from going. ONE writer: the plan's task, which writes
-/// it with every plan it publishes, from the hold that is shown (`SyncPlanTask::publish_round`:
-/// `SendingHold::WritesNotAllowed` and `SendingHold::Throttled`, each as the note of its name),
-/// and takes it off when the sync stops (`upload_queue::publish_stopped_queue`).
+/// it with every plan it publishes (`SyncPlanTask::publish_round`), from the hold that is
+/// shown (`upload_queue::decide_queue_note`: `SendingHold::WritesNotAllowed` and
+/// `SendingHold::Throttled`, each as the note of its name), and takes it off when the sync
+/// stops (`upload_queue::publish_stopped_queue`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UploadQueueNote {
     /// The account may not write though its folder is read-write: why.

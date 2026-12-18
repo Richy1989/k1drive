@@ -225,8 +225,7 @@ impl LocalStepTries {
     }
 
     /// Every try is due now, with its count and its reason kept: the user asked for a
-    /// refresh, or the network is back. As `StepMemory::clear_next_tries` for what is
-    /// sent. How many waited.
+    /// refresh. As `StepMemory::clear_next_tries` for what is sent. How many waited.
     pub(crate) fn clear_next_tries(&mut self) -> usize {
         self.tries.values_mut().filter_map(|kept| kept.next_try_at.take()).count()
     }

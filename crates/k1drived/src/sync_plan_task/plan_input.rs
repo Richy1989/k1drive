@@ -105,9 +105,6 @@ pub(crate) struct PlannedRound {
     /// what it gave. Nothing else changes them between the two: the loop that makes the
     /// plan is the loop that settles the steps.
     pub(crate) local_step_tries: LocalStepTries,
-    /// Whether every item that differs was read: when not, more is there than the plan
-    /// was given.
-    pub(crate) is_all_read: bool,
     /// The folder's counts for the bus, of the same reading as the plan.
     pub(crate) item_counts: ItemCounts,
     /// How many changes are unsent and will be sent without the user doing anything, of
@@ -146,7 +143,6 @@ pub(crate) fn plan_round(items: &ItemReader<'_>, facts: &DaemonFacts, drive: &dy
         plan: reading.plan,
         memories: reading.memories,
         local_step_tries,
-        is_all_read: reading.is_all_read,
         item_counts,
         unsent_to_send_count,
         unsent_not_to_send_count,

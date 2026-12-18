@@ -2,15 +2,26 @@
 //! runs its steps and settles what came of each. One per folder, in either access mode
 //! (`docs/design/sync.md` §8).
 //!
-//! **State owned:** the loop, with the steps of the last plan that are not started yet,
-//! the count of events logged since the last listing ended, and the failed tries of the
-//! steps the store keeps no try of — towards the folder, of the rows, towards the cloud
-//! from a row that is not unsent, and a try the store could not be written
-//! ([`LocalStepTries`], which says why they are kept here and not in the store); nothing
-//! a restart must find again: after one, such a step is tried again at once. Everything else has an owner of its own: the steps running
-//! (`RunningSteps`), what holds all sending (`SendingHolds`), whether the cloud is full
-//! (`CloudSpace`), the last plan's answers (`PublishedPlan`) — and the rows and the
-//! step memory, read at each plan.
+//! **State owned:** the loop, and what the loop alone changes. Kept by `run` itself: the
+//! steps of the last plan that are not started yet, the next wake, and when the old
+//! openings of upload sessions were forgotten last. Kept by the task: the steps that ended
+//! and are not settled yet, how many plans were made, the events logged since the last
+//! listing ended, the cleaning of what is left in the cloud while one runs and its next
+//! try, and the uploads `Transfers.Uploads` listed whose end is not told yet
+//! (`upload_queue::listed_uploads::ListedUploads`). And its parts here: the failed tries
+//! of the steps the store keeps no try of — towards the folder, of the rows, towards the
+//! cloud from a row that is not unsent, and a try the store could not be written
+//! ([`LocalStepTries`], which says why they are kept here and not in the store) —, the
+//! first filling ([`FirstFilling`]), whether a pinned file may be missing its content
+//! ([`MissingPinnedFiles`]) and the faults of the plan said ([`PlanFaults`]). Nothing a
+//! restart must find again: after one, such a step is tried again at once.
+//!
+//! Everything else has an owner of its own, which the loop calls at its step of a round:
+//! the steps running (`RunningSteps`), what holds all sending (`SendingHolds`), whether
+//! the cloud is full and when the quota is read next (`CloudSpace`), the last plan's
+//! answers and the marks that turn with them (`PublishedPlan`), the tries of the cleaning
+//! and what one cleaning does (`SessionCancellations`), the queue's status on the bus
+//! (`upload_queue`) — and the rows and the step memory, read at each plan.
 //!
 //! **One round** ([`decide_round`] says which of the three it is):
 //!
@@ -54,9 +65,13 @@
 //!
 //! **What wakes it** (`WakeCause`): a local version written by the mount; a listing's
 //! page written, a listing ended; a step finished; the user's answer; a refresh asked
-//! for; a quota read; what holds all sending changed. And the time: the soonest of the plan's waits until a
+//! for; a quota read; what holds all sending changed; a request record settled; the
+//! cleaning's next try changed. And the time: the soonest of the plan's waits until a
 //! time (the step memory's next tries among them: the plan is told), the end of a
-//! throttle or a timed pause, and the quota's next read.
+//! throttle or a timed pause, the quota's next read (`CloudSpace::find_next_read_try`),
+//! the cleaning's next try, and, while a download waits for space on the disk, a minute
+//! after the plan (`disk_space::SPACE_CHECKED_EVERY`): nothing else says that space was
+//! freed.
 //!
 //! **The stop.** When `stop` comes the loop itself ends its steps and then returns:
 //! `SendingHolds::set_stopping`; `RunningSteps::abort_requests` — the tasks of the steps
@@ -84,13 +99,14 @@
 // test: a_refresh_reads_the_quota_once_and_a_quota_read_by_another_is_not_read_again
 // test: a_refresh_forgets_what_was_not_allowed_and_another_wake_keeps_it
 // test: the_progress_tick_comes_a_second_on_while_a_step_sends_content_and_at_no_other_time
-// test: the_queues_status_is_published_from_the_rows_the_answers_and_the_running_uploads
 // test: the_status_is_published_after_a_plan_and_after_a_settled_round_and_the_marks_once_the_step_is_ended
 // test: the_pinned_files_to_download_are_published_with_the_plan_that_counted_them
 // test: what_a_settlement_wrote_is_announced_and_the_conflicts_counted_again_unless_the_loop_is_stopping
 // test: a_download_that_would_not_leave_the_free_space_kept_is_held_and_said
 // test: the_pool_reaches_its_ceiling_while_there_is_work_beyond_its_slots_and_not_without
 // test: the_folders_above_a_blocked_item_with_a_mark_are_blocked_and_none_above_one_left_here
+// test: an_item_the_plan_answers_more_than_once_has_its_fault_then_its_exclusion_then_its_wait
+// test: the_download_of_a_file_no_pin_holds_is_given_up_and_that_of_a_pinned_one_goes_on
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -101,31 +117,34 @@ use k1drive_dbus::TransferOutcome;
 use k1drive_cloud::CloudDrive;
 use k1drive_cloud::Quota as CloudQuota;
 use k1drive_cloud::transfer_pool::TransferPool;
-use k1drive_tree::{FolderStep, FullListingCause, LocalItemId, PlanFault, Reason, Store, SyncPlan, SyncStep, WaitReason};
+use k1drive_tree::{FolderStep, FullListingCause, LocalItemId, Reason, Store, SyncPlan, SyncStep, WaitReason};
 use tokio_util::sync::CancellationToken;
 
-use crate::sync_parts::published_plan::{decide_is_shown_blocked, ItemAnswer, PublishedPlan};
+use crate::sync_parts::published_plan::{decide_marks_changed, list_shown_blocked, ItemAnswer, PublishedPlan};
 use crate::sync_parts::running_steps::{RunningStep, RunningSteps, StepClass, WithdrawalCause};
 use crate::sync_parts::step_outcome::{StepFailure, StepObstacle, StepOutcome, StepRefusal};
 use crate::sync_parts::sync_plan_wake::{SyncPlanWake, WakeCause};
 use crate::mount::StartCheckFindings;
 use crate::listing::listing_poller::ListingPollHandle;
 use crate::status::activity::Activity;
-use crate::status::snapshot::{UploadQueueNote, SyncStateHandle};
+use crate::status::snapshot::SyncStateHandle;
 use crate::status::transfer_ends::{Direction, TransferEnd, TransferEnds};
-use crate::sync_parts::cloud_space::{CloudSpace, SpaceChange};
+use crate::sync_parts::cloud_space::CloudSpace;
 use crate::cloud_steps::session_cancellations::SessionCancellations;
 use crate::sync_parts::sending_holds::{SendingHold, SendingHolds};
+use crate::upload_queue::listed_uploads::ListedUploads;
+use crate::upload_queue::UploadQueueParts;
 
-/// The first filling of a folder: no event per item shown, one at its start and its end.
+/// Whether a pinned file's download leaves the free space the account keeps on disk.
 pub(crate) mod disk_space;
+/// The first filling of a folder: no event per item shown, one at its start and its end.
 pub(crate) mod first_filling;
 /// The failed tries of the steps towards the folder and of the rows, kept for the run.
 pub(crate) mod local_step_tries;
-/// The uploads listed whose end is not told yet.
-pub(crate) mod listed_uploads;
 /// Whether a pinned file may be missing its content.
 pub(crate) mod missing_pinned_files;
+/// The faults of the plan, each said once, and the full listings they ask for.
+pub(crate) mod plan_faults;
 /// What the daemon tells a plan beside the rows, and what it counts of the plan's reading.
 pub(crate) mod plan_input;
 /// The steps of the rows alone.
@@ -138,9 +157,9 @@ pub(crate) mod step_runners;
 pub(crate) mod step_settlement;
 
 use first_filling::{FirstFilling, FirstFillingFact};
-use listed_uploads::ListedUploads;
 use local_step_tries::{LocalStep, LocalStepTries};
 use missing_pinned_files::MissingPinnedFiles;
+use plan_faults::PlanFaults;
 use plan_input::{DaemonFacts, PlanSettings, PlannedRound};
 use step_choice::StepLimits;
 use step_runners::{RunningFuture, StepRunners};
@@ -171,11 +190,11 @@ pub(crate) struct SyncPlanTaskParts {
     /// Unix seconds: the account's clock.
     pub(crate) clock: Arc<dyn Fn() -> i64 + Send + Sync>,
     /// Reads the account's quota from the cloud (`CloudDrive::read_quota`); `None` when it
-    /// could not be read. Asked when the quota's next read is due
-    /// (`CloudSpace::find_next_read`) and for a refresh the user asked for
-    /// (`WakeCause::RefreshAsked`: the ONE read of a refresh, nobody else reads for it),
-    /// and what it answers is applied by the task (`CloudSpace::apply_quota`). On
-    /// `WakeCause::QuotaRead` it is NOT asked: another read the quota and applied it.
+    /// could not be read. Asked when `CloudSpace::is_own_read_due` says so: the quota's
+    /// next read is due, or a refresh the user asked for (`WakeCause::RefreshAsked`: the
+    /// ONE read of a refresh, nobody else reads for it); what it answers is given to
+    /// `CloudSpace::apply_own_read`. On `WakeCause::QuotaRead` it is NOT asked: another
+    /// read the quota and applied it.
     pub(crate) quota_reader: Arc<dyn Fn() -> RunningFuture<Option<CloudQuota>> + Send + Sync>,
     /// The folder's drive, asked by each plan which names it refuses
     /// (`plan_input::find_name_refusal`).
@@ -217,7 +236,7 @@ pub(crate) struct SyncPlanTaskParts {
     /// not block.
     pub(crate) local_space_kick: Arc<dyn Fn() + Send + Sync>,
     /// Measures what the filesystem the backing directory is on has free for the daemon,
-    /// in bytes (`ItemMount::measure_free_space`); `None` when it cannot be measured.
+    /// in bytes (`ItemMount::free_space_reader`); `None` when it cannot be measured.
     /// Asked each time the downloads of a plan are chosen (`disk_space`).
     pub(crate) free_space_reader: Arc<dyn Fn() -> Option<u64> + Send + Sync>,
     /// Reads how much of that free space the downloads of pinned files leave, in bytes:
@@ -226,15 +245,15 @@ pub(crate) struct SyncPlanTaskParts {
 }
 
 /// How often the bytes of the uploads that run are published while one runs, in seconds
-/// (`SyncPlanTask::publish_queue_status` on the task's tick).
+/// (`upload_queue::publish_queue_status` on the task's tick).
 const UPLOAD_PROGRESS_PUBLISHED_EVERY: i64 = 1;
 
 /// How long after the old openings of upload sessions were forgotten they are forgotten
 /// again, in seconds: once a day.
 const OLD_OPENINGS_FORGOTTEN_EVERY: i64 = 24 * 60 * 60;
 
-/// How long the task waits before it reads again what it could not read: the store for
-/// a plan, the quota that was due. Seconds.
+/// How long the task waits before it reads the store for a plan again after a read that
+/// failed, in seconds. (The quota's own wait is `CloudSpace`'s.)
 const READ_RETRY_WAIT: i64 = 60;
 
 /// The plan's task of one folder. It holds its parts and runs the loop; what each part
@@ -262,27 +281,20 @@ pub(crate) struct SyncPlanTask {
     /// How many plans the loop made in this run: what a step is started with, to tell
     /// whether a plan was made while it ran.
     plan_count: AtomicU64,
-    /// The faults of the last plan: what a fault is said once by.
-    told_faults: std::sync::Mutex<Vec<PlanFault>>,
-    /// The items a full listing was asked for (`PlanFault::FullListingNeeded`) that no
-    /// listing ended for since: none is asked for these again. Emptied when a listing
-    /// ended and the store's request has begun.
-    full_listings_asked: std::sync::Mutex<BTreeSet<LocalItemId>>,
-    /// When the read of the quota that was due failed last, or answered nothing of the
-    /// space, Unix seconds: it is not asked again before `READ_RETRY_WAIT` passed. None
-    /// once a read said something of the space.
-    quota_read_failed_at: std::sync::Mutex<Option<i64>>,
-    /// The task that cancels upload sessions and removes the items uploads left, when one
-    /// was started: one at a time, and awaited by the loop before it returns at a stop.
+    /// The faults of the last plan, each said once, and the full listings asked for them
+    /// (`PlanFaults`). Changed by the loop alone: with each plan, and when a listing ended.
+    plan_faults: std::sync::Mutex<PlanFaults>,
+    /// The task of the cleaning of what is left in the cloud (`SessionCancellations::clean`),
+    /// when one was started: one at a time, and awaited by the loop before it returns at a
+    /// stop.
     session_cancellations_task: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
-    /// The counts of the queue as the task last read and published them: what the tick's
-    /// round, which reads no count, publishes the bytes of the uploads with.
-    queue_counts: std::sync::Mutex<crate::upload_queue::QueueCounts>,
-    /// The uploads `Transfers.Uploads` listed whose end is not told yet.
+    /// The uploads `Transfers.Uploads` listed whose end is not told yet (`ListedUploads`):
+    /// noted as the queue's status is published, taken as their steps are settled or
+    /// aborted. Changed by the loop alone.
     listed_uploads: std::sync::Mutex<ListedUploads>,
-    /// When the soonest next try of what the cleaning task could not get through is due,
-    /// Unix seconds (`CancellationRound::next_try_at` of its last rounds); none when
-    /// nothing waits. Written by that task when it ends, read for the timer.
+    /// When the soonest next try of what the cleaning could not get through is due, Unix
+    /// seconds, as `SessionCancellations::clean` answered last; none when nothing waits.
+    /// Written by the cleaning's task when it ends, read for the timer.
     next_cleaning_try: std::sync::Mutex<Option<i64>>,
 }
 
@@ -349,7 +361,7 @@ pub(crate) fn decide_outcome_of_ended_task(is_cancelled: bool, detail: String) -
 }
 
 /// When the task wakes next only to publish the bytes of the uploads that run
-/// (`SyncPlanTask::publish_queue_status`), Unix seconds: `UPLOAD_PROGRESS_PUBLISHED_EVERY`
+/// (`upload_queue::publish_queue_status`), Unix seconds: `UPLOAD_PROGRESS_PUBLISHED_EVERY`
 /// after `now` while a step of the class `StepClass::Content` runs, else none. A wake at
 /// this time is a round that does not plan: it settles what ended, publishes, and waits
 /// again — unless the plan's own time ([`decide_next_wake`]) was reached too. The loop
@@ -378,7 +390,7 @@ pub(crate) fn decide_next_wake(plan: &SyncPlan, hold_end: Option<i64>, next_quot
 impl SyncPlanTask {
     /// Made by the folder's start (`sync_tasks::start_order::start_sync_tasks`).
     pub fn new(parts: SyncPlanTaskParts) -> Arc<Self> {
-        Arc::new(SyncPlanTask { parts, logged_since_listing_ended: AtomicUsize::new(0), first_filling: FirstFilling::new(), local_step_tries: std::sync::Mutex::new(LocalStepTries::default()), missing_pinned_files: MissingPinnedFiles::new(), ended_steps: std::sync::Mutex::default(), told_faults: std::sync::Mutex::default(), full_listings_asked: std::sync::Mutex::default(), plan_count: AtomicU64::new(0), quota_read_failed_at: std::sync::Mutex::new(None), session_cancellations_task: std::sync::Mutex::new(None), queue_counts: std::sync::Mutex::default(), listed_uploads: std::sync::Mutex::default(), next_cleaning_try: std::sync::Mutex::new(None) })
+        Arc::new(SyncPlanTask { parts, logged_since_listing_ended: AtomicUsize::new(0), first_filling: FirstFilling::new(), local_step_tries: std::sync::Mutex::new(LocalStepTries::default()), missing_pinned_files: MissingPinnedFiles::new(), ended_steps: std::sync::Mutex::default(), plan_faults: std::sync::Mutex::default(), plan_count: AtomicU64::new(0), session_cancellations_task: std::sync::Mutex::new(None), listed_uploads: std::sync::Mutex::default(), next_cleaning_try: std::sync::Mutex::new(None) })
     }
 
     /// Runs the loop until `stop`, then ends its steps as the module's doc says, and
@@ -408,7 +420,7 @@ impl SyncPlanTask {
             let settled = self.settle_steps(ended).await;
             // The one writer of the queue's status: after every round that settled a step, after every plan, and at the tick.
             if has_settled_steps {
-                self.publish_queue_status(true).await;
+                crate::upload_queue::publish_queue_status(&self.upload_queue_parts(), &self.listed_uploads, true).await;
             }
             let mut has_made_plan = false;
             match decide_round(&causes, settled, steps_left_to_start.len()) {
@@ -430,10 +442,10 @@ impl SyncPlanTask {
                             let plan = &round.plan;
                             tracing::debug!("a plan was made of {} items: {} step(s), {} wait(s), {} exclusion(s), {} fault(s)", round.input.items.len(), plan.steps.len(), plan.waits.len(), plan.exclusions.len(), plan.faults.len());
                             self.publish_round(&round, parts.sending_holds.find(now).as_ref()).await;
-                            self.publish_queue_status(true).await;
+                            crate::upload_queue::publish_queue_status(&self.upload_queue_parts(), &self.listed_uploads, true).await;
                             // A read of the quota that was due and failed is tried again after a wait, not at once.
                             // The steps the last plan left are replaced by this plan's.
-                            let next_quota_read = parts.cloud_space.find_next_read().map(|at| if at > now { at } else { now.saturating_add(READ_RETRY_WAIT) });
+                            let next_quota_read = parts.cloud_space.find_next_read_try(now);
                             let next_cleaning_try = *crate::panic::lock(&self.next_cleaning_try);
                             next_wake = decide_next_wake(&round.plan, parts.sending_holds.find_end(now), next_quota_read, next_cleaning_try, now);
                             steps_left_to_start = self.start_steps(round.plan.steps, now);
@@ -468,7 +480,7 @@ impl SyncPlanTask {
                 if !is_tick_alone {
                     break waited;
                 }
-                self.publish_queue_status(false).await;
+                crate::upload_queue::publish_queue_status(&self.upload_queue_parts(), &self.listed_uploads, false).await;
             };
             match waited {
                 Some(given) => causes = given,
@@ -528,18 +540,19 @@ impl SyncPlanTask {
         }
     }
 
-    /// Applies what a wake's causes ask before the plan is made: a read of the quota that
-    /// is due, or that a refresh asks for (`cloud_space::decide_is_quota_read`;
-    /// `quota_reader`, `CloudSpace::apply_quota`, then
-    /// `StepMemory::forget_fitting_space_refusals`; a due one that failed, or said nothing of
-    /// the space, is not asked again before `READ_RETRY_WAIT` passed); a refresh (`WakeCause::RefreshAsked`:
+    /// Applies what a wake's causes ask before the plan is made, each through its owner: a
+    /// read of the quota that is due, or that a refresh asks for
+    /// (`CloudSpace::is_own_read_due`; `quota_reader`, `CloudSpace::apply_own_read`, then
+    /// `StepMemory::forget_fitting_space_refusals` with what it answers free; a due one
+    /// that failed, or said nothing of the space, is not asked again for a minute); a
+    /// refresh (`WakeCause::RefreshAsked`:
     /// what the cloud refused as not allowed may be allowed now,
     /// `StepMemory::forget_refusals_for(&Reason::Forbidden)`, then
     /// `StepMemory::clear_next_tries`, and `LocalStepTries::clear_next_tries` of the
     /// task's own); a listing ended (`SendingHolds::set_listing_ended`, the count of
     /// logged events to 0, and the full listings asked for forgotten once the store's
-    /// request has begun). And, when sending is not held: the upload sessions left to
-    /// cancel and the items uploads left are asked for, off the loop
+    /// request has begun). And, when sending is not held: what is left to clean in the
+    /// cloud is cleaned, off the loop
     /// ([`start_session_cancellations`](Self::start_session_cancellations)).
     async fn apply_wake_causes(self: &Arc<Self>, causes: &BTreeSet<WakeCause>, stop: &CancellationToken) {
         let parts = &self.parts;
@@ -553,13 +566,9 @@ impl SyncPlanTask {
             }
         }
         let is_refresh_asked = causes.contains(&WakeCause::RefreshAsked);
-        let last_failed_read_at = *crate::panic::lock(&self.quota_read_failed_at);
-        if crate::sync_parts::cloud_space::decide_is_quota_read(is_refresh_asked, parts.cloud_space.find_next_read(), last_failed_read_at, READ_RETRY_WAIT, now) {
-            let change = (parts.quota_reader)().await.map(|quota| parts.cloud_space.apply_quota(&quota, now));
-            // A read that says nothing of the space leaves the read due, as one that failed: neither is asked again at once.
-            let is_space_known = change.is_some_and(|change| change != SpaceChange::NotKnown);
-            *crate::panic::lock(&self.quota_read_failed_at) = (!is_space_known).then_some(now);
-            if let Some(SpaceChange::HasSpace { free_space, .. }) = change {
+        if parts.cloud_space.is_own_read_due(is_refresh_asked, now) {
+            let quota = (parts.quota_reader)().await;
+            if let Some(free_space) = parts.cloud_space.apply_own_read(quota.as_ref(), now) {
                 if let Err(error) = parts.store.call(move |store| store.step_memory().forget_fitting_space_refusals(free_space)).await {
                     tracing::warn!("cannot forget the refusals for lack of space that fit now: {error}");
                 }
@@ -580,8 +589,7 @@ impl SyncPlanTask {
             self.logged_since_listing_ended.store(0, Ordering::SeqCst);
             // A request the store still keeps has not begun: the listing that ended is not the one asked for.
             match parts.store.read_items(|items| items.is_full_listing_requested()).await {
-                Ok(false) => crate::panic::lock(&self.full_listings_asked).clear(),
-                Ok(true) => {}
+                Ok(is_full_listing_requested) => crate::panic::lock(&self.plan_faults).note_listing_ended(is_full_listing_requested),
                 Err(error) => tracing::warn!("cannot read whether a full listing is asked for: {error}"),
             }
         }
@@ -607,93 +615,41 @@ impl SyncPlanTask {
     async fn give_up_unpinned_downloads(&self) {
         let parts = &self.parts;
         let downloads: Vec<LocalItemId> = parts.running_steps.list_steps().into_iter().filter(|step| step.class == StepClass::Download).map(|step| step.item).collect();
-        if !downloads.is_empty() {
-            let read = move |items: &k1drive_tree::ItemReader<'_>| {
-                let mut unpinned = BTreeSet::new();
-                for item in downloads {
-                    if !items.is_pinned(item)? {
-                        unpinned.insert(item);
-                    }
+        match read_unpinned_downloads(&parts.store, downloads).await {
+            Ok(unpinned) => {
+                let given_up = parts.running_steps.withdraw_downloads(&unpinned, WithdrawalCause::PinTakenOff);
+                if !given_up.is_empty() {
+                    tracing::info!("{}: {} download(s) of files no pin holds any more are given up", parts.folder.display(), given_up.len());
                 }
-                Ok(unpinned)
-            };
-            match parts.store.read_items(read).await {
-                Ok(unpinned) => {
-                    let given_up = parts.running_steps.withdraw_downloads(&unpinned, WithdrawalCause::PinTakenOff);
-                    if !given_up.is_empty() {
-                        tracing::info!("{}: {} download(s) of files no pin holds any more are given up", parts.folder.display(), given_up.len());
-                    }
-                }
-                Err(error) => tracing::warn!("cannot read which downloads of {} a pin still holds: {error}", parts.folder.display()),
             }
+            Err(error) => tracing::warn!("cannot read which downloads of {} a pin still holds: {error}", parts.folder.display()),
         }
         (parts.step_runners.forget_unpinned_unfinished_files)().await;
     }
 
-    /// Cancels the upload sessions left to cancel, removes the items uploads left with
-    /// other content and settles the requests whose answer was never committed
-    /// (`SessionCancellations::cancel_sessions`, `remove_mismatched_items`,
-    /// `settle_request_records`; a record settled wakes the plan,
-    /// `WakeCause::RequestRecordSettled`),
-    /// as a task of its own, one at a time: the loop waits for none of these requests.
-    /// It asks one of each at a time, and goes on until both lists are empty, `stop` came,
-    /// sending is held, or a round got nothing through: what is left then is asked for
-    /// with the next plan. It hears `stop` between two requests, and `run` awaits its end
-    /// before it returns: nothing of it is sent or written after the folder's sync
+    /// Runs a cleaning of what is left in the cloud (`SessionCancellations::clean`: the
+    /// upload sessions left to cancel, the items uploads left with other content, the
+    /// requests whose answer was never committed) as a task of its own, one at a time: the
+    /// loop waits for none of its requests. None starts once `stop` came, while sending is
+    /// held, or while one runs. What it answers is the cleaning's next try, which the timer
+    /// takes; when that time is another than it was, the plan is made again
+    /// (`WakeCause::NextCleaningTryChanged`) so that the timer is set with it. `run` awaits
+    /// its end before it returns: nothing of it is sent or written after the folder's sync
     /// stopped.
     fn start_session_cancellations(self: &Arc<Self>, stop: &CancellationToken) {
-        let is_held = |task: &Self| task.parts.sending_holds.is_held(StepClass::Metadata, (task.parts.clock)());
+        let parts = &self.parts;
         let mut kept_task = crate::panic::lock(&self.session_cancellations_task);
-        if stop.is_cancelled() || is_held(self) || kept_task.as_ref().is_some_and(|task| !task.is_finished()) {
+        if stop.is_cancelled() || parts.sending_holds.is_held(StepClass::Metadata, (parts.clock)()) || kept_task.as_ref().is_some_and(|task| !task.is_finished()) {
             return;
         }
         let (task, stop) = (Arc::clone(self), stop.clone());
         *kept_task = Some(crate::task_start::task(async move {
-            let cancellations = &task.parts.session_cancellations;
-            // The next try of each kind, as its last round answered it.
-            let mut next_tries: [Option<i64>; 3] = [None; 3];
-            while !stop.is_cancelled() && !is_held(&task) {
-                let read = |items: &k1drive_tree::ItemReader<'_>| Ok((!items.list_upload_session_cancellations(1)?.is_empty(), !items.list_mismatched_item_removals(1)?.is_empty(), !items.list_request_records(1)?.is_empty()));
-                let (has_cancellation, has_removal, has_request_record) = match task.parts.store.read_items(read).await {
-                    Ok(left) => left,
-                    Err(error) => {
-                        tracing::warn!("cannot read what uploads left to cancel and to remove: {error}");
-                        break;
-                    }
-                };
-                // One of each at a time, so that the stop is heard between two requests. What failed waits for its next try and is passed over by `SessionCancellations`, which keeps the tries: a round that gets nothing through ends this task, and a later plan starts it again.
-                let mut ask = async |is_asked: bool, kind: usize| {
-                    if !is_asked || stop.is_cancelled() {
-                        return false;
-                    }
-                    let round = match kind {
-                        0 => cancellations.cancel_sessions(1).await,
-                        1 => cancellations.remove_mismatched_items(1).await,
-                        _ => cancellations.settle_request_records(1).await,
-                    };
-                    next_tries[kind] = round.next_try_at;
-                    // A record the cloud refuses to be read for: the listing brings what became of its request.
-                    if round.left_to_listing_count > 0 {
-                        task.parts.poll.refresh();
-                    }
-                    round.done_count > 0
-                };
-                let is_cancelled = ask(has_cancellation, 0).await;
-                let is_removed = ask(has_removal, 1).await;
-                // A request whose answer was never committed is settled by reading the cloud: its item and its destination are busy to the plan until then, so the plan is made again once one is.
-                let is_settled = ask(has_request_record, 2).await;
-                if is_settled {
-                    task.parts.sync_plan_wake.wake(WakeCause::RequestRecordSettled);
-                }
-                if !is_cancelled && !is_removed && !is_settled {
-                    break;
-                }
-            }
+            let parts = &task.parts;
+            let next_cleaning_try = parts.session_cancellations.clean(&parts.sending_holds, &parts.sync_plan_wake, || parts.poll.refresh(), &stop).await;
             // What could not be got through is tried again at its time: the timer takes it with the next plan, which is made now when the time is another than it was set with.
-            let next_cleaning_try = next_tries.into_iter().flatten().min();
             let is_changed = std::mem::replace(&mut *crate::panic::lock(&task.next_cleaning_try), next_cleaning_try) != next_cleaning_try;
             if is_changed && next_cleaning_try.is_some() {
-                task.parts.sync_plan_wake.wake(WakeCause::NextCleaningTryChanged);
+                parts.sync_plan_wake.wake(WakeCause::NextCleaningTryChanged);
             }
         }));
     }
@@ -709,47 +665,13 @@ impl SyncPlanTask {
         }
     }
 
-    /// Publishes what the properties of the bus say of the queue
-    /// (`upload_queue::publish_queue_status`), from ONE `Store::read_items` with the
-    /// published answers and the running steps taken before it
-    /// (`upload_queue::read_queue_totals`, `count_queue`, `read_running_upload_paths`,
-    /// `describe_running_uploads`), `read_queue_conditions` taken before the read too.
-    /// With `is_counts_read` false only the bytes of the running uploads are published,
-    /// with the counts as they were last read: the tick's round, which reads no row but
-    /// the paths of the uploads. The task is the ONE writer of these fields. Called by
-    /// the loop after every plan it published, after every round in which a step was
-    /// settled, and at the tick ([`decide_progress_tick`]); a read that fails is a warning
-    /// and publishes nothing.
-    async fn publish_queue_status(&self, is_counts_read: bool) {
+    /// The parts the queue's status is published from and into
+    /// (`upload_queue::publish_queue_status`), now: the task's own. It publishes with every
+    /// plan, after every round in which a step was settled, and at the tick
+    /// ([`decide_progress_tick`]), and is the ONE publisher of these fields.
+    fn upload_queue_parts(&self) -> UploadQueueParts<'_> {
         let parts = &self.parts;
-        let conditions = crate::upload_queue::read_queue_conditions(&parts.sending_holds, &parts.cloud_space, (parts.clock)());
-        let answers = parts.published_plan.list_answers();
-        let running = parts.running_steps.list_steps();
-        let read = {
-            let running = running.clone();
-            move |items: &k1drive_tree::ItemReader<'_>| {
-                let totals = if is_counts_read { Some(crate::upload_queue::read_queue_totals(items, &answers, &running)?) } else { None };
-                Ok((totals, crate::upload_queue::read_running_upload_paths(items, &running)?))
-            }
-        };
-        let (totals, upload_paths) = match parts.store.read_items(read).await {
-            Ok(read) => read,
-            Err(error) => {
-                tracing::warn!("cannot read the upload queue of {}: {error}", parts.folder.display());
-                return;
-            }
-        };
-        let counts = {
-            let mut queue_counts = crate::panic::lock(&self.queue_counts);
-            if let Some(totals) = totals {
-                *queue_counts = crate::upload_queue::count_queue(&totals, &conditions);
-            }
-            *queue_counts
-        };
-        // The bytes are those the steps said before the read: a step that began since is published with the next round.
-        let uploads = crate::upload_queue::describe_running_uploads(&running, &upload_paths, &parts.folder);
-        crate::panic::lock(&self.listed_uploads).note(&uploads, &running);
-        crate::upload_queue::publish_queue_status(&parts.state, counts, uploads, conditions.is_cloud_full);
+        UploadQueueParts { store: &parts.store, state: &parts.state, sending_holds: &parts.sending_holds, cloud_space: &parts.cloud_space, published_plan: &parts.published_plan, running_steps: &parts.running_steps, folder: &parts.folder, now: (parts.clock)() }
     }
 
     /// Announces what a round's settlement wrote and changed: each event written
@@ -1081,38 +1003,29 @@ impl SyncPlanTask {
         SettledSteps { has_change, is_plan_made_since_start }
     }
 
-    /// Publishes what a plan answered: the answers per item (`PublishedPlan::publish`),
-    /// the folder's counts (`PlannedRound::item_counts`, of the plan's own reading), the
-    /// pinned files still to download (`PinnedFilesReading::find_total`, of the same) and
-    /// note on the bus (through `state`), the faults of the plan in the journal, each
-    /// once. The task is the one owner of the note (`UploadQueueStatus::note`): it writes it
-    /// with every plan, also to none, and nobody else may. For
-    /// `PlanFault::FullListingNeeded` the store is asked for a full listing
-    /// (`ItemStore::request_full_listing`) and then the poller for a cycle
+    /// Publishes what a plan answered: the answers per item (`describe_plan_answers`,
+    /// `PublishedPlan::publish`), the marks that turned with them
+    /// (`published_plan::decide_marks_changed`, and the directories above the items shown
+    /// blocked, `list_shown_blocked`, `find_directories_above_blocked`,
+    /// `PublishedPlan::publish_blocked_below`), the folder's counts
+    /// (`PlannedRound::item_counts`, of the plan's own reading), the pinned files still to
+    /// download (`PinnedFilesReading::find_total`, of the same) and the note
+    /// (`upload_queue::decide_queue_note`) on the bus, in ONE update of `state`; the faults
+    /// of the plan in the journal, each once (`PlanFaults::note_plan`). The task is the one
+    /// owner of the note (`UploadQueueStatus::note`): it writes it with every plan, also to
+    /// none, and nobody else may. For `PlanFault::FullListingNeeded` the store is asked for
+    /// a full listing (`ItemStore::request_full_listing`) and then the poller for a cycle
     /// (`ListingPollHandle::refresh_after_full_listing_request`): once per item until a
-    /// listing asked for it ended, and again when the request failed.
+    /// listing asked for it ended, and again when the request failed
+    /// (`PlanFaults::list_full_listings_to_ask`).
     async fn publish_round(&self, round: &PlannedRound, hold: Option<&SendingHold>) {
         let parts = &self.parts;
         let plan = &round.plan;
-        let mut answers = BTreeMap::new();
-        answers.extend(plan.steps.iter().map(|step| (step.local_item_id(), ItemAnswer::Planned(step_choice::decide_step_class(step)))));
-        answers.extend(plan.waits.iter().map(|wait| (wait.item, ItemAnswer::Waiting(wait.reason.clone()))));
-        answers.extend(plan.exclusions.iter().map(|exclusion| (exclusion.item, ItemAnswer::Excluded(exclusion.reason))));
-        answers.extend(plan.faults.iter().map(|fault| (fault.local_item_id(), ItemAnswer::Fault(fault.clone()))));
+        let answers = describe_plan_answers(plan);
         // What the mark of an item is answered from changes with the answers: the items whose answer turned to or from "blocked" are said to whoever watches the folder.
-        let has_refusal_for_good = |item: &LocalItemId| round.memories.get(item).is_some_and(|memory| memory.refusal.is_some());
-        let answers_before = parts.published_plan.list_answers();
-        let mut marks_changed: Vec<LocalItemId> = answers_before
-            .keys()
-            .chain(answers.keys())
-            .copied()
-            .collect::<BTreeSet<LocalItemId>>()
-            .into_iter()
-            .filter(|item| decide_is_shown_blocked(answers_before.get(item), has_refusal_for_good(item)) != decide_is_shown_blocked(answers.get(item), has_refusal_for_good(item)))
-            .collect();
+        let mut marks_changed = decide_marks_changed(&parts.published_plan.list_answers(), &answers, &round.memories);
         // And a folder's mark says "blocked" by what is below it: the directories above a blocked item turn with it.
-        let blocked: Vec<LocalItemId> = answers.keys().chain(round.memories.keys()).copied().collect::<BTreeSet<LocalItemId>>().into_iter().filter(|item| decide_is_shown_blocked(answers.get(item), has_refusal_for_good(item))).collect();
-        if let Some(blocked_below) = find_directories_above_blocked(&parts.store, blocked).await {
+        if let Some(blocked_below) = find_directories_above_blocked(&parts.store, list_shown_blocked(&answers, &round.memories)).await {
             marks_changed.extend(parts.published_plan.publish_blocked_below(blocked_below));
         }
         parts.published_plan.publish(answers);
@@ -1122,11 +1035,7 @@ impl SyncPlanTask {
         }
         (parts.unsent_count_report)(round.unsent_to_send_count);
 
-        let note = match hold {
-            Some(SendingHold::Throttled { until }) => Some(UploadQueueNote::Throttled(*until)),
-            Some(SendingHold::WritesNotAllowed { reason }) => Some(UploadQueueNote::WritesNotAllowed(reason.clone())),
-            Some(SendingHold::Stopping | SendingHold::SignedOut | SendingHold::FolderReadOnly | SendingHold::Paused { .. } | SendingHold::Unreachable | SendingHold::FirstListingNotEnded) | None => None,
-        };
+        let note = crate::upload_queue::decide_queue_note(hold);
         let counts = round.item_counts;
         parts.state.update_if_changed(|state| {
             // A reading that did not ask the reader of pinned files knows nothing anew: the count stays.
@@ -1140,20 +1049,15 @@ impl SyncPlanTask {
         });
 
         // Each fault once: not one the plan before answered too.
-        let new_faults: Vec<PlanFault> = {
-            let mut told_faults = crate::panic::lock(&self.told_faults);
-            let new_faults = plan.faults.iter().filter(|fault| !told_faults.contains(fault)).cloned().collect();
-            told_faults.clone_from(&plan.faults);
-            new_faults
-        };
+        let new_faults = crate::panic::lock(&self.plan_faults).note_plan(&plan.faults);
         for fault in new_faults {
             tracing::warn!("the sync plan of {} is at fault: {fault:?}", parts.folder.display());
         }
-        let asked = crate::panic::lock(&self.full_listings_asked).clone();
-        for item in plan.faults.iter().filter_map(|fault| if let PlanFault::FullListingNeeded(item) = fault { Some(*item) } else { None }).filter(|item| !asked.contains(item)) {
+        let to_ask = crate::panic::lock(&self.plan_faults).list_full_listings_to_ask(&plan.faults);
+        for item in to_ask {
             match parts.store.call(move |store| store.item_store().request_full_listing(FullListingCause::PlanFault(item))).await {
                 Ok(()) => {
-                    crate::panic::lock(&self.full_listings_asked).insert(item);
+                    crate::panic::lock(&self.plan_faults).note_full_listing_asked(item);
                     parts.poll.refresh_after_full_listing_request();
                 }
                 // Not kept as asked: the next plan that answers the fault asks again.
@@ -1163,6 +1067,36 @@ impl SyncPlanTask {
     }
 }
 
+/// What `plan` answers for each item: a planned step's class
+/// (`step_choice::decide_step_class`), a wait, an exclusion, a fault. An item with more
+/// than one answer has the last of these: a fault over an exclusion, an exclusion over a
+/// wait, a wait over a step. Pure.
+fn describe_plan_answers(plan: &SyncPlan) -> BTreeMap<LocalItemId, ItemAnswer> {
+    let mut answers = BTreeMap::new();
+    answers.extend(plan.steps.iter().map(|step| (step.local_item_id(), ItemAnswer::Planned(step_choice::decide_step_class(step)))));
+    answers.extend(plan.waits.iter().map(|wait| (wait.item, ItemAnswer::Waiting(wait.reason.clone()))));
+    answers.extend(plan.exclusions.iter().map(|exclusion| (exclusion.item, ItemAnswer::Excluded(exclusion.reason))));
+    answers.extend(plan.faults.iter().map(|fault| (fault.local_item_id(), ItemAnswer::Fault(fault.clone()))));
+    answers
+}
+
+/// Which of `downloads`, the items of the running downloads, no pin holds any more, in one
+/// read of the rows (`ItemReader::is_pinned`); none read for none running.
+async fn read_unpinned_downloads(store: &Store, downloads: Vec<LocalItemId>) -> Result<BTreeSet<LocalItemId>, k1drive_tree::TreeError> {
+    if downloads.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let read = move |items: &k1drive_tree::ItemReader<'_>| {
+        let mut unpinned = BTreeSet::new();
+        for item in downloads {
+            if !items.is_pinned(item)? {
+                unpinned.insert(item);
+            }
+        }
+        Ok(unpinned)
+    };
+    store.read_items(read).await
+}
 
 /// The directories above each of `blocked` that the folder shows, is unsent and is not left
 /// here — what a sync mark is shown on (`decide_sync_mark`) —, in one read of the rows; none

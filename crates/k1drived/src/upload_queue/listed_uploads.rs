@@ -3,11 +3,13 @@
 //! aborts them.
 //!
 //! **State owned:** of each such upload, its id (the step's number), its item and the full
-//! path it was listed with last. Changed by the plan's loop alone: noted as the queue's
-//! status is published (`SyncPlanTask::publish_queue_status`), taken as the step is settled
-//! (`SyncPlanTask::settle_steps`) or aborted by a stop. An upload the list drops before its
-//! end — its file removed here while it is sent, which leaves the row no path — keeps its
-//! entry, so its end is told all the same; one never listed has none, and ends unsaid.
+//! path it was listed with last. Held by the plan's task and changed by its loop alone:
+//! noted as the queue's status is published (`upload_queue::publish_queue_status`), taken
+//! as the step is settled (`SyncPlanTask::settle_steps`) or aborted by a stop
+//! (`SyncPlanTask::abort_steps`). It is here, beside the one writer of `Transfers.Uploads`,
+//! because that writer notes it. An upload the list drops before its end — its file
+//! removed here while it is sent, which leaves the row no path — keeps its entry, so its
+//! end is told all the same; one never listed has none, and ends unsaid.
 //!
 //! **Tested without the rest:**
 // test: an_upload_listed_once_is_taken_once_under_the_path_it_was_listed_with_last

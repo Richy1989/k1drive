@@ -4,14 +4,12 @@
 
 use std::sync::Mutex;
 
-use k1drive_cloud::QuotaState;
 use k1drive_tree::{ActivityKind, ActivityRow, ConflictRow, PinnedDownloadTotal};
 
 use super::*;
 use crate::mount::item_fixture::ItemFixture;
 use crate::cloud_steps::lost_answers::LostAnswers;
 use crate::status::snapshot::{DiskSpaceShortage, UploadQueueStatus, SyncSnapshot};
-use k1drive_dbus::rows::Transfer;
 
 /// A call of the task's announcer of marks: the items, and whether a step ran for any of
 /// them when it was called.
@@ -118,6 +116,11 @@ impl TaskFixture {
         self.state.get().upload_queue
     }
 
+    /// Publishes the queue's status as the loop does, with the task's parts.
+    fn publish_queue_status(&self, is_counts_read: bool) {
+        self.fixture.runtime().block_on(crate::upload_queue::publish_queue_status(&self.task.upload_queue_parts(), &self.task.listed_uploads, is_counts_read));
+    }
+
     /// Waits until what the task published says `is_reached`: the state is watched, no
     /// time is waited for. A minute bounds a test that would hang.
     async fn wait_for_state(&self, what: &str, is_reached: impl Fn(&SyncSnapshot) -> bool) {
@@ -173,7 +176,7 @@ fn an_upload_that_was_listed_is_told_ended_as_its_step_is_settled() {
     let settle = |outcome| settle_as(fixture.versions_of(file), outcome);
 
     assert!(fixture.running_steps.begin(TaskFixture::running_step(file, StepClass::Content, 2, 5)));
-    run.block_on(task.publish_queue_status(true));
+    task_fixture.publish_queue_status(true);
     let listed = task_fixture.upload_queue().uploads;
     settle(StepOutcome::NotRun(StepObstacle::OpenForWriting));
     let told = TransferEnd { direction: Direction::Upload, id: listed[0].id, path: listed[0].path.clone(), outcome: k1drive_dbus::TransferOutcome::Retry, reason: Reason::OpenForWriting.to_string() };
@@ -187,14 +190,14 @@ fn an_upload_that_was_listed_is_told_ended_as_its_step_is_settled() {
 
     // Listed, renamed, then removed while it is sent: the list drops it, its end still comes.
     assert!(fixture.running_steps.begin(TaskFixture::running_step(file, StepClass::Content, 1, 5)));
-    run.block_on(task.publish_queue_status(true));
+    task_fixture.publish_queue_status(true);
     fixture.move_here(file, "renamed.txt");
-    run.block_on(task.publish_queue_status(true));
+    task_fixture.publish_queue_status(true);
     let renamed = task_fixture.upload_queue().uploads;
     assert_eq!(renamed.iter().map(|upload| upload.path.clone()).collect::<Vec<_>>(), [fixture.disk_path("renamed.txt").display().to_string()]);
     let versions = fixture.versions_of(file);
     fixture.remove_here(file);
-    run.block_on(task.publish_queue_status(true));
+    task_fixture.publish_queue_status(true);
     assert_eq!(task_fixture.upload_queue().uploads, [], "a file gone has no path to list");
     settle_as(versions, StepOutcome::NotRun(StepObstacle::SendingStopped));
     let told = ends.try_recv().expect("the end of what was listed");
@@ -212,7 +215,7 @@ fn the_upload_of_a_listed_step_a_stop_aborts_is_told_stopped_once() {
     let (listed, unlisted) = (fixture.make_own_file("listed.txt", b"12345").local_item_id, fixture.make_own_file("unlisted.txt", b"12").local_item_id);
     let mut ends = task_fixture.transfer_ends.subscribe();
     assert!(fixture.running_steps.begin(TaskFixture::running_step(listed, StepClass::Content, 2, 5)));
-    run.block_on(task.publish_queue_status(true));
+    task_fixture.publish_queue_status(true);
     let upload = task_fixture.upload_queue().uploads[0].clone();
     assert!(fixture.running_steps.begin(TaskFixture::running_step(unlisted, StepClass::Content, 0, 2)));
 
@@ -225,45 +228,6 @@ fn the_upload_of_a_listed_step_a_stop_aborts_is_told_stopped_once() {
     let ended = EndedStep { step: SyncStep::Cloud(k1drive_tree::CloudStep::SendContent { item: fixture.versions_of(listed) }), outcome: StepOutcome::NotRun(StepObstacle::SendingStopped), plan_count_at_start: 0 };
     run.block_on(task.settle_steps(vec![ended]));
     assert!(ends.try_recv().is_err(), "told once");
-}
-
-#[test]
-fn the_queues_status_is_published_from_the_rows_the_answers_and_the_running_uploads() {
-    let task_fixture = TaskFixture::new();
-    let (fixture, task) = (&task_fixture.fixture, &task_fixture.task);
-    let run = fixture.runtime();
-    let first = fixture.make_own_file("first.txt", b"12345").local_item_id;
-    assert_eq!(task_fixture.upload_queue(), UploadQueueStatus::default(), "nothing is published before the task publishes");
-
-    run.block_on(task.publish_queue_status(true));
-    let published = task_fixture.upload_queue();
-    assert_eq!((published.pending_count, published.pending_bytes, published.uploads.clone()), (1, 5, vec![]), "the store's count, with no plan made yet");
-
-    // An upload runs: its bytes are published under its step's number and the file's full path.
-    assert!(fixture.running_steps.begin(TaskFixture::running_step(first, StepClass::Content, 2, 5)));
-    let number = fixture.running_steps.list_steps()[0].id;
-    let upload = |done| Transfer { id: number, path: fixture.disk_path("first.txt").display().to_string(), done, total: 5 };
-    run.block_on(task.publish_queue_status(true));
-    assert_eq!(task_fixture.upload_queue().uploads, [upload(2)]);
-
-    // The tick: the bytes of the uploads alone, the counts as they were last read.
-    fixture.make_own_file("second.txt", b"123");
-    fixture.running_steps.tell_progress(first, 4, 5);
-    run.block_on(task.publish_queue_status(false));
-    let published = task_fixture.upload_queue();
-    assert_eq!((published.pending_count, published.pending_bytes), (1, 5), "no count is read at the tick");
-    assert_eq!(published.uploads, [upload(4)]);
-    // The next round that reads the counts says the file made since.
-    fixture.running_steps.end(first);
-    run.block_on(task.publish_queue_status(true));
-    let published = task_fixture.upload_queue();
-    assert_eq!((published.pending_count, published.pending_bytes, published.uploads), (2, 8, vec![]));
-
-    // Whether the cloud is full is published with them.
-    assert!(!task_fixture.upload_queue().quota_full);
-    fixture.cloud_space.apply_quota(&CloudQuota { total: 10, used: 10, remaining: Some(0), state: QuotaState::Exceeded }, (task.parts.clock)());
-    run.block_on(task.publish_queue_status(false));
-    assert!(task_fixture.upload_queue().quota_full);
 }
 
 #[test]
@@ -536,4 +500,49 @@ async fn the_pool_reaches_its_ceiling_while_there_is_work_beyond_its_slots_and_n
         download_files(&pool, START).await;
     }
     assert_eq!(pool.size(), START, "nothing ever waited for a slot");
+}
+
+/// An item the plan answers more than once has the last answer: a fault over an
+/// exclusion, an exclusion over a wait, a wait over a step; one with a step alone has its
+/// step's class.
+#[test]
+fn an_item_the_plan_answers_more_than_once_has_its_fault_then_its_exclusion_then_its_wait() {
+    let fixture = ItemFixture::new();
+    let [stepped, waited, excluded, faulted] = ["a", "b", "c", "d"].map(|name| fixture.make_own_file(name, b"x").local_item_id);
+    let step = |item| SyncStep::Cloud(k1drive_tree::CloudStep::SendContent { item: fixture.versions_of(item) });
+    let wait = |item| k1drive_tree::ItemWait { item, reason: WaitReason::RunningStep };
+    let exclusion = |item| k1drive_tree::ItemExclusion { item, reason: k1drive_tree::ExclusionReason::NameIgnored };
+    let fault = k1drive_tree::PlanFault::RowAgainstRules(faulted);
+    let plan = SyncPlan {
+        steps: vec![step(stepped), step(waited), step(excluded), step(faulted)],
+        waits: vec![wait(waited), wait(excluded), wait(faulted)],
+        exclusions: vec![exclusion(excluded), exclusion(faulted)],
+        faults: vec![fault.clone()],
+    };
+    let answers = BTreeMap::from([
+        (stepped, ItemAnswer::Planned(StepClass::Content)),
+        (waited, ItemAnswer::Waiting(WaitReason::RunningStep)),
+        (excluded, ItemAnswer::Excluded(k1drive_tree::ExclusionReason::NameIgnored)),
+        (faulted, ItemAnswer::Fault(fault)),
+    ]);
+    assert_eq!(describe_plan_answers(&plan), answers);
+}
+
+/// A round that makes a plan first gives up the downloads of the files no pin holds any
+/// more; the download of a pinned file goes on.
+#[test]
+fn the_download_of_a_file_no_pin_holds_is_given_up_and_that_of_a_pinned_one_goes_on() {
+    let task_fixture = TaskFixture::new();
+    let (fixture, task) = (&task_fixture.fixture, &task_fixture.task);
+    let directory = fixture.show_cloud_directory("kept");
+    let pinned = fixture.show_cloud_file("kept/a.txt", b"theirs").local_item_id;
+    let unpinned = fixture.show_cloud_file("b.txt", b"theirs too").local_item_id;
+    let cloud_id = directory.cloud_item.as_ref().expect("bound").item_id.as_str().to_owned();
+    fixture.write_rows(move |store| store.set_pin(&cloud_id, true));
+    for item in [pinned, unpinned] {
+        assert!(fixture.running_steps.begin(TaskFixture::running_step(item, StepClass::Download, 0, 6)));
+    }
+    let withdrawal = |item| *fixture.running_steps.watch_withdrawal(item).expect("its step runs").borrow();
+    fixture.runtime().block_on(task.give_up_unpinned_downloads());
+    assert_eq!((withdrawal(unpinned), withdrawal(pinned)), (Some(WithdrawalCause::PinTakenOff), None));
 }

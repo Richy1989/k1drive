@@ -287,8 +287,9 @@ impl RunningSteps {
     /// to the landing it has begun (`ItemDownloader::download_and_land`). The step runs
     /// on until it is settled with what its download answers. A download told once is not
     /// told again: the items it was told to now, in their order. Called by the plan's
-    /// loop for the files no pin holds any more (`WithdrawalCause::PinTakenOff`), and by
-    /// the stop ([`abort_requests`](Self::abort_requests)).
+    /// loop for the files no pin holds any more (`WithdrawalCause::PinTakenOff`); the stop
+    /// withdraws every download by the same rule in
+    /// [`abort_requests`](Self::abort_requests).
     pub(crate) fn withdraw_downloads(&self, items: &BTreeSet<LocalItemId>, cause: WithdrawalCause) -> Vec<LocalItemId> {
         withdraw(crate::panic::lock(&self.steps).by_item.values(), |item| items.contains(&item), cause)
     }

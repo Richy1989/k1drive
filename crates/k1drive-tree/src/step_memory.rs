@@ -410,7 +410,7 @@ impl StepMemory<'_> {
     }
 
     /// Every item that waits until a time is due now, with its count and its reason kept:
-    /// the user asked for a refresh, or the network is back. How many.
+    /// the user asked for a refresh, or the account signed in again. How many.
     pub fn clear_next_tries(&mut self) -> Result<usize, TreeError> {
         self.write(|tx| clear_next_tries(tx))
     }

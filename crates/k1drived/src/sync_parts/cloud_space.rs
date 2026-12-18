@@ -1,17 +1,19 @@
 //! Whether the cloud is full, as the plan is told and as a refusal for lack of space is
 //! read.
 //!
-//! **State owned:** whether the account's cloud is full, and when the quota is read
-//! next while it is. Changed by a quota read and by a refusal for lack of space, through
-//! the functions here;
-//! what waits for space per file is the step memory's (`SpaceRefusal`), not kept here.
+//! **State owned:** whether the account's cloud is full, when the quota is read next
+//! while it is, and when the plan's task's own read of it failed last. Changed by a quota
+//! read and by a refusal for lack of space, through the functions here; the last only by
+//! the plan's task's own read (`CloudSpace::apply_own_read`). What waits for space per
+//! file is the step memory's (`SpaceRefusal`), not kept here.
 //! It is the ONE owner of "the cloud is full": the plan is given it as a value, an upload
 //! asks it between two parts, the bus reads it. It is not kept across a restart: the
 //! folder's start reads the quota once before the first plan (`sync_tasks::start_order`).
 //!
 //! **Answers for:** the plan's `is_cloud_full`; what is not sent: content, while
 //! the cloud is full, moves and removals going on (`docs/design/writes.md` §4.7);
-//! `UploadQueue.QuotaFull`.
+//! `UploadQueue.QuotaFull`; when the plan's task reads the quota itself
+//! (`CloudSpace::is_own_read_due`) and wakes for it (`CloudSpace::find_next_read_try`).
 //!
 //! **Tested without the rest** (`refuse_for_space` over wiremock directly; no fixture):
 // test: a_quota_that_says_exceeded_or_less_than_a_mebibyte_left_is_full
@@ -20,6 +22,8 @@
 // test: a_507_with_no_space_left_makes_cloud_full
 // test: a_quota_read_with_space_again_ends_full_and_says_how_much_is_free
 // test: a_refresh_reads_the_quota_and_a_due_read_waits_after_one_that_failed
+// test: an_own_read_that_failed_holds_a_due_read_a_minute_and_a_refresh_reads_at_once
+// test: an_own_read_with_space_answers_what_is_free_and_ends_the_wait
 // test: a_507_whose_quota_cannot_be_read_counts_as_a_full_cloud
 // test: a_quota_read_less_than_ten_seconds_ago_answers_another_507
 // test: what_is_free_is_what_the_last_quota_applied_said_less_what_went_up_since
@@ -31,18 +35,16 @@ use k1drive_cloud::{CloudDrive, Quota as CloudQuota, QuotaState};
 use crate::account::quota::Quota;
 use crate::sync_parts::step_outcome::StepRefusal;
 
-/// What a quota read changed.
+/// What a quota read says of the space.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SpaceChange {
     /// The read says nothing of the space: nothing changed.
     NotKnown,
-    /// The cloud is full from now on.
-    BecameFull,
-    /// The cloud is full, as before.
-    StillFull,
+    /// The cloud is full.
+    Full,
     /// The cloud has `free_space` bytes free: what waited for space is asked again
     /// (`StepMemory::forget_fitting_space_refusals`).
-    HasSpace { free_space: u64, was_full: bool },
+    HasSpace { free_space: u64 },
 }
 
 /// Less free space than this is none (a guess: the smallest file still goes, a real one
@@ -80,15 +82,26 @@ pub(crate) struct CloudSpace {
     is_remaining_applied: std::sync::Mutex<Option<bool>>,
     /// Unix seconds of the next read while full or while a file waits as too big.
     next_read_at: std::sync::Mutex<Option<i64>>,
+    /// When the plan's task's own read of the quota (one that was due, or a refresh's:
+    /// [`is_own_read_due`](CloudSpace::is_own_read_due)) failed last, or said nothing of the
+    /// space, Unix seconds: a due read is not asked again before `QUOTA_READ_RETRY_WAIT`
+    /// passed. `None` once an own read said something of the space. Set by
+    /// [`apply_own_read`](CloudSpace::apply_own_read) alone; the read a refusal for lack of
+    /// space makes ([`refuse_for_space`](CloudSpace::refuse_for_space)) does not set it.
+    own_read_failed_at: std::sync::Mutex<Option<i64>>,
 }
+
+/// How long after an own read of the quota that failed, or said nothing of the space, a
+/// due read is asked again, in seconds.
+const QUOTA_READ_RETRY_WAIT: i64 = 60;
 
 /// Whether the plan's task reads the quota before the plan it is about to make, at `now`.
 /// A refresh the user asked for reads it, whatever was read before: the task is the one
 /// reader of a running sync's quota, so a refresh is one read. Else it is read when its
 /// next read is due (`CloudSpace::find_next_read`: while the cloud is full, or a file
-/// waits as too big) — and not within `retry_wait` seconds of a read that failed or said
-/// nothing of the space (`last_failed_read_at`). Pure.
-pub(crate) fn decide_is_quota_read(is_refresh_asked: bool, next_read_at: Option<i64>, last_failed_read_at: Option<i64>, retry_wait: i64, now: i64) -> bool {
+/// waits as too big) — and not within `retry_wait` seconds of an own read that failed or
+/// said nothing of the space (`last_failed_read_at`). Pure.
+fn decide_is_quota_read(is_refresh_asked: bool, next_read_at: Option<i64>, last_failed_read_at: Option<i64>, retry_wait: i64, now: i64) -> bool {
     let is_read_due = next_read_at.is_some_and(|at| at <= now);
     let is_retry_due = last_failed_read_at.is_none_or(|failed_at| now.saturating_sub(failed_at) >= retry_wait);
     is_refresh_asked || (is_read_due && is_retry_due)
@@ -98,16 +111,16 @@ impl CloudSpace {
     /// What `quota`, which says something of the space, changes: whether the cloud is
     /// full, and when the quota is read next.
     fn decide_change(&self, quota: &CloudQuota, is_full: bool, now: i64) -> SpaceChange {
-        let was_full = self.is_full.swap(is_full, std::sync::atomic::Ordering::SeqCst);
+        self.is_full.store(is_full, std::sync::atomic::Ordering::SeqCst);
         *crate::panic::lock(&self.is_remaining_applied) = Some(quota.remaining.is_some());
         let mut next_read_at = crate::panic::lock(&self.next_read_at);
         if is_full || next_read_at.is_some() {
             *next_read_at = Some(now + QUOTA_READ_INTERVAL);
         }
-        match (is_full, was_full) {
-            (true, false) => SpaceChange::BecameFull,
-            (true, true) => SpaceChange::StillFull,
-            (false, was_full) => SpaceChange::HasSpace { free_space: quota.remaining.unwrap_or(0), was_full },
+        if is_full {
+            SpaceChange::Full
+        } else {
+            SpaceChange::HasSpace { free_space: quota.remaining.unwrap_or(0) }
         }
     }
 
@@ -120,7 +133,7 @@ impl CloudSpace {
 
     /// Not full, nothing read yet. Made by the folder's start, with the account's quota.
     pub fn new(quota: Quota) -> Self {
-        CloudSpace { quota, is_full: std::sync::atomic::AtomicBool::new(false), is_remaining_applied: std::sync::Mutex::new(None), next_read_at: std::sync::Mutex::new(None) }
+        CloudSpace { quota, is_full: std::sync::atomic::AtomicBool::new(false), is_remaining_applied: std::sync::Mutex::new(None), next_read_at: std::sync::Mutex::new(None), own_read_failed_at: std::sync::Mutex::new(None) }
     }
 
     /// Whether the cloud is full. Called by the plan's task for `is_cloud_full`, and by
@@ -131,8 +144,8 @@ impl CloudSpace {
 
     /// A quota was read, by this folder or by the account: what it changed. Called by
     /// WHOEVER read the quota, with what it read: the plan's task for its own read (one
-    /// that is due, and the one of a refresh the user asked for: [`decide_is_quota_read`]),
-    /// the folder's start (`sync_tasks::start_order::read_quota_before_first_plan`), and
+    /// that is due, and the one of a refresh the user asked for), through
+    /// [`apply_own_read`](Self::apply_own_read); the folder's start (`sync_tasks::start_order::read_quota_before_first_plan`), and
     /// the owner of the folder's state for the account's read
     /// (`AccountFolder::quota_read`). A caller that is not the plan's task then wakes it
     /// (`WakeCause::QuotaRead`); the task asks nothing of the cloud on that cause: it takes
@@ -228,15 +241,52 @@ impl CloudSpace {
     }
 
     /// When the quota is to be read next by itself, Unix seconds: every 30 minutes while
-    /// full or while a file waits as too big. Called by the plan's task for its timer.
+    /// full or while a file waits as too big. Asked by [`is_own_read_due`](Self::is_own_read_due)
+    /// and [`find_next_read_try`](Self::find_next_read_try).
     ///
     /// Whether a file still waits as too big is the step memory's to say, not known here:
     /// the time is set by every read while full and by every 507, and kept by a read that
     /// finds space once it was set, since that space may still be too little for the file
     /// that waits. It is `None` only for a cloud that was never full and refused
     /// nothing since the folder's start.
-    pub(crate) fn find_next_read(&self) -> Option<i64> {
+    fn find_next_read(&self) -> Option<i64> {
         *crate::panic::lock(&self.next_read_at)
+    }
+
+    /// Whether the plan's task reads the quota itself before the plan it is about to make,
+    /// at `now` ([`decide_is_quota_read`], with the next read and the last own read that
+    /// failed): a refresh the user asked for (`is_refresh_asked`) reads it at once, a due
+    /// read waits `QUOTA_READ_RETRY_WAIT` after an own read that failed. Called by the
+    /// plan's task as it applies the causes of a round; on `WakeCause::QuotaRead` alone it
+    /// is not due: another read the quota and applied it.
+    pub(crate) fn is_own_read_due(&self, is_refresh_asked: bool, now: i64) -> bool {
+        let own_read_failed_at = *crate::panic::lock(&self.own_read_failed_at);
+        decide_is_quota_read(is_refresh_asked, self.find_next_read(), own_read_failed_at, QUOTA_READ_RETRY_WAIT, now)
+    }
+
+    /// What the plan's task's own read of the quota answered at `now`: `None` when it could
+    /// not be read. A quota is applied ([`apply_quota`](Self::apply_quota)); one that could
+    /// not be read, or said nothing of the space, is noted as failed, so that a due read
+    /// waits; one that said something of the space ends that wait. Answers the bytes free
+    /// when the cloud has space (`SpaceChange::HasSpace`): what the task forgets the
+    /// refusals for lack of space that fit by (`StepMemory::forget_fitting_space_refusals`).
+    pub(crate) fn apply_own_read(&self, quota: Option<&CloudQuota>, now: i64) -> Option<u64> {
+        let change = quota.map(|quota| self.apply_quota(quota, now));
+        let is_space_known = change.is_some_and(|change| change != SpaceChange::NotKnown);
+        *crate::panic::lock(&self.own_read_failed_at) = (!is_space_known).then_some(now);
+        match change {
+            Some(SpaceChange::HasSpace { free_space }) => Some(free_space),
+            Some(SpaceChange::NotKnown | SpaceChange::Full) | None => None,
+        }
+    }
+
+    /// When the plan's task wakes next for the quota, Unix seconds: its next read
+    /// ([`find_next_read`](Self::find_next_read)) while that is still to come; once it is
+    /// due — the own read made at `now` failed, or said nothing of the space, or was not
+    /// asked yet within the wait — `QUOTA_READ_RETRY_WAIT` after `now`, not at once.
+    /// `None` when no read is set. Called by the plan's task for its timer.
+    pub(crate) fn find_next_read_try(&self, now: i64) -> Option<i64> {
+        self.find_next_read().map(|at| if at > now { at } else { now.saturating_add(QUOTA_READ_RETRY_WAIT) })
     }
 }
 

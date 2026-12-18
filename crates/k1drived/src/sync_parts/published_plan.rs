@@ -11,17 +11,20 @@
 //!
 //! **Answers for:** what the window and `k1drivectl` show (`docs/design/writes.md` §7): the first of the
 //! three sources — the plan's answer for each unsent item. An item the last plan was not
-//! given has no answer here.
+//! given has no answer here. Which sync marks turn when a plan replaces the answers, and
+//! which items are shown blocked ([`decide_marks_changed`], [`list_shown_blocked`]).
 //!
 //! **Tested without the rest:**
 // test: what_was_published_is_read_back_per_item
 // test: a_new_plan_replaces_the_answers_of_the_one_before
 // test: only_a_refusal_for_good_and_a_wait_for_the_user_that_needs_the_user_are_shown_blocked
 // test: the_directories_with_a_blocked_item_below_are_replaced_and_those_that_turned_are_answered
+// test: the_marks_that_changed_are_those_of_items_whose_answer_turned_to_or_from_blocked
+// test: the_blocked_items_are_those_answered_blocked_and_those_refused_for_good
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use k1drive_tree::{ExclusionReason, Group, LocalItemId, PlanFault, Reason, WaitReason};
+use k1drive_tree::{ExclusionReason, Group, ItemMemory, LocalItemId, PlanFault, Reason, WaitReason};
 
 use super::running_steps::StepClass;
 
@@ -73,6 +76,31 @@ pub(crate) fn decide_is_shown_blocked(answer: Option<&ItemAnswer>, has_refusal_f
             WaitReason::AnotherItem(_) | WaitReason::ItemNotGiven(_) | WaitReason::Time { .. } | WaitReason::RunningStep | WaitReason::Listing | WaitReason::ItemsInDirectoryNotGiven(_) => false,
         },
     }
+}
+
+/// Whether the step memory keeps a refusal for good of `item` as it is, of `memories`.
+fn has_refusal_for_good(memories: &BTreeMap<LocalItemId, ItemMemory>, item: LocalItemId) -> bool {
+    memories.get(&item).is_some_and(|memory| memory.refusal.is_some())
+}
+
+/// The items whose sync mark turns when the answers `before` are replaced by `after`: those
+/// of either whose answer is shown blocked in one and not in the other
+/// ([`decide_is_shown_blocked`], each with what `memories` — what the steps remember of the
+/// items of the plan that answered `after` — says of a refusal for good). What the plan's
+/// task says to whoever watches the folder after it published a plan. Pure.
+pub(crate) fn decide_marks_changed(before: &BTreeMap<LocalItemId, ItemAnswer>, after: &BTreeMap<LocalItemId, ItemAnswer>, memories: &BTreeMap<LocalItemId, ItemMemory>) -> Vec<LocalItemId> {
+    let items: BTreeSet<LocalItemId> = before.keys().chain(after.keys()).copied().collect();
+    let is_shown_blocked = |answers: &BTreeMap<LocalItemId, ItemAnswer>, item: LocalItemId| decide_is_shown_blocked(answers.get(&item), has_refusal_for_good(memories, item));
+    items.into_iter().filter(|item| is_shown_blocked(before, *item) != is_shown_blocked(after, *item)).collect()
+}
+
+/// The items shown blocked by `answers` and `memories` ([`decide_is_shown_blocked`]): of the
+/// items answered and of those the steps remember, so that one refused for good is blocked
+/// with no answer. What the directories blocked below are read for
+/// ([`publish_blocked_below`](PublishedPlan::publish_blocked_below)). Pure.
+pub(crate) fn list_shown_blocked(answers: &BTreeMap<LocalItemId, ItemAnswer>, memories: &BTreeMap<LocalItemId, ItemMemory>) -> Vec<LocalItemId> {
+    let items: BTreeSet<LocalItemId> = answers.keys().chain(memories.keys()).copied().collect();
+    items.into_iter().filter(|item| decide_is_shown_blocked(answers.get(item), has_refusal_for_good(memories, *item))).collect()
 }
 
 /// Whether a wait for the user with `reason` is shown as blocked: not the reason of an item the check at start left

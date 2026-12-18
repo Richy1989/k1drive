@@ -19,8 +19,8 @@
 //! stands. A record that stands — left so, or left by a stop or a kill of the daemon
 //! between a request and its commit — is settled by
 //! [`LostAnswers::settle_lost_answer`] — a read the cloud refuses for certain ends it too,
-//! and a listing cycle is asked for —, asked for each record by the plan's task with what
-//! else is left to clean in the cloud (`SessionCancellations::settle_request_records`):
+//! and a listing cycle is asked for —, asked for each record by the cleaning the plan's
+//! task runs, with what else is left to clean in the cloud (`SessionCancellations::clean`):
 //! after a start as soon as sending is not held, which is after the first listing ended,
 //! and before any step of that item or into that directory is planned, since the record
 //! keeps both busy until then.

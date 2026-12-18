@@ -113,9 +113,6 @@ pub struct SyncPlanReading {
     /// What the steps remember of each item given, as its row still says it, read in this
     /// reading.
     pub memories: BTreeMap<LocalItemId, ItemMemory>,
-    /// Whether every item that differs was read: when not, more is there than the plan was
-    /// given.
-    pub is_all_read: bool,
     /// What the reading answered of the pinned files.
     pub pinned_files_reading: PinnedFilesReading,
 }
@@ -311,7 +308,7 @@ pub fn plan_next_steps(items: &ItemReader<'_>, facts: &CallerFacts, describe_ite
         };
         match decide_window(items_read_at_once, window, reading) {
             WindowDecision::ReadMore(wider) => window = wider,
-            WindowDecision::Enough => return Ok(SyncPlanReading { input, plan, memories, is_all_read: read.is_all_read, pinned_files_reading: read.pinned_files_reading }),
+            WindowDecision::Enough => return Ok(SyncPlanReading { input, plan, memories, pinned_files_reading: read.pinned_files_reading }),
         }
     }
 }

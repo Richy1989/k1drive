@@ -240,7 +240,9 @@ Either way the content is sent again.
 
 **A session given up** (content changed, refused for good, row gone) is queued for cancelling.
 `SessionCancellations` (`cloud_steps/session_cancellations.rs`) sends the cancels, removes
-mismatched items and settles request records (§4.5).
+mismatched items and settles request records (§4.5). One cleaning (`SessionCancellations::clean`)
+does one of each at a time for as long as something goes through; the plan's task runs it as a
+task of its own, one at a time, and its timer takes the next try it answers.
 
 An upload holds a slot of the transfer pool for its whole length ([mount.md](mount.md) §5.6).
 
@@ -326,7 +328,7 @@ and what its settlement keeps): `failed` for what only the user ends — a refus
 too big, OneDrive full; `retry` for what passes — the network, a lock, a change while sent, a file
 open for writing, OneDrive's wait; `stopped` for a pause, a sign-out, the item changed here, or its
 name taken in OneDrive ([desktop.md](desktop.md) §2.1). The plan's task keeps each upload the list
-had until its end is told (`sync_plan_task::listed_uploads`): one whose file was removed meanwhile,
+had until its end is told (`upload_queue::listed_uploads`): one whose file was removed meanwhile,
 which the list drops, ends under the path it was listed with last, and one a stop aborts ends
 `stopped` at the abort, for no outcome of its step is settled. What the plan waits on decides:
 a refusal the store keeps ends `failed`, and one the row does not say any more (the item changed
@@ -345,7 +347,9 @@ could not keep, kept so as `index-error`.
   `507` to one of those is a failed try, retried.
 
 The quota is read again while OneDrive is full or a file is too big, on a refresh, and at the
-folder's start, since "full" is not kept across a restart.
+folder's start, since "full" is not kept across a restart. `CloudSpace` decides when the plan's
+task reads it itself, and waits a minute after such a read that failed
+(`CloudSpace::is_own_read_due`).
 
 ## 5. Conflicts
 
@@ -448,6 +452,10 @@ hold.
 
 What the bus says of what waits is a pure function of the plan's last answer (`PublishedPlan`),
 the step memory and the holds (`upload_queue/mod.rs`). Nothing keeps a running sum.
+`upload_queue::publish_queue_status` writes the counts, `QuotaFull` and `Transfers.Uploads`; the
+plan's task calls it after each plan, after each round that settled a step, and every second
+while an upload runs. The note is set by the plan's round from the hold that is shown and cleared
+at the stop.
 
 `UploadQueue.Changes` lists each unsent item, oldest first, with its kind (`mkdir`, `create`,
 `update`, `move`, `delete`) and a state, the first that holds (`decide_queue_state`):

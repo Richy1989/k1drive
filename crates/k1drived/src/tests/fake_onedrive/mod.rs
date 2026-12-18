@@ -8,8 +8,9 @@
 //! event whenever the drive changes. Other drives the account's token reaches are fakes of their
 //! own on the same server, addressed `drives/{id}/…` ([`Cloud::other_drive`]): the drive of a
 //! folder shared with the account, which a shortcut of the account's drive points to
-//! ([`Cloud::add_shortcut`]), listed by its folder's delta and read for its permissions. Never a
-//! real network.
+//! ([`Cloud::add_shortcut`]), listed by its folder's delta and read for its permissions: a change
+//! in a folder shared to view only is refused `403`, as is every request about one whose owner
+//! stopped sharing it ([`Cloud::share`]). Never a real network.
 
 mod sockets;
 
@@ -183,6 +184,12 @@ pub struct Cloud {
     /// What `GET …/items/{id}/permissions` answers of an item, by its id: none while not set
     /// ([`share`](Self::share)).
     permissions: HashMap<String, Vec<Value>>,
+    /// The role the account has in each folder of this drive shared with it, by the folder's
+    /// id: `read`, `write`, or `none` once the owner stopped sharing it ([`share`](Self::share)).
+    roles: HashMap<String, String>,
+    /// The shortcuts ([`add_shortcut`](Self::add_shortcut)) into a SharePoint library: listed
+    /// with the `driveType` `documentLibrary`.
+    library_shortcuts: BTreeSet<String>,
 }
 
 impl Cloud {
@@ -251,13 +258,54 @@ impl Cloud {
     }
 
     /// The folder `id` of this drive shared with the account with `role` (`read`, `write`), by
-    /// its owner Ann: what its permissions answer.
+    /// its owner Ann: what its permissions answer, and what a request below it may do. `none`:
+    /// she stopped sharing it, and every request about it or below it is refused `403`.
     pub fn share(&mut self, id: &str, role: &str) {
         let permissions = vec![
             json!({ "roles": ["owner"], "grantedToV2": { "user": { "displayName": "Ann", "email": "ann@example.com" } } }),
             json!({ "roles": [role], "grantedToV2": { "user": { "displayName": "Me", "email": ME_ADDRESS } } }),
         ];
         self.permissions.insert(id.to_owned(), permissions);
+        self.roles.insert(id.to_owned(), role.to_owned());
+    }
+
+    /// The shortcut `id` points into a SharePoint library ([`add_shortcut`](Self::add_shortcut)).
+    pub fn point_into_library(&mut self, id: &str) {
+        self.library_shortcuts.insert(id.to_owned());
+    }
+
+    /// The role the account has where the request `method` of the drive path `route` (as
+    /// [`route`](Self::route) takes it) is about: that of the nearest folder shared with it at or
+    /// above the item named; `None` when the request names none, or none is shared above it.
+    fn role_of_request(&self, route: &[&str]) -> Option<&str> {
+        let named = match route {
+            ["me", "drive", "items", id, ..] => id.trim_end_matches(':').to_owned(),
+            ["dl", id] => (*id).to_owned(),
+            ["upload", session] => match &self.sessions.get(*session)?.target {
+                Target::New { parent, .. } => parent.clone(),
+                Target::Existing { id } => id.clone(),
+            },
+            _ => return None,
+        };
+        let mut at = Some(named);
+        while let Some(id) = at {
+            if let Some(role) = self.roles.get(&id) {
+                return Some(role);
+            }
+            at = self.items.get(&id).and_then(|item| item.parent.clone());
+        }
+        None
+    }
+
+    /// What the account's role refuses of the request `method` of `route`: `403 accessDenied`
+    /// for any request in a folder no longer shared with it, and for a change in one shared to
+    /// view only, as Graph refuses them.
+    fn refuse_by_role(&self, method: &str, route: &[&str]) -> Option<ResponseTemplate> {
+        match self.role_of_request(route)? {
+            "none" => Some(error(403, "accessDenied")),
+            "read" if method != "GET" => Some(error(403, "accessDenied")),
+            _ => None,
+        }
     }
 
     /// An address of this drive: `{server}/me/drive/{tail}`, or `{server}/drives/{id}/{tail}`.
@@ -532,7 +580,8 @@ impl Cloud {
             return value;
         }
         if let Some((drive, target)) = self.shortcuts.get(&item.id) {
-            value["remoteItem"] = json!({ "id": target, "folder": { "childCount": 0 }, "parentReference": { "driveId": drive, "driveType": "personal" } });
+            let drive_type = if self.library_shortcuts.contains(&item.id) { "documentLibrary" } else { "personal" };
+            value["remoteItem"] = json!({ "id": target, "folder": { "childCount": 0 }, "parentReference": { "driveId": drive, "driveType": drive_type } });
             return value;
         }
         if item.folder {
@@ -603,7 +652,11 @@ impl Cloud {
                     Some(&"dl" | &"upload") => rest.to_vec(),
                     _ => ["me", "drive"].into_iter().chain(rest.iter().copied()).collect(),
                 };
-                self.other_drives.get_mut(*id).expect("checked by the guard").route(&method, &route, if_match.as_deref(), &body, request)
+                let drive = self.other_drives.get_mut(*id).expect("checked by the guard");
+                match drive.refuse_by_role(&method, &route) {
+                    Some(refused) => refused,
+                    None => drive.route(&method, &route, if_match.as_deref(), &body, request),
+                }
             }
             _ => self.route(&method, &s, if_match.as_deref(), &body, request),
         };

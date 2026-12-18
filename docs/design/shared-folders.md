@@ -629,12 +629,22 @@ all files (`k1drivectl account consent`, or Allow Access… on the Account card)
   `tests/fuse-probe/src/fake_onedrive_commands.rs`) gains other drives, each a fake of its own on
   the same server addressed `drives/{d}/…`: a shortcut item with `remoteItem` in the person's
   drive, a folder's delta, `permissions` and `GET me`; and the commands `drive <d> <command>`,
-  `shortcut` and `access`. A view-only folder's `403` is the mount's to spare: nothing is sent.
-- **The VM suite**: a group `shared_folders.sh`: the folder appears and reads, says its access,
-  takes a write, a rename and a `mv` across (a copy and a removal) into the owner's drive, and an
-  edit of the owner's arrives on Refresh; a view-only folder refuses with `EROFS` and its shortcut
-  is renamed; `rm -r` of the folder removes the shortcut alone (§9, question 2). Run once at the
-  end, all groups, without `kio_trash`.
+  `shortcut` (into a SharePoint library too) and `access`. A folder shared to view only refuses a
+  change with `403`, and one no longer shared every request about it; each drive has its own space
+  left (`drive <d> free`). A view-only folder's `403` is the mount's to spare: nothing is sent.
+- **The VM suite**: a group `shared_folders.sh`, against the fake: the folder appears, reads, is
+  pinned and freed up; every change in a folder shared to edit (a file, a folder, an edit, a
+  rename, a move in it and out of it, a removal, an upload whose last answer is lost or that a kill
+  cuts) is made in the owner's drive once; offline, the changes wait and go once; what the owner
+  does arrives, and a change made on both sides keeps both; a change waits while the folder is view
+  only, not reachable or its owner's drive full; a view-only folder refuses with `EROFS` and its
+  shortcut is renamed; the shortcut removed here or on the web goes alone, an unsent change kept
+  (§3.9); a shortcut into a library is not synced. Run once at the end, all groups, `kio_trash` by
+  its name too.
+- **What the fake cannot show**: what Graph answers when a share ends or a drive is full, its tags
+  and its timing of removals (§1.8 measured them once); the poll of a shortcut every 300 s (the
+  suite refreshes; `decide_shortcut_wait` is tested alone); a version restored in a shared folder
+  (its refusal is tested in `file_revisions`); the window and Dolphin on a screen.
 - **A real account**: two test accounts, §1.8 and §9 question 5. The user's own account is never
   written to.
 

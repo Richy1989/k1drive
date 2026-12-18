@@ -5,20 +5,22 @@
 //! `rename <id> <parent> <name>`, `trash <id>` (the root's id is `R`).
 //!
 //! What it holds: `paths`, `id <path>`, `compare <path> <file>` (its content at a path against
-//! a file's), `bin` (the ids in its recycle bin).
+//! a file's), `bin` (the ids in its recycle bin). `free <bytes>|unlimited`: the space left.
 //!
 //! Folders shared with the account: `drive <drive> <command>` gives any command above to the
 //! drive `<drive>`, another the account's token reaches, made with its root `R` at its first
-//! command; `shortcut <id> <parent> <name> <drive> <target>`, the account's shortcut to the folder
-//! `<target>` of `<drive>`; `access <drive> <id> read|write`, what the permissions of that folder
-//! give the account, beside its owner Ann's.
+//! command; `shortcut <id> <parent> <name> <drive> <target> [library]`, the account's shortcut to
+//! the folder `<target>` of `<drive>`, which may be a SharePoint library's; `access <drive> <id>
+//! read|write|none`, what the permissions of that folder give the account, beside its owner
+//! Ann's: a change in it is refused `403` while it is `read`, and every request about it while
+//! it is `none`, the owner having stopped sharing it.
 //!
 //! What it was asked: `count <method> <fragment>`, `changes` (the requests that are not `GET`).
 //!
 //! How it answers: `cut <id> <bytes> <times>`, `delay <method> <fragment> <ms> <times>`,
 //! `throttle <method> <fragment> <pass> <seconds> <times>`, `lose <method> <fragment> <times>`,
-//! `free <bytes>|unlimited` (the space left), `outage on|off` (every request that is not a
-//! `GET` answered `500`: a failure that passes, not a throttle, which `503` is to the daemon).
+//! `outage on|off` (every request that is not a `GET` answered `500`: a failure that passes, not
+//! a throttle, which `503` is to the daemon).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -63,7 +65,14 @@ impl FakeOneDriveCommands {
                 graph.with(|cloud| cloud.add_shortcut(id, parent, name, drive, target));
                 String::new()
             }
-            ["access", drive, id, role @ ("read" | "write")] => {
+            ["shortcut", id, parent, name, drive, target, "library"] => {
+                graph.with(|cloud| {
+                    cloud.add_shortcut(id, parent, name, drive, target);
+                    cloud.point_into_library(id);
+                });
+                String::new()
+            }
+            ["access", drive, id, role @ ("read" | "write" | "none")] => {
                 graph.with(|cloud| cloud.other_drive(drive).share(id, role));
                 String::new()
             }
@@ -87,10 +96,6 @@ impl FakeOneDriveCommands {
             }
             ["lose", method, fragment, times] => {
                 graph.with(|cloud| cloud.lose_answers(method, fragment, times.parse().unwrap()));
-                String::new()
-            }
-            ["free", space] => {
-                graph.with(|cloud| cloud.free = space.parse().ok());
                 String::new()
             }
             ["outage", "on"] => {
@@ -157,6 +162,10 @@ fn answer_items(cloud: &mut Cloud, words: &[&str]) -> Option<String> {
             }
         }
         ["bin"] => cloud.bin.keys().cloned().collect::<Vec<_>>().join(" "),
+        ["free", space] => {
+            cloud.free = space.parse().ok();
+            String::new()
+        }
         _ => return None,
     };
     Some(said)

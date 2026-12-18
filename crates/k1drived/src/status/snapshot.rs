@@ -154,7 +154,7 @@ pub struct CycleStatus {
     pub live_changes: LiveChanges,
     /// `SharedFolders`: the folders shared with the account, as the last round of their
     /// listings left them (`ListingCycle::publish_shared_folders`).
-    pub(crate) shared_folders: Vec<k1drive_dbus::rows::SharedFolder>,
+    pub shared_folders: Vec<k1drive_dbus::rows::SharedFolder>,
 }
 
 /// What is on this computer: the space, the conflicts and the pins.

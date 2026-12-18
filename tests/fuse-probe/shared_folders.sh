@@ -1,9 +1,14 @@
 # The scenarios of folders shared with the account and added to its files
 # (docs/design/shared-folders.md): the shortcut shown as a directory with the shared folder's
-# items, which sync both ways in the owner's drive; a folder shared to view only, which takes no
-# change while its shortcut is renamed; and a shortcut removed in the folder, which removes the
-# shortcut and nothing that is shared.
+# items, which sync both ways in the owner's drive, pinned and freed up like any other; every
+# change made in one that can be edited, offline and through a killed upload too; a folder
+# shared to view only, which takes no change while its shortcut is renamed; what the owner
+# changes, beside a change made here; a change that waits while its folder is view only, not
+# reachable or its owner's drive full; and a shortcut removed here or on the web, which removes
+# the shortcut and nothing that is shared, and one into a SharePoint library, which is not synced.
 # Sourced by guest.sh; each scenario has a folder of its own (scenario_folder.sh).
+#
+# No id a scenario gives what it seeds is `N<n>`: the fake gives those to what is made in it.
 
 # seed_shared_folder <access>: Ann's drive `d2`, with her folder `T` that holds `x.txt`, shared
 # with the account with <access> (read, write); and the account's shortcut `S` to it, `Trips`,
@@ -32,6 +37,34 @@ shared_drive_holds() { [ "$(onedrive drive d2 compare "$1" "$2")" = equal ]; }
 shared_drive_has() { [ "$(onedrive drive d2 id "$1")" != absent ]; }
 shared_drive_lacks() { [ "$(onedrive drive d2 id "$1")" = absent ]; }
 folder_shows() { [ "$(user "cat '$1'" 2>&1)" = "$2" ]; }
+shared_folders_say() { case "$(daemon shared-folders)" in *"$1"*) return 0 ;; esac; return 1; }
+upload_queue_says() { case "$(daemon upload-queue)" in *"$1"*) return 0 ;; esac; return 1; }
+shared_is() { [ "$(shared_of "$1")" = "$2" ]; }
+listing_is() { [ "$(listing)" = "$1" ]; }
+
+# refresh_until <seconds> <command…>: a refresh every 3 s until the command succeeds; whether it
+# did. What the daemon lists or tries again by itself only minutes later comes by it.
+refresh_until() {
+    local until=$(($(date +%s) + $1))
+    shift
+    while [ "$(date +%s)" -lt "$until" ]; do
+        daemon refresh > /dev/null
+        wait_for 3 "$@" && return 0
+    done
+    return 1
+}
+
+# check_after_refresh <seconds> <what> <command…>: as check_within, the folder refreshed meanwhile.
+check_after_refresh() {
+    local seconds=$1 what=$2
+    shift 2
+    if refresh_until "$seconds" "$@"; then
+        echo "    ok    $what"
+    else
+        echo "    FAIL  $what: not within $seconds s, refreshed"
+        FAILED_CHECKS=$((FAILED_CHECKS + 1))
+    fi
+}
 
 folder_shared_with_the_account_is_shown_at_its_shortcut_and_synced_both_ways() {
     begin_folder
@@ -66,6 +99,7 @@ folder_shared_with_the_account_is_shown_at_its_shortcut_and_synced_both_ways() {
 
 folder_shared_to_view_only_takes_no_change_and_its_shortcut_is_renamed() {
     begin_folder
+    seed_file A R a.txt 'mine'
     seed_shared_folder read
     register_folder
     wait_for 20 folder_has Trips/x.txt
@@ -75,6 +109,14 @@ folder_shared_to_view_only_takes_no_change_and_its_shortcut_is_renamed() {
     check "an edit of its file" "$(errno_of "open('Trips/x.txt', 'a')")" EROFS
     check "a removal" "$(errno_of "os.remove('Trips/x.txt')")" EROFS
     check "a rename in it" "$(errno_of "os.rename('Trips/x.txt', 'Trips/y.txt')")" EROFS
+    check "a directory made in it" "$(errno_of "os.mkdir('Trips/plans')")" EROFS
+    check "its file truncated" "$(errno_of "os.truncate('Trips/x.txt', 0)")" EROFS
+    check "its file's mode changed" "$(errno_of "os.chmod('Trips/x.txt', 0o600)")" EROFS
+    check "a file of the account's moved into it" "$(errno_of "os.rename('a.txt', 'Trips/a.txt')")" EXDEV
+    check "and copied into it, as mv does then" "$(errno_of "open('Trips/a.txt', 'w')")" EROFS
+    check "rm -r of it stops at what is in it" "$(user "rm -r Trips 2>&1" | grep -c 'Read-only file system')" 1
+    check_folder_holds Trips/x.txt 'in the shared folder'
+    check "the shortcut stays in the account's files" "$(onedrive id Trips)" S
 
     user "mv Trips Plans"
     check_within 30 "the shortcut, the account's own item, is renamed in its drive" onedrive_has Plans
@@ -101,13 +143,274 @@ shortcut_removed_in_the_folder_goes_and_what_is_shared_stays() {
     check_sent
 }
 
+# Ann's folder with folders below it: shown below the shortcut, read from her drive, kept on this
+# computer by a pin and freed up again, as the account's own.
+shared_folder_is_shown_downloaded_pinned_and_freed_up() {
+    begin_folder
+    seed_shared_folder write
+    onedrive drive d2 folder U T sub > /dev/null
+    onedrive drive d2 folder V U deep > /dev/null
+    printf '%s' 'far below' > "$SRC/seed-Y"
+    onedrive drive d2 file Y V y.txt "$SRC/seed-Y" > /dev/null
+    register_folder
+    wait_for 20 folder_has Trips/sub/deep/y.txt
+    check "all that is below it is shown" "$(listing)" "Trips Trips/sub Trips/sub/deep Trips/sub/deep/y.txt Trips/x.txt"
+    check "a file not read yet is not on this computer" "$(state_of Trips/x.txt)" online-only
+    check_folder_holds Trips/sub/deep/y.txt 'far below'
+    check "it is read from Ann's drive" "$([ "$(onedrive count GET drives/d2/dl/Y)" -ge 1 ] && echo yes || echo no)" yes
+    check "pinned" "$(daemon pin "$F/Trips")" "1 pinned"
+    check_within 30 "the pin downloads what is below it" state_is Trips/x.txt hydrated
+    check "unpinned" "$(daemon unpin "$F/Trips")" "1 unpinned"
+    check_holds "freed up" "$(daemon free-up "$F/Trips/x.txt")" "files: 1"
+    check_state Trips/x.txt online-only
+    check_folder_holds Trips/x.txt 'in the shared folder'
+    check_sent
+}
+
+# Each kind of change a person makes in a folder shared to edit: it is made in Ann's drive, under
+# the item it was, and nowhere in the account's; a removal goes to her bin, and an upload whose
+# last answer is lost is not sent twice.
+every_change_in_a_shared_folder_goes_to_its_owners_drive() {
+    begin_folder
+    seed_file A R a.txt 'mine'
+    seed_shared_folder write
+    register_folder
+    wait_for 20 folder_has Trips/x.txt
+
+    user "mkdir Trips/plans && printf 'one' > Trips/plans/one.txt && printf 'two' > Trips/plans/two.txt"
+    check_within 30 "a folder made in it and its files go to Ann's drive" shared_drive_holds Trips/plans/two.txt "$(expected two)"
+    check_within 30 "both of them" shared_drive_holds Trips/plans/one.txt "$(expected one)"
+    check "and not to the account's" "$(onedrive paths)" "Trips a.txt"
+    user "printf ' and more' >> Trips/x.txt"
+    check_within 30 "an edit goes to Ann's drive" shared_drive_holds Trips/x.txt "$(expected 'in the shared folder and more')"
+    check "under the item it was" "$(onedrive drive d2 id Trips/x.txt)" X
+    local one
+    one=$(onedrive drive d2 id Trips/plans/one.txt)
+    user "mv Trips/plans/one.txt Trips/one.txt"
+    check_within 30 "a move in it is made in Ann's drive" shared_drive_has Trips/one.txt
+    check "the same item" "$(onedrive drive d2 id Trips/one.txt)" "$one"
+
+    onedrive lose PUT drives/d2/upload 1 > /dev/null
+    head -c 1048576 /dev/urandom > "$SRC/large"
+    chown 1000:1000 "$SRC/large"
+    user "cp '$SRC/large' Trips/large.bin"
+    check_within 60 "a file whose last answer is lost is in Ann's drive" shared_drive_holds Trips/large.bin "$SRC/large"
+    check_sent 60
+    check "sent in one upload" "$(onedrive count POST large.bin)" 1
+
+    user "mv Trips/one.txt one.txt"
+    check_onedrive_holds one.txt one
+    check_within 30 "a file moved out of it leaves Ann's drive" shared_drive_lacks Trips/one.txt
+    check_holds "to her bin" "$(onedrive drive d2 bin)" "$one"
+    user "rm Trips/x.txt"
+    check_within 30 "a file removed in it leaves Ann's drive" shared_drive_lacks Trips/x.txt
+    user "rm -r Trips/plans"
+    check_within 30 "and a folder with what is in it" shared_drive_lacks Trips/plans
+    check_holds "to her bin too" "$(onedrive drive d2 bin)" X
+    check "the shortcut stays" "$(onedrive id Trips)" S
+    check_sent
+    check "Ann's drive holds what the folder holds" "$(onedrive drive d2 paths)" "Trips Trips/large.bin"
+    check "and the folder the same" "$(listing)" "Trips Trips/large.bin a.txt one.txt"
+}
+
+# What Ann does to her folder comes here: a file and a folder made, a file renamed, moved and
+# removed. A file changed here and by her is kept both ways, the copy beside it in her folder.
+changes_the_owner_makes_arrive_and_one_made_on_both_sides_keeps_both() {
+    begin_folder
+    seed_shared_folder write
+    for n in 1 2 3; do
+        printf 'file %s' "$n" > "$SRC/seed-F$n"
+        onedrive drive d2 file F$n T n$n.txt "$SRC/seed-F$n" > /dev/null
+    done
+    register_folder
+    wait_for 20 folder_has Trips/n3.txt
+
+    printf 'new of Ann' > "$SRC/new"
+    onedrive drive d2 file M T new.txt "$SRC/new" > /dev/null
+    onedrive drive d2 folder G T gear > /dev/null
+    onedrive drive d2 rename F1 T renamed.txt > /dev/null
+    onedrive drive d2 rename F2 G n2.txt > /dev/null
+    onedrive drive d2 trash F3 > /dev/null
+    check_after_refresh 30 "a file Ann made arrives" folder_shows Trips/new.txt 'new of Ann'
+    check_within 20 "with all she did" listing_is "Trips Trips/gear Trips/gear/n2.txt Trips/new.txt Trips/renamed.txt Trips/x.txt"
+
+    user "cat Trips/x.txt > /dev/null"
+    onedrive outage on > /dev/null
+    user "printf 'of this computer' > Trips/x.txt"
+    wait_for 10 upload_queue_has_rows
+    printf 'of Ann' > "$SRC/theirs"
+    onedrive drive d2 edit X "$SRC/theirs" > /dev/null
+    daemon refresh > /dev/null
+    sleep 2
+    onedrive outage off > /dev/null
+    check_within 60 "this computer's version is kept beside it" user "ls Trips | grep -q '^x-.*\.txt\$'"
+    local copy
+    copy=$(user "ls Trips | grep '^x-.*\.txt\$'" | head -1)
+    check_folder_holds "Trips/$copy" 'of this computer'
+    check_within 60 "in Ann's folder too" shared_drive_holds "Trips/$copy" "$(expected 'of this computer')"
+    check "beside her version" "$(onedrive drive d2 compare Trips/x.txt "$SRC/theirs")" equal
+    check_within 10 "which the folder shows" folder_shows Trips/x.txt 'of Ann'
+    check_sent 60
+}
+
+# The network goes: every change made in a shared folder meanwhile waits here, and goes once
+# when the network is back, beside what Ann did meanwhile.
+changes_made_in_a_shared_folder_offline_go_once_the_network_is_back() {
+    begin_folder
+    seed_shared_folder write
+    for n in 1 2; do
+        printf 'file %s' "$n" > "$SRC/seed-F$n"
+        onedrive drive d2 file F$n T n$n.txt "$SRC/seed-F$n" > /dev/null
+    done
+    register_folder
+    wait_for 20 folder_has Trips/n2.txt
+    user "cat Trips/x.txt Trips/n1.txt Trips/n2.txt > /dev/null"
+
+    ip link set lo down
+    user "printf 'made offline' > Trips/made.txt"
+    user "printf ' edited offline' >> Trips/x.txt"
+    user "mv Trips/n1.txt Trips/moved.txt"
+    user "rm Trips/n2.txt"
+    check_within 20 "the changes wait" upload_queue_has_rows
+    check "and are shown here" "$(listing)" "Trips Trips/made.txt Trips/moved.txt Trips/x.txt"
+    printf 'of Ann offline' > "$SRC/ann"
+    onedrive drive d2 file M T ann.txt "$SRC/ann" > /dev/null
+    sleep 5
+    check "nothing reached Ann's drive" "$(onedrive drive d2 paths)" "Trips Trips/ann.txt Trips/n1.txt Trips/n2.txt Trips/x.txt"
+    ip link set lo up
+
+    check_after_refresh 120 "a file made offline is in Ann's drive" shared_drive_holds Trips/made.txt "$(expected 'made offline')"
+    check_within 60 "an edit" shared_drive_holds Trips/x.txt "$(expected 'in the shared folder edited offline')"
+    check_within 60 "a rename" shared_drive_has Trips/moved.txt
+    check "of the item it was" "$(onedrive drive d2 id Trips/moved.txt)" F1
+    check_within 60 "and a removal" shared_drive_lacks Trips/n2.txt
+    check_after_refresh 30 "what Ann made meanwhile arrives" folder_shows Trips/ann.txt 'of Ann offline'
+    check_sent 60
+    check "each was sent once" "$(onedrive count POST made.txt) $(onedrive count DELETE drives/d2/items/F2)" "1 1"
+}
+
+# A change made in a shared folder waits while the folder takes none: its owner made it view
+# only, stopped sharing it, or has no space left; and goes once it takes changes again.
+change_waits_while_its_shared_folder_is_view_only_unreachable_or_full() {
+    begin_folder
+    seed_shared_folder write
+    register_folder
+    wait_for 20 folder_has Trips/x.txt
+    user "cat Trips/x.txt > /dev/null"
+
+    onedrive outage on > /dev/null
+    user "printf ' made view only' >> Trips/x.txt"
+    wait_for 10 upload_queue_has_rows
+    onedrive access d2 T read > /dev/null
+    onedrive outage off > /dev/null
+    check_after_refresh 60 "the change waits for the folder to take it" upload_queue_says shared-read-only
+    check_within 10 "the folder is said to be view only" shared_is Trips read
+    check "and takes no more" "$(errno_of "open('Trips/more.txt', 'w')")" EROFS
+    check "Ann's drive keeps her version" "$(onedrive drive d2 compare Trips/x.txt "$SRC/seed-X")" equal
+    onedrive access d2 T write > /dev/null
+    check_after_refresh 60 "the change goes once Ann lets it" shared_drive_holds Trips/x.txt "$(expected 'in the shared folder made view only')"
+    check_sent 30
+
+    onedrive access d2 T none > /dev/null
+    check_after_refresh 60 "a folder Ann stopped sharing is said to be unreachable" shared_folders_say unreachable
+    user "printf 'made unreachable' > Trips/late.txt"
+    sleep 5
+    check "its files stay here, and what is made in it waits" "$(listing)" "Trips Trips/late.txt Trips/x.txt"
+    check "nothing of it reaches Ann's drive" "$(onedrive drive d2 id Trips/late.txt)" absent
+    onedrive access d2 T write > /dev/null
+    check_after_refresh 60 "it goes once she shares it again" shared_drive_holds Trips/late.txt "$(expected 'made unreachable')"
+    check_after_refresh 30 "and the folder syncs" shared_folders_say syncing
+
+    onedrive drive d2 free 0 > /dev/null
+    user "printf 'no space at Ann' > Trips/full.txt"
+    check_within 30 "a file with no space in Ann's drive waits for it" upload_queue_says owner-full
+    user "printf 'mine' > own.txt"
+    check_onedrive_holds own.txt mine
+    onedrive drive d2 free unlimited > /dev/null
+    check_after_refresh 120 "it goes once there is room" shared_drive_holds Trips/full.txt "$(expected 'no space at Ann')"
+    check_sent 60
+}
+
+# The shortcut removed on the web, beside a change here not sent yet: the folder goes, and the
+# changed file stays, sent as new into the account's own files; nothing of Ann's is touched.
+shortcut_removed_on_the_web_takes_the_folder_and_keeps_an_unsent_change() {
+    begin_folder
+    seed_shared_folder write
+    printf '%s' 'of Ann alone' > "$SRC/seed-Y"
+    onedrive drive d2 file Y T y.txt "$SRC/seed-Y" > /dev/null
+    register_folder
+    wait_for 20 folder_has Trips/y.txt
+    user "cat Trips/x.txt Trips/y.txt > /dev/null"
+    onedrive outage on > /dev/null
+    user "printf ' and unsent' >> Trips/x.txt"
+    wait_for 10 upload_queue_has_rows
+    onedrive trash S > /dev/null
+    check_after_refresh 30 "what was not changed here goes" folder_lacks Trips/y.txt
+    onedrive outage off > /dev/null
+    check_within 90 "what was changed here is in the account's own files" onedrive_holds Trips/x.txt "$(expected 'in the shared folder and unsent')"
+    check_folder_holds Trips/x.txt 'in the shared folder and unsent'
+    check "Ann's drive is as it was" "$(onedrive drive d2 compare Trips/x.txt "$SRC/seed-X") $(onedrive drive d2 compare Trips/y.txt "$SRC/seed-Y")" "equal equal"
+    check "nothing was sent to Ann's drive" "$(onedrive count PATCH drives/d2) $(onedrive count POST drives/d2) $(onedrive count PUT drives/d2) $(onedrive count DELETE drives/d2)" "0 0 0 0"
+    check_sent 60
+}
+
+# The daemon killed while a large file goes into a shared folder: started again, it goes on in the
+# same upload, and the folder is not listed or downloaded from the start.
+upload_into_a_shared_folder_cut_by_a_kill_goes_on_where_it_stood() {
+    begin_folder
+    seed_shared_folder write
+    register_folder
+    wait_for 20 folder_has Trips/x.txt
+    user "cat Trips/x.txt > /dev/null"
+    onedrive throttle PUT drives/d2/upload 1 5 2 > /dev/null
+    head -c 26214400 /dev/urandom > "$SRC/big"
+    chown 1000:1000 "$SRC/big"
+    user "cp '$SRC/big' Trips/big.bin"
+    fragments_sent() { [ "$(onedrive count PUT drives/d2/upload)" -ge 3 ]; }
+    check_within 60 "the session is half sent" fragments_sent
+    local downloads
+    downloads=$(onedrive count GET drives/d2/dl/X)
+    kill_service
+    check_lacks "Ann's drive does not hold the file whole yet" "$(onedrive drive d2 compare Trips/big.bin "$SRC/big")" equal
+    restart_service
+    check_within 90 "Ann's drive comes to hold the file whole" shared_drive_holds Trips/big.bin "$SRC/big"
+    check_sent 30
+    check "one upload session was opened, not two" "$(onedrive count POST big.bin)" 1
+    check "a file downloaded before is not downloaded again" "$(onedrive count GET drives/d2/dl/X)" "$downloads"
+    check_state Trips/x.txt hydrated
+}
+
+# A shortcut into a SharePoint library: the folder shows nothing of it, and nothing is asked of
+# the library's drive.
+shortcut_into_a_library_is_not_synced() {
+    begin_folder
+    seed_file A R a.txt 'mine'
+    onedrive drive d3 folder Q R Documents > /dev/null
+    onedrive shortcut L R Library d3 Q library > /dev/null
+    register_folder
+    wait_for 20 folder_has a.txt
+    daemon refresh > /dev/null
+    check "the library is not in the folder" "$(listing)" a.txt
+    check "nothing was asked of its drive" "$(onedrive count GET drives/d3) $(onedrive count POST drives/d3)" "0 0"
+    check "it is no folder shared with the account" "$(daemon shared-folders)" ""
+    check_sent
+}
+
 shared_folders() {
     echo "==== folders shared with the account ===="
     ip link set lo up
     for name in \
         folder_shared_with_the_account_is_shown_at_its_shortcut_and_synced_both_ways \
+        shared_folder_is_shown_downloaded_pinned_and_freed_up \
+        every_change_in_a_shared_folder_goes_to_its_owners_drive \
         folder_shared_to_view_only_takes_no_change_and_its_shortcut_is_renamed \
-        shortcut_removed_in_the_folder_goes_and_what_is_shared_stays; do
+        changes_the_owner_makes_arrive_and_one_made_on_both_sides_keeps_both \
+        changes_made_in_a_shared_folder_offline_go_once_the_network_is_back \
+        change_waits_while_its_shared_folder_is_view_only_unreachable_or_full \
+        shortcut_removed_in_the_folder_goes_and_what_is_shared_stays \
+        shortcut_removed_on_the_web_takes_the_folder_and_keeps_an_unsent_change \
+        upload_into_a_shared_folder_cut_by_a_kill_goes_on_where_it_stood \
+        shortcut_into_a_library_is_not_synced; do
         folder_scenario $name
     done
 }

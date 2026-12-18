@@ -13,7 +13,8 @@ notifications, thumbnails, Baloo and the Dolphin plugins. The daemon's own work 
 - **The daemon decides, the clients say it.** A client turns `Folder.Overall` (§2.2) into words and
   an icon, and matches a refusal by its error name, never its message (§2.4).
 - **Codes cross the bus.** Their sentences are written once (§2.6).
-- **Every feature has a command-line path.**
+- **Every action has a command-line path.** `k1drivectl` manages; a view of the window has no
+  command of its own.
 
 ## 2. The D-Bus API
 

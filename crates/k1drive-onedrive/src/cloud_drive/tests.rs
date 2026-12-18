@@ -64,7 +64,7 @@ async fn the_drive_and_who_signed_in_are_read_from_graph() {
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "ABC1" })))
         .mount(&server).await;
     Mock::given(method("GET")).and(path("/me/drive")).and(query_param("$select", "quota"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "quota": { "total": 10, "used": 4, "remaining": 6, "state": "nearing" } })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "quota": { "total": 10, "used": 4, "remaining": 6, "state": "nearing", "deleted": 1 } })))
         .mount(&server).await;
     Mock::given(method("GET")).and(path("/me/drive")).and(query_param("$select", "driveType"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "driveType": "personal" })))
@@ -75,7 +75,7 @@ async fn the_drive_and_who_signed_in_are_read_from_graph() {
     let drive = drive(&server);
     assert_eq!(drive.read_drive_id().await.unwrap().as_str(), "abc1", "a personal drive's id in one letter case");
     assert_eq!(drive.read_identity().await.unwrap(), CloudIdentity { display_name: "Ann".into(), address: "ann@example.com".into(), kind: Some(AccountKind::Personal) });
-    assert_eq!(drive.read_quota().await.unwrap(), Quota { total: 10, used: 4, remaining: Some(6), state: QuotaState::Nearing });
+    assert_eq!(drive.read_quota().await.unwrap(), Quota { total: 10, used: 4, remaining: Some(6), state: QuotaState::Nearing, in_recycle_bin: Some(1), in_other_services: None });
 }
 
 #[tokio::test]

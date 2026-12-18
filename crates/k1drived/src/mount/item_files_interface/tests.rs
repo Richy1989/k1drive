@@ -24,7 +24,7 @@ fn make_files_interface(fixture: &ItemFixture) -> ItemFilesInterface {
         fixture.runtime(),
     ));
     let free_up = Arc::new(ItemFreeUp::new(Arc::clone(&fixture.place_changes), fixture.store.clone(), Arc::clone(&fixture.item_handles), Arc::clone(&fixture.download_states), Arc::clone(&fixture.running_steps), Arc::clone(&fixture.inotify_bridge)));
-    ItemFilesInterface::new(fixture.folder(), fixture.store.clone(), Arc::clone(&fixture.download_states), downloader, free_up, Arc::clone(&fixture.item_handles), Arc::clone(&fixture.write_operation_thread), Arc::clone(&fixture.sync_plan_wake), Arc::clone(&fixture.inotify_bridge), Arc::clone(&fixture.running_steps))
+    ItemFilesInterface::new(fixture.folder(), fixture.store.clone(), Arc::clone(&fixture.download_states), downloader, free_up, Arc::clone(&fixture.item_handles), Arc::clone(&fixture.write_operation_thread), Arc::clone(&fixture.sync_plan_wake), Arc::clone(&fixture.inotify_bridge), Arc::clone(&fixture.running_steps), Arc::clone(&fixture.backing_directory))
 }
 
 fn make_clean_copy(fixture: &ItemFixture, path: &str, content: &[u8]) -> Item {
@@ -389,4 +389,30 @@ fn a_download_asked_by_path_while_cloud_asks_to_wait_is_refused_with_the_time_le
     fixture.start_throttle_wait(0);
     fixture.runtime().block_on(files.download(&fixture.disk_path("report.txt"))).expect("the file is downloaded");
     assert_eq!(fixture.read_disk_file("report.txt").as_deref(), Some(&b"the report"[..]));
+}
+
+/// The space below a path is the rows' (`ItemReader::read_space_breakdown`), the folder itself
+/// being the root, and a file on disk takes whole blocks of the backing directory's filesystem;
+/// a path outside the folder and a name it does not show are refused.
+#[test]
+fn the_space_below_a_path_is_read_from_the_rows_with_the_block_of_the_backing_directory() {
+    let fixture = ItemFixture::new();
+    fixture.show_cloud_directory("docs");
+    let kept = make_clean_copy(&fixture, "docs/kept.txt", b"kept here");
+    fixture.show_cloud_file("docs/cloud.txt", b"in the cloud alone");
+    let files = make_files_interface(&fixture);
+    let run = fixture.runtime();
+    let block = fixture.backing_directory.measure_space().unwrap().f_frsize as u64;
+
+    let root = run.block_on(files.break_down_space(&fixture.folder(), 4, 0.0)).unwrap();
+    assert_eq!((root.usage.cloud_bytes, root.usage.device_bytes, root.usage.cloud_files, root.usage.device_files), (9 + 18, block, 2, 1));
+    let docs = run.block_on(files.break_down_space(&fixture.disk_path("docs"), 4, 0.0)).unwrap();
+    assert_eq!(docs.usage, root.usage);
+    let names: Vec<&str> = docs.entries.iter().map(|entry| entry.name.as_str()).collect();
+    assert!(names.contains(&"kept.txt") && names.contains(&"cloud.txt"), "{names:?}");
+    assert_eq!(presence_at(&fixture, "docs/kept.txt"), ContentPresence::OnDisk, "{kept:?}");
+
+    let outside = fixture.directory.path().join("elsewhere");
+    assert!(matches!(run.block_on(files.break_down_space(&outside, 4, 0.0)), Err(FilesRefusal::OutsideFolder(_))));
+    assert!(matches!(run.block_on(files.break_down_space(&fixture.disk_path("no such name"), 4, 0.0)), Err(FilesRefusal::NotInCloud)));
 }

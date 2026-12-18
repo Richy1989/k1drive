@@ -16,6 +16,8 @@ use crate::app_registration::{self, AppRegistration};
 use crate::data_size;
 use crate::properties::{get, has, take, Properties};
 use crate::skip_reason;
+use crate::quota_parts::QuotaReading;
+use crate::space_page::{SpaceAction, SpacePage};
 use crate::speed_history::SpeedHistory;
 
 /// How many conflicts Issues lists; the rest are counted.
@@ -78,6 +80,10 @@ pub struct AccountProperties {
     pub quota_total: u64,
     /// `QuotaState`: `unlimited` for a drive with no storage limit, which has no total.
     pub quota_state: String,
+    /// `QuotaInRecycleBin` and `QuotaInOtherServices`: what of `quota_used` the recycle bin and
+    /// the account's other services take.
+    pub quota_in_recycle_bin: u64,
+    pub quota_in_other_services: u64,
 }
 
 impl Default for AccountProperties {
@@ -98,6 +104,8 @@ impl Default for AccountProperties {
             quota_used: 0,
             quota_total: 0,
             quota_state: String::new(),
+            quota_in_recycle_bin: 0,
+            quota_in_other_services: 0,
         }
     }
 }
@@ -305,6 +313,8 @@ pub struct AccountRecord {
     /// folder that stopped.
     pub unsent: HashMap<UnsentPurpose, u64>,
     pub history: SpeedHistory,
+    /// The Space page: the directory shown and what was read of it.
+    pub space: SpacePage,
 }
 
 impl AccountRecord {
@@ -347,6 +357,7 @@ impl AccountRecord {
             free_up_result: String::new(),
             unsent: HashMap::new(),
             history: SpeedHistory::default(),
+            space: SpacePage::default(),
         }
     }
 
@@ -736,6 +747,16 @@ impl AccountRecord {
                 }
                 Effects::none()
             }
+            AccountEvent::SpaceRead { path, answer } => {
+                let quota = QuotaReading {
+                    used: self.account.quota_used,
+                    in_recycle_bin: self.account.quota_in_recycle_bin,
+                    in_other_services: self.account.quota_in_other_services,
+                };
+                self.space.answered(&path, answer, &self.folder.path, quota, self.account.service);
+                Effects::none()
+            }
+            AccountEvent::ItemsFreedUp(answer) => Effects::call(self.space.freed_up(answer, &self.folder.path)),
             AccountEvent::WebUrl(answer) => match answer {
                 Ok(url) => Effects { calls: Vec::new(), open: Some(url) },
                 Err(error) => {
@@ -764,6 +785,8 @@ impl AccountRecord {
         take(properties, "QuotaUsed", &mut account.quota_used);
         take(properties, "QuotaTotal", &mut account.quota_total);
         take(properties, "QuotaState", &mut account.quota_state);
+        take(properties, "QuotaInRecycleBin", &mut account.quota_in_recycle_bin);
+        take(properties, "QuotaInOtherServices", &mut account.quota_in_other_services);
         take(properties, "ReadOnlyWanted", &mut account.read_only_wanted);
         take(properties, "UnsentBeforeReadOnly", &mut account.unsent_before_read_only);
         take(properties, "AllFilesConsent", &mut account.all_files_consent);
@@ -1087,6 +1110,22 @@ impl AccountRecord {
     /// Reads Can't Be Shown in the Folder again; an error not seen yet stays.
     pub fn load_skipped(&mut self) -> Effects {
         Effects::call(AccountCall::Skipped)
+    }
+
+    /// Reads the directory the Space page shows anew.
+    pub fn read_space(&mut self) -> Effects {
+        if self.folder.path.is_empty() {
+            return Effects::none();
+        }
+        Effects::call(self.space.read(&self.folder.path))
+    }
+
+    /// Does `action` on the Space page.
+    pub fn act_on_space(&mut self, action: SpaceAction) -> Effects {
+        if self.folder.path.is_empty() {
+            return Effects::none();
+        }
+        self.space.act(action, &self.folder.path).map_or_else(Effects::none, Effects::call)
     }
 
     pub fn open_on_web(&mut self) -> Effects {

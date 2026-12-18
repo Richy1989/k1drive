@@ -15,7 +15,7 @@ const GIBIBYTE: u64 = 1 << 30;
 const MEBIBYTE: u64 = 1 << 20;
 
 fn quota(remaining: Option<u64>, state: &str) -> CloudQuota {
-    CloudQuota { total: 10 * GIBIBYTE, used: 0, remaining, state: QuotaState::parse(state) }
+    CloudQuota { total: 10 * GIBIBYTE, used: 0, remaining, state: QuotaState::parse(state), ..CloudQuota::default() }
 }
 
 fn space() -> CloudSpace {

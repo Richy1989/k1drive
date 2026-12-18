@@ -525,6 +525,20 @@ fn issues_reads_the_skipped_list_again_a_second_after_its_count_moves() {
 }
 
 #[test]
+fn space_reads_the_folder_when_shown_again_for_another_account_and_not_on_the_clock() {
+    let mut app = app(&[FIRST, SECOND]);
+    let start = Instant::now();
+    let commands = app.action(Action::ShowPage("space".into()), start);
+    assert_eq!(calls(&commands), vec![AccountCall::SpaceBreakdown("/home/u/aaaa".into())]);
+    assert!(calls(&app.tick(start + Duration::from_secs(5))).is_empty(), "the clock reads nothing");
+    let commands = app.action(Action::SelectAccount(1), start);
+    assert_eq!(calls(&commands), vec![AccountCall::SpaceBreakdown("/home/u/bbbb".into())]);
+    app.action(Action::ShowPage("status".into()), start);
+    let commands = app.action(Action::ShowPage("space".into()), start);
+    assert_eq!(calls(&commands), vec![AccountCall::SpaceBreakdown("/home/u/bbbb".into())], "each showing reads anew");
+}
+
+#[test]
 fn a_dialog_acts_on_its_account_and_closes_when_another_is_shown() {
     let mut app = app(&[FIRST, SECOND]);
     let commands = app.action(Action::OpenDialog("disconnect".into()), Instant::now());

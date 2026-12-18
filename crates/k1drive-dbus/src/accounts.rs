@@ -174,6 +174,11 @@ pub trait Files {
     /// `open-online`, `open-online-path` and `revision-history`. Changes nothing, opens no
     /// file, and is never refused for a path it does not take.
     fn menu(&self, paths: &[&str]) -> zbus::Result<std::collections::HashMap<String, zbus::zvariant::OwnedValue>>;
+    /// What the space below the directory at `path` is made of, down to `levels` levels: its
+    /// first level whole, below it what is at least `smallest_share` of it in the cloud or on
+    /// this device, the rest of each directory as smaller items. Read from the store, changes
+    /// nothing.
+    fn space_breakdown(&self, path: &str, levels: u32, smallest_share: f64) -> zbus::Result<crate::rows::SpaceBreakdown>;
 }
 
 /// `/io/github/kartas39/K1Drive/Accounts/<id>`: one Microsoft account.

@@ -212,6 +212,18 @@ impl Account {
     async fn quota_state(&self) -> String {
         QUOTA_STATE.read_from(&self.service.state().get())
     }
+
+    /// What the recycle bin takes of `QuotaUsed`, as last read.
+    #[zbus(property)]
+    async fn quota_in_recycle_bin(&self) -> u64 {
+        QUOTA_IN_RECYCLE_BIN.read_from(&self.service.state().get())
+    }
+
+    /// What the account's other services take of `QuotaUsed`, as last read.
+    #[zbus(property)]
+    async fn quota_in_other_services(&self) -> u64 {
+        QUOTA_IN_OTHER_SERVICES.read_from(&self.service.state().get())
+    }
 }
 
 /// Serves one account's `Account` (and, in a development build, `TokenExport`) at `path`, and turns its state changes into
@@ -282,4 +294,6 @@ crate::dbus::properties::properties! {
     QUOTA_TOTAL: u64 = ACCOUNT, "QuotaTotal", |s| s.quota.total;
     QUOTA_REMAINING: u64 = ACCOUNT, "QuotaRemaining", |s| s.quota.remaining;
     QUOTA_STATE: String = ACCOUNT, "QuotaState", |s| s.quota.state.clone();
+    QUOTA_IN_RECYCLE_BIN: u64 = ACCOUNT, "QuotaInRecycleBin", |s| s.quota.in_recycle_bin;
+    QUOTA_IN_OTHER_SERVICES: u64 = ACCOUNT, "QuotaInOtherServices", |s| s.quota.in_other_services;
 }

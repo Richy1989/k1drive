@@ -121,6 +121,18 @@ every write to OneDrive ([writes.md](writes.md) §6.1), a read-only folder, a fi
 and a file changed here and not uploaded. The file here follows at the next sync. A change in
 OneDrive between that read and the restore is [F305](../limitations/F305.md).
 
+`Files.SpaceBreakdown` says what the space below a directory of a folder is made of, for the
+window's Space page (§4): the directory's usage, and its entries, each with the entry it is in.
+The first level comes whole, since a table lists it; below it, down to the levels asked, only
+what is at least the share asked of the directory, in the cloud or on this device; the rest of a
+directory is one entry of smaller items, with their count. It is read from the store's rows in one
+statement on its reading connection (`k1drive-tree`, `item_store/space_breakdown`), never by a walk
+of the folder. A file counts its size and one file in the cloud while the cloud has it; while its
+whole content is on disk, one file on this device and its local size rounded up to the block of
+the backing directory's filesystem (`f_frsize`), which is what `du` counts of a file written whole.
+A file made here and not uploaded counts on this device alone. A path not in the cloud is refused
+with `NotInCloud`.
+
 ### 2.4 Errors
 
 A refusal is an error name under `io.github.kartas39.K1Drive.Error` (`k1drive_dbus::Refusal`). The mapping is
@@ -279,6 +291,47 @@ path is refused under its field.
 
 **Before loss.** Forgetting a folder and removing an account read `UploadQueue.UnsentCount`, and
 warn when changes are unsent.
+
+**The Space page** shows what the account's quota is used by (`space_page`, `space_view`,
+`ui/space.slint`).
+
+- **What it holds.** Each account's `SpacePage` holds the directory wanted, by its names below
+  the folder; the size it is drawn by, in the cloud or on this device (`SizeBasis`); the chart or
+  the table (`SpaceDisplay`) and the table's order (`space_table::SortOrder`); the tree last read
+  (`SpaceTree`); and the item picked, found again by its names when its directory is read again.
+  The tree is laid out once for each answer, size and order (`SpaceLayout`, numbered), and the
+  window makes the lists of the chart and the table only for a new one, never on its clock.
+- **What it reads.** The page shown, a directory opened, the centre or the path above the chart
+  clicked, and a Free Up Space done each read the directory with `Files.SpaceBreakdown` (§2.3),
+  four levels and the share below which no ring draws (`ring_chart::smallest_share`). An answer
+  for another directory than the one wanted is dropped. A reading that fails says why over the
+  page and keeps what was shown.
+- **The quota beside the files.** At the folder itself the tree has, beside its files, what else
+  of `Account.QuotaUsed` is used: `QuotaInRecycleBin` (OneDrive's `quota.deleted`, Google Drive's
+  `usageInDriveTrash`), `QuotaInOtherServices` (Google Drive's only: its `usage` less
+  `usageInDrive`, Gmail and Google Photos), and the rest, versions and other, which no service
+  says. `quota_parts::decide_rest` takes the rest as what the quota used leaves beyond the files
+  and those two, and none when the files take more than that: a file another person shared counts
+  in the folder and not in this account's quota, and a quota read before the last uploads is
+  behind. Each part is shown only when it is more than nothing. The bar over the page has the
+  same parts and what is free.
+- **The ring chart** (`ring_chart`) puts the directory's items on the first ring and theirs
+  outward: at most four rings, never more than the tree is deep, each sector's angle its share of
+  the directory. A sector whose arc at its ring's inner edge is shorter than 14 of the chart's
+  1000 units joins its directory's smaller items, with what the daemon folded. A sector of the
+  first ring has the hue of the angle it starts at, and every sector outward keeps its colour; the
+  quota's parts are grey. Sectors touch, with a thin light line between them. A folder clicked
+  opens, the centre goes up, a file or a part of the quota is picked, smaller items open the
+  directory they are in. The program says what is under the pointer
+  (`Store.space-sector-at`), and the page keeps it, so moving the pointer updates nothing else; a
+  click is found again from its point.
+- **The table** lists the directory's first level whole, with the size and the files in the
+  cloud and on this device, sorted by a click on a column's head.
+- **The panel** shows the item picked, or the directory: where it is, what it is, the four
+  figures, Open in File Manager (`FileManager1`) and Free Up Space (`Files.FreeUp`, as Dolphin's
+  menu has it).
+
+The page is a view and has no command of its own (§3): Free Up Space is `k1drivectl sync free`.
 
 **The consent to reach all files.** Account Settings' Account card has a row "Files shared with
 you" while `Account.AllFilesConsent` is `not-given` or `given`: an organization's account, never one

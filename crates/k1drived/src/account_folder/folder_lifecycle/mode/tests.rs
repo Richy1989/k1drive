@@ -222,7 +222,7 @@ fn a_quota_the_account_read_is_applied_to_the_running_sync_and_wakes_the_plan() 
         let mount = Arc::clone(&kept.mount);
         publish_running_view(&lifecycle.part.published_folder, &fixture, kept);
         assert!(!fixture.cloud_space.is_full());
-        lifecycle.part.quota_read(&CloudQuota { total: 100, used: 100, remaining: Some(0), state: QuotaState::Exceeded });
+        lifecycle.part.quota_read(&CloudQuota { total: 100, used: 100, remaining: Some(0), state: QuotaState::Exceeded, ..CloudQuota::default() });
         assert!(fixture.cloud_space.is_full(), "who reads the quota applies it");
         assert!(fixture.sync_plan_wake.wait().await.contains(&WakeCause::QuotaRead));
         end_scene(&lifecycle.part, mount).await;

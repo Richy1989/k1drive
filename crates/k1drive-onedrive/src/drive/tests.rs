@@ -371,7 +371,7 @@ async fn the_quota_is_graphs_remaining_and_state_and_me_drive_is_asked_for_it_al
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"quota": {"used": 90, "total": 100, "remaining": 4, "state": "critical", "deleted": 6}})))
         .mount(&server).await;
     let quota = client(&server).quota().await.unwrap();
-    assert_eq!(quota, DriveQuota { total: 100, used: 90, remaining: Some(4), state: "critical".into() });
+    assert_eq!(quota, DriveQuota { total: 100, used: 90, remaining: Some(4), state: "critical".into(), deleted: Some(6) });
 }
 
 /// What a read is refused with says which answer it was: the status, and Graph's code.

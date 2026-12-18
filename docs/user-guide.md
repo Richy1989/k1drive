@@ -251,6 +251,7 @@ Above the page are the account's **Sync Now**, **Pause** and **Open Folder**, an
 
 - **Status**: what the account does now: the space used, the transfers and the history.
 - **Issues**: what needs you, such as changes that **Can't Upload**, with what to do.
+- **Space**: what takes the space of your drive, in the cloud and on this computer.
 - **Account Settings**: the account's name, **Two-way sync**, its folder, previews, and the free
   space to keep.
 
@@ -287,6 +288,16 @@ Choose **Free Up Space** in Dolphin's menu for one item, or **Free Up Space…**
 everything not in use. The file stays in the folder, and only its copy on this computer goes. A
 file with changes not uploaded, or open for writing, is never freed. **Free Up Space…** also skips
 files always kept on this device. To free those too, choose **Unpin All…** first.
+
+### See what takes space
+
+**Space** shows the folder as rings, like Filelight: its folders and files on the first ring,
+theirs on the next. Click a folder to open it, and the centre to go back up. **In the Cloud** and
+**On This Device** switch the size the rings show; **Table** lists the folder with both sizes and
+their numbers of files, and a click on a column's head sorts by it. Pick an item to see it beside
+the chart, open it in the file manager or free up its space. At the top of your drive are also the
+recycle bin, Gmail and Google Photos for a Google account, and the earlier versions of files: they
+take quota but are not in the folder.
 
 ### Pause syncing
 

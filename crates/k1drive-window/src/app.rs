@@ -21,8 +21,9 @@ use crate::transfer_jobs::{Direction, JobCommand, JobIds, TransferEnd, TransferJ
 use crate::tray_icons::TrayDeed;
 use crate::window_view::{
     self, Presence, APP_REGISTRATION, GOOGLE_DRIVE, GOOGLE_REGISTRATION, ISSUES, MODE_CHOICE, OWN_APPLICATION, REFUSED_ANOTHER_FOLDER,
-    REFUSED_FOLDER, SIGN_IN, STATUS, TYPED_ANOTHER_FOLDER, TYPED_FOLDER,
+    REFUSED_FOLDER, SIGN_IN, SPACE, STATUS, TYPED_ANOTHER_FOLDER, TYPED_FOLDER,
 };
+use crate::space_page::{SpaceAction, AT_NOTHING};
 use crate::{folder_choice, issues_view, settings_view, status_view};
 
 /// How long after the skipped count moved the list is read again, however often it moves.
@@ -96,6 +97,8 @@ pub enum Action {
 
     ToggleReason(String),
     OpenOnWeb,
+    /// On the Space page.
+    Space(SpaceAction),
     ShowBoth(String, String),
     DismissConflict(String),
 
@@ -201,6 +204,7 @@ struct Loads {
     sync_available: bool,
     skipped_count: u64,
     adding: bool,
+    folder: String,
 }
 
 /// The window's state.
@@ -740,6 +744,13 @@ impl App {
                 self.on_current(&mut commands, |record| record.set_files_shown(&reason, !open));
             }
             Action::OpenOnWeb => self.on_current(&mut commands, AccountRecord::open_on_web),
+            Action::Space(SpaceAction::ShowInFileManager) => {
+                let acted_on = self.current().and_then(|record| record.space.acted_on_path(&record.folder.path));
+                if let Some((path, is_directory)) = acted_on {
+                    commands.push(if is_directory { Command::OpenFolder(path) } else { Command::ShowItems(vec![path]) });
+                }
+            }
+            Action::Space(action) => self.on_current(&mut commands, |record| record.act_on_space(action)),
             Action::ShowBoth(original, copy) => commands.push(Command::ShowItems(vec![original, copy])),
             Action::DismissConflict(copy) => self.on_current(&mut commands, |record| record.dismiss_conflict(&copy)),
 
@@ -922,6 +933,11 @@ impl App {
         }
     }
 
+    /// What lies under the point (`x`, `y`) of the Space page's chart, in its 1000 × 1000 box.
+    pub fn space_sector_at(&self, x: i32, y: i32) -> i32 {
+        self.current().map_or(AT_NOTHING, |record| record.space.sector_at(x, y))
+    }
+
     /// `label` can be the new name: it breaks no rule, and it is another name.
     pub fn rename_ready(&self, label: &str) -> bool {
         self.renamed().is_some_and(|record| {
@@ -978,6 +994,7 @@ impl App {
             sync_available: record.is_some_and(|record| record.sync_available),
             skipped_count: record.map_or(0, |record| record.folder.skipped_count),
             adding: self.list.adding.is_some(),
+            folder: record.map(|record| record.folder.path.clone()).unwrap_or_default(),
         };
         let before = self.loads.replace(loads.clone());
         let before = before.as_ref();
@@ -1021,6 +1038,14 @@ impl App {
             } else if Some(loads.skipped_count) != self.shown_skipped && self.skipped_reload.is_none() {
                 self.skipped_reload = Some(now + SKIPPED_RELOAD);
             }
+        }
+        // The space: read when Space is shown, another account is, its folder, or the service
+        // again; it changes as the folder syncs, so each showing reads it anew.
+        let space_again = before.is_none_or(|before| {
+            before.page != loads.page || before.account != loads.account || before.folder != loads.folder || before.sync_available != loads.sync_available
+        });
+        if shown(SPACE) && loads.sync_available && space_again {
+            self.on_current(commands, AccountRecord::read_space);
         }
         // A folder that stopped says how many changes stay in it.
         if shown(STATUS) && loads.stopped && before.is_none_or(|before| !before.stopped || page_changed || account_changed) {

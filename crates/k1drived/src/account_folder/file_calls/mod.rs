@@ -1,6 +1,7 @@
 //! The per-file calls of `io.github.kartas39.K1Drive.Files` that this account's folder answers
 //! ([`FileCalls`]), through its mount: a download now, a free-up, a pin, the menu's share, a
-//! file's page and its revisions, and `Folder.FreeUpSpace`.
+//! file's page and its revisions, what the space below a directory is made of, and
+//! `Folder.FreeUpSpace`.
 
 pub(crate) mod file_revisions;
 pub(crate) mod free_up;
@@ -96,6 +97,13 @@ impl FileCalls {
     #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub async fn hydrate_now(&self, path: &Path) -> Result<(), SyncError> {
         Ok(self.require_mount()?.files_interface().download(path).await?)
+    }
+
+    /// `Files.SpaceBreakdown`: what the space below the directory at `path` is made of, down to
+    /// `levels` levels, as the folder's mount reads it from the rows; nothing is opened.
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
+    pub(crate) async fn break_down_space(&self, path: &Path, levels: u32, smallest_share: f64) -> Result<k1drive_tree::SpaceBreakdown, SyncError> {
+        Ok(self.require_mount()?.files_interface().break_down_space(path, levels, smallest_share).await?)
     }
 
     /// `Files.WebUrl`: the address of the page the cloud's web interface has for the file or folder

@@ -7,11 +7,14 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::app::{App, Dialog};
 use crate::settings_view::{account_settings, app_settings, sign_in};
+use crate::space_page::SpaceLayout;
+use crate::space_view;
 use crate::status_view::{self, StatusInput};
 use crate::window_view::{self, Presence};
 use crate::{
     account_summary, app_registration, issues_view, AccountSettingsData, AccountSummary, AppSettingsData, ConflictRow, FileRow,
-    HistoryRow, IssuesData, MainWindow, PerFileRow, ReasonRow, ServiceData, SignInData, StatusData, Store, WindowData,
+    HistoryRow, IssuesData, MainWindow, PerFileRow, ReasonRow, ServiceData, SignInData, SpaceCrumb, SpaceData, SpaceLabel, SpaceRow,
+    SpaceSector, StatusData, Store, WindowData,
 };
 
 /// K1Drive's releases.
@@ -31,6 +34,10 @@ pub struct View {
     pub per_file: Vec<PerFileRow>,
     pub conflicts: Vec<ConflictRow>,
     pub skipped: Vec<FileRow>,
+    pub space: SpaceData,
+    /// The Space page is shown, and the layout it draws with the name of the account's folder:
+    /// its lists are made only then, and anew only for another layout.
+    pub space_layout: Option<(Option<Rc<SpaceLayout>>, String)>,
     pub account_settings: AccountSettingsData,
     pub patterns: Vec<SharedString>,
     pub app_settings: AppSettingsData,
@@ -63,6 +70,7 @@ impl View {
             has_service: presence.has_service,
             show_status: window_view::shows(window_view::STATUS, presence),
             show_issues: window_view::shows(window_view::ISSUES, presence),
+            show_space: window_view::shows(window_view::SPACE, presence),
             show_account_settings: window_view::shows(window_view::ACCOUNT_SETTINGS, presence),
             has_current: record.is_some(),
             current: current_index.map_or(-1, |index| index as i32),
@@ -117,6 +125,9 @@ impl View {
             per_file: issues_view::per_file(record),
             conflicts: issues_view::conflicts(record, now),
             skipped: issues_view::skipped(record),
+            space: record.map(space_view::data).unwrap_or_default(),
+            space_layout: (app.page == window_view::SPACE)
+                .then(|| (record.and_then(|record| record.space.layout.clone()), record.map(space_view::folder_name).unwrap_or_default())),
             account_settings: account_settings(list, record, &app.home),
             patterns: record
                 .filter(|_| has_folder)
@@ -157,6 +168,12 @@ pub struct Shown {
     patterns: Rc<VecModel<SharedString>>,
     /// The per-file reasons as last shown: their files' lists are compared by content.
     per_file_shown: Vec<(PerFileRow, Vec<FileRow>)>,
+    space_sectors: Rc<VecModel<SpaceSector>>,
+    space_labels: Rc<VecModel<SpaceLabel>>,
+    space_crumbs: Rc<VecModel<SpaceCrumb>>,
+    space_rows: Rc<VecModel<SpaceRow>>,
+    /// The layout the Space page's lists were made of, 0 for none; and the folder's name.
+    space_shown: (u64, String),
 }
 
 impl Shown {
@@ -172,11 +189,20 @@ impl Shown {
             skipped: Rc::default(),
             patterns: Rc::default(),
             per_file_shown: Vec::new(),
+            space_sectors: Rc::default(),
+            space_labels: Rc::default(),
+            space_crumbs: Rc::default(),
+            space_rows: Rc::default(),
+            space_shown: (0, String::new()),
         };
         let store = window.global::<Store>();
         store.set_accounts(ModelRc::from(shown.accounts.clone()));
         store.set_waiting_lines(ModelRc::from(shown.waiting_lines.clone()));
         store.set_history(ModelRc::from(shown.history.clone()));
+        store.set_space_sectors(ModelRc::from(shown.space_sectors.clone()));
+        store.set_space_labels(ModelRc::from(shown.space_labels.clone()));
+        store.set_space_crumbs(ModelRc::from(shown.space_crumbs.clone()));
+        store.set_space_rows(ModelRc::from(shown.space_rows.clone()));
         store.set_one_action(ModelRc::from(shown.one_action.clone()));
         store.set_per_file(ModelRc::from(shown.per_file.clone()));
         store.set_conflicts(ModelRc::from(shown.conflicts.clone()));
@@ -208,6 +234,20 @@ impl Shown {
         }
         if store.get_sign_in() != view.sign_in {
             store.set_sign_in(view.sign_in);
+        }
+        if store.get_space() != view.space {
+            store.set_space(view.space);
+        }
+        if let Some((layout, folder_name)) = view.space_layout {
+            let shown = (layout.as_ref().map_or(0, |layout| layout.generation), folder_name);
+            if shown != self.space_shown {
+                let lists = layout.map(|layout| space_view::lists(&layout, &shown.1)).unwrap_or_default();
+                sync_rows(&self.space_sectors, lists.sectors);
+                sync_rows(&self.space_labels, lists.labels);
+                sync_rows(&self.space_crumbs, lists.crumbs);
+                sync_rows(&self.space_rows, lists.rows);
+                self.space_shown = shown;
+            }
         }
         sync_rows(&self.accounts, view.accounts);
         sync_rows(&self.waiting_lines, view.waiting_lines);

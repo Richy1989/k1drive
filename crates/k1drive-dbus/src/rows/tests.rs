@@ -30,6 +30,8 @@ fn a_row_is_read_from_the_structure_the_xml_gives() {
     assert!(xml("Conflicts").contains(&array_of(Conflict::SIGNATURE)), "{}", Conflict::SIGNATURE);
     assert!(xml("ActivityLog").contains(&array_of(Event::SIGNATURE)), "{}", Event::SIGNATURE);
     assert!(xml("Transfers").contains(&array_of(Transfer::SIGNATURE)), "{}", Transfer::SIGNATURE);
+    assert!(xml("Files").contains(&array_of(SpaceEntry::SIGNATURE)), "{}", SpaceEntry::SIGNATURE);
+    assert!(xml("Files").contains(&format!("type=\"{}\"", SpaceUsage::SIGNATURE)), "{}", SpaceUsage::SIGNATURE);
 
     let changes: Vec<Change> = read(&(vec![(7u64, "create", "/f/a", "retry", 1u64, 2u64, "network", 99i64)],));
     let change = Change { seq: 7, kind: s("create"), path: s("/f/a"), state: s("retry"), sent: 1, total: 2, reason: s("network"), next_try: 99 };
@@ -46,6 +48,9 @@ fn a_row_is_read_from_the_structure_the_xml_gives() {
     assert_eq!(events, [Event { at: 5, kind: s("downloaded"), path: s("/f/a"), detail: s("") }]);
     assert_eq!(read::<Freed>(&(1u32, 2u64, 3u32)), Freed { files: 1, bytes: 2, pinned: 3 });
     assert_eq!(read::<FreedSpace>(&(1u32, 2u64)), FreedSpace { files: 1, bytes: 2 });
+    let breakdown: SpaceBreakdown = read(&((10u64, 4u64, 2u64, 1u64), vec![(0u32, "a", SPACE_DIRECTORY, 0u64, (10u64, 4u64, 2u64, 1u64))]));
+    let usage = SpaceUsage { cloud_bytes: 10, device_bytes: 4, cloud_files: 2, device_files: 1 };
+    assert_eq!(breakdown, SpaceBreakdown { usage, entries: vec![SpaceEntry { parent: 0, name: s("a"), kind: s(SPACE_DIRECTORY), items: 0, usage }] });
 
     // A property comes as a value.
     let value = OwnedValue::try_from(Value::from(vec![(9u64, "/f/a", 1u64, 2u64)])).unwrap();

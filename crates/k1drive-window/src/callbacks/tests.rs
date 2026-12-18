@@ -40,6 +40,10 @@ impl Handler for Recorder {
         String::new()
     }
 
+    fn space_sector_at(&self, _x: i32, _y: i32) -> i32 {
+        -1
+    }
+
     fn rename_ready(&self, _label: &str) -> bool {
         true
     }
@@ -265,6 +269,10 @@ impl Handler for Live {
 
     fn rename_problem(&self, label: &str) -> String {
         self.app.borrow().rename_problem(label)
+    }
+
+    fn space_sector_at(&self, x: i32, y: i32) -> i32 {
+        self.app.borrow().space_sector_at(x, y)
     }
 
     fn rename_ready(&self, label: &str) -> bool {
@@ -896,8 +904,8 @@ fn an_account_chosen_over_settings_shows_its_status() {
 }
 
 /// Tab reaches the accounts first, then Add Account, Settings and the lines of the foot, then
-/// the buttons of the head and the tabs; Return or Space does what a click does: Add Account's menu
-/// opens, a page is shown.
+/// the buttons of the head and the tabs, Status, Issues, Space and Account Settings; Return or
+/// Space does what a click does: Add Account's menu opens, a page is shown.
 #[test]
 fn the_keyboard_reaches_the_sidebar_the_head_and_the_tabs() {
     use slint::platform::Key;
@@ -916,10 +924,13 @@ fn the_keyboard_reaches_the_sidebar_the_head_and_the_tabs() {
     }
     press(&window, Key::Return);
     assert_eq!(live.app.borrow().page, "issues");
-    press(&window, Key::Tab);
-    window.window().dispatch_event(slint::platform::WindowEvent::KeyPressed { text: " ".into() });
-    window.window().dispatch_event(slint::platform::WindowEvent::KeyReleased { text: " ".into() });
-    assert_eq!(live.app.borrow().page, "accountSettings");
+    // Space, then Account Settings.
+    for page in ["space", "accountSettings"] {
+        press(&window, Key::Tab);
+        window.window().dispatch_event(slint::platform::WindowEvent::KeyPressed { text: " ".into() });
+        window.window().dispatch_event(slint::platform::WindowEvent::KeyReleased { text: " ".into() });
+        assert_eq!(live.app.borrow().page, page);
+    }
 }
 
 /// A row that is a button, as Start Service, is reached with Tab and done with Return.

@@ -10,6 +10,7 @@ use crate::data_size;
 pub const SIGN_IN: &str = "signIn";
 pub const STATUS: &str = "status";
 pub const ISSUES: &str = "issues";
+pub const SPACE: &str = "space";
 pub const ACCOUNT_SETTINGS: &str = "accountSettings";
 pub const SETTINGS: &str = "settings";
 
@@ -57,7 +58,7 @@ pub fn shows(name: &str, presence: Presence) -> bool {
     match name {
         SIGN_IN => presence.has_service,
         STATUS => !presence.has_service || presence.has_account,
-        ISSUES => presence.has_service && presence.has_folder,
+        ISSUES | SPACE => presence.has_service && presence.has_folder,
         ACCOUNT_SETTINGS => presence.has_service && presence.has_account,
         SETTINGS => true,
         _ => false,
@@ -67,7 +68,7 @@ pub fn shows(name: &str, presence: Presence) -> bool {
 /// The page shown for `name`: it, or when it has nothing to show the account's Status, or with
 /// no account adding one. `None` for a name that is no page.
 pub fn resolve(name: &str, presence: Presence) -> Option<&'static str> {
-    let page = [SIGN_IN, STATUS, ISSUES, ACCOUNT_SETTINGS, SETTINGS].into_iter().find(|page| *page == name)?;
+    let page = [SIGN_IN, STATUS, ISSUES, SPACE, ACCOUNT_SETTINGS, SETTINGS].into_iter().find(|page| *page == name)?;
     if shows(page, presence) {
         return Some(page);
     }

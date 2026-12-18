@@ -5,7 +5,8 @@
 //! ONE reader (`ItemReader::find_item_by_path`), here and nowhere else in `mount`.
 //!
 //! **Answers for:** `io.github.kartas39.K1Drive.Files` (`docs/design/desktop.md` §2.3) and `Folder.FreeUpSpace`,
-//! `PinnedCount`, `PinnedBytes`: download now, free up, pin and unpin, the status of a path.
+//! `PinnedCount`, `PinnedBytes`: download now, free up, pin and unpin, the status of a path,
+//! and what the space below a directory is made of.
 //!
 //! **Tested without the rest**, over a store in memory and a temporary backing directory:
 // test: a_path_outside_the_folder_and_a_path_the_folder_does_not_show_are_refused
@@ -20,13 +21,15 @@
 // test: the_nearest_mark_at_a_path_or_above_it_says_whether_a_pin_holds_for_it
 // test: what_a_free_up_would_decide_is_what_the_free_up_then_does
 // test: the_unfinished_downloads_are_listed_by_path_with_their_size_and_checkpoint
+// test: the_space_below_a_path_is_read_from_the_rows_with_the_block_of_the_backing_directory
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use k1drive_tree::{ContentPresence, FileSyncState, Item, ItemKind, LocalItemId, CloudItemReference, PinChange, PinnedTotal, Store, TreeError};
+use k1drive_tree::{ContentPresence, FileSyncState, Item, ItemKind, LocalItemId, CloudItemReference, PinChange, PinnedTotal, SpaceBreakdown, SpaceQuestion, Store, TreeError};
 use tokio::sync::oneshot;
 
+use super::backing_directory::BackingDirectory;
 use super::item_free_up::FreeUpDecision;
 use super::item_download_states::{DownloadAsker, ItemDownloadStates};
 use super::item_downloader::{ItemDownloader, ItemToDownload};
@@ -104,6 +107,9 @@ pub(crate) struct ItemFilesInterface {
     /// Whether a step runs for an item: what a free-up leaves a file for
     /// ([`decide_free_up`](Self::decide_free_up) reads it as the free-up does).
     running_steps: Arc<RunningSteps>,
+    /// Asked only for the block of its filesystem, which a breakdown of the space counts a
+    /// file on disk in.
+    backing_directory: Arc<BackingDirectory>,
 }
 
 impl ItemFilesInterface {
@@ -120,8 +126,9 @@ impl ItemFilesInterface {
         sync_plan_wake: Arc<SyncPlanWake>,
         inotify_bridge: Arc<ItemInotifyBridge>,
         running_steps: Arc<RunningSteps>,
+        backing_directory: Arc<BackingDirectory>,
     ) -> Self {
-        Self { folder, store, download_states, downloader, free_up, item_handles, write_operation_thread, sync_plan_wake, inotify_bridge, running_steps }
+        Self { folder, store, download_states, downloader, free_up, item_handles, write_operation_thread, sync_plan_wake, inotify_bridge, running_steps, backing_directory }
     }
 
     /// The item of the cloud the folder shows at `path`, a full path, with whether a pin
@@ -135,6 +142,22 @@ impl ItemFilesInterface {
         });
         let (is_pinned, item) = read.await.map_err(to_refusal)?.ok_or(FilesRefusal::NotInCloud)?;
         Ok((item, is_pinned))
+    }
+
+    /// `Files.SpaceBreakdown` of `path`, a full path: what the space below the item the folder
+    /// shows there is made of (`ItemReader::read_space_breakdown`), down to `levels` levels,
+    /// read on the store's reading connection, never the mount's, with the block of the backing
+    /// directory's filesystem. `OutsideFolder` for a path that is not below the folder,
+    /// `NotInCloud` for a name the folder does not show; the folder itself is its root.
+    pub(crate) async fn break_down_space(&self, path: &Path, levels: u32, smallest_share: f64) -> Result<SpaceBreakdown, FilesRefusal> {
+        let relative = path.strip_prefix(&self.folder).map(Path::to_owned).map_err(|_| FilesRefusal::OutsideFolder(path.to_owned()))?;
+        let space = self.backing_directory.measure_space().map_err(|e| FilesRefusal::Io(format!("reading the filesystem of the folder's files: {e}")))?;
+        let question = SpaceQuestion { levels, smallest_share, block_size: space.f_frsize as u64 };
+        let read = self.store.read_items(move |reader| match reader.find_item_by_path(&relative)? {
+            Some(item) => reader.read_space_breakdown(item.local_item_id, question).map(Some),
+            None => Ok(None),
+        });
+        read.await.map_err(to_refusal)?.ok_or(FilesRefusal::NotInCloud)
     }
 
     /// The files the folder shows below `directory`, after the file `after`, a part at a

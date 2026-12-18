@@ -174,7 +174,15 @@ impl CloudDrive for OneDrive {
 
     async fn read_quota(&self) -> Result<Quota, CloudError> {
         let quota = self.client.quota().await.map_err(read_error)?;
-        Ok(Quota { total: quota.total, used: quota.used, remaining: quota.remaining, state: QuotaState::parse(&quota.state) })
+        Ok(Quota {
+            total: quota.total,
+            used: quota.used,
+            remaining: quota.remaining,
+            state: QuotaState::parse(&quota.state),
+            in_recycle_bin: quota.deleted,
+            // OneDrive says nothing of what its other services take.
+            in_other_services: None,
+        })
     }
 
     async fn read_changes(&self, from: &ChangeFeedFrom) -> Result<ChangePage, CloudError> {

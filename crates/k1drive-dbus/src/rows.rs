@@ -139,6 +139,44 @@ pub struct FileRevisions {
     pub revisions: Vec<FileRevision>,
 }
 
+/// What an item takes, or what is below a directory (`Files.SpaceBreakdown`): bytes and files,
+/// in the cloud and on this device.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct SpaceUsage {
+    pub cloud_bytes: u64,
+    pub device_bytes: u64,
+    pub cloud_files: u64,
+    pub device_files: u64,
+}
+
+/// [`SpaceEntry::kind`] of a file.
+pub const SPACE_FILE: &str = "file";
+/// [`SpaceEntry::kind`] of a directory.
+pub const SPACE_DIRECTORY: &str = "directory";
+/// [`SpaceEntry::kind`] of the items of a directory too small to be shown one by one.
+pub const SPACE_SMALLER_ITEMS: &str = "smaller-items";
+
+/// One entry of `Files.SpaceBreakdown`, after the entry it is in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct SpaceEntry {
+    /// The entry it is in, counted from 1 in the order of the answer; 0 for the directory asked.
+    pub parent: u32,
+    /// Empty for smaller items.
+    pub name: String,
+    /// [`SPACE_FILE`], [`SPACE_DIRECTORY`] or [`SPACE_SMALLER_ITEMS`].
+    pub kind: String,
+    /// How many smaller items; 0 for the rest.
+    pub items: u64,
+    pub usage: SpaceUsage,
+}
+
+/// What `Files.SpaceBreakdown` answers: what the directory takes, and its entries.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct SpaceBreakdown {
+    pub usage: SpaceUsage,
+    pub entries: Vec<SpaceEntry>,
+}
+
 /// What `Folder.FreeUpSpace` did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct FreedSpace {

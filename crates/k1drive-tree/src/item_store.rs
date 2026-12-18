@@ -106,6 +106,8 @@ mod local_content;
 mod step_record;
 /// Which content of a file a thumbnail was made for.
 mod thumbnail_marks;
+/// What the space below a directory is made of, level by level.
+mod space_breakdown;
 
 pub(crate) use bindings::bind_root_once_known;
 pub(crate) use item_row::find_item;
@@ -113,6 +115,7 @@ pub(crate) use item_row::find_bound_item as find_item_bound_to;
 pub(crate) use cloud_versions::confirm_cloud_version_of_item;
 pub use cloud_versions::name_in_store_of;
 pub use counts_below::{CountsBelow, CountsBelowWatcher};
+pub use space_breakdown::{SpaceBreakdown, SpaceEntry, SpaceEntryKind, SpaceQuestion, SpaceUsage};
 pub(crate) use counts_below::{count_anew as count_below_anew, schema as counts_below_schema, COLUMNS as COUNTS_BELOW_COLUMNS, TRIGGERS as COUNTS_BELOW_TRIGGERS};
 pub use step_commit::{ConfirmedItem, StepCommitOutcome};
 pub use full_listing_request::FullListingCause;

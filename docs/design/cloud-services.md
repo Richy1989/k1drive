@@ -225,7 +225,7 @@ of an item read after a lost answer instead of comparing tags itself.
 | `UploadPartAnswer` | `More(UploadProgress)`, or `Done(CloudItemState)`: a part's answer, and a session's read (`read_upload_progress`), where a session whose last part went in answers its item (Google Drive; OneDrive's is gone by then) |
 | `ItemMove` | a new name, a new parent, a time: any of them |
 | `CloudIdentity` | who signed in: a name to show, an address, and the kind of account (`AccountKind`: personal or an organization's; `None` where the service does not say); the drive is `read_drive_id`'s |
-| `Quota` | total, used, remaining where the service says it, and `QuotaState` (`normal`, `nearing`, `critical`, `exceeded`, `unlimited`, or not said) |
+| `Quota` | total, used, remaining where the service says it, and `QuotaState` (`normal`, `nearing`, `critical`, `exceeded`, `unlimited`, or not said); what of used the recycle bin takes and what the account's other services take, where the service says it (`desktop.md` §4, the Space page) |
 | `PushChannel` | `hear()`: the drive changed, or the channel is alive, or it ended; `host()` for the journal; `close()` |
 
 The implementation decides which of the service's items the folder cannot show, because only it

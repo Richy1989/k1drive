@@ -172,5 +172,34 @@
       <arg name="paths" type="as" direction="in"/>
       <arg name="menu" type="a{sv}" direction="out"/>
     </method>
+    <!-- The Space page: what the space below the directory at the path is
+         made of, read from the store in one statement; nothing is walked,
+         opened or downloaded, and nothing changes. usage is what the
+         directory takes: bytes and files in the cloud, then on this device
+         (cloud_bytes, device_bytes, cloud_files, device_files). A file the
+         cloud has counts its cloud size; a file whose whole content is on
+         disk counts its size rounded up to the block of the backing
+         directory's filesystem, as st_blocks says it. A file not uploaded
+         counts on this device alone; one not downloaded, in the cloud
+         alone.
+         entries are (parent, name, kind, items, usage), each after the
+         entry it is in: parent counts the entries from 1, 0 being the
+         directory asked; kind is file, directory or smaller-items. They
+         are the directory's first level whole, and below it, down to
+         levels levels (at least 1), each item that is at least
+         smallest_share of the directory in the cloud or on this device;
+         the last level holds what is below it. What is smaller is one
+         entry of its directory, smaller-items, with no name and items its
+         count. A file and a directory with nothing below it have no
+         entries. Refused OutsideRoot for a path in no account's folder,
+         NotManaged for a name the folder does not show, NoRoot and NotUp
+         as the other calls. -->
+    <method name="SpaceBreakdown">
+      <arg name="path" type="s" direction="in"/>
+      <arg name="levels" type="u" direction="in"/>
+      <arg name="smallest_share" type="d" direction="in"/>
+      <arg name="usage" type="(tttt)" direction="out"/>
+      <arg name="entries" type="a(usst(tttt))" direction="out"/>
+    </method>
   </interface>
 </node>

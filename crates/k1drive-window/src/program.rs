@@ -95,6 +95,10 @@ impl callbacks::Handler for ToProgram {
         with_program(|program| program.rename_problem(label)).unwrap_or_default()
     }
 
+    fn space_sector_at(&self, x: i32, y: i32) -> i32 {
+        with_program(|program| program.space_sector_at(x, y)).unwrap_or(crate::space_page::AT_NOTHING)
+    }
+
     fn rename_ready(&self, label: &str) -> bool {
         with_program(|program| program.rename_ready(label)).unwrap_or_default()
     }
@@ -258,6 +262,10 @@ impl Program {
 
     fn rename_problem(&self, label: &str) -> String {
         self.app.try_borrow().map(|app| app.rename_problem(label)).unwrap_or_default()
+    }
+
+    fn space_sector_at(&self, x: i32, y: i32) -> i32 {
+        self.app.try_borrow().map_or(crate::space_page::AT_NOTHING, |app| app.space_sector_at(x, y))
     }
 
     fn rename_ready(&self, label: &str) -> bool {

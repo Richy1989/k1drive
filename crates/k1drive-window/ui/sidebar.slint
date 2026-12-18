@@ -363,7 +363,7 @@ export component Sidebar inherits Rectangle {
     callback add-requested();
     callback add-own-application-requested();
     callback add-google-drive-requested();
-    property <bool> account-page: root.page == "status" || root.page == "issues" || root.page == "accountSettings";
+    property <bool> account-page: root.page == "status" || root.page == "issues" || root.page == "space" || root.page == "accountSettings";
     background: K.window;
     VerticalLayout {
         // The accounts and Add Account, scrolled when the window is too short for them.

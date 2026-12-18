@@ -191,13 +191,14 @@ after that.
 
 The address is K1Drive's own domain: the Pages site's custom domain, a `CNAME` to
 `kartas39.github.io` at the domain's DNS, with HTTPS enforced, and
-`https://kartas39.github.io/konedrive` redirects there. So a rename of the repository does not
+`https://kartas39.github.io/k1drive` redirects there. So a rename of the repository does not
 move the site, and a move of the files to another host is one DNS record: the address the packages
 bring stays as it is.
 
 | Path | What it is |
 |---|---|
 | `index.html` | What K1Drive is, with links to the repository on GitHub, the user guide's Install and the latest release; the key's fingerprint; static, with no script. GitHub's About links to it |
+| `latest.json` | The site's release, `{"tag_name": "vX.Y.Z", "html_url": "<its release page>"}`, as GitHub names a release's: where `k1drived` asks for a new version ([accounts.md](accounts.md) §13) |
 | `k1drive.asc` | The public key |
 | `rpm/*.rpm`, `rpm/repodata/` | The RPMs, and createrepo_c's metadata with `repomd.xml.asc` |
 | `deb/pool/main/`, `deb/dists/stable/` | The `.deb` files; `Release`, `InRelease`, `Release.gpg` and the `Packages` of `main` for `amd64` and `arm64` |
@@ -233,7 +234,9 @@ from `packaging/repository/address` and `packaging/repository/k1drive.asc`:
 **Made by the release, of its own packages**: nothing is built twice. The release's `repository`
 job runs `scripts/build-package-repository.sh` on this run's packages and on those of the two
 releases before it, from 0.3.0 on, which it downloads from their release pages: about 260 MB of
-the 1 GB a Pages site may hold, and a version or two to go back to. The site is built anew each
+the 1 GB a Pages site may hold, and a version or two to go back to. It writes `latest.json` of
+this run's version; the release page it names is published before the site is deployed, and a
+dry run's, which names a version with no page, is never deployed. The site is built anew each
 time and deployed from an artifact (`actions/deploy-pages`), so no branch keeps the packages'
 history.
 

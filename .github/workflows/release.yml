@@ -380,7 +380,8 @@ jobs:
   # The package repository, the site GitHub Pages serves (docs/design/packaging.md
   # §6): this run's packages, with its RPMs signed here, and those of the two
   # releases before it, from their release pages, all in one rpm-md repository
-  # and one apt repository with signed metadata
+  # and one apt repository with signed metadata, and latest.json, which names
+  # this run's release for k1drived's check for a new version
   # (scripts/build-package-repository.sh). A release signs with the release key,
   # which only a tag's run can read: it is a secret of the package-signing
   # environment, which admits tags v* alone. It must be the key the packages
@@ -469,7 +470,7 @@ jobs:
           gpg --batch --list-secret-keys
 
       - name: Build the repository
-        run: sh scripts/build-package-repository.sh site packages earlier
+        run: sh scripts/build-package-repository.sh site "$VERSION" packages earlier
 
       - name: Keep it as the Pages artifact
         uses: actions/upload-pages-artifact@v5

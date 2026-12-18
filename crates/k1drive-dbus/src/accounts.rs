@@ -112,8 +112,8 @@ pub trait Accounts {
     /// the service does not know, that value, and `LastError` says what to do.
     #[zbus(property)]
     fn secret_store(&self) -> zbus::Result<String>;
-    /// A release newer than the running service, which it asks GitHub for once a day: its
-    /// version and its page; both empty when there is none.
+    /// A release newer than the running service, which it asks the package site for once a
+    /// day: its version and its page; both empty when there is none.
     #[zbus(property)]
     fn newer_release(&self) -> zbus::Result<(String, String)>;
     /// Trouble that belongs to no account; empty when there is none.

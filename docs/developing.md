@@ -142,9 +142,10 @@ Debian 12 has no KDE Frameworks 6: build and install `k1drived` and `k1drive` al
 
 To build as the release does, run these in podman containers of `debian:12` and `debian:13`, then
 `scripts/build-rpm.sh --prebuilt target/deb/prebuilt` in one of `fedora:44`.
-`scripts/build-package-repository.sh SITE NEW [EARLIER...]`, in a container of `debian:13` with a
-GnuPG keyring of one secret key, makes the package repository of the packages in `NEW`, and of the
-earlier releases' in `EARLIER`, for the address in `packaging/repository/address`. As root in a
+`scripts/build-package-repository.sh SITE VERSION NEW [EARLIER...]`, in a container of `debian:13`
+with a GnuPG keyring of one secret key, makes the package repository of the packages in `NEW`, of
+the version `VERSION` such as `0.3.99`, and of the earlier releases' in `EARLIER`, for the address
+in `packaging/repository/address`. As root in a
 clean container of a release, `scripts/check-packages.sh SITE VERSION` installs the packages of
 `VERSION`, their version and release such as `0.3.99-0`, from it and checks that they start
 (`--no-kde` on Debian 12). `--upgrade` upgrades to them from the release before, the newest other

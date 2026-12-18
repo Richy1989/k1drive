@@ -202,6 +202,12 @@ integration alike (`cargo test --workspace --all-features`, the window in a job 
 dead-code check, the Dolphin plugins' `ctest` and the structure checks. The tests that need a
 mounted folder are ignored there and run in the VM suite. A release runs no tests.
 
+A test that runs a program it makes, a stand-in for `balooctl6` or `xdg-open`, has a child process
+write it (`write_program` in the tests that have one), never its own process. The tests of a
+binary run as threads of one process, and a child process another test starts meanwhile holds
+that process's descriptors until its own exec: while one of them is open for writing on the
+stand-in, the stand-in's exec fails with `ETXTBSY` ("Text file busy").
+
 ### The VM suite
 
 A sync folder is a FUSE mount, and nothing is mounted on the host. So the tests of a mounted

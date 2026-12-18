@@ -79,6 +79,21 @@ async fn binary_conflicts_are_listed_and_dismissed() {
     assert!(text.contains("/nowhere/f.txt"), "{text}");
 }
 
+/// Writes `text` to `path` as a program, for the test to run. A child process writes it, never
+/// the test's own: the tests run as threads of one process, a child another test starts
+/// meanwhile holds this process's descriptors until its own exec, and while one of them is open
+/// for writing on the program, the program's exec fails with ETXTBSY.
+fn write_program(path: &std::path::Path, text: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let status = std::process::Command::new("/bin/sh")
+        .args(["-c", r#"printf '%s' "$1" >"$2""#, "sh", text])
+        .arg(path)
+        .status()
+        .unwrap();
+    assert!(status.success(), "cannot write {}", path.display());
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
 /// `sync open` prints the address of the item's page — of a file, and of the
 /// account's folder itself, which is the drive's root — and starts no opener: a stand-in
 /// `xdg-open` that records what it is given is alone in `PATH`, `K1DRIVE_NO_BROWSER` is
@@ -86,7 +101,6 @@ async fn binary_conflicts_are_listed_and_dismissed() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "mounts a filesystem: run in the VM"]
 async fn binary_open_prints_the_address_and_starts_no_opener() {
-    use std::os::unix::fs::PermissionsExt;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, ResponseTemplate};
     let (f, graph) = harness_onedrive().await;
@@ -107,8 +121,7 @@ async fn binary_open_prints_the_address_and_starts_no_opener() {
     let opener = tempfile::tempdir().unwrap();
     let opened = opener.path().join("opened");
     let script = opener.path().join("xdg-open");
-    std::fs::write(&script, format!("#!/bin/sh\nprintf '%s\\n' \"$1\" >> '{}'\n", opened.display())).unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(&script, &format!("#!/bin/sh\nprintf '%s\\n' \"$1\" >> '{}'\n", opened.display()));
     let env = [("PATH", opener.path().to_str().unwrap()), (k1drivectl::NO_BROWSER_VARIABLE, "")];
 
     let out = common::run_env(addr, &["sync", "open", file.to_str().unwrap()], &env);

@@ -305,14 +305,21 @@ login_enabled() {
 }
 
 if [ "$upgrade" = yes ]; then
-    # The container's systemd is up: the step after --boot. Nothing is written before it, since
-    # the boot empties /tmp.
+    # The container's boot is done: --boot installed systemd and became it, and systemd ran the
+    # boot's jobs to their end, `running` or `degraded`. Nothing is written before it, since the
+    # boot empties /tmp. systemctl waits for the end only once it reaches systemd: before, while
+    # --boot installs it or systemd starts, it answers at once (nothing, or `offline`), and is
+    # asked again.
+    state=
     for _ in $(seq 300); do
-        [ "$(cat /proc/1/comm)" = systemd ] && break
+        state=$(systemctl is-system-running --wait 2>/dev/null || true)
+        case $state in running | degraded) break ;; esac
         sleep 1
     done
-    state=$(systemctl is-system-running --wait || true)
-    echo "systemd: $state"
+    case $state in
+        running | degraded) echo "systemd: $state" ;;
+        *) echo "the container's boot did not end: systemd answers '$state'" >&2; exit 1 ;;
+    esac
 fi
 
 saved=$(mktemp -d)

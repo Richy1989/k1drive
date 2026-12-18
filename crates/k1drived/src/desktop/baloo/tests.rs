@@ -2,11 +2,24 @@ use std::os::unix::fs::PermissionsExt;
 
 use super::*;
 
+/// Writes `text` to `path` as a program, for the test to run. A child process writes it, never
+/// the test's own: the tests run as threads of one process, a child another test starts
+/// meanwhile holds this process's descriptors until its own exec, and while one of them is open
+/// for writing on the program, the program's exec fails with ETXTBSY.
+fn write_program(path: &Path, text: &str) {
+    let status = std::process::Command::new("/bin/sh")
+        .args(["-c", r#"printf '%s' "$1" >"$2""#, "sh", text])
+        .arg(path)
+        .status()
+        .unwrap();
+    assert!(status.success(), "cannot write {}", path.display());
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
 fn fake(dir: &Path) -> (Baloo, PathBuf) {
     let log = dir.join("calls");
     let script = dir.join("balooctl6");
-    std::fs::write(&script, format!("#!/bin/sh\necho \"$@\" >> '{}'\n", log.display())).unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(&script, &format!("#!/bin/sh\necho \"$@\" >> '{}'\n", log.display()));
     (Baloo { program: Some(script), settings: None, timeout: DEFAULT_TIMEOUT }, log)
 }
 
@@ -40,10 +53,7 @@ async fn a_missing_program_is_not_an_error() {
 async fn an_exclusion_is_settled_only_by_an_answer_of_baloos() {
     let dir = tempfile::tempdir().unwrap();
     let script = dir.path().join("balooctl6");
-    std::fs::write(&script, "#!/bin/sh
-exit 1
-").unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(&script, "#!/bin/sh\nexit 1\n");
     let baloo = Baloo { program: Some(script.clone()), settings: None, timeout: DEFAULT_TIMEOUT };
     assert!(baloo.include_again(Path::new("/home/u/OneDrive")).await, "refused");
 
@@ -59,8 +69,7 @@ exit 1
 async fn a_hung_program_is_killed_and_treated_as_unavailable() {
     let dir = tempfile::tempdir().unwrap();
     let script = dir.path().join("balooctl6");
-    std::fs::write(&script, "#!/bin/sh\nsleep 5\n").unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_program(&script, "#!/bin/sh\nsleep 5\n");
     let baloo = Baloo { program: Some(script.clone()), settings: None, timeout: Duration::from_millis(100) };
 
     let start = std::time::Instant::now();

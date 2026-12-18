@@ -9,7 +9,7 @@ use std::os::unix::fs::FileExt;
 use std::time::Duration;
 
 use k1drive_fs::placeholder::{read_progress, remove_progress, Progress, XATTR_PROGRESS};
-use k1drive_cloud::ContentHasher;
+use k1drive_cloud::{CloudItemReference, ContentHasher};
 
 use super::target::Target;
 use super::{ContentSource, Fetched, SourceError, Version};
@@ -110,13 +110,13 @@ impl Breaks {
     }
 
     /// One more break, `why`: waits before the next try, or gives up.
-    pub(super) async fn again(&mut self, item_id: &str, why: &str) -> Result<(), End> {
+    pub(super) async fn again(&mut self, item: &CloudItemReference, why: &str) -> Result<(), End> {
         self.count += 1;
         if self.count >= BREAKS {
-            tracing::warn!("{item_id}: giving up after {BREAKS} breaks: {why}");
+            tracing::warn!("{item}: giving up after {BREAKS} breaks: {why}");
             return Err(End::Fail(libc::EIO));
         }
-        tracing::warn!("{item_id}: {why}; trying again");
+        tracing::warn!("{item}: {why}; trying again");
         tokio::time::sleep(self.back_off * self.count).await;
         Ok(())
     }
@@ -126,23 +126,23 @@ impl Breaks {
 /// throttle is not: it ends the download at once.
 pub(super) async fn open(
     source: &dyn ContentSource,
-    item_id: &str,
+    item: &CloudItemReference,
     from: u64,
     end: Option<u64>,
     breaks: &mut Breaks,
 ) -> Result<Fetched, End> {
     loop {
-        match source.fetch(item_id, from, end).await {
+        match source.fetch(item, from, end).await {
             Ok(fetched) => return Ok(fetched),
             Err(SourceError::NotFound(_) | SourceError::AnotherContent(_) | SourceError::SignedOut(_)) => return Err(End::Fail(libc::EIO)),
             // The cloud asked the account to wait: asking again before the wait is over
             // is refused again. Whoever asked for the download hears the throttle, and
             // asks again after it.
             Err(SourceError::Throttled { detail, .. }) => {
-                tracing::warn!("{item_id}: {detail}; not tried again until the cloud's wait is over");
+                tracing::warn!("{item}: {detail}; not tried again until the cloud's wait is over");
                 return Err(End::Fail(libc::EIO));
             }
-            Err(SourceError::Transient(why)) => breaks.again(item_id, &why).await?,
+            Err(SourceError::Transient(why)) => breaks.again(item, &why).await?,
         }
     }
 }
@@ -163,22 +163,22 @@ pub(super) async fn open(
 ///   cannot tell the end of the file from a stream that broke, nor hold what it wrote
 ///   against a size nobody said. It is a failure of this one asking, and states nothing
 ///   of the content.
-pub(super) fn check_answer(item_id: &str, fetched: &Fetched, asked_from: u64, original_size: u64) -> Result<u64, End> {
+pub(super) fn check_answer(item: &CloudItemReference, fetched: &Fetched, asked_from: u64, original_size: u64) -> Result<u64, End> {
     if fetched.served_from != asked_from {
         tracing::error!(
-            "{item_id}: asked for byte {asked_from} and got a stream starting at {}; refusing rather \
+            "{item}: asked for byte {asked_from} and got a stream starting at {}; refusing rather \
              than write it at the wrong offset",
             fetched.served_from
         );
         return Err(End::Fail(libc::EIO));
     }
     let Some(size) = fetched.size else {
-        tracing::error!("{item_id}: the source tells no size of the file; nothing of this answer is written");
+        tracing::error!("{item}: the source tells no size of the file; nothing of this answer is written");
         return Err(End::Fail(libc::EIO));
     };
     if size == 0 && original_size != 0 {
         tracing::error!(
-            "{item_id}: the source declares size 0 for a placeholder of {original_size} bytes; \
+            "{item}: the source declares size 0 for a placeholder of {original_size} bytes; \
              refusing to truncate it here"
         );
         return Err(End::Fail(libc::EIO));
@@ -200,7 +200,7 @@ pub(super) fn same_version(a: &Option<Version>, b: &Option<Version>) -> bool {
 /// [`End::DropCheckpoint`] for any other, and for a prefix that cannot be read back.
 pub(super) async fn resume(
     target: &Target,
-    item_id: &str,
+    item: &CloudItemReference,
     progress: &Progress,
     version: &Option<Version>,
     size: u64,
@@ -216,7 +216,7 @@ pub(super) async fn resume(
     };
     rebuilt.ok_or_else(|| {
         tracing::info!(
-            "{item_id}: the checkpoint at byte {} is for another version, has no hash to be checked \
+            "{item}: the checkpoint at byte {} is for another version, has no hash to be checked \
              against, or cannot be read back; downloading from the start",
             progress.bytes
         );
@@ -243,11 +243,11 @@ fn rehash(file: &File, bytes: u64, mut hasher: Box<dyn ContentHasher>) -> Option
 
 /// The whole file is down: its hash against the version's. [`End::Mismatch`] when they
 /// differ; a version without a hash cannot be checked, and passes with a warning.
-pub(super) fn verify(item_id: &str, version: &Option<Version>, hash: &dyn ContentHasher) -> Result<(), End> {
+pub(super) fn verify(item: &CloudItemReference, version: &Option<Version>, hash: &dyn ContentHasher) -> Result<(), End> {
     match version.as_ref().map(|v| v.hash.as_ref()) {
         Some(Some(want)) if hash.finish() != *want => Err(End::Mismatch),
         Some(None) => {
-            tracing::warn!("{item_id}: the cloud gave no hash of the content; it could not be verified");
+            tracing::warn!("{item}: the cloud gave no hash of the content; it could not be verified");
             Ok(())
         }
         _ => Ok(()),
@@ -272,7 +272,7 @@ pub(super) struct StartOver {
 }
 
 impl StartOver {
-    pub(super) async fn after(&mut self, end: End, target: &Target, item_id: &str, source: &dyn ContentSource, tuning: &Tuning) -> Result<(), i32> {
+    pub(super) async fn after(&mut self, end: End, target: &Target, item: &CloudItemReference, source: &dyn ContentSource, tuning: &Tuning) -> Result<(), i32> {
         if matches!(end, End::Changed | End::Mismatch | End::DropCheckpoint) {
             source.reject_written();
         }
@@ -288,20 +288,20 @@ impl StartOver {
             End::DropCheckpoint => drop_checkpoint().await,
             End::Changed => {
                 if self.used {
-                    tracing::error!("{item_id}: the file keeps changing in the cloud while it downloads");
+                    tracing::error!("{item}: the file keeps changing in the cloud while it downloads");
                     return Err(libc::EIO);
                 }
-                tracing::info!("{item_id}: the file changed in the cloud mid-download; starting over");
+                tracing::info!("{item}: the file changed in the cloud mid-download; starting over");
                 self.used = true;
                 drop_checkpoint().await
             }
             End::Mismatch => {
                 drop_checkpoint().await?;
                 if self.used {
-                    tracing::error!("{item_id}: the content does not match its quickXorHash, twice");
+                    tracing::error!("{item}: the content does not match its quickXorHash, twice");
                     return Err(libc::EIO);
                 }
-                tracing::warn!("{item_id}: the content does not match its quickXorHash; downloading it once more");
+                tracing::warn!("{item}: the content does not match its quickXorHash; downloading it once more");
                 self.used = true;
                 Ok(())
             }

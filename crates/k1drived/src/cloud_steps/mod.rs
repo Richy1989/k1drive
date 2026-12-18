@@ -108,6 +108,7 @@
 // test: a_move_whose_name_is_taken_answers_the_holder_as_cloud_spells_it
 // test: a_move_to_where_the_rows_say_cloud_has_the_item_sends_nothing
 // test: a_step_that_names_an_item_of_another_drive_sends_nothing
+// test: a_step_about_a_drive_the_folder_opened_goes_to_it_and_nothing_moves_across_drives
 // test: a_directorys_removal_is_not_sent_once_the_rows_say_cloud_has_more_in_it
 // test: a_write_refused_for_an_item_removed_meanwhile_ends_the_step_as_rows_changed
 // A `CloudError::ItemChanged` is answered `ItemChanged` and waits for a listing to write the
@@ -124,6 +125,7 @@ use k1drive_cloud::transfer_pool::{Class, TransferPool};
 use k1drive_cloud::{CloudDrive, CloudError, CloudItemId, ItemMove, WriteKind, WritePrecondition};
 use k1drive_tree::{ActivityKind, ConfirmedItem, ItemPlace, ItemVersions, LocalItemId, CloudItemReference, CloudStep, RecordedRequest, RequestRecord, RowRefusal, RowRefusalReason, StepCommitOutcome, Store, TemporaryName, TreeError, TreeStore};
 
+use crate::cloud_drives::CloudDrives;
 use crate::mount::{ItemContentFiles, LocalContentFile};
 use crate::sync_parts::cloud_space::CloudSpace;
 use crate::sync_parts::running_steps::RunningSteps;
@@ -157,19 +159,37 @@ use name_holders::{NameHolder, NameHolders};
 /// What every part that asks the cloud is made with.
 #[derive(Clone)]
 pub(crate) struct CloudAccess {
-    pub(crate) drive: Arc<dyn CloudDrive>,
+    /// The folder's drives: a request about an item goes to the drive of its reference
+    /// (`drive_of`), what names no item to the account's own (`docs/design/account-drives.md` §3).
+    pub(crate) drives: CloudDrives,
     /// The account's transfer pool: a request that sends no content holds a slot of it
     /// (`Class::Metadata`).
     pub(crate) pool: Arc<TransferPool>,
-    /// The folder's drive: what an answer's item and parent are referenced in. The drive
-    /// is asked by item id in the account's own drive, and nothing of another drive is
-    /// ever shown (a shared folder), so every reference a step meets
-    /// is of this drive; a step whose reference names another is answered
-    /// `StepFailure::AnswerUnreadable`, and nothing is sent.
+    /// The account's own drive: what an answer's item and parent are referenced in when the
+    /// answer names it in any spelling. A step whose reference names a drive neither this nor
+    /// one the folder opened is answered `StepFailure::AnswerUnreadable`, and nothing is sent.
     pub(crate) drive_id: k1drive_tree::DriveId,
     pub(crate) store: Store,
     /// Unix seconds: the account's clock, which the tests hold.
     pub(crate) clock: Arc<dyn Fn() -> i64 + Send + Sync>,
+}
+
+impl CloudAccess {
+    /// The drive a request about the item `reference` names goes to.
+    pub(crate) fn drive_of(&self, reference: &CloudItemReference) -> Arc<dyn CloudDrive> {
+        self.drives.of(&reference.drive_id)
+    }
+
+    /// The account's own drive: the questions that name no item (its quota).
+    pub(crate) fn own_drive(&self) -> &Arc<dyn CloudDrive> {
+        self.drives.own()
+    }
+
+    /// Whether the steps send requests about an item of the drive `id`: the account's own, or one
+    /// the folder opened.
+    pub(crate) fn is_reached(&self, id: &k1drive_tree::DriveId) -> bool {
+        *id == self.drive_id || self.drives.is_opened(id)
+    }
 }
 
 /// What the job of a commit answers: the commit's outcome, and the item's paths for the
@@ -270,15 +290,16 @@ impl CloudSteps {
         }
     }
 
-    /// Refuses a reference of another drive than the folder's: nothing is sent for it.
+    /// Refuses a reference of a drive the folder does not reach (`CloudAccess::is_reached`):
+    /// nothing is sent for it.
     fn check_drive(&self, item: &ItemVersions, reference: &CloudItemReference) -> Result<(), StepOutcome> {
-        match reference.drive_id == self.cloud.drive_id {
+        match self.cloud.is_reached(&reference.drive_id) {
             true => Ok(()),
-            false => Err(StepOutcome::Failed(StepFailure::AnswerUnreadable { detail: format!("item {} names an item of another drive than the folder's", item.local_item_id) })),
+            false => Err(StepOutcome::Failed(StepFailure::AnswerUnreadable { detail: format!("item {} names an item of a drive the folder does not reach", item.local_item_id) })),
         }
     }
 
-    /// The item of the cloud `item` is bound to, in the folder's drive, and what a write of
+    /// The item of the cloud `item` is bound to, in a drive the folder reaches, and what a write of
     /// `kind` about it must still find (`decide_precondition`); the failure for an item with
     /// neither.
     fn find_guarded_item(&self, item: &ItemVersions, kind: WriteKind) -> Result<(CloudItemReference, WritePrecondition), StepOutcome> {
@@ -386,7 +407,7 @@ impl CloudSteps {
     async fn refuse_plainly(&self, item: &ItemVersions, error: &CloudError, not_found: StepRefusal) -> StepOutcome {
         let refusal = match decide_refusal(error) {
             RefusedRequest::NotFound => not_found,
-            RefusedRequest::NoSpace => self.cloud_space.refuse_for_space(self.cloud.drive.as_ref(), 0, (self.cloud.clock)()).await,
+            RefusedRequest::NoSpace => self.cloud_space.refuse_for_space(self.cloud.own_drive().as_ref(), 0, (self.cloud.clock)()).await,
             RefusedRequest::Settled(refusal) => refusal,
             RefusedRequest::NameExists | RefusedRequest::Changed | RefusedRequest::SessionGone | RefusedRequest::AnswerLost { .. } | RefusedRequest::ContentNotRead(_) => decide_plain_refusal(error),
         };
@@ -442,7 +463,8 @@ impl CloudSteps {
             Ok(cloud_name) => cloud_name,
             Err(refusal) => return StepOutcome::Refused(refusal),
         };
-        let requested_id = match request_item_id(self.cloud.drive.as_ref()).await {
+        let drive = self.cloud.drive_of(parent);
+        let requested_id = match request_item_id(drive.as_ref()).await {
             Ok(requested_id) => requested_id,
             Err(outcome) => return outcome,
         };
@@ -453,7 +475,7 @@ impl CloudSteps {
         let request = SentRequest::MakeDirectory { parent, name, requested_id: requested_id.as_ref() };
         let answered = {
             let _slot = self.cloud.pool.acquire(Class::Metadata).await;
-            self.cloud.drive.make_directory(&parent.item_id, cloud_name, requested_id.as_ref()).await
+            drive.make_directory(&parent.item_id, cloud_name, requested_id.as_ref()).await
         };
         let made = match answered {
             Ok(answer) => match to_confirmed_item(&answer, &self.cloud.drive_id) {
@@ -575,7 +597,7 @@ impl CloudSteps {
                         Err(SendContentError::NameExists) if is_sent_once_more => return StepOutcome::Refused(StepRefusal::NameHeldByUploadSession),
                         Err(SendContentError::NameExists) => {}
                     }
-                    let sent_hash = match hash_content(&file, self.cloud.drive.content_hasher()).await {
+                    let sent_hash = match hash_content(&file, self.cloud.drive_of(parent).content_hasher()).await {
                         Ok(sent_hash) => sent_hash,
                         Err(outcome) => return outcome,
                     };
@@ -678,6 +700,10 @@ impl CloudSteps {
         if let Err(outcome) = self.check_drive(item, parent) {
             return outcome;
         }
+        // The service moves nothing across drives.
+        if parent.drive_id != cloud_item.drive_id {
+            return StepOutcome::Failed(StepFailure::AnswerUnreadable { detail: format!("item {} is moved into a directory of another drive", item.local_item_id) });
+        }
         let cloud_name = match to_sent_name(name) {
             Ok(cloud_name) => cloud_name,
             Err(refusal) => return StepOutcome::Refused(refusal),
@@ -700,7 +726,7 @@ impl CloudSteps {
             }
             let read = {
                 let _slot = self.cloud.pool.acquire(Class::Metadata).await;
-                self.cloud.drive.read_item(&cloud_item.item_id).await
+                self.cloud.drive_of(&cloud_item).read_item(&cloud_item.item_id).await
             };
             match read {
                 Ok(answer) => to_confirmed_item(&answer, &self.cloud.drive_id).map(Some).map_err(StepOutcome::Failed),
@@ -716,7 +742,7 @@ impl CloudSteps {
             let change = ItemMove { name: is_name_other.then(|| cloud_name.to_owned()), parent: is_directory_other.then(|| parent.item_id.clone()), mtime: None };
             let answered = {
                 let _slot = self.cloud.pool.acquire(Class::Metadata).await;
-                self.cloud.drive.move_item(&cloud_item.item_id, &change, &precondition).await
+                self.cloud.drive_of(&cloud_item).move_item(&cloud_item.item_id, &change, &precondition).await
             };
             match answered {
                 Ok(answer) => match to_confirmed_item(&answer, &self.cloud.drive_id) {
@@ -791,7 +817,7 @@ impl CloudSteps {
         }
         let answered = {
             let _slot = self.cloud.pool.acquire(Class::Metadata).await;
-            self.cloud.drive.remove_item(&cloud_item.item_id, &precondition).await
+            self.cloud.drive_of(&cloud_item).remove_item(&cloud_item.item_id, &precondition).await
         };
         if let Err(outcome) = self.follow_removal_answer(item, answered).await {
             return outcome;
@@ -875,7 +901,7 @@ impl CloudSteps {
         }
         let answered = {
             let _slot = self.cloud.pool.acquire(Class::Metadata).await;
-            self.cloud.drive.remove_directory(&cloud_item.item_id).await
+            self.cloud.drive_of(&cloud_item).remove_directory(&cloud_item.item_id).await
         };
         if let Err(outcome) = self.follow_removal_answer(item, answered).await {
             return outcome;

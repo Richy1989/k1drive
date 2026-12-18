@@ -1089,7 +1089,7 @@ impl tokio::io::AsyncRead for HeldStream {
 
 #[async_trait::async_trait]
 impl crate::content_source::source::ContentSource for AnotherContentSource {
-    async fn fetch(&self, _item_id: &str, from: u64, _end: Option<u64>) -> Result<crate::content_source::source::Fetched, crate::content_source::source::SourceError> {
+    async fn fetch(&self, _item: &k1drive_cloud::CloudItemReference, from: u64, _end: Option<u64>) -> Result<crate::content_source::source::Fetched, crate::content_source::source::SourceError> {
         self.fetches.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let version = crate::content_source::source::Version { content_tag: "c-new".into(), hash: Some("h-new".into()) };
         Ok(crate::content_source::source::Fetched { served_from: from, size: Some(self.size), mtime: std::time::UNIX_EPOCH, version: Some(version), stream: Box::new(HeldStream { left: self.served }) })
@@ -1278,7 +1278,8 @@ impl ScriptedDownloadSource {
 
 #[async_trait::async_trait]
 impl crate::content_source::source::ContentSource for ScriptedDownloadSource {
-    async fn fetch(&self, item_id: &str, from: u64, end: Option<u64>) -> Result<crate::content_source::source::Fetched, crate::content_source::source::SourceError> {
+    async fn fetch(&self, item: &k1drive_cloud::CloudItemReference, from: u64, end: Option<u64>) -> Result<crate::content_source::source::Fetched, crate::content_source::source::SourceError> {
+        let item_id = item.item_id.as_str();
         use crate::content_source::source::{Fetched, SourceError, Version};
         let first = self.first.lock().unwrap().take();
         self.fetches.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -1292,15 +1293,15 @@ impl crate::content_source::source::ContentSource for ScriptedDownloadSource {
         match scripted {
             Some(ScriptedAnswer::NoSuchItem) => Err(SourceError::NotFound(format!("the test said {item_id} is gone, once"))),
             Some(ScriptedAnswer::AnotherVersion) => {
-                let fetched = self.inner.fetch(item_id, from, end).await?;
+                let fetched = self.inner.fetch(item, from, end).await?;
                 Ok(Fetched { version: Some(Version { content_tag: "c-new".into(), hash: Some("h-new".into()) }), ..fetched })
             }
             Some(ScriptedAnswer::OtherBytesOfSameVersion) => {
-                let fetched = self.inner.fetch(item_id, from, end).await?;
+                let fetched = self.inner.fetch(item, from, end).await?;
                 let other = vec![b'b'; (fetched.size.expect("the fixture's source tells a size") - fetched.served_from) as usize];
                 Ok(Fetched { stream: Box::new(std::io::Cursor::new(other)), ..fetched })
             }
-            None => self.inner.fetch(item_id, from, end).await,
+            None => self.inner.fetch(item, from, end).await,
         }
     }
 

@@ -125,7 +125,7 @@ impl FileCalls {
     #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(crate) async fn list_revisions(&self, path: &Path) -> Result<(String, Vec<FileRevision>), SyncError> {
         let (file, _) = self.find_cloud_file(path).await?;
-        let drive = self.drive.as_ref().ok_or(SyncError::NotSignedIn)?;
+        let drive = self.drive_of(&file.cloud_item)?;
         let shown = path.display().to_string();
         let id = &file.cloud_item.item_id;
         let item_tag = read_item_tag(drive.read_item(id).await, &shown)?;
@@ -154,7 +154,7 @@ impl FileCalls {
         // mount held there would keep a take-down from ending. The folder is known by its
         // registration, which a take-down and a mount made again leave as it is.
         let folder = self.check_restore(None, &file, sync_state, &shown)?;
-        let drive = self.drive.as_ref().ok_or(SyncError::NotSignedIn)?;
+        let drive = self.drive_of(&file.cloud_item)?;
         let id = &file.cloud_item.item_id;
         if read_item_tag(drive.read_item(id).await, &shown)? != item_tag {
             return Err(changed());

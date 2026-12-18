@@ -7,12 +7,12 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use k1drive_cloud::reachability::Reachability;
 use k1drive_onedrive::drive::DriveClient;
 
 use super::start_order::{start_folder_sync, FolderStartInput, KeptFolderParts, StandingSendingHolds, StartedFolder};
 use super::stop_order::stop_folder_sync;
 use crate::account::quota::Quota;
+use crate::cloud_drives::CloudDrives;
 use crate::cloud_service::DriveConnection;
 use crate::conditions::running::Running;
 use crate::config::Mode;
@@ -29,23 +29,22 @@ use crate::sync_plan_task::plan_input::PlanSettings;
 const LONG: Duration = Duration::from_secs(3600);
 
 /// What a start over the fixture's folder is given: the fixture's store file, tree lock,
-/// ignore list, pool and clock, OneDrive over `client` opened as an account opens it (with
-/// the fixture's pool and a reachability of its own), a lease on a lock nobody holds,
+/// ignore list and clock, OneDrive over `client` opened as an account opens it (with the
+/// connection's pool and reachability, the account's), a lease on a lock nobody holds,
 /// read-write wanted, nothing held, nothing kept, no thumbnail cache.
 pub(crate) fn make_start_input(fixture: &ItemFixture, client: DriveClient) -> FolderStartInput {
-    make_start_input_over(fixture, DriveConnection::OneDrive(client))
+    make_start_input_over(fixture, DriveConnection::new(client))
 }
 
 /// As [`make_start_input`], over the drive of `connection`, of any service.
 pub(crate) fn make_start_input_over(fixture: &ItemFixture, connection: DriveConnection) -> FolderStartInput {
-    let reachability = Reachability::new();
-    let drive = connection.open(Arc::clone(&fixture.pool), Arc::clone(&reachability));
+    let drives = CloudDrives::new(connection.open());
     FolderStartInput {
         root: SyncRoot { path: fixture.folder(), root_id: ROOT_CLOUD_ID.into() },
         tree_db: fixture.store_path.clone(),
-        limits: Limits::of(drive.capabilities()),
-        drive,
-        reachability,
+        limits: Limits::of(drives.own().capabilities()),
+        drives,
+        reachability: Arc::clone(connection.reachability()),
         proxy: connection.proxy_changes(),
         recorded_drive: None,
         account_drive: None,
@@ -53,7 +52,7 @@ pub(crate) fn make_start_input_over(fixture: &ItemFixture, connection: DriveConn
         neighbours: None,
         source: fixture.content_source(),
         report: Report::nowhere(),
-        pool: Arc::clone(&fixture.pool),
+        pool: Arc::clone(connection.pool()),
         split_download_share: Arc::clone(&fixture.split_download_share),
         download_after: crate::mount::item_fixture::DOWNLOAD_AFTER,
         tree_lock: Arc::clone(&fixture.tree_lock),

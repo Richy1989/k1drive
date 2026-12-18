@@ -49,7 +49,7 @@ struct RestartingSource;
 
 #[async_trait::async_trait]
 impl ContentSource for RestartingSource {
-    async fn fetch(&self, _item_id: &str, _from: u64, _end: Option<u64>) -> Result<Fetched, SourceError> {
+    async fn fetch(&self, _item: &k1drive_cloud::CloudItemReference, _from: u64, _end: Option<u64>) -> Result<Fetched, SourceError> {
         Ok(Fetched { served_from: 0, size: Some(10), mtime: UNIX_EPOCH + Duration::from_secs(MTIME as u64), version: None, stream: Box::new(std::io::Cursor::new(b"0123456789".to_vec())) })
     }
 
@@ -76,7 +76,7 @@ struct CutSource;
 
 #[async_trait::async_trait]
 impl ContentSource for CutSource {
-    async fn fetch(&self, _item_id: &str, from: u64, _end: Option<u64>) -> Result<Fetched, SourceError> {
+    async fn fetch(&self, _item: &k1drive_cloud::CloudItemReference, from: u64, _end: Option<u64>) -> Result<Fetched, SourceError> {
         let served: Vec<u8> = b"0123456789".iter().copied().skip(from as usize).take(2).collect();
         Ok(Fetched { served_from: from, size: None, mtime: UNIX_EPOCH + Duration::from_secs(MTIME as u64), version: None, stream: Box::new(std::io::Cursor::new(served)) })
     }
@@ -156,7 +156,7 @@ struct SilentSource;
 
 #[async_trait::async_trait]
 impl ContentSource for SilentSource {
-    async fn fetch(&self, _item_id: &str, _from: u64, _end: Option<u64>) -> Result<Fetched, SourceError> {
+    async fn fetch(&self, _item: &k1drive_cloud::CloudItemReference, _from: u64, _end: Option<u64>) -> Result<Fetched, SourceError> {
         std::future::pending().await
     }
 
@@ -173,7 +173,7 @@ struct ThrottledSource;
 
 #[async_trait::async_trait]
 impl ContentSource for ThrottledSource {
-    async fn fetch(&self, _item_id: &str, _from: u64, _end: Option<u64>) -> Result<Fetched, SourceError> {
+    async fn fetch(&self, _item: &k1drive_cloud::CloudItemReference, _from: u64, _end: Option<u64>) -> Result<Fetched, SourceError> {
         Err(SourceError::Throttled { detail: "429".into(), retry_after: None })
     }
 

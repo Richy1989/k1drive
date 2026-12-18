@@ -95,6 +95,20 @@ impl Account {
         Ok(told(self.service.set_app_registration_with_device_code(client_id, tenant).await?))
     }
 
+    /// Begins the consent to reach all files (`docs/design/account-drives.md` §4.4): the URL of
+    /// its sign-in, empty where none is needed.
+    #[zbus(out_args("sign_in_url"))]
+    async fn begin_all_files_consent(&self) -> Result<String> {
+        Ok(self.service.begin_all_files_consent().await?)
+    }
+
+    /// `BeginAllFilesConsent`, whose sign-in is with a device code: as
+    /// `BeginSignInWithDeviceCode` answers, all empty and 0 where none is needed.
+    #[zbus(out_args("user_code", "verification_uri", "expires_in"))]
+    async fn begin_all_files_consent_with_device_code(&self) -> Result<(String, String, u32)> {
+        Ok(told(self.service.begin_all_files_consent_with_device_code().await?))
+    }
+
     #[zbus(property)]
     async fn id(&self) -> String {
         self.service.id().to_string()
@@ -158,6 +172,13 @@ impl Account {
     #[zbus(property)]
     async fn unsent_before_read_only(&self) -> u64 {
         UNSENT_BEFORE_READ_ONLY.read_from(&self.service.state().get())
+    }
+
+    /// Where the consent to reach all files stands: `not-needed`, `not-given`, `given`, empty
+    /// while not known.
+    #[zbus(property)]
+    async fn all_files_consent(&self) -> String {
+        ALL_FILES_CONSENT.read_from(&self.service.state().get())
     }
 
     #[zbus(property)]
@@ -253,6 +274,8 @@ crate::dbus::properties::properties! {
     READ_ONLY_WANTED: bool = ACCOUNT, "ReadOnlyWanted", |s| s.read_only_wish.is_some();
     /// What is unsent while the wish waits, as the folder last counted it; 0 with none.
     UNSENT_BEFORE_READ_ONLY: u64 = ACCOUNT, "UnsentBeforeReadOnly", |s| s.read_only_wish.map_or(0, |wish| wish.unsent);
+    /// Where the consent to reach all files stands (`AccountService::update_with_mode`).
+    ALL_FILES_CONSENT: String = ACCOUNT, "AllFilesConsent", |s| s.all_files_consent.as_str().to_owned();
     DISPLAY_NAME: String = ACCOUNT, "DisplayName", |s| s.display_name.clone();
     EMAIL: String = ACCOUNT, "Email", |s| s.email.clone();
     QUOTA_USED: u64 = ACCOUNT, "QuotaUsed", |s| s.quota.used;

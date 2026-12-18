@@ -44,7 +44,7 @@ impl TaskFixture {
         let fixture = ItemFixture::new();
         let fake_onedrive = fixture.runtime().block_on(fixture.start_fake_onedrive());
         let graph = fixture.cloud_access(&fake_onedrive);
-        let drive = Arc::clone(&graph.drive);
+        let drive = Arc::clone(graph.own_drive());
         let mut snapshot = SyncSnapshot::default();
         snapshot.folder.root_path = fixture.folder().display().to_string();
         let state = SyncStateHandle::new(snapshot);

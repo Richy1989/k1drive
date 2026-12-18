@@ -53,7 +53,7 @@ impl World {
         let client = k1drive_onedrive::drive::DriveClient::new(Url::parse(&format!("{}/", self.server.uri())).unwrap(), Arc::new(StaticToken::new("T")), &HttpClient::direct()).with_retry(retry);
         let (pool, reachability) = (Arc::clone(client.pool()), Arc::clone(client.reachability()));
         let root = SyncRoot { path: self.root(), root_id: "r".into() };
-        ThumbnailFiller::new(Arc::new(k1drive_onedrive::OneDrive::new(client)), pool, reachability, self.fixture.store.clone(), root, self.cache.path().to_path_buf(), Arc::default(), self.state.clone())
+        ThumbnailFiller::new(crate::cloud_drives::CloudDrives::new(Arc::new(k1drive_onedrive::OneDrive::new(client))), pool, reachability, self.fixture.store.clone(), root, self.cache.path().to_path_buf(), Arc::default(), self.state.clone())
     }
 
     fn cached(&self, dir: &str, name: &str) -> std::path::PathBuf {

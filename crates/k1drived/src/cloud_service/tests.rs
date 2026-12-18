@@ -4,6 +4,8 @@ use url::Url;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+use k1drive_cloud::DriveId;
+
 use super::*;
 
 /// The account page and a sign-in show a throttled answer as it came: one request, no wait,
@@ -19,12 +21,11 @@ async fn a_drive_opened_alone_answers_a_throttled_request_at_once() {
         .await;
     let base = Url::parse(&format!("{}/", server.uri())).unwrap();
     let connection = connect(CloudService::OneDrive, &ServiceEndpoints::at(&base), Arc::new(StaticToken::new("T")), &HttpClient::direct());
-    let DriveConnection::OneDrive(client) = &connection else { panic!("a OneDrive connection") };
-    let width = client.pool().size();
+    let width = connection.pool().size();
 
     let throttled = connection.open_alone().read_quota().await;
     assert!(matches!(throttled, Err(CloudError::Transient(_))), "{throttled:?}");
-    assert_eq!(client.pool().size(), width, "the transfer pool is not told");
+    assert_eq!(connection.pool().size(), width, "the account's transfer pool is not told");
 }
 
 /// One request, answered at once with Google's word to wait: the drive opened alone tells only
@@ -33,11 +34,44 @@ async fn a_drive_opened_alone_answers_a_throttled_request_at_once() {
 async fn a_google_drive_opened_alone_answers_a_throttled_request_at_once() {
     let fake = crate::fake_google_drive::FakeGoogleDrive::start().await;
     fake.with(|drive| drive.throttle("GET", "about", 0, 3600, 1));
-    let connection = DriveConnection::GoogleDrive(fake.client());
+    let connection = DriveConnection::new(fake.client());
 
     let throttled = connection.open_alone().read_quota().await;
     assert!(matches!(throttled, Err(CloudError::Throttled { .. })), "{throttled:?}");
     assert_eq!(fake.with(|drive| drive.count("GET", "about")), 1, "no second try");
+}
+
+/// The account's own drive and another opened from its connection report into one pool and one
+/// reachability: a `429` of the other drive narrows the pool the own drive's requests take
+/// their slots from, and is what the reachability last heard. Google opens no other drive.
+#[tokio::test]
+async fn two_drives_of_one_connection_share_its_pool_and_its_reachability() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/drives/b!D1"))
+        .respond_with(ResponseTemplate::new(429).insert_header("Retry-After", "1"))
+        .mount(&server)
+        .await;
+    let base = Url::parse(&format!("{}/", server.uri())).unwrap();
+    let connection = connect(CloudService::OneDrive, &ServiceEndpoints::at(&base), Arc::new(StaticToken::new("T")), &HttpClient::direct());
+    let _own = connection.open();
+    let other = connection.open_drive(DriveId::new("b!D1").unwrap()).expect("OneDrive opens a drive by its id");
+    let width = connection.pool().size();
+    let clone = connection.clone();
+
+    let read = tokio::spawn(async move { other.read_quota().await });
+    let narrowed = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while clone.pool().size() >= width {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    read.abort();
+    assert!(narrowed.is_ok(), "the throttle of the other drive narrowed the account's one pool");
+    assert!(Arc::ptr_eq(connection.reachability(), clone.reachability()), "one reachability for the account");
+
+    let google = crate::fake_google_drive::FakeGoogleDrive::start().await;
+    assert!(DriveConnection::new(google.client()).open_drive(DriveId::new("x").unwrap()).is_none());
 }
 
 /// Each service's sign-in goes to its own addresses, with its tenant where it has one, and asks

@@ -20,6 +20,7 @@ use std::fs::File;
 use std::io;
 use std::os::unix::fs::FileExt;
 
+use k1drive_cloud::CloudItemReference;
 use k1drive_fs::placeholder::{write_progress, Progress};
 use tokio::io::AsyncReadExt;
 
@@ -44,7 +45,7 @@ pub(crate) struct Downloaded {
 /// `size` is the item's size as its row has it; `split`, for a large file that nothing waits to open,
 /// downloads it in parallel parts where the source's hash allows parts
 /// (`ContentSource::content_hasher_at`).
-pub(crate) async fn download_staged(file: &File, item_id: &str, size: u64, source: &dyn ContentSource, split: Option<&Split>) -> Result<Downloaded, i32> {
+pub(crate) async fn download_staged(file: &File, item: &CloudItemReference, size: u64, source: &dyn ContentSource, split: Option<&Split>) -> Result<Downloaded, i32> {
     let target = Target::new(file.try_clone().map_err(|e| errno_of(&e))?);
     let tuning = Tuning::default();
     let resume = target
@@ -59,8 +60,8 @@ pub(crate) async fn download_staged(file: &File, item_id: &str, size: u64, sourc
         .await;
     let split = split.filter(|_| source.content_hasher_at(0).is_some());
     let downloaded = match split {
-        Some(split) => super::parts::download(&target, item_id, size, source, resume, split, &tuning).await?,
-        None => download(&target, item_id, size, source, resume, &tuning).await?,
+        Some(split) => super::parts::download(&target, item, size, source, resume, split, &tuning).await?,
+        None => download(&target, item, size, source, resume, &tuning).await?,
     };
     let whole = downloaded.size;
     target
@@ -75,7 +76,7 @@ pub(crate) async fn download_staged(file: &File, item_id: &str, size: u64, sourc
 
 pub(super) async fn download(
     target: &Target,
-    item_id: &str,
+    item: &CloudItemReference,
     original_size: u64,
     source: &dyn ContentSource,
     mut resume: Option<Progress>,
@@ -85,16 +86,16 @@ pub(super) async fn download(
     let mut breaks = Breaks::new(tuning);
     let mut start_over = StartOver::default();
     loop {
-        match attempt(target, item_id, original_size, source, resume.take(), tuning, &mut breaks).await {
+        match attempt(target, item, original_size, source, resume.take(), tuning, &mut breaks).await {
             Ok(downloaded) => return Ok(downloaded),
-            Err(end) => start_over.after(end, target, item_id, source, tuning).await?,
+            Err(end) => start_over.after(end, target, item, source, tuning).await?,
         }
     }
 }
 
 async fn attempt(
     target: &Target,
-    item_id: &str,
+    item: &CloudItemReference,
     original_size: u64,
     source: &dyn ContentSource,
     mut checkpoint: Option<Progress>,
@@ -109,12 +110,12 @@ async fn attempt(
     let mut expected: Option<Option<Version>> = None;
 
     loop {
-        let fetched = open(source, item_id, written, None, breaks).await?;
-        let size = check_answer(item_id, &fetched, written, original_size)?;
+        let fetched = open(source, item, written, None, breaks).await?;
+        let size = check_answer(item, &fetched, written, original_size)?;
         let version = match &expected {
             None => {
                 if let Some(progress) = checkpoint.take() {
-                    hasher = resume(target, item_id, &progress, &fetched.version, size, source.content_hasher()).await?;
+                    hasher = resume(target, item, &progress, &fetched.version, size, source.content_hasher()).await?;
                 }
                 expected.insert(fetched.version.clone()).clone()
             }
@@ -161,7 +162,7 @@ async fn attempt(
         };
         match broke {
             None if written >= size => {
-                verify(item_id, &version, hasher.as_ref())?;
+                verify(item, &version, hasher.as_ref())?;
                 // More bytes than the file has are not its content, whatever they hash to.
                 if written != size && version.as_ref().is_some_and(|v| v.hash.is_some()) {
                     return Err(End::Mismatch);
@@ -169,8 +170,8 @@ async fn attempt(
                 return Ok(Downloaded { size, version });
             }
             // A break, or a short stream: continue from where the bytes stopped.
-            None => breaks.again(item_id, &format!("the stream ended after {written} bytes")).await?,
-            Some(why) => breaks.again(item_id, &format!("the download broke after {written} bytes: {why}")).await?,
+            None => breaks.again(item, &format!("the stream ended after {written} bytes")).await?,
+            Some(why) => breaks.again(item, &format!("the download broke after {written} bytes: {why}")).await?,
         }
     }
 }

@@ -218,6 +218,16 @@ pub trait Account {
     /// client ID it has already, as the secret given may be one the secret store does not
     /// keep.
     fn set_app_registration_with_secret(&self, client_id: &str, client_secret: &str) -> zbus::Result<String>;
+    /// Begins the sign-in that asks for the consent to reach all files the person can open:
+    /// its URL, empty where none is needed ([`all_files_consent`](Self::all_files_consent) is
+    /// `not-needed` or `given`). Refused `NotSignedIn`. Nothing changes until the sign-in grants
+    /// it for the account's own drive; then `all_files_consent` reads `given`, and otherwise
+    /// [`last_error`](Self::last_error) says why not (`dbus/io.github.kartas39.K1Drive.Account.xml`).
+    fn begin_all_files_consent(&self) -> zbus::Result<String>;
+    /// [`begin_all_files_consent`](Self::begin_all_files_consent), whose sign-in is with a device
+    /// code: the code, the address and how many seconds it works for, all empty and 0 where none
+    /// is needed.
+    fn begin_all_files_consent_with_device_code(&self) -> zbus::Result<(String, String, u32)>;
 
     /// The last element of the object path.
     #[zbus(property)]
@@ -255,6 +265,10 @@ pub trait Account {
     /// send before the switch; 0 otherwise.
     #[zbus(property)]
     fn unsent_before_read_only(&self) -> zbus::Result<u64>;
+    /// Where the consent to reach all files stands: `not-needed` (a Google Drive account, a
+    /// personal Microsoft account), `not-given`, `given`, or empty while not known.
+    #[zbus(property)]
+    fn all_files_consent(&self) -> zbus::Result<String>;
     #[zbus(property)]
     fn display_name(&self) -> zbus::Result<String>;
     #[zbus(property)]

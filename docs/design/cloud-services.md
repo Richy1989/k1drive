@@ -177,7 +177,7 @@ pub trait CloudDrive: Send + Sync {
 
 | Operation | OneDrive's Graph call | Who asks |
 |---|---|---|
-| `read_identity` | `GET /me` | sign-in's check of who signed in, the account page |
+| `read_identity` | `GET /me`, then the own drive's `driveType` | sign-in's check of who signed in, the account page, the kind of account ([account-drives.md](account-drives.md) §2.1) |
 | `read_drive_id` | `GET /me/drive` | sign-in's drive checks, a switch of the access mode, each listing cycle's drive check |
 | `read_quota` | `GET /me/drive` quota | the account, `CloudSpace` |
 | `read_changes` | `GET …/delta` | the listing cycle |
@@ -224,7 +224,7 @@ of an item read after a lost answer instead of comparing tags itself.
 | `UploadProgress` | the offset the session expects next, and when it expires |
 | `UploadPartAnswer` | `More(UploadProgress)`, or `Done(CloudItemState)`: a part's answer, and a session's read (`read_upload_progress`), where a session whose last part went in answers its item (Google Drive; OneDrive's is gone by then) |
 | `ItemMove` | a new name, a new parent, a time: any of them |
-| `CloudIdentity` | who signed in: a name to show and an address; the drive is `read_drive_id`'s |
+| `CloudIdentity` | who signed in: a name to show, an address, and the kind of account (`AccountKind`: personal or an organization's; `None` where the service does not say); the drive is `read_drive_id`'s |
 | `Quota` | total, used, remaining where the service says it, and `QuotaState` (`normal`, `nearing`, `critical`, `exceeded`, `unlimited`, or not said) |
 | `PushChannel` | `hear()`: the drive changed, or the channel is alive, or it ended; `host()` for the journal; `close()` |
 
@@ -468,10 +468,12 @@ cloud places, finds the id at that path, and drops a removal whose id the same p
   `SecretStore`).
 - **`CloudService` is an enum** (`k1drived`'s `cloud_service`): the services built into the
   program, `OneDrive` alone. It is what `config.toml` names; it connects an account's tokens to its
-  service (`CloudService::connect`), and the `DriveConnection` it answers opens the account's
-  `CloudDrive`: once for the folder, reporting into the account's pool and reachability (`open`),
-  and alone for the account's own questions, where a throttle is answered at once and not waited
-  out (`open_alone`). A closed set, so every place that must answer a new service is a `match` the
+  service (`CloudService::connect`), and the `DriveConnection` it answers holds the account's
+  transfer pool and reachability and opens the account's `CloudDrive`s from them: its own drive for
+  the folder (`open`), a drive of the account by its id (`open_drive`, OneDrive's alone; every drive
+  of one connection shares that pool and reachability, so a `429` from one holds them all,
+  [account-drives.md](account-drives.md) §2.2), and alone for the account's own questions, where a
+  throttle is answered at once and not waited out (`open_alone`). A closed set, so every place that must answer a new service is a `match` the
   compiler names.
 - **The sign-in stays Microsoft's** in this piece: `k1drive-onedrive`'s `sign_in` gives its
   values, and an account is added and signed in as before. The `SignInRule` of §3.3 and the
@@ -499,9 +501,16 @@ cloud places, finds the id at that path, and drops a removal whose id the same p
 ### 8.2 An account with more than one drive
 
 `CloudDrive` is one drive, not one account, and an item's reference carries its drive. So an
-account with several drives (SharePoint document libraries, #70) has one sign-in, one token
-manager, and a `CloudDrive`, a store and a folder per drive. Its identity stays its own drive. This
-piece builds one drive per account, as before.
+account with several drives (folders shared with it, #51; SharePoint document libraries, #70) has
+one sign-in, one token manager, one transfer pool and one reachability, and a `CloudDrive` per
+drive. Its identity stays its own drive.
+
+Built now ([account-drives.md](account-drives.md)): Graph's client asks a drive by its id
+(`drives/{id}`) as it asks the own one (`me/drive`); the daemon sends every request about an item
+to the drive of its binding (`CloudDrives`), the own drive among them; and an organization's account
+can be given the consent to reach every file the person can open (`Files.Read.All`). Each account
+still has one folder and one store of its own drive. A folder or a store per shared folder is
+#51's; one per library, and the listing of an organization's libraries, #70's.
 
 ## 9. What a person sees
 

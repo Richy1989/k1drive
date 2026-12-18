@@ -310,6 +310,8 @@ fn the_window_waits_for_the_open_folder_dialog() {
         Action::SetTwoWay(false),
         Action::CancelModeSwitch,
         Action::CancelRegistrationChange,
+        Action::AllowAllFiles,
+        Action::CancelAllFilesConsent,
         Action::SwitchToReadOnlyNow,
         Action::KeepTwoWay,
         Action::SetThumbnails(false),

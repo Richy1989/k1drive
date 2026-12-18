@@ -157,6 +157,18 @@ pub(crate) enum AccountCmd {
         #[arg(long, requires = "mode", help = DEVICE_CODE_HELP)]
         device_code: bool,
     },
+    /// Allow K1Drive to reach the files shared with a work or school account, and its
+    /// organization's libraries
+    ///
+    /// Signs in again, in the browser as `login` does or with --device-code on any device, asking
+    /// Microsoft for permission to reach every file the account can open, and waits; nothing
+    /// changes until that permission is granted. An organization may let only its administrator
+    /// grant it: Microsoft then says "Need admin approval". Personal Microsoft accounts and Google
+    /// Drive accounts need none of it.
+    Consent {
+        #[arg(long, help = DEVICE_CODE_HELP)]
+        device_code: bool,
+    },
     /// Show the app registration the account signs in with, or change it
     ///
     /// A change signs in again, in the browser as `login` does or with --device-code on any

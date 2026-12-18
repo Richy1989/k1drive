@@ -26,6 +26,8 @@
 // test: a_thumbnail_refused_at_512_pixels_is_asked_at_graphs_large_size
 // test: a_files_revisions_are_listed_and_one_is_restored_guarded
 // test: an_items_page_and_the_roots_are_each_one_request
+// test: the_kind_of_account_is_its_own_drives_type
+// test: a_drive_by_its_id_is_asked_under_its_own_address
 
 mod answer_error;
 mod item_state;
@@ -38,13 +40,13 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use k1drive_cloud::{
-    ByteRange, ByteRanges, CaseOnlyRename, ChangeCursor, ChangeFeedFrom, ChangePage, ChangePageEnd, CloudCapabilities, CloudDrive, CloudError, CloudIdentity, CloudItemId, CloudItemState, ContentHasher,
+    AccountKind, ByteRange, ByteRanges, CaseOnlyRename, ChangeCursor, ChangeFeedFrom, ChangePage, ChangePageEnd, CloudCapabilities, CloudDrive, CloudError, CloudIdentity, CloudItemId, CloudItemState, ContentHasher,
     ContentRead, ContentTag, DriveId, FileRevision, HashKind, ItemMove, NameFold, NameRefusal, NameRule, PushChannel, PushChannelOffer, Quota, QuotaState, RevisionId, Thumbnail, ThumbnailSize,
     UnfinishedUpload, UploadPart, UploadPartAnswer, UploadSession, UploadTarget, WriteKind, WritePrecondition,
 };
 use url::Url;
 
-use crate::drive::{self, if_match, DeltaFrom, DeltaNext, DriveClient, DriveError, DriveItem, FragmentOutcome, ItemChange, Status, FRAGMENT_SIZE};
+use crate::drive::{self, if_match, DeltaFrom, DeltaNext, DriveAddress, DriveClient, DriveError, DriveItem, FragmentOutcome, ItemChange, Status, FRAGMENT_SIZE};
 use crate::quickxor::QuickXor;
 use answer_error::{read_error, write_error};
 use item_state::{to_change, to_item_state};
@@ -68,17 +70,23 @@ const ADDRESS_KEPT: Duration = Duration::from_secs(30 * 60);
 /// Graph's size of a thumbnail asked by its pixels: one that fits in a square of them.
 const THUMBNAIL_FALLBACK: &str = "large";
 
-/// One OneDrive drive: the account's own, which Graph's client reaches as `me/drive`.
+/// One OneDrive drive the account's token reaches: its own, which Graph's client reaches as
+/// `me/drive`, or another by its id (`drives/{id}`, `docs/design/account-drives.md` §2.1).
 pub struct OneDrive {
     client: DriveClient,
-    /// The drive the token reaches, once read ([`known_drive`](Self::known_drive)).
+    /// The drive's id: a drive by its id has it from the start; the own drive's is read once
+    /// ([`known_drive`](Self::known_drive)).
     drive_id: OnceLock<DriveId>,
     addresses: Mutex<HashMap<String, (String, Instant)>>,
 }
 
 impl OneDrive {
     pub fn new(client: DriveClient) -> Self {
-        Self { client, drive_id: OnceLock::new(), addresses: Mutex::default() }
+        let drive_id = OnceLock::new();
+        if let DriveAddress::ById(id) = client.address() {
+            let _ = drive_id.set(id.clone());
+        }
+        Self { client, drive_id, addresses: Mutex::default() }
     }
 
     /// The drive an item that names none is of: the token's, read when an answer first
@@ -144,9 +152,15 @@ impl CloudDrive for OneDrive {
         precondition.is_met_by(found, kind)
     }
 
+    /// `GET /me`, then the `driveType` of the account's own drive, whatever drive this is: the
+    /// kind of account (`docs/design/account-drives.md` §2.1). A type that cannot be read, or one
+    /// of no account, says no kind; who signed in is read all the same. After `/me`, not beside
+    /// it: a `/me` that fails sends no other request, so none goes on to renew a rejected token
+    /// once the account was signed out.
     async fn read_identity(&self) -> Result<CloudIdentity, CloudError> {
         let me = self.client.me().await.map_err(read_error)?;
-        Ok(CloudIdentity { display_name: me.display_name, address: me.email })
+        let kind = self.client.own_drive_type().await.ok().and_then(|drive_type| account_kind_of(&drive_type));
+        Ok(CloudIdentity { display_name: me.display_name, address: me.email, kind })
     }
 
     async fn read_drive_id(&self) -> Result<DriveId, CloudError> {
@@ -332,6 +346,16 @@ impl CloudDrive for OneDrive {
     async fn open_push_channel(&self) -> Result<Box<dyn PushChannel>, CloudError> {
         let channel = NotificationChannel::open(&self.client).await.map_err(CloudError::Transient)?;
         Ok(Box::new(channel))
+    }
+}
+
+/// The kind of account whose own drive is of `drive_type`: `personal`, or `business` for a work or
+/// school account; a library's type (`documentLibrary`) and any other is no account's.
+fn account_kind_of(drive_type: &str) -> Option<AccountKind> {
+    match drive_type {
+        "personal" => Some(AccountKind::Personal),
+        "business" => Some(AccountKind::Organization),
+        _ => None,
     }
 }
 

@@ -82,6 +82,15 @@ pub(crate) enum SentRequest<'a> {
 }
 
 impl<'a> SentRequest<'a> {
+    /// What the read of the request's outcome asks about, whose drive it is asked of: the
+    /// directory a new item was made in, else the item itself (`item`'s binding).
+    fn read_reference(&self, item: &'a ItemVersions) -> Option<&'a CloudItemReference> {
+        match self {
+            SentRequest::MakeDirectory { parent, .. } | SentRequest::SendNewFile { parent, .. } => Some(parent),
+            SentRequest::SendContent { .. } | SentRequest::SendMove { .. } | SentRequest::SendRemoval => item.cloud_item.as_ref(),
+        }
+    }
+
     /// The request `recorded` says was sent.
     pub(crate) fn of_record(recorded: &'a RecordedRequest) -> Self {
         match recorded {
@@ -278,7 +287,7 @@ impl LostAnswers {
     /// What the cloud has now where `request` names: one read, with a `Class::Metadata`
     /// slot of the pool for itself. `Ok(None)` when nothing is there.
     async fn read_requested_item(&self, item: &ItemVersions, request: &SentRequest<'_>) -> Result<Option<CloudItemState>, FailedRead> {
-        let drive = &self.cloud.drive;
+        let drive = self.asked_drive(item, request);
         let _slot = self.cloud.pool.acquire(Class::Metadata).await;
         let read = match request {
             SentRequest::MakeDirectory { requested_id: Some(requested_id), .. } | SentRequest::SendNewFile { requested_id: Some(requested_id), .. } => read_by_id(drive.as_ref(), requested_id).await,
@@ -296,11 +305,22 @@ impl LostAnswers {
         read.map_err(decide_failed_read)
     }
 
+    /// The drive the outcome of `request` about `item` is read of (`SentRequest::read_reference`);
+    /// the account's own for a request with nothing to read by, which the read refuses.
+    fn asked_drive(&self, item: &ItemVersions, request: &SentRequest<'_>) -> Arc<dyn CloudDrive> {
+        match request.read_reference(item) {
+            Some(reference) => self.cloud.drive_of(reference),
+            None => Arc::clone(self.cloud.own_drive()),
+        }
+    }
+
     /// What the store says of `found`, read for `request` about `item`: whether a row is
     /// bound to it, and, for an empty file found where a new file was sent, whether the
     /// step memory names an upload session or an opening at that place.
     async fn describe_found_item(&self, item: &ItemVersions, request: &SentRequest<'_>, found: CloudItemState) -> Result<FoundItem, TreeError> {
-        let reference = CloudItemReference { drive_id: self.cloud.drive_id.clone(), item_id: found.item.item_id.clone() };
+        // In the drive it was read of, as that drive's id is spelt in the store.
+        let drive_id = request.read_reference(item).map_or_else(|| self.cloud.drive_id.clone(), |reference| reference.drive_id.clone());
+        let reference = CloudItemReference { drive_id, item_id: found.item.item_id.clone() };
         let local_directory = item.local.as_ref().and_then(|local| local.place.as_ref()).map(|place| place.parent_local_item_id);
         let empty_file_place = match (request, local_directory) {
             (SentRequest::SendNewFile { name, .. }, Some(parent_local_item_id)) if found.content.as_ref().is_some_and(|content| content.size == 0) => Some(ItemPlace { parent_local_item_id, name: (*name).to_owned() }),
@@ -339,7 +359,7 @@ impl LostAnswers {
             Some(found) => Some(self.describe_found_item(item, &request, found).await.map_err(|error| FailedRead::NothingCertain(StepOutcome::Failed(StepFailure::Store { detail: error.to_string() })))?),
             None => None,
         };
-        decide_lost_answer_fate(&request, item, found.as_ref(), &self.cloud.drive_id, self.cloud.drive.as_ref()).map_err(|failure| FailedRead::RefusedForCertain(StepOutcome::Failed(failure)))
+        decide_lost_answer_fate(&request, item, found.as_ref(), &self.cloud.drive_id, self.asked_drive(item, &request).as_ref()).map_err(|failure| FailedRead::RefusedForCertain(StepOutcome::Failed(failure)))
     }
 
     /// Settles `record`, a request that left and whose answer was never committed: reads

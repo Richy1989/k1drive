@@ -27,6 +27,7 @@ k1drivectl status                             # the sign-in state
 k1drivectl logout                             # sign out and delete the stored token
 k1drivectl login                              # sign in again
 k1drivectl login --device-code                # sign in with a code, on any device
+k1drivectl account consent                    # a work or school account: reach files shared with it
 ```
 
 - `account add` needs `--mode`: `read-only`, or `read-write` for two-way sync. The sign-in asks
@@ -34,8 +35,13 @@ k1drivectl login --device-code                # sign in with a code, on any devi
 - `account remove` forgets the folder, signs the account out, and deletes its token, a Google
   Drive's client secret, and its data on this computer. The folder keeps the downloaded files and your own. If changes were not
   uploaded, it says how many and asks first. `--yes` skips the question.
+- `account consent` opens the browser for Microsoft's permission to reach every file a work or
+  school account can open: folders shared with it and its organization's libraries. It waits, and
+  nothing changes until you allow it. If Microsoft says "Need admin approval", your organization's
+  administrator must approve K1Drive first; the account then syncs as before. A personal account
+  and a Google Drive need none of it, and the command says so.
 - Over SSH or without a browser here, add `--device-code` to `account add`, `login`,
-  `account mode read-write` or `account app-registration`. The command prints a code and an
+  `account mode read-write`, `account consent` or `account app-registration`. The command prints a code and an
   address: open the address on any device, such as a phone, enter the code and sign in. The command
   waits until you have. `K1DRIVE_NO_BROWSER=1` keeps the sign-in page from opening in the browser
   here: the address is printed only.

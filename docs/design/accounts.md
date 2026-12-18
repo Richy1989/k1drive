@@ -29,6 +29,7 @@ D-Bus API, the window and the tray in [desktop.md](desktop.md).
 | Service | the cloud service it is at: OneDrive or Google Drive; it never changes |
 | Drive | the Graph drive id, or the id of the root of My Drive: the account's identity (§6) |
 | Mode | `read-only` or `read-write` (§10) |
+| Kind | personal or an organization's (work or school), as the service last said it; kept in `account.json`, never in `config.toml`. It decides whether the consent to reach all files is needed (§10) |
 | Folder | at most one registered folder (§7) |
 
 The id names the account's D-Bus object, its state directory and its Places entry; nobody types
@@ -69,6 +70,10 @@ k1drived
 the making of an account, `Remove`, the hold's settings and the proxy one at a time. Each account has its own
 mount, store, transfer pool, listing and plan's task, so a fault in one account takes down only
 its own folder ([sync.md](sync.md) §9).
+
+The account's connection (`DriveConnection`) holds its transfer pool and its reachability; the
+folder takes both from it, and every drive the account opens shares them
+([account-drives.md](account-drives.md) §2.2).
 
 ### 3.2 The start
 
@@ -637,9 +642,18 @@ The account's side (`account/mode.rs`):
   A read-only request answered with a token that can write is said in `LastError` too (F66), but
   it is no refusal: the account is read-only already.
 - **The scope.** Read-only asks for `Files.Read User.Read offline_access`, read-write for
-  `Files.ReadWrite User.Read offline_access`. A refresh asks by the mode the account runs in; the
-  sign-in that adds an account, by the mode chosen. A read-only request answered with a token that
-  can write is used to read only (F66).
+  `Files.ReadWrite User.Read offline_access`. A refresh asks by the mode the account runs in, with
+  `.All` where the grant has the consent to reach all files (below); the sign-in that adds an
+  account, by the mode chosen. A read-only request answered with a token that can write is used to
+  read only (F66).
+- **The consent to reach all files** (`account/all_files_consent.rs`,
+  [account-drives.md](account-drives.md) §4): an organization's account reaches only its own files
+  with the scopes above; Microsoft's consent to `Files.Read.All` (`Files.ReadWrite.All` read-write)
+  reaches every file the person can open. `Account.AllFilesConsent` says where it stands, from the
+  kind, the mode and the grant; `Account.BeginAllFilesConsent` asks for it with a sign-in pinned to
+  the account, as the switch to read-write (`account/grant_request.rs`), and only its grant for the
+  account's own drive is taken. Nothing of it is written to `config.toml`. Refused ("Need admin
+  approval"), the account syncs as before. Personal accounts and Google Drive accounts need none.
 - **To read-write**, `Account.SetMode` answers the URL of a sign-in pinned to the account: the
   password asked again, the email filled in. `SetModeWithDeviceCode` answers a device code
   instead, which cannot be pinned; the drive checks refuse another account (§8.4). Only a grant of `Files.ReadWrite` for the account's own

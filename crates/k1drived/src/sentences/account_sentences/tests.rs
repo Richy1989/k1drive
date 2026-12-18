@@ -1,7 +1,8 @@
 use crate::cloud_service::ForService;
 use crate::cloud_service::CloudService;
 use super::say_writes_refusal;
-use crate::account::account_trouble::{AccountTrouble, AppRegistrationFailure, ReadWriteFailure, Refused, SignInFailure};
+use crate::account::account_trouble::{AccountTrouble, AppRegistrationFailure, GrantFailure, Refused, SignInFailure};
+use crate::account::grant_request::GrantRequest;
 use crate::account::state::{ModeNote, WritesRefusal};
 use crate::config::AccountId;
 
@@ -68,34 +69,77 @@ fn each_refusal_of_a_sign_in_says_why() {
 #[test]
 fn each_failure_of_a_switch_to_read_write_says_the_account_stays_read_only() {
     let said = [
-        (ReadWriteFailure::Failed(SignInFailure::AccessDenied), "Access was denied in the browser.".to_owned()),
+        (GrantFailure::Failed(SignInFailure::AccessDenied), "Access was denied in the browser.".to_owned()),
         (
-            ReadWriteFailure::NotGranted { granted: "Files.Read".into() },
+            GrantFailure::NotGranted { granted: "Files.Read".into() },
             "Microsoft did not allow K1Drive to change files in OneDrive (the sign-in granted \"Files.Read\"); the account \
              stays read-only."
                 .to_owned(),
         ),
-        (ReadWriteFailure::NoRefreshToken, "Microsoft did not return a refresh token; the account stays read-only.".to_owned()),
+        (GrantFailure::NoRefreshToken, "Microsoft did not return a refresh token; the account stays read-only.".to_owned()),
         (
-            ReadWriteFailure::Unidentified { detail: "timed out".into() },
+            GrantFailure::Unidentified { detail: "timed out".into() },
             "Could not check which account this is (timed out); the account stays read-only.".to_owned(),
         ),
-        (ReadWriteFailure::Removed, "This account was removed.".to_owned()),
-        (ReadWriteFailure::DriveNotKnown, format!("{}; the account stays read-only.", crate::account::drive_not_known(CloudService::OneDrive))),
+        (GrantFailure::Removed, "This account was removed.".to_owned()),
+        (GrantFailure::DriveNotKnown, format!("{}; the account stays read-only.", crate::account::drive_not_known(CloudService::OneDrive))),
         (
-            ReadWriteFailure::OtherAccount { who: "'Work'".into() },
+            GrantFailure::OtherAccount { who: "'Work'".into() },
             "This account is 'Work', and the browser signed in as a different Microsoft account; the account stays read-only."
                 .to_owned(),
         ),
         (
-            ReadWriteFailure::ConfigUnreadable,
+            GrantFailure::ConfigUnreadable,
             "config.toml cannot be read now, so the switch to read-write was not saved; the account stays read-only.".to_owned(),
         ),
-        (ReadWriteFailure::NotStored { detail: "the secret store is locked".into() }, "the secret store is locked; the account stays read-only.".to_owned()),
-        (ReadWriteFailure::NotSaved { detail: "config.toml cannot be written".into() }, "config.toml cannot be written".to_owned()),
+        (GrantFailure::NotStored { detail: "the secret store is locked".into() }, "the secret store is locked; the account stays read-only.".to_owned()),
+        (GrantFailure::NotSaved { detail: "config.toml cannot be written".into() }, "config.toml cannot be written".to_owned()),
     ];
     for (failure, sentence) in said {
-        assert_eq!(failure.said(CloudService::OneDrive).to_string(), sentence);
+        let trouble = AccountTrouble::Grant { request: GrantRequest::Writes, failure };
+        assert_eq!(trouble.said(CloudService::OneDrive).to_string(), sentence);
+    }
+}
+
+/// A consent to reach all files that was refused, in the browser, on the device or by a token
+/// without it, says what Microsoft's "Need admin approval" means, and so does one that timed
+/// out, as that page goes no further; every other failure says what the switch to read-write
+/// says, with the account syncing as before.
+#[test]
+fn each_failure_of_the_consent_to_reach_all_files_says_the_account_syncs_as_before() {
+    let refused = "Microsoft did not give K1Drive access to files shared with you and your organization's libraries. If it \
+                   said \"Need admin approval\", your organization's administrator must approve K1Drive first. Nothing changed: \
+                   the account syncs as before.";
+    let timed_out = "Timed out waiting for the sign-in. If it said \"Need admin approval\", your organization's administrator \
+                     must approve K1Drive first. Nothing changed: the account syncs as before.";
+    let said = [
+        (GrantFailure::Failed(SignInFailure::AccessDenied), refused.to_owned()),
+        (GrantFailure::Failed(SignInFailure::DeviceCodeDeclined), refused.to_owned()),
+        (GrantFailure::NotGranted { granted: "Files.Read User.Read".into() }, refused.to_owned()),
+        (GrantFailure::Failed(SignInFailure::BrowserTimedOut), timed_out.to_owned()),
+        (GrantFailure::Failed(SignInFailure::DeviceCodeExpired), timed_out.to_owned()),
+        (GrantFailure::Failed(SignInFailure::Browser { detail: "the answer was not understood".into() }), "the answer was not understood".to_owned()),
+        (
+            GrantFailure::OtherAccount { who: "'Work'".into() },
+            "This account is 'Work', and the browser signed in as a different Microsoft account; nothing changed: the account \
+             syncs as before."
+                .to_owned(),
+        ),
+        (
+            GrantFailure::ConfigUnreadable,
+            "config.toml cannot be read now, so the access to all files was not saved; nothing changed: the account syncs as \
+             before."
+                .to_owned(),
+        ),
+        (
+            GrantFailure::NotStored { detail: "the secret store is locked".into() },
+            "the secret store is locked; nothing changed: the account syncs as before.".to_owned(),
+        ),
+        (GrantFailure::Removed, "This account was removed.".to_owned()),
+    ];
+    for (failure, sentence) in said {
+        let trouble = AccountTrouble::Grant { request: GrantRequest::AllFiles, failure };
+        assert_eq!(trouble.said(CloudService::OneDrive).to_string(), sentence);
     }
 }
 
@@ -146,7 +190,7 @@ fn each_failure_of_a_change_of_registration_says_the_registration_was_not_change
 fn each_trouble_of_an_account_says_what_went_wrong() {
     let said = [
         (AccountTrouble::SignIn(Refused::Removed), "This account was removed."),
-        (AccountTrouble::ReadWrite(ReadWriteFailure::Removed), "This account was removed."),
+        (AccountTrouble::Grant { request: GrantRequest::Writes, failure: GrantFailure::Removed }, "This account was removed."),
         (AccountTrouble::ProfileNotRead { detail: "timed out".into() }, "Could not load account info: timed out"),
         (AccountTrouble::AppRegistration(AppRegistrationFailure::Removed), "This account was removed."),
         (AccountTrouble::StoredSignInLost, "The stored sign-in was lost. Sign in again."),
@@ -209,7 +253,7 @@ fn a_google_drive_accounts_troubles_name_google() {
          "This Google account is already connected as 'Home'."),
         (AccountTrouble::SignIn(Refused::OtherAccount { who: "'Home'".into() }),
          "This account is 'Home'. You signed in as a different Google account; to connect that one, add a new account."),
-        (AccountTrouble::ReadWrite(ReadWriteFailure::NotGranted { granted: "https://www.googleapis.com/auth/drive.readonly".into() }),
+        (AccountTrouble::Grant { request: GrantRequest::Writes, failure: GrantFailure::NotGranted { granted: "https://www.googleapis.com/auth/drive.readonly".into() } },
          "Google did not allow K1Drive to change files in Google Drive (the sign-in granted \"https://www.googleapis.com/auth/drive.readonly\"); the account stays read-only."),
         (AccountTrouble::AppRegistration(AppRegistrationFailure::OtherCloud { who: "'Home'".into() }),
          "The browser signed in to a different Google Drive than 'Home', so the app registration was not changed. Another Google account is a different Google Drive: add it as one more, or remove this one and add that one."),

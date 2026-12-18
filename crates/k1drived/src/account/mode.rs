@@ -69,7 +69,8 @@ impl AccountService {
         }
     }
 
-    /// [`set_mode`](Self::set_mode) to read-write: the sign-in it needs, which `start` starts.
+    /// [`set_mode`](Self::set_mode) to read-write: the sign-in it needs, which `start` starts
+    /// (`GrantRequest::Writes`).
     async fn switch_to_read_write<A>(
         self: &Arc<Self>,
         start: impl AsyncFnOnce(OAuthClient) -> Result<(Attempt, A), SignInFailure>,
@@ -79,169 +80,14 @@ impl AccountService {
             self.take_read_only_wish_back().await?;
             return Ok(None);
         }
-        let not_signed_in = || ModeError::NotSignedIn("sign in first; then switch the account to read-write".into());
         let snapshot = self.state.get();
         if snapshot.state != SignInState::SignedIn {
-            return Err(not_signed_in());
+            return Err(GrantRequest::Writes.not_signed_in());
         }
         if snapshot.mode == Mode::ReadWrite {
             return Ok(None);
         }
-        // The sign-in is taken only for the account's recorded drive: with none recorded it
-        // could only fail, after the trip through the browser. So the drive is asked for now,
-        // and the switch refused before any URL when it cannot be recorded.
-        if self.config.account(&self.id).is_some_and(|mine| mine.drive_id.is_none()) {
-            if let Err(e) = self.learn_drive().await {
-                return Err(ModeError::Failed(format!("{} ({e})", super::drive_not_known(self.service))));
-            }
-        }
-        // Read before the lock: the secret store may prompt the user to unlock it.
-        let client_secret = self.kept_client_secret().await.map_err(ModeError::Failed)?;
-        let (cancel_tx, cancel_rx) = oneshot::channel();
-        let (attempt, told, generation) = {
-            let mut session = self.session.lock().await;
-            // Asked again under the lock: a sign-out and a new sign-in in the
-            // meantime must not have their attempt cancelled by this switch.
-            if self.state.get().state != SignInState::SignedIn {
-                return Err(not_signed_in());
-            }
-            // A change of the app registration that went through meanwhile: this sign-in, of
-            // the registration before, cannot be taken.
-            if self.state.get().registration != snapshot.registration {
-                return Err(ModeError::Failed(REGISTRATION_CHANGED.into()));
-            }
-            // In the browser, pinned to this account (`authorize_url`): the password asked for
-            // again, its email filled in, so that a browser signed in to another account cannot
-            // consent for it. A device code cannot be pinned; another account's drive is
-            // refused all the same once the tokens come (`read_write_refusal`). Started under
-            // the lock, as `begin` starts a sign-in: a switch to read-only or a cancel that
-            // comes while Microsoft is asked for a device code waits for the start, and then
-            // ends what it started.
-            let (attempt, told) = start(self.oauth_client(&snapshot.registration, Mode::ReadWrite, client_secret))
-                .await
-                .map_err(|failure| ModeError::Failed(failure.said(self.service).to_string()))?;
-            // A switch still waiting for its tokens gives way to this one.
-            session.generation += 1;
-            if let Some(previous) = session.cancel.replace(cancel_tx) {
-                let _ = previous.send(());
-            }
-            self.state.update(|s| s.clear_error());
-            (attempt, told, session.generation)
-        };
-        let attempt = SignInAttempt { attempt, cancel: cancel_rx, generation };
-        let this = Arc::clone(self);
-        crate::task_start::task(async move { this.finish_read_write(attempt).await });
-        Ok(Some(told))
-    }
-
-    /// The tokens of a switch to read-write, and what they lead to.
-    async fn finish_read_write(&self, attempt: SignInAttempt) {
-        let (generation, asked) = (attempt.generation, attempt.attempt.scope());
-        match self.complete_sign_in(attempt).await {
-            Ok((tokens, browser)) => self.commit_read_write(generation, asked, tokens, browser).await,
-            Err(failure) => self.abort_read_write(generation, ReadWriteFailure::Failed(failure), None).await,
-        }
-    }
-
-    /// The switch to read-write, once its token response is in: only a grant of
-    /// `Files.ReadWrite`, for this account's own drive (`GET /me/drive` with the new token),
-    /// is taken. Then the refresh token is stored, the new token
-    /// cached and what it was granted recorded, and only then `mode = "read-write"` written
-    /// and the mode worked out again. Anything else changes nothing but
-    /// `LastError`. `browser`, a sign-in in the browser's, is told which it was; a switch that
-    /// is dropped says nothing.
-    async fn commit_read_write(&self, generation: u64, asked: &'static str, tokens: TokenResponse, browser: Option<Answer>) {
-        let granted = tokens.granted(asked);
-        if !(self.scopes().grants_writes)(&granted) {
-            return self.abort_read_write(generation, ReadWriteFailure::NotGranted { granted }, browser).await;
-        }
-        let SignedIn { tokens, refresh_token, identity } = match attempt::confirm(tokens, self.service, &self.endpoints, &self.http).await {
-            Ok(signed_in) => signed_in,
-            Err(failure) => {
-                let failure = match failure {
-                    SignInFailure::NoRefreshToken => ReadWriteFailure::NoRefreshToken,
-                    SignInFailure::Unidentified { detail } => ReadWriteFailure::Unidentified { detail },
-                    other => ReadWriteFailure::Failed(other),
-                };
-                return self.abort_read_write(generation, failure, browser).await;
-            }
-        };
-        let session = self.session.lock().await;
-        if session.generation != generation || self.is_retired() || self.state.get().state != SignInState::SignedIn {
-            return;
-        }
-        let who = self.who();
-        let now = self.config.current();
-        let refusal = match &now {
-            Some(config) => read_write_refusal(config, &self.id, &identity.drive, &who),
-            None => Some(ReadWriteFailure::ConfigUnreadable),
-        };
-        if let Some(why) = refusal {
-            drop(session);
-            return self.abort_read_write(generation, why, browser).await;
-        }
-        // The token first: one that can write, for this very drive, is harmless under a
-        // read-only mode (every refresh asks for Files.Read then), and the mode is written
-        // only once it is stored.
-        if let Err(e) = self.secrets.store(&refresh_token).await {
-            drop(session);
-            return self.abort_read_write(generation, ReadWriteFailure::NotStored { detail: e.to_string() }, browser).await;
-        }
-        // All with the token manager's refresh lock held: no refresh can run between recording the
-        // grant and caching the new token, so none can record its narrower grant over it. The
-        // grant and the drive are recorded before config.toml says read-write, so
-        // a crash in between finds them; the new token is cached only once it does, and the
-        // mode is worked out again under the same hold.
-        let email = identity.email.clone().unwrap_or_default();
-        let written = self
-            .tokens
-            .commit_as(&tokens, asked, || {
-                self.record_granted(asked, &granted);
-                self.record_live_drive(identity.drive.as_str());
-                // The check again, and the write it allows, in one step.
-                let written = self.config.update(|config| match read_write_refusal(config, &self.id, &identity.drive, &who) {
-                    Some(why) => Err(why),
-                    None => {
-                        let mine = config.account_mut(&self.id).expect("checked above");
-                        mine.mode = Mode::ReadWrite;
-                        if !email.is_empty() {
-                            mine.login_hint = email.clone();
-                        }
-                        Ok(())
-                    }
-                });
-                self.update_with_mode(|s| {
-                    if written.is_ok() {
-                        s.clear_error();
-                    }
-                });
-                written
-            })
-            .await;
-        if let Err(why) = written {
-            drop(session);
-            return self.abort_read_write(generation, why, browser).await;
-        }
-        if let Some(browser) = browser {
-            browser.say(&format!("{who} can change files in {} now.", self.service.name()));
-        }
-        tracing::info!("the account {:?} is read-write now", self.id);
-    }
-
-    /// A switch to read-write that did not go through: `LastError` says why, and nothing
-    /// else changes — the account stays signed in, read-only. Only for the current attempt;
-    /// a cancel says nothing. `browser`, when it still waits for its answer, is told the
-    /// same.
-    async fn abort_read_write(&self, generation: u64, failure: ReadWriteFailure, browser: Option<Answer>) {
-        let session = self.session.lock().await;
-        if session.generation != generation || failure == ReadWriteFailure::Failed(SignInFailure::Cancelled) {
-            return;
-        }
-        let trouble = AccountTrouble::ReadWrite(failure);
-        if let Some(browser) = browser {
-            browser.say(&trouble.said(self.service).to_string());
-        }
-        self.state.update(|s| s.set_error(trouble));
+        self.begin_grant_request(GrantRequest::Writes, snapshot, start).await.map(Some)
     }
 
     /// Keeps the user's wish for read-only until nothing is unsent: written to
@@ -485,21 +331,6 @@ impl AccountService {
     }
 }
 
-/// Why a switch to read-write that reached `drive` is refused, if it is: the drive must be
-/// the account's own: a sign-in as someone else changes nothing. Nothing else is asked of it.
-/// An account with no drive recorded (the switch records one before its sign-in begins, so
-/// only a `config.toml` that lost it since) has none to compare with, and is told that.
-fn read_write_refusal(config: &Config, id: &AccountId, drive: &DriveId, who: &str) -> Option<ReadWriteFailure> {
-    let Some(mine) = config.account(id) else { return Some(ReadWriteFailure::Removed) };
-    let Some(recorded) = &mine.drive_id else {
-        return Some(ReadWriteFailure::DriveNotKnown);
-    };
-    if recorded != drive {
-        return Some(ReadWriteFailure::OtherAccount { who: who.to_owned() });
-    }
-    None
-}
-
 /// Why the account may not write to the cloud now (`docs/design/accounts.md` §10), from
 /// `standing`, what `config.toml` says of its mode and drive (`ConfigStore::write_standing`;
 /// `None` when the file cannot be read), what its last token was granted, and the drive that
@@ -534,10 +365,6 @@ pub(crate) fn decide_writes_refusal(standing: Option<&WriteStanding>, granted_sc
     }
     None
 }
-
-/// What a switch to read-write is refused with when the account's app registration changed
-/// while it was being started: its sign-in was made for the registration before.
-const REGISTRATION_CHANGED: &str = "the account's app registration changed meanwhile; switch it to read-write again";
 
 /// How long the account waits before it asks its folder again whether a request that
 /// changes the cloud is still in flight (the folder's own wait for it is bounded, and comes

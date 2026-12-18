@@ -4,7 +4,8 @@
 
 use std::fmt;
 
-use crate::account::account_trouble::{AccountTrouble, AppRegistrationFailure, ReadWriteFailure, Refused, SignInFailure};
+use crate::account::account_trouble::{AccountTrouble, AppRegistrationFailure, GrantFailure, Refused, SignInFailure};
+use crate::account::grant_request::GrantRequest;
 use crate::account::state::{ModeNote, WritesRefusal};
 use crate::account::{drive_not_known, drive_of};
 use crate::cloud_service::{CloudService, ForService};
@@ -62,28 +63,47 @@ impl ForService for Refused {
     }
 }
 
-impl ForService for ReadWriteFailure {
-    fn say(&self, f: &mut fmt::Formatter<'_>, service: CloudService) -> fmt::Result {
-        let (company, name) = (service.company(), service.name());
-        match self {
-            ReadWriteFailure::Failed(failure) => failure.say(f, service),
-            ReadWriteFailure::NotGranted { granted } => write!(
-                f,
-                "{company} did not allow K1Drive to change files in {name} (the sign-in granted {granted:?}); {STAYS_READ_ONLY}"
-            ),
-            ReadWriteFailure::NoRefreshToken => write!(f, "{company} did not return a refresh token; {STAYS_READ_ONLY}"),
-            ReadWriteFailure::Unidentified { detail } => write!(f, "Could not check which account this is ({detail}); {STAYS_READ_ONLY}"),
-            ReadWriteFailure::Removed => write!(f, "This account was removed."),
-            ReadWriteFailure::DriveNotKnown => write!(f, "{}; {STAYS_READ_ONLY}", drive_not_known(service)),
-            ReadWriteFailure::OtherAccount { who } => {
-                write!(f, "This account is {who}, and the browser signed in as a different {company} account; {STAYS_READ_ONLY}")
-            }
-            ReadWriteFailure::ConfigUnreadable => {
-                write!(f, "config.toml cannot be read now, so the switch to read-write was not saved; {STAYS_READ_ONLY}")
-            }
-            ReadWriteFailure::NotStored { detail } => write!(f, "{detail}; {STAYS_READ_ONLY}"),
-            ReadWriteFailure::NotSaved { detail } => write!(f, "{detail}"),
+/// What a refused consent to reach all files says, refused in the browser, on the device, or by
+/// a token without it, and what a sign-in that timed out adds: an organization's administrator
+/// may have to approve K1Drive first, and the sign-in page then says so and goes no further.
+const ALL_FILES_NOT_GIVEN: &str = "did not give K1Drive access to files shared with you and your organization's libraries.";
+const ADMIN_APPROVAL: &str = "If it said \"Need admin approval\", your organization's administrator must approve K1Drive first.";
+
+/// What a consent to reach all files that did not go through says last: the account is as it
+/// was.
+const SYNCS_AS_BEFORE: &str = "Nothing changed: the account syncs as before.";
+
+/// Why a sign-in that asked a wider grant did not go through, for `request`: a switch to
+/// read-write says that the account stays read-only, a consent to reach all files that the
+/// account syncs as before, and what Microsoft's "Need admin approval" means.
+fn say_grant_failure(f: &mut fmt::Formatter<'_>, request: GrantRequest, failure: &GrantFailure, service: CloudService) -> fmt::Result {
+    let (company, name) = (service.company(), service.name());
+    let (tail, what) = match request {
+        GrantRequest::Writes => (STAYS_READ_ONLY, "the switch to read-write"),
+        GrantRequest::AllFiles => ("nothing changed: the account syncs as before.", "the access to all files"),
+    };
+    match (request, failure) {
+        (GrantRequest::AllFiles, GrantFailure::Failed(SignInFailure::AccessDenied | SignInFailure::DeviceCodeDeclined) | GrantFailure::NotGranted { .. }) => {
+            write!(f, "{company} {ALL_FILES_NOT_GIVEN} {ADMIN_APPROVAL} {SYNCS_AS_BEFORE}")
         }
+        (GrantRequest::AllFiles, GrantFailure::Failed(SignInFailure::BrowserTimedOut | SignInFailure::DeviceCodeExpired)) => {
+            write!(f, "Timed out waiting for the sign-in. {ADMIN_APPROVAL} {SYNCS_AS_BEFORE}")
+        }
+        (_, GrantFailure::Failed(failure)) => failure.say(f, service),
+        (_, GrantFailure::NotGranted { granted }) => write!(
+            f,
+            "{company} did not allow K1Drive to change files in {name} (the sign-in granted {granted:?}); {tail}"
+        ),
+        (_, GrantFailure::NoRefreshToken) => write!(f, "{company} did not return a refresh token; {tail}"),
+        (_, GrantFailure::Unidentified { detail }) => write!(f, "Could not check which account this is ({detail}); {tail}"),
+        (_, GrantFailure::Removed) => write!(f, "This account was removed."),
+        (_, GrantFailure::DriveNotKnown) => write!(f, "{}; {tail}", drive_not_known(service)),
+        (_, GrantFailure::OtherAccount { who }) => {
+            write!(f, "This account is {who}, and the browser signed in as a different {company} account; {tail}")
+        }
+        (_, GrantFailure::ConfigUnreadable) => write!(f, "config.toml cannot be read now, so {what} was not saved; {tail}"),
+        (_, GrantFailure::NotStored { detail }) => write!(f, "{detail}; {tail}"),
+        (_, GrantFailure::NotSaved { detail }) => write!(f, "{detail}"),
     }
 }
 
@@ -123,7 +143,7 @@ impl ForService for AccountTrouble {
     fn say(&self, f: &mut fmt::Formatter<'_>, service: CloudService) -> fmt::Result {
         match self {
             AccountTrouble::SignIn(refused) => refused.say(f, service),
-            AccountTrouble::ReadWrite(failure) => failure.say(f, service),
+            AccountTrouble::Grant { request, failure } => say_grant_failure(f, *request, failure, service),
             AccountTrouble::AppRegistration(failure) => failure.say(f, service),
             AccountTrouble::ProfileNotRead { detail } => write!(f, "Could not load account info: {detail}"),
             AccountTrouble::StoredSignInLost => write!(f, "The stored sign-in was lost. Sign in again."),

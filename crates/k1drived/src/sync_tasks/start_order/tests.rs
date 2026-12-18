@@ -329,7 +329,7 @@ fn the_store_takes_the_drives_rule_of_names_at_the_start_before_the_drive_is_che
     let path = directory.path().join("tree.db");
     fixture.runtime().block_on(async {
         let google = crate::fake_google_drive::FakeGoogleDrive::start().await;
-        let mut input = make_start_input_over(&fixture, crate::cloud_service::DriveConnection::GoogleDrive(google.client()));
+        let mut input = make_start_input_over(&fixture, crate::cloud_service::DriveConnection::new(google.client()));
         input.tree_db = path.clone();
 
         let refused = start_folder_sync(input).await.err().expect("the start is refused");

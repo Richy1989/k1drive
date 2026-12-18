@@ -248,6 +248,12 @@ export struct AccountSettingsData {
     // What to do when the service's company refuses the user's own registration; empty for
     // K1Drive's.
     registration-hint: string,
+    // The consent to reach all files: shown for an organization's account alone; and its sign-in.
+    all-files-shown: bool,
+    all-files-given: bool,
+    all-files-description: string,
+    allow-all-files-enabled: bool,
+    all-files-sign-in-pending: bool,
 
     // What the switch shows: the mode asked for while a switch is under way.
     two-way: bool,
@@ -399,6 +405,8 @@ export global Store {
     callback set-two-way(bool);
     callback cancel-mode-switch();
     callback cancel-registration-change();
+    callback allow-all-files();
+    callback cancel-all-files-consent();
     callback switch-to-read-only-now();
     callback keep-two-way();
     callback set-thumbnails(bool);

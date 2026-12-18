@@ -284,7 +284,7 @@ async fn upload_to_google(fixture: &ItemFixture, google: &FakeGoogleDrive, conte
     let item = fixture.versions_of(fixture.make_own_file("a.txt", content).local_item_id);
     fixture.sending_holds.set_listing_ended();
     let client = google.client();
-    let access = CloudAccess { pool: Arc::clone(client.pool()), drive: Arc::new(GoogleDrive::new(client)), drive_id: fixture.drive_id(), store: fixture.store.clone(), clock: fixture.clock() };
+    let access = CloudAccess { pool: Arc::clone(client.pool()), drives: crate::cloud_drives::CloudDrives::new(Arc::new(GoogleDrive::new(client))), drive_id: fixture.drive_id(), store: fixture.store.clone(), clock: fixture.clock() };
     let lost_answers = LostAnswers::new(access.clone(), Arc::clone(&fixture.tree_lock));
     let upload = ContentUpload::new(access, lost_answers, Arc::clone(&fixture.sending_holds), Arc::clone(&fixture.cloud_space), Arc::clone(&fixture.running_steps), Limits { part_size: FRAGMENT_UNIT });
     let file = Arc::new(fixture.make_content_files().open_to_send(&item).expect("the file to send"));

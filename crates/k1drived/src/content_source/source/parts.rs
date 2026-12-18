@@ -40,7 +40,7 @@ use super::guards::{check_answer, open, resume, same_version, verify, Breaks, En
 use super::target::Target;
 use super::{ContentSource, Fetched, Version};
 use k1drive_cloud::transfer_pool::{Class, Size, Slot, TransferPool};
-use k1drive_cloud::ContentHasher;
+use k1drive_cloud::{CloudItemReference, ContentHasher};
 
 /// The size of a piece. A guess: large enough that a request's
 /// round trip is nothing beside it, small enough that four streams share a file's end evenly.
@@ -151,7 +151,7 @@ type Stream<'s> = std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), 
 /// (`download`, `guards`).
 pub(super) async fn download(
     target: &Target,
-    item_id: &str,
+    item: &CloudItemReference,
     original_size: u64,
     source: &dyn ContentSource,
     mut checkpoint: Option<Progress>,
@@ -161,9 +161,9 @@ pub(super) async fn download(
     let joined = split.share.join();
     let mut start_over = StartOver::default();
     loop {
-        match attempt(target, item_id, original_size, source, checkpoint.take(), split, &joined, tuning).await {
+        match attempt(target, item, original_size, source, checkpoint.take(), split, &joined, tuning).await {
             Ok(downloaded) => return Ok(downloaded),
-            Err(end) => start_over.after(end, target, item_id, source, tuning).await?,
+            Err(end) => start_over.after(end, target, item, source, tuning).await?,
         }
     }
 }
@@ -203,7 +203,7 @@ impl State {
 
 struct Attempt<'a> {
     target: &'a Target,
-    item_id: &'a str,
+    item: &'a CloudItemReference,
     source: &'a dyn ContentSource,
     split: &'a Split,
     joined: &'a Joined,
@@ -219,7 +219,7 @@ struct Attempt<'a> {
 #[allow(clippy::too_many_arguments)]
 async fn attempt(
     target: &Target,
-    item_id: &str,
+    item: &CloudItemReference,
     original_size: u64,
     source: &dyn ContentSource,
     checkpoint: Option<Progress>,
@@ -230,10 +230,10 @@ async fn attempt(
     let start = checkpoint.as_ref().map_or(0, |p| p.bytes);
     // The first answer, for the first piece, says which version and how large the file is.
     let mut breaks = Breaks::new(tuning);
-    let fetched = open(source, item_id, start, Some(start.saturating_add(split.piece)), &mut breaks).await?;
-    let size = check_answer(item_id, &fetched, start, original_size)?;
+    let fetched = open(source, item, start, Some(start.saturating_add(split.piece)), &mut breaks).await?;
+    let size = check_answer(item, &fetched, start, original_size)?;
     let hash = match &checkpoint {
-        Some(progress) => resume(target, item_id, progress, &fetched.version, size, source.content_hasher()).await?,
+        Some(progress) => resume(target, item, progress, &fetched.version, size, source.content_hasher()).await?,
         None => source.content_hasher(),
     };
 
@@ -248,7 +248,7 @@ async fn attempt(
     // With nothing left to download, the first answer only said which version the file is.
     let first = (!pieces.is_empty()).then_some((0usize, fetched));
     let state = State { next: usize::from(first.is_some()), pieces, hash, written: start, last_checkpoint: start };
-    let attempt = Attempt { target, item_id, source, split, joined, tuning, original_size, start, size, version, state: Mutex::new(state) };
+    let attempt = Attempt { target, item, source, split, joined, tuning, original_size, start, size, version, state: Mutex::new(state) };
     attempt.run(first, breaks).await?;
     attempt.finish()
 }
@@ -297,7 +297,7 @@ impl Attempt<'_> {
         }
         let state = self.lock();
         if state.pieces.iter().any(|p| p.at < p.end) {
-            tracing::error!("{}: every stream of a download in parts ended with pieces left", self.item_id);
+            tracing::error!("{}: every stream of a download in parts ended with pieces left", self.item);
             return Err(End::Fail(libc::EIO));
         }
         Ok(())
@@ -357,8 +357,8 @@ impl Attempt<'_> {
                 // The first answer of the attempt: checked there.
                 Some(fetched) => fetched,
                 None => {
-                    let fetched = open(self.source, self.item_id, at, Some(end), &mut breaks).await?;
-                    check_answer(self.item_id, &fetched, at, self.original_size)?;
+                    let fetched = open(self.source, self.item, at, Some(end), &mut breaks).await?;
+                    check_answer(self.item, &fetched, at, self.original_size)?;
                     fetched
                 }
             };
@@ -398,7 +398,7 @@ impl Attempt<'_> {
             }
             // A break, or a short answer: continue the piece from where its bytes stopped.
             let why = broke.unwrap_or_else(|| "the answer ended early".into());
-            breaks.again(self.item_id, &format!("the piece at byte {start} broke after byte {at}: {why}")).await?;
+            breaks.again(self.item, &format!("the piece at byte {start} broke after byte {at}: {why}")).await?;
         }
     }
 
@@ -440,7 +440,7 @@ impl Attempt<'_> {
 
     /// Every piece is down: the combined hash is checked, as a single stream's is.
     fn finish(&self) -> Result<Downloaded, End> {
-        verify(self.item_id, &self.version, self.lock().hash.as_ref())?;
+        verify(self.item, &self.version, self.lock().hash.as_ref())?;
         Ok(Downloaded { size: self.size, version: self.version.clone() })
     }
 }

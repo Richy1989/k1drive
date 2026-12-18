@@ -76,12 +76,12 @@ impl MadeItems {
         if decide_made_item_fate(row.as_ref()) == MadeItemFate::LeaveForListing {
             return RowsChangedFollowUp::CycleWanted;
         }
-        let made_id = &made.item.item_id;
+        let (made_id, drive) = (&made.item.item_id, self.cloud.drive_of(&made.item));
         let removed = {
             let _slot = self.cloud.pool.acquire(Class::Metadata).await;
             match made.content {
-                Some(_) => self.cloud.drive.remove_item(made_id, &WritePrecondition { item_tag: Some(made.item_tag.clone()), ..WritePrecondition::default() }).await,
-                None => self.cloud.drive.remove_directory(made_id).await,
+                Some(_) => drive.remove_item(made_id, &WritePrecondition { item_tag: Some(made.item_tag.clone()), ..WritePrecondition::default() }).await,
+                None => drive.remove_directory(made_id).await,
             }
         };
         match removed {

@@ -38,7 +38,7 @@ impl FolderLifecycle {
         let Some(up) = stopped.folder().up() else { return };
         let (root, source, tree_lock) = (up.record.root.clone(), up.record.kept.source.clone(), Arc::clone(&up.record.kept.tree_lock));
         let wanted = stopped.folder().wanted;
-        let (Some(me), Some(crate::account_folder::Cloud { connection, paths }), Some(drive), Some(source)) = (self.me.upgrade(), self.wiring.cloud.clone(), self.drive().cloned(), source) else {
+        let (Some(me), Some(crate::account_folder::Cloud { connection, paths }), Some(drives), Some(source)) = (self.me.upgrade(), self.wiring.cloud.clone(), self.drives().cloned(), source) else {
             let why = format!("{} shows {}, but no drive is configured; it is not synced", root.path.display(), self.service().name());
             return self.refuse_start(stopped, StartRefusal::Mount(why), &root);
         };
@@ -62,8 +62,8 @@ impl FolderLifecycle {
         let input = FolderStartInput {
             root: root.clone(),
             tree_db: paths.tree_db,
-            limits: Limits::of(drive.capabilities()),
-            drive,
+            limits: Limits::of(drives.own().capabilities()),
+            drives,
             reachability: Arc::clone(&self.reachability),
             proxy: connection.proxy_changes(),
             recorded_drive,

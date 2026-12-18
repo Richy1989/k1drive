@@ -37,12 +37,13 @@ use tokio_util::sync::CancellationToken;
 
 pub(crate) mod request_start;
 
+use crate::cloud_drives::CloudDrives;
 use crate::folder::root::SyncRoot;
 use crate::conditions::running::Running;
 use crate::status::snapshot::SyncStateHandle;
 use k1drive_cloud::reachability::Reachability;
 use k1drive_cloud::transfer_pool::{Class, TransferPool};
-use k1drive_cloud::{CloudDrive, Thumbnail, ThumbnailSize};
+use k1drive_cloud::{Thumbnail, ThumbnailSize};
 use request_start::{decide_request_start, ListingProgress, RequestFacts, RequestStart, RequestWait, ASKED_AGAIN_AFTER};
 use k1drive_tree::{LocalItemId, Store, ThumbnailCandidate as Wanted};
 
@@ -80,7 +81,8 @@ pub(crate) fn file_uri(path: &Path) -> String {
 }
 
 pub(crate) struct ThumbnailFiller {
-    drive: Arc<dyn CloudDrive>,
+    /// The folder's drives: a thumbnail is asked of the drive of the item's binding.
+    drives: CloudDrives,
     /// The account's transfer pool, read and never taken: whether anything else has work
     /// for the cloud.
     pool: Arc<TransferPool>,
@@ -160,8 +162,8 @@ enum FillError {
 
 impl ThumbnailFiller {
     #[allow(clippy::too_many_arguments)]
-    pub fn new(drive: Arc<dyn CloudDrive>, pool: Arc<TransferPool>, reachability: Arc<Reachability>, store: Store, root: SyncRoot, cache: PathBuf, running: Arc<Running>, state: SyncStateHandle) -> Self {
-        Self { drive, pool, reachability, store, root, cache, running, state }
+    pub fn new(drives: CloudDrives, pool: Arc<TransferPool>, reachability: Arc<Reachability>, store: Store, root: SyncRoot, cache: PathBuf, running: Arc<Running>, state: SyncStateHandle) -> Self {
+        Self { drives, pool, reachability, store, root, cache, running, state }
     }
 
     /// What [`decide_request_start`] is asked with, read now: the listing from the store,
@@ -270,7 +272,7 @@ impl ThumbnailFiller {
                 next = None;
                 break;
             }
-            let one = One { drive: Arc::clone(&self.drive), store: self.store.clone(), cache: self.cache.clone(), folder: self.root.path.clone() };
+            let one = One { drives: self.drives.clone(), store: self.store.clone(), cache: self.cache.clone(), folder: self.root.path.clone() };
             let cancel = cancel.clone();
             crate::task_start::task_in(&mut running, async move {
                 tokio::select! {
@@ -404,7 +406,7 @@ impl ThumbnailFiller {
 
 /// What one thumbnail needs, for a task of its own.
 struct One {
-    drive: Arc<dyn CloudDrive>,
+    drives: CloudDrives,
     store: Store,
     cache: PathBuf,
     folder: PathBuf,
@@ -419,7 +421,7 @@ impl One {
             return CandidateOutcome::NotSettled;
         };
         let rel = &wanted.path;
-        let fetched = self.drive.read_thumbnail(&reference.item_id, ASKED_SIZE).await;
+        let fetched = self.drives.of(&reference.drive_id).read_thumbnail(&reference.item_id, ASKED_SIZE).await;
         // What settles the question of whether the item has a usable thumbnail is
         // recorded: a write, none there, a refusal, an oversized body, bytes that will not
         // decode. A passing trouble (`CloudDrive::read_thumbnail`'s `Err`) and a cache that

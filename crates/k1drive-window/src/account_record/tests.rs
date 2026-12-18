@@ -566,6 +566,73 @@ fn a_change_of_app_registration_waits_for_its_sign_in() {
     assert_eq!(record.account_error, "The app registration was not changed: invalid client ID");
 }
 
+/// Asks for the consent to reach all files, and answers it with `url`.
+fn ask_all_files(record: &mut AccountRecord, url: Result<&str, &str>) -> Effects {
+    let call = match record.ask_all_files_consent().calls.as_slice() {
+        [AccountCall::BeginAllFilesConsent { call }] => *call,
+        calls => panic!("{calls:?}"),
+    };
+    record.apply(AccountEvent::AllFilesConsentBegun { call, answer: url.map(str::to_owned).map_err(str::to_owned) })
+}
+
+/// The consent to reach all files opens its sign-in and waits for it, as the command line does:
+/// until `AllFilesConsent` says given, LastError says why not, the account is signed out, or it
+/// is given up. One needed no more is read again, to show why.
+#[test]
+fn the_consent_to_reach_all_files_waits_for_its_sign_in() {
+    let mut record = available();
+    record.apply(changed(k1drive_dbus::ACCOUNT_INTERFACE_NAME, [("AllFilesConsent", Value::from(ALL_FILES_NOT_GIVEN))]));
+    assert_eq!(record.account.all_files_consent, ALL_FILES_NOT_GIVEN);
+
+    // Refused in the browser: LastError says why, and the consent stays not given.
+    let effects = ask_all_files(&mut record, Ok("https://login.example/all"));
+    assert_eq!(effects.open.as_deref(), Some("https://login.example/all"));
+    assert_eq!(effects.calls, vec![AccountCall::FetchAccount { then_mode_call: None }]);
+    assert!(record.asking_all_files() && record.all_files_sign_in_pending());
+    record.apply(AccountEvent::AccountFetched { then_mode_call: None, properties: Ok(of([("LastError", Value::from(""))])) });
+    assert!(record.all_files_sign_in_pending(), "LastError cleared: it goes on");
+    record.apply(changed(k1drive_dbus::ACCOUNT_INTERFACE_NAME, [("LastError", Value::from("Need admin approval"))]));
+    assert!(!record.asking_all_files() && record.sign_in_url.is_empty());
+
+    // Given up here: the daemon's sign-in is cancelled.
+    ask_all_files(&mut record, Ok("https://x"));
+    assert_eq!(record.cancel_all_files_consent().calls, vec![AccountCall::CancelSignIn]);
+    assert!(!record.asking_all_files() && record.sign_in_url.is_empty());
+    assert_eq!(record.cancel_all_files_consent(), Effects::default());
+
+    // Signed out meanwhile.
+    ask_all_files(&mut record, Ok("https://x"));
+    record.apply(changed(k1drive_dbus::ACCOUNT_INTERFACE_NAME, [("State", Value::from("signed-out"))]));
+    assert!(!record.asking_all_files() && record.sign_in_url.is_empty());
+    record.apply(changed(k1drive_dbus::ACCOUNT_INTERFACE_NAME, [("State", Value::from(SIGNED_IN))]));
+
+    // Through.
+    ask_all_files(&mut record, Ok("https://x"));
+    record.apply(changed(k1drive_dbus::ACCOUNT_INTERFACE_NAME, [("AllFilesConsent", Value::from(ALL_FILES_GIVEN))]));
+    assert!(!record.asking_all_files() && record.sign_in_url.is_empty());
+
+    // Needed no more: read again. A refused call says so.
+    assert_eq!(ask_all_files(&mut record, Ok("")).calls, vec![AccountCall::FetchAccount { then_mode_call: None }]);
+    assert!(!record.asking_all_files());
+    ask_all_files(&mut record, Err("not signed in"));
+    assert!(!record.asking_all_files());
+    assert_eq!(record.account_error, "Access to all files was not asked for: not signed in");
+
+    // It takes the place of a switch to two-way that waits, and a change of app registration
+    // takes its place; an answer come late is dropped.
+    switch(&mut record, READ_WRITE);
+    ask_all_files(&mut record, Ok("https://all"));
+    assert!(record.switching_to.is_empty() && record.all_files_sign_in_pending());
+    let call = match record.ask_all_files_consent().calls.as_slice() {
+        [AccountCall::BeginAllFilesConsent { call }] => *call,
+        calls => panic!("{calls:?}"),
+    };
+    change(&mut record, &own(), Ok("https://registration"));
+    assert!(!record.asking_all_files() && record.registration_sign_in_pending());
+    assert_eq!(record.apply(AccountEvent::AllFilesConsentBegun { call, answer: Ok("https://late".into()) }), Effects::default());
+    assert_eq!(record.sign_in_url, "https://registration");
+}
+
 /// One sign-in of the account at a time: a change of app registration, a switch to two-way and
 /// Sign In Again each give up the one waiting before them, and an answer to one given up is
 /// dropped.

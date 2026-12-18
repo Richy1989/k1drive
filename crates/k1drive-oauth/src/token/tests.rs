@@ -19,6 +19,7 @@ static SCOPES: AccessScopes = AccessScopes {
     read_write: "Files.ReadWrite User.Read offline_access",
     grants_writes: |scope| scope.split_whitespace().any(|p| p.eq_ignore_ascii_case("Files.ReadWrite")),
     is_read_only: |scope| !scope.to_ascii_lowercase().contains("write"),
+    all_files: None,
 };
 
 /// A service's endpoints under `base`, as Microsoft's are under a tenant's authority.

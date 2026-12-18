@@ -52,12 +52,12 @@ impl HeldSource {
 
 #[async_trait::async_trait]
 impl ContentSource for HeldSource {
-    async fn fetch(&self, item_id: &str, from: u64, end: Option<u64>) -> Result<Fetched, SourceError> {
+    async fn fetch(&self, item: &k1drive_cloud::CloudItemReference, from: u64, end: Option<u64>) -> Result<Fetched, SourceError> {
         self.gate.acquire().await.expect("the gate is never closed").forget();
         let refusal = *self.refusal.lock().unwrap();
         match refusal {
             Some(refusal) => Err(refusal()),
-            None => self.inner.fetch(item_id, from, end).await,
+            None => self.inner.fetch(item, from, end).await,
         }
     }
 
@@ -165,7 +165,7 @@ impl QueuedSource {
 
 #[async_trait::async_trait]
 impl ContentSource for QueuedSource {
-    async fn fetch(&self, _item_id: &str, from: u64, end: Option<u64>) -> Result<Fetched, SourceError> {
+    async fn fetch(&self, _item: &k1drive_cloud::CloudItemReference, from: u64, end: Option<u64>) -> Result<Fetched, SourceError> {
         self.fetches.lock().unwrap().push((from, end));
         let answer = self.answers.lock().unwrap().pop_front().expect("an answer the test queued")?;
         Ok(Fetched { served_from: answer.served_from, size: answer.size, mtime: SystemTime::UNIX_EPOCH, version: answer.version, stream: Box::new(std::io::Cursor::new(answer.bytes)) })
@@ -770,7 +770,7 @@ fn an_answer_of_another_content_ends_the_download_before_the_mark_is_raised_or_a
     let (inner, written_up_to) = (QueuedSource::default(), Arc::new(AtomicU64::new(0)));
     inner.queue_content(b"THE CONTENT", 0);
     let source = DownloadSource::new(&inner, asked.clone(), Arc::clone(&written_up_to), &alone.0, &alone.1, no_throttle_wait());
-    let fetched = run(source.fetch("id", 0, None));
+    let fetched = run(source.fetch(&crate::content_source::source::item_of_test_drive("id"), 0, None));
     assert!(matches!(fetched, Err(SourceError::AnotherContent(_))), "refused as another content: the download ends at once");
     assert_eq!(written_up_to.load(Ordering::SeqCst), 0, "nothing is said to be written");
     assert_eq!(source.find_refusal(), Some(DownloadRefusal::AnotherContent));
@@ -782,9 +782,9 @@ fn an_answer_of_another_content_ends_the_download_before_the_mark_is_raised_or_a
     inner.queue(Ok(QueuedAnswer { size: Some(11), version: Some(version_of(b"the content")), served_from: 0, bytes: b"the c".to_vec() }));
     inner.queue_content(b"THE CONTENT", 5);
     let source = DownloadSource::new(&inner, asked.clone(), Arc::clone(&written_up_to), &alone.0, &alone.1, no_throttle_wait());
-    let read = run(async { read_whole(source.fetch("id", 0, None).await.ok().expect("the asked content")).await });
+    let read = run(async { read_whole(source.fetch(&crate::content_source::source::item_of_test_drive("id"), 0, None).await.ok().expect("the asked content")).await });
     assert_eq!((read.as_slice(), written_up_to.load(Ordering::SeqCst)), (&b"the c"[..], 5), "counted as it is read");
-    assert!(matches!(run(source.fetch("id", 5, None)), Err(SourceError::AnotherContent(_))));
+    assert!(matches!(run(source.fetch(&crate::content_source::source::item_of_test_drive("id"), 5, None)), Err(SourceError::AnotherContent(_))));
     assert_eq!(written_up_to.load(Ordering::SeqCst), 5);
     assert_eq!(source.find_refusal(), Some(DownloadRefusal::AnotherContent));
 
@@ -794,8 +794,8 @@ fn an_answer_of_another_content_ends_the_download_before_the_mark_is_raised_or_a
     inner.queue(Ok(QueuedAnswer { size: Some(11), version: Some(version_of(b"the content")), served_from: 4, bytes: b"cont".to_vec() }));
     inner.queue(Ok(QueuedAnswer { size: Some(11), version: Some(version_of(b"THE CONTENT")), served_from: 0, bytes: b"THE ".to_vec() }));
     let source = DownloadSource::new(&inner, asked, Arc::clone(&written_up_to), &alone.0, &alone.1, no_throttle_wait());
-    assert_eq!(run(async { read_whole(source.fetch("id", 4, Some(8)).await.ok().expect("a part of the asked content")).await }), b"cont");
-    assert!(matches!(run(source.fetch("id", 0, Some(4))), Err(SourceError::AnotherContent(_))));
+    assert_eq!(run(async { read_whole(source.fetch(&crate::content_source::source::item_of_test_drive("id"), 4, Some(8)).await.ok().expect("a part of the asked content")).await }), b"cont");
+    assert!(matches!(run(source.fetch(&crate::content_source::source::item_of_test_drive("id"), 0, Some(4))), Err(SourceError::AnotherContent(_))));
     assert_eq!(written_up_to.load(Ordering::SeqCst), 0);
     assert_eq!(source.find_refusal(), Some(DownloadRefusal::AnotherContent));
 }
@@ -818,19 +818,19 @@ fn a_refusal_is_kept_until_the_same_range_is_answered_and_the_gravest_is_told() 
     // One part is throttled; another part, answered after it, takes nothing back.
     inner.queue(Err(SourceError::Throttled { detail: "429".into(), retry_after: None }));
     inner.queue(part(4, b"cont"));
-    assert!(run(source.fetch("id", 0, Some(4))).is_err());
-    assert!(run(source.fetch("id", 4, Some(8))).is_ok());
+    assert!(run(source.fetch(&crate::content_source::source::item_of_test_drive("id"), 0, Some(4))).is_err());
+    assert!(run(source.fetch(&crate::content_source::source::item_of_test_drive("id"), 4, Some(8))).is_ok());
     assert_eq!(source.find_refusal(), Some(throttled));
     // The same part answered: its refusal is taken back.
     inner.queue(part(0, b"the "));
-    assert!(run(source.fetch("id", 0, Some(4))).is_ok());
+    assert!(run(source.fetch(&crate::content_source::source::item_of_test_drive("id"), 0, Some(4))).is_ok());
     assert_eq!(source.find_refusal(), None);
     // The one stream: its last answer counts.
     inner.queue(Err(SourceError::Transient("no network".into())));
-    assert!(run(source.fetch("id", 0, None)).is_err());
+    assert!(run(source.fetch(&crate::content_source::source::item_of_test_drive("id"), 0, None)).is_err());
     assert_eq!(source.find_refusal(), Some(transient));
     inner.queue(part(0, b"the content"));
-    assert!(run(source.fetch("id", 0, None)).is_ok());
+    assert!(run(source.fetch(&crate::content_source::source::item_of_test_drive("id"), 0, None)).is_ok());
     assert_eq!(source.find_refusal(), None);
 }
 
@@ -942,10 +942,10 @@ fn a_size_the_source_does_not_tell_is_no_other_content() {
     inner.queue(Ok(QueuedAnswer { size: None, version: Some(version_of(b"")), served_from: 0, bytes: Vec::new() }));
     let alone = start_download_alone(&asked);
     let source = DownloadSource::new(&inner, asked.clone(), Arc::default(), &alone.0, &alone.1, no_throttle_wait());
-    assert!(run(source.fetch("id", 0, None)).is_ok());
-    assert!(run(source.fetch("id", 0, None)).is_ok(), "neither told: nothing disagrees");
+    assert!(run(source.fetch(&crate::content_source::source::item_of_test_drive("id"), 0, None)).is_ok());
+    assert!(run(source.fetch(&crate::content_source::source::item_of_test_drive("id"), 0, None)).is_ok(), "neither told: nothing disagrees");
     assert_eq!(source.find_refusal(), None);
-    assert!(matches!(run(source.fetch("id", 0, None)), Err(SourceError::AnotherContent(_))), "emptied in OneDrive: its version says so");
+    assert!(matches!(run(source.fetch(&crate::content_source::source::item_of_test_drive("id"), 0, None)), Err(SourceError::AnotherContent(_))), "emptied in OneDrive: its version says so");
     assert_eq!(source.find_refusal(), Some(DownloadRefusal::AnotherContent));
     // A real empty file against a row of 0 bytes, with its size said and not said.
     let inner = QueuedSource::default();
@@ -954,9 +954,9 @@ fn a_size_the_source_does_not_tell_is_no_other_content() {
     inner.queue_content(b"bytes", 0);
     let alone = start_download_alone(&empty);
     let source = DownloadSource::new(&inner, empty, Arc::default(), &alone.0, &alone.1, no_throttle_wait());
-    assert!(run(source.fetch("id", 0, None)).is_ok());
-    assert!(run(source.fetch("id", 0, None)).is_ok());
-    assert!(matches!(run(source.fetch("id", 0, None)), Err(SourceError::AnotherContent(_))));
+    assert!(run(source.fetch(&crate::content_source::source::item_of_test_drive("id"), 0, None)).is_ok());
+    assert!(run(source.fetch(&crate::content_source::source::item_of_test_drive("id"), 0, None)).is_ok());
+    assert!(matches!(run(source.fetch(&crate::content_source::source::item_of_test_drive("id"), 0, None)), Err(SourceError::AnotherContent(_))));
 
     // A whole download: the answer that tells no size fails that one asking, and nothing
     // is remembered of it.
@@ -978,7 +978,7 @@ fn the_mark_is_taken_back_the_moment_the_download_does_not_trust_what_is_on_disk
     inner.queue_content(b"the content", 0);
     inner.queue_content(b"the content", 0);
     let source = DownloadSource::new(&inner, asked, Arc::clone(&written_up_to), &alone.0, &alone.1, no_throttle_wait());
-    run(async { read_whole(source.fetch("id", 0, None).await.ok().expect("the asked content")).await });
+    run(async { read_whole(source.fetch(&crate::content_source::source::item_of_test_drive("id"), 0, None).await.ok().expect("the asked content")).await });
     assert_eq!(written_up_to.load(Ordering::SeqCst), 11);
 
     // The download found the hash of what it wrote wrong: at once, with no fetch between.
@@ -986,7 +986,7 @@ fn the_mark_is_taken_back_the_moment_the_download_does_not_trust_what_is_on_disk
     assert_eq!(written_up_to.load(Ordering::SeqCst), 0);
     assert_eq!(inner.fetches.lock().unwrap().len(), 1);
     // What it writes when it starts over counts again.
-    run(async { read_whole(source.fetch("id", 0, None).await.ok().expect("the asked content")).await });
+    run(async { read_whole(source.fetch(&crate::content_source::source::item_of_test_drive("id"), 0, None).await.ok().expect("the asked content")).await });
     assert_eq!(written_up_to.load(Ordering::SeqCst), 11);
 }
 
@@ -1006,13 +1006,13 @@ fn what_was_remembered_of_a_key_is_void_at_the_first_answer_its_next_download_ac
     let source = DownloadSource::new(&inner, asked.clone(), Arc::default(), &download_states, &run_again, no_throttle_wait());
     assert!(download_states.is_another_content(&key), "asked for, and OneDrive has not answered");
     inner.queue(Err(SourceError::Transient("no network".into())));
-    assert!(run(source.fetch("id", 0, None)).is_err());
+    assert!(run(source.fetch(&crate::content_source::source::item_of_test_drive("id"), 0, None)).is_err());
     assert!(download_states.is_another_content(&key), "a refusal is no answer about the content");
     inner.queue_content(b"THE CONTENT", 0);
-    assert!(run(source.fetch("id", 0, None)).is_err());
+    assert!(run(source.fetch(&crate::content_source::source::item_of_test_drive("id"), 0, None)).is_err());
     assert!(download_states.is_another_content(&key), "another content again");
     inner.queue_content(b"the content", 0);
-    let fetched = run(source.fetch("id", 0, None)).ok().expect("the asked content");
+    let fetched = run(source.fetch(&crate::content_source::source::item_of_test_drive("id"), 0, None)).ok().expect("the asked content");
     assert!(!download_states.is_another_content(&key), "void at the answer, before a byte of it is read");
     drop(fetched);
     download_states.finish_as_another_content(&run_again).answer();
@@ -1022,7 +1022,7 @@ fn what_was_remembered_of_a_key_is_void_at_the_first_answer_its_next_download_ac
     let source = DownloadSource::new(&inner, asked, Arc::default(), &download_states, &run_again, no_throttle_wait());
     inner.queue(Ok(QueuedAnswer { size: Some(11), version: Some(version_of(b"the content")), served_from: 4, bytes: b"cont".to_vec() }));
     assert!(download_states.is_another_content(&key));
-    assert!(run(source.fetch("id", 4, Some(8))).is_ok());
+    assert!(run(source.fetch(&crate::content_source::source::item_of_test_drive("id"), 4, Some(8))).is_ok());
     assert!(!download_states.is_another_content(&key));
 }
 
@@ -1166,11 +1166,11 @@ struct CountedSource {
 
 #[async_trait::async_trait]
 impl ContentSource for CountedSource {
-    async fn fetch(&self, item_id: &str, from: u64, end: Option<u64>) -> Result<Fetched, SourceError> {
+    async fn fetch(&self, item: &k1drive_cloud::CloudItemReference, from: u64, end: Option<u64>) -> Result<Fetched, SourceError> {
         self.fetches.fetch_add(1, Ordering::SeqCst);
         match self.refusal {
             Some(refusal) => Err(refusal()),
-            None => self.inner.fetch(item_id, from, end).await,
+            None => self.inner.fetch(item, from, end).await,
         }
     }
 

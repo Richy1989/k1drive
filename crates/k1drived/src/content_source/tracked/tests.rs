@@ -23,7 +23,7 @@ impl QueuedAnswers {
 
 #[async_trait]
 impl ContentSource for QueuedAnswers {
-    async fn fetch(&self, _item_id: &str, from: u64, _end: Option<u64>) -> Result<Fetched, SourceError> {
+    async fn fetch(&self, _item: &k1drive_cloud::CloudItemReference, from: u64, _end: Option<u64>) -> Result<Fetched, SourceError> {
         let size = self.answers.lock().unwrap().pop_front().expect("an answer the test queued")?;
         let bytes = vec![b'a'; (size.unwrap_or(8) - from) as usize];
         Ok(Fetched { served_from: from, size, mtime: std::time::UNIX_EPOCH, version: None, stream: Box::new(std::io::Cursor::new(bytes)) })
@@ -66,11 +66,11 @@ async fn the_entry_is_its_holders_from_before_the_first_answer_to_after_the_last
     assert_eq!(transfers.list(), shown(0, 8), "shown while nothing was asked yet");
 
     // An asking that is refused: still tried, still shown, nothing moved.
-    assert!(tracked.fetch("id", 0, None).await.is_err());
+    assert!(tracked.fetch(&crate::content_source::source::item_of_test_drive("id"), 0, None).await.is_err());
     assert_eq!(transfers.list(), shown(0, 8));
 
     // The answer: moved on as its bytes are read.
-    let fetched = tracked.fetch("id", 0, None).await.ok().expect("the answer");
+    let fetched = tracked.fetch(&crate::content_source::source::item_of_test_drive("id"), 0, None).await.ok().expect("the answer");
     assert_eq!(transfers.list(), shown(0, 8));
     read_whole(fetched).await;
     assert_eq!(transfers.list(), shown(8, 8));
@@ -96,7 +96,7 @@ async fn a_source_that_answers_nothing_moves_nothing_and_leaves_no_entry() {
         let source = QueuedAnswers::of([Err(refusal)]);
         let entry = start(&transfers, 8);
         let tracked = Tracked::new(&source, entry.handle());
-        assert!(tracked.fetch("id", 0, None).await.is_err());
+        assert!(tracked.fetch(&crate::content_source::source::item_of_test_drive("id"), 0, None).await.is_err());
         assert_eq!(transfers.list(), shown(0, 8), "the try is shown as it was");
         // The try ended: its holder lets the slot and the entry go.
         drop(entry);
@@ -114,11 +114,11 @@ async fn an_answer_that_tells_no_size_leaves_the_shown_total_as_it_is() {
     let source = QueuedAnswers::of([Ok(None), Ok(Some(8)), Ok(None)]);
     let entry = start(&transfers, 0);
     let tracked = Tracked::new(&source, entry.handle());
-    drop(tracked.fetch("id", 0, None).await.ok().expect("the answer"));
+    drop(tracked.fetch(&crate::content_source::source::item_of_test_drive("id"), 0, None).await.ok().expect("the answer"));
     assert_eq!(transfers.list(), shown(0, 0), "not known yet");
-    read_whole(tracked.fetch("id", 0, None).await.ok().expect("the answer")).await;
+    read_whole(tracked.fetch(&crate::content_source::source::item_of_test_drive("id"), 0, None).await.ok().expect("the answer")).await;
     assert_eq!(transfers.list(), shown(8, 8));
-    read_whole(tracked.fetch("id", 0, None).await.ok().expect("the answer")).await;
+    read_whole(tracked.fetch(&crate::content_source::source::item_of_test_drive("id"), 0, None).await.ok().expect("the answer")).await;
     assert_eq!(transfers.list(), shown(8, 8), "nothing is counted against a size nobody said");
 }
 
@@ -129,8 +129,8 @@ async fn a_download_in_parts_is_shown_once_and_says_itself_how_far_it_is() {
     let entry = start(&transfers, 8);
     let tracked = Tracked::new(&source, entry.handle());
     // Two pieces: neither stream moves the entry.
-    read_whole(tracked.fetch("id", 0, Some(4)).await.ok().expect("the answer")).await;
-    read_whole(tracked.fetch("id", 4, Some(8)).await.ok().expect("the answer")).await;
+    read_whole(tracked.fetch(&crate::content_source::source::item_of_test_drive("id"), 0, Some(4)).await.ok().expect("the answer")).await;
+    read_whole(tracked.fetch(&crate::content_source::source::item_of_test_drive("id"), 4, Some(8)).await.ok().expect("the answer")).await;
     assert_eq!(transfers.list(), shown(0, 8));
     tracked.progress(4, 8);
     assert_eq!(transfers.list(), shown(4, 8));
@@ -142,7 +142,7 @@ async fn what_was_written_counts_no_more_for_the_source_it_fetches_through_and_i
     let source = QueuedAnswers::of([Ok(Some(8))]);
     let entry = start(&transfers, 8);
     let tracked = Tracked::new(&source, entry.handle());
-    read_whole(tracked.fetch("id", 0, None).await.ok().expect("the answer")).await;
+    read_whole(tracked.fetch(&crate::content_source::source::item_of_test_drive("id"), 0, None).await.ok().expect("the answer")).await;
     assert_eq!(transfers.list(), shown(8, 8));
     tracked.reject_written();
     assert_eq!(source.rejections.load(Ordering::SeqCst), 1, "the source below keeps a mark of its own");

@@ -115,6 +115,38 @@
       <arg name="verification_uri" type="s" direction="out"/>
       <arg name="expires_in" type="u" direction="out"/>
     </method>
+    <!-- Begins the sign-in that asks Microsoft for the consent to reach all
+         files the person can open: folders shared with them and their
+         organization's libraries (docs/design/account-drives.md §4). Answers
+         its URL, which the caller opens, as for BeginSignIn; empty where none
+         is needed: AllFilesConsent is "not-needed" or "given". Refused
+         NotSignedIn for an account not signed in, and Failed while
+         AllFilesConsent is empty (the kind of account not read yet), for an
+         account being removed, when the listener cannot be bound, and for an
+         account with no drive recorded whose drive cannot be learned now. The sign-in
+         is pinned to the account's email and asks the scope of its mode with
+         the wider permission; it clears LastError. One sign-in at a time, as
+         for SetMode: CancelSignIn gives it up, saying nothing. Only a grant of
+         it for the account's own drive is taken: the refresh token is stored,
+         the grant recorded, AllFilesConsent turns "given", and every refresh
+         asks for it from then on; config.toml is not written. Otherwise only
+         LastError changes, saying why; an organization's administrator may
+         have to approve K1Drive first ("Need admin approval"). The account
+         syncs on as it was meanwhile. -->
+    <method name="BeginAllFilesConsent">
+      <arg name="sign_in_url" type="s" direction="out"/>
+    </method>
+    <!-- BeginAllFilesConsent, whose sign-in is with a device code: answers
+         as BeginSignInWithDeviceCode, all empty and 0 where none is needed.
+         Failed, before anything else, for a service that offers no sign-in
+         with a device code (Google Drive), as SetModeWithDeviceCode. The
+         sign-in cannot be pinned to the account: only a grant for the
+         account's own drive is taken, as for BeginAllFilesConsent. -->
+    <method name="BeginAllFilesConsentWithDeviceCode">
+      <arg name="user_code" type="s" direction="out"/>
+      <arg name="verification_uri" type="s" direction="out"/>
+      <arg name="expires_in" type="u" direction="out"/>
+    </method>
     <!-- SetAppRegistration for a Google Drive account, whose app
          registration is the client ID and the client secret of an OAuth
          client of type Desktop app in Google Cloud, as
@@ -168,8 +200,9 @@
     <!-- signed-out | signing-in | signed-in | waiting-for-secret-service:
          the Secret Service config.toml names was not on the session bus at
          the start, and the account waits for it (docs/design/accounts.md
-         §9.1). Meanwhile BeginSignIn, SignOut, SetMode, SetAppRegistration
-         and the token export are refused, saying why. -->
+         §9.1). Meanwhile BeginSignIn, SignOut, SetMode, SetAppRegistration,
+         BeginAllFilesConsent and the token export are refused, saying
+         why. -->
     <property name="State" type="s" access="read"/>
     <property name="LastError" type="s" access="read"/>
     <!-- A switch to read-only that waits: the user asked for read-only
@@ -184,6 +217,13 @@
          error: LastError says nothing of it. -->
     <property name="ReadOnlyWanted" type="b" access="read"/>
     <property name="UnsentBeforeReadOnly" type="t" access="read"/>
+    <!-- Where the consent to reach all files stands (BeginAllFilesConsent):
+         "not-needed" for an account that reaches them with the access it has
+         (a Google Drive account, a personal Microsoft account), "not-given"
+         or "given" for an organization's account, by what its last token was
+         granted for the mode it runs in; empty while the kind of a Microsoft
+         account was not read yet. -->
+    <property name="AllFilesConsent" type="s" access="read"/>
     <property name="DisplayName" type="s" access="read"/>
     <property name="Email" type="s" access="read"/>
     <!-- The account's one quota, whoever reads it: the account's info (a

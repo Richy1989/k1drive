@@ -142,6 +142,13 @@ pub struct CloudItemReference {
     pub item_id: CloudItemId,
 }
 
+/// An item as the journal names it: its id, which names it within its drive.
+impl std::fmt::Display for CloudItemReference {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.item_id.as_str())
+    }
+}
+
 /// Whether an item is a file or a directory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CloudItemKind {

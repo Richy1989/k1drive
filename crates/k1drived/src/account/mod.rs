@@ -37,9 +37,11 @@
 //! refresh lock on a runtime thread.
 
 pub mod account_trouble;
+pub mod all_files_consent;
 mod app_registration_change;
 pub(crate) mod attempt;
 pub mod cache;
+pub mod grant_request;
 pub mod secret_file_store;
 mod mode;
 pub mod quota;
@@ -64,7 +66,8 @@ use crate::account::cache::AccountInfo;
 use crate::cloud_service::{access_scopes, connect, CloudService, DriveConnection, ServiceEndpoints};
 use k1drive_cloud::CloudDrive;
 use crate::account::quota::Quota;
-use crate::account::account_trouble::{AccountTrouble, AppRegistrationFailure, ReadWriteFailure, SignInFailure};
+use crate::account::account_trouble::{AccountTrouble, AppRegistrationFailure, GrantFailure, SignInFailure};
+use crate::account::grant_request::GrantRequest;
 use crate::account::attempt::{Attempt, BrowserAttempt, DeviceCodeAttempt, SignedIn};
 use crate::config::{
     AccountConfig, AccountId, AccountPaths, AppRegistration, Config, ConfigError, ConfigStore, DriveId, Mode, WriteStanding,
@@ -408,7 +411,7 @@ impl AccountService {
         // Every refresh goes to the account's app registration; the mode changes only what it
         // asks for (`recompute_mode`), and a change of registration replaces it. It keeps no
         // client secret: each refresh reads it from the secret store.
-        service.tokens.set_oauth(Some(service.oauth_client(&registration, Mode::ReadOnly, None)));
+        service.tokens.set_oauth(Some(service.oauth_client(&registration, service.scopes().read_only, None)));
         // Every refresh says what its token is valid for (`docs/design/accounts.md` §10). Weak: the token
         // manager is the service's own.
         let me = Arc::downgrade(&service);
@@ -441,14 +444,13 @@ impl AccountService {
         self.config.write_standing(&self.id).map(|standing| standing.mode).unwrap_or_default()
     }
 
-    /// What a sign-in asks for: read-write when `config.toml` says so and records a drive,
-    /// both from one reading of the file, so that signing in again keeps a
-    /// read-write account read-write.
-    fn sign_in_mode(&self) -> Mode {
-        match self.config.write_standing(&self.id) {
-            Some(standing) if standing.allows_writes() => Mode::ReadWrite,
-            _ => Mode::ReadOnly,
-        }
+    /// What a sign-in asks for: the read-write scope when `config.toml` says so and records a
+    /// drive, both from one reading of the file, so that signing in again keeps a read-write
+    /// account read-write; never the consent to reach all files, which only its own request asks
+    /// (`docs/design/account-drives.md` §4.3).
+    fn sign_in_scope(&self) -> &'static str {
+        let read_write = self.config.write_standing(&self.id).is_some_and(|standing| standing.allows_writes());
+        self.scopes().for_mode(read_write)
     }
 
     /// The account's folder, for the mode switch's question about waiting uploads.
@@ -492,10 +494,10 @@ impl AccountService {
         connect(self.service, &self.endpoints, Arc::new(k1drive_oauth::token::StaticToken::new(token.to_owned())), &self.http).open_alone()
     }
 
-    /// A client of `registration` asking for `mode`'s scope, with the registration's
+    /// A client of `registration` asking for `scope`, with the registration's
     /// `client_secret` where its service has one, for the authorization and the code exchange.
-    fn oauth_client(&self, registration: &AppRegistration, mode: Mode, client_secret: Option<String>) -> OAuthClient {
-        let oauth = attempt::oauth_client(self.http.clone(), self.service, &self.endpoints, registration, self.scopes().for_mode(mode == Mode::ReadWrite));
+    fn oauth_client(&self, registration: &AppRegistration, scope: &'static str, client_secret: Option<String>) -> OAuthClient {
+        let oauth = attempt::oauth_client(self.http.clone(), self.service, &self.endpoints, registration, scope);
         match client_secret {
             Some(secret) => oauth.with_client_secret(secret),
             None => oauth,
@@ -531,12 +533,14 @@ impl AccountService {
         access_scopes(self.service)
     }
 
-    /// Works out the mode the account runs in (`docs/design/accounts.md` §10); publishes it, says in
-    /// `LastError` why an account runs read-only against `config.toml` — or holds more than
-    /// it asked for — and makes every refresh ask for that mode's scope. A read-write account
-    /// whose token lost `Files.ReadWrite` asks for `Files.Read`: a subset of what it was
-    /// granted, which Microsoft never refuses, where asking for more than the grant would
-    /// fail as `invalid_grant` and sign the account out. Read-write needs all of:
+    /// Works out the mode the account runs in (`docs/design/accounts.md` §10) and the consent to
+    /// reach all files for that mode (`all_files_consent::decide_all_files_consent`); publishes
+    /// both, says in `LastError` why an account runs read-only against `config.toml` — or holds
+    /// more than it asked for — and makes every refresh ask for that mode's scope, with the wider
+    /// permission where the grant has the consent (`docs/design/account-drives.md` §4.3). A
+    /// read-write account whose token lost `Files.ReadWrite` asks for `Files.Read`: a subset of
+    /// what it was granted, which Microsoft never refuses, where asking for more than the grant
+    /// would fail as `invalid_grant` and sign the account out. Read-write needs all of:
     ///
     /// - `config.toml` saying read-write;
     /// - a drive recorded for the account, as the file says now;
@@ -568,6 +572,7 @@ impl AccountService {
         let was_read_write = self.config.account(&self.id).is_some_and(|a| a.mode == Mode::ReadWrite);
         let is_read_only_wanted = self.config.account(&self.id).is_some_and(|a| a.read_only_wanted);
         let configured = standing.as_ref().map_or(Mode::ReadOnly, |standing| standing.mode);
+        let scopes = self.scopes();
         self.state.update(|s| {
             change(s);
             let refusal = decide_writes_refusal(standing.as_ref(), &s.granted_scopes, &s.live_drive);
@@ -586,8 +591,16 @@ impl AccountService {
             // The note takes the place of what `LastError` said; with no reason left, only
             // the note goes, and an error said since stays.
             s.set_mode_note(why);
+            // What Microsoft holds: a read-only request answered with a token that can write
+            // (`record_granted`) keeps the consent that answer names, though its token is used to
+            // read only.
+            let held = if s.wider_grant.is_empty() { &s.granted_scopes } else { &s.wider_grant };
+            s.all_files_consent = all_files_consent::decide_all_files_consent(scopes, s.account_kind, s.mode, held);
         });
-        self.tokens.set_scope(self.scopes().for_mode(self.mode() == Mode::ReadWrite));
+        // The consent to reach all files is asked only where the grant has it: never more than
+        // was granted.
+        let now = self.state.get();
+        self.tokens.set_scope(scopes.for_grant(now.mode == Mode::ReadWrite, now.all_files_consent == all_files_consent::AllFilesConsent::Given));
     }
 
     /// A token asked for with `asked` turned out valid for `granted` (`docs/design/accounts.md` §10):
@@ -755,6 +768,9 @@ impl AccountService {
                         // And the drive the token reached, which must be the one
                         // config.toml records.
                         s.live_drive = info.drive_id.clone();
+                        // And its kind, which decides whether the consent to reach all files
+                        // is asked at the first refresh.
+                        s.account_kind = k1drive_cloud::AccountKind::parse(&info.account_kind);
                     }
                 });
                 let this = Arc::clone(self);

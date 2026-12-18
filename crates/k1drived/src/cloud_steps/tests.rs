@@ -616,6 +616,28 @@ async fn a_step_that_names_an_item_of_another_drive_sends_nothing() {
     assert_eq!((folder.count("POST", "children"), folder.records()), (0, vec![]));
 }
 
+/// A step about an item of a drive the folder opened goes to that drive, under its own address
+/// (`docs/design/account-drives.md` §3); a move into a directory of another drive is refused, and
+/// nothing is sent: the service moves nothing across drives.
+#[tokio::test]
+async fn a_step_about_a_drive_the_folder_opened_goes_to_it_and_nothing_moves_across_drives() {
+    let other = k1drive_tree::DriveId::new("b!D1").expect("a drive id");
+    let in_other = CloudItemReference { drive_id: other.clone(), item_id: k1drive_tree::CloudItemId::new("R") };
+
+    let (folder, step) = stage(StagedStep::MakeDirectory).await;
+    let CloudStep::MakeDirectory { item, name, .. } = step else { unreachable!() };
+    folder.steps.cloud.drives.open(&crate::cloud_service::DriveConnection::new(folder.graph.client()), other.clone()).expect("OneDrive opens a drive by its id");
+    folder.run(CloudStep::MakeDirectory { item, parent: in_other.clone(), name }).await;
+    assert_eq!((folder.count("POST", "drives/b!D1/items/R/children"), folder.count("POST", "me/drive")), (1, 0));
+
+    let (folder, step) = stage(StagedStep::SendMove).await;
+    let CloudStep::SendMove { item, name, .. } = step else { unreachable!() };
+    folder.steps.cloud.drives.open(&crate::cloud_service::DriveConnection::new(folder.graph.client()), other).expect("OneDrive opens a drive by its id");
+    let outcome = folder.run(CloudStep::SendMove { item, parent: in_other, name }).await;
+    assert!(matches!(outcome, StepOutcome::Failed(StepFailure::AnswerUnreadable { .. })), "{outcome:?}");
+    assert_eq!((folder.count("PATCH", ""), folder.records()), (0, vec![]));
+}
+
 /// The directory removal's check before its request leaves: a request on record that
 /// sends an item into the directory, and a step that runs for an item into it, hold the
 /// removal back; nothing is sent, and no record is written.

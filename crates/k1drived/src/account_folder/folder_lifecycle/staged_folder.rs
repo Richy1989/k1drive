@@ -112,7 +112,7 @@ pub(in crate::account_folder) async fn wait_for_folder(lifecycle: &FolderLifecyc
 /// stages 5 to 7, over the fixture's mount, built and not served — and mounts nothing.
 pub(in crate::account_folder) fn make_folder_lifecycle_with_drive(fixture: &ItemFixture, drive: k1drive_onedrive::drive::DriveClient) -> FolderFixture<Arc<FolderLifecycle>> {
     let paths = crate::account_folder::SyncPaths { tree_db: fixture.store_path.clone(), thumbnails: None };
-    let cloud = crate::account_folder::Cloud { connection: crate::cloud_service::DriveConnection::OneDrive(drive), paths };
+    let cloud = crate::account_folder::Cloud { connection: crate::cloud_service::DriveConnection::new(drive), paths };
     let lifecycle = FolderFixture::new().with_folder_lifecycle(Some(cloud), None);
     // The list the kept mount was built with, by its content: the settings' own is another value.
     *crate::panic::write(lifecycle.part.sync_settings.ignore_list()) = crate::panic::read(&fixture.ignore).clone();
@@ -125,7 +125,7 @@ pub(in crate::account_folder) fn make_folder_lifecycle_with_drive(fixture: &Item
 pub(in crate::account_folder) fn make_service_with_drive(fixture: &ItemFixture, drive: k1drive_onedrive::drive::DriveClient) -> (Arc<SyncService>, Arc<ManualClock>) {
     let clock = ManualClock::at(START);
     let paths = crate::account_folder::SyncPaths { tree_db: fixture.store_path.clone(), thumbnails: None };
-    let service = wiring().clock(&clock).cloud(crate::cloud_service::DriveConnection::OneDrive(drive), paths).build();
+    let service = wiring().clock(&clock).cloud(crate::cloud_service::DriveConnection::new(drive), paths).build();
     // The list the kept mount was built with, by its content: the service's own is another value.
     *crate::panic::write(service.sync_settings().ignore_list()) = crate::panic::read(&fixture.ignore).clone();
     (service, clock)

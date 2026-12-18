@@ -1,9 +1,10 @@
 //! What went wrong for an account, as cases with their data: a sign-in in the browser
 //! ([`SignInFailure`]), a sign-in refused for the account ([`Refused`]), a switch to
-//! read-write ([`ReadWriteFailure`]), a change of app registration
+//! read-write or for the consent to reach all files ([`GrantFailure`]), a change of app registration
 //! ([`AppRegistrationFailure`]), and what the account's `LastError` says
 //! ([`AccountTrouble`]). Their sentences are `crate::sentences`'s.
 
+use crate::account::grant_request::GrantRequest;
 use crate::account::secret::SecretError;
 use crate::config::{AccountId, ConfigError};
 
@@ -67,12 +68,13 @@ impl From<ConfigError> for Refused {
     }
 }
 
-/// Why a switch to read-write did not go through: the account stays read-only.
+/// Why a sign-in that asks a wider grant (`crate::account::grant_request::GrantRequest`) did
+/// not go through: the account is as it was.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ReadWriteFailure {
+pub enum GrantFailure {
     /// The browser gave no sign-in.
     Failed(SignInFailure),
-    /// The sign-in does not allow changes: what it granted.
+    /// The sign-in does not grant what was asked: what it granted.
     NotGranted { granted: String },
     NoRefreshToken,
     /// Which account the token is for could not be checked: why.
@@ -91,9 +93,9 @@ pub enum ReadWriteFailure {
     NotSaved { detail: String },
 }
 
-impl From<ConfigError> for ReadWriteFailure {
+impl From<ConfigError> for GrantFailure {
     fn from(error: ConfigError) -> Self {
-        ReadWriteFailure::NotSaved { detail: error.to_string() }
+        GrantFailure::NotSaved { detail: error.to_string() }
     }
 }
 
@@ -134,8 +136,8 @@ impl From<SecretError> for AppRegistrationFailure {
 pub enum AccountTrouble {
     /// A sign-in that did not go through.
     SignIn(Refused),
-    /// A switch to read-write that did not go through.
-    ReadWrite(ReadWriteFailure),
+    /// A switch to read-write, or a consent to reach all files, that did not go through.
+    Grant { request: GrantRequest, failure: GrantFailure },
     /// A change of app registration that did not go through.
     AppRegistration(AppRegistrationFailure),
     /// The account's name and quota could not be read: why.

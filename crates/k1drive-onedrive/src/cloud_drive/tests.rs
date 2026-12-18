@@ -18,6 +18,15 @@ fn drive(server: &MockServer) -> OneDrive {
     OneDrive::new(client)
 }
 
+/// A drive by its id, `b!D1`, on the same server.
+fn other_drive(server: &MockServer) -> OneDrive {
+    let base = Url::parse(&format!("{}/", server.uri())).unwrap();
+    let client = DriveClient::new(base, Arc::new(StaticToken::new("T")), &HttpClient::direct())
+        .with_retry(RetryPolicy { attempts: 3, default_wait: Duration::from_millis(10), max_wait: Duration::from_millis(50) })
+        .with_drive(DriveId::new("b!D1").unwrap());
+    OneDrive::new(client)
+}
+
 fn id(text: &str) -> CloudItemId {
     CloudItemId::new(text)
 }
@@ -57,12 +66,15 @@ async fn the_drive_and_who_signed_in_are_read_from_graph() {
     Mock::given(method("GET")).and(path("/me/drive")).and(query_param("$select", "quota"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "quota": { "total": 10, "used": 4, "remaining": 6, "state": "nearing" } })))
         .mount(&server).await;
+    Mock::given(method("GET")).and(path("/me/drive")).and(query_param("$select", "driveType"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "driveType": "personal" })))
+        .mount(&server).await;
     Mock::given(method("GET")).and(path("/me")).and(header("authorization", "Bearer T"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "displayName": "Ann", "mail": "", "userPrincipalName": "ann@example.com" })))
         .mount(&server).await;
     let drive = drive(&server);
     assert_eq!(drive.read_drive_id().await.unwrap().as_str(), "abc1", "a personal drive's id in one letter case");
-    assert_eq!(drive.read_identity().await.unwrap(), CloudIdentity { display_name: "Ann".into(), address: "ann@example.com".into() });
+    assert_eq!(drive.read_identity().await.unwrap(), CloudIdentity { display_name: "Ann".into(), address: "ann@example.com".into(), kind: Some(AccountKind::Personal) });
     assert_eq!(drive.read_quota().await.unwrap(), Quota { total: 10, used: 4, remaining: Some(6), state: QuotaState::Nearing });
 }
 
@@ -260,4 +272,77 @@ async fn an_items_page_and_the_roots_are_each_one_request() {
     assert_eq!(drive.read_root_web_page().await.unwrap().map(String::from).as_deref(), Some("https://onedrive.example/root"));
     assert_eq!(drive.read_web_page(&id("E")).await, Ok(None), "an empty address is none");
     assert_eq!(server.received_requests().await.unwrap().len(), 3, "the root's page is asked of the root itself, not by its id");
+}
+
+/// The kind of account is its own drive's type: `business` is an organization's; another type,
+/// one Graph leaves out and one that cannot be read say none, and who signed in is read all the
+/// same.
+#[tokio::test]
+async fn the_kind_of_account_is_its_own_drives_type() {
+    for (answer, kind) in [(Some("business"), Some(AccountKind::Organization)), (Some("documentLibrary"), None), (Some(""), None), (None, None)] {
+        let server = MockServer::start().await;
+        Mock::given(method("GET")).and(path("/me"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "displayName": "Ann", "mail": "ann@contoso.com" })))
+            .mount(&server).await;
+        if let Some(drive_type) = answer {
+            Mock::given(method("GET")).and(path("/me/drive")).and(query_param("$select", "driveType"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "driveType": drive_type })))
+                .mount(&server).await;
+        }
+        let identity = other_drive(&server).read_identity().await.unwrap();
+        assert_eq!(identity, CloudIdentity { display_name: "Ann".into(), address: "ann@contoso.com".into(), kind }, "{answer:?}");
+    }
+}
+
+/// A drive by its id sends every request under `drives/{id}/`, knows its drive without asking,
+/// and its quota and root are its own; a drive the token does not reach is a refusal.
+#[tokio::test]
+async fn a_drive_by_its_id_is_asked_under_its_own_address() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET")).and(path("/drives/b!D1/items/I!1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "I!1", "name": "a.txt", "size": 3, "eTag": "e", "cTag": "c", "file": {}, "parentReference": { "id": "P" } })))
+        .mount(&server).await;
+    Mock::given(method("GET")).and(path("/drives/b!D1/items/P:/b.txt"))
+        .respond_with(ResponseTemplate::new(404).set_body_json(json!({ "error": { "code": "itemNotFound" } })))
+        .mount(&server).await;
+    Mock::given(method("GET")).and(path("/drives/b!D1/root/delta"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "value": [{ "id": "R", "root": {}, "folder": {} }], "@odata.deltaLink": format!("{}/drives/b!D1/root/delta?token=d", server.uri()) })))
+        .mount(&server).await;
+    Mock::given(method("GET")).and(path("/drives/b!D1")).and(query_param("$select", "quota"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "quota": { "total": 10, "used": 1, "state": "normal" } })))
+        .mount(&server).await;
+    Mock::given(method("GET")).and(path("/drives/b!D1/root"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "R", "root": {}, "folder": {}, "webUrl": "https://contoso.sharepoint.com/sites/s/Shared%20Documents" })))
+        .mount(&server).await;
+    Mock::given(method("DELETE")).and(path("/drives/b!D1/items/I!1"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server).await;
+    let drive = other_drive(&server);
+    let item = drive.read_item(&id("I!1")).await.unwrap();
+    assert_eq!(item.item.drive_id.as_str(), "b!D1", "an answer that names no drive is of this one");
+    assert!(drive.read_child(&id("P"), "b.txt").await.unwrap().is_none());
+    let page = drive.read_changes(&ChangeFeedFrom::Beginning).await.unwrap();
+    assert!(matches!(page.changes.as_slice(), [CloudChange::Root(root)] if root.item.drive_id.as_str() == "b!D1"));
+    assert_eq!(drive.read_quota().await.unwrap().total, 10);
+    assert!(drive.read_root_web_page().await.unwrap().is_some());
+    drive.remove_item(&id("I!1"), &precondition("e", "c", "c")).await.unwrap();
+    // What the mocks do not answer is answered 404: only where it was asked matters.
+    let _ = drive.read_content(&id("I!1"), ByteRange { from: 0, end: None }).await;
+    let _ = drive.move_item(&id("I!1"), &ItemMove { name: Some("c.txt".into()), parent: None, mtime: None }, &precondition("e", "c", "c")).await;
+    let _ = drive.open_upload(&UploadTarget::NewFile { parent: id("P"), name: "d.bin".into(), requested_id: None }, 10, 0).await;
+    let _ = drive.read_thumbnail(&id("I!1"), ThumbnailSize { pixels: 512 }).await;
+    let _ = drive.list_revisions(&id("I!1")).await;
+    let _ = drive.read_web_page(&id("I!1")).await;
+    let _ = DriveClient::new(Url::parse(&format!("{}/", server.uri())).unwrap(), Arc::new(StaticToken::new("T")), &HttpClient::direct()).with_drive(DriveId::new("b!D1").unwrap()).socket_endpoint().await;
+    let asked: Vec<(String, String)> = server.received_requests().await.unwrap().iter().map(|request| (request.method.to_string(), request.url.path().to_owned())).collect();
+    assert!(asked.iter().all(|(_, path)| path.starts_with("/drives/b!D1/") || path == "/drives/b!D1"), "nothing is asked of the account's own drive: {asked:?}");
+    for (verb, end) in [("PATCH", "/items/I!1"), ("POST", "/items/P:/d.bin:/createUploadSession"), ("GET", "/items/I!1/thumbnails"), ("GET", "/items/I!1/versions"), ("GET", "/root/subscriptions/socketIo")] {
+        assert!(asked.iter().any(|(method, path)| method == verb && path.contains(end)), "{verb} {end} under the drive's own address: {asked:?}");
+    }
+
+    let refused = MockServer::start().await;
+    Mock::given(method("GET")).and(path("/drives/b!D1")).and(query_param("$select", "id"))
+        .respond_with(ResponseTemplate::new(403).set_body_json(json!({ "error": { "code": "accessDenied" } })))
+        .mount(&refused).await;
+    assert!(matches!(other_drive(&refused).read_drive_id().await, Err(CloudError::Failed(_))), "a drive the token does not reach is refused, as any read");
 }

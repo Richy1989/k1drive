@@ -280,6 +280,15 @@ path is refused under its field.
 **Before loss.** Forgetting a folder and removing an account read `UploadQueue.UnsentCount`, and
 warn when changes are unsent.
 
+**The consent to reach all files.** Account Settings' Account card has a row "Files shared with
+you" while `Account.AllFilesConsent` is `not-given` or `given`: an organization's account, never one
+that needs none ([account-drives.md](account-drives.md) §4.5). Not given, its **Allow Access…**
+calls `BeginAllFilesConsent` and opens the page it answers; the row then waits, with Copy Sign-In
+Link and Cancel, as a change of app registration does, until `AllFilesConsent` reads `given`,
+`LastError` says why not, or the account is signed out. One sign-in of the account at a time: while
+it waits, Change… and Two-way sync wait too, and either of them asked for gives it up. `k1drivectl
+account consent` is its command (§3); nothing else of it is shown on the command line.
+
 **Versions.** The sidebar shows the window's version and commit, and says to restart the service
 when the daemon's `Version` or `Commit` differ: it names the daemon's version, or its commit when
 only that differs, as between two builds of `main` ([releasing.md](../releasing.md#the-version)).

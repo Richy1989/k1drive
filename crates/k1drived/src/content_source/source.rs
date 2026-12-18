@@ -4,7 +4,7 @@
 use std::time::SystemTime;
 
 use async_trait::async_trait;
-use k1drive_cloud::{ContentHash, ContentHasher, ContentTag};
+use k1drive_cloud::{CloudItemReference, ContentHash, ContentHasher, ContentTag};
 use tokio::io::AsyncRead;
 
 mod download;
@@ -13,6 +13,12 @@ pub(crate) mod parts;
 mod target;
 
 pub(crate) use download::download_staged;
+
+/// The item `id` of the drive `d0`: what the tests of a download ask a source for.
+#[cfg(test)]
+pub(crate) fn item_of_test_drive(id: &str) -> CloudItemReference {
+    CloudItemReference { drive_id: k1drive_cloud::DriveId::new("d0").expect("a drive id"), item_id: k1drive_cloud::CloudItemId::new(id) }
+}
 pub(crate) use parts::{Share, Split};
 
 #[derive(Debug, thiserror::Error)]
@@ -71,7 +77,7 @@ pub(crate) struct Version {
 
 #[async_trait]
 pub(crate) trait ContentSource: Send + Sync {
-    /// Bytes of `item_id` starting at `from`, plus the item's current size and mtime.
+    /// Bytes of `item` starting at `from`, plus the item's current size and mtime.
     ///
     /// `end` is where the bytes wanted stop — the offset of the first byte not
     /// wanted — or `None` for the rest of the file: one piece of a download
@@ -84,20 +90,20 @@ pub(crate) trait ContentSource: Send + Sync {
     /// become too short for (`guards::resume`); a source that failed such a fetch would
     /// have it broken off three times with the checkpoint kept. OneDrive's
     /// `CloudDrive::read_content` answers a `416` this way, and a file read past its end is empty.
-    async fn fetch(&self, item_id: &str, from: u64, end: Option<u64>) -> Result<Fetched, SourceError>;
+    async fn fetch(&self, item: &CloudItemReference, from: u64, end: Option<u64>) -> Result<Fetched, SourceError>;
 
-    /// Bytes `from`..`end` of `item_id` for a program that reads the file, not for a download
+    /// Bytes `from`..`end` of `item` for a program that reads the file, not for a download
     /// of it: a folder served through FUSE answers a read of a file that is not downloaded
     /// with them (`crate::mount`). Nothing is verified against them, so only `served_from`
     /// and the stream of the answer count; a source may leave the rest empty. A source that
     /// asks for an address before it asks for the bytes may remember the address between
     /// reads ([`forget`](Self::forget)).
-    async fn read_range(&self, item_id: &str, from: u64, end: u64) -> Result<Fetched, SourceError> {
-        self.fetch(item_id, from, Some(end)).await
+    async fn read_range(&self, item: &CloudItemReference, from: u64, end: u64) -> Result<Fetched, SourceError> {
+        self.fetch(item, from, Some(end)).await
     }
 
     /// The item changed or is gone: whatever the source remembered of it is dropped.
-    fn forget(&self, _item_id: &str) {}
+    fn forget(&self, _item: &CloudItemReference) {}
 
     /// How far a download in parts has come as a whole: `done` bytes of the
     /// file's `size` are on disk. No one of its streams can tell, so the

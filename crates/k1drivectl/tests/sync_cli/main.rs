@@ -107,7 +107,7 @@ async fn build_harness_showing(
 /// A signed-in harness whose account's folder shows the
 /// drive of the mocked Graph at `graph`.
 async fn harness_showing(graph: &wiremock::MockServer) -> Harness {
-    let drive = k1drived::cloud_service::DriveConnection::OneDrive(k1drive_onedrive::drive::DriveClient::new(
+    let drive = k1drived::cloud_service::DriveConnection::new(k1drive_onedrive::drive::DriveClient::new(
         url::Url::parse(&format!("{}/", graph.uri())).unwrap(),
         std::sync::Arc::new(k1drive_oauth::token::StaticToken::new("T")),
         &HttpClient::direct(),

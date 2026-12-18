@@ -1,19 +1,47 @@
-//! Who a token signs in as ([`CloudIdentity`]) and how full its drive is ([`Quota`]).
+//! Who a token signs in as ([`CloudIdentity`], [`AccountKind`]) and how full its drive is
+//! ([`Quota`]).
 //!
 //! **State owned:** none; values the implementation makes of an answer.
 //!
-//! **Tested without the rest:** a quota state's word, read and written.
+//! **Tested without the rest:** a quota state's word and an account's kind's, read and written.
 // test: a_quota_state_is_read_from_its_word_and_an_unknown_one_is_not_said
+// test: an_account_kind_is_read_from_its_word
 
-/// Who a token signs in as: the person's name and address, where the service gives them. The
-/// drive it reaches, the account's identity (`docs/design/accounts.md` §2), is read alone
-/// (`CloudDrive::read_drive_id`).
+/// Who a token signs in as: the person's name and address, where the service gives them, and the
+/// kind of account it is, where the service says it. The drive it reaches, the account's identity
+/// (`docs/design/accounts.md` §2), is read alone (`CloudDrive::read_drive_id`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CloudIdentity {
     /// Empty where the service gives none.
     pub display_name: String,
     /// The account's address; empty where the service gives none.
     pub address: String,
+    /// `None` where the service does not say it.
+    pub kind: Option<AccountKind>,
+}
+
+/// Whose account signed in (`docs/design/account-drives.md` §2.1): a person's own, or one an
+/// organization gives (Microsoft's work or school account). An organization's may need its
+/// administrator's approval for what reaches other people's files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccountKind {
+    Personal,
+    Organization,
+}
+
+impl AccountKind {
+    /// The word: `personal` or `organization`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Personal => "personal",
+            Self::Organization => "organization",
+        }
+    }
+
+    /// What the word says; any other is none.
+    pub fn parse(word: &str) -> Option<Self> {
+        [Self::Personal, Self::Organization].into_iter().find(|kind| kind.as_str() == word)
+    }
 }
 
 /// How full the drive is, as the service says: what the account page shows and what a full

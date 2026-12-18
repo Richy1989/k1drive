@@ -322,6 +322,7 @@ around it (CONTRIBUTING.md, rule 9).
 | [accounts.md](accounts.md) | Several accounts, the configuration and files, adding and removing |
 | [cloud-services.md](cloud-services.md) | The interface to a cloud drive service, OneDrive's implementation, the capabilities |
 | [google-drive.md](google-drive.md) | Google Drive's implementation: two items under one name, web links, requested ids |
+| [account-drives.md](account-drives.md) | An account's drives on one sign-in, the folder's drives, the all-files consent |
 | [desktop.md](desktop.md) | The D-Bus API, window, tray, notifications, thumbnails, Dolphin |
 | [packaging.md](packaging.md) | The deb and rpm packages, upgrades, the developer install |
 | [`../limitations/`](../limitations/README.md) | Limits we cannot simply remove (K1, F296, …) |
@@ -338,6 +339,8 @@ One word per thing, in these documents, in the code and in the window.
 | local item id | The store's number for an item, never reused; also the kernel's node id |
 | the cloud | The service an account's drive is at, OneDrive or Google Drive, as the code and these documents name its side |
 | cloud item reference | A drive id and a cloud item id: the name of one item in the cloud |
+| drive address | How Graph's client names the drive it asks: the account's own (`me/drive`) or one by its id (`drives/{id}`) |
+| all-files consent | Microsoft's consent that K1Drive reach every file a work or school account can open, not only its own: a consent of its own, never part of the sign-in |
 | binding | Which item a cloud item reference belongs to; it can move to another item |
 | place | The directory an item is in, and its name there |
 | content version | The cloud's hash and content tag, or a count of local changes before a hash is known |

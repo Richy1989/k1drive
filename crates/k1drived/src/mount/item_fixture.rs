@@ -480,7 +480,7 @@ impl ItemFixture {
     pub fn cloud_access(&self, fake_onedrive: &FakeGraph) -> CloudAccess {
         let client = fake_onedrive.client();
         let pool = Arc::clone(client.pool());
-        CloudAccess { drive: Arc::new(k1drive_onedrive::OneDrive::new(client)), pool, drive_id: self.drive_id(), store: self.store.clone(), clock: self.clock() }
+        CloudAccess { drives: crate::cloud_drives::CloudDrives::new(Arc::new(k1drive_onedrive::OneDrive::new(client))), pool, drive_id: self.drive_id(), store: self.store.clone(), clock: self.clock() }
     }
 
     /// The local contents of the folder as a step towards the cloud reads and marks them,

@@ -22,6 +22,7 @@ use tokio::sync::watch;
 
 use super::sync_settings::SyncSettings;
 use super::wiring::{SyncPaths, Wiring};
+use crate::cloud_drives::CloudDrives;
 use crate::cloud_service::CloudService;
 use crate::config::AccountId;
 use crate::content_source::source;
@@ -71,14 +72,14 @@ pub struct FolderLifecycle {
     /// them, and the pause is shown and dropped through them.
     sync_settings: Arc<SyncSettings>,
     /// The account's transfer pool (`k1drive_cloud::transfer_pool`): every download, upload and
-    /// change of an item takes a slot of it. The folder's drive reports into it.
+    /// change of an item takes a slot of it. Every drive of the account reports into it.
     pool: Arc<k1drive_cloud::transfer_pool::TransferPool>,
-    /// The folder's drive, opened once from the wiring's connection; `None` when the daemon
+    /// The folder's drives, opened from the wiring's connection; `None` when the daemon
     /// was given no drive: the tests' guard that no registration reaches a mount on the
     /// host.
-    drive: Option<Arc<dyn k1drive_cloud::CloudDrive>>,
-    /// Whether the service answers the account's requests: one for the account's life,
-    /// which the drive reports into and every sync of its folder follows
+    drives: Option<CloudDrives>,
+    /// Whether the service answers the account's requests: the account's, which every drive of
+    /// it reports into and every sync of its folder follows
     /// (`SendingHolds::follow_reachability`).
     reachability: Arc<k1drive_cloud::reachability::Reachability>,
     /// The large pinned files downloading in parts, and how many streams each has: who is
@@ -109,7 +110,7 @@ pub(in crate::account_folder) struct FolderLifecycleInput {
     pub(in crate::account_folder) report: Report,
     pub(in crate::account_folder) sync_settings: Arc<SyncSettings>,
     pub(in crate::account_folder) pool: Arc<k1drive_cloud::transfer_pool::TransferPool>,
-    pub(in crate::account_folder) drive: Option<Arc<dyn k1drive_cloud::CloudDrive>>,
+    pub(in crate::account_folder) drives: Option<CloudDrives>,
     pub(in crate::account_folder) reachability: Arc<k1drive_cloud::reachability::Reachability>,
     pub(in crate::account_folder) published_folder: watch::Sender<PublishedFolder>,
     pub(in crate::account_folder) restore_requests: Arc<RestoreRequests>,
@@ -119,7 +120,7 @@ impl FolderLifecycle {
     /// The lifecycle of the folder `input` names, with no folder yet: `restore` or a
     /// registration brings one.
     pub(in crate::account_folder) fn new(input: FolderLifecycleInput) -> Arc<Self> {
-        let FolderLifecycleInput { span, wiring, state, report, sync_settings, pool, drive, reachability, published_folder, restore_requests } = input;
+        let FolderLifecycleInput { span, wiring, state, report, sync_settings, pool, drives, reachability, published_folder, restore_requests } = input;
         // `me` lets a method of `&self` hand the lifecycle on: to the mount's take-down report
         // and to the adoption of a cut change by a weak reference, which keeps nothing alive;
         // to a Forget's task for as long as it runs.
@@ -132,7 +133,7 @@ impl FolderLifecycle {
             report,
             sync_settings,
             pool,
-            drive,
+            drives,
             reachability,
             parts: source::Share::new(),
             daemon_end: tokio_util::sync::CancellationToken::new(),
@@ -166,9 +167,9 @@ impl FolderLifecycle {
         listing_cycle::Neighbours { drive_seen: Arc::new(move |drive| account.drive_seen(drive)) }
     }
 
-    /// The drive a folder shows; without one, none can be registered.
-    fn drive(&self) -> Option<&Arc<dyn k1drive_cloud::CloudDrive>> {
-        self.drive.as_ref()
+    /// The drives a folder shows; without them, none can be registered.
+    fn drives(&self) -> Option<&CloudDrives> {
+        self.drives.as_ref()
     }
 
     /// Where the folder's tree store and thumbnails go.

@@ -214,13 +214,20 @@ impl FolderFixture<()> {
     /// a registry of its own, the fixture's account, the account's real sync settings, no
     /// Baloo; its folder shows `cloud` (none: no folder can be registered, every start is
     /// refused before anything is opened), and the desktop is told on `desktop_bus`.
-    pub(in crate::account_folder) fn with_folder_lifecycle(self, cloud: Option<Cloud>, desktop_bus: Option<zbus::Connection>) -> FolderFixture<Arc<FolderLifecycle>> {
+    pub(in crate::account_folder) fn with_folder_lifecycle(mut self, cloud: Option<Cloud>, desktop_bus: Option<zbus::Connection>) -> FolderFixture<Arc<FolderLifecycle>> {
+        // The account's pool, as `SyncService::new` takes it: the connection's, which its drives report into.
+        if let Some(cloud) = &cloud {
+            self.pool = Arc::clone(cloud.connection.pool());
+        }
         self.with(|base| {
             let mut wiring = Wiring { cloud, ..Wiring::new(Registry::new(), Arc::clone(&base.account) as Arc<dyn FolderAccount>, base.account_section.clone()) };
             wiring.desktop_bus = desktop_bus;
             wiring.clock = Arc::clone(&base.clock) as Arc<dyn Clock>;
-            let reachability = k1drive_cloud::reachability::Reachability::new();
-            let drive = wiring.cloud.as_ref().map(|cloud| cloud.connection.open(Arc::clone(&base.pool), Arc::clone(&reachability)));
+            let reachability = match &wiring.cloud {
+                Some(cloud) => Arc::clone(cloud.connection.reachability()),
+                None => k1drive_cloud::reachability::Reachability::new(),
+            };
+            let drives = wiring.cloud.as_ref().map(|cloud| crate::cloud_drives::CloudDrives::new(cloud.connection.open()));
             let sync_settings = SyncSettings::new(base.span.clone(), base.account_section.clone(), base.state.clone(), Arc::clone(&base.pool), base.published_folder.subscribe(), Arc::clone(&wiring.clock));
             FolderLifecycle::new(super::folder_lifecycle::FolderLifecycleInput {
                 span: base.span.clone(),
@@ -229,7 +236,7 @@ impl FolderFixture<()> {
                 report: base.report.clone(),
                 sync_settings,
                 pool: Arc::clone(&base.pool),
-                drive,
+                drives,
                 reachability,
                 published_folder: base.published_folder.clone(),
                 restore_requests: Arc::new(crate::sync_parts::restore_requests::RestoreRequests::new()),
@@ -264,11 +271,10 @@ pub(in crate::account_folder) fn make_sync_settings() -> FolderFixture<Arc<SyncS
 #[cfg(test)]
 pub(in crate::account_folder) fn make_file_calls(drive: Option<k1drive_onedrive::drive::DriveClient>) -> FolderFixture<FileCalls> {
     FolderFixture::new().with(|base| {
-        let reachability = k1drive_cloud::reachability::Reachability::new();
         FileCalls::new(super::file_calls::FileCallsInput {
             span: base.span.clone(),
             account_section: base.account_section.clone(),
-            drive: drive.map(|drive| DriveConnection::OneDrive(drive).open(Arc::clone(&base.pool), reachability)),
+            drives: drive.map(|drive| crate::cloud_drives::CloudDrives::new(DriveConnection::new(drive).open())),
             report: base.report.clone(),
             state: base.state.clone(),
             restore_requests: Arc::new(crate::sync_parts::restore_requests::RestoreRequests::new()),

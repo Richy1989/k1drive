@@ -20,8 +20,9 @@ use url::Url;
 pub const REDIRECT_HOST: &str = "http://127.0.0.1";
 
 /// Google's scopes and its reading of a granted one, as the token manager and the sign-in
-/// take them.
-pub static ACCESS_SCOPES: AccessScopes = AccessScopes { read_only: READ_ONLY_SCOPE, read_write: READ_WRITE_SCOPE, grants_writes, is_read_only };
+/// take them. No consent of its own reaches all files: Drive's scopes reach every file the
+/// person can open already.
+pub static ACCESS_SCOPES: AccessScopes = AccessScopes { read_only: READ_ONLY_SCOPE, read_write: READ_WRITE_SCOPE, grants_writes, is_read_only, all_files: None };
 
 /// What a read-only account asks for: every file of the drive, read.
 pub const READ_ONLY_SCOPE: &str = "https://www.googleapis.com/auth/drive.readonly";

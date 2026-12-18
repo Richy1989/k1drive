@@ -5,6 +5,7 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 
 use async_trait::async_trait;
+use k1drive_cloud::CloudItemReference;
 use tokio::io::{AsyncRead, ReadBuf};
 
 use crate::content_source::source::{ContentSource, Fetched, SourceError};
@@ -36,8 +37,8 @@ impl<'a> Tracked<'a> {
 
 #[async_trait]
 impl ContentSource for Tracked<'_> {
-    async fn fetch(&self, item_id: &str, from: u64, end: Option<u64>) -> Result<Fetched, SourceError> {
-        let Fetched { served_from, size, mtime, version, stream } = self.source.fetch(item_id, from, end).await?;
+    async fn fetch(&self, item: &CloudItemReference, from: u64, end: Option<u64>) -> Result<Fetched, SourceError> {
+        let Fetched { served_from, size, mtime, version, stream } = self.source.fetch(item, from, end).await?;
         // An answer that tells no size leaves the entry as it is: nothing is counted
         // against a size nobody said.
         let Some(total) = size else { return Ok(Fetched { served_from, size, mtime, version, stream }) };

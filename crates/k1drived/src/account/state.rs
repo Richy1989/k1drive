@@ -84,6 +84,12 @@ pub struct AccountSnapshot {
     /// at `RefreshInfo`, or for `TokenExport.ReadWrite`). The account is
     /// read-write only while it is the drive `config.toml` records.
     pub live_drive: String,
+    /// The kind of account, as its service last said it at a start or a sign-in; `None` until
+    /// it did. Kept when the account signs out: the account is the same one.
+    pub account_kind: Option<k1drive_cloud::AccountKind>,
+    /// `Account.AllFilesConsent`: where the consent to reach all files stands, worked out with
+    /// the mode (`AccountService::update_with_mode`).
+    pub all_files_consent: crate::account::all_files_consent::AllFilesConsent,
 }
 
 impl Default for AccountSnapshot {
@@ -104,6 +110,8 @@ impl Default for AccountSnapshot {
             granted_scopes: String::new(),
             wider_grant: String::new(),
             live_drive: String::new(),
+            account_kind: None,
+            all_files_consent: Default::default(),
         }
     }
 }

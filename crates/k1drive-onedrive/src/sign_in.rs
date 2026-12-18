@@ -8,9 +8,10 @@
 // test: each_tenant_has_its_own_authority
 // test: each_mode_asks_for_its_own_scope
 // test: granted_scopes_are_read_by_permission
+// test: the_consent_to_reach_all_files_is_read_from_every_wider_permission_of_the_mode
 // test: token_requests_go_to_the_tenants_endpoint
 
-use k1drive_oauth::access_scopes::AccessScopes;
+use k1drive_oauth::access_scopes::{AccessScopes, AllFilesScopes};
 use k1drive_oauth::oauth_client::{AuthorizationParameters, OAuthEndpoints};
 use url::Url;
 
@@ -21,7 +22,13 @@ pub const REDIRECT_HOST: &str = "http://localhost";
 
 /// Microsoft's scopes and its reading of a granted one, as the token manager and the sign-in
 /// take them.
-pub static ACCESS_SCOPES: AccessScopes = AccessScopes { read_only: SCOPES, read_write: READ_WRITE_SCOPES, grants_writes, is_read_only };
+pub static ACCESS_SCOPES: AccessScopes = AccessScopes {
+    read_only: SCOPES,
+    read_write: READ_WRITE_SCOPES,
+    grants_writes,
+    is_read_only,
+    all_files: Some(AllFilesScopes { read_only: ALL_FILES_SCOPES, read_write: ALL_FILES_READ_WRITE_SCOPES, is_granted: is_all_files_granted }),
+};
 
 /// Microsoft's own parameters of its authorization address: the code comes back in the query
 /// (`response_mode=query`); a sign-in that is not pinned offers the account picker
@@ -35,6 +42,36 @@ pub const SCOPES: &str = "Files.Read User.Read offline_access";
 
 /// What a read-write account asks for: changing its files too (`docs/design/accounts.md` §10).
 pub const READ_WRITE_SCOPES: &str = "Files.ReadWrite User.Read offline_access";
+
+/// A scope of the consent to reach all files (`docs/design/account-drives.md` §4): `$files`, the
+/// mode's `Files` permission with `.All`, beside the wider permissions every mode asks with it,
+/// then what every scope asks. A wider permission for both modes (`Sites.Read.All`) is added
+/// here, in this one line; a grant of before lacks it, and so reads as without the consent.
+macro_rules! all_files_scope {
+    ($files:literal) => {
+        concat!($files, " User.Read offline_access")
+    };
+}
+
+/// What a read-only account with the consent to reach all files asks for: every file the
+/// person can open, folders shared with them and their organization's libraries.
+pub const ALL_FILES_SCOPES: &str = all_files_scope!("Files.Read.All");
+
+/// What a read-write account with the consent to reach all files asks for.
+pub const ALL_FILES_READ_WRITE_SCOPES: &str = all_files_scope!("Files.ReadWrite.All");
+
+/// Whether a token valid for `scope` has the consent to reach all files for the mode
+/// `read_write` says: it names every permission ending in `.All` of that mode's scope, each
+/// itself, in any case, with or without the resource. Itself, not a wider one: every refresh asks
+/// for it once given, and a permission never consented, `Files.Read.All` where only
+/// `Files.ReadWrite.All` was, may be refused, which signs the account out. So a read-only account
+/// granted `Files.ReadWrite.All` alone has not given it, nor a read-write one granted
+/// `Files.Read.All` alone.
+pub fn is_all_files_granted(scope: &str, read_write: bool) -> bool {
+    let asked = if read_write { ALL_FILES_READ_WRITE_SCOPES } else { ALL_FILES_SCOPES };
+    let mut wider = asked.split_whitespace().filter(|permission| permission.ends_with(".All"));
+    wider.all(|wanted| permissions(scope).any(|p| p.eq_ignore_ascii_case(wanted)))
+}
 
 /// The scope an account signs in and refreshes with: `read_write` says whether its mode is
 /// read-write. A read-only account keeps asking for `Files.Read` at every refresh, so its access

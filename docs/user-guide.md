@@ -402,6 +402,16 @@ Trash** in Dolphin asks whether to delete instead. For older KDE versions, see
 waiting go up first, then the account switches by itself. **Switch Now** there switches at once.
 The waiting changes then stay here, and go up when you turn two-way sync on again.
 
+**Files shared with you.** A work or school account reaches only its own OneDrive until Microsoft
+allows K1Drive more. **Files shared with you** on Account Settings says which it is, and **Allow
+Access…** asks, in your browser, for every file you can open: folders shared with you and your
+organization's libraries. Many organizations let only their administrator allow it: Microsoft then
+says "Need admin approval", and nothing changes until the administrator approves K1Drive. Your
+account syncs as before meanwhile. Turning two-way sync on or off may ask you to allow it again.
+A personal account and a Google Drive need none of it. From a
+terminal: `k1drivectl account consent`. What you are allowed to reach is not synced yet: later
+versions add it.
+
 ## How do I…
 
 **Restore a deleted file?** Open OneDrive on the web, go to the **Recycle bin**, and restore the

@@ -60,6 +60,8 @@ pub enum AccountCall {
     /// `SetAppRegistrationWithSecret` with the client ID and the secret of `registration`, as the
     /// change numbered `call`.
     SetAppRegistrationWithSecret { registration: AppRegistration, call: u64 },
+    /// `BeginAllFilesConsent`, as the consent numbered `call`.
+    BeginAllFilesConsent { call: u64 },
     Register(String),
     /// `Unregister`; then `Register` of `register`, the folder in its place.
     Unregister { register: String },
@@ -116,6 +118,8 @@ pub enum AccountEvent {
     /// `SetAppRegistration` answered: the page of its sign-in, empty for the registration the
     /// account has already.
     AppRegistrationSet { call: u64, answer: Result<String, String> },
+    /// `BeginAllFilesConsent` answered: the page of its sign-in, empty where none is needed.
+    AllFilesConsentBegun { call: u64, answer: Result<String, String> },
     /// A call of the folder answered whose answer only says whether it failed.
     SyncCallDone(Result<(), String>),
     /// `Unregister` answered; `register` is the folder to register next.
@@ -208,6 +212,10 @@ impl AccountCall {
                 answer: text(
                     async { account(limited, path).await?.set_app_registration_with_secret(&registration.client_id, &registration.secret).await }.await,
                 ),
+            },
+            Self::BeginAllFilesConsent { call } => AccountEvent::AllFilesConsentBegun {
+                call,
+                answer: text(async { account(limited, path).await?.begin_all_files_consent().await }.await),
             },
             Self::Register(folder_path) => {
                 AccountEvent::SyncCallDone(text(async { folder(unlimited, path).await?.register(&folder_path).await }.await))

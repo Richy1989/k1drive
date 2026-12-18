@@ -16,6 +16,7 @@ use tokio::sync::watch;
 use super::account_section::AccountSection;
 use super::folder_lifecycle::folder::{PublishedFolder, Record};
 use super::SyncError;
+use crate::cloud_drives::CloudDrives;
 use crate::cloud_service::CloudService;
 use crate::conditions::running::Clock;
 use crate::mount::{FilesRefusal, ItemMount};
@@ -42,9 +43,9 @@ pub struct FileCalls {
     /// The account's span (`FolderAccount::span`): every method runs in it.
     span: tracing::Span,
     account_section: AccountSection,
-    /// The folder's drive; `None` when the daemon was given none (no folder is registered
-    /// then).
-    drive: Option<Arc<dyn CloudDrive>>,
+    /// The folder's drives: a file is asked of the drive of its binding; `None` when the
+    /// daemon was given none (no folder is registered then).
+    drives: Option<CloudDrives>,
     report: Report,
     state: SyncStateHandle,
     /// The restores of a revision whose request is in flight, for the account's life, so
@@ -59,7 +60,7 @@ pub struct FileCalls {
 pub(in crate::account_folder) struct FileCallsInput {
     pub(in crate::account_folder) span: tracing::Span,
     pub(in crate::account_folder) account_section: AccountSection,
-    pub(in crate::account_folder) drive: Option<Arc<dyn CloudDrive>>,
+    pub(in crate::account_folder) drives: Option<CloudDrives>,
     pub(in crate::account_folder) report: Report,
     pub(in crate::account_folder) state: SyncStateHandle,
     pub(in crate::account_folder) restore_requests: Arc<RestoreRequests>,
@@ -70,8 +71,8 @@ pub(in crate::account_folder) struct FileCallsInput {
 impl FileCalls {
     /// The calls of the account `input` names, over the folder its receiver publishes.
     pub(in crate::account_folder) fn new(input: FileCallsInput) -> Self {
-        let FileCallsInput { span, account_section, drive, report, state, restore_requests, clock, published_folder } = input;
-        Self { span, account_section, drive, report, state, restore_requests, clock, published_folder }
+        let FileCallsInput { span, account_section, drives, report, state, restore_requests, clock, published_folder } = input;
+        Self { span, account_section, drives, report, state, restore_requests, clock, published_folder }
     }
 
     /// The folder as last published.
@@ -113,7 +114,7 @@ impl FileCalls {
             Err(FilesRefusal::NotInCloud) => return Err(SyncError::NotInCloud(path.display().to_string())),
             Err(refused) => return Err(refused.into()),
         };
-        let drive = self.drive.as_ref().ok_or(SyncError::NotSignedIn)?;
+        let drive = self.drive_of(&status.cloud_item)?;
         page_of(drive.read_web_page(&status.cloud_item.item_id).await, &path.display().to_string(), self.account_section.service())
     }
 
@@ -122,8 +123,14 @@ impl FileCalls {
     #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(crate) async fn root_web_url(&self) -> Result<String, SyncError> {
         let record = self.require_record()?;
-        let drive = self.drive.as_ref().ok_or(SyncError::NotSignedIn)?;
+        let drive = self.drives.as_ref().ok_or(SyncError::NotSignedIn)?.own();
         page_of(drive.read_root_web_page().await, &record.root.path.display().to_string(), self.account_section.service())
+    }
+
+    /// The drive a request about the file `reference` names goes to; `NotSignedIn` with no
+    /// drive.
+    fn drive_of(&self, reference: &k1drive_cloud::CloudItemReference) -> Result<Arc<dyn CloudDrive>, SyncError> {
+        Ok(self.drives.as_ref().ok_or(SyncError::NotSignedIn)?.of(&reference.drive_id))
     }
 
     /// The item's state, as the mount answers `user.k1drive.state` — a

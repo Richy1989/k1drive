@@ -124,7 +124,7 @@ impl ItemRangeFetcher {
         let asked = std::time::Instant::now();
         let asking = async {
             let active_read = self.range_readers.begin_read(cloud_item_id).await;
-            (self.source.read_range(cloud_item_id, from, end).await, active_read)
+            (self.source.read_range(&source.cloud_item, from, end).await, active_read)
         };
         let (fetched, _active_read) = match self.throttle_wait.ask_unless_refused(ContentAsker::Program, asking).await {
             Ok(answered) => answered,
@@ -175,7 +175,7 @@ impl ItemRangeFetcher {
     /// binding between range reads is dropped. Called by the steps towards the folder
     /// that take the cloud's content or remove an item.
     pub(crate) fn forget_ranges(&self, source: &RangeSource) {
-        self.source.forget(source.cloud_item.item_id.as_str());
+        self.source.forget(&source.cloud_item);
     }
 }
 

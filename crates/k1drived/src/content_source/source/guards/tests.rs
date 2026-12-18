@@ -8,7 +8,8 @@ struct RejectionCount(AtomicUsize);
 
 #[async_trait::async_trait]
 impl ContentSource for RejectionCount {
-    async fn fetch(&self, item_id: &str, _from: u64, _end: Option<u64>) -> Result<Fetched, SourceError> {
+    async fn fetch(&self, item: &k1drive_cloud::CloudItemReference, _from: u64, _end: Option<u64>) -> Result<Fetched, SourceError> {
+        let item_id = item.item_id.as_str();
         Err(SourceError::Transient(format!("nothing is fetched of {item_id} here")))
     }
 
@@ -35,17 +36,17 @@ async fn the_source_is_told_that_what_was_written_counts_no_more_when_an_attempt
     let count = || source.0.load(Ordering::SeqCst);
 
     let mut start_over = StartOver::default();
-    assert_eq!(start_over.after(End::Fail(libc::ENOSPC), &target, "id", &source, &tuning).await, Err(libc::ENOSPC));
+    assert_eq!(start_over.after(End::Fail(libc::ENOSPC), &target, &crate::content_source::source::item_of_test_drive("id"), &source, &tuning).await, Err(libc::ENOSPC));
     assert_eq!(count(), 0, "a failure: what was written is still the content's");
-    assert_eq!(start_over.after(End::DropCheckpoint, &target, "id", &source, &tuning).await, Ok(()));
+    assert_eq!(start_over.after(End::DropCheckpoint, &target, &crate::content_source::source::item_of_test_drive("id"), &source, &tuning).await, Ok(()));
     assert_eq!(count(), 1, "a checkpoint that is not gone on from");
-    assert_eq!(start_over.after(End::Mismatch, &target, "id", &source, &tuning).await, Ok(()));
+    assert_eq!(start_over.after(End::Mismatch, &target, &crate::content_source::source::item_of_test_drive("id"), &source, &tuning).await, Ok(()));
     assert_eq!(count(), 2, "a hash that does not match: starting over");
-    assert_eq!(start_over.after(End::Mismatch, &target, "id", &source, &tuning).await, Err(libc::EIO));
+    assert_eq!(start_over.after(End::Mismatch, &target, &crate::content_source::source::item_of_test_drive("id"), &source, &tuning).await, Err(libc::EIO));
     assert_eq!(count(), 3, "the second mismatch: no attempt follows, and it is told all the same");
 
     let mut start_over = StartOver::default();
-    assert_eq!(start_over.after(End::Changed, &target, "id", &source, &tuning).await, Ok(()));
+    assert_eq!(start_over.after(End::Changed, &target, &crate::content_source::source::item_of_test_drive("id"), &source, &tuning).await, Ok(()));
     assert_eq!(count(), 4, "the file changed in OneDrive between two answers");
 }
 
@@ -55,7 +56,7 @@ fn answer(served_from: u64, size: Option<u64>) -> Fetched {
 
 /// The size an answer gives the download, or the errno it is refused with.
 fn check(fetched: &Fetched, asked_from: u64, original_size: u64) -> Result<u64, i32> {
-    check_answer("id", fetched, asked_from, original_size).map_err(|end| match end {
+    check_answer(&crate::content_source::source::item_of_test_drive("id"), fetched, asked_from, original_size).map_err(|end| match end {
         End::Fail(errno) => errno,
         End::Changed | End::Mismatch | End::DropCheckpoint => panic!("an answer is refused as a failure"),
     })

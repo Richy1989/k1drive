@@ -86,8 +86,9 @@ pub(crate) fn holds_content(found: &CloudItemState, hash: &ContentHash, empty_ha
     }
 }
 
-/// `answer` as a commit takes it, in the folder's drive `drive_id` where the answer names
-/// it in any spelling. Pure. The commit resolves both references to rows itself. A file's
+/// `answer` as a commit takes it, in the account's own drive `drive_id` where the answer names
+/// it in any spelling, and in its own drive where it names another. Pure. The commit resolves
+/// both references to rows itself. A file's
 /// content is `ContentVersion::Hashed` of the answer's size, time, hash and content tag.
 /// Unreadable (`StepFailure::AnswerUnreadable`): an answer with no id, no name or no item
 /// tag, and one of the root — the cloud's failure, tried again as any other.

@@ -86,6 +86,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::access_mode_change::apply_wanted_access_mode;
 use super::SyncTasks;
+use crate::cloud_drives::CloudDrives;
 use crate::desktop::thumbs::ThumbnailFiller;
 use crate::listing::listing_cycle::{ListingCycle, ListingCycleSetup};
 use crate::listing::listing_poller::ListingPoller;
@@ -174,8 +175,8 @@ pub(crate) struct FolderStartInput {
     pub(crate) root: SyncRoot,
     /// The store's file.
     pub(crate) tree_db: PathBuf,
-    /// The folder's drive, reporting into `pool` and `reachability`.
-    pub(crate) drive: Arc<dyn CloudDrive>,
+    /// The folder's drives, reporting into the account's `pool` and `reachability`.
+    pub(crate) drives: CloudDrives,
     /// Whether the service answers the account's requests: the holds follow it.
     pub(crate) reachability: Arc<Reachability>,
     /// The changes of the proxy the drive's requests go through: a wait of the push
@@ -324,7 +325,7 @@ pub(crate) async fn start_folder_sync(input: FolderStartInput) -> Result<Started
     };
     let refuse = |refusal: StartRefusal| RefusedStart { refusal, kept: None };
     attach_activity_log(&input, &store).await;
-    let name_rule = input.drive.capabilities().name_rule;
+    let name_rule = input.drives.own().capabilities().name_rule;
     if let Err(error) = store.call(move |store| store.set_name_rule(name_rule)).await {
         let_go_of_store(&input.report, store).await;
         return Err(refuse(StartRefusal::Store(format!("the rule of names of the tree store cannot be written: {error}"))));
@@ -488,7 +489,7 @@ async fn start_sync_over_parts(input: &FolderStartInput, parts: KeptFolderParts)
     }
     let cloud_space = Arc::new(CloudSpace::new(input.quota.clone()));
     // No read at all once the daemon's end came: the first plan then takes the cloud for not full.
-    input.daemon_end.run_until_cancelled(read_quota_before_first_plan(input.drive.as_ref(), &cloud_space, &parts.store, (input.clock)())).await;
+    input.daemon_end.run_until_cancelled(read_quota_before_first_plan(input.drives.own().as_ref(), &cloud_space, &parts.store, (input.clock)())).await;
     let tasks = start_sync_tasks(input, &parts.store, &parts.mount, &parts.sync_plan_wake, &parts.running_steps, &parts.published_plan, &sending_holds, &cloud_space, &parts.drive_id);
     let KeptFolderParts { store, mount, sync_plan_wake, running_steps, published_plan, drive_id } = parts;
     Ok(StartedFolder { store, mount, tasks, sync_plan_wake, running_steps, published_plan, cloud_space, drive_id })
@@ -582,7 +583,7 @@ async fn read_quota_before_first_plan(drive: &dyn CloudDrive, space: &CloudSpace
 /// a full listing found under way goes on from its link); the thumbnail filler where
 /// `input.thumbnail_cache` names a cache (`ThumbnailFiller::new(..).start(nudge, stop)`);
 /// `SyncPlanTask::new` with the runners, the mount's `start_check_findings`, a
-/// `quota_reader` that asks `input.drive` for the quota (`CloudDrive::read_quota`, `None`
+/// `quota_reader` that asks the own drive of `input.drives` for the quota (`CloudDrive::read_quota`, `None`
 /// when it could not be read), the activity log (`input.report.activity`), the
 /// announcer of sync marks (`FolderSteps::announce_marks_changed` of the folder steps
 /// made above), the thumbnail filler's nudge as `after_folder_steps` (the same
@@ -597,21 +598,21 @@ async fn read_quota_before_first_plan(drive: &dyn CloudDrive, space: &CloudSpace
 #[allow(clippy::too_many_arguments)]
 fn start_sync_tasks(input: &FolderStartInput, store: &Store, mount: &Arc<ItemMount>, sync_plan_wake: &Arc<SyncPlanWake>, running_steps: &Arc<RunningSteps>, published_plan: &Arc<PublishedPlan>, sending_holds: &Arc<crate::sync_parts::sending_holds::SendingHolds>, cloud_space: &Arc<CloudSpace>, drive_id: &DriveId) -> SyncTasks {
     let stop = CancellationToken::new();
-    let cloud = CloudAccess { drive: Arc::clone(&input.drive), pool: Arc::clone(&input.pool), drive_id: drive_id.clone(), store: store.clone(), clock: Arc::clone(&input.clock) };
+    let cloud = CloudAccess { drives: input.drives.clone(), pool: Arc::clone(&input.pool), drive_id: drive_id.clone(), store: store.clone(), clock: Arc::clone(&input.clock) };
     let lost_answers = LostAnswers::new(cloud.clone(), Arc::clone(&input.tree_lock));
     let session_cancellations = SessionCancellations::new(cloud.clone(), lost_answers.clone(), Arc::clone(running_steps));
     let made_items = MadeItems::new(cloud.clone());
     let name_holders = NameHolders::new(cloud.clone(), session_cancellations.clone());
     let content_upload = ContentUpload::new(cloud.clone(), lost_answers.clone(), Arc::clone(sending_holds), Arc::clone(cloud_space), Arc::clone(running_steps), input.limits.clone());
     let cloud_steps = Arc::new(CloudSteps::new(cloud, Arc::clone(&input.tree_lock), Arc::clone(mount.item_content_files()), content_upload, name_holders, lost_answers, made_items, Arc::clone(running_steps), Arc::clone(cloud_space)));
-    let row_steps = Arc::new(RowSteps::new(store.clone(), Arc::clone(&input.tree_lock), Arc::clone(mount.item_content_files()), Arc::clone(&input.ignore), Arc::clone(running_steps), Arc::clone(&input.drive)));
+    let row_steps = Arc::new(RowSteps::new(store.clone(), Arc::clone(&input.tree_lock), Arc::clone(mount.item_content_files()), Arc::clone(&input.ignore), Arc::clone(running_steps), Arc::clone(input.drives.own())));
     let folder_steps = make_folder_steps(mount.folder_step_parts());
     let step_runners = StepRunners::of_runners(Arc::clone(&folder_steps), cloud_steps, row_steps, input.lease.clone(), stop.clone());
 
     // The thumbnail filler's nudge: the cycle's at a listing's end, the plan's task's after a round that changed the folder.
     let thumbnail_nudge = Arc::new(tokio::sync::Notify::new());
     let listing_cycle = ListingCycle::new(ListingCycleSetup {
-        drive: Arc::clone(&input.drive),
+        drive: Arc::clone(input.drives.own()),
         store: store.clone(),
         sync_plan_wake: Arc::clone(sync_plan_wake),
         state: input.state.clone(),
@@ -627,9 +628,9 @@ fn start_sync_tasks(input: &FolderStartInput, store: &Store, mount: &Arc<ItemMou
         let poll = poll.clone();
         move || poll.refresh()
     });
-    let thumbnail_filler = input.thumbnail_cache.clone().map(|cache| ThumbnailFiller::new(Arc::clone(&input.drive), Arc::clone(&input.pool), Arc::clone(&input.reachability), store.clone(), input.root.clone(), cache, Arc::clone(&input.running), input.state.clone()).start(Arc::clone(&thumbnail_nudge), stop.clone()));
+    let thumbnail_filler = input.thumbnail_cache.clone().map(|cache| ThumbnailFiller::new(input.drives.clone(), Arc::clone(&input.pool), Arc::clone(&input.reachability), store.clone(), input.root.clone(), cache, Arc::clone(&input.running), input.state.clone()).start(Arc::clone(&thumbnail_nudge), stop.clone()));
 
-    let quota_drive = Arc::clone(&input.drive);
+    let quota_drive = Arc::clone(input.drives.own());
     let quota_reader: Arc<dyn Fn() -> RunningFuture<Option<CloudQuota>> + Send + Sync> = Arc::new(move || {
         let drive = Arc::clone(&quota_drive);
         Box::pin(async move {
@@ -659,7 +660,7 @@ fn start_sync_tasks(input: &FolderStartInput, store: &Store, mount: &Arc<ItemMou
         folder: input.root.path.clone(),
         clock: Arc::clone(&input.clock),
         quota_reader,
-        drive: Arc::clone(&input.drive),
+        drive: Arc::clone(input.drives.own()),
         activity: Arc::clone(&input.report.activity),
         transfer_ends: input.report.transfer_ends.clone(),
         marks_announcer: Arc::new(move |items| folder_steps.announce_marks_changed(items)),

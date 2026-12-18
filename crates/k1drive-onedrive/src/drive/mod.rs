@@ -1,11 +1,13 @@
-//! Microsoft Graph's drive API. Reads live here: the delta feed, one item's
-//! metadata, a file's bytes from an offset, and the `/content` redirect.
+//! Microsoft Graph's drive API, of one drive: the account's own or another its token reaches
+//! ([`DriveAddress`]). Reads live here: the delta feed, one item's metadata, a file's bytes from
+//! an offset, and the `/content` redirect.
 //! Writes live in [`mod@write`] (folders, rename, move, delete) and [`upload`]
 //! (upload sessions); the daemon's steps towards OneDrive call them, and the scope stays `Files.Read` until an account is switched
 //! to read-write. A file's revisions, and the restore of one, are in [`revisions`]; what a write is
 //! guarded with (`If-Match`), in [`write_guard`].
 
 mod account;
+mod drive_address;
 mod error;
 pub mod item;
 mod revisions;
@@ -26,6 +28,7 @@ use serde::Deserialize;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use url::Url;
 
+pub use drive_address::DriveAddress;
 pub use error::{Detail, DriveError, Status};
 pub use item::DriveItem;
 pub use revisions::FileRevision;
@@ -38,6 +41,7 @@ use error::{classify, graph_error, Kind};
 use send::{Auth, Bound, Throttle};
 
 use k1drive_cloud::transfer_pool::{Direction, TransferPool};
+use k1drive_cloud::DriveId;
 use k1drive_cloud::reachability::Reachability;
 use k1drive_oauth::token::TokenSource;
 
@@ -107,6 +111,8 @@ const STALL_TIMEOUT: Duration = Duration::from_secs(60);
 pub struct DriveClient {
     http: HttpClient,
     base: Url,
+    /// The drive every request of an item, the feed, the quota and the socket names.
+    address: DriveAddress,
     tokens: Arc<dyn TokenSource>,
     retry: RetryPolicy,
     /// The account's transfer pool (`k1drive_cloud::transfer_pool`): told of every `429`/`503`
@@ -131,6 +137,13 @@ struct DeltaBody {
 #[derive(Deserialize)]
 struct DriveBody {
     id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DriveTypeBody {
+    #[serde(default)]
+    drive_type: String,
 }
 
 /// The drive's quota as Graph gives it (`GET /me/drive`): what the upload queue decides a full
@@ -160,7 +173,19 @@ impl DriveClient {
     /// the service's client, whose connections it shares.
     pub fn new(base: Url, tokens: Arc<dyn TokenSource>, http: &HttpClient) -> Self {
         let pool = TransferPool::new(k1drive_cloud::transfer_pool::DEFAULT_CEILING);
-        Self { http: http.clone(), base, tokens, retry: RetryPolicy::default(), pool, reachability: Reachability::new() }
+        Self { http: http.clone(), base, address: DriveAddress::Own, tokens, retry: RetryPolicy::default(), pool, reachability: Reachability::new() }
+    }
+
+    /// This client asks the drive `id`, another one the account's token reaches, on the same
+    /// tokens, pool and reachability.
+    pub fn with_drive(mut self, id: DriveId) -> Self {
+        self.address = DriveAddress::ById(id);
+        self
+    }
+
+    /// The drive this client asks.
+    pub fn address(&self) -> &DriveAddress {
+        &self.address
     }
 
     /// The client its requests go through, and the notification socket
@@ -196,21 +221,29 @@ impl DriveClient {
         self
     }
 
-    /// The signed-in account's drive: its id alone is asked for.
+    /// The drive's id: its id alone is asked for. A drive the token does not reach is refused.
     pub async fn drive_id(&self) -> Result<String, DriveError> {
-        let body: DriveBody = self.get_json(self.route("me/drive?$select=id")?).await?;
+        let body: DriveBody = self.get_json(self.drive_url(&[], Some("$select=id"))?).await?;
         Ok(body.id)
     }
 
-    /// The signed-in account's quota: one request, which asks for the quota alone.
+    /// The `driveType` of the signed-in account's own drive, whatever drive this client asks:
+    /// `personal`, `business`, or what else Graph says.
+    pub async fn own_drive_type(&self) -> Result<String, DriveError> {
+        let url = DriveAddress::Own.url(&self.base, &[], Some("$select=driveType")).map_err(|e| DriveError::Failed(e.into()))?;
+        let body: DriveTypeBody = self.get_json(url).await?;
+        Ok(body.drive_type)
+    }
+
+    /// The drive's quota: one request, which asks for the quota alone.
     pub async fn quota(&self) -> Result<DriveQuota, DriveError> {
-        let body: QuotaBody = self.get_json(self.route("me/drive?$select=quota")?).await?;
+        let body: QuotaBody = self.get_json(self.drive_url(&[], Some("$select=quota"))?).await?;
         Ok(body.quota)
     }
 
     pub async fn delta(&self, from: &DeltaFrom) -> Result<DeltaPage, DriveError> {
         let url = match from {
-            DeltaFrom::Start => self.route("me/drive/root/delta")?,
+            DeltaFrom::Start => self.drive_url(&["root", "delta"], None)?,
             DeltaFrom::Link(link) => self.same_host(link)?,
         };
         let body: DeltaBody = self.get_json(url).await?;
@@ -232,7 +265,7 @@ impl DriveClient {
 
     /// The drive's root folder: what the account's folder itself shows.
     pub async fn root_item(&self) -> Result<DriveItem, DriveError> {
-        self.get_json(self.route("me/drive/root")?).await
+        self.get_json(self.drive_url(&["root"], None)?).await
     }
 
     /// The item called `name` in the folder `parent_id`: what a create that
@@ -419,38 +452,30 @@ impl DriveClient {
         self.base.join(route).map_err(|e| DriveError::Failed(format!("{route}: {e}").into()))
     }
 
-    /// `me/drive/items/<id>[/<tail>]`, the id as one path segment whatever it
-    /// holds (personal ids contain `!`).
-    fn item_url(&self, id: &str, tail: Option<&str>) -> Result<Url, DriveError> {
-        let mut url = self.route("me/drive/items/")?;
-        {
-            let mut segments = url
-                .path_segments_mut()
-                .map_err(|()| DriveError::Failed("the Graph base URL cannot take a path".into()))?;
-            segments.pop_if_empty().push(id);
-            if let Some(tail) = tail {
-                segments.push(tail);
-            }
-        }
-        Ok(url)
+    /// The drive's address with `segments` after it and `query`
+    /// ([`DriveAddress::url`]).
+    fn drive_url(&self, segments: &[&str], query: Option<&str>) -> Result<Url, DriveError> {
+        self.address.url(&self.base, segments, query).map_err(|e| DriveError::Failed(e.into()))
     }
 
-    /// `me/drive/items/<parent>:/<name>`, an item by its name in a folder, or
-    /// with a tail `me/drive/items/<parent>:/<name>:/<tail>`; the id and the
+    /// `<drive>/items/<id>[/<tail>]`, the id as one path segment whatever it
+    /// holds (personal ids contain `!`).
+    fn item_url(&self, id: &str, tail: Option<&str>) -> Result<Url, DriveError> {
+        match tail {
+            Some(tail) => self.drive_url(&["items", id, tail], None),
+            None => self.drive_url(&["items", id], None),
+        }
+    }
+
+    /// `<drive>/items/<parent>:/<name>`, an item by its name in a folder, or
+    /// with a tail `<drive>/items/<parent>:/<name>:/<tail>`; the id and the
     /// name each one path segment whatever they hold.
     fn child_url(&self, parent_id: &str, name: &str, tail: Option<&str>) -> Result<Url, DriveError> {
-        let mut url = self.route("me/drive/items/")?;
-        {
-            let mut segments = url
-                .path_segments_mut()
-                .map_err(|()| DriveError::Failed("the Graph base URL cannot take a path".into()))?;
-            segments.pop_if_empty().push(&format!("{parent_id}:"));
-            match tail {
-                Some(tail) => segments.push(&format!("{name}:")).push(tail),
-                None => segments.push(name),
-            };
+        let parent = format!("{parent_id}:");
+        match tail {
+            Some(tail) => self.drive_url(&["items", &parent, &format!("{name}:"), tail], None),
+            None => self.drive_url(&["items", &parent, name], None),
         }
-        Ok(url)
     }
 
     /// A link Graph handed out, followed only to Graph itself: the token goes

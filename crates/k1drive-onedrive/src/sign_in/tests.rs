@@ -49,6 +49,29 @@ fn each_mode_asks_for_its_own_scope() {
     assert!(is_read_only(scopes_for(false)) && !is_read_only(scopes_for(true)));
 }
 
+/// The consent to reach all files is the mode's wider permission in the grant, however
+/// Microsoft spells it; `Files.ReadWrite.All` holds it for a read-only account too, and
+/// `Files.Read.All` alone does not for a read-write one. Each mode's scope asks it, reads as
+/// having it, and is read-only exactly when the mode is.
+#[test]
+fn the_consent_to_reach_all_files_is_read_from_every_wider_permission_of_the_mode() {
+    assert_eq!((ALL_FILES_SCOPES, ALL_FILES_READ_WRITE_SCOPES), ("Files.Read.All User.Read offline_access", "Files.ReadWrite.All User.Read offline_access"));
+    for (granted, read_only, read_write) in [
+        ("Files.Read.All User.Read offline_access", true, false),
+        ("https://graph.microsoft.com/files.read.all https://graph.microsoft.com/User.Read", true, false),
+        ("Files.ReadWrite.All User.Read", false, true),
+        ("Files.Read.All Files.ReadWrite.All User.Read", true, true),
+        ("Files.Read Files.ReadWrite User.Read offline_access", false, false),
+        ("Files.Read.All.Other", false, false),
+        ("", false, false),
+    ] {
+        assert_eq!((is_all_files_granted(granted, false), is_all_files_granted(granted, true)), (read_only, read_write), "{granted:?}");
+    }
+    let all_files = ACCESS_SCOPES.all_files.as_ref().expect("Microsoft has the consent");
+    assert!((all_files.is_granted)(all_files.read_only, false) && (all_files.is_granted)(all_files.read_write, true));
+    assert!(is_read_only(all_files.read_only) && grants_writes(all_files.read_write) && !grants_writes(all_files.read_only));
+}
+
 /// A granted scope is read however Microsoft spells it: with the resource or without, in
 /// any case. Anything that writes is not read-only, whether or not it writes files.
 #[test]

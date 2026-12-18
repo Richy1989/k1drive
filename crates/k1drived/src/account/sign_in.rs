@@ -191,7 +191,7 @@ impl AccountService {
         }
         self.state.update(|s| s.clear_error());
         // A read-write account signing in again asks for Files.ReadWrite again (§10).
-        let (attempt, told) = match start(self.oauth_client(&registration, self.sign_in_mode(), client_secret)).await {
+        let (attempt, told) = match start(self.oauth_client(&registration, self.sign_in_scope(), client_secret)).await {
             Ok(started) => started,
             Err(failure) => {
                 let trouble = AccountTrouble::SignIn(Refused::Failed(failure));
@@ -242,12 +242,13 @@ impl AccountService {
 
     /// The authorization URL of the attempt `browser`: Microsoft's account picker for a
     /// read-only sign-in, so that any account can be chosen; pinned to this account whenever it
-    /// asks for `Files.ReadWrite` — its password asked for again, with its email
-    /// filled in when it is known: from the state, `account.json`, or — after a sign-out,
-    /// which forgets both — the `login_hint` `config.toml` keeps.
+    /// asks for `Files.ReadWrite` or for the consent to reach all files — its password asked for
+    /// again, with its email filled in when it is known: from the state, `account.json`, or —
+    /// after a sign-out, which forgets both — the `login_hint` `config.toml` keeps.
     #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(super) fn authorize_url(&self, browser: &BrowserAttempt) -> String {
-        if !(self.scopes().grants_writes)(browser.scope()) {
+        let all_files = self.scopes().all_files.as_ref().map(|all_files| all_files.read_only);
+        if !(self.scopes().grants_writes)(browser.scope()) && all_files != Some(browser.scope()) {
             return browser.picker_url();
         }
         let email = [
@@ -402,6 +403,8 @@ impl AccountService {
             }
         };
         let (display_name, email) = (identity.display_name, identity.address);
+        // A kind the service did not say now leaves the one it said before.
+        let kind = identity.kind;
         // Same lock `sign_out` holds for its whole call: if a sign-out is in progress (or
         // ran to completion while the reads above were in flight), either this waits
         // until it is done and then sees `SignedOut` below, or it beats a sign-out that is
@@ -425,6 +428,9 @@ impl AccountService {
             info.fetched_at = u64::try_from(crate::clock::unix_now()).unwrap_or(0);
             info.granted_scopes = granted_scopes;
             info.drive_id = drive.as_str().to_owned();
+            if let Some(kind) = kind {
+                info.account_kind = kind.as_str().to_owned();
+            }
         });
         let mut signed_in = false;
         // Says again, with the name, why a read-write account runs read-only, if it does: the
@@ -437,6 +443,7 @@ impl AccountService {
                 s.display_name = display_name.clone();
                 s.email = email.clone();
                 s.live_drive = drive.as_str().to_owned();
+                s.account_kind = kind.or(s.account_kind);
                 s.clear_error();
             }
         });

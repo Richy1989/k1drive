@@ -275,6 +275,45 @@ export component AccountSettingsPage inherits Rectangle {
                         Store.cancel-registration-change();
                     }
                 }
+                // The files shared with the account and its organization's libraries: Microsoft's
+                // consent to reach them, of an organization's account alone.
+                if Store.account-settings.all-files-shown: FormSeparator { }
+                if Store.account-settings.all-files-shown: FormTextRow {
+                    text: "Files shared with you";
+                    description: Store.account-settings.all-files-description;
+                    if !Store.account-settings.all-files-given: VerticalLayout {
+                        alignment: center;
+                        Button {
+                            text: "Allow Access…";
+                            icon: Icons.get("checkmark", 16, K.dark);
+                            colorize-icon: true;
+                            // Not while another sign-in of this account is asked for or waits.
+                            enabled: Store.account-settings.allow-all-files-enabled;
+                            clicked => {
+                                Store.allow-all-files();
+                            }
+                        }
+                    }
+                }
+                if Store.account-settings.all-files-sign-in-pending: FormTextRow {
+                    text: "Waiting for you to allow access in your browser…";
+                    icon: "arrow_sync";
+                }
+                if Store.account-settings.all-files-sign-in-pending: FormButtonRow {
+                    text: "Copy Sign-In Link";
+                    icon: "copy";
+                    enabled: Store.account-settings.copy-link-enabled;
+                    clicked => {
+                        Store.copy-sign-in-link();
+                    }
+                }
+                if Store.account-settings.all-files-sign-in-pending: FormButtonRow {
+                    text: "Cancel";
+                    icon: "dismiss";
+                    clicked => {
+                        Store.cancel-all-files-consent();
+                    }
+                }
             }
             // How the folder syncs: the account's mode. While a switch is under way the switch
             // shows the mode asked for, and what it waits for is below it with its ways out.

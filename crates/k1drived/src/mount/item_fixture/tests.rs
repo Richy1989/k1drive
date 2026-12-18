@@ -237,10 +237,11 @@ fn the_content_source_serves_what_was_listed_or_given_and_refuses_as_asked() {
     let fixture = ItemFixture::new();
     let file = fixture.show_cloud_file("a.txt", b"0123456789");
     let (source, id) = (fixture.content_source(), cloud_id_of("a.txt"));
+    let item = ItemFixture::cloud_reference_of("a.txt");
     let fetch = |from: u64, end: Option<u64>| {
-        let (source, id) = (std::sync::Arc::clone(&source), id.clone());
+        let (source, item) = (std::sync::Arc::clone(&source), item.clone());
         fixture.runtime().block_on(async move {
-            let mut fetched = source.fetch(&id, from, end).await?;
+            let mut fetched = source.fetch(&item, from, end).await?;
             let mut bytes = Vec::new();
             fetched.stream.read_to_end(&mut bytes).await.unwrap();
             Ok::<_, SourceError>((fetched.served_from, fetched.size, bytes, fetched.version.map(|version| version.content_tag)))
@@ -259,7 +260,7 @@ fn the_content_source_serves_what_was_listed_or_given_and_refuses_as_asked() {
     assert!(matches!(fetch(0, None), Err(SourceError::NotFound(_))));
     fixture.refuse_content(file.local_item_id, None);
     assert!(fetch(0, None).is_ok());
-    source.forget(&id);
+    source.forget(&item);
     assert_eq!(fixture.fixture_content_source().list_forgotten(), [id.clone()]);
     assert_eq!(fixture.fixture_content_source().list_fetches()[1], ContentFetch { cloud_item_id: id, from: 3, end: Some(6) });
     assert_eq!(fixture.fixture_content_source().list_fetches().len(), 7);

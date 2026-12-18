@@ -182,13 +182,17 @@ impl SyncService {
         let account_section = wiring.account_section.clone();
         let account = Arc::clone(&wiring.account);
         let state = SyncStateHandle::new(SyncSnapshot { service: account_section.service(), ..SyncSnapshot::default() });
-        let pool = k1drive_cloud::transfer_pool::TransferPool::new(k1drive_cloud::transfer_pool::DEFAULT_CEILING);
+        // The account's one pool and reachability, which every drive of the account reports into
+        // (`docs/design/account-drives.md` §2.2); a folder with no cloud has its own, which nothing
+        // reports into.
+        let (pool, reachability) = match &wiring.cloud {
+            Some(cloud) => (Arc::clone(cloud.connection.pool()), Arc::clone(cloud.connection.reachability())),
+            None => (k1drive_cloud::transfer_pool::TransferPool::new(k1drive_cloud::transfer_pool::DEFAULT_CEILING), k1drive_cloud::reachability::Reachability::new()),
+        };
         let shown = state.clone();
         pool.set_observer(Arc::new(move |throughput| shown.set_throughput(throughput)));
         pool.set_limits(wiring.transfers.ceiling, wiring.transfers.large);
-        // The drive reports into the account's pool, and into one reachability for the account's life.
-        let reachability = k1drive_cloud::reachability::Reachability::new();
-        let drive = wiring.cloud.as_ref().map(|cloud| cloud.connection.open(Arc::clone(&pool), Arc::clone(&reachability)));
+        let drives = wiring.cloud.as_ref().map(|cloud| crate::cloud_drives::CloudDrives::new(cloud.connection.open()));
         let report = Report::new(state.clone());
         let published_folder = watch::Sender::new(PublishedFolder::default());
         let restore_requests = Arc::new(crate::sync_parts::restore_requests::RestoreRequests::new());
@@ -196,7 +200,7 @@ impl SyncService {
         let file_calls = FileCalls::new(file_calls::FileCallsInput {
             span: span.clone(),
             account_section: account_section.clone(),
-            drive: drive.clone(),
+            drives: drives.clone(),
             report: report.clone(),
             state: state.clone(),
             restore_requests: Arc::clone(&restore_requests),
@@ -213,7 +217,7 @@ impl SyncService {
             report: report.clone(),
             sync_settings: Arc::clone(&sync_settings),
             pool,
-            drive,
+            drives,
             reachability,
             published_folder,
             restore_requests,

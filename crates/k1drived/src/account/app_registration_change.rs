@@ -116,7 +116,7 @@ impl AccountService {
             // Started under the lock, as `begin` starts a sign-in: a cancel, a sign-out or a
             // switch of the mode that comes while Microsoft is asked for a device code waits
             // for the start, and then ends what it started.
-            let (attempt, told) = start(self.oauth_client(&registration, self.sign_in_mode(), client_secret))
+            let (attempt, told) = start(self.oauth_client(&registration, self.sign_in_scope(), client_secret))
                 .await
                 .map_err(|failure| AccountError::Failed(failure.said(self.service).to_string()))?;
             // One sign-in at a time: the one waiting for its tokens gives way to this one,

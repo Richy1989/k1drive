@@ -202,7 +202,7 @@ impl NameHolders {
     async fn read_holder(&self, parent: &CloudItemReference, name: &OsStr) -> Result<Option<CloudItemState>, StepOutcome> {
         let name = to_sent_name(name).map_err(StepOutcome::Refused)?;
         let _slot = self.cloud.pool.acquire(Class::Metadata).await;
-        self.cloud.drive.read_child(&parent.item_id, name).await.map_err(|error| StepOutcome::Refused(decide_read_refusal(error)))
+        self.cloud.drive_of(parent).read_child(&parent.item_id, name).await.map_err(|error| StepOutcome::Refused(decide_read_refusal(error)))
     }
 
     /// Notes the sessions of `sessions` that name no end as first seen at `now`, those
@@ -247,7 +247,8 @@ impl NameHolders {
         let place = ItemPlace { parent_local_item_id: local_place.parent_local_item_id, name: name.to_owned() };
         let holder = self.read_holder(parent, name).await?;
         let holder_item = holder.as_ref().and_then(|holder| to_confirmed_item(holder, &self.cloud.drive_id).ok());
-        let holder_reference = holder.as_ref().map(|holder| CloudItemReference { drive_id: self.cloud.drive_id.clone(), item_id: holder.item.item_id.clone() });
+        // In the directory's drive, as that drive's id is spelt in the store.
+        let holder_reference = holder.as_ref().map(|holder| CloudItemReference { drive_id: parent.drive_id.clone(), item_id: holder.item.item_id.clone() });
         let read_place = place.clone();
         let (is_holder_bound, empty_file_sessions, opening_windows) = self
             .cloud
@@ -263,8 +264,9 @@ impl NameHolders {
             .map_err(store_failure)?;
         let now = (self.cloud.clock)();
         let sessions_first_seen = self.note_sessions_seen(&empty_file_sessions, now);
-        let empty_hash = self.cloud.drive.content_hasher().finish();
-        let unfinished_upload = self.cloud.drive.capabilities().unfinished_upload;
+        let drive = self.cloud.drive_of(parent);
+        let empty_hash = drive.content_hasher().finish();
+        let unfinished_upload = drive.capabilities().unfinished_upload;
         let facts = NameHolderFacts { holder, unfinished_upload, holder_item, is_holder_bound, sent_hash: sent_hash.cloned(), empty_hash, empty_file_sessions, opening_windows, sessions_first_seen };
         let name_holder = decide_name_holder(&facts, item, now);
         let is_place_resolved = match &name_holder {
@@ -286,7 +288,7 @@ impl NameHolders {
                 let precondition = facts.holder.as_ref().map(to_precondition_of_answer).unwrap_or_default();
                 let removed = {
                     let _slot = self.cloud.pool.acquire(Class::Metadata).await;
-                    self.cloud.drive.remove_item(&empty_file.item_id, &precondition).await
+                    drive.remove_item(&empty_file.item_id, &precondition).await
                 };
                 match removed {
                     Ok(()) | Err(CloudError::NotFound) => {

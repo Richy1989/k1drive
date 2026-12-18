@@ -5,50 +5,54 @@
 //!
 //! **State owned:** none; the drive keeps what serves its ranges.
 //!
-//! **Tested without the rest:** what an answer says of the content's size, over the cloud's
-//! implementation and a fake OneDrive.
+//! **Tested without the rest:** what an answer says of the content's size, and the drive an
+//! item is read from, over the cloud's implementation and a fake OneDrive.
 // test: the_size_of_an_answer_is_the_one_cloud_said_and_none_when_it_said_none
+// test: an_items_content_is_read_from_the_drive_of_its_binding
 
-use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
-use k1drive_cloud::{ByteRange, CloudDrive, CloudError, CloudItemId, ContentHasher, ContentRead};
+use k1drive_cloud::{ByteRange, CloudError, CloudItemReference, ContentHasher, ContentRead};
 
 use super::source::{ContentSource, Fetched, SourceError, Version};
+use crate::cloud_drives::CloudDrives;
 
+/// The folder's drives as a content source: an item's content is read from the drive of its
+/// binding (`docs/design/account-drives.md` §3).
 pub(crate) struct CloudSource {
-    drive: Arc<dyn CloudDrive>,
+    drives: CloudDrives,
 }
 
 impl CloudSource {
-    pub fn new(drive: Arc<dyn CloudDrive>) -> Self {
-        Self { drive }
+    pub fn new(drives: CloudDrives) -> Self {
+        Self { drives }
     }
 }
 
 #[async_trait]
 impl ContentSource for CloudSource {
-    async fn read_range(&self, item_id: &str, from: u64, end: u64) -> Result<Fetched, SourceError> {
-        let read = self.drive.read_content_range(&CloudItemId::new(item_id), ByteRange { from, end: Some(end) }).await.map_err(source_error)?;
+    async fn read_range(&self, item: &CloudItemReference, from: u64, end: u64) -> Result<Fetched, SourceError> {
+        let read = self.drives.of(&item.drive_id).read_content_range(&item.item_id, ByteRange { from, end: Some(end) }).await.map_err(source_error)?;
         Ok(Fetched { served_from: read.served_from, size: None, mtime: SystemTime::UNIX_EPOCH, version: None, stream: read.stream })
     }
 
-    fn forget(&self, item_id: &str) {
-        self.drive.forget_content_range(&CloudItemId::new(item_id));
+    fn forget(&self, item: &CloudItemReference) {
+        self.drives.of(&item.drive_id).forget_content_range(&item.item_id);
     }
 
-    async fn fetch(&self, item_id: &str, from: u64, end: Option<u64>) -> Result<Fetched, SourceError> {
-        let read = self.drive.read_content(&CloudItemId::new(item_id), ByteRange { from, end }).await.map_err(source_error)?;
+    async fn fetch(&self, item: &CloudItemReference, from: u64, end: Option<u64>) -> Result<Fetched, SourceError> {
+        let read = self.drives.of(&item.drive_id).read_content(&item.item_id, ByteRange { from, end }).await.map_err(source_error)?;
         Ok(fetched_of(read))
     }
 
+    /// The service's hasher, the same for every drive of it.
     fn content_hasher(&self) -> Box<dyn ContentHasher> {
-        self.drive.content_hasher()
+        self.drives.own().content_hasher()
     }
 
     fn content_hasher_at(&self, offset: u64) -> Option<Box<dyn ContentHasher>> {
-        self.drive.content_hasher_at(offset)
+        self.drives.own().content_hasher_at(offset)
     }
 }
 

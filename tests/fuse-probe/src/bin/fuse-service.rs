@@ -67,9 +67,9 @@ async fn serve() {
         _ => None,
     };
     let (connection, fake_drive) = match (&google_drive_address, &onedrive_address, &own_onedrive) {
-        (Some(address), _, _) => (DriveConnection::GoogleDrive(k1drived::fake_google_drive::client_at(address)), k1drived::fake_google_drive::ROOT),
-        (None, Some(address), _) => (DriveConnection::OneDrive(to_drive_client(address)), FAKE_DRIVE),
-        (None, None, Some(onedrive)) => (DriveConnection::OneDrive(onedrive.graph().client()), FAKE_DRIVE),
+        (Some(address), _, _) => (DriveConnection::new(k1drived::fake_google_drive::client_at(address)), k1drived::fake_google_drive::ROOT),
+        (None, Some(address), _) => (DriveConnection::new(to_drive_client(address)), FAKE_DRIVE),
+        (None, None, Some(onedrive)) => (DriveConnection::new(onedrive.graph().client()), FAKE_DRIVE),
         (None, None, None) => unreachable!(),
     };
     let paths = SyncPaths { tree_db: state.join("fuse.sqlite"), thumbnails: None };

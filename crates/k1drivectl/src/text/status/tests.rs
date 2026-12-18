@@ -378,3 +378,13 @@ fn a_google_drive_accounts_status_names_google_drive() {
     assert!(text.contains("Items:                      3 in Google Drive, 3 in the folder\n"), "{text}");
     assert!(text.contains("Changes from Google Drive:  live\n"), "{text}");
 }
+
+/// `account consent` that asked for no sign-in says why: given already, or not needed.
+#[test]
+fn a_consent_not_asked_says_whether_it_is_given_or_not_needed() {
+    assert_eq!(
+        super::consent_not_asked_text("Work: ", "given"),
+        "Work: Already allowed: K1Drive reaches the files shared with this account and its organization's libraries.\n"
+    );
+    assert_eq!(super::consent_not_asked_text("", "not-needed"), "Nothing to allow: this account reaches the files shared with it with the access it has.\n");
+}

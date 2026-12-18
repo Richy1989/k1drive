@@ -26,6 +26,11 @@ pub struct AccountInfo {
     /// read-write only if it is the drive `config.toml` records. Empty for not seen: read-only
     /// until it is.
     pub drive_id: String,
+    /// The kind of account, as its service last said it (`k1drive_cloud::AccountKind`:
+    /// `personal`, `organization`): whether its consent to reach all files is needed
+    /// (`docs/design/account-drives.md` §4.3). Empty for not read yet, and in a file of before.
+    #[serde(default)]
+    pub account_kind: String,
 }
 
 /// Any problem reading the file means "no cache".

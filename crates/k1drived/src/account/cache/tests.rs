@@ -8,6 +8,7 @@ fn info() -> AccountInfo {
         fetched_at: 3,
         granted_scopes: "Files.Read User.Read".into(),
         drive_id: "D1".into(),
+        account_kind: String::new(),
     }
 }
 
@@ -30,15 +31,16 @@ fn remove_tolerates_a_missing_file() {
     assert!(!file.exists());
 }
 
-/// What is saved loads again, in a directory made for it; and `account.json` as the
-/// installed versions wrote it still loads, with its keys where they were. A file without one
-/// of them is no cache.
+/// What is saved loads again, in a directory made for it, the kind of account with it; and
+/// `account.json` as the installed versions wrote it still loads, with its keys where they were,
+/// and no kind. A file without one of them is no cache.
 #[test]
 fn a_saved_file_and_a_file_of_an_installed_version_load() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("state").join("account.json");
-    save(&file, &info()).unwrap();
-    assert_eq!(load(&file), Some(info()));
+    let organization = AccountInfo { account_kind: "organization".into(), ..info() };
+    save(&file, &organization).unwrap();
+    assert_eq!(load(&file), Some(organization));
     std::fs::write(
         &file,
         r#"{"display_name": "Ann", "email": "ann@example.com", "quota_used": 1, "quota_total": 2, "quota_remaining": 1,

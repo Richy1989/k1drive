@@ -97,7 +97,8 @@ impl FixtureContentSource {
 
 #[async_trait::async_trait]
 impl ContentSource for FixtureContentSource {
-    async fn fetch(&self, item_id: &str, from: u64, end: Option<u64>) -> Result<Fetched, SourceError> {
+    async fn fetch(&self, item: &k1drive_cloud::CloudItemReference, from: u64, end: Option<u64>) -> Result<Fetched, SourceError> {
+        let item_id = item.item_id.as_str();
         crate::panic::lock(&self.fetches).push(ContentFetch { cloud_item_id: item_id.to_owned(), from, end });
         // The sender is the source's own: the wait ends only when the item is let go.
         let _ = self.held.subscribe().wait_for(|held| !held.contains(item_id)).await;
@@ -116,7 +117,8 @@ impl ContentSource for FixtureContentSource {
         Ok(Fetched { served_from: start, size: Some(size), mtime: UNIX_EPOCH + Duration::from_secs(content.mtime.max(0) as u64), version: content.version.clone(), stream: Box::new(std::io::Cursor::new(bytes)) })
     }
 
-    fn forget(&self, item_id: &str) {
+    fn forget(&self, item: &k1drive_cloud::CloudItemReference) {
+        let item_id = item.item_id.as_str();
         crate::panic::lock(&self.forgotten).push(item_id.to_owned());
     }
 

@@ -177,7 +177,9 @@ impl SessionCancellations {
     async fn cancel_one_session(&self, address: &UploadSessionAddress) -> CleanedOutcome {
         let cancelled = {
             let _slot = self.cloud.pool.acquire(Class::Metadata).await;
-            self.cloud.drive.cancel_upload(address.as_str()).await
+            // A session's address is whole by itself, whatever drive it was opened on: the own
+            // drive's client cancels it.
+            self.cloud.own_drive().cancel_upload(address.as_str()).await
         };
         if let Err(error) = cancelled {
             tracing::info!("an upload session nothing goes on with is not cancelled yet: {error}");
@@ -245,21 +247,20 @@ impl SessionCancellations {
     /// Removes `left` in the cloud while it is still what the upload left, and forgets it
     /// when it is removed, gone or another's by now; what came of it.
     async fn remove_one_mismatched_item(&self, left: &MismatchedItem) -> CleanedOutcome {
-        // The drive asks in the account's own drive: an item of another is not its to reach.
-        if left.item.drive_id != self.cloud.drive_id {
-            tracing::warn!("an item an upload left is in another drive than the folder's: it is not removed");
+        if !self.cloud.is_reached(&left.item.drive_id) {
+            tracing::warn!("an item an upload left is in a drive the folder does not reach: it is not removed");
             return CleanedOutcome::Failed { retry_after: None };
         }
-        let id = &left.item.item_id;
+        let (id, drive) = (&left.item.item_id, self.cloud.drive_of(&left.item));
         // Whether the cloud does not have the item any more; false for one that is another's by now and left where it is.
         let removed: Result<bool, CloudError> = {
             let _slot = self.cloud.pool.acquire(Class::Metadata).await;
-            match self.cloud.drive.read_item(id).await {
+            match drive.read_item(id).await {
                 Err(CloudError::NotFound) => Ok(true),
                 Err(error) => Err(error),
                 // Another changed it since the upload: theirs now.
                 Ok(found) if !left.is_unchanged_since_upload(found.content.as_ref().and_then(|content| content.content_tag.as_ref()), found.item_tag.as_ref()) => Ok(false),
-                Ok(found) => match self.cloud.drive.remove_item(id, &to_precondition_of_answer(&found)).await {
+                Ok(found) => match drive.remove_item(id, &to_precondition_of_answer(&found)).await {
                     Ok(()) | Err(CloudError::NotFound) => Ok(true),
                     // Changed between the read and the removal.
                     Err(CloudError::ItemChanged) => Ok(false),

@@ -54,6 +54,7 @@ use std::io;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+use k1drive_cloud::CloudItemReference;
 use k1drive_tree::ContentVersion;
 
 use super::{decide_is_asked_content, DownloadRefusal};
@@ -177,14 +178,14 @@ impl tokio::io::AsyncRead for CountedStream {
 
 #[async_trait::async_trait]
 impl ContentSource for DownloadSource<'_> {
-    async fn fetch(&self, item_id: &str, from: u64, end: Option<u64>) -> Result<Fetched, SourceError> {
+    async fn fetch(&self, item: &CloudItemReference, from: u64, end: Option<u64>) -> Result<Fetched, SourceError> {
         let answered = tokio::select! {
             biased;
             left = wait_for_throttle_refusal(self.download_states, self.run, &self.throttle_wait) => {
                 crate::panic::lock(&self.refusals).insert(end, DownloadRefusal::Throttled { retry_after: Some(left) });
                 return Err(SourceError::Throttled { detail: format!("the cloud asked to wait: {} s are left", left.as_secs()), retry_after: Some(left) });
             }
-            answered = self.inner.fetch(item_id, from, end) => answered,
+            answered = self.inner.fetch(item, from, end) => answered,
         };
         let mut fetched = match answered {
             Ok(fetched) => fetched,
@@ -197,7 +198,7 @@ impl ContentSource for DownloadSource<'_> {
         match decide_answer_use(&self.asked, fetched.size, fetched.version.as_ref(), fetched.served_from, from, end) {
             AnswerUse::AnotherContent => {
                 // The download ends at once.
-                let error = SourceError::AnotherContent(format!("{item_id} is of another content in the cloud than the one that was asked for"));
+                let error = SourceError::AnotherContent(format!("{item} is of another content in the cloud than the one that was asked for"));
                 crate::panic::lock(&self.refusals).insert(end, decide_refusal(&error));
                 return Err(error);
             }

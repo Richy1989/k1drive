@@ -1,6 +1,6 @@
-//! Graph's change notifications over Socket.IO: the endpoint a drive hands
-//! out (`GET /me/drive/root/subscriptions/socketIo`), and a small client of Engine.IO v4
-//! and Socket.IO over a websocket that says when something in the drive changed.
+//! Graph's change notifications over Socket.IO: the endpoint a drive hands out
+//! (`GET <drive>/root/subscriptions/socketIo`, `<drive>` its address), and a small client of
+//! Engine.IO v4 and Socket.IO over a websocket that says when something in the drive changed.
 //!
 //! Only the websocket transport: Microsoft does not support Engine.IO's long polling.
 //! An event carries nothing that is used: it only says "something changed", and the
@@ -91,12 +91,12 @@ struct EndpointBody {
 }
 
 impl DriveClient {
-    /// The drive's Socket.IO endpoint (`GET /me/drive/root/subscriptions/socketIo`). The
+    /// The drive's Socket.IO endpoint (`GET <drive>/root/subscriptions/socketIo`). The
     /// documentation shows only `id` and `notificationUrl`; the service also sends
     /// `expirationDateTime`, and without it (or when it cannot be read) the endpoint is
     /// taken to live [`DEFAULT_LIFETIME`].
     pub async fn socket_endpoint(&self) -> Result<SocketEndpoint, DriveError> {
-        let body: EndpointBody = self.get_json(self.route("me/drive/root/subscriptions/socketIo")?).await?;
+        let body: EndpointBody = self.get_json(self.drive_url(&["root", "subscriptions", "socketIo"], None)?).await?;
         let notification_url = Url::parse(&body.notification_url)
             .map_err(|e| DriveError::Failed(format!("the notification URL from Graph cannot be parsed: {e}").into()))?;
         let given = body

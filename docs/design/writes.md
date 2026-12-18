@@ -29,7 +29,10 @@ The mode is per account: `mode` in its section of `config.toml`, chosen when the
 ([accounts.md](accounts.md) §8.2). `Account.Mode` is the mode the account runs in. It is read-write
 only while `config.toml` says so, the token carries `Files.ReadWrite`, and the token reaches the
 recorded drive. A read-only account asks for `Files.Read` at every token refresh, so Microsoft
-refuses its writes even if more was once granted ([F66](../limitations/F66.md)).
+refuses its writes even if more was once granted ([F66](../limitations/F66.md)). An account whose
+grant has the consent to reach all files asks the same with `.All`: `Files.Read.All` read-only,
+`Files.ReadWrite.All` read-write, never more than was granted
+([account-drives.md](account-drives.md) §4.3).
 
 For the folder, the mode is two facts with one owner each:
 

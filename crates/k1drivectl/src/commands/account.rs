@@ -7,8 +7,8 @@ use k1drivectl::text::accounts::{account_list_text, device_code_text, removed_te
 use k1drivectl::text::formats::warning_text;
 use k1drivectl::text::refusals::{explain_account_error, explain_sync_error, AccountAction, Context, SyncAction};
 use k1drivectl::text::status::{
-    decide_read_only_asked, mode_shown_text, read_only_asked_text, registration_shown_text, ALREADY_ON_REGISTRATION,
-    REGISTRATION_CHANGED, SWITCH_CANCELLED,
+    consent_not_asked_text, decide_read_only_asked, mode_shown_text, read_only_asked_text, registration_shown_text,
+    ALREADY_ON_REGISTRATION, CONSENT_GIVEN, REGISTRATION_CHANGED, SWITCH_CANCELLED,
 };
 
 use k1drive_text::CloudService;
@@ -25,6 +25,7 @@ pub(crate) async fn account(daemon: &Daemon, option: Option<&str>, command: Acco
         AccountCmd::Mode { mode, force, device_code } => {
             return account_mode(daemon, option, mode.as_deref(), force, device_code).await;
         }
+        AccountCmd::Consent { device_code } => return account_consent(daemon, option, device_code).await,
         AccountCmd::AppRegistration { client_id, tenant, k1drive, device_code } => {
             let asked = match (client_id, k1drive) {
                 (Some(client_id), _) => Some((client_id, tenant.unwrap_or_default())),
@@ -161,6 +162,60 @@ fn read_write_sign_in_page(label: &str, url: &str, service: CloudService) -> Str
             "To allow K1Drive to change the files of {label} in {name}, sign in on the {company} \
              sign-in page. Open this address in a browser:\n\n  {url}\n\n"
         )
+    }
+}
+
+/// `account consent` (`docs/design/account-drives.md` §4.5): asks for the chosen account's consent
+/// to reach all files, opening the sign-in the daemon answers with as `login` does — with
+/// `device_code`, a sign-in on any device — and waits until the consent is given or the account
+/// says why it is not. Where none is needed, says so and changes nothing.
+async fn account_consent(daemon: &Daemon, option: Option<&str>, device_code: bool) -> anyhow::Result<()> {
+    let chosen = daemon.chosen(option).await?;
+    let (label, tag, prefix, service) = (chosen.account.label.clone(), chosen.tag(), chosen.prefix(), chosen.account.service);
+    // Uncached: the wait polls `AllFilesConsent` and `LastError` directly.
+    let proxy = AccountProxy::builder(&daemon.connection)
+        .path(chosen.account.path.clone())?
+        .cache_properties(zbus::proxy::CacheProperties::No)
+        .build()
+        .await?;
+    let explain = |e: zbus::Error| anyhow!(explain_account_error(AccountAction::AllFilesConsent(&label, &prefix), &e));
+    let to = format!("To allow K1Drive to reach the files shared with {label} and its organization's libraries");
+    // The sign-in the consent needs, if it needs one: what the person is told to do, and how
+    // long the command waits.
+    let sign_in = if device_code {
+        let (code, address, expires_in) = proxy.begin_all_files_consent_with_device_code().await.map_err(explain)?;
+        (!code.is_empty()).then(|| (device_code_text(&to, &code, &address, expires_in), device_code_wait(expires_in)))
+    } else {
+        let url = proxy.begin_all_files_consent().await.map_err(explain)?;
+        (!url.is_empty()).then(|| (consent_sign_in_page(&to, &url, service), SIGN_IN_WAIT))
+    };
+    let Some((told, wait)) = sign_in else {
+        print!("{}", consent_not_asked_text(&tag, &proxy.all_files_consent().await?));
+        return Ok(());
+    };
+    print!("{told}");
+    tokio::select! {
+        result = tokio::time::timeout(wait, wait::wait_for_all_files_consent(&proxy)) => {
+            result.context("timed out")??;
+        }
+        _ = tokio::signal::ctrl_c() => {
+            proxy.cancel_sign_in().await?;
+            bail!("cancelled; nothing changed for {label}");
+        }
+    }
+    println!("{tag}{CONSENT_GIVEN}");
+    Ok(())
+}
+
+/// What `account consent` prints for its sign-in in the browser at `url`, `to` saying what it is
+/// for; the page is opened in the browser here too when one is ([`open_browser`]).
+fn consent_sign_in_page(to: &str, url: &str, service: CloudService) -> String {
+    let company = service.company();
+    if open_browser() {
+        spawn_browser(url);
+        format!("Opening the {company} sign-in page in your browser. {to}, sign in there. If it does not open, visit:\n\n  {url}\n\n")
+    } else {
+        format!("{to}, sign in on the {company} sign-in page. Open this address in a browser:\n\n  {url}\n\n")
     }
 }
 

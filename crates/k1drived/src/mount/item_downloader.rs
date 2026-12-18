@@ -711,7 +711,7 @@ impl ItemDownloader {
         // A large file that nothing waits to open (a pinned one) goes in parallel parts,
         // the slot held here being its first stream's.
         let split = (class != Class::Open && Size::of(size) == Size::Large).then(|| Split::new(Arc::clone(&self.pool), Arc::clone(&self.split_download_share)));
-        let downloaded = download_staged(&staged, file.cloud_item.item_id.as_str(), size, &tracked, split.as_ref()).await;
+        let downloaded = download_staged(&staged, &file.cloud_item, size, &tracked, split.as_ref()).await;
         let refusal = source.find_refusal();
         let downloaded = match downloaded {
             Ok(downloaded) => downloaded,

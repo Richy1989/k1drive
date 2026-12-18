@@ -173,6 +173,7 @@ impl Answers {
             }
             CloudStep::SendFileRemoval { item } => store.item_store().commit_send_file_removal(item)?,
             CloudStep::SendDirectoryRemoval { item, below } => store.item_store().commit_send_directory_removal(item, below)?,
+            CloudStep::SendShortcutRemoval { item } => store.item_store().commit_send_shortcut_removal(item)?,
         };
         Ok(StandInAnswer::Committed(committed))
     }

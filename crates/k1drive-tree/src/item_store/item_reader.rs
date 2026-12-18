@@ -52,6 +52,7 @@ use super::item_row::{self, item_from, left_here, name_value, CONTENT_COLUMNS, I
 use super::{find_folder_visibility, find_path, is_ignored, list_rows_up_in_cloud, refuse};
 use crate::model::{FolderVisibility, Item, ItemKind, LocalItemId, CloudItemId, CloudItemReference, Placement, SkipReason};
 use crate::step_memory::find_mismatched_item;
+use crate::listing_root::{ListingRoot, Shortcut};
 use crate::{FoldedName, ListingUnderWay, Store, TreeError, TreeStore, MAX_CHAIN};
 
 /// SQL for "the row's own placement says the folder cannot show the item". The index
@@ -303,10 +304,44 @@ impl ItemReader<'_> {
         item_row::list_children_with_folded_name(self.conn(), directory, name)
     }
 
-    /// The listing the store was given the beginning of and not the end. Called for the
-    /// folder's "listing" state on the bus.
-    pub fn find_listing_under_way(&self) -> Result<Option<ListingUnderWay>, TreeError> {
-        ListingUnderWay::find(self.conn())
+    /// The listing of `root` the store was given the beginning of and not the end. Called
+    /// for the folder's "listing" state on the bus, and by the listing cycle of the root.
+    pub fn find_listing_under_way(&self, root: ListingRoot) -> Result<Option<ListingUnderWay>, TreeError> {
+        ListingUnderWay::find(self.conn(), root)
+    }
+
+    /// The roots whose listing is under way, the drive's first: what a plan's item waits for
+    /// is its own root's (`SyncPlanInput::listings_under_way`).
+    pub fn list_roots_under_way(&self) -> Result<Vec<ListingRoot>, TreeError> {
+        super::cloud_versions::list_roots_under_way(self.conn())
+    }
+
+    /// Every shortcut's row with its target: the listings of the shortcuts are of these.
+    pub fn list_shortcuts(&self) -> Result<Vec<Shortcut>, TreeError> {
+        item_row::list_shortcuts(self.conn())
+    }
+
+    /// The shortcuts whose first listing has not ended: those with no change cursor. A full
+    /// listing under way has none either, which the plan waits for all the same.
+    pub fn list_shortcuts_not_listed(&self) -> Result<Vec<LocalItemId>, TreeError> {
+        let mut not_listed = Vec::new();
+        for shortcut in self.list_shortcuts()? {
+            if super::find_change_cursor(self.conn(), ListingRoot::Shortcut(shortcut.shortcut))?.is_none() {
+                not_listed.push(shortcut.shortcut);
+            }
+        }
+        Ok(not_listed)
+    }
+
+    /// The root `item` is listed by (`crate::listing_root`): the drive's for an id with no row.
+    pub fn find_listing_root(&self, item: LocalItemId) -> Result<ListingRoot, TreeError> {
+        item_row::find_listing_root(self.conn(), item)
+    }
+
+    /// The root of what is in `directory`: the directory's own when it is a shortcut's row,
+    /// else the one the directory is in. The mount's, for a change made in a directory.
+    pub fn find_listing_root_within(&self, directory: LocalItemId) -> Result<ListingRoot, TreeError> {
+        item_row::find_listing_root_within(self.conn(), directory)
     }
 }
 
@@ -530,11 +565,11 @@ impl ItemReader<'_> {
         Err(refuse(format!("the directories item {item} was agreed to be below do not end at one the folder shows")))
     }
 
-    /// Whether a full listing was asked for and has not begun
+    /// Whether a full listing of `root` was asked for and has not begun
     /// ([`ItemStore::request_full_listing`](super::ItemStore::request_full_listing)).
     /// Called by the listing cycle when it decides how to begin.
-    pub fn is_full_listing_requested(&self) -> Result<bool, TreeError> {
-        super::full_listing_request::is_full_listing_requested(self.conn())
+    pub fn is_full_listing_requested(&self, root: ListingRoot) -> Result<bool, TreeError> {
+        super::full_listing_request::is_full_listing_requested(self.conn(), root)
     }
 }
 

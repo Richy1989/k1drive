@@ -11,6 +11,7 @@ use k1drive_onedrive::drive::DriveClient;
 
 use super::start_order::{start_folder_sync, FolderStartInput, KeptFolderParts, StandingSendingHolds, StartedFolder};
 use super::stop_order::stop_folder_sync;
+use crate::account::all_files_consent::AllFilesConsent;
 use crate::account::quota::Quota;
 use crate::cloud_drives::CloudDrives;
 use crate::cloud_service::DriveConnection;
@@ -38,7 +39,7 @@ pub(crate) fn make_start_input(fixture: &ItemFixture, client: DriveClient) -> Fo
 
 /// As [`make_start_input`], over the drive of `connection`, of any service.
 pub(crate) fn make_start_input_over(fixture: &ItemFixture, connection: DriveConnection) -> FolderStartInput {
-    let drives = CloudDrives::new(connection.open());
+    let drives = CloudDrives::of_connection(&connection);
     FolderStartInput {
         root: SyncRoot { path: fixture.folder(), root_id: ROOT_CLOUD_ID.into() },
         tree_db: fixture.store_path.clone(),
@@ -65,6 +66,7 @@ pub(crate) fn make_start_input_over(fixture: &ItemFixture, connection: DriveConn
         running: Arc::new(Running::default()),
         thumbnail_cache: None,
         standing_holds: StandingSendingHolds::default(),
+        all_files_consent: AllFilesConsent::NotNeeded,
         clock: fixture.clock(),
         wanted: Mode::ReadWrite,
         take_down_report: fixture.take_down_report(),
@@ -81,6 +83,7 @@ pub(super) fn make_kept_parts(fixture: &ItemFixture) -> KeptFolderParts {
         store: fixture.store.clone(),
         mount: fixture.build_mount(),
         sync_plan_wake: Arc::clone(&fixture.sync_plan_wake),
+        shortcut_states: Arc::clone(&fixture.shortcut_states),
         running_steps: Arc::clone(&fixture.running_steps),
         published_plan: Arc::clone(&fixture.published_plan),
         drive_id: fixture.drive_id(),

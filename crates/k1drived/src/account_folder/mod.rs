@@ -192,7 +192,7 @@ impl SyncService {
         let shown = state.clone();
         pool.set_observer(Arc::new(move |throughput| shown.set_throughput(throughput)));
         pool.set_limits(wiring.transfers.ceiling, wiring.transfers.large);
-        let drives = wiring.cloud.as_ref().map(|cloud| crate::cloud_drives::CloudDrives::new(cloud.connection.open()));
+        let drives = wiring.cloud.as_ref().map(|cloud| crate::cloud_drives::CloudDrives::of_connection(&cloud.connection));
         let report = Report::new(state.clone());
         let published_folder = watch::Sender::new(PublishedFolder::default());
         let restore_requests = Arc::new(crate::sync_parts::restore_requests::RestoreRequests::new());

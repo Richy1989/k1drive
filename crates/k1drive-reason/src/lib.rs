@@ -137,6 +137,15 @@ pub enum Reason {
     /// With no sizes it is only the key every such reason is summed under
     /// (`NotUploadedSummary()`), which no row holds.
     TooBig(Option<(u64, u64)>),
+    /// In a folder shared with the account to view only: sent if the owner gives Edit back
+    /// (`docs/design/shared-folders.md` §3.6).
+    SharedReadOnly,
+    /// In a folder shared with the account, which a work or school account may not reach
+    /// before it allows access to all files (`docs/design/shared-folders.md` §3.10).
+    NotGranted,
+    /// The drive of the owner of a folder shared with the account is full: a failed try,
+    /// tried again (`docs/design/shared-folders.md` §3.5).
+    OwnerFull,
     /// A string no variant spells: kept and written back as it is.
     Other(String),
 }
@@ -148,7 +157,7 @@ const TOO_BIG_KEY: &str = "too-big";
 
 impl Reason {
     /// Every variant but [`Reason::Other`], those with a detail without it.
-    pub const ALL: [Reason; 30] = [
+    pub const ALL: [Reason; 33] = [
         Self::OpenForWriting,
         Self::NameCharacters,
         Self::NameSpaces,
@@ -179,6 +188,9 @@ impl Reason {
         Self::Failed,
         Self::WaitingForSpace,
         Self::TooBig(None),
+        Self::SharedReadOnly,
+        Self::NotGranted,
+        Self::OwnerFull,
     ];
 
     /// The stored spelling of the reason without its detail: what it is
@@ -216,6 +228,9 @@ impl Reason {
             Self::Failed => "upload-error",
             Self::WaitingForSpace => "waiting-for-space",
             Self::TooBig(_) => TOO_BIG_KEY,
+            Self::SharedReadOnly => "shared-read-only",
+            Self::NotGranted => "not-granted",
+            Self::OwnerFull => "owner-full",
             Self::Other(stored) => key_of(stored),
         }
     }
@@ -272,7 +287,7 @@ impl Reason {
     /// `upload_queue::decide_group`). `None` for a string in no table.
     pub fn group(&self) -> Option<Group> {
         Some(match self {
-            Self::Quota | Self::WaitingForSpace | Self::TooBig(_) | Self::Forbidden => Group::OneAction,
+            Self::Quota | Self::WaitingForSpace | Self::TooBig(_) | Self::Forbidden | Self::NotGranted => Group::OneAction,
             Self::NameCharacters | Self::NameSpaces | Self::NameReserved | Self::NameNotUtf8 | Self::TooLarge | Self::Refused(_) => {
                 Group::PerFile
             }
@@ -297,7 +312,9 @@ impl Reason {
             | Self::NameHeld
             | Self::ChangedAgain
             | Self::SessionEnded
-            | Self::NotAllowed(_) => Group::Waiting,
+            | Self::NotAllowed(_)
+            | Self::SharedReadOnly
+            | Self::OwnerFull => Group::Waiting,
             Self::Other(stored) => return known_group(key_of(stored)),
         })
     }

@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 
 use super::*;
+use crate::ListingRoot;
 
 /// A file is made at the place a file was removed from, while that
 /// removal is being sent, and takes its binding. What the cloud confirmed — the item is
@@ -138,7 +139,7 @@ fn the_removal_of_a_directory_is_not_sent_while_a_request_not_settled_sends_into
     assert!(can_be_sent(&mut store, &[inside], &[]), "and what is removed with it");
     assert!(can_be_sent(&mut store, &[directory, inside, kept], &[kept]), "what is said of an item elsewhere holds nothing");
     assert!(!can_be_sent(&mut store, &[directory, inside], &[directory]), "its own request sends nothing into it: another one does");
-    let listing = store.item_store().begin_delta_listing().unwrap();
+    let listing = store.item_store().begin_delta_listing(ListingRoot::Drive).unwrap();
     assert!(!can_be_sent(&mut store, &[], &[]), "a listing is under way");
     store.item_store().write_listed_changes(listing.id, &[], listing.began_at_count, &crate::ChangePageEnd::UpToDate("link".into())).unwrap();
     assert!(can_be_sent(&mut store, &[], &[]));
@@ -152,7 +153,7 @@ fn the_removal_of_a_directory_is_not_sent_while_a_request_not_settled_sends_into
 fn a_page_fetched_before_a_directory_removal_was_confirmed_puts_nothing_into_the_directory() {
     let (mut store, [directory, inside, kept]) = store_of_removed_directory();
     let (planned_from, below) = (versions(&mut store, directory), [versions(&mut store, inside)]);
-    let listing = store.item_store().begin_delta_listing().unwrap();
+    let listing = store.item_store().begin_delta_listing(ListingRoot::Drive).unwrap();
     assert_eq!(store.item_store().commit_send_directory_removal(&planned_from, &below).unwrap(), StepCommitOutcome::Written);
     let page = [listed_file("N", "D", "new.txt", (4, "h-N"), "e-N"), listed_file("G", "D", "g", (3, "h-G"), "e-G2"), listed_file("F", "D", "f", (3, "h-F"), "e-F")];
     let outcome = store.item_store().write_listed_changes(listing.id, &page, listing.began_at_count, &crate::ChangePageEnd::UpToDate("link".into())).unwrap();
@@ -247,4 +248,46 @@ fn the_removal_of_a_directory_is_planned_asked_and_committed_with_a_file_whose_c
     assert_eq!(store.item_store().commit_send_directory_removal(&planned_from, &below).unwrap(), StepCommitOutcome::Written);
     assert!(is_binding_alone(&bound(&mut store, "D")) && is_binding_alone(&bound(&mut store, "F")));
     assert_eq!(find_broken_rule(&store.item_store().list_items().unwrap(), false), None);
+}
+
+/// The shortcut `S`, shown at `shared`, to the folder `T` of the other drive, in which the
+/// folder shows the file `A`, and below it the directory `B` the folder never showed; both
+/// the shortcut and the file are removed here. The ids of the shortcut, `A` and `B`.
+fn store_of_removed_shortcut() -> (TreeStore, [LocalItemId; 3]) {
+    use crate::item_store::tests::listed_drive::{in_other_drive, listed_shortcut, other_reference};
+    let mut store = store_with_listed_root();
+    write_listing_of_changes(&mut store, &[listed_shortcut("S", "R", "shared", "T")]);
+    let shortcut = crate::item_store::tests::shown_items::show(&mut store, "S");
+    let listing = store.item_store().begin_full_listing(ListingRoot::Shortcut(shortcut)).unwrap();
+    let page = [in_other_drive(listed_file("A", "T", "a", (3, "h-a"), "e-A")), in_other_drive(listed_directory("B", "T", "b", "e-B"))];
+    store.item_store().write_listed_changes(listing.id, &page, listing.began_at_count, &crate::ChangePageEnd::UpToDate("folder-link".into())).unwrap();
+    let [file, never_shown] = ["A", "B"].map(|item_id| store.item_store().find_bound_item(&other_reference(item_id)).unwrap().unwrap().local_item_id);
+    let shown = versions(&mut store, file);
+    assert_eq!(store.item_store().commit_show_item(&shown, false).unwrap(), StepCommitOutcome::Written);
+    for removed in [file, shortcut] {
+        store.item_store().apply(&LocalVersionChange::Removed { item: removed }).unwrap();
+    }
+    (store, [shortcut, file, never_shown])
+}
+
+/// The removal of a shortcut, confirmed: the shortcut's row and every row below it are left
+/// with their binding alone, under one stamp, and its listing goes with its target; the folder
+/// showing nothing below it is what the commit asks, and a row that is no shortcut's is refused.
+#[test]
+fn the_removal_of_a_shortcut_forgets_what_is_below_it() {
+    let (mut store, [shortcut, file, never_shown]) = store_of_removed_shortcut();
+    let planned_from = versions(&mut store, shortcut);
+    assert_eq!(store.item_store().commit_send_shortcut_removal(&planned_from).unwrap(), StepCommitOutcome::Written);
+    let rows = [shortcut, file, never_shown].map(|item| row(&mut store, item));
+    assert!(rows.iter().all(is_binding_alone), "{rows:?}");
+    assert!(rows.iter().all(|row| row.confirmed_at_count == rows[0].confirmed_at_count && row.confirmed_at_count > 0));
+    assert_eq!(rows[0].shortcut_target, None);
+    assert_eq!(store.change_cursor(ListingRoot::Shortcut(shortcut)).unwrap(), None, "its listing went with its target");
+    assert_eq!(find_broken_rule(&store.item_store().list_items().unwrap(), false), None);
+    assert!(is_left_unwritten(&mut store, |items| items.commit_send_shortcut_removal(&planned_from)), "a second time, the rows changed");
+
+    // A directory that is no shortcut's is refused.
+    let (mut store, [directory, ..]) = store_of_removed_directory();
+    let directory_versions = versions(&mut store, directory);
+    assert!(crate::item_store::tests::is_refused(store.item_store().commit_send_shortcut_removal(&directory_versions)));
 }

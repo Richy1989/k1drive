@@ -192,6 +192,12 @@ impl ItemWriteOperations {
     /// store's thread nor the one reading thread the plan and the bus share.
     pub(in crate::mount) fn find_file_to_fill(&self, node: LocalItemId, new_size: Option<u64>) -> Result<FileToFill, Errno> {
         self.access_mode_switch.check_read_write()?;
+        self.check_root_writable(|| {
+            self.read_connections.read(|reader| reader.find_listing_root(node)).map_err(|error| {
+                tracing::warn!("the folder of a file to be written could not be read: {error}");
+                Errno::EIO
+            })
+        })?;
         let row = self.read_connections.read(|reader| reader.find_item(node)).map_err(|error| {
             tracing::warn!("the row of a file to be written could not be read: {error}");
             Errno::EIO
@@ -282,6 +288,7 @@ impl ItemWriteOperations {
     /// `is_overwritten`: the file is to be cut to nothing, and nothing of it is needed.
     fn open_writer(&self, node: LocalItemId, is_overwritten: bool) -> Result<OpenedWriter, Errno> {
         self.access_mode_switch.check_read_write()?;
+        self.check_item_writable(node)?;
         let file = self.read_shown_file(node)?;
         let rank = match self.item_handles.is_open_for_writing(node) {
             true => WriterRank::Later,
@@ -369,6 +376,7 @@ impl ItemWriteOperations {
     /// take-down. The attributes after it are the caller's to read, as getattr does.
     pub(in crate::mount) fn truncate(&self, node: LocalItemId, fh: Option<Fh>, size: u64) -> Result<(), Errno> {
         self.access_mode_switch.check_read_write()?;
+        self.check_item_writable(node)?;
         if let Some((written, backing_file)) = self.find_writer(node, fh) {
             backing_file.set_len(size).map_err(|error| to_errno(&error))?;
             self.item_handles.mark_written(written);
@@ -400,6 +408,7 @@ impl ItemWriteOperations {
     /// the caller's to read.
     pub(in crate::mount) fn set_executable_bit(&self, node: LocalItemId, is_executable: bool) -> Result<(), Errno> {
         self.access_mode_switch.check_read_write()?;
+        self.check_item_writable(node)?;
         self.run_store_job("the executable bit of a file could not be written", move |store| {
             let mut items = store.item_store();
             match items.find_item(node)? {
@@ -420,6 +429,7 @@ impl ItemWriteOperations {
     /// says). The attributes after it are the caller's to read.
     pub(in crate::mount) fn set_modified_time(&self, node: LocalItemId, fh: Option<Fh>, mtime: i64, mtime_nsec: u32) -> Result<(), Errno> {
         self.access_mode_switch.check_read_write()?;
+        self.check_item_writable(node)?;
         let time = to_system_time(mtime, mtime_nsec);
         if let Some((written, backing_file)) = self.find_writer(node, fh) {
             placeholder::set_mtime(&backing_file, time).map_err(|error| to_errno(&error))?;

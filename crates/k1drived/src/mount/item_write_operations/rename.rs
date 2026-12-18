@@ -264,6 +264,7 @@ impl ItemWriteOperations {
     /// Called by the kernel's rename, on the write-operation thread.
     pub(in crate::mount) fn rename(&self, directory: LocalItemId, name: &OsStr, new_directory: LocalItemId, new_name: &OsStr, mode: RenameMode) -> Result<(), Errno> {
         self.access_mode_switch.check_read_write()?;
+        self.check_rename_roots(directory, new_directory)?;
         let case = self.read_rename_case(directory, name, new_directory, new_name, mode)?;
         let decision = decide_rename(&case);
         // An errno says nothing of why, and the folder shows nothing at the name: what holds it in the cloud is said to the user.

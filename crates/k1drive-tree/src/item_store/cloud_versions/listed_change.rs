@@ -7,7 +7,7 @@ use crate::model::{ItemTag};
 use std::ffi::OsString;
 
 use super::listing_under_way::LeftToReadAgain;
-use crate::model::{ContentVersion, Item, ItemKind, LocalItemId, Placement};
+use crate::model::{CloudItemReference, ContentVersion, Item, ItemKind, LocalItemId, Placement};
 
 /// What became of one change of a listing given to the store
 /// ([`ItemStore::write_listed_changes`](crate::ItemStore::write_listed_changes)).
@@ -47,6 +47,10 @@ pub enum ListedChangeRefusal {
     /// The id the listing gives as the root's is that of a file, or of an item the folder
     /// shows: such a row is not the root.
     RootIdOfAnotherItem,
+    /// A shortcut's listing names a drive's root: what it lists is in its target.
+    RootOutsideTarget,
+    /// A shortcut's listing names an item of another drive than its target's.
+    OtherDrive,
 }
 
 /// What a listing says the cloud has of one item that is not the root, in the store's own
@@ -66,6 +70,8 @@ pub(super) struct ListedItem {
     pub(super) placement: Placement,
     /// The web link extension `name` ends with, of a web link (`CloudItemState::web_link_extension`).
     pub(super) web_link_extension: Option<String>,
+    /// The folder of another drive a shortcut points to, of a directory (`CloudItemState::shortcut_target`).
+    pub(super) shortcut_target: Option<CloudItemReference>,
 }
 
 /// Whether what a page says `item` is — a version with the item tag `listed_item_tag` — may be

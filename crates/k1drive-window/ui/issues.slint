@@ -173,6 +173,15 @@ export component IssuesPage inherits Rectangle {
                     description: "The full list: k1drivectl sync conflicts";
                 }
             }
+            if Store.unreadable-shared.length > 0: FormHeader {
+                title: "Shared Folders That Can't Sync";
+            }
+            if Store.unreadable-shared.length > 0: FormCard {
+                for item in Store.unreadable-shared: FormTextRow {
+                    text: item.path;
+                    description: item.why;
+                }
+            }
             skipped-anchor := Rectangle {
                 height: 0;
             }

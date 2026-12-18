@@ -8,7 +8,7 @@ use std::path::Path;
 use rusqlite::Connection;
 
 use crate::step_memory::schema as step_memory_schema;
-use crate::item_store::{counts_below_schema, own_upload_contents_schema, place_change_records_schema, thumbnail_marks_schema, left_here, COUNTS_BELOW_COLUMNS, unsent, unsent_columns, BINDING_ALONE, CHANGED_IN_CLOUD, HAS_THUMBNAIL_TYPE, NOT_PLACED, SHOWN_AGAINST_PLACEMENT};
+use crate::item_store::{counts_below_schema, own_upload_contents_schema, place_change_records_schema, shortcut_listings_schema, thumbnail_marks_schema, left_here, COUNTS_BELOW_COLUMNS, unsent, unsent_columns, BINDING_ALONE, CHANGED_IN_CLOUD, HAS_THUMBNAIL_TYPE, NOT_PLACED, SHOWN_AGAINST_PLACEMENT};
 use crate::model::{ItemKind, LocalItemId, NOT_ON_DISK, ON_DISK, PLACED};
 use crate::{meta, TreeError, TreeStore};
 
@@ -26,7 +26,7 @@ pub use old_store::{decide_old_store, find_stored_version, OldStoreDecision, Sto
 /// A change of what a table holds, a column, an index, a trigger or a
 /// stored word is a new version and a new step: nothing is added to a store
 /// outside one.
-pub const SCHEMA_VERSION: &str = "35";
+pub const SCHEMA_VERSION: &str = "36";
 
 /// The columns version 35 added, each with its table, as the table is made with it and as
 /// a store of a version before is given it (`old_store`): of `items`, the duplicate number
@@ -39,11 +39,28 @@ pub(crate) const COLUMNS_OF_35: [(&str, &str); 3] = [
     ("request_records", "requested_item_id TEXT"),
 ];
 
-/// The columns of [`COLUMNS_OF_35`] of `table`, as they stand in its `CREATE TABLE`: after
-/// its last column and on its line, where SQLite writes a column a store was given.
-pub(crate) fn columns_of_35(table: &str) -> String {
-    COLUMNS_OF_35.iter().filter(|(of, _)| *of == table).map(|(_, column)| format!(", {column}")).collect()
+/// The columns version 36 added to `items`, as the table is made with them and as a store of
+/// a version before is given them (`old_store`): the target of a shortcut's row, the folder of
+/// another drive it points to (`docs/design/shared-folders.md` §3.3). Both or neither, neither
+/// the empty text, and only on the row of a directory the cloud has.
+pub(crate) const COLUMNS_OF_36: [(&str, &str); 2] = [
+    ("items", "target_drive_id TEXT CHECK (target_drive_id IS NULL OR (target_drive_id != '' AND kind = 'directory' AND cloud_parent_id IS NOT NULL))"),
+    ("items", "target_item_id TEXT CHECK ((target_item_id IS NULL) = (target_drive_id IS NULL) AND target_item_id IS NOT '')"),
+];
+
+/// The columns of `added` of `table`, as they stand in its `CREATE TABLE`: after its last
+/// column and on its line, where SQLite writes a column a store was given.
+pub(crate) fn added_columns(added: &[(&str, &str)], table: &str) -> String {
+    added.iter().filter(|(of, _)| *of == table).map(|(_, column)| format!(", {column}")).collect()
 }
+
+/// The index of the rows of shortcuts, by their targets: made with the schema, and by version
+/// 36's step (`old_store`).
+pub(crate) const SHORTCUT_INDEX: &str = "CREATE INDEX items_shortcut ON items(target_drive_id, target_item_id) WHERE target_item_id IS NOT NULL;";
+
+/// The table of the pins, by the binding a pin follows: made with the schema, and by version
+/// 36's step (`old_store`), which gives each pin the drive of its binding.
+pub(crate) const PINS_TABLE: &str = "CREATE TABLE pins (drive_id TEXT NOT NULL, id TEXT NOT NULL, is_kept INTEGER NOT NULL DEFAULT 1, PRIMARY KEY (drive_id, id));";
 
 /// Every table and index of a store at [`SCHEMA_VERSION`]: what a new store
 /// is created with.
@@ -81,6 +98,8 @@ pub(crate) fn columns_of_35(table: &str) -> String {
 ///   count of confirmations at which the cloud last confirmed something of the row (0: never), the
 ///   stamp of the guard against an outdated listing; `seen_in_full_listing` the id of the full
 ///   listing that last listed the item ([`crate::item_store`]'s `cloud_versions`).
+///   `target_drive_id` and `target_item_id` are the target of a shortcut's row, written with its
+///   cloud version and taken with it ([`COLUMNS_OF_36`]); `items_shortcut` holds those rows.
 ///   `items_changed_in_cloud` holds the rows whose cloud place or content is not the synced one, a
 ///   content's time left out, `items_binding_alone` those that are a binding and nothing else, by
 ///   their stamp, and `items_seen_in_full_listing` what the cloud has, by the full listing that saw
@@ -133,9 +152,11 @@ pub(crate) fn columns_of_35(table: &str) -> String {
 ///   for, and whether one was written, by local item id, and the trigger
 ///   `thumbnail_marks_item_gone` that takes it with the item's row ([`crate::item_store`]'s
 ///   `thumbnail_marks`, which has its schema).
-/// - `pins`: the items that carry a mark of their own, by the cloud item id
+/// - `pins`: the items that carry a mark of their own, by the binding, drive and item id
 ///   ([`crate::item_store`]'s `item_pins`): a pin (`is_kept` 1), or an exception from the
 ///   pin of a directory above (`is_kept` 0).
+/// - `shortcut_listings`: each shortcut's listing under way and change cursor
+///   ([`crate::item_store`]'s `shortcut_listings`, which has its schema).
 /// - `meta` keeps, beside what is named above, `full_listing_requested` while a full
 ///   listing was asked for and has not begun.
 fn schema() -> String {
@@ -171,7 +192,7 @@ fn schema() -> String {
              seen_in_full_listing INTEGER NOT NULL DEFAULT 0,
              unsent_since INTEGER,
              is_executable INTEGER NOT NULL DEFAULT 0,
-             {counts_below_columns}{columns_of_35},
+             {counts_below_columns}{columns_of_35}{columns_of_36},
              CHECK (kind IN ('{file}', '{directory}')),
              CHECK ((cloud_drive_id IS NULL) = (cloud_item_id IS NULL)),
              CHECK (cloud_drive_id != '' AND cloud_item_id != ''),
@@ -200,6 +221,7 @@ fn schema() -> String {
          CREATE INDEX items_unsent ON items(unsent_since) WHERE unsent_since IS NOT NULL AND NOT {left_here};
          CREATE INDEX items_not_placed ON items(local_item_id) WHERE {not_placed};
          CREATE INDEX items_thumbnail_type ON items(local_item_id) WHERE {has_thumbnail_type};
+         {shortcut_index}
          CREATE TRIGGER items_parent_kept BEFORE DELETE ON items
              WHEN OLD.local_item_id = {root}
                OR EXISTS (SELECT 1 FROM items WHERE local_parent_id = OLD.local_item_id)
@@ -218,7 +240,8 @@ fn schema() -> String {
          {place_change_records}
          {own_upload_contents}
          {thumbnail_marks}
-         CREATE TABLE pins (id TEXT PRIMARY KEY, is_kept INTEGER NOT NULL DEFAULT 1);
+         {shortcut_listings}
+         {pins}
          CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
          INSERT INTO meta (key, value) VALUES ('{last_unsent_since}', '0');
          CREATE TRIGGER items_unsent_since_insert AFTER INSERT ON items
@@ -234,7 +257,11 @@ fn schema() -> String {
                                 path TEXT NOT NULL, detail TEXT NOT NULL);
          CREATE TABLE conflicts (kept_copy TEXT PRIMARY KEY, at INTEGER NOT NULL, original TEXT NOT NULL);",
         counts_below_columns = COUNTS_BELOW_COLUMNS.map(|(_, column)| column).join(", "),
-        columns_of_35 = columns_of_35("items"),
+        columns_of_35 = added_columns(&COLUMNS_OF_35, "items"),
+        columns_of_36 = added_columns(&COLUMNS_OF_36, "items"),
+        shortcut_index = SHORTCUT_INDEX,
+        shortcut_listings = shortcut_listings_schema(),
+        pins = PINS_TABLE,
         counts_below = counts_below_schema(),
         step_memory = step_memory_schema(),
         place_change_records = place_change_records_schema(),

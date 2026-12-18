@@ -148,7 +148,7 @@ fn leaves_its_name(items: &PlanItems<'_>, holder: &Item, decision: Option<&ItemD
     match decision {
         Some(ItemDecision::Step(SyncStep::Cloud(step))) => match step {
             CloudStep::SendMove { .. } => is_elsewhere_here,
-            CloudStep::SendFileRemoval { .. } | CloudStep::SendDirectoryRemoval { .. } => true,
+            CloudStep::SendFileRemoval { .. } | CloudStep::SendDirectoryRemoval { .. } | CloudStep::SendShortcutRemoval { .. } => true,
             CloudStep::MakeDirectory { .. } | CloudStep::SendNewFile { .. } | CloudStep::SendContent { .. } => false,
         },
         Some(ItemDecision::Wait(reason)) => match SideChange::of_local(holder) {

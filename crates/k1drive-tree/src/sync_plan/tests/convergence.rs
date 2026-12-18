@@ -179,7 +179,7 @@ impl World {
             self.run_step(&step)?;
             self.facts.items_with_running_step.remove(&step.local_item_id());
             self.facts.destinations_of_running_steps = self.running_steps.iter().filter_map(|(step, _)| Self::destination_of(&mut self.store, step)).collect();
-            if let Some(rule) = find_broken_rule(&rows(&mut self.store), self.store.item_store().find_listing_under_way().unwrap().is_some()).or_else(|| find_counts_below_not_kept(&mut self.store)) {
+            if let Some(rule) = find_broken_rule(&rows(&mut self.store), self.store.item_store().find_listing_under_way(ListingRoot::Drive).unwrap().is_some()).or_else(|| find_counts_below_not_kept(&mut self.store)) {
                 return Err(format!("after {step:?}, which ran for a while: {rule}"));
             }
         }
@@ -246,7 +246,7 @@ impl World {
                     StepOutcome::NameTaken if self.stand_in.names_answered_taken > 0 && self.expected_since_steps_ran.is_some() => {}
                     StepOutcome::NameTaken => return Err(format!("OneDrive answers that the name is taken, which the plan did not foresee: {step:?}")),
                 }
-                let is_listing_under_way = self.store.item_store().find_listing_under_way().unwrap().is_some();
+                let is_listing_under_way = self.store.item_store().find_listing_under_way(ListingRoot::Drive).unwrap().is_some();
                 if let Some(rule) = find_broken_rule(&rows(&mut self.store), is_listing_under_way).or_else(|| find_counts_below_not_kept(&mut self.store)) {
                     return Err(format!("after {step:?}: {rule}"));
                 }
@@ -380,7 +380,7 @@ impl World {
     fn change_and_converge_through_a_listing_of_two_pages(&mut self, here: usize, in_cloud: usize) -> Result<(), Failure> {
         let listed = self.make_changes(here, in_cloud);
         let (first, second) = listed.split_at(listed.len() / 2);
-        let listing = self.store.item_store().begin_delta_listing().unwrap();
+        let listing = self.store.item_store().begin_delta_listing(ListingRoot::Drive).unwrap();
         let outcome = self.store.item_store().write_listed_changes(listing.id, first, listing.began_at_count, &ChangePageEnd::NextPage("next".into())).unwrap();
         assert!(outcome.is_cursor_written());
         // What the plan can do meanwhile, it does; what it cannot judge yet waits, for the

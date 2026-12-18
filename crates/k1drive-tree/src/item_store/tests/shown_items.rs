@@ -9,13 +9,13 @@ use super::row_rules::find_broken_rule;
 use crate::item_store::counts_below::counted_anew;
 use crate::model::{ContentVersion, Item, LocalItemId};
 use crate::sync_plan::ItemVersions;
-use crate::{ChangePageEnd, StepCommitOutcome, TreeStore};
+use crate::{ChangePageEnd, ListingRoot, StepCommitOutcome, TreeStore};
 
 /// `store` knows its drive, `d1`, and a full listing told of the drive's root, `R`, and
 /// ended.
 pub(crate) fn write_listed_root(store: &mut TreeStore) {
     store.set_drive_id("d1").unwrap();
-    let listing = store.item_store().begin_full_listing().unwrap();
+    let listing = store.item_store().begin_full_listing(ListingRoot::Drive).unwrap();
     let outcome = store.item_store().write_listed_changes(listing.id, &[listed_root()], listing.began_at_count, &ChangePageEnd::UpToDate("link-0".into())).unwrap();
     assert!(outcome.is_cursor_written());
 }

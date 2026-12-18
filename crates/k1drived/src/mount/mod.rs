@@ -25,7 +25,7 @@
 //!   [`item_attributes`] and [`errno`]; what programs hold open is [`item_handles`]'.
 //! - A change a program makes: [`item_write_operations`], on the one
 //!   [`write_operation_thread`], while the [`access_mode_switch`] says the folder takes
-//!   changes.
+//!   changes and [`shortcut_writability`] the folder shared with the account it is made in.
 //! - A file that is not on disk: [`item_read_origin`] says where its bytes are read from,
 //!   [`item_range_fetcher`] fetches ranges ([`range_readers`] holds the files being read so),
 //!   [`item_downloader`] downloads a file whole, by [`item_download_states`], and
@@ -50,6 +50,7 @@ mod plain_folder;
 mod range_readers;
 mod stale_mount;
 mod upload_rules;
+mod shortcut_writability;
 mod write_operation_thread;
 mod item_announcements;
 mod fuse_connection;

@@ -209,3 +209,20 @@ fn every_kind_of_event_the_daemon_sends_has_its_words() {
         assert_ne!(what(kind.as_str(), CloudService::OneDrive), kind.as_str(), "History has no words for {kind:?}");
     }
 }
+
+/// Each shared folder by its name, whose and with what access; one that cannot sync with its
+/// line, a work or school account's pointing at Allow Access….
+#[test]
+fn a_shared_folder_says_whose_it_is_the_access_and_what_keeps_it_from_syncing() {
+    let mut list = list(Reason::UpToDate);
+    let shared = |path: &str, owner: &str, access: &str, state: &str| k1drive_dbus::rows::SharedFolder { path: path.into(), owner: owner.into(), access: access.into(), state: state.into() };
+    list.record_mut(PATH).unwrap().folder.shared_folders = vec![
+        shared("/home/u/OneDrive/Trips", "Ann", "write", "syncing"),
+        shared("/home/u/OneDrive/Plans", "", "unknown", "not-granted"),
+    ];
+    let rows = shared_rows(list.record(PATH));
+    assert_eq!((rows[0].name.as_str(), rows[0].description.as_str(), rows[0].line.as_str()), ("Trips", "Shared by Ann · Can edit", ""));
+    assert_eq!((rows[1].name.as_str(), rows[1].description.as_str()), ("Plans", "Shared with you"));
+    assert!(rows[1].line.contains("Allow Access…"), "{}", rows[1].line);
+    assert!(shared_rows(None).is_empty());
+}

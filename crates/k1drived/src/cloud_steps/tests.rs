@@ -440,6 +440,7 @@ async fn a_record_whose_request_never_left_goes_and_the_step_is_sent_again() {
             CloudStep::SendMove { parent, name, .. } => RecordedRequest::SendMove { parent: parent.clone(), name: name.clone() },
             CloudStep::SendFileRemoval { .. } => RecordedRequest::SendFileRemoval,
             CloudStep::SendDirectoryRemoval { .. } => RecordedRequest::SendDirectoryRemoval,
+            CloudStep::SendShortcutRemoval { .. } => RecordedRequest::SendShortcutRemoval,
         };
         let record = RequestRecord { item: step.item().local_item_id, cloud_item: step.item().cloud_item.clone(), request, sent_at: folder.fixture.now.load(Ordering::SeqCst) };
         folder.fixture.write_rows(move |store| store.step_memory().remember_request_record(&record));
@@ -626,16 +627,32 @@ async fn a_step_about_a_drive_the_folder_opened_goes_to_it_and_nothing_moves_acr
 
     let (folder, step) = stage(StagedStep::MakeDirectory).await;
     let CloudStep::MakeDirectory { item, name, .. } = step else { unreachable!() };
-    folder.steps.cloud.drives.open(&crate::cloud_service::DriveConnection::new(folder.graph.client()), other.clone()).expect("OneDrive opens a drive by its id");
+    folder.steps.cloud.drives.open_with(&crate::cloud_service::DriveConnection::new(folder.graph.client()), &other).expect("OneDrive opens a drive by its id");
     folder.run(CloudStep::MakeDirectory { item, parent: in_other.clone(), name }).await;
     assert_eq!((folder.count("POST", "drives/b!D1/items/R/children"), folder.count("POST", "me/drive")), (1, 0));
 
     let (folder, step) = stage(StagedStep::SendMove).await;
     let CloudStep::SendMove { item, name, .. } = step else { unreachable!() };
-    folder.steps.cloud.drives.open(&crate::cloud_service::DriveConnection::new(folder.graph.client()), other).expect("OneDrive opens a drive by its id");
+    folder.steps.cloud.drives.open_with(&crate::cloud_service::DriveConnection::new(folder.graph.client()), &other).expect("OneDrive opens a drive by its id");
     let outcome = folder.run(CloudStep::SendMove { item, parent: in_other, name }).await;
     assert!(matches!(outcome, StepOutcome::Failed(StepFailure::AnswerUnreadable { .. })), "{outcome:?}");
     assert_eq!((folder.count("PATCH", ""), folder.records()), (0, vec![]));
+}
+
+/// A `NoSpace` of a drive shared with the account is the owner's drive full: the account's quota
+/// is not read, and its cloud is not full (`docs/design/shared-folders.md` §3.5).
+#[tokio::test]
+async fn a_full_drive_of_a_folder_shared_with_the_account_is_the_owners_and_not_the_accounts() {
+    let other = k1drive_tree::DriveId::new("b!D1").expect("a drive id");
+    let in_other = CloudItemReference { drive_id: other.clone(), item_id: k1drive_tree::CloudItemId::new("R") };
+    let (folder, step) = stage(StagedStep::MakeDirectory).await;
+    let CloudStep::MakeDirectory { item, name, .. } = step else { unreachable!() };
+    folder.steps.cloud.drives.open_with(&crate::cloud_service::DriveConnection::new(folder.graph.client()), &other).expect("OneDrive opens a drive by its id");
+    folder.refuse("POST", "drives/b!D1/items/R/children", 507, 1);
+    let quota_reads = folder.count("GET", "me/drive");
+
+    assert_eq!(folder.run(CloudStep::MakeDirectory { item, parent: in_other, name }).await, StepOutcome::Refused(StepRefusal::OwnerFull));
+    assert_eq!((folder.count("GET", "me/drive"), folder.fixture.cloud_space.is_full(), folder.records()), (quota_reads, false, vec![]));
 }
 
 /// The directory removal's check before its request leaves: a request on record that

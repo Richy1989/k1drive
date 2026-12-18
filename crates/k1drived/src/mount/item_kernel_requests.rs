@@ -144,7 +144,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use fuser::{Errno, FileAttr};
-use k1drive_tree::{Item, ItemKind, LocalItemId, Store, TreeError};
+use k1drive_tree::{Item, ItemKind, ListingRoot, LocalItemId, Store, TreeError};
 use tokio::sync::oneshot;
 
 use super::access_mode_switch::AccessModeSwitch;
@@ -364,9 +364,14 @@ impl WriteReplyAttributes {
         self.store.call_blocking(move |store| store.item_store().reader().find_path(node))
     }
 
+    /// The root a change of `id`, of `kind`, is made in, read through the writer.
+    fn find_root(&self, id: LocalItemId, kind: ItemKind) -> Result<ListingRoot, TreeError> {
+        self.store.call_blocking(move |store| super::shortcut_writability::find_root_of_change(&store.item_store().reader(), id, kind))
+    }
+
     /// The attributes of `item`, a row the folder shows; `ESTALE` for one it does not.
     fn describe(&self, item: Item) -> Result<ShownEntry, Errno> {
-        self.lookup.describe_through(item, &|node| self.find_path(node))
+        self.lookup.describe_through(item, &|node| self.find_path(node), &|id, kind| self.find_root(id, kind))
     }
 
     /// The attributes of `node` after a truncation or a time set on it, as getattr
@@ -378,7 +383,7 @@ impl WriteReplyAttributes {
             tracing::warn!("the row of item {node} could not be read for the attributes of a reply: {error}");
             Errno::EIO
         })?;
-        self.lookup.describe_node(to_node_row(row), node, fh, &|node| self.find_path(node))
+        self.lookup.describe_node(to_node_row(row), node, fh, &|node| self.find_path(node), &|id, kind| self.find_root(id, kind))
     }
 }
 

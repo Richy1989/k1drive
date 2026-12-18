@@ -45,7 +45,7 @@ use k1drive_cloud::reachability::Reachability;
 use k1drive_cloud::transfer_pool::{Class, TransferPool};
 use k1drive_cloud::{Thumbnail, ThumbnailSize};
 use request_start::{decide_request_start, ListingProgress, RequestFacts, RequestStart, RequestWait, ASKED_AGAIN_AFTER};
-use k1drive_tree::{LocalItemId, Store, ThumbnailCandidate as Wanted};
+use k1drive_tree::{ListingRoot, LocalItemId, Store, ThumbnailCandidate as Wanted};
 
 /// How often the timer starts a drain, however often the nudges come: in case one was
 /// missed, and to look into the cache.
@@ -170,7 +170,7 @@ impl ThumbnailFiller {
     /// the throttle, the opens and what waits from the account's transfer pool. A store
     /// that cannot be read says the listing has not ended: no request starts.
     async fn read_request_facts(&self, requests_under_way: usize) -> RequestFacts {
-        let read = self.store.call(|store| Ok((store.change_cursor()?.is_some(), store.item_store().find_listing_under_way()?.is_some()))).await;
+        let read = self.store.call(|store| Ok((store.change_cursor(ListingRoot::Drive)?.is_some(), store.item_store().find_listing_under_way(ListingRoot::Drive)?.is_some()))).await;
         let listing = match read {
             Ok((true, false)) => ListingProgress::Ended,
             Ok((true, true)) => ListingProgress::UnderWay,

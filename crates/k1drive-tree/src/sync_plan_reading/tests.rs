@@ -37,6 +37,7 @@ fn facts() -> CallerFacts {
         next_tries: BTreeMap::new(),
         items_read_at_once: 100,
         is_pinned_files_reader_asked: true,
+        shortcut_holds: Default::default(),
     }
 }
 
@@ -79,7 +80,7 @@ fn the_pinned_to_download_are_read_while_the_reader_is_asked_and_not_otherwise()
     let mut store = store_with_listed_root();
     assert_eq!(plan(&mut store, &facts()).pinned_files_reading, PinnedFilesReading::NoneMissing, "no pin");
     let pinned = show_listed_file(&mut store, "P", "R", "pinned.txt", "h-p");
-    store.set_pin("P", true).unwrap();
+    store.set_pin(&crate::item_store::tests::listed_drive::reference("P"), true).unwrap();
 
     let asked = plan(&mut store, &facts());
     assert_eq!(asked.pinned_files_reading, PinnedFilesReading::SomeMissing(PinnedDownloadTotal { count: 1, bytes: 3 }), "with all that is missing, counted");

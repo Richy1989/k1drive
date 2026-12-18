@@ -1,5 +1,5 @@
 use k1drive_cloud::CloudError;
-use k1drive_tree::{ItemStore, ListingKind, ListingUnderWay, TreeStore};
+use k1drive_tree::{ItemStore, ListingKind, ListingRoot, ListingUnderWay, TreeStore};
 
 use super::*;
 
@@ -8,7 +8,7 @@ fn listing_under_way(kind: ListingKind, next_page: Option<&str>) -> ListingUnder
     let mut store = TreeStore::in_memory().expect("a store");
     store.set_drive_id("d1").expect("the drive");
     let mut items: ItemStore<'_> = store.item_store();
-    let mut listing = items.begin_full_listing().expect("a full listing");
+    let mut listing = items.begin_full_listing(ListingRoot::Drive).expect("a full listing");
     listing.kind = kind;
     listing.next_page = next_page.map(ChangeCursor::from);
     listing

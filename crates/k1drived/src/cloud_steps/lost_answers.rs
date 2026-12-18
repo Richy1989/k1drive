@@ -98,7 +98,7 @@ impl<'a> SentRequest<'a> {
             RecordedRequest::SendNewFile { parent, name, sent_hash, requested_id } => SentRequest::SendNewFile { parent, name, sent_hash, requested_id: requested_id.as_ref() },
             RecordedRequest::SendContent { sent_hash } => SentRequest::SendContent { sent_hash },
             RecordedRequest::SendMove { parent, name } => SentRequest::SendMove { parent, name },
-            RecordedRequest::SendFileRemoval | RecordedRequest::SendDirectoryRemoval => SentRequest::SendRemoval,
+            RecordedRequest::SendFileRemoval | RecordedRequest::SendDirectoryRemoval | RecordedRequest::SendShortcutRemoval => SentRequest::SendRemoval,
         }
     }
 }
@@ -263,8 +263,9 @@ fn commit_settled_request(store: &mut TreeStore, record: &RequestRecord, version
             let below: Vec<ItemVersions> = store.item_store().list_below_in_cloud(versions.local_item_id)?.iter().map(ItemVersions::of).collect();
             store.item_store().commit_send_directory_removal(versions, &below)
         }
+        (RecordedRequest::SendShortcutRemoval, None) => store.item_store().commit_send_shortcut_removal(versions),
         // A fate that does not fit its request writes nothing.
-        (RecordedRequest::MakeDirectory { .. } | RecordedRequest::SendNewFile { .. } | RecordedRequest::SendContent { .. } | RecordedRequest::SendMove { .. }, None) | (RecordedRequest::SendFileRemoval | RecordedRequest::SendDirectoryRemoval, Some(_)) => {
+        (RecordedRequest::MakeDirectory { .. } | RecordedRequest::SendNewFile { .. } | RecordedRequest::SendContent { .. } | RecordedRequest::SendMove { .. }, None) | (RecordedRequest::SendFileRemoval | RecordedRequest::SendDirectoryRemoval | RecordedRequest::SendShortcutRemoval, Some(_)) => {
             Ok(StepCommitOutcome::RowsChanged)
         }
     }
@@ -417,7 +418,7 @@ impl LostAnswers {
         let LostAnswerFate::WentThrough(confirmed) = fate else { return forget(SettledRecord::Settled).await };
         // A file and a directory are told apart by the request; a kind that is not the row's writes nothing.
         let is_of_kind = match &record.request {
-            RecordedRequest::MakeDirectory { .. } | RecordedRequest::SendDirectoryRemoval => row.kind == ItemKind::Directory,
+            RecordedRequest::MakeDirectory { .. } | RecordedRequest::SendDirectoryRemoval | RecordedRequest::SendShortcutRemoval => row.kind == ItemKind::Directory,
             RecordedRequest::SendNewFile { .. } | RecordedRequest::SendContent { .. } | RecordedRequest::SendFileRemoval => row.kind == ItemKind::File,
             RecordedRequest::SendMove { .. } => true,
         };

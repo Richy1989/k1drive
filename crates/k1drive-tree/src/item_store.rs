@@ -106,11 +106,13 @@ mod local_content;
 mod step_record;
 /// Which content of a file a thumbnail was made for.
 mod thumbnail_marks;
+/// What the store keeps of each shortcut's listing.
+mod shortcut_listings;
 
 pub(crate) use bindings::bind_root_once_known;
 pub(crate) use item_row::find_item;
 pub(crate) use item_row::find_bound_item as find_item_bound_to;
-pub(crate) use cloud_versions::confirm_cloud_version_of_item;
+pub(crate) use cloud_versions::{confirm_cloud_version_of_item, find_change_cursor};
 pub use cloud_versions::name_in_store_of;
 pub use counts_below::{CountsBelow, CountsBelowWatcher};
 pub(crate) use counts_below::{count_anew as count_below_anew, schema as counts_below_schema, COLUMNS as COUNTS_BELOW_COLUMNS, TRIGGERS as COUNTS_BELOW_TRIGGERS};
@@ -124,6 +126,7 @@ pub use item_reader::{ItemCounts, ItemNotShown, ItemReader, ItemsNeverShown, Pin
 pub(crate) use item_reader::NOT_PLACED;
 pub(crate) use own_upload_content::schema as own_upload_contents_schema;
 pub(crate) use thumbnail_marks::{schema as thumbnail_marks_schema, HAS_THUMBNAIL_TYPE};
+pub(crate) use shortcut_listings::schema as shortcut_listings_schema;
 pub use thumbnail_marks::{ThumbnailCandidate, ThumbnailMark};
 pub use cloud_versions::{ConfirmedCloudVersion, ListedChangeOutcome, ListedChangeRefusal, ListedPageOutcome, ListingId, ListingKind, ListingUnderWay};
 pub(crate) use item_row::{is_differing, left_here, unsent, unsent_columns, BINDING_ALONE, CHANGED_IN_CLOUD, SHOWN_AGAINST_PLACEMENT};

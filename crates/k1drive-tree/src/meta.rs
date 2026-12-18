@@ -94,10 +94,10 @@ impl TreeStore {
         set(&self.conn, key, value)
     }
 
-    /// Where the next listing of changes is read from; `None` before the first full listing
-    /// ended, and while one is under way.
-    pub fn change_cursor(&self) -> Result<Option<k1drive_cloud::ChangeCursor>, TreeError> {
-        Ok(self.meta(CHANGE_CURSOR)?.map(k1drive_cloud::ChangeCursor::new))
+    /// Where the next listing of changes of `root` is read from; `None` before its first full
+    /// listing ended, and while one is under way.
+    pub fn change_cursor(&self, root: crate::ListingRoot) -> Result<Option<k1drive_cloud::ChangeCursor>, TreeError> {
+        crate::item_store::find_change_cursor(&self.conn, root)
     }
 
     /// The drive the tree is a listing of, once recorded.

@@ -4,7 +4,7 @@ use crate::item_store::tests::shown_items::{assert_rules_hold, row, show_listed_
 use crate::item_store::tests::{make_file, place};
 use crate::model::{ContentVersion, LocalVersionChange};
 use crate::sync_plan::ItemVersions;
-use crate::{ChangePageEnd, StepCommitOutcome, TreeStore};
+use crate::{ChangePageEnd, ListingRoot, StepCommitOutcome, TreeStore};
 
 const ROOT: LocalItemId = LocalItemId::ROOT;
 
@@ -13,7 +13,7 @@ fn pin(store: &mut TreeStore, item: LocalItemId) {
 }
 
 fn pins(store: &TreeStore) -> Vec<String> {
-    let mut pins = store.pins().unwrap();
+    let mut pins: Vec<String> = store.pins().unwrap().into_iter().map(|pin| pin.item_id.as_str().to_owned()).collect();
     pins.sort();
     pins
 }
@@ -71,7 +71,7 @@ fn a_confirmed_removal_takes_the_pin_of_the_item() {
     let other = show_listed_file(&mut store, "G", "R", "g", "h2");
     // Each with a mark of its own, also the file a pin above holds for already.
     for item_id in ["D", "F", "G"] {
-        store.set_pin(item_id, true).unwrap();
+        store.set_pin(&reference(item_id), true).unwrap();
     }
     store.item_store().apply(&LocalVersionChange::Removed { item: other }).unwrap();
     assert_eq!(pins(&store), ["D", "F", "G"], "removed here, and OneDrive still has it");
@@ -100,7 +100,7 @@ fn a_listed_removal_and_a_full_listings_sweep_take_the_pin() {
     let never_shown = store.item_store().find_bound_item(&reference("N")).unwrap().unwrap().local_item_id;
     // Each with a mark of its own, also the file a pin above holds for already.
     for item_id in ["D", "F", "G", "U", "K", "N"] {
-        store.set_pin(item_id, true).unwrap();
+        store.set_pin(&reference(item_id), true).unwrap();
     }
 
     // A listing says the file is gone, and a directory with what the rows say is in it.
@@ -108,7 +108,7 @@ fn a_listed_removal_and_a_full_listings_sweep_take_the_pin() {
     assert_eq!(pins(&store), ["K", "N", "U"], "the pin of what OneDrive does not have any more is gone, though the folder still shows the item");
 
     // A full listing that does not name `U` nor `N` ends: what it did not see is gone.
-    let listing = store.item_store().begin_full_listing().unwrap();
+    let listing = store.item_store().begin_full_listing(ListingRoot::Drive).unwrap();
     let outcome = store.item_store().write_listed_changes(listing.id, &[listed_root(), listed_file("K", "R", "k", (3, "h4"), "e-K")], listing.began_at_count, &ChangePageEnd::UpToDate("link-2".into())).unwrap();
     assert!(outcome.is_cursor_written());
     assert_eq!(store.item_store().find_item(never_shown).unwrap(), None, "the row of an item the folder never showed went with the sweep");
@@ -122,7 +122,7 @@ fn the_count_of_pins_is_of_bindings_that_rows_still_have() {
     let file = show_listed_file(&mut store, "F", "R", "f", "h1");
     pin(&mut store, file);
     // A pin of an item id no row has, set by the id alone.
-    store.set_pin("no-row-has-this", true).unwrap();
+    store.set_pin(&reference("no-row-has-this"), true).unwrap();
     assert_eq!(count_pins(&mut store), 1);
     assert_eq!(count_pins(&mut TreeStore::in_memory().unwrap()), 0);
 

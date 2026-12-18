@@ -26,8 +26,10 @@ pub struct DriveItem {
     pub deleted: Option<serde_json::Value>,
     #[serde(default)]
     pub root: Option<serde_json::Value>,
+    /// What a shortcut points to: an item of another drive (`docs/design/shared-folders.md`
+    /// §1.1).
     #[serde(default)]
-    pub remote_item: Option<serde_json::Value>,
+    pub remote_item: Option<RemoteItem>,
     #[serde(default)]
     pub package: Option<serde_json::Value>,
     #[serde(default)]
@@ -56,6 +58,22 @@ pub struct ParentReference {
     pub id: Option<String>,
     #[serde(default)]
     pub drive_id: Option<String>,
+    /// `personal`, `business` or `documentLibrary`, where the answer says it.
+    #[serde(default)]
+    pub drive_type: Option<String>,
+}
+
+/// The item a shortcut points to, as the shortcut's answer gives it: its id, whether it is a
+/// folder or a file, and its drive with that drive's type.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteItem {
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub folder: Option<serde_json::Value>,
+    #[serde(default)]
+    pub parent_reference: Option<ParentReference>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

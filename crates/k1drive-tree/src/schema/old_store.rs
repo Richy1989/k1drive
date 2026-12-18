@@ -22,6 +22,14 @@
 //!
 //! **The migration steps**, in one transaction:
 //!
+//! - version 36 adds, for the folders shared with the account (`docs/design/shared-folders.md`
+//!   §3.3), the columns [`COLUMNS_OF_36`] of `items` and their index, the table
+//!   `shortcut_listings`, and the drive of every pin: `pins` is made anew, each pin with the
+//!   drive of its binding's row, as a store before 36 has one drive; a pin of no row was of
+//!   nothing and goes. And a OneDrive store asks for a full listing: its change cursor was
+//!   taken without the header that has Graph name the shortcuts, and a full listing writes
+//!   each shortcut with its target in place of the item skipped as shared. To a store of
+//!   version 31, 33, 34 or 35;
 //! - version 35 adds the columns [`COLUMNS_OF_35`] of `items` and `request_records`, for
 //!   Google Drive: the duplicate number and the web link extension of a cloud name, and the
 //!   id a new item was asked to be made with, to a store of version 31, 33 or 34. A
@@ -55,12 +63,18 @@ use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension};
 
-use super::{at_version, cloud_indexes, COLUMNS_OF_35, SCHEMA_VERSION};
-use crate::item_store::{count_below_anew, counts_below_schema, COUNTS_BELOW_COLUMNS, COUNTS_BELOW_TRIGGERS};
+use k1drive_cloud::NameRule;
+
+use super::{at_version, cloud_indexes, COLUMNS_OF_35, COLUMNS_OF_36, PINS_TABLE, SCHEMA_VERSION, SHORTCUT_INDEX};
+use crate::item_store::{count_below_anew, counts_below_schema, shortcut_listings_schema, COUNTS_BELOW_COLUMNS, COUNTS_BELOW_TRIGGERS};
 use crate::{meta, TreeError};
 
 /// The versions before this build's: those a store is brought from in place ([`migrate`]).
-const MIGRATED_VERSIONS: [&str; 3] = ["31", "33", "34"];
+const MIGRATED_VERSIONS: [&str; 4] = ["31", "33", "34", "35"];
+
+/// What `meta` says of the full listing version 36 asks a OneDrive store for, while it was not
+/// begun: the journal's words.
+const FULL_LISTING_FOR_36: &str = "version 36 lists the shortcuts of the drive with their targets";
 
 /// The indexes of `items` whose names said `onedrive` before version 34, dropped by
 /// [`migrate`] and made anew under today's names (`schema::cloud_indexes`).
@@ -143,19 +157,52 @@ pub fn decide_old_store(stored: &StoredVersion) -> OldStoreDecision {
 
 /// Brings the store behind `conn`, which is of `stored`, one of [`MIGRATED_VERSIONS`], to
 /// this build's version: before 34, version 34's renames ([`rename_for_34`]) and the counts
-/// below each directory ([`count_below_for_33`]); then version 35's columns
-/// ([`COLUMNS_OF_35`]). One transaction with the version's number: a crash or an error
-/// leaves the store at the version it had.
+/// below each directory ([`count_below_for_33`]); before 35, version 35's columns
+/// ([`COLUMNS_OF_35`]); then version 36's step ([`add_shortcuts_for_36`]). One transaction
+/// with the version's number: a crash or an error leaves the store at the version it had.
 fn migrate(conn: &Connection, stored: &StoredVersion) -> Result<(), TreeError> {
-    let is_before_34 = !matches!(stored, StoredVersion::Version(version) if version == "34");
+    let version = match stored {
+        StoredVersion::Version(version) => version.as_str(),
+        StoredVersion::NoStore | StoredVersion::NoVersion | StoredVersion::NotADatabase => "",
+    };
+    let is_before_34 = !matches!(version, "34" | "35");
+    let is_before_35 = version != "35";
     at_version(conn, SCHEMA_VERSION, |tx| {
         if is_before_34 {
             rename_for_34(tx)?;
             count_below_for_33(tx)?;
         }
-        let columns: String = COLUMNS_OF_35.iter().map(|(table, column)| format!("ALTER TABLE {table} ADD COLUMN {column};")).collect();
-        Ok(tx.execute_batch(&columns)?)
+        if is_before_35 {
+            add_columns(tx, &COLUMNS_OF_35)?;
+        }
+        add_shortcuts_for_36(tx)
     })
+}
+
+/// Adds the columns `columns`, each to its table.
+fn add_columns(tx: &Connection, columns: &[(&str, &str)]) -> Result<(), TreeError> {
+    let batch: String = columns.iter().map(|(table, column)| format!("ALTER TABLE {table} ADD COLUMN {column};")).collect();
+    Ok(tx.execute_batch(&batch)?)
+}
+
+/// Version 36's step in the store behind `tx`: the columns of a shortcut's target and their
+/// index, the table of the shortcuts' listings, the pins by the drive of their binding's row,
+/// and, in a OneDrive store, a full listing asked for.
+fn add_shortcuts_for_36(tx: &Connection) -> Result<(), TreeError> {
+    add_columns(tx, &COLUMNS_OF_36)?;
+    tx.execute_batch(&format!(
+        "{SHORTCUT_INDEX}
+         {shortcut_listings}
+         ALTER TABLE pins RENAME TO pins_of_35;
+         {PINS_TABLE}
+         INSERT INTO pins (drive_id, id, is_kept) SELECT items.cloud_drive_id, pins_of_35.id, pins_of_35.is_kept FROM pins_of_35 JOIN items ON items.cloud_item_id = pins_of_35.id;
+         DROP TABLE pins_of_35;",
+        shortcut_listings = shortcut_listings_schema()
+    ))?;
+    if meta::name_rule(tx)? != NameRule::NotUnique && meta::get(tx, meta::FULL_LISTING_REQUESTED)?.is_none() {
+        meta::set(tx, meta::FULL_LISTING_REQUESTED, Some(FULL_LISTING_FOR_36))?;
+    }
+    Ok(())
 }
 
 /// The columns of what each directory counts below it that the store behind `tx` lacks,

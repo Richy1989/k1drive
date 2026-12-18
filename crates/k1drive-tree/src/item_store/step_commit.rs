@@ -184,6 +184,17 @@ impl ItemStore<'_> {
         self.write(|tx| commit_send_directory_removal(tx, item, below))
     }
 
+    /// The commit of
+    /// [`CloudStep::SendShortcutRemoval`](crate::CloudStep::SendShortcutRemoval): the cloud
+    /// removed the shortcut from the account's files. Its row is left with its binding alone,
+    /// stamped, and so is every row the rows say the cloud has below it, under the same stamp:
+    /// the shared folder is its owner's still, and nothing of it is shown here any more; a
+    /// shortcut added again lists it anew. Nothing is written unless the shortcut's row is as
+    /// planned and the folder shows nothing below it: the step then asks for a listing.
+    pub fn commit_send_shortcut_removal(&mut self, item: &ItemVersions) -> Result<StepCommitOutcome, TreeError> {
+        self.write(|tx| commit_send_shortcut_removal(tx, item))
+    }
+
     /// Whether the removal of the directory of `item`, planned with `below` as what was
     /// removed here with it, can be sent as the rows are now: what the step asks under the
     /// lock before its request leaves. A directory's removal is unguarded in the cloud and
@@ -224,7 +235,9 @@ impl ItemStore<'_> {
         let conn = &self.store.conn;
         let is_of_this_removal = |asked: LocalItemId| asked == item.local_item_id || below.iter().any(|removed| removed.local_item_id == asked);
         let is_held_back = |asked: LocalItemId| (items_with_running_step.contains(&asked) && !is_of_this_removal(asked)) || destinations_of_running_steps.contains(&asked);
-        Ok(!is_held_back(item.local_item_id) && is_directory_removal_as_planned(conn, item, below, ListingUnderWay::find(conn)?.is_some(), &is_held_back)?)
+        // The listing that may yet say otherwise of what is below is the directory's root's.
+        let root = super::item_row::find_listing_root(conn, item.local_item_id)?;
+        Ok(!is_held_back(item.local_item_id) && is_directory_removal_as_planned(conn, item, below, ListingUnderWay::find(conn, root)?.is_some(), &is_held_back)?)
     }
 
     /// The commit of [`FolderStep::ShowItem`](crate::FolderStep::ShowItem): the folder
@@ -405,7 +418,7 @@ fn is_directory_removal_as_planned(conn: &Connection, item: &ItemVersions, below
     };
     Ok(match decide_directory_removal(is_listing_under_way, &rows_below) {
         DirectoryRemovalOutcome::IsSent { removed_with_it } => by_id(&removed_with_it) == by_id(below),
-        DirectoryRemovalOutcome::IsOfFolderAlone | DirectoryRemovalOutcome::WaitsFor(_) | DirectoryRemovalOutcome::WaitsForListing => false,
+        DirectoryRemovalOutcome::IsOfFolderAlone | DirectoryRemovalOutcome::WaitsFor(_) | DirectoryRemovalOutcome::WaitsForListing | DirectoryRemovalOutcome::IsShortcutRemoval => false,
     })
 }
 
@@ -592,6 +605,23 @@ pub(crate) fn commit_send_directory_removal(tx: &Transaction<'_>, item: &ItemVer
         return Err(refuse_step(id, "it is of another kind, the folder shows it, or it has no binding"));
     }
     if !is_directory_removal_as_planned(tx, item, below, false, &|_| false)? {
+        return Ok(StepCommitOutcome::RowsChanged);
+    }
+    let count = confirm_cloud_version(tx, id, &ConfirmedCloudVersion::Removed)?;
+    confirm_removal_below(tx, id, count)?;
+    forget_temporary_names_of_items_cloud_lacks(tx)?;
+    Ok(StepCommitOutcome::Written)
+}
+
+/// [`ItemStore::commit_send_shortcut_removal`], inside the caller's transaction, which is
+/// dropped on any error.
+pub(crate) fn commit_send_shortcut_removal(tx: &Transaction<'_>, item: &ItemVersions) -> Result<StepCommitOutcome, TreeError> {
+    let id = item.local_item_id;
+    let Some(row) = find_planned(tx, item)? else { return Ok(StepCommitOutcome::RowsChanged) };
+    if row.kind != ItemKind::Directory || row.local.is_some() || row.cloud_item.is_none() || row.shortcut_target.is_none() {
+        return Err(refuse_step(id, "it is no shortcut, the folder shows it, or it has no binding"));
+    }
+    if list_below_in_cloud(tx, id)?.iter().any(|below| below.local.is_some()) {
         return Ok(StepCommitOutcome::RowsChanged);
     }
     let count = confirm_cloud_version(tx, id, &ConfirmedCloudVersion::Removed)?;

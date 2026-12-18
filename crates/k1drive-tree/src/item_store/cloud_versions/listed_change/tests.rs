@@ -28,6 +28,7 @@ fn stamped(confirmed_at_count: u64, cloud_item_tag: Option<&str>) -> Item {
         is_executable: false,
         duplicate_number: None,
         cloud_web_link_extension: None,
+        shortcut_target: None,
     }
 }
 
@@ -59,6 +60,7 @@ fn listed_file(item_id: &str, parent_id: Option<&str>, item_tag: &str) -> Listed
         mime: None,
         placement: Placement::Placed,
         web_link_extension: None,
+        shortcut_target: None,
     }
 }
 

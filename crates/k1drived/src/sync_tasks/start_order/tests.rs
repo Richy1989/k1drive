@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use k1drive_proxy::http_client::HttpClient;
-use k1drive_tree::TreeStore;
+use k1drive_tree::{ListingRoot, TreeStore};
 
 use super::*;
 use crate::mount::item_fixture::{ItemFixture, DRIVE_ID};
@@ -97,11 +97,11 @@ fn entries_bound_by_their_marks_ask_the_store_for_a_full_listing_and_nothing_els
     fixture.runtime().block_on(async {
         request_first_listing(&fixture.store, &StoreOrigin::Kept, &findings(0)).await.unwrap();
         request_first_listing(&fixture.store, &StoreOrigin::MadeEmpty, &findings(2)).await.unwrap();
-        assert!(!fixture.read_rows(|items| items.is_full_listing_requested()), "nothing was asked for");
+        assert!(!fixture.read_rows(|items| items.is_full_listing_requested(ListingRoot::Drive)), "nothing was asked for");
 
         request_first_listing(&fixture.store, &StoreOrigin::Kept, &findings(2)).await.unwrap();
 
-        assert!(fixture.read_rows(|items| items.is_full_listing_requested()));
+        assert!(fixture.read_rows(|items| items.is_full_listing_requested(ListingRoot::Drive)));
     });
 }
 
@@ -252,7 +252,7 @@ fn a_folder_that_keeps_its_parts_opens_no_store_runs_no_check_builds_no_mount_an
         assert!(Arc::ptr_eq(&started.mount, &mount), "the kept mount");
         assert_eq!(started.drive_id, drive(DRIVE_ID));
         assert_eq!(state.get().local.scan.state, ScanState::None, "no check ran");
-        assert!(!fixture.read_rows(|items| items.is_full_listing_requested()));
+        assert!(!fixture.read_rows(|items| items.is_full_listing_requested(ListingRoot::Drive)));
         stop(started).await;
     });
 }

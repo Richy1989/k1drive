@@ -150,6 +150,9 @@ fn spelled(reason: &Reason) -> (&'static str, bool) {
         Reason::Failed => ("upload-error", true),
         Reason::WaitingForSpace => ("waiting-for-space", true),
         Reason::TooBig(_) => ("too-big", true),
+        Reason::SharedReadOnly => ("shared-read-only", true),
+        Reason::NotGranted => ("not-granted", true),
+        Reason::OwnerFull => ("owner-full", true),
         Reason::Other(_) => unreachable!("not a spelling of its own"),
     }
 }
@@ -161,7 +164,7 @@ fn spelled(reason: &Reason) -> (&'static str, bool) {
 /// stored where it has no sentence yet. A reworded key fails here.
 #[test]
 fn every_reason_is_stored_under_its_spelling_and_is_worded() {
-    assert_eq!(Reason::ALL.len(), 30);
+    assert_eq!(Reason::ALL.len(), 33);
     let mut seen = std::collections::BTreeSet::new();
     for reason in Reason::ALL {
         let (spelling, worded) = spelled(&reason);

@@ -288,6 +288,11 @@ pub struct Item {
     /// writes (`docs/design/google-drive.md` §5). `None` for every other item, and for one
     /// the cloud does not have.
     pub cloud_web_link_extension: Option<String>,
+    /// The folder of another drive this directory's shortcut points to, as the drive's
+    /// listing wrote it with the cloud version, and with it taken
+    /// (`docs/design/shared-folders.md` §3.3): what is in it is listed from there. `None`
+    /// but for a shortcut's row.
+    pub shortcut_target: Option<CloudItemReference>,
 }
 
 /// Whether the folder can show an item as the cloud has it

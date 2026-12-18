@@ -199,6 +199,7 @@ impl ItemWriteOperations {
     /// Called by the kernel's mkdir, mknod and create, on the write-operation thread.
     pub(in crate::mount) fn make(&self, directory: LocalItemId, name: &OsStr, kind: MadeKind) -> Result<MadeItem, Errno> {
         self.access_mode_switch.check_read_write()?;
+        self.check_writable_within(directory)?;
         let case = self.read_make_case(directory, name, kind)?;
         let decision = decide_make(&case);
         // An errno says nothing of why, and the folder shows nothing at the name: what holds it in the cloud is said to the user.

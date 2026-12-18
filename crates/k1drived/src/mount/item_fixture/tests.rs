@@ -3,7 +3,7 @@
 
 use std::sync::atomic::Ordering;
 
-use k1drive_tree::{ContentPresence, ContentVersion, FileSyncState, FolderStep, ItemKind, LocalItemId, CloudStep, SyncStep};
+use k1drive_tree::{ContentPresence, ContentVersion, FileSyncState, FolderStep, ItemKind, ListingRoot, LocalItemId, CloudStep, SyncStep};
 
 use super::{make_stand_in_hash, cloud_id_of, ContentFetch, ContentRefusal, DiskMarksRead, ItemFixture, DRIVE_ID, CLOUD_MTIME, ROOT_CLOUD_ID, START_TIME};
 use crate::sync_parts::step_outcome::{RowsChangedFollowUp, StepOutcome, StepRefusal};
@@ -375,9 +375,9 @@ async fn the_stores_change_cursor_is_the_fake_onedrives_and_a_listing_the_fixtur
     fixture.list_cloud_file("before.txt", b"listed before the fake began");
     let fake_onedrive = fixture.start_fake_onedrive().await;
 
-    let link = fixture.write_rows(|store| store.change_cursor()).expect("a change cursor");
+    let link = fixture.write_rows(|store| store.change_cursor(ListingRoot::Drive)).expect("a change cursor");
     assert_eq!(Some(link.as_str()), fake_onedrive.with(|cloud| cloud.delta_body())["@odata.deltaLink"].as_str());
-    assert_eq!(fixture.read_rows(|reader| reader.find_listing_under_way()), None);
+    assert_eq!(fixture.read_rows(|reader| reader.find_listing_under_way(ListingRoot::Drive)), None);
     // Asked from it, the cloud says nothing changed: the fake holds what the rows say.
     let k1drive_onedrive::drive::DeltaPage { items, .. } = fake_onedrive.client().delta(&k1drive_onedrive::drive::DeltaFrom::Link(link.as_str().to_owned())).await.expect("a page");
     assert!(items.is_empty());
@@ -386,5 +386,5 @@ async fn the_stores_change_cursor_is_the_fake_onedrives_and_a_listing_the_fixtur
     fixture.list_cloud_directory("after");
     fixture.list_cloud_move("after.txt", "after/moved.txt");
     fixture.list_cloud_removal("before.txt");
-    assert_eq!(fixture.write_rows(|store| store.change_cursor()), Some(link));
+    assert_eq!(fixture.write_rows(|store| store.change_cursor(ListingRoot::Drive)), Some(link));
 }

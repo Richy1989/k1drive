@@ -40,7 +40,7 @@
 use std::path::Path;
 
 use k1drive_cloud::{CloudError, CloudItemState, FileRevision, ItemTag, RevisionId, WritePrecondition};
-use k1drive_tree::FileSyncState;
+use k1drive_tree::{FileSyncState, ListingRoot};
 
 use crate::cloud_service::CloudService;
 use crate::mount::{AccessMode, FilesRefusal, ItemPathStatus};
@@ -55,6 +55,9 @@ use crate::account_folder::SyncError;
 pub(crate) struct RestoreCase {
     /// Whether the folder takes changes now (`AccessModeSwitch`).
     pub(crate) access_mode: AccessMode,
+    /// Whether the file is in a folder shared with the account that takes no change now
+    /// (`shortcut_states::is_shortcut_writable`): shared to view only, or its changes not listed.
+    pub(crate) is_in_unwritable_share: bool,
     /// The first of what holds all sending to the cloud now (`SendingHolds::find`).
     pub(crate) sending_hold: Option<SendingHold>,
     /// The file, as the folder shows it.
@@ -81,6 +84,10 @@ pub enum RestoreRefusal {
     Throttled { seconds_left: u64 },
     #[error("the file is open for writing")]
     OpenForWriting,
+    /// The file is in a folder shared with the account that takes no change
+    /// (`docs/design/shared-folders.md` §3.7).
+    #[error("the file is in a folder shared with you that takes no change here")]
+    SharedFolderReadOnly,
     /// What the folder shows of the file is not the content the two sides agreed on: the
     /// restore would leave it as a conflict copy.
     #[error("the file was changed here and is not uploaded yet")]
@@ -93,7 +100,8 @@ pub enum RestoreRefusal {
 /// Microsoft and a first listing that has not ended: the restore is guarded by the item tag read
 /// just before it, not by the rows, and the cloud answers it or not right then. Then the
 /// folder must take changes, and the file must be closed for writing and hold nothing of its
-/// own that is not uploaded.
+/// own that is not uploaded, and must not be in a folder shared with the account that takes no
+/// change.
 pub(crate) fn decide_restore(case: &RestoreCase) -> Result<(), RestoreRefusal> {
     match case.sending_hold {
         Some(SendingHold::Stopping) => return Err(RestoreRefusal::Stopping),
@@ -107,6 +115,9 @@ pub(crate) fn decide_restore(case: &RestoreCase) -> Result<(), RestoreRefusal> {
     }
     if case.access_mode == AccessMode::ReadOnly {
         return Err(RestoreRefusal::ReadOnly);
+    }
+    if case.is_in_unwritable_share {
+        return Err(RestoreRefusal::SharedFolderReadOnly);
     }
     if case.is_open_for_writing {
         return Err(RestoreRefusal::OpenForWriting);
@@ -153,7 +164,7 @@ impl FileCalls {
         // Nothing of the folder's parts is held across the waits for the cloud: a store or a
         // mount held there would keep a take-down from ending. The folder is known by its
         // registration, which a take-down and a mount made again leave as it is.
-        let folder = self.check_restore(None, &file, sync_state, &shown)?;
+        let folder = self.check_restore(None, &file, sync_state, &shown).await?;
         let drive = self.drive_of(&file.cloud_item)?;
         let id = &file.cloud_item.item_id;
         if read_item_tag(drive.read_item(id).await, &shown)? != item_tag {
@@ -166,7 +177,7 @@ impl FileCalls {
         // Counted from before the last check: a switch to read-only either waits for it, or
         // has set the hold this check refuses.
         let request = self.restore_requests.begin();
-        self.check_restore(Some(&folder), &checked, sync_state, &shown)?;
+        self.check_restore(Some(&folder), &checked, sync_state, &shown).await?;
 
         let precondition = WritePrecondition { item_tag: Some(ItemTag::from(item_tag)), ..WritePrecondition::default() };
         let answer = drive.restore_revision(id, &RevisionId::new(revision_id), &precondition).await;
@@ -227,8 +238,9 @@ impl FileCalls {
     /// [`decide_restore`] of `file` now, over the folder as last published, read for it, and dropped
     /// with it: the folder's registration. At the last check `first` is what the first
     /// answered: a folder registered since is another, and its file is not the one that was
-    /// checked. `shown` is the file's path, as a refusal says it.
-    fn check_restore(&self, first: Option<&SyncRoot>, file: &ItemPathStatus, sync_state: FileSyncState, shown: &str) -> Result<SyncRoot, SyncError> {
+    /// checked. `shown` is the file's path, as a refusal says it. The shared folder the file is
+    /// in, if any, is read from the store: its listing root.
+    async fn check_restore(&self, first: Option<&SyncRoot>, file: &ItemPathStatus, sync_state: FileSyncState, shown: &str) -> Result<SyncRoot, SyncError> {
         let published = self.read_published_folder();
         let (Some(record), Some(parts), Some(holds), Some(_)) = (published.record.as_ref(), published.parts.as_ref(), published.sending_holds.as_ref(), published.running()) else {
             return Err(published.refuse_without_sync(self.account_section.service()));
@@ -236,9 +248,17 @@ impl FileCalls {
         if first.is_some_and(|first| !is_same_folder(first, &record.root)) {
             return Err(SyncError::ItemChanged(format!("{shown} is in another folder now, registered after its versions were read")));
         }
+        let unwritable = parts.shortcut_states.list_unwritable();
+        let item = file.item;
+        let is_in_unwritable_share = !unwritable.is_empty()
+            && match parts.store.read_items(move |reader| reader.find_listing_root(item)).await.map_err(|e| SyncError::Store(e.to_string()))? {
+                ListingRoot::Shortcut(shortcut) => unwritable.contains(&shortcut),
+                ListingRoot::Drive => false,
+            };
         let now = self.clock.now();
         let case = RestoreCase {
             access_mode: parts.mount.access_mode_switch().access_mode(),
+            is_in_unwritable_share,
             sending_hold: holds.find(now),
             sync_state,
             is_open_for_writing: file.is_open_for_writing,

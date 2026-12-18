@@ -300,10 +300,15 @@ impl ContentUpload {
 
     /// The drive the content goes to: the new file's directory's, the existing item's own.
     fn drive_of_target(&self, item: &ItemVersions, target: &ContentTarget) -> Arc<dyn CloudDrive> {
+        self.cloud.drives.of(self.find_target_drive(item, target))
+    }
+
+    /// The drive the content of `item` is sent into: the new file's parent's, or the item's own.
+    fn find_target_drive<'a>(&'a self, item: &'a ItemVersions, target: &'a ContentTarget) -> &'a k1drive_tree::DriveId {
         match (target, &item.cloud_item) {
-            (ContentTarget::NewFile(place), _) => self.cloud.drive_of(&place.parent),
-            (ContentTarget::ExistingItem { .. }, Some(cloud_item)) => self.cloud.drive_of(cloud_item),
-            (ContentTarget::ExistingItem { .. }, None) => Arc::clone(self.cloud.own_drive()),
+            (ContentTarget::NewFile(place), _) => &place.parent.drive_id,
+            (ContentTarget::ExistingItem { .. }, Some(cloud_item)) => &cloud_item.drive_id,
+            (ContentTarget::ExistingItem { .. }, None) => &self.cloud.drive_id,
         }
     }
 
@@ -470,7 +475,7 @@ impl ContentUpload {
                     return Err(match refused {
                         RefusedRequest::NameExists => Self::decide_name_exists(target),
                         RefusedRequest::NotFound => Self::decide_not_found(target).into(),
-                        RefusedRequest::NoSpace => StepOutcome::Refused(self.cloud_space.refuse_for_space(self.cloud.own_drive().as_ref(), file.size(), (self.cloud.clock)()).await).into(),
+                        RefusedRequest::NoSpace => StepOutcome::Refused(self.cloud.refuse_for_space(&self.cloud_space, self.find_target_drive(item, target), file.size()).await).into(),
                         RefusedRequest::Settled(refusal) => StepOutcome::Refused(refusal).into(),
                         RefusedRequest::SessionGone | RefusedRequest::Changed | RefusedRequest::AnswerLost { .. } | RefusedRequest::ContentNotRead(_) => StepOutcome::Refused(decide_plain_refusal(&error)).into(),
                     });
@@ -586,7 +591,7 @@ impl ContentUpload {
                     RefusedRequest::NameExists => Err(Self::decide_name_exists(target)),
                     RefusedRequest::Changed => Ok(self.follow_changed_item(item, target, file).await?),
                     RefusedRequest::NotFound => Err(Self::decide_not_found(target).into()),
-                    RefusedRequest::NoSpace => Err(StepOutcome::Refused(self.cloud_space.refuse_for_space(self.cloud.own_drive().as_ref(), file.size(), (self.cloud.clock)()).await).into()),
+                    RefusedRequest::NoSpace => Err(StepOutcome::Refused(self.cloud.refuse_for_space(&self.cloud_space, self.find_target_drive(item, target), file.size()).await).into()),
                     RefusedRequest::Settled(refusal) => Err(StepOutcome::Refused(refusal).into()),
                     RefusedRequest::SessionGone | RefusedRequest::AnswerLost { .. } | RefusedRequest::ContentNotRead(_) => Err(StepOutcome::Refused(decide_plain_refusal(&error)).into()),
                 };
@@ -707,7 +712,7 @@ impl ContentUpload {
                             Err(StepOutcome::Refused(refusal).into())
                         }
                         // The session stays, to be gone on with.
-                        RefusedRequest::NoSpace => Err(StepOutcome::Refused(self.cloud_space.refuse_for_space(self.cloud.own_drive().as_ref(), size, (self.cloud.clock)()).await).into()),
+                        RefusedRequest::NoSpace => Err(StepOutcome::Refused(self.cloud.refuse_for_space(&self.cloud_space, self.find_target_drive(item, target), size).await).into()),
                         RefusedRequest::Settled(refusal) => Err(StepOutcome::Refused(refusal).into()),
                         RefusedRequest::SessionGone | RefusedRequest::AnswerLost { .. } => Err(StepOutcome::Refused(decide_plain_refusal(&error)).into()),
                     };

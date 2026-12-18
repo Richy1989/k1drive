@@ -141,6 +141,7 @@ fn the_root_is_item_1_a_directory_with_no_place() {
             is_executable: false,
             duplicate_number: None,
             cloud_web_link_extension: None,
+            shortcut_target: None,
         }
     );
     assert_eq!(path(&mut store, ROOT), Some(PathBuf::new()));

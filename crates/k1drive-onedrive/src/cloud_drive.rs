@@ -2,7 +2,8 @@
 //! `k1drive_cloud::CloudDrive` of one drive over Graph's client ([`DriveClient`]).
 //!
 //! **State owned:** the drive the token reaches, once read: an item whose answer names no
-//! drive is of it, and it is read when an answer first needs it. The download address of
+//! drive is of it, and it is read when an answer first needs it. The address of who signed in,
+//! once read: a shared folder's rights are the permissions that name it. The download address of
 //! each item a program reads, and when it was given: Graph hands out an address that works
 //! for about an hour, and a read of 32 KiB should not cost a request for one each time
 //! ([`ADDRESS_KEPT`]).
@@ -28,6 +29,8 @@
 // test: an_items_page_and_the_roots_are_each_one_request
 // test: the_kind_of_account_is_its_own_drives_type
 // test: a_drive_by_its_id_is_asked_under_its_own_address
+// test: a_folders_feed_is_its_delta_with_the_shortcuts_header
+// test: an_items_access_is_what_the_permissions_naming_the_person_allow
 
 mod answer_error;
 mod item_state;
@@ -40,15 +43,15 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use k1drive_cloud::{
-    AccountKind, ByteRange, ByteRanges, CaseOnlyRename, ChangeCursor, ChangeFeedFrom, ChangePage, ChangePageEnd, CloudCapabilities, CloudDrive, CloudError, CloudIdentity, CloudItemId, CloudItemState, ContentHasher,
+    AccountKind, ByteRange, ItemAccess, ItemShare, ByteRanges, CaseOnlyRename, ChangeCursor, ChangeFeedFrom, ChangePage, ChangePageEnd, CloudCapabilities, CloudDrive, CloudError, CloudIdentity, CloudItemId, CloudItemState, ContentHasher,
     ContentRead, ContentTag, DriveId, FileRevision, HashKind, ItemMove, NameFold, NameRefusal, NameRule, PushChannel, PushChannelOffer, Quota, QuotaState, RevisionId, Thumbnail, ThumbnailSize,
     UnfinishedUpload, UploadPart, UploadPartAnswer, UploadSession, UploadTarget, WriteKind, WritePrecondition,
 };
 use url::Url;
 
-use crate::drive::{self, if_match, DeltaFrom, DeltaNext, DriveAddress, DriveClient, DriveError, DriveItem, FragmentOutcome, ItemChange, Status, FRAGMENT_SIZE};
+use crate::drive::{self, if_match, DeltaFrom, DeltaNext, DeltaPage, DriveAddress, DriveClient, DriveError, DriveItem, FragmentOutcome, ItemChange, Permission, Status, FRAGMENT_SIZE};
 use crate::quickxor::QuickXor;
-use answer_error::{read_error, write_error};
+use answer_error::{folder_read_error, read_error, write_error};
 use item_state::{to_change, to_item_state};
 use notification_channel::NotificationChannel;
 
@@ -78,6 +81,8 @@ pub struct OneDrive {
     /// ([`known_drive`](Self::known_drive)).
     drive_id: OnceLock<DriveId>,
     addresses: Mutex<HashMap<String, (String, Instant)>>,
+    /// The address of who signed in, read when a shared folder's rights are first asked.
+    signed_in_address: OnceLock<String>,
 }
 
 impl OneDrive {
@@ -86,7 +91,27 @@ impl OneDrive {
         if let DriveAddress::ById(id) = client.address() {
             let _ = drive_id.set(id.clone());
         }
-        Self { client, drive_id, addresses: Mutex::default() }
+        Self { client, drive_id, addresses: Mutex::default(), signed_in_address: OnceLock::new() }
+    }
+
+    /// The changes a page of a delta says, and where it goes on.
+    async fn change_page_of(&self, page: DeltaPage) -> Result<ChangePage, CloudError> {
+        let own = self.known_drive(page.items.iter().any(|item| item.deleted.is_none() && names_no_drive(item))).await?;
+        let changes = page.items.iter().map(|item| to_change(item, own.as_ref())).collect::<Result<_, _>>().map_err(CloudError::Failed)?;
+        let end = match page.next {
+            DeltaNext::Page(link) => ChangePageEnd::NextPage(ChangeCursor::new(link)),
+            DeltaNext::Done(link) => ChangePageEnd::UpToDate(ChangeCursor::new(link)),
+        };
+        Ok(ChangePage { changes, end })
+    }
+
+    /// Who signed in, by the address `/me` gives: read once.
+    async fn signed_in_address(&self) -> Result<String, CloudError> {
+        if let Some(address) = self.signed_in_address.get() {
+            return Ok(address.clone());
+        }
+        let me = self.client.me().await.map_err(read_error)?;
+        Ok(self.signed_in_address.get_or_init(|| me.email).clone())
     }
 
     /// The drive an item that names none is of: the token's, read when an answer first
@@ -178,18 +203,19 @@ impl CloudDrive for OneDrive {
     }
 
     async fn read_changes(&self, from: &ChangeFeedFrom) -> Result<ChangePage, CloudError> {
-        let from = match from {
-            ChangeFeedFrom::Beginning => DeltaFrom::Start,
-            ChangeFeedFrom::Cursor(cursor) => DeltaFrom::Link(cursor.as_str().to_owned()),
-        };
-        let page = self.client.delta(&from).await.map_err(read_error)?;
-        let own = self.known_drive(page.items.iter().any(|item| item.deleted.is_none() && names_no_drive(item))).await?;
-        let changes = page.items.iter().map(|item| to_change(item, own.as_ref())).collect::<Result<_, _>>().map_err(CloudError::Failed)?;
-        let end = match page.next {
-            DeltaNext::Page(link) => ChangePageEnd::NextPage(ChangeCursor::new(link)),
-            DeltaNext::Done(link) => ChangePageEnd::UpToDate(ChangeCursor::new(link)),
-        };
-        Ok(ChangePage { changes, end })
+        let page = self.client.delta(&delta_from(from)).await.map_err(read_error)?;
+        self.change_page_of(page).await
+    }
+
+    async fn read_folder_changes(&self, folder: &CloudItemId, from: &ChangeFeedFrom) -> Result<ChangePage, CloudError> {
+        let page = self.client.folder_delta(folder.as_str(), &delta_from(from)).await.map_err(folder_read_error)?;
+        self.change_page_of(page).await
+    }
+
+    async fn read_access(&self, item: &CloudItemId) -> Result<ItemShare, CloudError> {
+        let permissions = self.client.permissions(item.as_str()).await.map_err(folder_read_error)?;
+        let access = decide_item_access(&permissions, &self.signed_in_address().await?);
+        Ok(ItemShare { access, owner: find_owner_name(&permissions) })
     }
 
     async fn read_item(&self, item: &CloudItemId) -> Result<CloudItemState, CloudError> {
@@ -347,6 +373,36 @@ impl CloudDrive for OneDrive {
         let channel = NotificationChannel::open(&self.client).await.map_err(CloudError::Transient)?;
         Ok(Box::new(channel))
     }
+}
+
+/// Where a delta of Graph starts, for a read of the feed from `from`.
+fn delta_from(from: &ChangeFeedFrom) -> DeltaFrom {
+    match from {
+        ChangeFeedFrom::Beginning => DeltaFrom::Start,
+        ChangeFeedFrom::Cursor(cursor) => DeltaFrom::Link(cursor.as_str().to_owned()),
+    }
+}
+
+/// What the person whose address is `address` may do with an item whose permissions are
+/// `permissions`: what the ones that name them allow, `write` and `owner` being a right to
+/// change it; [`ItemAccess::Unknown`] when none names them, as for a link anyone may open.
+/// Addresses are compared without their letters' case.
+fn decide_item_access(permissions: &[Permission], address: &str) -> ItemAccess {
+    let naming = permissions.iter().filter(|permission| !address.is_empty() && permission.addresses.iter().any(|named| named.eq_ignore_ascii_case(address)));
+    let mut access = ItemAccess::Unknown;
+    for permission in naming {
+        if permission.roles.iter().any(|role| role == "write" || role == "owner") {
+            return ItemAccess::Write;
+        }
+        access = ItemAccess::Read;
+    }
+    access
+}
+
+/// The name of the owner of an item whose permissions are `permissions`: the first name the one
+/// with the role `owner` gives.
+fn find_owner_name(permissions: &[Permission]) -> Option<String> {
+    permissions.iter().filter(|permission| permission.roles.iter().any(|role| role == "owner")).find_map(|permission| permission.names.first().cloned())
 }
 
 /// The kind of account whose own drive is of `drive_type`: `personal`, or `business` for a work or

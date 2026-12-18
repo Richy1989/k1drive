@@ -15,6 +15,7 @@ fn conditions() -> SendingConditions {
         is_cloud_full: false,
         refusal: None,
         next_try: None,
+        shortcut_hold: None,
         now: 500,
     }
 }
@@ -81,4 +82,13 @@ fn what_cloud_refused_and_what_is_tried_again_later_is_not_sent() {
     assert_eq!(obstacles(&SendingConditions { now: 560, ..later.clone() }), [None, None, None, None, None], "the time has come");
     // What waits for the user is said before what waits for a time.
     assert_eq!(obstacles(&SendingConditions { refusal: Some(Reason::TooLarge), ..later })[0], Some(SendingObstacle::Refused(Reason::TooLarge)));
+}
+
+#[test]
+fn a_hold_of_the_shared_folder_is_said_before_what_the_item_is() {
+    let held = SendingConditions { shortcut_hold: Some(ShortcutHold::ReadOnly), name_refusal: Some(Reason::NameSpaces), is_cloud_full: true, ..conditions() };
+    let read_only = Some(SendingObstacle::ShortcutHeld(Reason::SharedReadOnly));
+    assert_eq!(obstacles(&held), [read_only.clone(), read_only.clone(), read_only.clone(), read_only.clone(), read_only]);
+    let ignored = SendingConditions { is_ignored: true, ..held };
+    assert_eq!(obstacles(&ignored)[0], Some(SendingObstacle::Ignored), "an ignored item is never sent, wherever it is");
 }

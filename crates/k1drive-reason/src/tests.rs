@@ -63,7 +63,7 @@ fn a_variants_key_is_the_key_of_its_stored_string() {
 #[test]
 fn every_key_has_the_group_it_had() {
     let table: [(Option<Group>, &[&str]); 4] = [
-        (Some(Group::OneAction), &["quota-exceeded", "waiting-for-space", "too-big", "forbidden"]),
+        (Some(Group::OneAction), &["quota-exceeded", "waiting-for-space", "too-big", "forbidden", "not-granted"]),
         (
             Some(Group::PerFile),
             &[
@@ -98,6 +98,8 @@ fn every_key_has_the_group_it_had() {
                 "changed in OneDrive again and again",
                 "the upload session ended twice",
                 "not allowed now",
+                "shared-read-only",
+                "owner-full",
             ],
         ),
         (None, &["something-new", "symlink", "unreadable"]),

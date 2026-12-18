@@ -1,6 +1,7 @@
 //! Microsoft Graph's drive API, of one drive: the account's own or another its token reaches
-//! ([`DriveAddress`]). Reads live here: the delta feed, one item's metadata, a file's bytes from
-//! an offset, and the `/content` redirect.
+//! ([`DriveAddress`]). Reads live here: the delta feed of the drive and of one folder, one item's
+//! metadata, a file's bytes from an offset, and the `/content` redirect. Who may do what with an
+//! item is read in [`permissions`].
 //! Writes live in [`mod@write`] (folders, rename, move, delete) and [`upload`]
 //! (upload sessions); the daemon's steps towards OneDrive call them, and the scope stays `Files.Read` until an account is switched
 //! to read-write. A file's revisions, and the restore of one, are in [`revisions`]; what a write is
@@ -10,6 +11,7 @@ mod account;
 mod drive_address;
 mod error;
 pub mod item;
+mod permissions;
 mod revisions;
 mod send;
 pub mod socket;
@@ -31,6 +33,7 @@ use url::Url;
 pub use drive_address::DriveAddress;
 pub use error::{Detail, DriveError, Status};
 pub use item::DriveItem;
+pub use permissions::Permission;
 pub use revisions::FileRevision;
 pub use send::RetryPolicy;
 pub use upload::{FragmentOutcome, FRAGMENT_SIZE, FRAGMENT_UNIT};
@@ -90,6 +93,12 @@ pub enum Thumbnail {
 /// real `c512x512` JPEG, small enough to bound memory against an oversized
 /// or malicious answer.
 const MAX_THUMBNAIL_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Graph's header that has a listing name the shortcuts the person added to their files
+/// (`docs/design/shared-folders.md` §1.2): without it a work or school account leaves out a
+/// shortcut into a library, and abraunegg found a personal one to leave them all out from
+/// March 2025. Sent with every delta.
+const SHORTCUTS_LISTED: (&str, &str) = ("Prefer", "Include-Feature=AddToOneDrive");
 
 /// The bound on a metadata call, its answer read: an answer is small.
 const API_TIMEOUT: Duration = Duration::from_secs(60);
@@ -241,12 +250,26 @@ impl DriveClient {
         Ok(body.quota)
     }
 
+    /// A page of the drive's delta, from its root.
     pub async fn delta(&self, from: &DeltaFrom) -> Result<DeltaPage, DriveError> {
+        let start = self.drive_url(&["root", "delta"], None)?;
+        self.delta_page(start, from).await
+    }
+
+    /// A page of the delta of the folder `id` and of what is below it: a shared folder's,
+    /// in its owner's drive (`docs/design/shared-folders.md` §3.4).
+    pub async fn folder_delta(&self, id: &str, from: &DeltaFrom) -> Result<DeltaPage, DriveError> {
+        let start = self.item_url(id, Some("delta"))?;
+        self.delta_page(start, from).await
+    }
+
+    /// A page of a delta that starts at `start`, or goes on from a link Graph gave.
+    async fn delta_page(&self, start: Url, from: &DeltaFrom) -> Result<DeltaPage, DriveError> {
         let url = match from {
-            DeltaFrom::Start => self.drive_url(&["root", "delta"], None)?,
+            DeltaFrom::Start => start,
             DeltaFrom::Link(link) => self.same_host(link)?,
         };
-        let body: DeltaBody = self.get_json(url).await?;
+        let body: DeltaBody = self.get_json_with(url, Some(SHORTCUTS_LISTED)).await?;
         let next = match (body.next_link, body.delta_link) {
             (Some(next), _) => DeltaNext::Page(next),
             (None, Some(done)) => DeltaNext::Done(done),
@@ -423,7 +446,17 @@ impl DriveClient {
     }
 
     async fn get_json<T: DeserializeOwned>(&self, url: Url) -> Result<T, DriveError> {
-        let response = self.send(&url, Auth::Account, Throttle::Wait, Bound::Whole(API_TIMEOUT), |client| client.get(url.clone())).await?;
+        self.get_json_with(url, None).await
+    }
+
+    /// [`get_json`](Self::get_json), with the header `extra` where one is given.
+    async fn get_json_with<T: DeserializeOwned>(&self, url: Url, extra: Option<(&str, &str)>) -> Result<T, DriveError> {
+        let response = self
+            .send(&url, Auth::Account, Throttle::Wait, Bound::Whole(API_TIMEOUT), |client| match extra {
+                Some((name, value)) => client.get(url.clone()).header(name, value),
+                None => client.get(url.clone()),
+            })
+            .await?;
         let status = Status::of(&response);
         if status.is_success() {
             return response

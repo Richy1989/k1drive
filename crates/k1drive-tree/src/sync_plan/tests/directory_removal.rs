@@ -139,7 +139,7 @@ fn the_removal_of_a_directory_is_of_the_folder_alone_when_cloud_changed_the_cont
 #[test]
 fn nothing_is_forgotten_of_a_removed_directory_while_a_listing_is_under_way() {
     let mut given = input(vec![removed_here(synced_directory(2, ROOT, "d")), listed(3, ItemKind::File, id(2), "new.txt")]);
-    given.is_listing_under_way = true;
+    given.listings_under_way.insert(ListingRoot::Drive);
     assert_eq!(answer(&given, 2), Answer::Wait(WaitReason::Listing));
 }
 

@@ -71,6 +71,7 @@ impl TaskFixture {
         let task = SyncPlanTask::new(SyncPlanTaskParts {
             store: fixture.store.clone(),
             sync_plan_wake: Arc::clone(&fixture.sync_plan_wake),
+            shortcut_states: Arc::clone(&fixture.shortcut_states),
             step_runners: fixture.step_runners_stand_in(),
             session_cancellations: SessionCancellations::new(graph.clone(), LostAnswers::new(graph, Arc::clone(&fixture.tree_lock)), Arc::clone(&fixture.running_steps)),
             running_steps: Arc::clone(&fixture.running_steps),
@@ -290,8 +291,8 @@ fn the_pinned_files_to_download_are_published_with_the_plan_that_counted_them() 
     plan_and_publish();
     assert_eq!(pinned_download(), PinnedDownloadTotal::default(), "nothing is pinned");
 
-    let cloud_id = directory.cloud_item.as_ref().expect("bound").item_id.as_str().to_owned();
-    fixture.write_rows(move |store| store.set_pin(&cloud_id, true));
+    let cloud_item = directory.cloud_item.clone().expect("bound");
+    fixture.write_rows(move |store| store.set_pin(&cloud_item, true));
     task.missing_pinned_files.note_wake_causes(&[WakeCause::UserAnswered].into());
     plan_and_publish();
     assert_eq!(pinned_download(), PinnedDownloadTotal { count: 2, bytes: 16 }, "both, though no step ran");
@@ -537,8 +538,8 @@ fn the_download_of_a_file_no_pin_holds_is_given_up_and_that_of_a_pinned_one_goes
     let directory = fixture.show_cloud_directory("kept");
     let pinned = fixture.show_cloud_file("kept/a.txt", b"theirs").local_item_id;
     let unpinned = fixture.show_cloud_file("b.txt", b"theirs too").local_item_id;
-    let cloud_id = directory.cloud_item.as_ref().expect("bound").item_id.as_str().to_owned();
-    fixture.write_rows(move |store| store.set_pin(&cloud_id, true));
+    let cloud_item = directory.cloud_item.clone().expect("bound");
+    fixture.write_rows(move |store| store.set_pin(&cloud_item, true));
     for item in [pinned, unpinned] {
         assert!(fixture.running_steps.begin(TaskFixture::running_step(item, StepClass::Download, 0, 6)));
     }

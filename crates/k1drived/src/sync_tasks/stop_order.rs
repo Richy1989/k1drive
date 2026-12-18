@@ -123,9 +123,9 @@ pub(crate) async fn release_after_sign_in(store: &Store, sending_holds: &Sending
 /// token and took the folder's write lock; what it answers is started again, taken down
 /// or forgotten.
 pub(crate) async fn stop_folder_sync(started: StartedFolder) -> KeptFolderParts {
-    let StartedFolder { store, mount, tasks, sync_plan_wake, running_steps, published_plan, cloud_space: _, drive_id } = started;
+    let StartedFolder { store, mount, tasks, sync_plan_wake, shortcut_states, running_steps, published_plan, cloud_space: _, drive_id } = started;
     tasks.stop().await;
-    KeptFolderParts { store, mount, sync_plan_wake, running_steps, published_plan, drive_id }
+    KeptFolderParts { store, mount, sync_plan_wake, shortcut_states, running_steps, published_plan, drive_id }
 }
 
 /// Whether the store of a folder that was taken down or forgotten is closed.
@@ -157,7 +157,7 @@ enum MountEnd {
 /// runtime's threads; every `Arc` of the mount and of the leaf state dropped; then the
 /// store closed, waited for with [`STORE_CLOSES_WITHIN`].
 async fn end_kept_parts(kept: KeptFolderParts, mount_end: MountEnd) -> TakeDownOutcome {
-    let KeptFolderParts { store, mount, sync_plan_wake, running_steps, published_plan, drive_id: _ } = kept;
+    let KeptFolderParts { store, mount, sync_plan_wake, shortcut_states, running_steps, published_plan, drive_id: _ } = kept;
     let stopped = crate::task_start::blocking(move || {
         match mount_end {
             MountEnd::Stopped => mount.stop(),
@@ -169,7 +169,7 @@ async fn end_kept_parts(kept: KeptFolderParts, mount_end: MountEnd) -> TakeDownO
     if let Err(error) = stopped.await {
         tracing::warn!("the task stopping the folder's mount failed: {error}");
     }
-    drop((sync_plan_wake, running_steps, published_plan));
+    drop((sync_plan_wake, shortcut_states, running_steps, published_plan));
     match tokio::time::timeout(STORE_CLOSES_WITHIN, store.close()).await {
         Ok(()) => TakeDownOutcome::StoreClosed,
         Err(_) => TakeDownOutcome::StoreStillOpen,

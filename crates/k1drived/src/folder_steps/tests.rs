@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
-use k1drive_tree::{make_temporary_name, ChangeCursor, ChangePageEnd, CloudItemReference};
+use k1drive_tree::{make_temporary_name, ChangeCursor, ChangePageEnd, CloudItemReference, ListingRoot};
 
 use super::*;
 use crate::sync_parts::running_steps::{RunningStep, StepClass, WithdrawalCause};
@@ -204,7 +204,7 @@ fn make_crossing_page(fixture: &ItemFixture, item: LocalItemId) -> impl FnOnce()
                     // An item the cloud does not have is crossed by a program's own change.
                     return store.item_store().apply(&k1drive_tree::LocalVersionChange::OpenedForWriting { item }).map(|_| ());
                 }
-                let began = store.item_store().begin_delta_listing()?;
+                let began = store.item_store().begin_delta_listing(ListingRoot::Drive)?;
                 store.item_store().write_listed_changes(began.id, &[listed], began.began_at_count, &ChangePageEnd::UpToDate(ChangeCursor::new("link-crossing"))).map(|_| ())
             })
             .expect("the rows are crossed");

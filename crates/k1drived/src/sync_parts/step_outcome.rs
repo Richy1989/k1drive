@@ -73,6 +73,10 @@ pub(crate) enum StepRefusal {
     /// `CloudError::NoSpace`: no space for this content. `free_space` is what the quota read after
     /// it said, when it could be read: with space left, the file alone is too big.
     NoSpace { free_space: Option<u64> },
+    /// `CloudError::NoSpace` of a request into another drive than the account's: a folder shared
+    /// with the account, whose owner's drive is full. Tried again with the growing wait; the
+    /// account's `CloudSpace` is not told, and the owner's quota is not read.
+    OwnerFull,
     /// `CloudError::Throttled`: all sending waits, until the time the cloud named or one chosen.
     Throttled { retry_after: Option<Duration> },
     /// `CloudError::Locked`: the item is locked in the cloud. Tried again later.

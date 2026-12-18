@@ -59,7 +59,7 @@ fn rows() -> Rows {
     let moved = show_listed_file(&mut store, "M", "R", "moved", "h-m");
     let hidden = show_listed_file(&mut store, "H", "R", "hidden", "h-h");
     make_file(&mut store, a, "own");
-    store.set_pin("P", true).unwrap();
+    store.set_pin(&crate::item_store::tests::listed_drive::reference("P"), true).unwrap();
     for item in [gone, sent, in_d, d] {
         apply(&mut store, LocalVersionChange::Removed { item });
     }
@@ -143,7 +143,7 @@ fn the_pinned_files_to_download_are_counted_with_the_bytes_of_their_contents() {
     let count = |store: &mut TreeStore| store.item_store().reader().count_pinned_files_to_download().unwrap();
     assert_eq!(count(&mut store), PinnedDownloadTotal { count: 1, bytes: 3 }, "`p` alone is pinned");
 
-    store.set_pin("A", true).unwrap();
+    store.set_pin(&crate::item_store::tests::listed_drive::reference("A"), true).unwrap();
     assert_eq!(count(&mut store), PinnedDownloadTotal { count: 3, bytes: 9 }, "with `f` and `g` below `a`; not `own`, not `new`");
     assert_eq!(store.item_store().reader().list_pinned_files_to_download(None, 1).unwrap().len(), 1, "the list is bounded, the count is not");
 
@@ -151,7 +151,7 @@ fn the_pinned_files_to_download_are_counted_with_the_bytes_of_their_contents() {
     assert_eq!(count(&mut store), PinnedDownloadTotal { count: 2, bytes: 6 }, "`g` changed in OneDrive: its change is taken first");
     store.item_store().set_content_presence(f, ContentPresence::OnDisk).unwrap();
     assert_eq!(count(&mut store), PinnedDownloadTotal { count: 1, bytes: 3 });
-    store.set_pin("P", false).unwrap();
+    store.set_pin(&crate::item_store::tests::listed_drive::reference("P"), false).unwrap();
     assert_eq!(count(&mut store), PinnedDownloadTotal::default());
 }
 

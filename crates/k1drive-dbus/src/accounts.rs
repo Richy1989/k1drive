@@ -378,6 +378,9 @@ pub trait Folder {
     /// read-only although its account is read-write (`LastError` says why).
     #[zbus(property)]
     fn writable(&self) -> zbus::Result<bool>;
+    /// The folders shared with the account that it added to its files.
+    #[zbus(property)]
+    fn shared_folders(&self) -> zbus::Result<Vec<crate::rows::SharedFolder>>;
     /// How changes made in OneDrive arrive: `connected`, `connecting` or `off`.
     #[zbus(property)]
     fn live_changes(&self) -> zbus::Result<String>;

@@ -90,7 +90,7 @@ pub(in crate::mount) fn build(setup: ItemMountSetup, runtime: tokio::runtime::Ha
 
 /// Steps 1 to 7 over a backing directory that is open and has its write bits.
 fn build_over(backing_directory: Arc<BackingDirectory>, setup: ItemMountSetup, runtime: tokio::runtime::Handle) -> Result<(ItemMount, ItemKernelRequests), ItemMountError> {
-    let ItemMountSetup { root, store_path, store, drive_id, source, report, pool, split_download_share, download_after, tree_lock, ignore, sync_plan_wake, running_steps, published_plan, take_down_report, clock } = setup;
+    let ItemMountSetup { root, store_path, store, drive_id, source, report, pool, split_download_share, download_after, tree_lock, ignore, sync_plan_wake, shortcut_states, running_steps, published_plan, take_down_report, clock } = setup;
     let folder = root.path;
     let mount_started_at = clock();
     let upload_rules = Arc::new(UploadRules::new(ignore));
@@ -144,6 +144,7 @@ fn build_over(backing_directory: Arc<BackingDirectory>, setup: ItemMountSetup, r
         Arc::clone(&download_states),
         directories_with_downloads,
         Arc::clone(&access_mode_switch),
+        Arc::clone(&shortcut_states),
         Arc::clone(&running_steps),
         published_plan,
         Arc::clone(&backing_directory),
@@ -161,6 +162,7 @@ fn build_over(backing_directory: Arc<BackingDirectory>, setup: ItemMountSetup, r
         Arc::clone(&access_mode_switch),
         Arc::clone(&running_steps),
         Arc::clone(&sync_plan_wake),
+        shortcut_states,
         Arc::clone(&mount_take_down),
         report.clone(),
         folder.clone(),

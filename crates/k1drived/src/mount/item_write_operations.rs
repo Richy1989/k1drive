@@ -53,6 +53,8 @@
 // test: a_death_at_each_point_of_each_operation_is_settled_by_the_check_at_start
 // test: every_operation_wakes_the_plan_after_its_row_and_never_before
 // test: a_read_only_folder_refuses_every_operation_before_anything_is_read
+// test: a_folder_shared_to_view_only_refuses_every_change_in_it_and_its_shortcut_is_renamed
+// test: a_rename_between_two_listing_roots_is_exdev_and_a_removal_is_noted
 // test: a_reader_that_opens_by_path_during_an_operation_gets_the_file_of_its_row
 
 use std::ffi::OsStr;
@@ -64,9 +66,9 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use fuser::Errno;
-use k1drive_tree::{ItemReader, LocalItemId, PlaceChangeRecord, PlaceChangeRecordId, Placement, RowRefusalReason, SkipReason, Store, TreeError, TreeStore};
+use k1drive_tree::{ItemReader, ListingRoot, LocalItemId, PlaceChangeRecord, PlaceChangeRecordId, Placement, RowRefusalReason, SkipReason, Store, TreeError, TreeStore};
 
-use super::access_mode_switch::AccessModeSwitch;
+use super::access_mode_switch::{AccessMode, AccessModeSwitch};
 use super::backing_directory::BackingDirectory;
 use super::item_download_states::ItemDownloadStates;
 use super::item_handles::ItemHandles;
@@ -74,9 +76,11 @@ use super::mount_take_down::MountTakeDown;
 use super::place_changes::{PlaceChanges, PlaceRefusal};
 use super::read_connections::ReadConnections;
 use super::recorded_place_changes::{CommitRefusal, DiskChange, RecordedPlaceChange, RecordedPlaceChanges, RowsCommit};
+use super::shortcut_writability::{decide_item_writability, is_rename_across_roots};
 use super::upload_rules::UploadRules;
 use crate::status::report::Report;
 use crate::sync_parts::running_steps::RunningSteps;
+use crate::sync_parts::shortcut_states::ShortcutStates;
 use crate::sync_parts::sync_plan_wake::{SyncPlanWake, WakeCause};
 
 /// A file's content: open for writing, truncate, the time set, the last close.
@@ -221,6 +225,9 @@ pub(super) struct ItemWriteOperations {
     /// Whether a step runs for an item a made file would replace.
     running_steps: Arc<RunningSteps>,
     sync_plan_wake: Arc<SyncPlanWake>,
+    /// Which folders shared with the account take no change (`shortcut_writability`), and
+    /// where a removal is noted for the quiet time of removals in them.
+    shortcut_states: Arc<ShortcutStates>,
     /// For a content operation's file that cannot be changed after its row was written
     /// (`TakeDownCause::BackingFileBehindRow`): no change of a name.
     mount_take_down: Arc<MountTakeDown>,
@@ -261,6 +268,7 @@ impl ItemWriteOperations {
         access_mode_switch: Arc<AccessModeSwitch>,
         running_steps: Arc<RunningSteps>,
         sync_plan_wake: Arc<SyncPlanWake>,
+        shortcut_states: Arc<ShortcutStates>,
         mount_take_down: Arc<MountTakeDown>,
         report: Report,
         folder: PathBuf,
@@ -277,6 +285,7 @@ impl ItemWriteOperations {
             access_mode_switch,
             running_steps,
             sync_plan_wake,
+            shortcut_states,
             mount_take_down,
             report,
             folder,
@@ -305,6 +314,47 @@ impl ItemWriteOperations {
             tracing::warn!("the record of a change of the backing directory could not be written: {error}");
             decide_store_errno(&error)
         })
+    }
+
+    /// `EROFS` when the root `read_root` reads is a shortcut whose items take no change
+    /// (`shortcut_writability::decide_item_writability`): a folder shared to view only, or one
+    /// whose changes are not listed. The root is read only while some shortcut takes none.
+    fn check_root_writable(&self, read_root: impl FnOnce() -> Result<ListingRoot, Errno>) -> Result<(), Errno> {
+        let unwritable = self.shortcut_states.list_unwritable();
+        if unwritable.is_empty() {
+            return Ok(());
+        }
+        match decide_item_writability(AccessMode::ReadWrite, read_root()?, &unwritable) {
+            AccessMode::ReadOnly => Err(Errno::EROFS),
+            AccessMode::ReadWrite => Ok(()),
+        }
+    }
+
+    /// [`check_root_writable`](Self::check_root_writable) of a change made in `directory`: an
+    /// entry made, removed or renamed in it. Read through the writer.
+    fn check_writable_within(&self, directory: LocalItemId) -> Result<(), Errno> {
+        self.check_root_writable(|| self.run_store_job("the folder a change is made in could not be read", move |store| store.item_store().reader().find_listing_root_within(directory)))
+    }
+
+    /// [`check_root_writable`](Self::check_root_writable) of a change of `item` itself: its
+    /// content or its attributes. Read through the writer.
+    fn check_item_writable(&self, item: LocalItemId) -> Result<(), Errno> {
+        self.check_root_writable(|| self.run_store_job("the folder a change is made in could not be read", move |store| store.item_store().reader().find_listing_root(item)))
+    }
+
+    /// A rename from `directory` into `new_directory`: `EXDEV` across two listing roots
+    /// (`is_rename_across_roots`), `EROFS` in a shortcut that takes no change. Both roots are
+    /// read in one job, through the writer.
+    fn check_rename_roots(&self, directory: LocalItemId, new_directory: LocalItemId) -> Result<(), Errno> {
+        let (source, target) = self.run_store_job("the folders of a rename could not be read", move |store| {
+            let items = store.item_store();
+            let reader = items.reader();
+            Ok((reader.find_listing_root_within(directory)?, reader.find_listing_root_within(new_directory)?))
+        })?;
+        if is_rename_across_roots(source, target) {
+            return Err(Errno::EXDEV);
+        }
+        self.check_root_writable(|| Ok(source))
     }
 
     /// The plan is made again: a local version was written.

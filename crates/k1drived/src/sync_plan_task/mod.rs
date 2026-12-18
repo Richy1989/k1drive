@@ -117,12 +117,13 @@ use k1drive_dbus::TransferOutcome;
 use k1drive_cloud::CloudDrive;
 use k1drive_cloud::Quota as CloudQuota;
 use k1drive_cloud::transfer_pool::TransferPool;
-use k1drive_tree::{FolderStep, FullListingCause, LocalItemId, Reason, Store, SyncPlan, SyncStep, WaitReason};
+use k1drive_tree::{FolderStep, FullListingCause, ListingRoot, LocalItemId, Reason, Store, SyncPlan, SyncStep, WaitReason};
 use tokio_util::sync::CancellationToken;
 
 use crate::sync_parts::published_plan::{decide_marks_changed, list_shown_blocked, ItemAnswer, PublishedPlan};
 use crate::sync_parts::running_steps::{RunningStep, RunningSteps, StepClass, WithdrawalCause};
 use crate::sync_parts::step_outcome::{StepFailure, StepObstacle, StepOutcome, StepRefusal};
+use crate::sync_parts::shortcut_states::ShortcutStates;
 use crate::sync_parts::sync_plan_wake::{SyncPlanWake, WakeCause};
 use crate::mount::StartCheckFindings;
 use crate::listing::listing_poller::ListingPollHandle;
@@ -169,6 +170,9 @@ use step_settlement::{CycleRequest, StepSettlement};
 pub(crate) struct SyncPlanTaskParts {
     pub(crate) store: Store,
     pub(crate) sync_plan_wake: Arc<SyncPlanWake>,
+    /// What holds the items below each shortcut (`ShortcutStates::list_holds`); every access is
+    /// read again after a step refused `Forbidden`.
+    pub(crate) shortcut_states: Arc<ShortcutStates>,
     /// What runs the steps: the three runners behind one seam, or the tests' stand-in.
     pub(crate) step_runners: StepRunners,
     pub(crate) session_cancellations: SessionCancellations,
@@ -588,7 +592,7 @@ impl SyncPlanTask {
             self.note_first_filling(FirstFillingFact::ListingEnded).await;
             self.logged_since_listing_ended.store(0, Ordering::SeqCst);
             // A request the store still keeps has not begun: the listing that ended is not the one asked for.
-            match parts.store.read_items(|items| items.is_full_listing_requested()).await {
+            match parts.store.read_items(|items| items.is_full_listing_requested(ListingRoot::Drive)).await {
                 Ok(is_full_listing_requested) => crate::panic::lock(&self.plan_faults).note_listing_ended(is_full_listing_requested),
                 Err(error) => tracing::warn!("cannot read whether a full listing is asked for: {error}"),
             }
@@ -728,14 +732,16 @@ impl SyncPlanTask {
     fn gather_daemon_facts(&self) -> DaemonFacts {
         let parts = &self.parts;
         // The running steps; the plan's reading adds the requests on record whose answer was never committed (`k1drive_tree::CallerFacts::items_with_running_step`, `ItemReader::list_request_records`), which no step runs for any more.
+        let now = (parts.clock)();
         DaemonFacts {
             items_with_running_step: parts.running_steps.list_items(),
             destinations_of_running_steps: parts.running_steps.list_destinations(),
             is_cloud_full: parts.cloud_space.is_full(),
-            now: (parts.clock)(),
+            now,
             left_by_start_up_check: parts.start_check.held_items.clone(),
             local_step_tries: crate::panic::lock(&self.local_step_tries).clone(),
             is_pinned_files_reader_asked: self.missing_pinned_files.is_reader_asked(),
+            shortcut_holds: parts.shortcut_states.list_holds(now),
             settings: parts.settings.clone(),
         }
     }
@@ -986,7 +992,12 @@ impl SyncPlanTask {
                 parts.sending_holds.pass();
             }
         }
-        if settled.iter().any(|(_, settlement)| settlement.cycle == CycleRequest::Changes) {
+        // A folder shared with the account may have been made view-only: every access is read again, at the cycle asked here.
+        let is_forbidden = ended.iter().any(|(step, outcome)| matches!((step, outcome), (SyncStep::Cloud(_), StepOutcome::Refused(StepRefusal::Forbidden))));
+        if is_forbidden {
+            parts.shortcut_states.ask_access_again();
+        }
+        if is_forbidden || settled.iter().any(|(_, settlement)| settlement.cycle == CycleRequest::Changes) {
             parts.poll.refresh();
         }
         // An upload `Transfers.Uploads` listed ends as its step does, under the path it was listed with last; one never listed ends unsaid.
@@ -1007,7 +1018,8 @@ impl SyncPlanTask {
     /// `PublishedPlan::publish`), the marks that turned with them
     /// (`published_plan::decide_marks_changed`, and the directories above the items shown
     /// blocked, `list_shown_blocked`, `find_directories_above_blocked`,
-    /// `PublishedPlan::publish_blocked_below`), the folder's counts
+    /// `PublishedPlan::publish_blocked_below`; and the shortcuts whose access changed,
+    /// `ShortcutStates::take_access_changes`), the folder's counts
     /// (`PlannedRound::item_counts`, of the plan's own reading), the pinned files still to
     /// download (`PinnedFilesReading::find_total`, of the same) and the note
     /// (`upload_queue::decide_queue_note`) on the bus, in ONE update of `state`; the faults
@@ -1030,6 +1042,8 @@ impl SyncPlanTask {
         }
         parts.published_plan.publish(answers);
         parts.published_plan.publish_unsent_not_to_send_count(round.unsent_not_to_send_count);
+        // A shortcut whose access changed: its directory's `user.k1drive.shared` with it. The listing that read it woke this round.
+        marks_changed.extend(parts.shortcut_states.take_access_changes());
         if !marks_changed.is_empty() {
             (parts.marks_announcer)(marks_changed);
         }

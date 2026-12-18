@@ -9,6 +9,7 @@ fn the_stored_words_are_spelled_as_they_always_were() {
         (SkipReason::NameTooLong, "skipped:name-too-long"),
         (SkipReason::PersonalVault, "skipped:personal-vault"),
         (SkipReason::Shared, "skipped:shared"),
+        (SkipReason::Library, "skipped:library"),
         (SkipReason::OneNote, "skipped:onenote"),
         (SkipReason::ReservedName, "skipped:reserved-name"),
         (SkipReason::Unsupported, "skipped:unsupported"),
@@ -42,6 +43,7 @@ fn file_item(cloud_item: bool, presence: ContentPresence, local: &str, synced: O
         is_executable: false,
         duplicate_number: None,
         cloud_web_link_extension: None,
+        shortcut_target: None,
     }
 }
 

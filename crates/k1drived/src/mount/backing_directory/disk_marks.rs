@@ -1,6 +1,10 @@
 //! The marks an entry of the backing directory carries: which file or directory of the cloud it
 //! belongs to, and whether it is that file's downloaded copy.
 //!
+//! A shortcut's directory is marked with the drive of what is in it, as the folder's root is
+//! (`user.k1drive.drive`): the start-up check binds an entry in it that no row has in that drive
+//! (`docs/design/shared-folders.md` §3.3).
+//!
 //! A downloaded copy is a regular file that is marked with its cloud id and marked whole.
 //! Any other file at the path of a cloud file is not its copy — one the user put there
 //! while nothing was mounted, the copy of another cloud file, a placeholder an older
@@ -10,7 +14,8 @@ use std::fs::File;
 use std::io;
 use std::path::Path;
 
-use k1drive_fs::placeholder::{self, State, XATTR_CONTENT_TAG, XATTR_ITEM_ID, XATTR_STATE};
+use k1drive_fs::placeholder::{self, State, XATTR_CONTENT_TAG, XATTR_DRIVE, XATTR_ITEM_ID, XATTR_STATE};
+use k1drive_tree::DriveId;
 
 use super::BackingDirectory;
 
@@ -68,6 +73,18 @@ impl BackingDirectory {
         placeholder::with_owner_write(&entry, || xattr::FileExt::set_xattr(&entry, XATTR_ITEM_ID, id.as_bytes()))
     }
 
+    /// The drive the directory at `rel` is marked as holding the items of: a shortcut's directory.
+    pub(in crate::mount) fn read_contents_drive(&self, rel: &Path) -> Option<DriveId> {
+        self.read_attribute(rel, XATTR_DRIVE).and_then(DriveId::new)
+    }
+
+    /// Marks the directory at `rel` as holding the items of the drive `drive`: a shortcut's
+    /// directory, whose target is in it.
+    pub(in crate::mount) fn mark_contents_drive(&self, rel: &Path, drive: &DriveId) -> io::Result<()> {
+        let entry = File::open(self.resolve_path(rel))?;
+        placeholder::with_owner_write(&entry, || xattr::FileExt::set_xattr(&entry, XATTR_DRIVE, drive.as_str().as_bytes()))
+    }
+
     /// Takes the cloud id off the entry at `rel`: it is the user's own from here on.
     pub(in crate::mount) fn clear_cloud_id(&self, rel: &Path) {
         let _ = xattr::remove(self.resolve_path(rel), XATTR_ITEM_ID);
@@ -89,13 +106,14 @@ impl BackingDirectory {
     }
 
     /// Takes off the entry at `rel` the marks that say which item of the cloud it is and
-    /// which content of it: the cloud id first, then the state and the content tag. It is the
+    /// which content of it: the cloud id first, then the state, the content tag and the drive
+    /// of what is in it. It is the
     /// user's own from here on. What else k1drive keeps on it stays, its pin among it.
     /// Also off a downloaded copy, which has no write bit: the bit is lifted for the call.
     pub(in crate::mount) fn remove_cloud_marks(&self, rel: &Path) -> io::Result<()> {
         let entry = File::open(self.resolve_path(rel))?;
         placeholder::with_owner_write(&entry, || {
-            for mark in [XATTR_ITEM_ID, XATTR_STATE, XATTR_CONTENT_TAG] {
+            for mark in [XATTR_ITEM_ID, XATTR_STATE, XATTR_CONTENT_TAG, XATTR_DRIVE] {
                 match xattr::FileExt::remove_xattr(&entry, mark) {
                     Ok(()) => {}
                     Err(e) if e.raw_os_error() == Some(libc::ENODATA) => {}

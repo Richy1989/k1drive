@@ -82,6 +82,7 @@ pub(crate) fn to_item_state(file: &FileResource, drive: &DriveId, root: &str) ->
         child_count: None,
         created_at: file.created_time.as_deref().and_then(parse_rfc3339),
         web_link_extension: is_web_link.then(|| web_link::extension_of(&file.mime_type).to_owned()),
+        shortcut_target: None,
     }
 }
 

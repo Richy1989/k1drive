@@ -3,7 +3,7 @@ use std::io::Write;
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
-use k1drive_tree::{ContentPresence, Item, ItemVersions, LocalVersionChange, StepCommitOutcome};
+use k1drive_tree::{ContentPresence, Item, ItemVersions, ListingRoot, LocalVersionChange, StepCommitOutcome};
 
 use super::*;
 use crate::fake_onedrive::qx;
@@ -264,7 +264,7 @@ fn a_landing_for_the_plan_asks_every_version_and_one_for_a_read_the_content_alon
         let reference = listing.cloud_item.clone().unwrap();
         store
             .call_blocking(move |store| {
-                let began = store.item_store().begin_delta_listing()?;
+                let began = store.item_store().begin_delta_listing(ListingRoot::Drive)?;
                 let listed = crate::mount::item_fixture::listed_root_file(reference.item_id.as_str(), "crossed.txt", 7, "c-later", "e-crossed-later");
                 store.item_store().write_listed_changes(began.id, &[listed], began.began_at_count, &k1drive_tree::ChangePageEnd::UpToDate(k1drive_tree::ChangeCursor::new("link-crossed")))
             })

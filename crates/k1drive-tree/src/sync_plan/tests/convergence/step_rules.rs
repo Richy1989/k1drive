@@ -8,7 +8,7 @@ use super::drive::CloudChanges;
 use super::plan_input::CallerFacts;
 use super::step_stand_in::hash_of;
 use crate::model::{FolderVisibility, Item, ItemKind, LocalItemId};
-use crate::{ItemVersions, CloudStep, RowStep, SyncStep, TreeStore};
+use crate::{ItemVersions, CloudStep, ListingRoot, RowStep, SyncStep, TreeStore};
 
 /// Why the removal of the directory `directory` must not be sent, or its commit written, as
 /// the rows are now; `None` when all the rows say the cloud has below it was shown here and
@@ -52,7 +52,7 @@ pub(super) fn find_step_that_must_not_leave(store: &mut TreeStore, facts: &Calle
     let cannot_be_shown = |store: &mut TreeStore, item: &ItemVersions| item.cloud.is_some() && store.item_store().find_item(item.local_item_id).unwrap().is_some_and(|row| row.cloud.is_some()) && store.item_store().find_folder_visibility(item.local_item_id).unwrap() == FolderVisibility::CannotBeShown;
     match step {
         SyncStep::Cloud(CloudStep::SendDirectoryRemoval { item, .. }) => {
-            if store.item_store().find_listing_under_way().unwrap().is_some() {
+            if store.item_store().find_listing_under_way(ListingRoot::Drive).unwrap().is_some() {
                 return Some(format!("the removal of the directory {} is sent while a listing is under way", item.local_item_id));
             }
             let not_settled: BTreeSet<LocalItemId> = facts.items_with_running_step.union(&facts.destinations_of_running_steps).copied().collect();

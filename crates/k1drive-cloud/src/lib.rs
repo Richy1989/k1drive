@@ -12,6 +12,7 @@
 //! - [`change_feed`]: the drive's feed of changes.
 //! - [`content_read`]: a read of bytes, and the hash of a content.
 //! - [`item_write`]: what a write carries and answers.
+//! - [`item_access`]: what the signed-in person may do with an item.
 //! - [`upload_part`]: a part of an upload, read from its content while it is sent.
 //! - [`drive_account`]: who a drive is, and its quota.
 //! - [`item_extras`]: thumbnails, revisions, the channel that says the drive changed.
@@ -32,6 +33,7 @@ pub mod cloud_item;
 pub mod cloud_service;
 pub mod content_read;
 pub mod drive_account;
+pub mod item_access;
 pub mod item_extras;
 pub mod item_write;
 pub mod name_refusal;
@@ -48,6 +50,7 @@ pub use cloud_service::{CloudService, Registration, SignInRule, Use};
 pub use cloud_item::{CloudContent, CloudItemId, CloudItemKind, CloudItemReference, CloudItemState, ContentHash, ContentTag, DriveId, ItemTag, Placement, SkipReason};
 pub use content_read::{ByteRange, ContentHasher, ContentRead};
 pub use drive_account::{AccountKind, CloudIdentity, Quota, QuotaState};
+pub use item_access::{ItemAccess, ItemShare};
 pub use item_extras::{FileRevision, PushChannel, PushHeard, RevisionId, Thumbnail, ThumbnailSize};
 pub use item_write::{ItemMove, UploadPartAnswer, UploadProgress, UploadSession, UploadTarget, WriteGuard, WriteKind, WritePrecondition};
 pub use name_refusal::NameRefusal;

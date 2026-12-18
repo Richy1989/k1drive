@@ -10,9 +10,10 @@
 //! item the cloud has is not shown in the folder, [`files`] for a file that
 //! was not kept on this device, unpinned, freed up or opened online,
 //! [`menu`] for why an entry of Dolphin's menu is disabled, [`service`] for
-//! the service not running and a start of it. `k1drivectl` and the window read them
+//! the service not running and a start of it, [`shared_folders`] for a folder shared with the
+//! account. `k1drivectl` and the window read them
 //! directly ([`reasons::text`], [`waits::text`], [`skipped::text`],
-//! [`files::text`], [`service`], [`download_failures::text`]). The Dolphin
+//! [`files::text`], [`service`], [`download_failures::text`], [`shared_folders`]). The Dolphin
 //! plugin gets C++ files generated from them ([`cpp`]), every sentence inside
 //! `i18nc`, so its translation stays where KDE's tools expect it; it shows no
 //! download failure, and gets none of those.
@@ -37,6 +38,7 @@ pub mod files;
 pub mod menu;
 pub mod reasons;
 pub mod service;
+pub mod shared_folders;
 pub mod skipped;
 pub mod waits;
 

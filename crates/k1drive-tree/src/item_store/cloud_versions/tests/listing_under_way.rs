@@ -2,10 +2,11 @@
 //! began. Through the entry, [`ItemStore::write_listed_changes`](crate::ItemStore).
 
 use super::*;
+use crate::ListingRoot;
 
 /// The rows and what `meta` keeps of listings, to tell that a refused page wrote nothing.
 fn whole(store: &mut TreeStore) -> (Vec<Item>, Option<String>, Option<ListingUnderWay>) {
-    (every_row(store), store.change_cursor().unwrap().map(crate::ChangeCursor::into_string), under_way(store))
+    (every_row(store), store.change_cursor(ListingRoot::Drive).unwrap().map(crate::ChangeCursor::into_string), under_way(store))
 }
 
 /// A listing of changes is fetched; before its answer is
@@ -19,9 +20,9 @@ fn a_page_of_a_listing_the_store_gave_up_is_refused_whole() {
     let kept = make_file(&mut store, ROOT, "kept");
     synced(&mut store, kept, "K");
     write_fetched_at(&mut store, &[file("A", "R", "a", "1"), file("K", "R", "kept", "1")], 0, &up_to_date("link-1"));
-    let given_up = store.item_store().begin_delta_listing().unwrap();
+    let given_up = store.item_store().begin_delta_listing(ListingRoot::Drive).unwrap();
 
-    let full = store.item_store().begin_full_listing().unwrap();
+    let full = store.item_store().begin_full_listing(ListingRoot::Drive).unwrap();
     assert_ne!(full.id, given_up.id);
     store.item_store().write_listed_changes(full.id, &[root()], full.began_at_count, &next_link("next-1")).unwrap();
     let before = whole(&mut store);
@@ -40,7 +41,7 @@ fn a_page_of_a_listing_the_store_gave_up_is_refused_whole() {
 fn the_pages_of_a_listing_that_was_not_begun_are_refused() {
     let mut store = listed_store();
     write_fetched_at(&mut store, &[file("A", "R", "a", "1"), file("B", "R", "b", "1")], 0, &up_to_date("link-1"));
-    let ended = store.item_store().begin_delta_listing().unwrap();
+    let ended = store.item_store().begin_delta_listing(ListingRoot::Drive).unwrap();
     store.item_store().write_listed_changes(ended.id, &[], 0, &up_to_date("link-2")).unwrap();
     let before = whole(&mut store);
     assert_eq!((before.1.as_deref(), before.2.clone()), (Some("link-2"), None));
@@ -56,15 +57,15 @@ fn the_pages_of_a_listing_that_was_not_begun_are_refused() {
 fn a_listing_of_changes_is_begun_only_from_a_change_cursor() {
     let mut store = TreeStore::in_memory().unwrap();
     store.set_drive_id("d1").unwrap();
-    assert!(is_refused(store.item_store().begin_delta_listing()));
+    assert!(is_refused(store.item_store().begin_delta_listing(ListingRoot::Drive)));
     assert_eq!(under_way(&mut store), None);
 
-    let full = store.item_store().begin_full_listing().unwrap();
-    assert!(is_refused(store.item_store().begin_delta_listing()));
+    let full = store.item_store().begin_full_listing(ListingRoot::Drive).unwrap();
+    assert!(is_refused(store.item_store().begin_delta_listing(ListingRoot::Drive)));
     assert_eq!(under_way(&mut store), Some(full.clone()));
     store.item_store().write_listed_changes(full.id, &[root()], 0, &up_to_date("link-0")).unwrap();
 
-    let changes = store.item_store().begin_delta_listing().unwrap();
+    let changes = store.item_store().begin_delta_listing(ListingRoot::Drive).unwrap();
     assert_eq!((changes.kind, changes.began_at_count, changes.next_page.clone()), (ListingKind::Delta, 0, None));
     assert!(changes.id > full.id);
     assert_eq!(under_way(&mut store), Some(changes));
@@ -77,18 +78,18 @@ fn a_listing_of_changes_is_begun_only_from_a_change_cursor() {
 #[test]
 fn a_listing_of_changes_begun_again_gives_up_the_one_that_was_stopped() {
     let mut store = listed_store();
-    let stopped = store.item_store().begin_delta_listing().unwrap();
+    let stopped = store.item_store().begin_delta_listing(ListingRoot::Drive).unwrap();
     store.item_store().write_listed_changes(stopped.id, &[file("A", "R", "a", "1")], 0, &next_link("next-1")).unwrap();
     assert_eq!(under_way(&mut store), Some(ListingUnderWay { next_page: Some("next-1".into()), ..stopped.clone() }));
     store.item_store().write_listed_changes(stopped.id, &[file("B", "R", "b", "1")], 0, &next_link("next-2")).unwrap();
 
-    let again = store.item_store().begin_delta_listing().unwrap();
+    let again = store.item_store().begin_delta_listing(ListingRoot::Drive).unwrap();
     assert_ne!(again.id, stopped.id);
     assert_eq!(under_way(&mut store), Some(ListingUnderWay { next_page: None, ..again.clone() }));
     assert!(is_refused(store.item_store().write_listed_changes(stopped.id, &[file("C", "R", "c", "1")], 0, &up_to_date("link-1"))));
-    assert_eq!((bound(&mut store, "C"), store.change_cursor().unwrap()), (None, Some("link-0".into())));
+    assert_eq!((bound(&mut store, "C"), store.change_cursor(ListingRoot::Drive).unwrap()), (None, Some("link-0".into())));
     store.item_store().write_listed_changes(again.id, &[file("C", "R", "c", "1")], 0, &up_to_date("link-1")).unwrap();
-    assert_eq!((under_way(&mut store), store.change_cursor().unwrap()), (None, Some("link-1".into())));
+    assert_eq!((under_way(&mut store), store.change_cursor(ListingRoot::Drive).unwrap()), (None, Some("link-1".into())));
 }
 
 /// What else the entry refuses whole, with nothing written: a page in a store that does
@@ -98,18 +99,18 @@ fn a_listing_of_changes_begun_again_gives_up_the_one_that_was_stopped() {
 fn a_page_the_entry_cannot_write_rightly_is_refused_whole() {
     let page = [root(), file("A", "R", "a", "1")];
     let mut no_drive = TreeStore::in_memory().unwrap();
-    let begun = no_drive.item_store().begin_full_listing().unwrap();
+    let begun = no_drive.item_store().begin_full_listing(ListingRoot::Drive).unwrap();
     assert!(is_refused(no_drive.item_store().write_listed_changes(begun.id, &page, 0, &up_to_date("link-1"))));
-    assert_eq!((no_drive.change_cursor().unwrap(), every_row(&mut no_drive).len()), (None, 1));
+    assert_eq!((no_drive.change_cursor(ListingRoot::Drive).unwrap(), every_row(&mut no_drive).len()), (None, 1));
 
     let mut store = listed_store();
-    let changes = store.item_store().begin_delta_listing().unwrap();
+    let changes = store.item_store().begin_delta_listing(ListingRoot::Drive).unwrap();
     assert!(is_refused(store.item_store().write_listed_changes(changes.id, &page, 1, &next_link("next-1"))), "the store counted no confirmation yet");
     write(&mut store, &[file("B", "R", "b", "1")]);
     let b = listed(&mut store, "B").local_item_id;
     let older = count(&mut store);
     confirm(&mut store, b, version(ROOT, "b", Some("22")), Some("e-B-22"));
-    let full = store.item_store().begin_full_listing().unwrap();
+    let full = store.item_store().begin_full_listing(ListingRoot::Drive).unwrap();
     assert!(older < full.began_at_count);
     let before = whole(&mut store);
     assert!(is_refused(store.item_store().write_listed_changes(full.id, &page, older, &up_to_date("link-1"))), "a page fetched before its listing began");

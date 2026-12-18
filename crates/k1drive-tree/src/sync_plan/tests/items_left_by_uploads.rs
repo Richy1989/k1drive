@@ -20,7 +20,7 @@ fn what_an_upload_left_is_not_shown_and_its_file_is_sent_again_under_its_name() 
     assert_eq!(answer(&given, 3), Answer::Exclusion(ExclusionReason::LeftByUpload));
     assert_eq!(answer(&given, 2), send_new_file(&given, 2, "new.txt"));
     // A listing under way may say nothing else of it.
-    given.is_listing_under_way = true;
+    given.listings_under_way.insert(ListingRoot::Drive);
     assert_eq!(answer(&given, 3), Answer::Exclusion(ExclusionReason::LeftByUpload));
 }
 

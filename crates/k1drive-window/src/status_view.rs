@@ -4,7 +4,7 @@
 use k1drive_dbus::overall::Reason;
 use k1drive_dbus::rows::Event;
 use k1drive_reason::Group;
-use k1drive_text::{Client, CloudService};
+use k1drive_text::{shared_folders, Client, CloudService};
 use slint::SharedString;
 
 use crate::account_connection::UnsentPurpose;
@@ -12,7 +12,7 @@ use crate::account_list::AccountList;
 use crate::account_record::AccountRecord;
 use crate::account_status::{icon, plural, AccountStatus, Action};
 use crate::speed_history::{Series, SpeedHistory};
-use crate::{data_size, folder_text, skip_reason, time_text, CardData, HistoryRow, StatusData};
+use crate::{data_size, folder_text, skip_reason, time_text, CardData, HistoryRow, SharedRow, StatusData};
 
 /// What Status is drawn from.
 pub struct StatusInput<'a> {
@@ -263,6 +263,31 @@ pub fn data(input: &StatusInput<'_>) -> StatusData {
         data.nothing_found = format!("Nothing matches “{}”", input.search).into();
     }
     data
+}
+
+/// The folders shared with the account, as Status lists them: each by its name, whose it is and
+/// the access ("Can edit", "Can view"), and the line of what keeps it from syncing.
+pub fn shared_rows(record: Option<&AccountRecord>) -> Vec<SharedRow> {
+    let Some(record) = record else { return Vec::new() };
+    let service = record.account.service;
+    record
+        .folder
+        .shared_folders
+        .iter()
+        .map(|folder| {
+            let name = std::path::Path::new(&folder.path).file_name().map_or_else(|| folder.path.clone(), |name| name.to_string_lossy().into_owned());
+            let whose = match folder.owner.as_str() {
+                "" => "Shared with you".to_owned(),
+                owner => format!("Shared by {owner}"),
+            };
+            let description = match shared_folders::access_text(&folder.access) {
+                Some(access) => format!("{whose} · {access}"),
+                None => whose,
+            };
+            let line = shared_folders::state_text(&folder.state, Client::Desktop, service).unwrap_or_default();
+            SharedRow { name: name.into(), description: description.into(), line: line.into() }
+        })
+        .collect()
 }
 
 /// Why changes wait and go up by themselves, one line a reason; what can't upload is on Issues.

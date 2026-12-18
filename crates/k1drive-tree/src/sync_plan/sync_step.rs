@@ -151,6 +151,11 @@ pub enum CloudStep {
     /// Those rows are left with their binding alone by the confirmation, as the
     /// directory's is.
     SendDirectoryRemoval { item: ItemVersions, below: Vec<ItemVersions> },
+    /// The removal of a shortcut is sent, with no guard: it removes the shortcut from the
+    /// account's files and nothing of the shared folder it points to, its owner's
+    /// (`docs/design/shared-folders.md` §3.5, §9 question 2). What the rows say the cloud has
+    /// below it is forgotten with it by the confirmation, as the cloud still has it.
+    SendShortcutRemoval { item: ItemVersions },
 }
 
 impl CloudStep {
@@ -162,7 +167,8 @@ impl CloudStep {
             | CloudStep::SendContent { item }
             | CloudStep::SendMove { item, .. }
             | CloudStep::SendFileRemoval { item }
-            | CloudStep::SendDirectoryRemoval { item, .. } => item,
+            | CloudStep::SendDirectoryRemoval { item, .. }
+            | CloudStep::SendShortcutRemoval { item } => item,
         }
     }
 }

@@ -26,8 +26,9 @@ fn more(total: usize, shown: usize) -> String {
 fn skipped_intro(service: CloudService) -> &'static str {
     match service {
         CloudService::OneDrive => {
-            "These are in your OneDrive but can't be shown in the folder: names too long for Linux, the Personal Vault, shared \
-             folders, OneNote notebooks… What is inside such a folder is covered by the folder's own entry."
+            "These are in your OneDrive but can't be shown in the folder: names too long for Linux, the Personal Vault, \
+             shortcuts to shared files and to SharePoint libraries, OneNote notebooks… What is inside such a folder is covered by \
+             the folder's own entry."
         }
         CloudService::GoogleDrive => {
             "These are in your Google Drive but can't be shown in the folder: names too long for Linux, Google items with no page \
@@ -42,10 +43,26 @@ pub fn data(record: Option<&AccountRecord>) -> IssuesData {
     IssuesData {
         skipped_intro: skipped_intro(record.account.service).into(),
         sync_error: record.sync_error.as_str().into(),
-        nothing: !cant_upload(Some(record)) && record.conflict_count == 0 && record.folder.skipped_count == 0,
+        nothing: !cant_upload(Some(record)) && record.conflict_count == 0 && record.folder.skipped_count == 0 && unreadable_shared(Some(record)).is_empty(),
         conflicts_more: more(record.conflicts_total, record.conflicts.len()).into(),
         skipped_more: more(record.skipped.len(), SKIPPED_SHOWN).into(),
     }
+}
+
+/// The folders shared with the account that cannot sync, each by its full path, with what keeps
+/// it from it and what to do.
+pub fn unreadable_shared(record: Option<&AccountRecord>) -> Vec<FileRow> {
+    let Some(record) = record else { return Vec::new() };
+    let service = record.account.service;
+    record
+        .folder
+        .shared_folders
+        .iter()
+        .filter_map(|folder| {
+            let why = k1drive_text::shared_folders::state_text(&folder.state, k1drive_text::Client::Desktop, service)?;
+            Some(FileRow { path: folder.path.as_str().into(), why: why.into() })
+        })
+        .collect()
 }
 
 /// Whether anything is listed under Can't Upload.

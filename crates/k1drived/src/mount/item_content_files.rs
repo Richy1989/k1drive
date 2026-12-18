@@ -49,7 +49,7 @@ use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use k1drive_fs::placeholder::{self, State, XATTR_CONTENT_TAG, XATTR_ITEM_ID, XATTR_STATE};
+use k1drive_fs::placeholder::{self, State, XATTR_CONTENT_TAG, XATTR_DRIVE, XATTR_ITEM_ID, XATTR_STATE};
 use k1drive_cloud::{ContentHasher, ContentNotRead};
 use k1drive_tree::{ConfirmedItem, ContentHash, ContentPresence, ContentVersion, Item, ItemKind, ItemVersions, LocalItemId, TreeError, TreeStore};
 use tokio_util::sync::CancellationToken;
@@ -367,7 +367,7 @@ impl ItemContentFiles {
     /// Nothing for an item that has a binding by now. Blocking, with no lock.
     pub(crate) fn remove_cloud_marks(&self, item: LocalItemId) -> std::io::Result<()> {
         let Some(MarkedEntry { entry, .. }) = self.open_to_mark(item, |row| row.cloud_item.is_none())? else { return Ok(()) };
-        placeholder::with_owner_write(&entry, || [XATTR_ITEM_ID, XATTR_STATE, XATTR_CONTENT_TAG].into_iter().try_for_each(|mark| remove_mark(&entry, mark)))?;
+        placeholder::with_owner_write(&entry, || [XATTR_ITEM_ID, XATTR_STATE, XATTR_CONTENT_TAG, XATTR_DRIVE].into_iter().try_for_each(|mark| remove_mark(&entry, mark)))?;
         entry.sync_all()
     }
 }

@@ -48,7 +48,7 @@ use k1drive_fs::placeholder::{self, State, XATTR_CONTENT_TAG, XATTR_ITEM_ID, XAT
 use k1drive_cloud::transfer_pool::TransferPool;
 use k1drive_tree::{
     ChangeCursor, ChangePageEnd, CloudChange, CloudContent, CloudItemKind, CloudItemState, ContentPresence, ContentTag, ContentVersion, DriveId, Item, ItemKind, ItemPlace, ItemReader, ItemTag, ItemVersions, ListedChangeOutcome,
-    LocalItemId, LocalVersionChange, CloudItemId, CloudItemReference, Placement, StepCommitOutcome, Store, TreeError, TreeStore,
+    ListingRoot, LocalItemId, LocalVersionChange, CloudItemId, CloudItemReference, Placement, StepCommitOutcome, Store, TreeError, TreeStore,
 };
 
 use super::access_mode_switch::{AccessMode, AccessModeSwitch};
@@ -73,6 +73,7 @@ use crate::fake_onedrive::{qx, FakeGraph, FakeItem};
 use crate::sync_parts::published_plan::PublishedPlan;
 use crate::folder::root::SyncRoot;
 use crate::sync_parts::running_steps::RunningSteps;
+use crate::sync_parts::shortcut_states::ShortcutStates;
 use crate::sync_parts::sync_plan_wake::SyncPlanWake;
 use crate::content_source::source::{ContentSource, Share, Version};
 use crate::local::{IgnoreList, SharedIgnore};
@@ -216,6 +217,7 @@ pub(crate) fn listed_root_file(id: &str, name: &str, size: u64, content_tag: &st
         child_count: None,
         created_at: None,
         web_link_extension: None,
+        shortcut_target: None,
     })
 }
 
@@ -234,6 +236,7 @@ fn listed_state(path: &str, kind: CloudItemKind, content: Option<CloudContent>, 
         child_count: None,
         created_at: None,
         web_link_extension: None,
+        shortcut_target: None,
     }
 }
 
@@ -264,6 +267,8 @@ pub(crate) struct ItemFixture {
     pub(crate) item_handles: Arc<ItemHandles>,
     pub(crate) mount_take_down: Arc<MountTakeDown>,
     pub(crate) sync_plan_wake: Arc<SyncPlanWake>,
+    /// On the fixture's clock.
+    pub(crate) shortcut_states: Arc<ShortcutStates>,
     pub(crate) running_steps: Arc<RunningSteps>,
     pub(crate) published_plan: Arc<PublishedPlan>,
     /// As the folder's start makes them: the first listing has not ended, which holds
@@ -299,7 +304,7 @@ impl ItemFixture {
         fs::create_dir(&folder).expect("the folder");
         let mut tree_store = TreeStore::open(&store_path).expect("the store");
         tree_store.set_drive_id(DRIVE_ID).expect("the drive");
-        let listing = tree_store.item_store().begin_full_listing().expect("a full listing");
+        let listing = tree_store.item_store().begin_full_listing(ListingRoot::Drive).expect("a full listing");
         let root = CloudChange::Root(listed_state("", CloudItemKind::Directory, None, "e-R".into()));
         let listed = tree_store.item_store().write_listed_changes(listing.id, &[root], listing.began_at_count, &ChangePageEnd::UpToDate(ChangeCursor::new("link-0"))).expect("the root is listed");
         assert!(listed.is_cursor_written(), "the first listing ended");
@@ -323,6 +328,11 @@ impl ItemFixture {
         let range_fetcher = Arc::new(ItemRangeFetcher::new(range_readers, Arc::clone(&content_source) as Arc<dyn ContentSource>, ThrottleWait::new(sync_state.clone())));
         let sync_plan_wake = Arc::new(SyncPlanWake::new());
         let inotify_bridge = Arc::new(ItemInotifyBridge::new(folder));
+        let now = Arc::new(AtomicI64::new(START_TIME));
+        let shortcut_states = Arc::new(ShortcutStates::new({
+            let now = Arc::clone(&now);
+            Arc::new(move || now.load(Ordering::SeqCst))
+        }));
         ItemFixture {
             store,
             tree_lock,
@@ -342,13 +352,14 @@ impl ItemFixture {
             mount_take_down,
             sending_holds: Arc::new(SendingHolds::new(Arc::clone(&sync_plan_wake))),
             sync_plan_wake,
+            shortcut_states,
             running_steps: Arc::new(RunningSteps::new()),
             published_plan: Arc::new(PublishedPlan::new()),
             cloud_space: Arc::new(CloudSpace::new(Quota::detached())),
             pool,
             sync_state,
             split_download_share: Share::new(),
-            now: Arc::new(AtomicI64::new(START_TIME)),
+            now,
             take_downs,
             content_source,
             listed_version_count: AtomicU64::new(0),
@@ -466,8 +477,8 @@ impl ItemFixture {
         wiremock::Mock::given(wiremock::matchers::method("GET")).and(wiremock::matchers::path("/me/drive")).respond_with(FixtureDriveAnswer { cloud: Arc::clone(&graph.cloud) }).mount(&graph.server).await;
         let delta_link = graph.with(|cloud| cloud.delta_body())["@odata.deltaLink"].as_str().expect("the fake's change cursor").to_owned();
         self.write_rows(move |store| {
-            if store.change_cursor()?.is_some() && store.item_store().find_listing_under_way()?.is_none() {
-                let listing = store.item_store().begin_delta_listing()?;
+            if store.change_cursor(ListingRoot::Drive)?.is_some() && store.item_store().find_listing_under_way(ListingRoot::Drive)?.is_none() {
+                let listing = store.item_store().begin_delta_listing(ListingRoot::Drive)?;
                 store.item_store().write_listed_changes(listing.id, &[], listing.began_at_count, &ChangePageEnd::UpToDate(ChangeCursor::new(delta_link)))?;
             }
             Ok(())
@@ -539,6 +550,7 @@ impl ItemFixture {
             tree_lock: Arc::clone(&self.tree_lock),
             ignore: Arc::clone(&self.ignore),
             sync_plan_wake: Arc::clone(&self.sync_plan_wake),
+            shortcut_states: Arc::clone(&self.shortcut_states),
             running_steps: Arc::clone(&self.running_steps),
             published_plan: Arc::clone(&self.published_plan),
             take_down_report: self.take_down_report(),
@@ -635,8 +647,8 @@ impl ItemFixture {
     /// with the change cursor the store had, which stays the store's.
     pub fn write_listing(&self, changes: Vec<CloudChange>) {
         let listed = self.write_rows(move |store| {
-            let cursor = store.change_cursor()?.unwrap_or_else(|| ChangeCursor::new("link-0"));
-            let listing = store.item_store().begin_delta_listing()?;
+            let cursor = store.change_cursor(ListingRoot::Drive)?.unwrap_or_else(|| ChangeCursor::new("link-0"));
+            let listing = store.item_store().begin_delta_listing(ListingRoot::Drive)?;
             store.item_store().write_listed_changes(listing.id, &changes, listing.began_at_count, &ChangePageEnd::UpToDate(cursor))
         });
         assert!(listed.is_cursor_written(), "the listing left something to read again: {listed:?}");
@@ -942,7 +954,7 @@ impl ItemFixture {
     /// the row's size at the path of its local version where the row says on disk, and
     /// nothing there where it says not on disk.
     pub(crate) fn assert_rows_and_disk_agree(&self) {
-        let (items, is_listing_under_way) = self.write_rows(|store| Ok((store.item_store().list_items()?, store.item_store().reader().find_listing_under_way()?.is_some())));
+        let (items, is_listing_under_way) = self.write_rows(|store| Ok((store.item_store().list_items()?, store.item_store().reader().find_listing_under_way(ListingRoot::Drive)?.is_some())));
         assert_eq!(row_rules::find_broken_rule(&items, is_listing_under_way), None, "the rules of the rows");
         for item in items.iter().filter(|item| item.kind == ItemKind::File) {
             let Some(content) = item.local.as_ref().and_then(|local| local.content.as_ref()) else { continue };

@@ -187,6 +187,7 @@ impl CloudChanges {
             placement: if item.is_placed { Placement::Placed } else { Placement::Skipped(crate::model::SkipReason::Unsupported) },
             child_count: None, created_at: None,
             web_link_extension: None,
+            shortcut_target: None,
         })
     }
 
@@ -241,6 +242,7 @@ impl CloudChanges {
         };
         let is_changed = versions.cloud_item_tag.as_ref().map(|tag| tag.as_str()) != Some(item.item_tag.as_str());
         match step {
+            CloudStep::SendShortcutRemoval { .. } => panic!("the convergence drive has no shortcut, and no plan of it removes one: {step:?}"),
             CloudStep::SendDirectoryRemoval { .. } => self.remove(&id),
             _ if is_changed => return RequestOutcome::Refused,
             CloudStep::SendFileRemoval { .. } => self.remove(&id),

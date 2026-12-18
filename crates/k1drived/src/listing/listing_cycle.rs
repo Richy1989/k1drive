@@ -35,6 +35,20 @@
 //!    the thumbnail filler nudged, `last_checked` written. The folder's counts on the bus
 //!    are not the cycle's: the plan's task, woken after every page, is their one writer.
 //!
+//! **A shortcut's cycle** ([`run_shortcut`](ListingCycle::run_shortcut),
+//! `docs/design/shared-folders.md` §3.4) lists the folder shared with the account that a
+//! shortcut's row points to, into the rows below that row, in the same turn: no check of the
+//! account (the account's cycle checks it); the target's drive opened
+//! (`CloudDrives::open`); the person's access read when it is due
+//! (`ShortcutStates::is_access_due`, `CloudDrive::read_access`; a read that fails leaves the
+//! access as it was); then steps 2 to 5 for the root `ListingRoot::Shortcut`, its pages read
+//! with `CloudDrive::read_folder_changes` of the target and its items read again in the
+//! target's drive. A refusal that says something of the shared folder
+//! (`shortcut_states::decide_shortcut_trouble`) is its trouble, and a cycle that ends clears
+//! it; neither is the folder's trouble, and no `last_checked` is written. The account's
+//! cycle keeps the shortcuts its pages wrote, for the poller
+//! ([`take_shortcuts_written`](ListingCycle::take_shortcuts_written)).
+//!
 //! A page the store refuses because its listing is not the one under way any more is
 //! dropped, and the cycle ends there with no fault ([`is_listing_given_up`]). A full
 //! listing is begun for a refused cursor once in a cycle ([`FullListingAllowance`]), and
@@ -71,14 +85,20 @@
 // test: an_item_read_again_is_given_back_under_the_id_that_was_asked
 // test: a_drive_another_account_has_recorded_is_not_listed_into_this_folder
 // test: the_first_cycle_records_the_accounts_drive_in_config_toml
+// test: a_shortcuts_cycle_lists_its_target_below_its_row_and_reads_its_access
+// test: a_shared_folder_that_refuses_its_listing_is_the_shortcuts_trouble_and_not_the_folders
+// test: the_accounts_cycle_keeps_the_shortcuts_its_pages_wrote
 
-use std::sync::Arc;
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
 
-use k1drive_cloud::{ChangeFeedFrom, CloudDrive, CloudError};
-use k1drive_tree::{ChangePageEnd, CloudChange, CloudItemId, CloudItemState, ListedChangeOutcome, ListedPageOutcome, ListingId, ListingKind, ListingUnderWay, Store, TreeError};
+use k1drive_cloud::{ChangeFeedFrom, CloudDrive, CloudError, ItemAccess};
+use k1drive_tree::{ChangePageEnd, CloudChange, CloudItemId, CloudItemReference, CloudItemState, ListedChangeOutcome, ListedPageOutcome, ListingId, ListingKind, ListingRoot, ListingUnderWay, LocalItemId, Shortcut, Store, TreeError};
 use tokio_util::sync::CancellationToken;
 
+use crate::cloud_drives::CloudDrives;
 use crate::listing::folder_placement::place_in_folder;
+use crate::sync_parts::shortcut_states::{decide_shortcut_trouble, ShortcutStates};
 use crate::sync_parts::sync_plan_wake::{SyncPlanWake, WakeCause};
 use crate::status::report::Report;
 use crate::status::snapshot::SyncStateHandle;
@@ -164,6 +184,19 @@ async fn cancellable<T>(cancel: &CancellationToken, request: impl std::future::F
     cancel.run_until_cancelled(request).await.ok_or(CycleError::Cancelled)
 }
 
+/// The targets of the shortcuts among `changes`, with their places in the page, when `root` is
+/// the drive's: what the account's listing writes of a shortcut. Pure.
+fn list_shortcut_targets(root: ListingRoot, changes: &[CloudChange]) -> Vec<(usize, CloudItemReference)> {
+    if root != ListingRoot::Drive {
+        return Vec::new();
+    }
+    let target = |change: &CloudChange| match change {
+        CloudChange::Present(state) => state.shortcut_target.clone(),
+        CloudChange::Root(_) | CloudChange::Removed(_) => None,
+    };
+    changes.iter().enumerate().filter_map(|(index, change)| Some((index, target(change)?))).collect()
+}
+
 /// Trouble with the cloud as a cycle says it.
 fn describe_cloud_error(error: CloudError) -> CycleError {
     match error {
@@ -181,6 +214,15 @@ impl Drop for FullListingShown<'_> {
     }
 }
 
+/// What one cycle lists: a root, the drive it is of, and the folder a shortcut points to.
+struct ListingSource {
+    root: ListingRoot,
+    drive: Arc<dyn CloudDrive>,
+    /// The shortcut's target, whose changes are read with `CloudDrive::read_folder_changes`;
+    /// `None`: the drive's, from its root, with `CloudDrive::read_changes`.
+    folder: Option<CloudItemId>,
+}
+
 /// What one cycle did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ListingCycleReport {
@@ -194,7 +236,10 @@ pub(crate) struct ListingCycleReport {
 
 /// The listing of one folder.
 pub(crate) struct ListingCycle {
-    drive: Arc<dyn CloudDrive>,
+    drives: CloudDrives,
+    shortcut_states: Arc<ShortcutStates>,
+    /// The targets of the shortcuts the account's pages wrote since the poller last took them.
+    shortcuts_written: Mutex<HashSet<CloudItemReference>>,
     store: Store,
     sync_plan_wake: Arc<SyncPlanWake>,
     state: SyncStateHandle,
@@ -211,7 +256,8 @@ pub(crate) struct ListingCycle {
 
 /// What a listing cycle is made with.
 pub(crate) struct ListingCycleSetup {
-    pub(crate) drive: Arc<dyn CloudDrive>,
+    pub(crate) drives: CloudDrives,
+    pub(crate) shortcut_states: Arc<ShortcutStates>,
     pub(crate) store: Store,
     pub(crate) sync_plan_wake: Arc<SyncPlanWake>,
     pub(crate) state: SyncStateHandle,
@@ -225,13 +271,56 @@ impl ListingCycle {
     /// Made by the folder's start (`sync_tasks::start_order::start_sync_tasks`) and
     /// given to its poller (`listing_poller::ListingPoller::start`).
     pub fn new(setup: ListingCycleSetup) -> Arc<Self> {
-        let ListingCycleSetup { drive, store, sync_plan_wake, state, drive_record, neighbours, report, after_listing } = setup;
-        Arc::new(ListingCycle { drive, store, sync_plan_wake, state, drive_record, neighbours, report, after_listing, turn: tokio::sync::Mutex::new(()) })
+        let ListingCycleSetup { drives, shortcut_states, store, sync_plan_wake, state, drive_record, neighbours, report, after_listing } = setup;
+        Arc::new(ListingCycle { drives, shortcut_states, shortcuts_written: Mutex::default(), store, sync_plan_wake, state, drive_record, neighbours, report, after_listing, turn: tokio::sync::Mutex::new(()) })
     }
 
     /// The account's drive, for the live task the poller starts beside the cycle.
     pub(super) fn drive(&self) -> &Arc<dyn CloudDrive> {
-        &self.drive
+        self.drives.own()
+    }
+
+    /// The states of the shortcuts, for the poller: every access is read again at a refresh.
+    pub(super) fn shortcut_states(&self) -> &Arc<ShortcutStates> {
+        &self.shortcut_states
+    }
+
+    /// The store, for the poller's reading of the shortcuts.
+    pub(super) fn store(&self) -> &Store {
+        &self.store
+    }
+
+    /// The targets of the shortcuts the account's pages wrote since the last call, which a
+    /// change inside may have made Graph write (`docs/design/shared-folders.md` §3.4): the
+    /// poller lists them next.
+    pub(super) fn take_shortcuts_written(&self) -> HashSet<CloudItemReference> {
+        std::mem::take(&mut *crate::panic::lock(&self.shortcuts_written))
+    }
+
+    /// Publishes the folders shared with the account, `shortcuts` (the rows' shortcuts), as
+    /// their states leave them (`Folder.SharedFolders`): each at its row's full path here. A
+    /// shortcut whose path the rows do not say is left out; rows that cannot be read publish
+    /// nothing new.
+    pub(super) async fn publish_shared_folders(&self, shortcuts: &[Shortcut]) {
+        let ids: Vec<LocalItemId> = shortcuts.iter().map(|shortcut| shortcut.shortcut).collect();
+        let paths = match self.store.read_items(move |items| ids.into_iter().map(|id| Ok((id, items.find_path(id)?))).collect::<Result<Vec<_>, TreeError>>()).await {
+            Ok(paths) => paths,
+            Err(error) => return tracing::warn!("the paths of the folders shared with the account could not be read: {error}"),
+        };
+        let root = std::path::PathBuf::from(self.state.get().folder.root_path);
+        let folders = paths
+            .into_iter()
+            .filter_map(|(id, path)| {
+                let (owner, access, state) = self.shortcut_states.describe(id);
+                Some(k1drive_dbus::rows::SharedFolder {
+                    path: root.join(path?).to_string_lossy().into_owned(),
+                    owner: owner.unwrap_or_default(),
+                    access: access.unwrap_or(ItemAccess::Unknown).as_str().to_owned(),
+                    state: state.as_str().to_owned(),
+                })
+            })
+            .collect();
+        self.state.update_if_changed(|state| state.cycle.shared_folders = folders);
     }
 
     /// The folder's published state, for the live task and the poller's stop.
@@ -255,33 +344,81 @@ impl ListingCycle {
         result
     }
 
-    /// [`run`](Self::run) without what it publishes: the turn taken, then the cycle.
+    /// [`run`](Self::run) without what it publishes: the turn taken, the account checked,
+    /// then the drive listed.
     async fn run_in_turn(&self, cancel: &CancellationToken) -> Result<ListingCycleReport, CycleError> {
         let _turn = cancellable(cancel, self.turn.lock()).await?;
         self.check_account(cancel).await?;
-        let (mut listing, mut from, mut origin) = self.begin(false).await?;
-        let _shown = FullListingShown(&self.state);
+        let source = ListingSource { root: ListingRoot::Drive, drive: Arc::clone(self.drives.own()), folder: None };
+        self.list(&source, cancel).await
+    }
+
+    /// One cycle of the listing of `shortcut`'s target into the rows below its row: its drive
+    /// opened, its access read when due, then its changes. Called by `ListingPoller` when the
+    /// shortcut's listing is due. What it met of the shared folder is the shortcut's state
+    /// (`ShortcutStates::set_trouble`): cleared by a cycle that ends, set by a refusal that
+    /// says it, left by any other failure.
+    pub(crate) async fn run_shortcut(&self, shortcut: &Shortcut, cancel: &CancellationToken) -> Result<ListingCycleReport, CycleError> {
+        let _turn = cancellable(cancel, self.turn.lock()).await?;
+        let Some(drive) = self.drives.open(&shortcut.target.drive_id) else {
+            return Err(CycleError::Apply("the service reaches no drive of a folder shared with the account".into()));
+        };
+        let id = shortcut.shortcut;
+        self.read_access_when_due(id, drive.as_ref(), &shortcut.target.item_id, cancel).await?;
+        let source = ListingSource { root: ListingRoot::Shortcut(id), drive, folder: Some(shortcut.target.item_id.clone()) };
+        let report = self.list(&source, cancel).await?;
+        self.shortcut_states.set_trouble(id, None);
+        Ok(report)
+    }
+
+    /// The access of the shortcut `shortcut` to its target `target`, read in `drive` when it is
+    /// due (`ShortcutStates::is_access_due`) and kept in the shortcut's state. A read that
+    /// fails leaves the access as it was: the listing says whether the folder is reached.
+    async fn read_access_when_due(&self, shortcut: LocalItemId, drive: &dyn CloudDrive, target: &CloudItemId, cancel: &CancellationToken) -> Result<(), CycleError> {
+        if !self.shortcut_states.is_access_due(shortcut) {
+            return Ok(());
+        }
+        match cancellable(cancel, drive.read_access(target)).await? {
+            Ok(access) => self.shortcut_states.set_access(shortcut, access),
+            Err(error) => tracing::info!("the access to the folder shared with the account at item {shortcut} could not be read: {error}"),
+        }
+        Ok(())
+    }
+
+    /// Lists `source` from how the store says to begin to the listing's end or the first
+    /// failure: the steps 2 to 5 of the module.
+    async fn list(&self, source: &ListingSource, cancel: &CancellationToken) -> Result<ListingCycleReport, CycleError> {
+        let is_drive = source.root == ListingRoot::Drive;
+        let (mut listing, mut from, mut origin) = self.begin(source.root, false).await?;
+        let _shown = is_drive.then(|| FullListingShown(&self.state));
         let mut report = ListingCycleReport { kind: listing.kind, pages: 0, changes: 0, read_again: 0 };
         let mut allowance = FullListingAllowance::Unused;
         loop {
-            self.state.update_if_changed(|state| state.cycle.listing = listing.kind == ListingKind::Full);
-            let page = match self.fetch_page(&from, cancel).await {
+            if is_drive {
+                self.state.update_if_changed(|state| state.cycle.listing = listing.kind == ListingKind::Full);
+            }
+            let page = match self.fetch_page(source, &from, cancel).await {
                 Ok(page) => page,
                 Err(PageFetchError::Cancelled) => return Err(CycleError::Cancelled),
                 Err(PageFetchError::Store(error)) => return Err(error.into()),
                 Err(PageFetchError::Cloud(error)) => match decide_page_refusal(&error, origin, allowance) {
                     AfterPageRefusal::BeginFullListing => {
-                        tracing::info!("the cloud would not go on with the listing ({error}); listing the drive again from the start");
+                        tracing::info!("the cloud would not go on with the listing ({error}); listing it again from the start");
                         allowance = FullListingAllowance::Used;
-                        (listing, from, origin) = self.begin(true).await?;
+                        (listing, from, origin) = self.begin(source.root, true).await?;
                         report.kind = listing.kind;
                         continue;
                     }
-                    AfterPageRefusal::FailCycle => return Err(describe_cloud_error(error)),
+                    AfterPageRefusal::FailCycle => {
+                        if let (ListingRoot::Shortcut(shortcut), Some(trouble)) = (source.root, decide_shortcut_trouble(&error)) {
+                            self.shortcut_states.set_trouble(shortcut, Some(trouble));
+                        }
+                        return Err(describe_cloud_error(error));
+                    }
                 },
             };
             let (change_count, end) = (page.changes.len(), page.end.clone());
-            match self.write_page(listing.id, page, cancel).await? {
+            match self.write_page(source, listing.id, page, cancel).await? {
                 PageWrite::CursorWritten { read_again } => report.read_again += read_again,
                 PageWrite::ListingGivenUp => {
                     tracing::info!("the listing {} was given up for a later one; its page is dropped", listing.id);
@@ -297,7 +434,7 @@ impl ListingCycle {
                 // The listing ended in the store with this page: that is told before
                 // anything that may fail is read.
                 ChangePageEnd::UpToDate(_) => {
-                    self.end_cycle(&report).await?;
+                    self.end_cycle(source.root, &report).await?;
                     return Ok(report);
                 }
             }
@@ -314,7 +451,7 @@ impl ListingCycle {
     /// (`folder::root::mark_drive`) is not written here: the cycle does not know the
     /// folder's path.
     async fn check_account(&self, cancel: &CancellationToken) -> Result<(), CycleError> {
-        let id = cancellable(cancel, self.drive.read_drive_id()).await?.map_err(describe_cloud_error)?.as_str().to_owned();
+        let id = cancellable(cancel, self.drives.own().read_drive_id()).await?.map_err(describe_cloud_error)?.as_str().to_owned();
         let stored = self.store.call(|store| store.drive_id()).await?;
         let kept = self.drive_record.as_ref().and_then(|record| record.recorded.clone());
         let taken_by = self.drive_record.as_ref().and_then(|record| {
@@ -351,28 +488,28 @@ impl ListingCycle {
         Ok(())
     }
 
-    /// Reads from the store what [`decide_listing_start`] asks — the listing under way,
+    /// Reads from the store what [`decide_listing_start`] asks of `root` — the listing under way,
     /// the change cursor, whether a full listing was asked for — in one job, decides, and
     /// says the beginning to the store: `begin_full_listing`, `begin_delta_listing`, or
     /// nothing for a full listing that goes on from its next page's cursor. Answers the
     /// listing and where its first request goes: from the beginning only for a listing
     /// begun here, under an id no page was written with. `start_over`: the cloud refused
     /// the cursor the cycle began with, and a full listing begins whatever the store says.
-    async fn begin(&self, start_over: bool) -> Result<(ListingUnderWay, ChangeFeedFrom, PageCursorOrigin), CycleError> {
+    async fn begin(&self, root: ListingRoot, start_over: bool) -> Result<(ListingUnderWay, ChangeFeedFrom, PageCursorOrigin), CycleError> {
         let begun = self
             .store
             .call(move |store| {
                 let start = match start_over {
                     true => ListingStart::BeginFullListing,
                     false => {
-                        let (under_way, is_full_listing_requested) = store.read_items(|reader| Ok((reader.find_listing_under_way()?, reader.is_full_listing_requested()?)))?;
-                        decide_listing_start(under_way.as_ref(), store.change_cursor()?.as_ref(), is_full_listing_requested)
+                        let (under_way, is_full_listing_requested) = store.read_items(|reader| Ok((reader.find_listing_under_way(root)?, reader.is_full_listing_requested(root)?)))?;
+                        decide_listing_start(under_way.as_ref(), store.change_cursor(root)?.as_ref(), is_full_listing_requested)
                     }
                 };
                 Ok(match start {
                     ListingStart::GoOnWithFullListing { listing, next_page } => (listing, ChangeFeedFrom::Cursor(next_page), PageCursorOrigin::KeptNextPage),
-                    ListingStart::BeginFullListing => (store.item_store().begin_full_listing()?, ChangeFeedFrom::Beginning, PageCursorOrigin::GivenInThisCycle),
-                    ListingStart::BeginDeltaListing { change_cursor } => (store.item_store().begin_delta_listing()?, ChangeFeedFrom::Cursor(change_cursor), PageCursorOrigin::KeptChangeCursor),
+                    ListingStart::BeginFullListing => (store.item_store().begin_full_listing(root)?, ChangeFeedFrom::Beginning, PageCursorOrigin::GivenInThisCycle),
+                    ListingStart::BeginDeltaListing { change_cursor } => (store.item_store().begin_delta_listing(root)?, ChangeFeedFrom::Cursor(change_cursor), PageCursorOrigin::KeptChangeCursor),
                 })
             })
             .await?;
@@ -380,12 +517,19 @@ impl ListingCycle {
     }
 
     /// Reads the count of confirmations (`ItemStore::confirmation_count`), then asks the
-    /// cloud for the page at `from` (`CloudDrive::read_changes`) and places its items in the
-    /// folder (`listing::folder_placement`). The count is read first: what a step confirms
-    /// while the request is under way is stamped later than the page.
-    async fn fetch_page(&self, from: &ChangeFeedFrom, cancel: &CancellationToken) -> Result<FetchedPage, PageFetchError> {
+    /// cloud for the page of `source` at `from` (`CloudDrive::read_changes`, or
+    /// `read_folder_changes` of a shortcut's target) and places its items in the folder
+    /// (`listing::folder_placement`). The count is read first: what a step confirms while the
+    /// request is under way is stamped later than the page.
+    async fn fetch_page(&self, source: &ListingSource, from: &ChangeFeedFrom, cancel: &CancellationToken) -> Result<FetchedPage, PageFetchError> {
         let fetch_began_at_count = self.read_confirmation_count().await.map_err(PageFetchError::Store)?;
-        let page = cancel.run_until_cancelled(self.drive.read_changes(from)).await.ok_or(PageFetchError::Cancelled)?.map_err(PageFetchError::Cloud)?;
+        let request = async {
+            match &source.folder {
+                None => source.drive.read_changes(from).await,
+                Some(folder) => source.drive.read_folder_changes(folder, from).await,
+            }
+        };
+        let page = cancel.run_until_cancelled(request).await.ok_or(PageFetchError::Cancelled)?.map_err(PageFetchError::Cloud)?;
         Ok(FetchedPage { changes: page.changes.into_iter().map(place_in_folder).collect(), end: page.end, fetch_began_at_count })
     }
 
@@ -402,17 +546,20 @@ impl ListingCycle {
     /// until the cursor is written. Wakes the plan after each call that wrote rows. Answers
     /// how many items were read again, or that the store gave the listing up
     /// ([`is_listing_given_up`]): the page is dropped then, with no fault. The store is
-    /// one job per call: no lock of the folder is held.
-    async fn write_page(&self, listing: ListingId, page: FetchedPage, cancel: &CancellationToken) -> Result<PageWrite, CycleError> {
+    /// one job per call: no lock of the folder is held. Of the account's pages, the targets of
+    /// the shortcuts written are kept ([`take_shortcuts_written`](Self::take_shortcuts_written)).
+    async fn write_page(&self, source: &ListingSource, listing: ListingId, page: FetchedPage, cancel: &CancellationToken) -> Result<PageWrite, CycleError> {
         let FetchedPage { mut changes, end, mut fetch_began_at_count } = page;
         let mut read_again = 0;
+        let root = source.root;
         for round in 0..=READ_AGAIN_ROUNDS {
+            let shortcuts = list_shortcut_targets(root, &changes);
             let (given, end_given) = (std::mem::take(&mut changes), end.clone());
             let written: Option<ListedPageOutcome> = self
                 .store
                 .call(move |store| match store.item_store().write_listed_changes(listing, &given, fetch_began_at_count, &end_given) {
                     Ok(outcome) => Ok(Some(outcome)),
-                    Err(TreeError::Refused(refusal)) => match is_listing_given_up(listing, store.item_store().find_listing_under_way()?.map(|under_way| under_way.id)) {
+                    Err(TreeError::Refused(refusal)) => match is_listing_given_up(listing, store.item_store().find_listing_under_way(root)?.map(|under_way| under_way.id)) {
                         true => Ok(None),
                         false => Err(TreeError::Refused(refusal)),
                     },
@@ -420,6 +567,8 @@ impl ListingCycle {
                 })
                 .await?;
             let Some(outcome) = written else { return Ok(PageWrite::ListingGivenUp) };
+            let written_shortcuts = shortcuts.into_iter().filter(|(index, _)| outcome.changes.get(*index) == Some(&ListedChangeOutcome::Written));
+            crate::panic::lock(&self.shortcuts_written).extend(written_shortcuts.map(|(_, target)| target));
             if outcome.is_cursor_written() || outcome.changes.contains(&ListedChangeOutcome::Written) {
                 self.sync_plan_wake.wake(WakeCause::ListingPageWritten);
             }
@@ -430,7 +579,7 @@ impl ListingCycle {
                 break;
             }
             read_again += outcome.outdated_items.len();
-            (changes, fetch_began_at_count) = self.read_items_again(&outcome.outdated_items, cancel).await?;
+            (changes, fetch_began_at_count) = self.read_items_again(source.drive.as_ref(), &outcome.outdated_items, cancel).await?;
         }
         Err(CycleError::Apply(format!("what the cloud has of some items changed {READ_AGAIN_ROUNDS} times while they were read again")))
     }
@@ -440,11 +589,11 @@ impl ListingCycle {
     /// which the next call of `write_listed_changes` is given with them and the page's
     /// own cursor. Every item asked is answered, as there or as gone, and under the id
     /// that was asked ([`name_by_asked_id`]): the store answers again one that is not.
-    async fn read_items_again(&self, items: &[CloudItemId], cancel: &CancellationToken) -> Result<(Vec<CloudChange>, u64), CycleError> {
+    async fn read_items_again(&self, drive: &dyn CloudDrive, items: &[CloudItemId], cancel: &CancellationToken) -> Result<(Vec<CloudChange>, u64), CycleError> {
         let read_began_at_count = self.read_confirmation_count().await?;
         let mut changes = Vec::with_capacity(items.len());
         for item in items {
-            changes.push(match cancellable(cancel, self.drive.read_item(item)).await? {
+            changes.push(match cancellable(cancel, drive.read_item(item)).await? {
                 Ok(read) => name_by_asked_id(place_in_folder(change_of_read(read)), item),
                 Err(CloudError::NotFound) => CloudChange::Removed(item.clone()),
                 Err(error) => return Err(describe_cloud_error(error)),
@@ -453,16 +602,20 @@ impl ListingCycle {
         Ok((changes, read_began_at_count))
     }
 
-    /// The listing ended: the plan woken with `WakeCause::ListingEnded`, the thumbnail
-    /// filler nudged (`after_listing`), `last_checked` written
-    /// (`TreeStore::set_last_checked`), the conflicts on record looked over (through
+    /// The listing of `root` ended: the plan woken with `WakeCause::ListingEnded`, the
+    /// thumbnail filler nudged (`after_listing`); and for the drive's, `last_checked` written
+    /// (`TreeStore::set_last_checked`) and the conflicts on record looked over (through
     /// `report`). Called as soon as the store ended the listing.
     /// The wake and the nudge come first, and nothing that can fail stands before them:
     /// the listing ended in the store whatever becomes of the rest.
-    async fn end_cycle(&self, report: &ListingCycleReport) -> Result<(), CycleError> {
+    async fn end_cycle(&self, root: ListingRoot, report: &ListingCycleReport) -> Result<(), CycleError> {
         self.sync_plan_wake.wake(WakeCause::ListingEnded);
         if let Some(after_listing) = &self.after_listing {
             after_listing.notify_one();
+        }
+        if let ListingRoot::Shortcut(shortcut) = root {
+            tracing::debug!("a {:?} listing of the folder shared with the account at item {shortcut} ended: {} pages, {} changes", report.kind, report.pages, report.changes);
+            return Ok(());
         }
         self.state.update_if_changed(|state| state.cycle.listing = false);
         let now = crate::clock::unix_now();

@@ -126,7 +126,7 @@ fn the_row_listed_under_an_items_temporary_name_is_merged_with_the_item_and_neve
 #[test]
 fn the_merge_under_a_temporary_name_waits_for_a_listing_and_for_what_holds_the_item_back() {
     let mut given = rows_of_a_directory_made_under_its_temporary_name(ItemKind::Directory);
-    given.is_listing_under_way = true;
+    given.listings_under_way.insert(ListingRoot::Drive);
     assert_eq!(answer(&given, 2), Answer::Wait(WaitReason::Listing));
     assert_eq!(answer(&given, 4), Answer::Wait(WaitReason::AnotherItem(id(2))));
 

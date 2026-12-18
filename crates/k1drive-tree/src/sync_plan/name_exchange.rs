@@ -107,7 +107,7 @@ fn go_through_temporary_name(case: &ItemCase<'_>, items: &PlanItems<'_>, sending
             CloudStep::MakeDirectory { item, parent, .. } => CloudStep::MakeDirectory { item, parent, name },
             CloudStep::SendNewFile { item, parent, .. } => CloudStep::SendNewFile { item, parent, name },
             CloudStep::SendMove { item, parent, .. } => CloudStep::SendMove { item, parent, name },
-            CloudStep::SendContent { .. } | CloudStep::SendFileRemoval { .. } | CloudStep::SendDirectoryRemoval { .. } => return None,
+            CloudStep::SendContent { .. } | CloudStep::SendFileRemoval { .. } | CloudStep::SendDirectoryRemoval { .. } | CloudStep::SendShortcutRemoval { .. } => return None,
         }));
     }
     let Some(ItemDecision::Wait(WaitReason::AnotherItem(waited_for))) = decision else { return None };

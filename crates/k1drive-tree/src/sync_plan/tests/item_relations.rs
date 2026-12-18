@@ -262,7 +262,7 @@ fn an_item_whose_name_cloud_answered_is_taken_is_renamed_to_a_conflict_copys_nam
     assert_eq!(answer(&given, 4), cloud_step(CloudStep::MakeDirectory { item: versions(&given, 4), parent: reference("root"), name: "d".into() }), "the answer was of another place");
 
     // A listing under way may yet bring the item that has the name.
-    given.is_listing_under_way = true;
+    given.listings_under_way.insert(ListingRoot::Drive);
     assert_eq!(answer(&given, 2), Answer::Wait(WaitReason::Listing));
 }
 
@@ -273,7 +273,7 @@ fn an_item_whose_name_cloud_answered_is_taken_is_renamed_to_a_conflict_copys_nam
 #[test]
 fn of_two_items_the_rows_say_cloud_has_under_one_name_the_second_waits_for_the_listing() {
     let mut given = input(vec![moved_in_cloud(synced_file(2, ROOT, "a.txt"), ROOT, "d"), moved_in_cloud(synced_file(3, ROOT, "b.txt"), ROOT, "D"), listed(4, ItemKind::File, ROOT, "d")]);
-    given.is_listing_under_way = true;
+    given.listings_under_way.insert(ListingRoot::Drive);
     assert_eq!(answer(&given, 2), folder_step(FolderStep::MoveItem { item: versions(&given, 2) }));
     assert_eq!(answer(&given, 3), Answer::Wait(WaitReason::Listing), "one name, as OneDrive compares names");
     assert_eq!(answer(&given, 4), Answer::Wait(WaitReason::Listing));
@@ -281,7 +281,7 @@ fn of_two_items_the_rows_say_cloud_has_under_one_name_the_second_waits_for_the_l
     // With no listing under way the cloud has judged of the two names that fold to one:
     // they are two items. The very name on two rows is what the cloud
     // cannot have: a full listing mends the rows.
-    given.is_listing_under_way = false;
+    given.listings_under_way.clear();
     assert_eq!(answer(&given, 2), folder_step(FolderStep::MoveItem { item: versions(&given, 2) }));
     assert_eq!(answer(&given, 3), folder_step(FolderStep::MoveItem { item: versions(&given, 3) }));
     assert_eq!(answer(&given, 4), Answer::OtherFault(PlanFault::FullListingNeeded(id(4))));
@@ -560,7 +560,7 @@ fn a_wait_that_nothing_ends_is_a_fault_the_plan_says() {
     let mut given = input(vec![synced_file(2, ROOT, "a.txt"), listed(3, ItemKind::File, ROOT, "a.txt")]);
     assert_eq!(answer(&given, 3), Answer::OtherFault(PlanFault::WaitWithoutEnd(id(3))));
     // While a listing is being written the rows may say so: the second waits for it.
-    given.is_listing_under_way = true;
+    given.listings_under_way.insert(ListingRoot::Drive);
     assert_eq!(answer(&given, 3), Answer::Wait(WaitReason::Listing));
 }
 
@@ -576,7 +576,7 @@ fn an_item_that_cannot_be_judged_while_no_listing_is_under_way_needs_a_full_list
     for number in [2, 3, 4] {
         assert_eq!(answer(&given, number), Answer::OtherFault(PlanFault::FullListingNeeded(id(number))), "{number}");
     }
-    given.is_listing_under_way = true;
+    given.listings_under_way.insert(ListingRoot::Drive);
     for number in [2, 3, 4] {
         assert_eq!(answer(&given, number), Answer::Wait(WaitReason::Listing), "{number}");
     }
@@ -613,7 +613,7 @@ fn an_item_renamed_within_the_names_cloud_keeps_apart_is_sent() {
     }
     // While a listing is under way it may yet say one of the two is elsewhere.
     let mut given = input(vec![moved_here(synced_file(2, ROOT, "\u{e9}clair"), ROOT, "\u{c9}CLAIR"), synced_file(3, ROOT, "e\u{301}clair")]);
-    given.is_listing_under_way = true;
+    given.listings_under_way.insert(ListingRoot::Drive);
     assert_eq!(answer(&given, 2), Answer::Wait(WaitReason::Listing));
     // An item that comes to the name from elsewhere steps aside, as before.
     let given = input(vec![moved_here(synced_file(2, ROOT, "other"), ROOT, "\u{c9}CLAIR"), synced_file(3, ROOT, "e\u{301}clair")]);
@@ -668,7 +668,7 @@ fn the_removal_of_a_directory_waits_for_a_step_running_for_what_cloud_has_below_
 #[test]
 fn the_removal_of_a_directory_waits_for_a_listing_under_way_to_end() {
     let mut given = input(vec![removed_here(synced_directory(2, ROOT, "d")), removed_here(synced_file(3, id(2), "f")), removed_here(synced_file(4, ROOT, "g"))]);
-    given.is_listing_under_way = true;
+    given.listings_under_way.insert(ListingRoot::Drive);
     assert_eq!(answer(&given, 2), Answer::Wait(WaitReason::Listing));
     assert_eq!(answer(&given, 3), waits_for(2));
     assert_eq!(answer(&given, 4), cloud_step(CloudStep::SendFileRemoval { item: versions(&given, 4) }), "a file's removal is guarded by its item tag");
@@ -714,7 +714,7 @@ fn what_the_user_made_in_a_directory_the_folder_cannot_show_waits_for_the_user_a
     assert_eq!(answer(&given, 4), Answer::Wait(WaitReason::User(Reason::Parent)));
     // While a listing is under way a later page may say otherwise of the directory.
     let mut listing = given.clone();
-    listing.is_listing_under_way = true;
+    listing.listings_under_way.insert(ListingRoot::Drive);
     assert_eq!(answer(&listing, 4), Answer::Wait(WaitReason::Listing));
 }
 
@@ -728,7 +728,7 @@ fn two_items_cloud_lists_under_names_that_fold_to_one_are_both_shown() {
     for shown in [2, 3, 4, 5] {
         assert_eq!(answer(&given, shown), folder_step(FolderStep::ShowItem { item: versions(&given, shown) }));
     }
-    given.is_listing_under_way = true;
+    given.listings_under_way.insert(ListingRoot::Drive);
     assert_eq!(answer(&given, 2), folder_step(FolderStep::ShowItem { item: versions(&given, 2) }));
     assert_eq!(answer(&given, 3), Answer::Wait(WaitReason::Listing), "a page to come may say the first was renamed");
     let given = input(vec![listed(2, ItemKind::File, ROOT, "a.txt"), listed(3, ItemKind::File, ROOT, "a.txt")]);

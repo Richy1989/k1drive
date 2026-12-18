@@ -237,6 +237,16 @@
          next try; the poll runs every minute), or "off" (paused, held back,
          or not a OneDrive folder: nothing is asked of OneDrive). -->
     <property name="LiveChanges" type="s" access="read"/>
+    <!-- The folders shared with the account that it added to its files, each
+         at a shortcut's place in the folder: its full path here, its owner's
+         name (empty until read), the account's access ("write", "read", or
+         "unknown" for a share by a link anyone may open, and until read), and
+         its state: "syncing", "unreachable" (the owner stopped sharing it or
+         deleted it), "not-granted" (a work or school account must allow
+         access to all files: Account.BeginAllFilesConsent) or
+         "changes-not-listed" (the owner's drive does not list its changes).
+         Coalesced, as SkippedCount. -->
+    <property name="SharedFolders" type="a(ssss)" access="read"/>
     <!-- See SetThumbnails; true until it is called. -->
     <property name="Thumbnails" type="b" access="read"/>
     <!-- See SetFreeSpaceReserve; 10 until it is called. -->

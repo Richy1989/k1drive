@@ -68,9 +68,9 @@ private:
         int watch = -1;
         /// The sync root this directory lies in, if any.
         std::optional<QString> root;
-        /// The files in it Dolphin has asked about, with the emblem it was
-        /// given; only kept for a directory inside a root.
-        QHash<QString, Emblem> files;
+        /// The files in it Dolphin has asked about, with the overlays they
+        /// were given; only kept for a directory inside a root.
+        QHash<QString, QStringList> files;
         quint64 lastUse = 0;
     };
 

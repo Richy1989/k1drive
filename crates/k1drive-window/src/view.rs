@@ -11,7 +11,7 @@ use crate::status_view::{self, StatusInput};
 use crate::window_view::{self, Presence};
 use crate::{
     account_summary, app_registration, issues_view, AccountSettingsData, AccountSummary, AppSettingsData, ConflictRow, FileRow,
-    HistoryRow, IssuesData, MainWindow, PerFileRow, ReasonRow, ServiceData, SignInData, StatusData, Store, WindowData,
+    HistoryRow, IssuesData, MainWindow, PerFileRow, ReasonRow, ServiceData, SharedRow, SignInData, StatusData, Store, WindowData,
 };
 
 /// K1Drive's releases.
@@ -25,12 +25,14 @@ pub struct View {
     pub service: ServiceData,
     pub status: StatusData,
     pub waiting_lines: Vec<SharedString>,
+    pub shared_folders: Vec<SharedRow>,
     pub history: Vec<HistoryRow>,
     pub issues: IssuesData,
     pub one_action: Vec<ReasonRow>,
     pub per_file: Vec<PerFileRow>,
     pub conflicts: Vec<ConflictRow>,
     pub skipped: Vec<FileRow>,
+    pub unreadable_shared: Vec<FileRow>,
     pub account_settings: AccountSettingsData,
     pub patterns: Vec<SharedString>,
     pub app_settings: AppSettingsData,
@@ -111,12 +113,14 @@ impl View {
             },
             status: status_view::data(&status_input),
             waiting_lines: status_view::waiting_lines(record),
+            shared_folders: status_view::shared_rows(record),
             history: status_view::history_rows(record, app.history_shown && working, &app.search, now),
             issues: issues_view::data(record),
             one_action: issues_view::one_action(record),
             per_file: issues_view::per_file(record),
             conflicts: issues_view::conflicts(record, now),
             skipped: issues_view::skipped(record),
+            unreadable_shared: issues_view::unreadable_shared(record),
             account_settings: account_settings(list, record, &app.home),
             patterns: record
                 .filter(|_| has_folder)
@@ -149,11 +153,13 @@ pub fn sync_rows<T: Clone + PartialEq + 'static>(model: &VecModel<T>, rows: Vec<
 pub struct Shown {
     accounts: Rc<VecModel<AccountSummary>>,
     waiting_lines: Rc<VecModel<SharedString>>,
+    shared_folders: Rc<VecModel<SharedRow>>,
     history: Rc<VecModel<HistoryRow>>,
     one_action: Rc<VecModel<ReasonRow>>,
     per_file: Rc<VecModel<PerFileRow>>,
     conflicts: Rc<VecModel<ConflictRow>>,
     skipped: Rc<VecModel<FileRow>>,
+    unreadable_shared: Rc<VecModel<FileRow>>,
     patterns: Rc<VecModel<SharedString>>,
     /// The per-file reasons as last shown: their files' lists are compared by content.
     per_file_shown: Vec<(PerFileRow, Vec<FileRow>)>,
@@ -165,22 +171,26 @@ impl Shown {
         let shown = Self {
             accounts: Rc::default(),
             waiting_lines: Rc::default(),
+            shared_folders: Rc::default(),
             history: Rc::default(),
             one_action: Rc::default(),
             per_file: Rc::default(),
             conflicts: Rc::default(),
             skipped: Rc::default(),
+            unreadable_shared: Rc::default(),
             patterns: Rc::default(),
             per_file_shown: Vec::new(),
         };
         let store = window.global::<Store>();
         store.set_accounts(ModelRc::from(shown.accounts.clone()));
         store.set_waiting_lines(ModelRc::from(shown.waiting_lines.clone()));
+        store.set_shared_folders(ModelRc::from(shown.shared_folders.clone()));
         store.set_history(ModelRc::from(shown.history.clone()));
         store.set_one_action(ModelRc::from(shown.one_action.clone()));
         store.set_per_file(ModelRc::from(shown.per_file.clone()));
         store.set_conflicts(ModelRc::from(shown.conflicts.clone()));
         store.set_skipped(ModelRc::from(shown.skipped.clone()));
+        store.set_unreadable_shared(ModelRc::from(shown.unreadable_shared.clone()));
         store.set_patterns(ModelRc::from(shown.patterns.clone()));
         shown
     }
@@ -211,10 +221,12 @@ impl Shown {
         }
         sync_rows(&self.accounts, view.accounts);
         sync_rows(&self.waiting_lines, view.waiting_lines);
+        sync_rows(&self.shared_folders, view.shared_folders);
         sync_rows(&self.history, view.history);
         sync_rows(&self.one_action, view.one_action);
         sync_rows(&self.conflicts, view.conflicts);
         sync_rows(&self.skipped, view.skipped);
+        sync_rows(&self.unreadable_shared, view.unreadable_shared);
         sync_rows(&self.patterns, view.patterns);
         // A reason's files are a list of their own: compared by what they hold.
         let per_file: Vec<(PerFileRow, Vec<FileRow>)> =

@@ -157,13 +157,14 @@ fn upload_retry_and_destination_reasons_have_their_sentence() {
 #[test]
 fn the_clients_differ_only_in_their_own_controls() {
     let differing: Vec<&str> = REASONS.iter().filter(|entry| said(entry.key, Client::Desktop) != said(entry.key, Client::CommandLine)).map(|entry| entry.key).collect();
-    assert_eq!(differing, ["waiting-for-space", "too-big"]);
+    assert_eq!(differing, ["waiting-for-space", "too-big", "not-granted"]);
+    assert_eq!(said("not-granted", Client::CommandLine), "In a folder shared with you, which K1Drive may not reach yet: allow it with `account consent`.");
     assert_eq!(said("waiting-for-space", Client::Desktop), "OneDrive is full: free up space in OneDrive, then Refresh.");
     assert_eq!(said("waiting-for-space", Client::CommandLine), "Waiting for space: OneDrive is full.");
     assert_eq!(said("too-big", Client::CommandLine), "Too big for the space left in OneDrive: free up space there, then `sync refresh`.");
     let differing: Vec<&str> =
         REASONS.iter().filter(|entry| said_of_google(entry.key, Client::Desktop) != said_of_google(entry.key, Client::CommandLine)).map(|entry| entry.key).collect();
-    assert_eq!(differing, ["waiting-for-space", "too-big"]);
+    assert_eq!(differing, ["waiting-for-space", "too-big", "not-granted"]);
 }
 
 /// A Google Drive account's reasons name Google Drive, and the storage that is full is the Google
@@ -184,7 +185,7 @@ fn a_google_drive_accounts_reasons_are_googles() {
 /// not know the one for anything else (`unsupported`).
 #[test]
 fn each_reason_an_item_is_not_shown_has_its_sentence() {
-    let known = ["name-too-long", "personal-vault", "shared", "onenote", "reserved-name"];
+    let known = ["name-too-long", "personal-vault", "shared", "library", "onenote", "reserved-name"];
     let sentences: BTreeSet<&str> = known.iter().map(|reason| skipped::text(reason)).collect();
     assert_eq!(sentences.len(), known.len(), "two reasons share a sentence");
     assert!(!sentences.contains(skipped::text("unsupported")));

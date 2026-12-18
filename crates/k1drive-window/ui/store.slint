@@ -187,6 +187,14 @@ export struct StatusData {
     folder-tooltip: string,
 }
 
+// A folder shared with the account, on Status: its name, whose it is and the access, and the
+// line of what keeps it from syncing (empty while it syncs).
+export struct SharedRow {
+    name: string,
+    description: string,
+    line: string,
+}
+
 // A reason one action fixes, on Issues.
 export struct ReasonRow {
     text: string,
@@ -326,6 +334,7 @@ export global Store {
 
     in property <StatusData> status;
     in property <[string]> waiting-lines;
+    in property <[SharedRow]> shared-folders;
     in property <[HistoryRow]> history;
 
     in property <IssuesData> issues;
@@ -333,6 +342,7 @@ export global Store {
     in property <[PerFileRow]> per-file;
     in property <[ConflictRow]> conflicts;
     in property <[FileRow]> skipped;
+    in property <[FileRow]> unreadable-shared;
 
     in property <AccountSettingsData> account-settings;
     in property <[string]> patterns;

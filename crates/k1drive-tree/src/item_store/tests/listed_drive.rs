@@ -2,7 +2,7 @@
 //! store whose drive, `d1`, and root, `R`, a full listing told of.
 
 use crate::model::{ChangePageEnd, CloudChange, CloudContent, CloudItemId, CloudItemKind, CloudItemReference, CloudItemState, DriveId, ItemTag, Placement};
-use crate::TreeStore;
+use crate::{ListingRoot, TreeStore};
 
 /// The item `item_id` of the tests' drive.
 pub(crate) fn reference(item_id: &str) -> CloudItemReference {
@@ -23,6 +23,7 @@ pub(crate) fn listed_state(id: &str, parent: Option<&str>, name: &str, content: 
         placement: Placement::Placed,
         child_count: None, created_at: None,
         web_link_extension: None,
+        shortcut_target: None,
     }
 }
 
@@ -61,11 +62,35 @@ pub(crate) fn listed_gone(id: &str) -> CloudChange {
     CloudChange::Removed(CloudItemId::new(id))
 }
 
+/// The item `item_id` of the other drive, `d2`, whose folders the tests' shortcuts point to.
+pub(crate) fn other_reference(item_id: &str) -> CloudItemReference {
+    CloudItemReference { drive_id: DriveId::new("d2").unwrap(), item_id: CloudItemId::new(item_id) }
+}
+
+/// `change`, of an item of the other drive: its item and its parent are there.
+pub(crate) fn in_other_drive(change: CloudChange) -> CloudChange {
+    match change {
+        CloudChange::Present(state) => {
+            let item = other_reference(state.item.item_id.as_str());
+            let parent = state.parent.map(|parent| other_reference(parent.item_id.as_str()));
+            CloudChange::Present(CloudItemState { item, parent, ..state })
+        }
+        other => other,
+    }
+}
+
+/// The shortcut `id` as the drive's listing gives it: a directory in `parent` under `name`,
+/// which points to the folder `target` of the other drive.
+pub(crate) fn listed_shortcut(id: &str, parent: &str, name: &str, target: &str) -> CloudChange {
+    let state = listed_state(id, Some(parent), name, None, &format!("e-{id}"));
+    CloudChange::Present(CloudItemState { shortcut_target: Some(other_reference(target)), ..state })
+}
+
 /// A store that knows its drive, whose root a full listing told of and ended.
 pub(crate) fn store_with_listed_root() -> TreeStore {
     let mut store = TreeStore::in_memory().unwrap();
     store.set_drive_id("d1").unwrap();
-    let listing = store.item_store().begin_full_listing().unwrap();
+    let listing = store.item_store().begin_full_listing(ListingRoot::Drive).unwrap();
     let outcome = store.item_store().write_listed_changes(listing.id, &[listed_root()], listing.began_at_count, &ChangePageEnd::UpToDate("link-0".into())).unwrap();
     assert!(outcome.is_cursor_written());
     store
@@ -73,7 +98,7 @@ pub(crate) fn store_with_listed_root() -> TreeStore {
 
 /// A listing of changes that begins now, says `changes` in one page and ends.
 pub(crate) fn write_listing_of_changes(store: &mut TreeStore, changes: &[CloudChange]) {
-    let listing = store.item_store().begin_delta_listing().unwrap();
+    let listing = store.item_store().begin_delta_listing(ListingRoot::Drive).unwrap();
     let outcome = store.item_store().write_listed_changes(listing.id, changes, listing.began_at_count, &ChangePageEnd::UpToDate("link".into())).unwrap();
     assert!(outcome.is_cursor_written(), "the listing left something to read again: {outcome:?}");
     assert!(outcome.changes.iter().all(|change| *change == crate::ListedChangeOutcome::Written), "the listing was not written whole: {outcome:?}");

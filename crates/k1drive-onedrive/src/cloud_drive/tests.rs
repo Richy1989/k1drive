@@ -346,3 +346,58 @@ async fn a_drive_by_its_id_is_asked_under_its_own_address() {
         .mount(&refused).await;
     assert!(matches!(other_drive(&refused).read_drive_id().await, Err(CloudError::Failed(_))), "a drive the token does not reach is refused, as any read");
 }
+
+/// A shared folder's feed is Graph's delta of that folder in its own drive, asked with the
+/// header that has a listing name shortcuts, as the drive's own feed is.
+#[tokio::test]
+async fn a_folders_feed_is_its_delta_with_the_shortcuts_header() {
+    let server = MockServer::start().await;
+    let done = format!("{}/drives/b!D1/items/T!1/delta?token=d", server.uri());
+    Mock::given(method("GET")).and(path("/drives/b!D1/items/T!1/delta")).and(header("prefer", "Include-Feature=AddToOneDrive"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "value": [
+            { "id": "T!1", "name": "shared_test", "folder": {}, "parentReference": { "id": "O!root", "driveId": "B!D1" } },
+            { "id": "T!2", "name": "a.txt", "size": 3, "file": {}, "parentReference": { "id": "T!1", "driveId": "b!D1" } },
+            { "id": "T!3", "deleted": {} }
+        ], "@odata.deltaLink": done })))
+        .mount(&server).await;
+    Mock::given(method("GET")).and(path("/me/drive/root/delta")).and(header("prefer", "Include-Feature=AddToOneDrive"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "value": [], "@odata.deltaLink": format!("{}/me/drive/root/delta?token=d", server.uri()) })))
+        .mount(&server).await;
+    let page = other_drive(&server).read_folder_changes(&id("T!1"), &ChangeFeedFrom::Beginning).await.unwrap();
+    let [CloudChange::Present(folder), CloudChange::Present(file), CloudChange::Removed(gone)] = page.changes.as_slice() else { panic!("{:?}", page.changes) };
+    assert_eq!((folder.item.item_id.as_str(), folder.parent.as_ref().map(|parent| parent.item_id.as_str())), ("T!1", Some("O!root")), "the folder's own entry, its parent outside");
+    assert_eq!((file.parent.as_ref().unwrap().item_id.as_str(), gone.as_str()), ("T!1", "T!3"));
+    assert_eq!(page.end, ChangePageEnd::UpToDate(ChangeCursor::new(done)));
+    drive(&server).read_changes(&ChangeFeedFrom::Beginning).await.unwrap();
+}
+
+/// The person's rights are those of the permissions that name their address, in any case:
+/// `write` or `owner` to change, else `read`; none naming them is unknown. The owner is the name
+/// the permission `owner` gives. `/me` is read once.
+#[tokio::test]
+async fn an_items_access_is_what_the_permissions_naming_the_person_allow() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET")).and(path("/me"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "displayName": "K", "userPrincipalName": "KartasDrive@outlook.com" })))
+        .mount(&server).await;
+    let entries = |roles: &str, email: Option<&str>| match email {
+        Some(email) => json!({ "roles": [roles], "grantedToIdentitiesV2": [{ "siteUser": { "email": email } }] }),
+        None => json!({ "roles": [roles], "link": { "scope": "anonymous" } }),
+    };
+    let owner = json!({ "roles": ["owner"], "grantedToV2": { "siteUser": { "email": "owner@outlook.com", "displayName": "Owner" } } });
+    for (item, permissions, access) in [
+        ("W", vec![entries("write", Some("kartasdrive@outlook.com")), owner.clone()], ItemAccess::Write),
+        ("R", vec![entries("read", Some("kartasdrive@outlook.com")), owner.clone()], ItemAccess::Read),
+        ("U", vec![entries("read", None), owner.clone()], ItemAccess::Unknown),
+    ] {
+        Mock::given(method("GET")).and(path(format!("/drives/b!D1/items/{item}/permissions")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "value": permissions })))
+            .mount(&server).await;
+        let drive = other_drive(&server);
+        assert_eq!(drive.read_access(&id(item)).await.unwrap(), ItemShare { access, owner: Some("Owner".into()) }, "{item}");
+    }
+    let drive = other_drive(&server);
+    drive.read_access(&id("W")).await.unwrap();
+    drive.read_access(&id("R")).await.unwrap();
+    assert_eq!(count(&server, "GET", "/me").await, 4, "once per drive: three drives, then one asked twice");
+}

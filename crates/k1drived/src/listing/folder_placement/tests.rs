@@ -8,7 +8,7 @@ fn reference(id: &str) -> CloudItemReference {
 
 /// The file `id` in the root under `name`, as its service placed it.
 fn state(id: &str, name: &str, placement: Placement) -> CloudItemState {
-    CloudItemState { item: reference(id), parent: Some(reference("R")), name: name.into(), kind: CloudItemKind::File, content: None, item_tag: None, placement, child_count: None, created_at: None, web_link_extension: None }
+    CloudItemState { item: reference(id), parent: Some(reference("R")), name: name.into(), kind: CloudItemKind::File, content: None, item_tag: None, placement, child_count: None, created_at: None, web_link_extension: None, shortcut_target: None }
 }
 
 fn placement_of(change: CloudChange) -> Placement {
@@ -67,7 +67,7 @@ mod listed_into_items {
 
     use k1drive_cloud::{ChangeCursor, ChangeFeedFrom, ChangePageEnd, CloudDrive};
     use k1drive_onedrive::OneDrive;
-    use k1drive_tree::{CloudChange, ContentVersion, FolderVisibility, ItemKind, ListedChangeOutcome, ListingUnderWay, Placement, SkipReason, TreeStore};
+    use k1drive_tree::{CloudChange, ContentVersion, FolderVisibility, ItemKind, ListedChangeOutcome, ListingRoot, ListingUnderWay, Placement, SkipReason, TreeStore};
 
     use super::{place_in_folder, reference};
     use crate::fake_onedrive::{FakeGraph, FakeItem, ROOT};
@@ -154,10 +154,10 @@ mod listed_into_items {
             let mut store = TreeStore::in_memory().unwrap();
             store.set_drive_id("D").unwrap();
 
-            let full = store.item_store().begin_full_listing().unwrap();
+            let full = store.item_store().begin_full_listing(ListingRoot::Drive).unwrap();
             let cursor = list(&graph, &mut store, &full, ChangeFeedFrom::Beginning).await;
-            assert_eq!(store.change_cursor().unwrap(), Some(cursor.clone()));
-            assert_eq!(store.item_store().find_listing_under_way().unwrap(), None);
+            assert_eq!(store.change_cursor(ListingRoot::Drive).unwrap(), Some(cursor.clone()));
+            assert_eq!(store.item_store().find_listing_under_way(ListingRoot::Drive).unwrap(), None);
             let root = store.item_store().find_bound_item(&reference(ROOT)).unwrap().unwrap();
             assert_eq!(root.local_item_id, k1drive_tree::LocalItemId::ROOT);
             assert_rows_say_what_the_fake_has(&graph, &mut store, &["DOCS", "OLD", "A", "B", "C"]);
@@ -169,7 +169,7 @@ mod listed_into_items {
                 cloud.add(folder("NEW", ROOT, "New"));
                 cloud.add_file("N", "NEW", "n.txt", b"new");
             });
-            let changes = store.item_store().begin_delta_listing().unwrap();
+            let changes = store.item_store().begin_delta_listing(ListingRoot::Drive).unwrap();
             let next_cursor = list(&graph, &mut store, &changes, ChangeFeedFrom::Cursor(cursor.clone())).await;
             assert_ne!(next_cursor, cursor);
             assert_rows_say_what_the_fake_has(&graph, &mut store, &["DOCS", "A", "B", "NEW", "N"]);

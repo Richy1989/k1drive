@@ -37,7 +37,9 @@ fn end_wait_without_end(is_listing_under_way: bool, item: LocalItemId) -> ItemDe
 /// - The other item has nothing to do, or a rule leaves it out, or the items wait for one
 ///   another in a circle nothing broke: a listing under way may yet say otherwise;
 ///   with none, a fault.
-pub(crate) fn end_waits_for_other_items(is_listing_under_way: bool, items: &PlanItems<'_>, answers: &ItemAnswers) -> Vec<Overruling> {
+///
+/// `is_listing_under_way` says it of each waiting item's own root (`crate::listing_root`).
+pub(crate) fn end_waits_for_other_items(is_listing_under_way: &dyn Fn(LocalItemId) -> bool, items: &PlanItems<'_>, answers: &ItemAnswers) -> Vec<Overruling> {
     let mut answers = OverruledAnswers::of(answers);
     let waiting: Vec<LocalItemId> = answers.items().iter().copied().filter(|item| find_item_waited_for(&answers, *item).is_some()).collect();
     // What an item waits for directly, until nothing changes: an item whose wait was given
@@ -49,8 +51,8 @@ pub(crate) fn end_waits_for_other_items(is_listing_under_way: bool, items: &Plan
             let decision = match answers.find(another) {
                 None => ItemDecision::Wait(WaitReason::ItemNotGiven(another)),
                 Some(_) if items.find(another).is_none() => ItemDecision::Wait(WaitReason::ItemNotGiven(another)),
-                Some(ItemDecision::Exclusion(ExclusionReason::NameIgnored)) if !is_listing_under_way => ItemDecision::Wait(WaitReason::User(Reason::Parent)),
-                Some(ItemDecision::NothingToDo | ItemDecision::Exclusion(_)) => end_wait_without_end(is_listing_under_way, *item),
+                Some(ItemDecision::Exclusion(ExclusionReason::NameIgnored)) if !is_listing_under_way(*item) => ItemDecision::Wait(WaitReason::User(Reason::Parent)),
+                Some(ItemDecision::NothingToDo | ItemDecision::Exclusion(_)) => end_wait_without_end(is_listing_under_way(*item), *item),
                 Some(ItemDecision::Step(_) | ItemDecision::Wait(_) | ItemDecision::Fault(_)) => continue,
             };
             ended.push((*item, decision));
@@ -72,7 +74,7 @@ pub(crate) fn end_waits_for_other_items(is_listing_under_way: bool, items: &Plan
         })
         .collect();
     for item in in_circle {
-        answers.overrule(item, end_wait_without_end(is_listing_under_way, item));
+        answers.overrule(item, end_wait_without_end(is_listing_under_way(item), item));
     }
     answers.into_overrulings()
 }

@@ -74,7 +74,7 @@ impl World {
     }
 
     fn check_rules_of_rows(&mut self, after: &str) -> Result<(), Failure> {
-        let is_listing_under_way = self.store.item_store().find_listing_under_way().unwrap().is_some();
+        let is_listing_under_way = self.store.item_store().find_listing_under_way(ListingRoot::Drive).unwrap().is_some();
         find_broken_rule(&rows(&mut self.store), is_listing_under_way).map_or(Ok(()), |rule| Err(format!("after {after}: {rule}")))
     }
 
@@ -99,7 +99,7 @@ impl World {
                 // A refusal decides nothing; the items it was about are read again.
                 let parent = match step {
                     CloudStep::MakeDirectory { parent, .. } | CloudStep::SendNewFile { parent, .. } | CloudStep::SendMove { parent, .. } => Some(parent),
-                    CloudStep::SendContent { .. } | CloudStep::SendFileRemoval { .. } | CloudStep::SendDirectoryRemoval { .. } => None,
+                    CloudStep::SendContent { .. } | CloudStep::SendFileRemoval { .. } | CloudStep::SendDirectoryRemoval { .. } | CloudStep::SendShortcutRemoval { .. } => None,
                 };
                 let named = step.item().cloud_item.iter().chain(parent).map(|item| item.item_id.as_str().to_owned()).filter(|id| id != drive::ROOT_ID);
                 self.requests.read_again.extend(named);
@@ -252,7 +252,7 @@ impl World {
     /// with what was read again of the items a refused request named. It began after
     /// every request whose answer was lost: those are settled. Whether it said anything.
     pub(super) fn list_drive_changes(&mut self) -> Result<bool, Failure> {
-        let listing = self.store.item_store().begin_delta_listing().unwrap();
+        let listing = self.store.item_store().begin_delta_listing(ListingRoot::Drive).unwrap();
         let page = self.fetch_page();
         let said_anything = !page.is_empty();
         self.write_page(listing.id, page, listing.began_at_count)?;
@@ -308,6 +308,7 @@ impl World {
                 let Some(directory) = item.cloud.as_ref().and_then(|cloud| cloud.place.as_ref()).map(|place| place.parent_local_item_id).filter(|directory| *directory != ROOT) else { return };
                 self.changes.remove_with_all_in_it(&mut self.store, directory);
             }
+            CloudStep::SendShortcutRemoval { .. } => panic!("the convergence drive has no shortcut, and no plan of it removes one: {step:?}"),
         }
     }
 
@@ -348,7 +349,7 @@ impl World {
                 self.changes.change_cloud(drive);
             }
             if self.requests.held_page.is_none() {
-                let listing = self.store.item_store().begin_delta_listing().unwrap();
+                let listing = self.store.item_store().begin_delta_listing(ListingRoot::Drive).unwrap();
                 let page = self.fetch_page();
                 // The page may be written before the answers that are on their way: what
                 // those requests sent is then known by the listing first.

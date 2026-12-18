@@ -261,7 +261,7 @@ async fn a_few_thumbnails_are_asked_for_at_once_and_none_takes_a_slot_of_the_poo
 #[tokio::test]
 async fn nothing_is_asked_while_a_listing_is_under_way() {
     let w = world(&[("p.jpg", "image/jpeg")]).await;
-    w.fixture.write_rows(|store| store.item_store().begin_delta_listing().map(|_| ()));
+    w.fixture.write_rows(|store| store.item_store().begin_delta_listing(ListingRoot::Drive).map(|_| ()));
     let filler = w.filler();
     let (made, next) = filler.run_from(&CancellationToken::new(), 1, None).await;
     assert_eq!((made.written, next), (0, None), "the drain ends here");
@@ -272,7 +272,7 @@ async fn nothing_is_asked_while_a_listing_is_under_way() {
 #[tokio::test]
 async fn nothing_is_asked_before_the_first_listing_ended() {
     let w = world(&[("p.jpg", "image/jpeg")]).await;
-    w.fixture.write_rows(|store| store.item_store().begin_full_listing().map(|_| ()));
+    w.fixture.write_rows(|store| store.item_store().begin_full_listing(ListingRoot::Drive).map(|_| ()));
     assert_eq!(w.filler().run_once(&CancellationToken::new(), 100).await.written, 0);
     assert_eq!(asked_count(&w).await, 0);
 }

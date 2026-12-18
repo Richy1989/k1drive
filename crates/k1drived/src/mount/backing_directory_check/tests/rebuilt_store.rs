@@ -71,6 +71,34 @@ fn a_marked_entry_no_row_has_is_bound_in_the_drive_of_the_nearest_directory_of_c
     assert_eq!(f.row("y.bin").unwrap().cloud_item, Some(reference("d1", "Y")));
 }
 
+/// A shortcut's directory: what is in it no row has is bound in its target's drive, and the
+/// directory is marked with that drive for a store lost afterwards; that store binds what is in
+/// it so, and the directory itself in the folder's drive.
+#[test]
+fn what_is_in_a_shortcuts_directory_is_bound_in_its_targets_drive_also_after_a_lost_store() {
+    let mut f = folder();
+    let shortcut = f.cloud_directory("shared", "S");
+    f.make_shortcut(shortcut, "d2", "T");
+    f.write("shared/x.bin", b"x");
+    f.mark_copy("shared/x.bin", "X");
+    f.check();
+    assert_eq!(f.row("shared/x.bin").unwrap().cloud_item, Some(reference("d2", "X")));
+    assert_eq!(f.contents_drive_of("shared").as_deref(), Some("d2"));
+
+    let mut f = folder();
+    f.make_directory("shared");
+    f.mark_directory("shared", "S");
+    f.mark_contents_drive("shared", "d2");
+    f.make_directory("shared/inner");
+    f.mark_directory("shared/inner", "I");
+    f.write("shared/inner/x.bin", b"x");
+    f.mark_copy("shared/inner/x.bin", "X");
+    f.check();
+    for (path, drive, id) in [("shared", "d1", "S"), ("shared/inner", "d2", "I"), ("shared/inner/x.bin", "d2", "X")] {
+        assert_eq!(f.row(path).unwrap().cloud_item, Some(reference(drive, id)), "{path}");
+    }
+}
+
 /// A folder a daemon left: `docs` (D) with the clean copy `z.txt` (A), and `zdir` (Z) with
 /// the clean copy `in.txt` (I).
 fn folder_before_the_rebuild() -> Folder {

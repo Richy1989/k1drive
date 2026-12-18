@@ -62,7 +62,7 @@ fn an_item_cloud_has_where_the_folder_cannot_show_it_goes_here_as_if_removed() {
     assert_eq!(answer(&given, 6), Answer::Wait(WaitReason::AnotherItem(id(7))), "a directory goes after what the folder shows in it");
     assert_eq!(answer(&given, 7), folder_step(FolderStep::RemoveItem { item: versions(&given, 7) }));
 
-    given.is_listing_under_way = true;
+    given.listings_under_way.insert(ListingRoot::Drive);
     for item in [2, 4, 5, 6, 7] {
         assert_eq!(answer(&given, item), Answer::Wait(WaitReason::Listing), "item {item}");
     }
@@ -74,11 +74,11 @@ fn an_item_both_sides_have_that_cannot_be_judged_yet_waits_for_the_listing_to_en
     let mut given = input(vec![moved_in_cloud(synced_file(2, ROOT, "a.txt"), ROOT, "b.txt"), with_content_here(synced_file(3, ROOT, "c.txt"), written_here())]);
     given.folder_visibility.insert(id(2), FolderVisibility::NotKnownYet);
     given.folder_visibility.insert(id(3), FolderVisibility::NotKnownYet);
-    given.is_listing_under_way = true;
+    given.listings_under_way.insert(ListingRoot::Drive);
     assert_eq!(answer(&given, 2), Answer::Wait(WaitReason::Listing));
     assert_eq!(answer(&given, 3), Answer::Wait(WaitReason::Listing));
     // With no listing under way it is a fault of the rows.
-    given.is_listing_under_way = false;
+    given.listings_under_way.clear();
     assert_eq!(answer(&given, 2), Answer::OtherFault(PlanFault::FullListingNeeded(id(2))));
 }
 
@@ -154,7 +154,7 @@ fn an_item_moved_to_different_places_keeps_its_place_here_where_the_folder_canno
     assert_eq!(answer(&given, 6), cloud_step(CloudStep::SendMove { item: versions(&given, 6), parent: reference("root"), name: "mine-c.txt".into() }), "no name of a directory entry");
 
     // Whether the folder can show it there is not acted on while a listing is under way.
-    given.is_listing_under_way = true;
+    given.listings_under_way.insert(ListingRoot::Drive);
     assert_eq!(answer(&given, 4), Answer::Wait(WaitReason::Listing));
 }
 
@@ -202,7 +202,7 @@ fn an_item_both_sides_have_with_nothing_agreed_on_agrees_on_one_place_and_gives_
     }
     assert_eq!(answer(&given, 6), folder_step(FolderStep::MoveItem { item: versions(&given, 6) }), "one name to OneDrive: its spelling stands");
     let mut given = input(rows());
-    given.is_listing_under_way = true;
+    given.listings_under_way.insert(ListingRoot::Drive);
     for guessed in [3, 5, 7] {
         assert_eq!(answer(&given, guessed), Answer::Wait(WaitReason::Listing), "item {guessed}");
     }

@@ -164,7 +164,10 @@ impl ItemWriteOperations {
     /// what no row says and stays on disk, and then the record taken by itself); the change
     /// ended; `PlaceChanges::discard`. A writer that still holds
     /// the file keeps its descriptor; its last close finds no shown row and writes
-    /// nothing. What the download states keep of the item is forgotten.
+    /// nothing. What the download states keep of the item is forgotten. A removal decided is
+    /// noted (`ShortcutStates::note_removal`) before its row wakes the plan: a removal in a
+    /// folder shared with the account waits for the quiet time after it, so that an `rm -r` of
+    /// the shared folder reaches the shortcut first.
     ///
     /// A `rmdir` refused because the cloud has in the directory what the folder cannot
     /// show (`ItemsNeverShown::CannotBeShown`) tells the user why before it answers `ENOTEMPTY`
@@ -173,6 +176,7 @@ impl ItemWriteOperations {
     /// Called by the kernel's unlink and rmdir, on the write-operation thread.
     pub(in crate::mount) fn remove(&self, directory: LocalItemId, name: &OsStr, asked_kind: ItemKind) -> Result<(), Errno> {
         self.access_mode_switch.check_read_write()?;
+        self.check_writable_within(directory)?;
         let case = self.read_remove_case(directory, name, asked_kind)?;
         let decision = decide_remove(&case);
         // An errno says nothing of why: a directory that holds what cannot be shown here is said to the user.
@@ -180,7 +184,9 @@ impl ItemWriteOperations {
         if let (Err(_), ItemKind::Directory, true, ItemsNeverShown::CannotBeShown, Some(directory)) = (&decision, case.asked_kind, case.is_empty, case.cloud_items_never_shown, &case.item) {
             self.tell_directory_not_removable(directory.local_item_id);
         }
-        let removed = match decision? {
+        let decision = decision?;
+        self.shortcut_states.note_removal();
+        let removed = match decision {
             RemoveDecision::RowAlone { item } => {
                 self.run_store_job("a removal could not be written", move |store| store.item_store().apply(&LocalVersionChange::Removed { item }))?;
                 self.wake_plan();

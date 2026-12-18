@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use k1drive_dbus::overall::{Reason, State};
-use k1drive_dbus::rows::{Conflict, Event, KeptBackFiles, KeptBackReason, Transfer};
+use k1drive_dbus::rows::{Conflict, Event, KeptBackFiles, KeptBackReason, SharedFolder, Transfer};
 use k1drive_reason::Group;
 use k1drive_text::CloudService;
 use zbus::zvariant::OwnedObjectPath;
@@ -129,6 +129,8 @@ pub struct FolderProperties {
     pub live_changes: String,
     pub thumbnails: bool,
     pub free_space_reserve: u64,
+    /// `SharedFolders`: the folders shared with the account, at their shortcuts' places.
+    pub shared_folders: Vec<SharedFolder>,
 }
 
 impl Default for FolderProperties {
@@ -155,6 +157,7 @@ impl Default for FolderProperties {
             live_changes: "off".to_owned(),
             thumbnails: true,
             free_space_reserve: 10,
+            shared_folders: Vec::new(),
         }
     }
 }
@@ -841,6 +844,7 @@ impl AccountRecord {
                 take(properties, "Writable", &mut folder.writable);
                 take(properties, "LiveChanges", &mut folder.live_changes);
                 take(properties, "Thumbnails", &mut folder.thumbnails);
+                take(properties, "SharedFolders", &mut folder.shared_folders);
                 let mut reserve = folder.free_space_reserve;
                 take(properties, "FreeSpaceReserve", &mut reserve);
                 folder.free_space_reserve = reserve.min(FREE_SPACE_RESERVE_LIMIT);

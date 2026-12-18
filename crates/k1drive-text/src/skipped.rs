@@ -8,7 +8,8 @@ pub fn text(reason: &str) -> &'static str {
     match reason {
         "name-too-long" => "The name is longer than Linux allows (255 bytes; a Cyrillic letter takes two).",
         "personal-vault" => "The Personal Vault is locked separately and is not synced.",
-        "shared" => "A shared folder added to your OneDrive; shared folders are not synced yet.",
+        "shared" => "A shortcut to a shared file, or to a folder of your own OneDrive: only shortcuts to folders shared with you are synced.",
+        "library" => "A shortcut to a SharePoint library: K1Drive does not sync libraries through a shortcut.",
         "onenote" => "A OneNote notebook, which is not a file.",
         "reserved-name" => "The name begins with .k1drive-, which K1Drive keeps for itself.",
         _ => "It is neither a file nor a folder K1Drive can show.",

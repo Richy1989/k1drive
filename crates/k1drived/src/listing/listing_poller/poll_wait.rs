@@ -14,6 +14,8 @@
 // test: a_timed_pause_is_waited_for_until_its_end_and_no_less_than_a_second
 // test: a_pause_with_no_end_and_a_hold_are_not_waited_for_by_the_clock
 // test: a_drive_that_offers_no_push_channel_is_polled_alone
+// test: a_shortcuts_next_cycle_is_due_after_its_interval_or_by_the_retry_schedule
+// test: a_shortcut_whose_drive_lists_no_changes_is_not_listed_again_by_the_clock
 
 use std::time::Duration;
 
@@ -49,6 +51,31 @@ pub(crate) fn decide_cycle_wait(schedule: &Schedule, last_cycle: LastCycle, chan
         (LastCycle::Failed { failures_before }, _) => schedule.retry.get(failures_before).copied().unwrap_or(schedule.interval),
         (LastCycle::Ended, PushChannelState::Up) => schedule.live_interval,
         (LastCycle::Ended, PushChannelState::Down) => schedule.interval,
+    }
+}
+
+/// How a shortcut's last cycle ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ShortcutCycleEnd {
+    /// Whole, or with a page of a listing the store gave up: no failure.
+    Ended,
+    /// It failed, after so many failures in a row before it.
+    Failed { failures_before: usize },
+    /// The owner's drive does not list the shared folder's changes
+    /// (`ShortcutTrouble::ChangesNotListed`).
+    ChangesNotListed,
+}
+
+/// How long after the end of a shortcut's last cycle its next one is due
+/// (`docs/design/shared-folders.md` §3.4); `None`: not by the clock, only at a refresh and the
+/// folder's start. Pure. After a cycle that ended, the shortcut's interval; after a failure, the
+/// retry schedule's wait, and beyond its end the shortcut's interval; a drive that lists no
+/// folder's changes answers the same until something changes, and is not asked by the clock.
+pub(crate) fn decide_shortcut_wait(schedule: &Schedule, end: ShortcutCycleEnd) -> Option<Duration> {
+    match end {
+        ShortcutCycleEnd::Ended => Some(schedule.shortcut_interval),
+        ShortcutCycleEnd::Failed { failures_before } => Some(schedule.retry.get(failures_before).copied().unwrap_or(schedule.shortcut_interval)),
+        ShortcutCycleEnd::ChangesNotListed => None,
     }
 }
 

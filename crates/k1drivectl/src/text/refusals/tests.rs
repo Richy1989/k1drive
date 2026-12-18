@@ -270,6 +270,10 @@ fn a_restore_is_told_what_holds_it() {
     );
     assert!(told(restore, "ModeNotGranted", "x").contains("`k1drivectl --account Test account mode read-write`"));
     assert!(told(restore, "ModifiedLocally", "x").starts_with("/r/a.odt was changed here and is not uploaded yet, so nothing was restored."));
+    assert_eq!(
+        told(restore, "NotAllowed", "the file is in a folder shared with you that takes no change here"),
+        "/r/a.odt is in a folder shared with you that takes no change here, so nothing was restored. `k1drivectl sync state` and that path say why."
+    );
     assert!(told(restore, "NotUp", "").starts_with("the sync folder (/r) is not up, so nothing was done."));
     assert_eq!(
         told(restore, "Unreachable", "no network; the version may have been restored all the same"),

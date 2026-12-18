@@ -1,8 +1,8 @@
 //! The pins and the exceptions from them, asked and set by item, and taken off with the
 //! binding they follow.
 //!
-//! **State owned:** the table `pins`, which holds an item's own mark by its cloud item
-//! id (`docs/design/pinning.md` §2.1: a pin follows the binding): a pin (`is_kept` 1), "always keep on this
+//! **State owned:** the table `pins`, which holds an item's own mark by its binding, the
+//! drive and the item id (`docs/design/pinning.md` §2.1: a pin follows the binding): a pin (`is_kept` 1), "always keep on this
 //! device", or an exception (`is_kept` 0), "not this one" below a pinned directory
 //! (`PinMark`). The nearest mark at an item or above it in the folder decides whether a
 //! pin holds for it (`item_row::find_is_pinned`): an exception below a pin wins over the
@@ -92,18 +92,18 @@ pub(crate) fn decide_own_pin_mark(is_pinned: bool, is_pinned_above: bool) -> Opt
     }
 }
 
-/// The mark the binding `item_id` has of its own.
-fn find_own_pin_mark(conn: &Connection, item_id: &str) -> Result<Option<PinMark>, TreeError> {
-    let is_kept: Option<bool> = conn.prepare_cached("SELECT is_kept FROM pins WHERE id = ?1")?.query_row([item_id], |row| row.get(0)).optional()?;
+/// The mark the binding `binding` has of its own.
+fn find_own_pin_mark(conn: &Connection, binding: &CloudItemReference) -> Result<Option<PinMark>, TreeError> {
+    let is_kept: Option<bool> = conn.prepare_cached("SELECT is_kept FROM pins WHERE drive_id = ?1 AND id = ?2")?.query_row(binding_values(binding), |row| row.get(0)).optional()?;
     Ok(is_kept.map(|is_kept| if is_kept { PinMark::Pin } else { PinMark::Exception }))
 }
 
 /// Takes off the marks of the items the folder shows below `directory`, at any depth; how
 /// many. Found from the marks up — there are few — and not from the directory down.
 fn forget_pins_below(conn: &Connection, directory: LocalItemId) -> Result<usize, TreeError> {
-    let marked: Vec<(String, i64)> = conn
-        .prepare_cached("SELECT pins.id, items.local_item_id FROM pins JOIN items ON items.cloud_item_id = pins.id WHERE items.local_parent_id IS NOT NULL")?
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+    let marked: Vec<(String, String, i64)> = conn
+        .prepare_cached("SELECT pins.drive_id, pins.id, items.local_item_id FROM pins JOIN items ON items.cloud_drive_id = pins.drive_id AND items.cloud_item_id = pins.id WHERE items.local_parent_id IS NOT NULL")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
         .collect::<Result<_, _>>()?;
     let is_below_sql = format!(
         "WITH RECURSIVE above(id, depth) AS (
@@ -114,10 +114,10 @@ fn forget_pins_below(conn: &Connection, directory: LocalItemId) -> Result<usize,
         crate::MAX_CHAIN
     );
     let mut forgotten = 0;
-    for (item_id, marked_item) in marked {
+    for (drive_id, item_id, marked_item) in marked {
         let is_below: bool = conn.prepare_cached(&is_below_sql)?.query_row(params![marked_item, directory.as_i64()], |row| row.get(0))?;
         if is_below {
-            forgotten += conn.prepare_cached("DELETE FROM pins WHERE id = ?1")?.execute([item_id.as_str()])?;
+            forgotten += conn.prepare_cached("DELETE FROM pins WHERE drive_id = ?1 AND id = ?2")?.execute([drive_id.as_str(), item_id.as_str()])?;
         }
     }
     Ok(forgotten)
@@ -129,15 +129,20 @@ fn forget_pins_below(conn: &Connection, directory: LocalItemId) -> Result<usize,
 /// the cloud version from several rows at once, or delete them, each before its own
 /// statement and with that statement's own words for the rows.
 pub(super) fn forget_pins_of_rows(conn: &Connection, rows: &str, values: impl rusqlite::Params) -> Result<(), TreeError> {
-    conn.prepare_cached(&format!("DELETE FROM pins WHERE id IN (SELECT cloud_item_id FROM items {rows})"))?.execute(values)?;
+    conn.prepare_cached(&format!("DELETE FROM pins WHERE (drive_id, id) IN (SELECT cloud_drive_id, cloud_item_id FROM items {rows})"))?.execute(values)?;
     Ok(())
 }
 
 /// Takes the pin off `binding`, when it has one. Called inside the transaction of
 /// whatever leaves a row with its binding alone or deletes it.
 pub(crate) fn forget_pin_of_binding(conn: &Connection, binding: &CloudItemReference) -> Result<(), TreeError> {
-    conn.prepare_cached("DELETE FROM pins WHERE id = ?1")?.execute([binding.item_id.as_str()])?;
+    conn.prepare_cached("DELETE FROM pins WHERE drive_id = ?1 AND id = ?2")?.execute(binding_values(binding))?;
     Ok(())
+}
+
+/// The two values a binding is found by in `pins`.
+fn binding_values(binding: &CloudItemReference) -> [&str; 2] {
+    [binding.drive_id.as_str(), binding.item_id.as_str()]
 }
 
 impl ItemStore<'_> {
@@ -151,16 +156,14 @@ impl ItemStore<'_> {
             let Some(row) = find_item(tx, item)? else { return Ok(PinChange::NoItem) };
             let Some(binding) = row.cloud_item else { return Ok(PinChange::NoBinding) };
             let forgotten_below = if row.kind == ItemKind::Directory { forget_pins_below(tx, item)? } else { 0 };
-            let had = find_own_pin_mark(tx, binding.item_id.as_str())?;
+            let had = find_own_pin_mark(tx, &binding)?;
             let has = decide_own_pin_mark(is_pinned, find_is_pinned_above(tx, item)?);
             match has {
                 _ if has == had => {}
                 Some(mark) => {
-                    tx.prepare_cached("INSERT OR REPLACE INTO pins (id, is_kept) VALUES (?1, ?2)")?.execute(params![binding.item_id.as_str(), mark.is_kept()])?;
+                    tx.prepare_cached("INSERT OR REPLACE INTO pins (drive_id, id, is_kept) VALUES (?1, ?2, ?3)")?.execute(params![binding.drive_id.as_str(), binding.item_id.as_str(), mark.is_kept()])?;
                 }
-                None => {
-                    tx.prepare_cached("DELETE FROM pins WHERE id = ?1")?.execute([binding.item_id.as_str()])?;
-                }
+                None => forget_pin_of_binding(tx, &binding)?,
             }
             Ok(if has == had && forgotten_below == 0 { PinChange::AlreadySo } else { PinChange::Written })
         })
@@ -175,7 +178,7 @@ impl ItemReader<'_> {
     pub fn has_exception_below(&self, directory: LocalItemId) -> Result<bool, TreeError> {
         let sql = format!(
             "WITH RECURSIVE above(id, depth) AS (
-                 SELECT items.local_parent_id, 1 FROM pins JOIN items ON items.cloud_item_id = pins.id
+                 SELECT items.local_parent_id, 1 FROM pins JOIN items ON items.cloud_drive_id = pins.drive_id AND items.cloud_item_id = pins.id
                      WHERE pins.is_kept = 0 AND items.local_parent_id IS NOT NULL
                  UNION ALL
                  SELECT items.local_parent_id, above.depth + 1 FROM above JOIN items ON items.local_item_id = above.id
@@ -188,7 +191,7 @@ impl ItemReader<'_> {
 
     /// How many pins there are, the exceptions not among them: `Folder.PinnedCount`.
     pub fn count_pins(&self) -> Result<u64, TreeError> {
-        let count: i64 = self.conn().prepare_cached("SELECT COUNT(*) FROM pins JOIN items ON items.cloud_item_id = pins.id WHERE pins.is_kept = 1")?.query_row([], |row| row.get(0))?;
+        let count: i64 = self.conn().prepare_cached("SELECT COUNT(*) FROM pins JOIN items ON items.cloud_drive_id = pins.drive_id AND items.cloud_item_id = pins.id WHERE pins.is_kept = 1")?.query_row([], |row| row.get(0))?;
         Ok(count.max(0) as u64)
     }
 

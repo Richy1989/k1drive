@@ -192,9 +192,16 @@ impl<'a, 'store> PlaceWalk<'a, 'store> {
                 if let Some(entry) = entry {
                     self.change_marks(row, self.contents.entry(entry), &path);
                 }
-                let drive = match &row.cloud_item {
-                    Some(reference) => reference.drive_id.clone(),
-                    None => directory.drive.clone(),
+                // What is in a shortcut's directory is its target's drive's, and the directory says so for a lost store.
+                let drive = match (&row.shortcut_target, &row.cloud_item) {
+                    (Some(target), _) => {
+                        if entry.is_some() {
+                            self.mark_contents_drive(&path, &target.drive_id);
+                        }
+                        target.drive_id.clone()
+                    }
+                    (None, Some(reference)) => reference.drive_id.clone(),
+                    (None, None) => directory.drive.clone(),
                 };
                 next_level.push(DirectoryVisit { item: row.local_item_id, disk: entry.map_or(DiskDirectory::NotOnDisk, DiskDirectory::Entry), path, drive });
             }
@@ -254,6 +261,17 @@ impl<'a, 'store> PlaceWalk<'a, 'store> {
         self.write_mark_change(decide_mark_change(owner, self.tell_mark(Some(row), entry), entry.links), cloud_id, path);
     }
 
+    /// Marks the shortcut's directory at `path` with `drive`, its target's, where it is not marked
+    /// so: a lost store then binds what is in it in that drive. A failed write leaves it as it is.
+    fn mark_contents_drive(&self, path: &Path, drive: &DriveId) {
+        if self.backing_directory.read_contents_drive(path).as_ref() == Some(drive) {
+            return;
+        }
+        if let Err(error) = self.backing_directory.mark_contents_drive(path, drive) {
+            tracing::warn!("the directory {} of a folder shared with the account cannot be marked with its drive: {error}", path.display());
+        }
+    }
+
     fn write_mark_change(&mut self, change: MarkChange, cloud_id: Option<&str>, path: &Path) {
         let written = match (change, cloud_id) {
             (MarkChange::Nothing, _) => Ok(()),
@@ -298,8 +316,12 @@ impl<'a, 'store> PlaceWalk<'a, 'store> {
         self.outcome.add(finding);
         self.write_mark_change(decide_mark_change(owner, mark, made.links), None, &path);
         if made.kind == ItemKind::Directory {
-            // What is in it is in the drive it was bound in.
-            next_level.push(DirectoryVisit { item, disk: DiskDirectory::Entry(entry), path, drive: directory.drive.clone() });
+            // What is in it is in the drive it was bound in, or in the one a shortcut's directory is marked with.
+            let drive = match owner {
+                EntryOwner::NewItemBoundByMark => self.backing_directory.read_contents_drive(&path).unwrap_or_else(|| directory.drive.clone()),
+                _ => directory.drive.clone(),
+            };
+            next_level.push(DirectoryVisit { item, disk: DiskDirectory::Entry(entry), path, drive });
         }
     }
 

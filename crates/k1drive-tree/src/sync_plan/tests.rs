@@ -19,6 +19,7 @@ mod temporary_names;
 mod items_left_by_uploads;
 mod own_upload_contents;
 mod enumeration;
+mod shortcuts;
 pub(crate) mod convergence;
 
 pub(crate) const ROOT: LocalItemId = LocalItemId::ROOT;
@@ -71,6 +72,7 @@ pub(crate) fn blank(number: i64, kind: ItemKind) -> Item {
         is_executable: false,
         duplicate_number: None,
         cloud_web_link_extension: None,
+        shortcut_target: None,
     }
 }
 
@@ -197,7 +199,7 @@ pub(crate) fn input(items: Vec<Item>) -> SyncPlanInput {
         items_with_running_step: BTreeSet::new(),
         pinned_items: BTreeSet::new(),
         destinations_of_running_steps: BTreeSet::new(),
-        is_listing_under_way: false,
+        listings_under_way: BTreeSet::new(),
         is_cloud_full: false,
         computer_name: "pc".to_owned(),
         places_taken_in_cloud: BTreeMap::new(),
@@ -211,6 +213,7 @@ pub(crate) fn input(items: Vec<Item>) -> SyncPlanInput {
         cloud_item_count_below,
         shown_item_count_in,
         name_rule: crate::folded_name::ONEDRIVES,
+        shortcut_holds: BTreeMap::new(),
     }
 }
 

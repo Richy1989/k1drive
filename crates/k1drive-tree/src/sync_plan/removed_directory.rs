@@ -15,6 +15,12 @@
 //! function is asked by the plan, by the step before its request leaves and by the step's commit
 //! ([`ItemStore::can_directory_removal_be_sent`](crate::ItemStore::can_directory_removal_be_sent)).
 //!
+//! The removal of a shortcut's directory removes the shortcut alone, from the account's files,
+//! and nothing of the shared folder it points to, which is its owner's
+//! (`docs/design/shared-folders.md` §3.5, §9 question 2): it is sent whatever the cloud has
+//! below it, and what is below is forgotten with it
+//! ([`decide_shortcut_removal`](crate::sync_plan::removed_directory::decide_shortcut_removal)).
+//!
 //! While the removal of a directory is still to be sent, nothing the cloud has below it,
 //! and the folder does not show, has a removal or any other step of its own: it waits for
 //! the directory, the outermost of those removed in one another.
@@ -122,6 +128,9 @@ pub(crate) enum DirectoryRemovalOutcome {
     WaitsFor(LocalItemId),
     /// It waits for the listing under way to end: the rows may be behind the cloud.
     WaitsForListing,
+    /// The directory is a shortcut's: the removal of the shortcut is sent, and what the rows
+    /// say the cloud has below it is forgotten with it.
+    IsShortcutRemoval,
 }
 
 /// What becomes of the removal of a directory that was removed here, `below` being all the
@@ -158,6 +167,21 @@ pub(crate) fn decide_directory_removal(is_listing_under_way: bool, below: &[Item
     } else {
         DirectoryRemovalOutcome::IsSent { removed_with_it }
     }
+}
+
+/// What becomes of the removal of a shortcut's directory that was removed here, `below` being
+/// all the rows say the cloud has below it. It waits for the first item the folder shows or
+/// that is held back, as a directory's does; otherwise the removal of the shortcut is sent,
+/// whatever else is below: it takes nothing of the shared folder, and what was removed here
+/// below it was the shared folder's removal from the account's files, not of its items from
+/// the owner's. No listing is waited for: what the shared folder holds decides nothing of it.
+pub(crate) fn decide_shortcut_removal(below: &[ItemBelowRemovedDirectory]) -> DirectoryRemovalOutcome {
+    for item in below {
+        if let ItemBelowRemovedDirectory::ShownHere(kept) | ItemBelowRemovedDirectory::IsHeldBack(kept) = item {
+            return DirectoryRemovalOutcome::WaitsFor(*kept);
+        }
+    }
+    DirectoryRemovalOutcome::IsShortcutRemoval
 }
 
 /// What the rows and the caller say of each item the cloud has below each directory of

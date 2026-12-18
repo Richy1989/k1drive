@@ -26,7 +26,8 @@ pub(in crate::listing) struct ListedFolder {
 
 pub(in crate::listing) fn make_cycle(store: &Store, graph: &FakeGraph, sync_plan_wake: &Arc<SyncPlanWake>, state: &SyncStateHandle) -> Arc<ListingCycle> {
     ListingCycle::new(ListingCycleSetup {
-        drive: graph.drive(),
+        drives: CloudDrives::new(graph.drive()),
+        shortcut_states: Arc::new(ShortcutStates::new(Arc::new(crate::clock::unix_now))),
         store: store.clone(),
         sync_plan_wake: Arc::clone(sync_plan_wake),
         state: state.clone(),
@@ -168,11 +169,11 @@ impl ListedFolder {
     }
 
     fn listing_under_way(&self) -> Option<ListingUnderWay> {
-        self.fixture.read_rows(|reader| reader.find_listing_under_way())
+        self.fixture.read_rows(|reader| reader.find_listing_under_way(ListingRoot::Drive))
     }
 
     fn change_cursor(&self) -> Option<String> {
-        self.fixture.write_rows(|store| store.change_cursor()).map(ChangeCursor::into_string)
+        self.fixture.write_rows(|store| store.change_cursor(ListingRoot::Drive)).map(ChangeCursor::into_string)
     }
 
     fn fake_delta_link(&self) -> String {
@@ -238,7 +239,7 @@ async fn a_store_with_no_change_cursor_begins_a_full_listing() {
 
     assert_eq!(report, ListingCycleReport { kind: ListingKind::Full, pages: 3, changes: 5, read_again: 0 });
     assert_eq!(folder.requests().await, ["root/delta", "root/delta/page-2", "root/delta/page-3"]);
-    let (under_way, change_cursor, counts, last_checked) = store.call(|store| Ok((store.item_store().find_listing_under_way()?, store.change_cursor()?.map(ChangeCursor::into_string), store.read_items(|reader| reader.count_items())?, store.last_checked()?))).await.expect("the store");
+    let (under_way, change_cursor, counts, last_checked) = store.call(|store| Ok((store.item_store().find_listing_under_way(ListingRoot::Drive)?, store.change_cursor(ListingRoot::Drive)?.map(ChangeCursor::into_string), store.read_items(|reader| reader.count_items())?, store.last_checked()?))).await.expect("the store");
     assert_eq!((under_way, change_cursor), (None, Some(folder.fake_delta_link())));
     assert_eq!(counts.in_cloud, 4);
     let published = state.get().cycle;
@@ -288,7 +289,7 @@ async fn a_full_listing_that_was_stopped_goes_on_from_the_cursor_the_store_kept(
     assert_eq!(folder.listing_under_way(), None);
     assert_eq!((folder.listed_name("a.txt").as_deref(), folder.listed_name("docs!c.txt").as_deref()), (Some("a.txt"), Some("c.txt")));
     // The page was given with the id of the listing that was stopped: no other was begun.
-    assert_eq!(folder.fixture.write_rows(|store| store.item_store().begin_delta_listing()).id.to_string().parse::<u64>().expect("a number"), stopped.id.to_string().parse::<u64>().expect("a number") + 1);
+    assert_eq!(folder.fixture.write_rows(|store| store.item_store().begin_delta_listing(ListingRoot::Drive)).id.to_string().parse::<u64>().expect("a number"), stopped.id.to_string().parse::<u64>().expect("a number") + 1);
 }
 
 #[tokio::test]
@@ -296,7 +297,7 @@ async fn a_listing_of_changes_that_was_stopped_is_asked_again_from_the_change_cu
     let folder = ListedFolder::start_listed().await;
     let link = folder.change_cursor().expect("a change cursor");
     // A listing of changes was begun and never ended.
-    let stopped = folder.fixture.write_rows(|store| store.item_store().begin_delta_listing());
+    let stopped = folder.fixture.write_rows(|store| store.item_store().begin_delta_listing(ListingRoot::Drive));
     folder.graph.with(|cloud| cloud.rename("b.txt", "R", "b2.txt"));
 
     let report = folder.run().await.expect("the cycle");
@@ -305,7 +306,7 @@ async fn a_listing_of_changes_that_was_stopped_is_asked_again_from_the_change_cu
     assert_eq!(folder.requests().await, [format!("root/delta?{}", link.rsplit_once('=').expect("a token").1)]);
     assert_eq!((folder.listed_name("b.txt").as_deref(), folder.listing_under_way()), (Some("b2.txt"), None));
     // The stopped one was given up: the next listing has an id two after it.
-    let next = folder.fixture.write_rows(|store| store.item_store().begin_delta_listing());
+    let next = folder.fixture.write_rows(|store| store.item_store().begin_delta_listing(ListingRoot::Drive));
     assert_eq!(next.id.to_string().parse::<u64>().expect("a number"), stopped.id.to_string().parse::<u64>().expect("a number") + 2);
 }
 
@@ -324,7 +325,7 @@ async fn a_full_listing_asked_for_is_begun_though_the_store_has_a_change_cursor(
     assert_eq!(report.kind, ListingKind::Full);
     assert_eq!(folder.requests().await, ["root/delta"]);
     assert_eq!(folder.listed_name("ghost.txt"), None);
-    assert!(!folder.fixture.read_rows(|reader| reader.is_full_listing_requested()));
+    assert!(!folder.fixture.read_rows(|reader| reader.is_full_listing_requested(ListingRoot::Drive)));
     assert_eq!(folder.run().await.expect("the next cycle").kind, ListingKind::Delta);
 }
 
@@ -373,13 +374,13 @@ async fn each_page_is_written_with_the_count_read_before_its_fetch() {
 #[tokio::test]
 async fn an_item_the_store_answers_is_outdated_is_read_again_and_given_with_the_same_cursor() {
     let folder = ListedFolder::start_listed().await;
-    let listing = folder.fixture.write_rows(|store| store.item_store().begin_delta_listing());
+    let listing = folder.fixture.write_rows(|store| store.item_store().begin_delta_listing(ListingRoot::Drive));
     let changes = folder.page_changes(&["a.txt"]).await;
     assert_eq!(folder.confirm_rename("a.txt", "ours.txt"), listing.began_at_count + 1);
     folder.graph.with(|cloud| cloud.rename("a.txt", "R", "ours.txt"));
     let page = FetchedPage { changes, end: ChangePageEnd::UpToDate("the-same-link".into()), fetch_began_at_count: listing.began_at_count };
 
-    let written = folder.cycle.write_page(listing.id, page, &CancellationToken::new()).await.expect("the page");
+    let written = folder.cycle.write_page(&drive_source(&folder.cycle), listing.id, page, &CancellationToken::new()).await.expect("the page");
 
     assert_eq!(written, PageWrite::CursorWritten { read_again: 1 });
     assert_eq!(folder.requests().await, ["items/a.txt"]);
@@ -390,13 +391,13 @@ async fn an_item_the_store_answers_is_outdated_is_read_again_and_given_with_the_
 #[tokio::test]
 async fn an_outdated_item_that_is_gone_in_cloud_is_given_back_as_gone() {
     let folder = ListedFolder::start_listed().await;
-    let listing = folder.fixture.write_rows(|store| store.item_store().begin_delta_listing());
+    let listing = folder.fixture.write_rows(|store| store.item_store().begin_delta_listing(ListingRoot::Drive));
     let changes = folder.page_changes(&["a.txt"]).await;
     folder.confirm_rename("a.txt", "ours.txt");
     folder.graph.with(|cloud| cloud.trash("a.txt"));
     let page = FetchedPage { changes, end: ChangePageEnd::UpToDate("the-same-link".into()), fetch_began_at_count: listing.began_at_count };
 
-    let written = folder.cycle.write_page(listing.id, page, &CancellationToken::new()).await.expect("the page");
+    let written = folder.cycle.write_page(&drive_source(&folder.cycle), listing.id, page, &CancellationToken::new()).await.expect("the page");
 
     assert_eq!(written, PageWrite::CursorWritten { read_again: 1 });
     assert_eq!(folder.listed_name("a.txt"), None);
@@ -450,7 +451,7 @@ async fn a_resume_cursor_the_cloud_refuses_begins_a_full_listing() {
     assert_eq!((folder.listing_under_way(), folder.change_cursor()), (None, Some(folder.fake_delta_link())));
     assert_eq!(folder.listed_name("docs!c.txt").as_deref(), Some("c.txt"));
     // Another listing than the one that was stopped.
-    assert!(folder.fixture.write_rows(|store| store.item_store().begin_delta_listing()).id > stopped.id);
+    assert!(folder.fixture.write_rows(|store| store.item_store().begin_delta_listing(ListingRoot::Drive)).id > stopped.id);
 }
 
 #[tokio::test]
@@ -496,7 +497,7 @@ async fn a_next_page_of_this_cycle_that_the_cloud_refuses_fails_the_cycle_and_is
 async fn the_plan_is_woken_after_every_page_and_when_the_listing_ends() {
     let folder = ListedFolder::start().await;
     let after_listing = Arc::new(tokio::sync::Notify::new());
-    let cycle = ListingCycle::new(ListingCycleSetup { drive: folder.graph.drive(), store: folder.fixture.store.clone(), sync_plan_wake: Arc::clone(&folder.fixture.sync_plan_wake), state: folder.state.clone(), drive_record: None, neighbours: None, report: Report::nowhere(), after_listing: Some(Arc::clone(&after_listing)) });
+    let cycle = ListingCycle::new(ListingCycleSetup { drives: CloudDrives::new(folder.graph.drive()), shortcut_states: Arc::clone(&folder.fixture.shortcut_states), store: folder.fixture.store.clone(), sync_plan_wake: Arc::clone(&folder.fixture.sync_plan_wake), state: folder.state.clone(), drive_record: None, neighbours: None, report: Report::nowhere(), after_listing: Some(Arc::clone(&after_listing)) });
 
     cycle.run(&CancellationToken::new()).await.expect("the cycle");
 
@@ -519,12 +520,12 @@ async fn the_cycle_takes_no_tree_lock() {
 #[tokio::test]
 async fn a_page_of_a_listing_the_store_gave_up_is_dropped_without_a_fault() {
     let folder = ListedFolder::start_listed().await;
-    let given_up = folder.fixture.write_rows(|store| store.item_store().begin_delta_listing());
-    let later = folder.fixture.write_rows(|store| store.item_store().begin_delta_listing());
+    let given_up = folder.fixture.write_rows(|store| store.item_store().begin_delta_listing(ListingRoot::Drive));
+    let later = folder.fixture.write_rows(|store| store.item_store().begin_delta_listing(ListingRoot::Drive));
     let before = folder.fixture.list_items();
     let page = FetchedPage { changes: vec![CloudChange::Removed(CloudItemId::new("a.txt"))], end: ChangePageEnd::UpToDate("a-link-of-the-listing-given-up".into()), fetch_began_at_count: given_up.began_at_count };
 
-    let written = folder.cycle.write_page(given_up.id, page, &CancellationToken::new()).await.expect("no fault");
+    let written = folder.cycle.write_page(&drive_source(&folder.cycle), given_up.id, page, &CancellationToken::new()).await.expect("no fault");
 
     assert_eq!(written, PageWrite::ListingGivenUp);
     assert_eq!(folder.fixture.list_items(), before);
@@ -535,11 +536,11 @@ async fn a_page_of_a_listing_the_store_gave_up_is_dropped_without_a_fault() {
 #[tokio::test]
 async fn a_page_the_store_refuses_of_the_listing_under_way_fails_the_cycle() {
     let folder = ListedFolder::start_listed().await;
-    let listing = folder.fixture.write_rows(|store| store.item_store().begin_delta_listing());
+    let listing = folder.fixture.write_rows(|store| store.item_store().begin_delta_listing(ListingRoot::Drive));
     // A count the store has not reached.
     let page = FetchedPage { changes: Vec::new(), end: ChangePageEnd::UpToDate("link".into()), fetch_began_at_count: folder.count() + 7 };
 
-    let refused = folder.cycle.write_page(listing.id, page, &CancellationToken::new()).await;
+    let refused = folder.cycle.write_page(&drive_source(&folder.cycle), listing.id, page, &CancellationToken::new()).await;
 
     assert!(matches!(refused, Err(CycleError::Store(_))), "{refused:?}");
 }
@@ -547,8 +548,8 @@ async fn a_page_the_store_refuses_of_the_listing_under_way_fails_the_cycle() {
 #[test]
 fn a_listing_is_given_up_when_another_or_none_is_under_way() {
     let folder = ItemFixture::new();
-    let first = folder.write_rows(|store| store.item_store().begin_delta_listing());
-    let second = folder.write_rows(|store| store.item_store().begin_delta_listing());
+    let first = folder.write_rows(|store| store.item_store().begin_delta_listing(ListingRoot::Drive));
+    let second = folder.write_rows(|store| store.item_store().begin_delta_listing(ListingRoot::Drive));
     assert!(!is_listing_given_up(first.id, Some(first.id)));
     assert!(is_listing_given_up(first.id, Some(second.id)));
     assert!(is_listing_given_up(first.id, None));
@@ -699,7 +700,7 @@ async fn a_full_listing_stopped_before_its_first_cursor_was_written_is_begun_ane
     assert_eq!(folder.listed_name("b.txt"), None);
     assert_eq!(folder.listed_name("a.txt").as_deref(), Some("ours.txt"));
     // The listing that ended is another than the one that was stopped.
-    assert_eq!(folder.fixture.write_rows(|store| store.item_store().begin_delta_listing()).id.to_string().parse::<u64>().expect("a number"), stopped.id.to_string().parse::<u64>().expect("a number") + 2);
+    assert_eq!(folder.fixture.write_rows(|store| store.item_store().begin_delta_listing(ListingRoot::Drive)).id.to_string().parse::<u64>().expect("a number"), stopped.id.to_string().parse::<u64>().expect("a number") + 2);
 }
 
 #[tokio::test]
@@ -719,7 +720,7 @@ async fn a_second_expired_feed_in_one_cycle_fails_the_cycle_and_the_next_begins_
     assert_eq!(folder.run().await.expect("the next cycle").kind, ListingKind::Full);
     assert_eq!(folder.requests().await, ["root/delta"]);
     assert_eq!(folder.listing_under_way(), None);
-    assert!(folder.fixture.write_rows(|store| store.item_store().begin_delta_listing()).id > begun.id);
+    assert!(folder.fixture.write_rows(|store| store.item_store().begin_delta_listing(ListingRoot::Drive)).id > begun.id);
 }
 
 /// Answers every reading of `a.txt` with what the cloud had before, after one more rename
@@ -747,7 +748,7 @@ impl wiremock::Respond for ConfirmedAtEachRead {
 async fn items_that_stay_outdated_are_read_again_so_many_rounds_and_then_the_cycle_fails() {
     let folder = ListedFolder::start_listed().await;
     let link = folder.change_cursor();
-    let listing = folder.fixture.write_rows(|store| store.item_store().begin_delta_listing());
+    let listing = folder.fixture.write_rows(|store| store.item_store().begin_delta_listing(ListingRoot::Drive));
     let changes = folder.page_changes(&["a.txt"]).await;
     let stale_item = folder.page_items(&["a.txt"]).remove(0);
     folder.confirm_rename("a.txt", "ours.txt");
@@ -755,7 +756,7 @@ async fn items_that_stay_outdated_are_read_again_so_many_rounds_and_then_the_cyc
     Mock::given(method("GET")).and(path("/me/drive/items/a.txt")).respond_with(responder).with_priority(1).mount(&folder.graph.server).await;
     let page = FetchedPage { changes, end: ChangePageEnd::UpToDate("the-link-of-the-page".into()), fetch_began_at_count: listing.began_at_count };
 
-    let failed = folder.cycle.write_page(listing.id, page, &CancellationToken::new()).await;
+    let failed = folder.cycle.write_page(&drive_source(&folder.cycle), listing.id, page, &CancellationToken::new()).await;
 
     // Not a fault that stops the folder: the next cycle asks the page again.
     assert!(matches!(&failed, Err(error @ CycleError::Apply(_)) if !error.blocking()), "{failed:?}");
@@ -766,7 +767,7 @@ async fn items_that_stay_outdated_are_read_again_so_many_rounds_and_then_the_cyc
 #[tokio::test]
 async fn an_item_read_again_is_given_back_under_the_id_that_was_asked() {
     let folder = ListedFolder::start_listed().await;
-    let listing = folder.fixture.write_rows(|store| store.item_store().begin_delta_listing());
+    let listing = folder.fixture.write_rows(|store| store.item_store().begin_delta_listing(ListingRoot::Drive));
     let changes = folder.page_changes(&["a.txt"]).await;
     folder.confirm_rename("a.txt", "ours.txt");
     folder.graph.with(|cloud| cloud.rename("a.txt", "R", "theirs.txt"));
@@ -777,7 +778,7 @@ async fn an_item_read_again_is_given_back_under_the_id_that_was_asked() {
     let row_count = folder.fixture.list_items().len();
     let page = FetchedPage { changes, end: ChangePageEnd::UpToDate("the-same-link".into()), fetch_began_at_count: listing.began_at_count };
 
-    let written = folder.cycle.write_page(listing.id, page, &CancellationToken::new()).await.expect("the page");
+    let written = folder.cycle.write_page(&drive_source(&folder.cycle), listing.id, page, &CancellationToken::new()).await.expect("the page");
 
     assert_eq!(written, PageWrite::CursorWritten { read_again: 1 });
     // What was read is of the row that was asked for, and no row is made for the spelling.
@@ -795,8 +796,13 @@ async fn open_config(directory: &std::path::Path) -> (DriveRecord, crate::config
     (DriveRecord { store: config, account: mine, recorded: None }, other)
 }
 
+/// The account's drive as the cycle lists it.
+fn drive_source(cycle: &ListingCycle) -> ListingSource {
+    ListingSource { root: ListingRoot::Drive, drive: Arc::clone(cycle.drive()), folder: None }
+}
+
 fn make_cycle_of_account(folder: &ListedFolder, drive_record: DriveRecord) -> Arc<ListingCycle> {
-    ListingCycle::new(ListingCycleSetup { drive: folder.graph.drive(), store: folder.fixture.store.clone(), sync_plan_wake: Arc::clone(&folder.fixture.sync_plan_wake), state: folder.state.clone(), drive_record: Some(drive_record), neighbours: None, report: Report::nowhere(), after_listing: None })
+    ListingCycle::new(ListingCycleSetup { drives: CloudDrives::new(folder.graph.drive()), shortcut_states: Arc::clone(&folder.fixture.shortcut_states), store: folder.fixture.store.clone(), sync_plan_wake: Arc::clone(&folder.fixture.sync_plan_wake), state: folder.state.clone(), drive_record: Some(drive_record), neighbours: None, report: Report::nowhere(), after_listing: None })
 }
 
 #[tokio::test]
@@ -829,4 +835,109 @@ async fn the_first_cycle_records_the_accounts_drive_in_config_toml() {
     assert!(written.contains(&format!("drive_id = \"{DRIVE_ID}\"")), "{written}");
     // The next cycle finds it recorded, and is the same account's.
     cycle.run(&CancellationToken::new()).await.expect("the next cycle");
+}
+
+/// The drive of the folder shared with the account, in the tests of a shortcut's cycle.
+pub(in crate::listing) const SHARED_DRIVE: &str = "d2";
+
+impl ListedFolder {
+    /// The rows and the cloud agree ([`start_listed`](Self::start_listed)); then the cloud got
+    /// the shortcut `S`, `Trips`, to the folder `T` of the drive [`SHARED_DRIVE`], which holds
+    /// `x.txt` and which its owner Ann shares with the account to view only. The cycle is made
+    /// over the account's connection, which opens that drive.
+    pub(in crate::listing) async fn start_with_shortcut() -> Self {
+        let mut folder = Self::start_listed().await;
+        folder.graph.with(|cloud| {
+            let shared = cloud.other_drive(SHARED_DRIVE);
+            shared.add(crate::fake_onedrive::FakeItem { id: "T".into(), parent: Some("R".into()), name: "Trips".into(), folder: true, content: Vec::new(), hash: None, size: 0, item_tag: "e-T".into(), content_tag: "c-T".into(), mtime: 0 });
+            shared.add_file("T!x.txt", "T", "x.txt", b"x");
+            shared.share("T", "read");
+            cloud.add_shortcut("S", "R", "Trips", SHARED_DRIVE, "T");
+        });
+        folder.cycle = ListingCycle::new(ListingCycleSetup {
+            drives: CloudDrives::of_connection(&folder.graph.connection()),
+            shortcut_states: Arc::clone(&folder.fixture.shortcut_states),
+            store: folder.fixture.store.clone(),
+            sync_plan_wake: Arc::clone(&folder.fixture.sync_plan_wake),
+            state: folder.state.clone(),
+            drive_record: None,
+            neighbours: None,
+            report: Report::nowhere(),
+            after_listing: None,
+        });
+        folder
+    }
+
+    /// The shortcut the rows have.
+    pub(in crate::listing) fn shortcut(&self) -> Shortcut {
+        let shortcuts = self.fixture.read_rows(|reader| reader.list_shortcuts());
+        assert_eq!(shortcuts.len(), 1, "{shortcuts:?}");
+        shortcuts.into_iter().next().expect("the shortcut")
+    }
+
+    async fn run_shortcut(&self, shortcut: &Shortcut) -> Result<ListingCycleReport, CycleError> {
+        self.cycle.run_shortcut(shortcut, &CancellationToken::new()).await
+    }
+}
+
+/// The account's cycle writes the shortcut's row; the shortcut's cycle lists the shared folder
+/// below it, in its owner's drive, and reads the access and the owner once; its next cycle
+/// lists the changes since.
+#[tokio::test]
+async fn a_shortcuts_cycle_lists_its_target_below_its_row_and_reads_its_access() {
+    let folder = ListedFolder::start_with_shortcut().await;
+    folder.run().await.expect("the account's cycle");
+    let shortcut = folder.shortcut();
+    assert_eq!(shortcut.target, CloudItemReference { drive_id: k1drive_cloud::DriveId::new(SHARED_DRIVE).expect("a drive id"), item_id: CloudItemId::new("T") });
+
+    let report = folder.run_shortcut(&shortcut).await.expect("the shortcut's cycle");
+
+    assert_eq!(report.kind, ListingKind::Full);
+    let file = folder.item("T!x.txt").expect("the shared folder's file");
+    assert_eq!(file.cloud_item.as_ref().map(|reference| reference.drive_id.as_str()), Some(SHARED_DRIVE));
+    assert_eq!(file.cloud.and_then(|cloud| cloud.place).map(|place| place.parent_local_item_id), Some(shortcut.shortcut));
+    let state = folder.fixture.shortcut_states.find(shortcut.shortcut);
+    assert_eq!(state.access.map(|reading| (reading.access, reading.owner)), Some((ItemAccess::Read, Some("Ann".to_owned()))));
+    assert_eq!(state.trouble, None);
+    let id = shortcut.shortcut;
+    assert!(folder.fixture.write_rows(move |store| store.change_cursor(ListingRoot::Shortcut(id))).is_some());
+
+    folder.graph.with(|cloud| cloud.other_drive(SHARED_DRIVE).add_file("T!y.txt", "T", "y.txt", b"y"));
+    let report = folder.run_shortcut(&shortcut).await.expect("the next cycle");
+    assert_eq!(report.kind, ListingKind::Delta);
+    assert!(folder.item("T!y.txt").is_some());
+    assert_eq!(folder.graph.with(|cloud| cloud.count("GET", "permissions")), 1, "the access is not due again");
+}
+
+/// A shared folder that refuses its listing is the shortcut's trouble, and the folder's cycle
+/// has none; the next cycle that ends clears it.
+#[tokio::test]
+async fn a_shared_folder_that_refuses_its_listing_is_the_shortcuts_trouble_and_not_the_folders() {
+    let folder = ListedFolder::start_with_shortcut().await;
+    folder.run().await.expect("the account's cycle");
+    let shortcut = folder.shortcut();
+    folder.graph.with(|cloud| cloud.script("GET", "items/T/delta", gone(403, "accessDenied"), 1));
+
+    let refused = folder.run_shortcut(&shortcut).await;
+
+    assert!(refused.is_err(), "{refused:?}");
+    assert_eq!(folder.fixture.shortcut_states.find(shortcut.shortcut).trouble, Some(crate::sync_parts::shortcut_states::ShortcutTrouble::TargetRefused));
+    assert_eq!(folder.state.get().cycle.sync_trouble, None);
+    folder.run_shortcut(&shortcut).await.expect("the next cycle");
+    assert_eq!(folder.fixture.shortcut_states.find(shortcut.shortcut).trouble, None);
+}
+
+/// The account's cycle keeps the shortcuts its pages wrote, for the poller to list at once; a
+/// cycle whose pages wrote none keeps none.
+#[tokio::test]
+async fn the_accounts_cycle_keeps_the_shortcuts_its_pages_wrote() {
+    let folder = ListedFolder::start_with_shortcut().await;
+    folder.run().await.expect("the account's cycle");
+    let target = folder.shortcut().target;
+    assert_eq!(folder.cycle.take_shortcuts_written(), HashSet::from([target]));
+    assert!(folder.cycle.take_shortcuts_written().is_empty(), "taken");
+
+    folder.graph.with(|cloud| cloud.rename("a.txt", "R", "a2.txt"));
+    folder.run().await.expect("the next cycle");
+    assert!(folder.cycle.take_shortcuts_written().is_empty());
 }

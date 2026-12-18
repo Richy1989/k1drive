@@ -95,3 +95,19 @@ fn the_badge_counts_kept_versions_and_blocked_changes() {
     assert_eq!(badge(Some(&record)), 3);
     assert_eq!(badge(None), 0);
 }
+
+/// A shared folder that cannot sync is listed by its path, with what to do; one that syncs is
+/// not, and needs no attention.
+#[test]
+fn a_shared_folder_that_cannot_sync_is_listed_with_what_to_do() {
+    let shared = |path: &str, state: &str| k1drive_dbus::rows::SharedFolder { path: path.into(), owner: "Ann".into(), access: "write".into(), state: state.into() };
+    let mut record = record();
+    record.folder.shared_folders = vec![shared("/h/OneDrive/Trips", "syncing")];
+    assert!(unreadable_shared(Some(&record)).is_empty() && data(Some(&record)).nothing);
+    record.folder.shared_folders.push(shared("/h/OneDrive/Old", "unreachable"));
+    let listed = unreadable_shared(Some(&record));
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].path, "/h/OneDrive/Old");
+    assert!(listed[0].why.contains("Ask the owner"), "{}", listed[0].why);
+    assert!(!data(Some(&record)).nothing);
+}

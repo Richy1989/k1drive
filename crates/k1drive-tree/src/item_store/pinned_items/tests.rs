@@ -29,7 +29,7 @@ fn store_with_shown_tree() -> (TreeStore, [LocalItemId; 5]) {
 fn a_pin_holds_for_the_item_it_is_on_and_for_all_the_folder_shows_below_it() {
     let (mut store, [directory, in_directory, inner, in_inner, in_root]) = store_with_shown_tree();
     assert!(!store.item_store().is_pinned(in_inner).unwrap());
-    store.set_pin("D", true).unwrap();
+    store.set_pin(&crate::item_store::tests::listed_drive::reference("D"), true).unwrap();
     for held in [directory, in_directory, inner, in_inner] {
         assert!(store.item_store().is_pinned(held).unwrap(), "{held}");
     }
@@ -45,7 +45,7 @@ fn a_pin_holds_for_the_item_it_is_on_and_for_all_the_folder_shows_below_it() {
     // Moved out of it here, the pin holds for it no more; the pin on a file is its own.
     store.item_store().apply(&LocalVersionChange::Moved { item: in_inner, place: ItemPlace { parent_local_item_id: ROOT, name: "b.txt".into() }, is_name_ignored: false }).unwrap();
     assert!(!store.item_store().is_pinned(in_inner).unwrap());
-    store.set_pin("C", true).unwrap();
+    store.set_pin(&crate::item_store::tests::listed_drive::reference("C"), true).unwrap();
     assert!(store.item_store().is_pinned(in_root).unwrap());
 }
 
@@ -53,7 +53,7 @@ fn a_pin_holds_for_the_item_it_is_on_and_for_all_the_folder_shows_below_it() {
 fn the_pinned_files_to_download_are_those_not_on_disk_that_agree_on_everything() {
     let (mut store, [_, in_directory, _, in_inner, in_root]) = store_with_shown_tree();
     assert_eq!(store.item_store().list_pinned_files_to_download(None, 10).unwrap(), vec![]);
-    store.set_pin("D", true).unwrap();
+    store.set_pin(&crate::item_store::tests::listed_drive::reference("D"), true).unwrap();
     let ids = |store: &mut TreeStore, after: Option<LocalItemId>, limit: usize| -> Vec<LocalItemId> { store.item_store().list_pinned_files_to_download(after, limit).unwrap().iter().map(|item| item.local_item_id).collect() };
     assert_eq!(ids(&mut store, None, 10), vec![in_directory, in_inner], "the files below the pin, no directory");
     assert_eq!(ids(&mut store, None, 1), vec![in_directory]);
@@ -64,7 +64,7 @@ fn the_pinned_files_to_download_are_those_not_on_disk_that_agree_on_everything()
     assert_eq!(ids(&mut store, None, 10), vec![in_inner]);
     write_listing_of_changes(&mut store, &[listed_file("B", "E", "b.txt", (4, "h-B2"), "e-B2")]);
     assert_eq!(ids(&mut store, None, 10), vec![]);
-    store.set_pin("C", true).unwrap();
+    store.set_pin(&crate::item_store::tests::listed_drive::reference("C"), true).unwrap();
     assert_eq!(ids(&mut store, None, 10), vec![in_root]);
     store.item_store().apply(&LocalVersionChange::Moved { item: in_root, place: ItemPlace { parent_local_item_id: ROOT, name: "renamed".into() }, is_name_ignored: false }).unwrap();
     assert_eq!(ids(&mut store, None, 10), vec![]);

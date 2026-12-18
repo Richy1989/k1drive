@@ -27,6 +27,11 @@ pub const XATTR_PIN: &str = "user.k1drive.pin";
 /// mount answers it from the row and the plan and writes nothing on disk; Dolphin's
 /// emblem plugin reads it as it reads the state (`docs/design/writes.md` §7).
 pub const XATTR_SYNC: &str = "user.k1drive.sync";
+/// On a shortcut's directory, a folder shared with the account: the account's access to it,
+/// `write`, `read`, or `unknown` until read and for a share by a link anyone may open. The mount
+/// answers it from the shortcut's state and writes nothing on disk; Dolphin's emblem plugin
+/// reads it (`docs/design/shared-folders.md` §4).
+pub const XATTR_SHARED: &str = "user.k1drive.shared";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {

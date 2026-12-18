@@ -16,6 +16,14 @@
 //! after the one under way. It holds no cycle back for a read-only folder with unsent
 //! changes.
 //!
+//! **The shortcuts' cycles** (`docs/design/shared-folders.md` §3.4) run after the account's,
+//! one at a time, each when its timer says (`shortcut_timers`): the shortcuts are read from
+//! the rows after every account's cycle that ended, and while the last one failed none runs —
+//! the account's cycle checks whose drive the token reaches. A refresh, and the task's start,
+//! make every shortcut due and ask every access again (`ShortcutStates::ask_access_again`); a
+//! shortcut's own time wakes the task for the shortcuts alone. The states of the shortcuts the
+//! rows do not have are forgotten (`ShortcutStates::keep_only`).
+//!
 //! **Tested without the rest**, over a real cycle, the fixture's store and the fake
 //! OneDrive, on the real clock with short waits (a request to the fake is real I/O):
 // test: a_cycle_runs_at_once_and_then_every_interval
@@ -26,6 +34,7 @@
 // test: a_stop_cancels_the_cycle_between_two_requests_and_waits_for_the_page_being_written
 // test: no_cycle_runs_while_the_accounts_work_is_stopped
 // test: a_handle_with_no_poller_counts_the_cycles_it_is_asked_for
+// test: the_shortcuts_are_listed_after_the_accounts_cycle_and_again_when_due
 
 use crate::cloud_service::ForService;
 use std::time::Duration;
@@ -43,8 +52,13 @@ use crate::status::snapshot::LiveChanges;
 
 /// How long the poller waits after a cycle and through a pause.
 mod poll_wait;
+/// When each shortcut's listing is due.
+mod shortcut_timers;
 
-use poll_wait::{decide_cycle_wait, decide_live_timing, decide_pause_wait, LastCycle, PushChannelState, PauseWait};
+use k1drive_tree::{LocalItemId, Shortcut};
+use poll_wait::{decide_cycle_wait, decide_live_timing, decide_pause_wait, LastCycle, PushChannelState, PauseWait, ShortcutCycleEnd};
+use shortcut_timers::ShortcutTimers;
+use crate::sync_parts::shortcut_states::ShortcutTrouble;
 
 /// What may be asked of a running poller by whoever does not own it. Asking a stopped
 /// poller does nothing.
@@ -164,14 +178,31 @@ impl Drop for ListingPoller {
     }
 }
 
+/// What the next round of the poller's task runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Round {
+    /// The account's cycle, then the shortcuts that are due.
+    Account,
+    /// The account's cycle, then every shortcut, each access read again: a refresh, the
+    /// task's start.
+    Refresh,
+    /// The shortcuts that are due alone.
+    Shortcuts,
+}
+
 /// The poller's task: a cycle at once, then when the next is due
-/// ([`decide_cycle_wait`]) or at once on a refresh; none while the account's work is
-/// stopped, which is looked at again when a timed pause ends ([`decide_pause_wait`]),
-/// after the interval and on a refresh.
+/// ([`decide_cycle_wait`]) or at once on a refresh, each followed by the shortcuts' cycles
+/// that are due ([`run_shortcut_cycles`]); the shortcuts alone when one is due first; none
+/// while the account's work is stopped, which is looked at again when a timed pause ends
+/// ([`decide_pause_wait`]), after the interval and on a refresh.
 async fn run_cycles(cycle: Arc<ListingCycle>, schedule: Schedule, running: Arc<Running>, refresh: Arc<Notify>, cancel: CancellationToken, mut up: watch::Receiver<bool>) {
     let mut failure_count = 0usize;
     // False once the sender is gone: `changed` would then answer at once, for good.
     let mut is_up_open = true;
+    let mut timers = ShortcutTimers::default();
+    let mut round = Round::Refresh;
+    let mut last_cycle = LastCycle::Ended;
+    let mut cycle_ended_at = tokio::time::Instant::now();
     loop {
         // Paused, or held: the cloud is not asked until that ends or a refresh nudges.
         if let Some(stop) = running.stop() {
@@ -184,38 +215,113 @@ async fn run_cycles(cycle: Arc<ListingCycle>, schedule: Schedule, running: Arc<R
                 }
             };
             tokio::select! {
-                () = pause_ended => {}
-                () = tokio::time::sleep(schedule.interval) => {}
-                () = refresh.notified() => {}
+                () = pause_ended => round = round.max_with(Round::Account),
+                () = tokio::time::sleep(schedule.interval) => round = round.max_with(Round::Account),
+                () = refresh.notified() => round = Round::Refresh,
                 () = cancel.cancelled() => return,
             }
             continue;
         }
-        let last_cycle = match cycle.run(&cancel).await {
-            Ok(_) => {
-                failure_count = 0;
-                LastCycle::Ended
-            }
-            Err(CycleError::Cancelled) => return,
-            Err(error) => {
-                tracing::warn!("the listing of the cloud failed: {}", error.said(cycle.state().get().service));
-                failure_count += 1;
-                LastCycle::Failed { failures_before: failure_count - 1 }
-            }
-        };
-        // Counted from the end of the cycle: a channel that goes down makes the next cycle
-        // due at most `interval` after it, and one that comes up puts it off.
-        let cycle_ended_at = tokio::time::Instant::now();
+        if round != Round::Shortcuts {
+            last_cycle = match cycle.run(&cancel).await {
+                Ok(_) => {
+                    failure_count = 0;
+                    LastCycle::Ended
+                }
+                Err(CycleError::Cancelled) => return,
+                Err(error) => {
+                    tracing::warn!("the listing of the cloud failed: {}", error.said(cycle.state().get().service));
+                    failure_count += 1;
+                    LastCycle::Failed { failures_before: failure_count - 1 }
+                }
+            };
+            // Counted from the end of the cycle: a channel that goes down makes the next cycle
+            // due at most `interval` after it, and one that comes up puts it off.
+            cycle_ended_at = tokio::time::Instant::now();
+        }
+        if last_cycle == LastCycle::Ended && run_shortcut_cycles(&cycle, &schedule, &mut timers, round == Round::Refresh, &cancel).await.is_err() {
+            return;
+        }
         loop {
             let channel = if *up.borrow_and_update() { PushChannelState::Up } else { PushChannelState::Down };
             let wait = decide_cycle_wait(&schedule, last_cycle, channel);
+            let shortcut_due = timers.find_next_due().filter(|_| last_cycle == LastCycle::Ended);
+            let shortcut_due = async {
+                match shortcut_due {
+                    Some(at) => tokio::time::sleep_until(at).await,
+                    None => std::future::pending().await,
+                }
+            };
             tokio::select! {
-                () = tokio::time::sleep_until(cycle_ended_at + wait) => break,
-                () = refresh.notified() => break,
+                () = tokio::time::sleep_until(cycle_ended_at + wait) => {
+                    round = Round::Account;
+                    break;
+                }
+                () = shortcut_due => {
+                    round = Round::Shortcuts;
+                    break;
+                }
+                () = refresh.notified() => {
+                    round = Round::Refresh;
+                    break;
+                }
                 () = cancel.cancelled() => return,
                 changed = up.changed(), if is_up_open => is_up_open = changed.is_ok(),
             }
         }
+    }
+}
+
+impl Round {
+    /// The round that runs `other` too: a refresh is more than the account's cycle, which is
+    /// more than the shortcuts alone.
+    fn max_with(self, other: Round) -> Round {
+        match (self, other) {
+            (Round::Refresh, _) | (_, Round::Refresh) => Round::Refresh,
+            (Round::Account, _) | (_, Round::Account) => Round::Account,
+            (Round::Shortcuts, Round::Shortcuts) => Round::Shortcuts,
+        }
+    }
+}
+
+/// The shortcuts' cycles that are due, one at a time, after an account's cycle that ended or
+/// when one is due: the shortcuts read from the rows and followed by `timers` (every one due
+/// with `is_refresh`, which asks every access again too), the states of those the rows do not
+/// have forgotten, then each due shortcut listed and its next cycle timed by how it ended; at
+/// the end the shared folders published (`ListingCycle::publish_shared_folders`).
+/// `Err` when the poller was stopped. A store that cannot be read runs none this time.
+async fn run_shortcut_cycles(cycle: &ListingCycle, schedule: &Schedule, timers: &mut ShortcutTimers, is_refresh: bool, cancel: &CancellationToken) -> Result<(), ()> {
+    let shortcuts: Vec<Shortcut> = match cycle.store().read_items(|items| items.list_shortcuts()).await {
+        Ok(shortcuts) => shortcuts,
+        Err(error) => {
+            tracing::warn!("the folders shared with the account could not be read: {error}");
+            return Ok(());
+        }
+    };
+    if is_refresh {
+        cycle.shortcut_states().ask_access_again();
+    }
+    cycle.shortcut_states().keep_only(&shortcuts.iter().map(|shortcut| shortcut.shortcut).collect());
+    timers.follow(&shortcuts, is_refresh, &cycle.take_shortcuts_written(), tokio::time::Instant::now());
+    for shortcut in timers.list_due(tokio::time::Instant::now()) {
+        let end = match cycle.run_shortcut(&shortcut, cancel).await {
+            Ok(_) => ShortcutCycleEnd::Ended,
+            Err(CycleError::Cancelled) => return Err(()),
+            Err(error) => describe_shortcut_failure(cycle, shortcut.shortcut, &error, timers.count_failures(shortcut.shortcut)),
+        };
+        timers.note_end(shortcut.shortcut, end, schedule, tokio::time::Instant::now());
+    }
+    cycle.publish_shared_folders(&shortcuts).await;
+    Ok(())
+}
+
+/// How a shortcut's cycle that failed with `error` ended, after `failures_before` failures in
+/// a row: a drive that lists no folder's changes, as its trouble says, or a failure.
+fn describe_shortcut_failure(cycle: &ListingCycle, shortcut: LocalItemId, error: &CycleError, failures_before: usize) -> ShortcutCycleEnd {
+    tracing::info!("the listing of the folder shared with the account at item {shortcut} failed: {}", error.said(cycle.state().get().service));
+    match cycle.shortcut_states().find(shortcut).trouble {
+        Some(ShortcutTrouble::ChangesNotListed) => ShortcutCycleEnd::ChangesNotListed,
+        Some(ShortcutTrouble::TargetRefused) | None => ShortcutCycleEnd::Failed { failures_before },
     }
 }
 
@@ -232,6 +338,9 @@ pub(crate) struct Schedule {
     /// The live task's waits; `None` runs none, and the poll alone brings changes (the tests
     /// that do not ask for it).
     pub(crate) live: Option<super::live::Timing>,
+    /// How often each shortcut's listing runs: it has no push channel
+    /// (`docs/design/shared-folders.md` §3.4).
+    pub(crate) shortcut_interval: Duration,
 }
 
 impl Default for Schedule {
@@ -241,6 +350,7 @@ impl Default for Schedule {
             retry: vec![Duration::from_secs(5), Duration::from_secs(15), Duration::from_secs(30)],
             live_interval: Duration::from_secs(300),
             live: Some(super::live::Timing::default()),
+            shortcut_interval: Duration::from_secs(300),
         }
     }
 }

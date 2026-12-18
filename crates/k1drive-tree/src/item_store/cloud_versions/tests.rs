@@ -5,7 +5,7 @@ use crate::item_store::item_row::write_item;
 use crate::item_store::tests::{is_refused, is_refused_by_schema, item, make_directory, make_file, place, reference, synced};
 use crate::item_store::tests::listed_drive::{listed_directory, listed_gone, listed_root, listed_state};
 use crate::model::{ChangeCursor, ChangePageEnd, CloudChange, CloudContent, CloudItemId, CloudItemState, ContentPresence, ContentVersion, FolderVisibility, Item, ItemKind, ItemVersion, LocalItemId, LocalVersionChange, Placement, SkipReason};
-use crate::{ConfirmedCloudVersion, TreeStore};
+use crate::{ConfirmedCloudVersion, ListingRoot, TreeStore};
 
 const ROOT: LocalItemId = LocalItemId::ROOT;
 
@@ -52,7 +52,7 @@ fn up_to_date(link: &str) -> ChangePageEnd {
 fn store_of_drive() -> TreeStore {
     let mut store = TreeStore::in_memory().unwrap();
     store.set_drive_id("d1").unwrap();
-    store.item_store().begin_full_listing().unwrap();
+    store.item_store().begin_full_listing(ListingRoot::Drive).unwrap();
     store
 }
 
@@ -74,7 +74,7 @@ fn ids(read_again: Vec<CloudItemId>) -> Vec<String> {
 
 /// A full listing begins: the count it begins at.
 fn begin_full_listing(store: &mut TreeStore) -> u64 {
-    store.item_store().begin_full_listing().unwrap().began_at_count
+    store.item_store().begin_full_listing(ListingRoot::Drive).unwrap().began_at_count
 }
 
 /// The listing under way but its id: its kind, the count it began at, the link to its
@@ -85,14 +85,14 @@ fn kind_count_and_link(store: &mut TreeStore) -> Option<(ListingKind, u64, Optio
 
 /// A listing of changes begins: the count it begins at, which a fetch that begins now has.
 fn begin_delta_listing(store: &mut TreeStore) -> u64 {
-    store.item_store().begin_delta_listing().unwrap().began_at_count
+    store.item_store().begin_delta_listing(ListingRoot::Drive).unwrap().began_at_count
 }
 
 /// The id of the listing under way; when none is, of a listing of changes that begins.
 fn listing(store: &mut TreeStore) -> ListingId {
     match under_way(store) {
         Some(listing) => listing.id,
-        None => store.item_store().begin_delta_listing().unwrap().id,
+        None => store.item_store().begin_delta_listing(ListingRoot::Drive).unwrap().id,
     }
 }
 
@@ -116,7 +116,7 @@ fn write_fetched_at(store: &mut TreeStore, changes: &[CloudChange], fetch_began_
 }
 
 fn under_way(store: &mut TreeStore) -> Option<ListingUnderWay> {
-    store.item_store().find_listing_under_way().unwrap()
+    store.item_store().find_listing_under_way(ListingRoot::Drive).unwrap()
 }
 
 fn bound(store: &mut TreeStore, cloud_id: &str) -> Option<Item> {
@@ -285,6 +285,7 @@ fn an_item_the_client_did_not_know_gets_a_row_with_what_the_listing_says() {
             is_executable: false,
             duplicate_number: None,
             cloud_web_link_extension: None,
+            shortcut_target: None,
         }
     );
     let a = listed(&mut store, "A");
@@ -830,12 +831,12 @@ fn a_full_listing_takes_what_it_did_not_see_at_its_end_and_nothing_before() {
     assert_eq!(listed(&mut store, "K").cloud, None, "the folder shows it: its row stays");
     assert_eq!(listed(&mut store, "B").cloud, version(ROOT, "b", Some("22")));
     assert_eq!(listed(&mut store, "U").cloud, version(ROOT, "u", Some("22")));
-    assert_eq!(store.change_cursor().unwrap(), None, "the listing has not ended: U is to be read again");
+    assert_eq!(store.change_cursor(ListingRoot::Drive).unwrap(), None, "the listing has not ended: U is to be read again");
     assert_eq!(kind_count_and_link(&mut store), Some((ListingKind::Full, began_at_count, Some("next-1".to_owned()))));
 
     let later = count(&mut store);
     assert!(write_page(&mut store, &[file("U", "R", "u", "22")], later, &up_to_date("link-2")).is_cursor_written());
-    assert_eq!(store.change_cursor().unwrap(), Some("link-2".into()));
+    assert_eq!(store.change_cursor(ListingRoot::Drive).unwrap(), Some("link-2".into()));
     assert_eq!(under_way(&mut store), None);
     assert_eq!(cloud_side(&mut store).keys().map(String::as_str).collect::<Vec<_>>(), ["B", "D", "K", "R", "U"]);
 
@@ -855,7 +856,7 @@ fn a_page_that_leaves_an_item_to_read_again_writes_no_link_so_that_a_failed_read
     let path = dir.path().join("tree.sqlite");
     let mut store = TreeStore::open(&path).unwrap();
     store.set_drive_id("d1").unwrap();
-    store.item_store().begin_full_listing().unwrap();
+    store.item_store().begin_full_listing(ListingRoot::Drive).unwrap();
     write_fetched_at(&mut store, &[root(), file("X", "R", "x", "1"), file("B", "R", "b", "1")], 0, &up_to_date("link-0"));
     let x = listed(&mut store, "X").local_item_id;
     let fetch_began_at_count = begin_delta_listing(&mut store);
@@ -868,19 +869,19 @@ fn a_page_that_leaves_an_item_to_read_again_writes_no_link_so_that_a_failed_read
     assert_eq!((ids(outcome.outdated_items.clone()), outcome.is_cursor_written()), (vec!["X".to_owned()], false));
     assert_eq!(item(&mut store, x), confirmed);
     assert_eq!(listed(&mut store, "B").cloud, version(ROOT, "b", Some("22")), "the rest of the page is written");
-    assert_eq!(store.change_cursor().unwrap(), Some("link-0".into()), "the link of a page that left something to read again is not written");
+    assert_eq!(store.change_cursor(ListingRoot::Drive).unwrap(), Some("link-0".into()), "the link of a page that left something to read again is not written");
     let not_ended = Some((ListingKind::Delta, fetch_began_at_count, None));
     assert_eq!(kind_count_and_link(&mut store), not_ended);
     drop(store);
 
     let mut store = TreeStore::open(&path).unwrap();
-    assert_eq!((store.change_cursor().unwrap(), kind_count_and_link(&mut store)), (Some("link-0".into()), not_ended));
+    assert_eq!((store.change_cursor(ListingRoot::Drive).unwrap(), kind_count_and_link(&mut store)), (Some("link-0".into()), not_ended));
     let later = count(&mut store);
     let outcome = write_page(&mut store, &page, later, &up_to_date("link-1"));
     assert_eq!((outcome.changes.clone(), outcome.is_cursor_written()), (vec![ListedChangeOutcome::Written; 2], true));
     let row = listed(&mut store, "X");
     assert_eq!((row.cloud, row.cloud_item_tag.as_ref().map(|tag| tag.as_str())), (version(ROOT, "x", Some("333")), Some("e-X-333")));
-    assert_eq!((store.change_cursor().unwrap(), under_way(&mut store)), (Some("link-1".into()), None));
+    assert_eq!((store.change_cursor(ListingRoot::Drive).unwrap(), under_way(&mut store)), (Some("link-1".into()), None));
 }
 
 /// The other end of the same order: what the caller read again is given with the link of
@@ -896,10 +897,10 @@ fn what_was_read_again_is_given_with_the_same_link_which_is_then_written() {
 
     let outcome = write_page(&mut store, &[gone("X")], fetch_began_at_count, &up_to_date("link-2"));
     assert_eq!((outcome.changes.clone(), ids(outcome.outdated_items.clone())), (vec![ListedChangeOutcome::Outdated], vec!["X".to_owned()]));
-    assert_eq!(store.change_cursor().unwrap(), Some("link-1".into()));
+    assert_eq!(store.change_cursor(ListingRoot::Drive).unwrap(), Some("link-1".into()));
     let later = count(&mut store);
     assert!(write_page(&mut store, &[file("X", "R", "x", "333")], later, &up_to_date("link-2")).is_cursor_written());
-    assert_eq!((store.change_cursor().unwrap(), under_way(&mut store)), (Some("link-2".into()), None));
+    assert_eq!((store.change_cursor(ListingRoot::Drive).unwrap(), under_way(&mut store)), (Some("link-2".into()), None));
     assert_eq!(listed(&mut store, "X").cloud, version(ROOT, "x", Some("333")));
 
     assert_eq!(begin_delta_listing(&mut store), later);
@@ -909,7 +910,7 @@ fn what_was_read_again_is_given_with_the_same_link_which_is_then_written() {
     let read_at = count(&mut store);
     assert!(write_page(&mut store, &[file("X", "R", "x", "4444")], read_at, &next_link("next-1")).is_cursor_written());
     assert_eq!(kind_count_and_link(&mut store), Some((ListingKind::Delta, later, Some("next-1".to_owned()))));
-    assert_eq!(store.change_cursor().unwrap(), Some("link-2".into()), "a link to the next page ends no listing");
+    assert_eq!(store.change_cursor(ListingRoot::Drive).unwrap(), Some("link-2".into()), "a link to the next page ends no listing");
 }
 
 /// A full listing is resumed after a stop, and its remaining pages come
@@ -932,11 +933,11 @@ fn a_full_listing_resumed_with_a_later_count_does_not_take_what_was_confirmed_si
     let outcome = write_page(&mut store, &[], later, &up_to_date("link-2"));
     assert_eq!((ids(outcome.outdated_items.clone()), outcome.is_cursor_written()), (vec!["N".to_owned()], false));
     assert_eq!(item(&mut store, sent).cloud, version(ROOT, "n", Some("1")));
-    assert_eq!(store.change_cursor().unwrap(), None);
+    assert_eq!(store.change_cursor(ListingRoot::Drive).unwrap(), None);
 
     assert!(write_page(&mut store, &[file("N", "R", "n", "1")], later, &up_to_date("link-2")).is_cursor_written());
     assert_eq!(item(&mut store, sent).cloud, version(ROOT, "n", Some("1")));
-    assert_eq!((store.change_cursor().unwrap(), under_way(&mut store)), (Some("link-2".into()), None));
+    assert_eq!((store.change_cursor(ListingRoot::Drive).unwrap(), under_way(&mut store)), (Some("link-2".into()), None));
     assert_eq!(cloud_side(&mut store).keys().map(String::as_str).collect::<Vec<_>>(), ["A", "N", "R"]);
 }
 
@@ -958,9 +959,9 @@ fn the_store_says_whether_a_listing_is_under_way_and_where_it_goes_on() {
 
     write_fetched_at(&mut store, &[file("A", "R", "a", "1")], 0, &next_link("next-2"));
     assert_eq!(kind_count_and_link(&mut store), Some((ListingKind::Delta, 0, Some("next-2".to_owned()))));
-    assert_eq!(store.change_cursor().unwrap(), Some("link-0".into()));
+    assert_eq!(store.change_cursor(ListingRoot::Drive).unwrap(), Some("link-0".into()));
     write_fetched_at(&mut store, &[], 0, &up_to_date("link-1"));
-    assert_eq!((under_way(&mut store), store.change_cursor().unwrap()), (None, Some("link-1".into())));
+    assert_eq!((under_way(&mut store), store.change_cursor(ListingRoot::Drive).unwrap()), (None, Some("link-1".into())));
 }
 
 /// A second full listing gives up the first: what only the first saw is not seen, its link
@@ -970,7 +971,7 @@ fn a_second_full_listing_gives_up_the_first() {
     let mut store = listed_store();
     write_fetched_at(&mut store, &[file("A", "R", "a", "1"), file("B", "R", "b", "1")], 0, &up_to_date("link-1"));
     let a = listed(&mut store, "A").local_item_id;
-    store.item_store().begin_full_listing().unwrap();
+    store.item_store().begin_full_listing(ListingRoot::Drive).unwrap();
     write_fetched_at(&mut store, &[root(), file("A", "R", "a", "1")], 0, &next_link("next-1"));
     confirm(&mut store, a, version(ROOT, "a", Some("1")), Some("e-A-1"));
 
@@ -994,7 +995,7 @@ fn what_is_read_again_while_a_full_listing_is_under_way_is_seen_by_it() {
     let began_at_count = begin_full_listing(&mut store);
     confirm(&mut store, a, version(ROOT, "a", Some("22")), Some("e-A-22"));
     assert_eq!(write_fetched_at(&mut store, &[root(), file("A", "R", "a", "1"), file("B", "R", "b", "1")], began_at_count, &next_link("next-1")), ["A"]);
-    assert_eq!(store.change_cursor().unwrap(), None);
+    assert_eq!(store.change_cursor(ListingRoot::Drive).unwrap(), None);
 
     let later = count(&mut store);
     assert_eq!(write_fetched_at(&mut store, &[file("A", "R", "a", "22")], later, &next_link("next-1")), Vec::<String>::new());
@@ -1032,9 +1033,9 @@ fn a_child_moved_out_of_a_directory_listed_gone_has_its_version_again_on_a_later
 fn a_full_listing_that_begins_forgets_the_change_cursor() {
     let mut store = listed_store();
     write_fetched_at(&mut store, &[file("A", "R", "a", "1")], 0, &up_to_date("link-1"));
-    assert_eq!(store.change_cursor().unwrap(), Some("link-1".into()));
-    store.item_store().begin_full_listing().unwrap();
-    assert_eq!(store.change_cursor().unwrap(), None);
+    assert_eq!(store.change_cursor(ListingRoot::Drive).unwrap(), Some("link-1".into()));
+    store.item_store().begin_full_listing(ListingRoot::Drive).unwrap();
+    assert_eq!(store.change_cursor(ListingRoot::Drive).unwrap(), None);
 }
 
 /// A full listing that is stopped goes on in a store opened again, from the link to its
@@ -1045,7 +1046,7 @@ fn a_full_listing_goes_on_in_a_store_opened_again() {
     let path = dir.path().join("tree.sqlite");
     let mut store = TreeStore::open(&path).unwrap();
     store.set_drive_id("d1").unwrap();
-    store.item_store().begin_full_listing().unwrap();
+    store.item_store().begin_full_listing(ListingRoot::Drive).unwrap();
     write_fetched_at(&mut store, &[root(), file("A", "R", "a", "1"), file("B", "R", "b", "1")], 0, &up_to_date("link-0"));
     let began_at_count = begin_full_listing(&mut store);
     write_fetched_at(&mut store, &[root(), file("A", "R", "a", "1")], 0, &next_link("next-1"));
@@ -1063,9 +1064,9 @@ fn a_full_listing_goes_on_in_a_store_opened_again() {
 fn the_change_cursor_is_written_with_the_answer_that_gave_it() {
     let mut store = listed_store();
     write(&mut store, &[file("A", "R", "a", "1")]);
-    assert_eq!(store.change_cursor().unwrap(), Some("link-0".into()));
+    assert_eq!(store.change_cursor(ListingRoot::Drive).unwrap(), Some("link-0".into()));
     write_fetched_at(&mut store, &[file("B", "R", "b", "1")], 0, &up_to_date("link-1"));
-    assert_eq!(store.change_cursor().unwrap(), Some("link-1".into()));
+    assert_eq!(store.change_cursor(ListingRoot::Drive).unwrap(), Some("link-1".into()));
 }
 
 /// A directory `D` with a hundred directories in it and 9 900 files in those, as a listing
@@ -1274,7 +1275,7 @@ fn list_in_full(store: &mut TreeStore, count: usize) -> Vec<std::time::Duration>
             items.push(file(&format!("F{n}"), &directory_id, &format!("f{n}"), "1"));
         }
     }
-    let listing = store.item_store().begin_full_listing().unwrap().id;
+    let listing = store.item_store().begin_full_listing(ListingRoot::Drive).unwrap().id;
     let pages: Vec<&[CloudChange]> = items.chunks(200).collect();
     let mut took = Vec::new();
     for (at, page) in pages.iter().enumerate() {
@@ -1314,7 +1315,7 @@ fn a_page_costs_the_same_whatever_the_store_holds() {
         println!("{what}: a full listing of 100 000 items in {} pages of 200 took {:?}; a page took {:?} on average over the first fifty and {:?} over the last fifty", listing.len(), listing.iter().sum::<std::time::Duration>(), mean(&listing[..50]), mean(&listing[listing.len() - 50..]));
         let mut took = Vec::new();
         for store in [small, large] {
-            let listing = store.item_store().begin_delta_listing().unwrap();
+            let listing = store.item_store().begin_delta_listing(ListingRoot::Drive).unwrap();
             let began = std::time::Instant::now();
             store.item_store().write_listed_changes(listing.id, &page, listing.began_at_count, &up_to_date("link-2")).unwrap();
             took.push(began.elapsed());
@@ -1335,5 +1336,7 @@ mod confirmed_cloud_version;
 mod listing_under_way;
 /// A row a page leaves to be read again, against all else a page or its end can do.
 mod outdated_row;
+/// The pages of a shortcut's listing.
+mod shortcut_pages;
 /// The duplicate numbers a listing that ends gives, under Google Drive's rule of names.
 mod duplicate_numbers;

@@ -97,7 +97,7 @@ fn content_changed_here_is_sent_into_an_item_the_folder_cannot_show_where_cloud_
     let mut given = input(vec![synced_directory(3, ROOT, "vault"), moved_in_cloud(with_content_here(synced_file(2, ROOT, "a.txt"), written_here()), id(3), "a.txt")]);
     given.folder_visibility.insert(id(2), FolderVisibility::CannotBeShown);
     assert_eq!(answer(&given, 2), cloud_step(CloudStep::SendContent { item: versions(&given, 2) }));
-    given.is_listing_under_way = true;
+    given.listings_under_way.insert(ListingRoot::Drive);
     assert_eq!(answer(&given, 2), Answer::Wait(WaitReason::Listing));
 }
 

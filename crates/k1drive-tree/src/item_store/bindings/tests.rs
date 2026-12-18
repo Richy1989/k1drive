@@ -103,6 +103,7 @@ fn give_up_binding_leaves_the_item_local_and_a_new_row_takes_the_binding() {
             is_executable: false,
             duplicate_number: None,
             cloud_web_link_extension: None,
+            shortcut_target: None,
         }
     );
     assert_eq!(bound_to(&mut store, "A"), Some(taker));
@@ -349,6 +350,7 @@ fn make_cloud_item_makes_a_row_with_the_binding_and_the_kind_alone() {
             is_executable: false,
             duplicate_number: None,
             cloud_web_link_extension: None,
+            shortcut_target: None,
         }
     );
     let file = store.item_store().make_cloud_item(&reference("F"), ItemKind::File).unwrap();

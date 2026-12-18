@@ -561,6 +561,17 @@ export component StatusPage inherits Rectangle {
                     wrap: word-wrap;
                 }
             }
+            // The folders shared with the account that it added to its files.
+            if Store.status.working && Store.shared-folders.length > 0: FormHeader {
+                title: "Shared With You";
+            }
+            if Store.status.working && Store.shared-folders.length > 0: FormCard {
+                for folder in Store.shared-folders: FormTextRow {
+                    text: folder.name;
+                    description: folder.line == "" ? folder.description : folder.description + "\n" + folder.line;
+                    icon: "folder";
+                }
+            }
             history-anchor := Rectangle {
                 height: 0;
             }

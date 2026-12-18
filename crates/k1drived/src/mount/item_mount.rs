@@ -65,6 +65,7 @@ use super::write_operation_thread::WriteOperationThread;
 use crate::sync_parts::published_plan::PublishedPlan;
 use crate::folder::root::SyncRoot;
 use crate::sync_parts::running_steps::RunningSteps;
+use crate::sync_parts::shortcut_states::ShortcutStates;
 use crate::sync_parts::sync_plan_wake::SyncPlanWake;
 use crate::content_source::source::{ContentSource, Share};
 use crate::local::SharedIgnore;
@@ -94,6 +95,8 @@ pub(crate) struct ItemMountSetup {
     pub(crate) ignore: SharedIgnore,
     /// Woken after every row a write operation writes.
     pub(crate) sync_plan_wake: Arc<SyncPlanWake>,
+    /// Which folders shared with the account take no change, and where a removal is noted.
+    pub(crate) shortcut_states: Arc<ShortcutStates>,
     /// Read for the sync mark and by `make`.
     pub(crate) running_steps: Arc<RunningSteps>,
     pub(crate) published_plan: Arc<PublishedPlan>,

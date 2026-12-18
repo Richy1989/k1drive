@@ -259,6 +259,8 @@ properties! {
     ITEMS_LISTED: u64 = FOLDER, "ItemsListed", |s| s.snapshot.cycle.items_listed;
     ITEMS_PLACED: u64 = FOLDER, "ItemsPlaced", |s| s.snapshot.cycle.items_placed;
     SKIPPED_COUNT: u64 = FOLDER, "SkippedCount", |s| s.snapshot.cycle.skipped_count;
+    /// The folders shared with the account, at their shortcuts' places.
+    SHARED_FOLDERS: Vec<rows::SharedFolder> = FOLDER, "SharedFolders", |s| s.snapshot.cycle.shared_folders.clone();
     /// Unix seconds of the last cycle that succeeded; 0 for never.
     LAST_CHECKED: i64 = FOLDER, "LastChecked", |s| s.snapshot.cycle.last_checked;
     LOCAL_BYTES: u64 = FOLDER, "LocalBytes", |s| s.snapshot.local.local_bytes;

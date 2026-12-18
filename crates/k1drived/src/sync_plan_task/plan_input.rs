@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 
 use k1drive_cloud::{CloudDrive, NameRefusal};
-use k1drive_tree::{find_wait_end, CallerFacts, ContentVersion, Item, ItemCounts, ItemFacts, ItemMemory, ItemReader, ItemVersions, LocalItemId, CloudItemReference, PinnedFilesReading, Reason, SyncPlan, SyncPlanInput, TreeError, WaitReason};
+use k1drive_tree::{find_wait_end, CallerFacts, ContentVersion, Item, ItemCounts, ItemFacts, ItemMemory, ItemReader, ItemVersions, LocalItemId, CloudItemReference, PinnedFilesReading, Reason, ShortcutHold, SyncPlan, SyncPlanInput, TreeError, WaitReason};
 
 use super::local_step_tries::LocalStepTries;
 
@@ -89,6 +89,9 @@ pub(crate) struct DaemonFacts {
     /// missing its content). When not, no pinned file is given for its download alone:
     /// the last reading that asked found none.
     pub(crate) is_pinned_files_reader_asked: bool,
+    /// What holds the items below each shortcut (`ShortcutStates::list_holds`): the plan's
+    /// `shortcut_holds`, with the first listing that has not ended added by its reading.
+    pub(crate) shortcut_holds: BTreeMap<LocalItemId, ShortcutHold>,
     pub(crate) settings: PlanSettings,
 }
 
@@ -169,6 +172,7 @@ fn gather_caller_facts(items: &ItemReader<'_>, facts: &DaemonFacts, local_step_t
         next_tries: local_step_tries.list_next_tries(),
         items_read_at_once: facts.settings.items_read_at_once,
         is_pinned_files_reader_asked: facts.is_pinned_files_reader_asked,
+        shortcut_holds: facts.shortcut_holds.clone(),
     })
 }
 

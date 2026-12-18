@@ -286,7 +286,9 @@ const EVERY_FOLDER_FACT: [FolderFact; 2] = [FolderFact::ListingUnderWay, FolderF
 impl FolderFact {
     fn tell(self, given: &mut SyncPlanInput) {
         match self {
-            FolderFact::ListingUnderWay => given.is_listing_under_way = true,
+            FolderFact::ListingUnderWay => {
+                given.listings_under_way.insert(ListingRoot::Drive);
+            }
             FolderFact::CloudFull => given.is_cloud_full = true,
         }
     }
@@ -769,7 +771,7 @@ fn find_step_the_callers_facts_refuse(given: &SyncPlanInput, plan: &SyncPlan) ->
             return Some(format!("the move of the directory {number} is sent, which the folder cannot show"));
         }
         if let CloudStep::SendDirectoryRemoval { .. } = sending {
-            if given.is_listing_under_way {
+            if !given.listings_under_way.is_empty() {
                 return Some(format!("the removal of the directory {number} is sent while a listing is under way"));
             }
             if given.destinations_of_running_steps.contains(&number) {
@@ -849,7 +851,7 @@ fn find_what_cannot_proceed(given: &SyncPlanInput, plan: &SyncPlan) -> Option<St
         loop {
             let another = match reason {
                 WaitReason::Time { .. } | WaitReason::User(_) | WaitReason::RunningStep | WaitReason::StartUpCheck => break,
-                WaitReason::Listing if given.is_listing_under_way => break,
+                WaitReason::Listing if !given.listings_under_way.is_empty() => break,
                 WaitReason::Listing => return Some(format!("item {} waits for a listing, and none is under way", wait.item)),
                 WaitReason::AnotherItem(another) => *another,
                 #[allow(unreachable_patterns)]

@@ -93,6 +93,7 @@ pub(super) fn make_row(id: i64, kind: ItemKind) -> Item {
         is_executable: false,
         duplicate_number: None,
         cloud_web_link_extension: None,
+        shortcut_target: None,
     }
 }
 
@@ -160,6 +161,7 @@ impl OperationsFixture {
             Arc::clone(&fixture.access_mode_switch),
             Arc::clone(&fixture.running_steps),
             Arc::clone(&fixture.sync_plan_wake),
+            Arc::clone(&fixture.shortcut_states),
             Arc::clone(&fixture.mount_take_down),
             report,
             fixture.folder(),
@@ -364,6 +366,60 @@ fn a_read_only_folder_refuses_every_operation_before_anything_is_read() {
     assert_eq!(operations.fixture.run_on_mount_like_thread(move || operations_on_mount_thread.find_file_to_fill(nowhere, None)), Err(Errno::EROFS));
     assert_eq!(operations.list_records(), []);
     assert_eq!(operations.fixture.read_disk_file("file.txt").as_deref(), Some(&b"content"[..]));
+    operations.fixture.assert_rows_and_disk_agree();
+}
+
+/// The directory `shared`, a shortcut to a folder shared with the account to which it has
+/// `access`, with `shared/inner.txt` in it: its id and the file's.
+fn show_shared_folder(operations: &OperationsFixture, access: k1drive_cloud::ItemAccess) -> (LocalItemId, LocalItemId) {
+    let shared = operations.fixture.show_cloud_directory("shared").local_item_id;
+    operations.fixture.write_rows(move |store| store.bench_sql(&format!("UPDATE items SET target_drive_id = 'd2', target_item_id = 'T' WHERE local_item_id = {shared}")));
+    let inner = operations.fixture.show_cloud_file("shared/inner.txt", b"inner").local_item_id;
+    operations.fixture.shortcut_states.set_access(shared, k1drive_cloud::ItemShare { access, owner: None });
+    (shared, inner)
+}
+
+/// In a folder shared to view only, every change is `EROFS` and nothing is recorded; the
+/// shortcut itself, an item of the account's drive, is renamed, and the account's own items
+/// take changes.
+#[test]
+fn a_folder_shared_to_view_only_refuses_every_change_in_it_and_its_shortcut_is_renamed() {
+    let operations = OperationsFixture::new();
+    let (_, inner) = show_shared_folder(&operations, k1drive_cloud::ItemAccess::Read);
+
+    assert_eq!(operations.make("shared/new", MadeKind::File).map(|made| made.fh), Err(Errno::EROFS));
+    assert_eq!(operations.rename("shared/inner.txt", "shared/other.txt"), Err(Errno::EROFS));
+    assert_eq!(operations.remove("shared/inner.txt", ItemKind::File), Err(Errno::EROFS));
+    assert_eq!(operations.run(move |operations| operations.open_to_write(inner)).map(|opened| opened.fh), Err(Errno::EROFS));
+    assert_eq!(operations.run(move |operations| operations.truncate(inner, None, 0)), Err(Errno::EROFS));
+    assert_eq!(operations.run(move |operations| operations.set_modified_time(inner, None, 1, 0)), Err(Errno::EROFS));
+    assert_eq!(operations.list_records(), []);
+
+    operations.rename("shared", "trips").expect("the shortcut is the account's item");
+    operations.make("beside", MadeKind::Directory).expect("the account's own items take changes");
+    assert!(operations.fixture.find_item_at("trips/inner.txt").is_some());
+    operations.fixture.assert_rows_and_disk_agree();
+}
+
+/// A rename out of a shared folder into the account's own items, or into it, is `EXDEV`: a
+/// program copies and removes instead. Within it, it is a rename; a removal in it is noted,
+/// and the folder's removals wait the quiet time after it.
+#[test]
+fn a_rename_between_two_listing_roots_is_exdev_and_a_removal_is_noted() {
+    let operations = OperationsFixture::new();
+    let (shared, _) = show_shared_folder(&operations, k1drive_cloud::ItemAccess::Write);
+    operations.fixture.make_own_file("mine.txt", b"mine");
+
+    assert_eq!(operations.rename("mine.txt", "shared/mine.txt"), Err(Errno::EXDEV));
+    assert_eq!(operations.rename("shared/inner.txt", "inner.txt"), Err(Errno::EXDEV));
+    operations.rename("shared/inner.txt", "shared/renamed.txt").expect("a rename within the shared folder");
+    let holds = || operations.fixture.shortcut_states.list_holds((operations.fixture.clock())());
+    assert_eq!(holds().get(&shared), None);
+
+    operations.remove("shared/renamed.txt", ItemKind::File).expect("a removal in the shared folder");
+
+    assert!(matches!(holds().get(&shared), Some(k1drive_tree::ShortcutHold::RemovalsQuiet { .. })), "{:?}", holds());
+    assert_eq!(operations.list_records(), []);
     operations.fixture.assert_rows_and_disk_agree();
 }
 

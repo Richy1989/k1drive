@@ -5,7 +5,7 @@
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use k1drive_tree::FullListingCause;
+use k1drive_tree::{FullListingCause, ListingRoot};
 
 use super::*;
 use crate::conditions::running::{Settings, SystemClock};
@@ -84,7 +84,7 @@ async fn a_refresh_given_while_a_cycle_runs_runs_another_after_it() {
     // The held request was answered by the test; what the fake counts is the cycle the
     // refresh ran, which no interval brings.
     wait_until("the refresh ran a cycle after the one under way", || count_page_requests(&folder) == 1).await;
-    wait_until("it ended", || folder.fixture.read_rows(|reader| reader.find_listing_under_way()).is_none()).await;
+    wait_until("it ended", || folder.fixture.read_rows(|reader| reader.find_listing_under_way(ListingRoot::Drive)).is_none()).await;
     poller.stop().await;
     assert_eq!(count_page_requests(&folder), 1);
 }
@@ -116,8 +116,8 @@ async fn a_full_refresh_asks_the_store_for_a_full_listing_before_the_cycle() {
 
     poller.handle().refresh_after_full_listing_request();
 
-    wait_until("the full listing was begun", || !folder.fixture.read_rows(|reader| reader.is_full_listing_requested())).await;
-    wait_until("it ended", || folder.fixture.read_rows(|reader| reader.find_listing_under_way()).is_none()).await;
+    wait_until("the full listing was begun", || !folder.fixture.read_rows(|reader| reader.is_full_listing_requested(ListingRoot::Drive))).await;
+    wait_until("it ended", || folder.fixture.read_rows(|reader| reader.find_listing_under_way(ListingRoot::Drive)).is_none()).await;
     assert!(count_page_requests(&folder) > asked);
     // From the start, with no token: a full listing.
     assert!(folder.graph.server.received_requests().await.expect("the requests").last().is_some_and(|request| request.url.path() == "/me/drive/root/delta" && request.url.query().is_none()));
@@ -136,7 +136,7 @@ async fn a_stop_cancels_the_cycle_between_two_requests_and_waits_for_the_page_be
 
     // The cycle was under way and wrote nothing; its listing is the store's to go on with.
     assert_eq!(folder.state.get().cycle.last_checked, 0);
-    assert!(folder.fixture.read_rows(|reader| reader.find_listing_under_way()).is_some());
+    assert!(folder.fixture.read_rows(|reader| reader.find_listing_under_way(ListingRoot::Drive)).is_some());
     // Asking a stopped poller does nothing.
     handle.refresh();
     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -166,4 +166,30 @@ fn a_handle_with_no_poller_counts_the_cycles_it_is_asked_for() {
     handle.wake_live();
 
     assert_eq!(asked_cycle_count.load(Ordering::SeqCst), 2);
+}
+
+/// The shortcut the rows have is listed right after the poller's first cycle of the account,
+/// and again at its own interval while the account's is long; each round says the shared
+/// folders the folder shows on the bus.
+#[tokio::test]
+async fn the_shortcuts_are_listed_after_the_accounts_cycle_and_again_when_due() {
+    let folder = ListedFolder::start_with_shortcut().await;
+    // The shortcut's row, listed and shown in the folder, as the plan shows it.
+    folder.cycle.run(&tokio_util::sync::CancellationToken::new()).await.expect("the account's cycle");
+    let listed = folder.fixture.find_item(folder.shortcut().shortcut).expect("the shortcut's row");
+    folder.fixture.show_listed_item(&listed);
+    let accounts_cycles = count_page_requests(&folder);
+    let shortcut_listings = || folder.graph.with(|cloud| cloud.count("GET", "items/T/delta"));
+    let poller = start(&folder, Schedule { shortcut_interval: Duration::from_millis(50), ..Schedule::polled(LONG, Vec::new()) });
+
+    wait_until("the shortcut was listed after the account's first cycle", || shortcut_listings() >= 1).await;
+    assert_eq!(count_page_requests(&folder), accounts_cycles + 1);
+    wait_until("the shortcut was listed again at its own interval", || shortcut_listings() >= 3).await;
+    assert_eq!(count_page_requests(&folder), accounts_cycles + 1, "the account's cycle waits for its own interval");
+    wait_until("the shared folder is on the bus", || !folder.state.get().cycle.shared_folders.is_empty()).await;
+    let shared = folder.state.get().cycle.shared_folders;
+    assert!(shared[0].path.ends_with("Trips"), "{shared:?}");
+    assert_eq!((shared[0].owner.as_str(), shared[0].access.as_str(), shared[0].state.as_str()), ("Ann", "read", "syncing"));
+
+    poller.stop().await;
 }

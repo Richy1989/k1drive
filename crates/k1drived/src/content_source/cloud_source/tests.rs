@@ -66,9 +66,9 @@ async fn an_items_content_is_read_from_the_drive_of_its_binding() {
     }
     let base = url::Url::parse(&format!("{}/", server.uri())).unwrap();
     let connection = crate::cloud_service::connect(crate::cloud_service::CloudService::OneDrive, &crate::cloud_service::ServiceEndpoints::at(&base), Arc::new(StaticToken::new("T")), &HttpClient::direct());
-    let drives = CloudDrives::new(connection.open());
+    let drives = CloudDrives::of_connection(&connection);
     let other = k1drive_cloud::DriveId::new("b!D1").unwrap();
-    drives.open(&connection, other.clone()).unwrap();
+    drives.open(&other).unwrap();
     let source = CloudSource::new(drives);
 
     assert_eq!(read_whole(source.fetch(&a1(), 0, None).await.ok().unwrap()).await, b"own");

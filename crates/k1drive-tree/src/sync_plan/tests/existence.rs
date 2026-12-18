@@ -124,7 +124,7 @@ fn what_the_rows_say_cloud_removed_waits_for_a_listing_under_way_to_end() {
         removed_in_cloud(synced_directory(4, ROOT, "d")),
         removed_in_cloud(removed_here(synced_file(5, ROOT, "c.txt"))),
     ]);
-    given.is_listing_under_way = true;
+    given.listings_under_way.insert(ListingRoot::Drive);
     for item in 2..=5 {
         assert_eq!(answer(&given, item), Answer::Wait(WaitReason::Listing), "item {item}");
     }
@@ -161,7 +161,7 @@ fn an_item_made_here_waits_for_its_directory_to_be_in_cloud() {
     let mut given = input(vec![made_file(3, ROOT, "new.txt")]);
     given.items[0].cloud_item = None;
     given.items[0].cloud = None;
-    given.is_listing_under_way = true;
+    given.listings_under_way.insert(ListingRoot::Drive);
     assert_eq!(answer(&given, 3), Answer::Wait(WaitReason::Listing));
 }
 
@@ -179,7 +179,7 @@ fn open_an_item_bound_to_what_no_listing_told_of_waits_for_a_listing_and_then_gi
     never_listed.cloud_item = Some(reference("I2"));
     let mut given = input(vec![never_listed]);
     assert_eq!(answer(&given, 2), row_step(RowStep::GiveUpBinding { item: versions(&given, 2) }));
-    given.is_listing_under_way = true;
+    given.listings_under_way.insert(ListingRoot::Drive);
     assert_eq!(answer(&given, 2), Answer::Wait(WaitReason::Listing));
 }
 
@@ -234,7 +234,7 @@ fn a_file_removed_here_whose_changed_content_the_folder_cannot_show_forgets_what
     forgotten.items[1].synced_content = None;
     forgotten.items[1].unsent_since = None;
     assert_eq!(answer(&forgotten, 2), Answer::Exclusion(ExclusionReason::CannotBeShown));
-    given.is_listing_under_way = true;
+    given.listings_under_way.insert(ListingRoot::Drive);
     assert_eq!(answer(&given, 2), Answer::Wait(WaitReason::Listing));
 }
 
@@ -285,7 +285,7 @@ fn an_item_new_in_cloud_that_the_folder_cannot_show_does_not_appear() {
 #[test]
 fn an_item_new_in_cloud_that_cannot_be_judged_yet_waits_for_the_listing_to_end() {
     let mut given = input(vec![listed(2, ItemKind::File, ROOT, "a.txt"), listed(3, ItemKind::File, ROOT, "b.txt"), listed(4, ItemKind::File, ROOT, "c.txt")]);
-    given.is_listing_under_way = true;
+    given.listings_under_way.insert(ListingRoot::Drive);
     given.folder_visibility.insert(id(2), FolderVisibility::NotKnownYet);
     given.folder_visibility.insert(id(3), FolderVisibility::CannotBeShown);
     assert_eq!(answer(&given, 2), Answer::Wait(WaitReason::Listing));
@@ -309,7 +309,7 @@ fn a_row_with_no_version_on_either_side_is_no_item_and_is_not_planned() {
     binding_alone.cloud_item = Some(reference("I2"));
     let mut given = input(vec![binding_alone, blank(3, ItemKind::File)]);
     given.items_with_running_step = [id(2)].into();
-    given.is_listing_under_way = true;
+    given.listings_under_way.insert(ListingRoot::Drive);
     assert_eq!(answer(&given, 2), Answer::Nothing);
     assert_eq!(answer(&given, 3), Answer::Nothing);
 }

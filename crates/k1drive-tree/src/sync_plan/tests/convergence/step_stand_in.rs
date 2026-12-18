@@ -135,7 +135,9 @@ impl StepStandIn {
     pub(crate) fn remember_name_taken(&mut self, store: &mut TreeStore, step: &CloudStep) {
         match step {
             CloudStep::MakeDirectory { item, name, .. } | CloudStep::SendNewFile { item, name, .. } | CloudStep::SendMove { item, name, .. } => self.remember_taken(store, item, name),
-            CloudStep::SendContent { .. } | CloudStep::SendFileRemoval { .. } | CloudStep::SendDirectoryRemoval { .. } => panic!("OneDrive answered that a name is taken to a step that sends none: {step:?}"),
+            CloudStep::SendContent { .. } | CloudStep::SendFileRemoval { .. } | CloudStep::SendDirectoryRemoval { .. } | CloudStep::SendShortcutRemoval { .. } => {
+                panic!("OneDrive answered that a name is taken to a step that sends none: {step:?}")
+            }
         }
     }
 
@@ -150,6 +152,7 @@ impl StepStandIn {
             (CloudStep::SendMove { item, parent, name }, Some(moved)) => items.commit_send_move(item, parent, name, moved),
             (CloudStep::SendFileRemoval { item }, _) => items.commit_send_file_removal(item),
             (CloudStep::SendDirectoryRemoval { item, below }, _) => items.commit_send_directory_removal(item, below),
+            (CloudStep::SendShortcutRemoval { item }, _) => items.commit_send_shortcut_removal(item),
             (_, None) => panic!("OneDrive confirmed {step:?} with no item"),
         };
         match outcome.unwrap_or_else(|error| panic!("the commit of {step:?} failed: {error}")) {
@@ -195,6 +198,7 @@ impl StepStandIn {
             }
             CloudStep::SendFileRemoval { item } => store.item_store().commit_send_file_removal(item),
             CloudStep::SendDirectoryRemoval { item, below } => store.item_store().commit_send_directory_removal(item, below),
+            CloudStep::SendShortcutRemoval { item } => store.item_store().commit_send_shortcut_removal(item),
         };
         match outcome.unwrap_or_else(|error| panic!("the commit of {step:?} failed: {error}")) {
             StepCommitOutcome::Written => StepOutcome::Written,

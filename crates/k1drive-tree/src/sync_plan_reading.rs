@@ -30,7 +30,7 @@ use k1drive_reason::Reason;
 
 use crate::item_store::{is_differing, ItemReader, PinnedDownloadTotal};
 use crate::model::{FolderVisibility, Item, ItemKind, ItemPlace, LocalItemId};
-use crate::sync_plan::{is_directory_removed_here, list_conflict_copy_names, list_temporary_names, make_sync_plan, NextTry, SyncPlan, SyncPlanInput, TriedStep, WaitReason};
+use crate::sync_plan::{is_directory_removed_here, list_conflict_copy_names, list_temporary_names, make_sync_plan, NextTry, ShortcutHold, SyncPlan, SyncPlanInput, TriedStep, WaitReason};
 use crate::{ItemMemory, TreeError};
 
 /// What only the caller of a plan knows of the folder as a whole, as values, for one plan.
@@ -66,6 +66,11 @@ pub struct CallerFacts {
     /// pinned directories: a pinned file may be missing its content. When not, no pinned
     /// file is given for its download alone.
     pub is_pinned_files_reader_asked: bool,
+    /// What holds back what is sent into each shared folder, by its shortcut's row, as the
+    /// caller knows the shortcut's rights and troubles. The plan's `shortcut_holds` are
+    /// these, and for a shortcut with none of them whose first listing has not ended, as the
+    /// store says it (`ItemReader::list_shortcuts_not_listed`), `FirstListingNotEnded`.
+    pub shortcut_holds: BTreeMap<LocalItemId, ShortcutHold>,
 }
 
 /// What only the caller of a plan knows of one row it is given: asked once of each row.
@@ -488,7 +493,7 @@ fn describe_folder(items: &ItemReader<'_>, facts: &CallerFacts) -> Result<SyncPl
         items_with_running_step,
         destinations_of_running_steps,
         pinned_items: BTreeSet::new(),
-        is_listing_under_way: items.find_listing_under_way()?.is_some(),
+        listings_under_way: items.list_roots_under_way()?.into_iter().collect(),
         name_rule: items.name_rule()?,
         is_cloud_full: facts.is_cloud_full,
         computer_name: facts.computer_name.clone(),
@@ -502,7 +507,24 @@ fn describe_folder(items: &ItemReader<'_>, facts: &CallerFacts) -> Result<SyncPl
         items_left_by_start_up_check: BTreeSet::new(),
         cloud_item_count_below: BTreeMap::new(),
         shown_item_count_in: BTreeMap::new(),
+        shortcut_holds: describe_shortcut_holds(items, facts)?,
     })
+}
+
+/// The holds of the shared folders: the caller's, and the first listing that has not ended of
+/// a shortcut the caller holds nothing of but the quiet time of removals, which it holds more
+/// than.
+fn describe_shortcut_holds(items: &ItemReader<'_>, facts: &CallerFacts) -> Result<BTreeMap<LocalItemId, ShortcutHold>, TreeError> {
+    let mut holds = facts.shortcut_holds.clone();
+    for shortcut in items.list_shortcuts_not_listed()? {
+        match holds.get(&shortcut) {
+            None | Some(ShortcutHold::RemovalsQuiet { .. }) => {
+                holds.insert(shortcut, ShortcutHold::FirstListingNotEnded);
+            }
+            Some(_) => {}
+        }
+    }
+    Ok(holds)
 }
 
 /// Tells `input` the rows of `given` it does not say yet, each once however often the

@@ -16,7 +16,11 @@
 pub enum SkipReason {
     NameTooLong,
     PersonalVault,
+    /// A shortcut to a file, or one whose target is no folder of another drive.
     Shared,
+    /// A shortcut into a SharePoint library: libraries are synced on their own
+    /// (`docs/design/shared-folders.md` §3.6).
+    Library,
     OneNote,
     ReservedName,
     Unsupported,
@@ -28,6 +32,7 @@ impl SkipReason {
             SkipReason::NameTooLong => "name-too-long",
             SkipReason::PersonalVault => "personal-vault",
             SkipReason::Shared => "shared",
+            SkipReason::Library => "library",
             SkipReason::OneNote => "onenote",
             SkipReason::ReservedName => "reserved-name",
             SkipReason::Unsupported => "unsupported",
@@ -35,7 +40,7 @@ impl SkipReason {
     }
 
     pub fn parse(value: &str) -> Option<Self> {
-        [Self::NameTooLong, Self::PersonalVault, Self::Shared, Self::OneNote, Self::ReservedName, Self::Unsupported]
+        [Self::NameTooLong, Self::PersonalVault, Self::Shared, Self::Library, Self::OneNote, Self::ReservedName, Self::Unsupported]
             .into_iter()
             .find(|reason| reason.as_str() == value)
     }
@@ -284,6 +289,10 @@ pub struct CloudItemState {
     /// item of the service with no bytes of its own, shown as a small read-only file that
     /// opens its page (`docs/design/google-drive.md` §5). `None` for an item shown as itself.
     pub web_link_extension: Option<String>,
+    /// The folder of another drive a shortcut of this drive points to, its content listed from
+    /// there (`docs/design/shared-folders.md` §3.3): a directory's alone. `None` for an item
+    /// that is itself.
+    pub shortcut_target: Option<CloudItemReference>,
 }
 
 #[cfg(test)]

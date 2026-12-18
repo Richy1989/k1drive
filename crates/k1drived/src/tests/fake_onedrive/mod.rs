@@ -5,7 +5,11 @@
 //! to a recycle bin, upload sessions with `Content-Range` — a new file's session holding its name
 //! with an empty file until it completes or is cancelled, as OneDrive's does. It serves the drive's
 //! notification endpoint and a local Engine.IO / Socket.IO websocket that sends a `notification`
-//! event whenever the drive changes. Never a real network.
+//! event whenever the drive changes. Other drives the account's token reaches are fakes of their
+//! own on the same server, addressed `drives/{id}/…` ([`Cloud::other_drive`]): the drive of a
+//! folder shared with the account, which a shortcut of the account's drive points to
+//! ([`Cloud::add_shortcut`]), listed by its folder's delta and read for its permissions. Never a
+//! real network.
 
 mod sockets;
 
@@ -27,6 +31,9 @@ use k1drive_oauth::token::StaticToken;
 pub(crate) use sockets::FakeSockets;
 
 pub(crate) const ROOT: &str = "R";
+/// The address the account's profile (`GET me`) gives: whom a permission names when it is the
+/// account's.
+pub(crate) const ME_ADDRESS: &str = "me@example.com";
 
 #[derive(Debug, Clone)]
 pub struct FakeItem {
@@ -165,6 +172,17 @@ pub struct Cloud {
     /// The drive an item's `parentReference` names; `D` while `None`. A test whose store
     /// knows another drive sets it, so that an answer is of the store's drive.
     pub(crate) drive_id: Option<String>,
+    /// The id this drive is addressed by, `drives/{id}/…`, when it is another drive than the
+    /// account's (`me/drive/…`, `None`).
+    address: Option<String>,
+    /// The other drives the account's token reaches, by their id ([`other_drive`](Self::other_drive)).
+    other_drives: BTreeMap<String, Cloud>,
+    /// The items that are shortcuts ([`add_shortcut`](Self::add_shortcut)): the drive and the
+    /// folder each points to, listed as its `remoteItem`.
+    shortcuts: HashMap<String, (String, String)>,
+    /// What `GET …/items/{id}/permissions` answers of an item, by its id: none while not set
+    /// ([`share`](Self::share)).
+    permissions: HashMap<String, Vec<Value>>,
 }
 
 impl Cloud {
@@ -211,6 +229,66 @@ impl Cloud {
 
     pub fn item(&self, id: &str) -> Option<&FakeItem> {
         self.items.get(id)
+    }
+
+    /// The drive `id`, another one the account's token reaches, with its root `R`: made the
+    /// first time it is asked for. Its changes send no notification: the account's socket is
+    /// of its own drive.
+    pub fn other_drive(&mut self, id: &str) -> &mut Cloud {
+        let base = self.base.clone();
+        self.other_drives.entry(id.to_owned()).or_insert_with(|| {
+            let mut drive = Cloud { base, address: Some(id.to_owned()), drive_id: Some(id.to_owned()), ..Cloud::default() };
+            drive.add(FakeItem { id: ROOT.into(), parent: None, name: String::new(), folder: true, content: Vec::new(), hash: None, size: 0, item_tag: "e-R".into(), content_tag: "c-R".into(), mtime: 0 });
+            drive
+        })
+    }
+
+    /// A shortcut `name` in `parent` to the folder `target` of the drive `drive`: a folder
+    /// shared with the account, added to its files.
+    pub fn add_shortcut(&mut self, id: &str, parent: &str, name: &str, drive: &str, target: &str) {
+        self.shortcuts.insert(id.to_owned(), (drive.to_owned(), target.to_owned()));
+        self.add(FakeItem { id: id.into(), parent: Some(parent.into()), name: name.into(), folder: false, content: Vec::new(), hash: None, size: 0, item_tag: format!("e-{id}"), content_tag: format!("c-{id}"), mtime: 0 });
+    }
+
+    /// The folder `id` of this drive shared with the account with `role` (`read`, `write`), by
+    /// its owner Ann: what its permissions answer.
+    pub fn share(&mut self, id: &str, role: &str) {
+        let permissions = vec![
+            json!({ "roles": ["owner"], "grantedToV2": { "user": { "displayName": "Ann", "email": "ann@example.com" } } }),
+            json!({ "roles": [role], "grantedToV2": { "user": { "displayName": "Me", "email": ME_ADDRESS } } }),
+        ];
+        self.permissions.insert(id.to_owned(), permissions);
+    }
+
+    /// An address of this drive: `{server}/me/drive/{tail}`, or `{server}/drives/{id}/{tail}`.
+    fn drive_link(&self, tail: &str) -> String {
+        match &self.address {
+            None => format!("{}/me/drive/{tail}", self.base),
+            Some(id) => format!("{}/drives/{id}/{tail}", self.base),
+        }
+    }
+
+    /// An address of the server this drive answers: `{server}/{tail}`, or
+    /// `{server}/drives/{id}/{tail}` for another drive, which its fake answers.
+    fn server_link(&self, tail: &str) -> String {
+        match &self.address {
+            None => format!("{}/{tail}", self.base),
+            Some(id) => format!("{}/drives/{id}/{tail}", self.base),
+        }
+    }
+
+    /// Whether the item `id`, here or in the recycle bin, is `scope` or below it; every item is
+    /// in no scope (`None`), the whole drive.
+    fn is_in_scope(&self, id: &str, scope: Option<&str>) -> bool {
+        let Some(folder) = scope else { return true };
+        let mut at = Some(id.to_owned());
+        while let Some(id) = at {
+            if id == folder {
+                return true;
+            }
+            at = self.items.get(&id).or_else(|| self.bin.get(&id)).and_then(|item| item.parent.clone());
+        }
+        false
     }
 
     /// Where item `id` is, `a/b/c` below the root.
@@ -377,24 +455,34 @@ impl Cloud {
     /// what went to the recycle bin as deleted — a feed may repeat what did
     /// not change, and the store takes an entry for what it holds already as
     /// no change. One page, ending with a delta link.
+    #[cfg(test)]
     pub(crate) fn delta_body(&self) -> Value {
-        let mut value: Vec<Value> = self.items.values().map(|item| self.json(item)).collect();
-        value.extend(self.bin.values().map(|item| json!({ "id": item.id, "deleted": {}, "parentReference": { "id": item.parent } })));
-        json!({ "value": value, "@odata.deltaLink": self.delta_link() })
+        self.delta_of(None)
     }
 
-    /// The link a delta hands out now: the cursor at the latest change.
-    fn delta_link(&self) -> String {
-        format!("{}/me/drive/root/delta?token=t{}", self.base, self.changes.len())
+    /// [`delta_body`](Self::delta_body) of `scope`: the whole drive, or a folder's delta, the
+    /// folder and what is below it.
+    fn delta_of(&self, scope: Option<&str>) -> Value {
+        let mut value: Vec<Value> = self.items.values().filter(|item| self.is_in_scope(&item.id, scope)).map(|item| self.json(item)).collect();
+        value.extend(self.bin.values().filter(|item| self.is_in_scope(&item.id, scope)).map(|item| json!({ "id": item.id, "deleted": {}, "parentReference": { "id": item.parent } })));
+        json!({ "value": value, "@odata.deltaLink": self.delta_link(scope) })
     }
 
-    /// What changed since cursor `from`, each item once, as it is now — a
+    /// The link a delta of `scope` hands out now: the cursor at the latest change.
+    fn delta_link(&self, scope: Option<&str>) -> String {
+        match scope {
+            None => self.drive_link(&format!("root/delta?token=t{}", self.changes.len())),
+            Some(folder) => self.drive_link(&format!("items/{folder}/delta?token=t{}", self.changes.len())),
+        }
+    }
+
+    /// What changed in `scope` since cursor `from`, each item once, as it is now — a
     /// deleted one as deleted — with the link to go on from.
-    pub(crate) fn delta_since(&self, from: usize) -> Value {
+    fn delta_since(&self, scope: Option<&str>, from: usize) -> Value {
         let mut seen = std::collections::HashSet::new();
         let mut value = Vec::new();
         for id in self.changes.iter().skip(from) {
-            if !seen.insert(id.clone()) {
+            if !seen.insert(id.clone()) || !self.is_in_scope(id, scope) {
                 continue;
             }
             if let Some(item) = self.items.get(id) {
@@ -403,7 +491,17 @@ impl Cloud {
                 value.push(json!({ "id": item.id, "deleted": {}, "parentReference": { "id": item.parent } }));
             }
         }
-        json!({ "value": value, "@odata.deltaLink": self.delta_link() })
+        json!({ "value": value, "@odata.deltaLink": self.delta_link(scope) })
+    }
+
+    /// The answer of a delta of `scope` to `request`: from its token, or the whole of it.
+    fn delta_answer(&self, scope: Option<&str>, request: &Request) -> ResponseTemplate {
+        let from = request.url.query_pairs().find(|(k, _)| k == "token").and_then(|(_, v)| v.strip_prefix('t').and_then(|n| n.parse::<usize>().ok()));
+        let body = match from {
+            Some(from) if !self.full_deltas => self.delta_since(scope, from),
+            _ => self.delta_of(scope),
+        };
+        ResponseTemplate::new(200).set_body_json(body)
     }
 
     /// A OneNote notebook `name` in `parent`, as another device made it: a folder can
@@ -433,12 +531,16 @@ impl Cloud {
             value["package"] = json!({ "type": "oneNote" });
             return value;
         }
+        if let Some((drive, target)) = self.shortcuts.get(&item.id) {
+            value["remoteItem"] = json!({ "id": target, "folder": { "childCount": 0 }, "parentReference": { "driveId": drive, "driveType": "personal" } });
+            return value;
+        }
         if item.folder {
             let children = self.items.values().filter(|i| i.parent.as_deref() == Some(item.id.as_str())).count();
             value["folder"] = json!({ "childCount": children });
         } else {
             value["file"] = json!({ "mimeType": "application/octet-stream", "hashes": { "quickXorHash": item.hash } });
-            value["@microsoft.graph.downloadUrl"] = json!(format!("{}/dl/{}", self.base, item.id));
+            value["@microsoft.graph.downloadUrl"] = json!(self.server_link(&format!("dl/{}", item.id)));
         }
         value
     }
@@ -494,10 +596,33 @@ impl Cloud {
         }
         let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
         let s: Vec<&str> = segments.iter().map(String::as_str).collect();
-        let answer = match (method.as_str(), s.as_slice()) {
+        let answer = match s.as_slice() {
+            // Another drive, by its id: answered by that drive's own fake, as the account's own.
+            ["drives", id, rest @ ..] if self.other_drives.contains_key(*id) => {
+                let route: Vec<&str> = match rest.first() {
+                    Some(&"dl" | &"upload") => rest.to_vec(),
+                    _ => ["me", "drive"].into_iter().chain(rest.iter().copied()).collect(),
+                };
+                self.other_drives.get_mut(*id).expect("checked by the guard").route(&method, &route, if_match.as_deref(), &body, request)
+            }
+            _ => self.route(&method, &s, if_match.as_deref(), &body, request),
+        };
+        match self.delays.iter_mut().find(|(m, f, _, left)| *m == method && joined.contains(f.as_str()) && *left > 0) {
+            Some(delay) => {
+                delay.3 -= 1;
+                answer.set_delay(delay.2)
+            }
+            None => answer,
+        }
+    }
+
+    /// The answer of this drive to the request `method` of the path `s` (the drive as
+    /// `me/drive`), with its `If-Match` and its body.
+    fn route(&mut self, method: &str, s: &[&str], if_match: Option<&str>, body: &Value, request: &Request) -> ResponseTemplate {
+        match (method, s) {
             ("GET", ["me", "drive", "items", parent, name]) if parent.ends_with(':') => self.child(parent.trim_end_matches(':'), name),
             ("POST", ["me", "drive", "items", parent, name, "createUploadSession"]) if parent.ends_with(':') => {
-                self.session_new(parent.trim_end_matches(':'), name.trim_end_matches(':'), &body)
+                self.session_new(parent.trim_end_matches(':'), name.trim_end_matches(':'), body)
             }
             ("PUT", ["me", "drive", "items", parent, name, "content"]) if parent.ends_with(':') => {
                 self.put_new(parent.trim_end_matches(':'), name.trim_end_matches(':'))
@@ -506,15 +631,15 @@ impl Cloud {
                 true => self.answer(200, id),
                 false => error(404, "itemNotFound"),
             },
-            ("PATCH", ["me", "drive", "items", id]) => self.patch(id, if_match.as_deref(), &body),
-            ("DELETE", ["me", "drive", "items", id]) => self.delete(id, if_match.as_deref()),
+            ("PATCH", ["me", "drive", "items", id]) => self.patch(id, if_match, body),
+            ("DELETE", ["me", "drive", "items", id]) => self.delete(id, if_match),
             ("GET", ["me", "drive", "items", id, "children"]) => {
                 let value: Vec<Value> = self.items.values().filter(|i| i.parent.as_deref() == Some(*id)).map(|i| self.json(i)).collect();
                 ResponseTemplate::new(200).set_body_json(json!({ "value": value }))
             }
-            ("POST", ["me", "drive", "items", id, "children"]) => self.mkdir(id, &body),
-            ("POST", ["me", "drive", "items", id, "createUploadSession"]) => self.session_existing(id, if_match.as_deref(), &body),
-            ("PUT", ["me", "drive", "items", id, "content"]) => self.put_existing(id, if_match.as_deref()),
+            ("POST", ["me", "drive", "items", id, "children"]) => self.mkdir(id, body),
+            ("POST", ["me", "drive", "items", id, "createUploadSession"]) => self.session_existing(id, if_match, body),
+            ("PUT", ["me", "drive", "items", id, "content"]) => self.put_existing(id, if_match),
             ("PUT", ["upload", sid]) => {
                 let range = request.headers.get("content-range").and_then(|v| v.to_str().ok()).unwrap_or_default().to_owned();
                 self.fragment(sid, &range, &request.body)
@@ -539,14 +664,18 @@ impl Cloud {
                 })),
                 None => ResponseTemplate::new(200).set_body_json(json!({ "id": "D" })),
             },
-            ("GET", ["me", "drive", "root", "delta"]) => {
-                let from = request.url.query_pairs().find(|(k, _)| k == "token").and_then(|(_, v)| v.strip_prefix('t').and_then(|n| n.parse::<usize>().ok()));
-                let body = match from {
-                    Some(from) if !self.full_deltas => self.delta_since(from),
-                    _ => self.delta_body(),
-                };
-                ResponseTemplate::new(200).set_body_json(body)
-            }
+            ("GET", ["me", "drive", "root", "delta"]) => self.delta_answer(None, request),
+            // A folder's delta, and its permissions: a folder shared with the account.
+            ("GET", ["me", "drive", "items", folder, "delta"]) => match self.items.contains_key(*folder) {
+                true => self.delta_answer(Some(folder), request),
+                false => error(404, "itemNotFound"),
+            },
+            ("GET", ["me", "drive", "items", id, "permissions"]) => match self.items.contains_key(*id) {
+                true => ResponseTemplate::new(200).set_body_json(json!({ "value": self.permissions.get(*id).cloned().unwrap_or_default() })),
+                false => error(404, "itemNotFound"),
+            },
+            // Who the token is for.
+            ("GET", ["me"]) => ResponseTemplate::new(200).set_body_json(json!({ "displayName": "Me", "mail": ME_ADDRESS })),
             // Graph's change notifications.
             ("GET", ["me", "drive", "root", "subscriptions", "socketIo"]) => {
                 let mut body = json!({ "id": "sub", "notificationUrl": self.socket_url });
@@ -560,13 +689,6 @@ impl Cloud {
                 None => error(404, "itemNotFound"),
             },
             _ => error(400, "invalidRequest"),
-        };
-        match self.delays.iter_mut().find(|(m, f, _, left)| *m == method && joined.contains(f.as_str()) && *left > 0) {
-            Some(delay) => {
-                delay.3 -= 1;
-                answer.set_delay(delay.2)
-            }
-            None => answer,
         }
     }
 
@@ -696,7 +818,7 @@ impl Cloud {
         };
         self.sessions.insert(sid.clone(), Session { target, size, data: Vec::new(), mtime, opened_on_content_tag });
         ResponseTemplate::new(200).set_body_json(json!({
-            "uploadUrl": format!("{}/upload/{sid}", self.base),
+            "uploadUrl": self.server_link(&format!("upload/{sid}")),
             "expirationDateTime": "2099-01-01T00:00:00Z",
         }))
     }
@@ -885,5 +1007,13 @@ impl FakeGraph {
     /// The drive as the daemon reaches it: OneDrive's implementation over [`client`](Self::client).
     pub fn drive(&self) -> Arc<dyn k1drive_cloud::CloudDrive> {
         Arc::new(k1drive_onedrive::OneDrive::new(self.client()))
+    }
+
+    /// The account's connection to this server, which opens the other drives too
+    /// (`DriveConnection::open_drive`).
+    #[cfg(test)]
+    pub(crate) fn connection(&self) -> crate::cloud_service::DriveConnection {
+        let base = Url::parse(&format!("{}/", self.server.uri())).unwrap();
+        crate::cloud_service::connect(crate::cloud_service::CloudService::OneDrive, &crate::cloud_service::ServiceEndpoints::at(&base), Arc::new(StaticToken::new("T")), &HttpClient::direct())
     }
 }

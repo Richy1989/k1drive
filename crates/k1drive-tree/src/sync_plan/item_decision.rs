@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 
 use k1drive_reason::Reason;
 
-use super::removed_directory::{decide_directory_removal, is_directory_removed_here, DirectoryRemovalOutcome, ItemBelowRemovedDirectory};
+use super::removed_directory::{decide_directory_removal, decide_shortcut_removal, is_directory_removed_here, DirectoryRemovalOutcome, ItemBelowRemovedDirectory};
 use super::sending_obstacle::{find_sending_obstacle, SentPart, SendingConditions, SendingObstacle};
 use super::side_change::{compare_local_content, is_same_content_but_for_time, ContentChange, PlaceChange, SideChange};
 use super::sync_step::{FolderStep, ItemVersions, CloudStep, RowStep, SyncStep};
@@ -272,7 +272,17 @@ impl ItemCase<'_> {
         if !is_directory_removed_here(self.item) || find_hold(self).is_some() || !self.is_given_with_all_in_it || self.cloud_directory_not_given.is_some() {
             return None;
         }
-        Some(decide_directory_removal(self.is_listing_under_way, &self.below_in_cloud))
+        Some(self.decide_directory_removal())
+    }
+
+    /// What becomes of the removal of the item, a directory that was removed here: that of a
+    /// shortcut ([`decide_shortcut_removal`]) or of a directory ([`decide_directory_removal`]),
+    /// from what is below it.
+    fn decide_directory_removal(&self) -> DirectoryRemovalOutcome {
+        match self.item.shortcut_target {
+            Some(_) => decide_shortcut_removal(&self.below_in_cloud),
+            None => decide_directory_removal(self.is_listing_under_way, &self.below_in_cloud),
+        }
     }
 
     /// Whether the item is a directory that was removed here whose removal is of the folder
@@ -469,6 +479,11 @@ fn find_decision_not_to_send(case: &ItemCase<'_>, sent_part: SentPart) -> Option
         SendingObstacle::QuietTime { until } => ItemDecision::Wait(WaitReason::Time { until, reason: Reason::QuietTime }),
         SendingObstacle::Refused(reason) => ItemDecision::Wait(WaitReason::User(reason)),
         SendingObstacle::TriedAgainLater { until, reason } => ItemDecision::Wait(WaitReason::Time { until, reason }),
+        SendingObstacle::ShortcutHeld(reason) => ItemDecision::Wait(WaitReason::User(reason)),
+        // The shared folder's first listing says what it holds: under way, it is waited for;
+        // not begun yet, the daemon begins it by itself.
+        SendingObstacle::ShortcutNotListed if case.is_listing_under_way => ItemDecision::Wait(WaitReason::Listing),
+        SendingObstacle::ShortcutNotListed => ItemDecision::Wait(WaitReason::User(Reason::BeingChecked)),
     })
 }
 
@@ -531,13 +546,14 @@ fn decide_removed_here(case: &ItemCase<'_>, cloud_content: ContentChange) -> Ite
         (ItemKind::File, ContentChange::Same, _) | (ItemKind::File, _, CloudContentOrigin::OwnUpload) => {
             find_decision_not_to_send(case, SentPart::Removal).unwrap_or_else(|| cloud_step(CloudStep::SendFileRemoval { item: case.versions() }))
         }
-        (ItemKind::Directory, _, _) => match decide_directory_removal(case.is_listing_under_way, &case.below_in_cloud) {
+        (ItemKind::Directory, _, _) => match case.decide_directory_removal() {
             DirectoryRemovalOutcome::WaitsForListing => ItemDecision::Wait(WaitReason::Listing),
             DirectoryRemovalOutcome::WaitsFor(kept) => ItemDecision::Wait(WaitReason::AnotherItem(kept)),
             DirectoryRemovalOutcome::IsOfFolderAlone => row_step(RowStep::ForgetSyncedVersion { item: case.versions() }),
             DirectoryRemovalOutcome::IsSent { removed_with_it } => {
                 find_decision_not_to_send(case, SentPart::Removal).unwrap_or_else(|| cloud_step(CloudStep::SendDirectoryRemoval { item: case.versions(), below: removed_with_it }))
             }
+            DirectoryRemovalOutcome::IsShortcutRemoval => find_decision_not_to_send(case, SentPart::Removal).unwrap_or_else(|| cloud_step(CloudStep::SendShortcutRemoval { item: case.versions() })),
         },
     }
 }
@@ -615,8 +631,15 @@ fn decide_item_on_both_sides(case: &ItemCase<'_>, here: (PlaceChange, ContentCha
     content
 }
 
-/// The step that sends the item's place here to the cloud.
+/// The step that sends the item's place here to the cloud. A move into a directory of
+/// another drive is a fault: the cloud moves nothing across drives, and the mount refuses
+/// such a rename (`docs/design/shared-folders.md` §3.5).
 fn send_move(case: &ItemCase<'_>) -> ItemDecision {
+    if let (LocalDirectoryBinding::Bound(directory), Some(binding)) = (&case.local_directory, &case.item.cloud_item) {
+        if directory.drive_id != binding.drive_id {
+            return ItemDecision::Fault(PlanFault::MoveAcrossDrives(case.item.local_item_id));
+        }
+    }
     let item = case.versions();
     find_decision_not_to_send(case, SentPart::Place).unwrap_or_else(|| send_into_local_directory(case, |parent, name| CloudStep::SendMove { item, parent, name }))
 }

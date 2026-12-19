@@ -23,11 +23,13 @@
 // test: a_file_not_uploaded_counts_on_this_device_alone_and_one_not_downloaded_in_the_cloud_alone
 // test: below_the_first_level_what_is_too_small_on_both_sides_is_one_entry_of_its_directory
 // test: an_item_big_on_this_device_alone_is_kept
+// test: a_name_that_is_not_utf8_is_told_as_text_and_the_rest_is_counted
 
 use rusqlite::params;
 
 use super::ItemReader;
 use crate::model::{ItemKind, LocalItemId, ON_DISK};
+use crate::path_column::path_from;
 use crate::{TreeError, MAX_CHAIN};
 
 /// The space an item takes, or what is below a directory: bytes and files, in the cloud and
@@ -65,7 +67,7 @@ pub struct SpaceEntry {
     /// The entry it is in: its place among the entries, always before it; `None` for the
     /// directory asked.
     pub parent: Option<usize>,
-    /// Its name; empty for smaller items.
+    /// Its name, to be shown: what is not UTF-8 in it is replaced. Empty for smaller items.
     pub name: String,
     pub kind: SpaceEntryKind,
     pub usage: SpaceUsage,
@@ -153,7 +155,7 @@ impl ItemReader<'_> {
                 parent: row.get(1)?,
                 level: row.get(2)?,
                 kind: ItemKind::decode(&row.get::<_, String>(3)?),
-                name: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                name: path_from(row.get_ref(4)?).to_string_lossy().into_owned(),
                 usage: SpaceUsage { cloud_bytes: number(5)?, device_bytes: number(6)?, cloud_files: number(7)?, device_files: number(8)? },
             })
         })?;

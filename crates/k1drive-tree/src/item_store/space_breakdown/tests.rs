@@ -1,8 +1,11 @@
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
+
 use super::*;
 use crate::item_store::tests::listed_drive::{listed_file, store_with_listed_root, write_listing_of_changes};
-use crate::item_store::tests::make_file;
+use crate::item_store::tests::{made, make_file};
 use crate::item_store::tests::shown_items::{show, show_listed_directory};
-use crate::model::ContentPresence;
+use crate::model::{ContentPresence, ItemPlace};
 use crate::TreeStore;
 
 const ROOT: LocalItemId = LocalItemId::ROOT;
@@ -112,6 +115,17 @@ fn below_the_first_level_what_is_too_small_on_both_sides_is_one_entry_of_its_dir
     assert_eq!(smaller.usage, usage(6, 0, 5, 0));
     assert_eq!(smaller.parent, found.entries.iter().position(|entry| entry.name == "a"));
     assert_eq!(found.usage, usage(1007, 0, 7, 0));
+}
+
+#[test]
+fn a_name_that_is_not_utf8_is_told_as_text_and_the_rest_is_counted() {
+    let mut store = store_with_a_tree();
+    let a = entry_id(&mut store, "A");
+    let name = OsStr::from_bytes(b"caf\xe9.txt");
+    store.item_store().apply(&made(ItemPlace { parent_local_item_id: a, name: name.to_owned() }, ItemKind::File)).unwrap();
+
+    assert_eq!(entry(&breakdown(&mut store, a, 4, 0.0), "caf\u{fffd}.txt").usage, usage(0, 0, 0, 1));
+    assert_eq!(breakdown(&mut store, ROOT, 4, 0.0).usage, usage(6010, 2 * BLOCK, 3, 2), "the file is counted with the rest");
 }
 
 #[test]

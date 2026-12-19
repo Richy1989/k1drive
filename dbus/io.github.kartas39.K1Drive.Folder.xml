@@ -75,7 +75,8 @@
     <!-- Frees the space of every downloaded file under the folder: how many
          files, how many bytes. A file a pin keeps, a download is filling, a
          program holds open for writing or with a change waiting to be
-         uploaded is left, and not counted. -->
+         uploaded is left, and not counted; nor is a file whose copy could
+         not be removed from the disk. -->
     <method name="FreeUpSpace">
       <arg name="files" type="u" direction="out"/>
       <arg name="bytes" type="t" direction="out"/>

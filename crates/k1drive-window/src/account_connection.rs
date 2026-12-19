@@ -4,16 +4,18 @@
 //!
 //! Every call is made on [`Connections`]: the limited connection, or the unlimited one for the
 //! calls the daemon answers only once the work is done (`Register`, `Unregister`,
-//! `FreeUpSpace`, `SetIgnorePatterns`), as the Qt window made them without a timeout.
+//! `FreeUpSpace`, `FreeUp`, `Pin` and `Unpin` of an item, `SetIgnorePatterns`).
 
 use k1drive_dbus::accounts::{AccountProxy, ActivityLogProxy, ConflictsProxy, FilesProxy, FolderProxy, UploadQueueProxy};
 use k1drive_dbus::RefusalValues;
-use k1drive_dbus::rows::{Conflict, Event, FreedSpace, KeptBackFiles, KeptBackReason, NotInFolder};
+use k1drive_dbus::rows::{Conflict, Event, Freed, FreedSpace, KeptBackFiles, KeptBackReason, NotInFolder, SpaceBreakdown};
 use zbus::proxy::CacheProperties;
 use zbus::zvariant::OwnedObjectPath;
 
 use crate::app_registration::AppRegistration;
 use crate::daemon_connection::{error_text, Connections};
+use crate::item_menu::MenuOffers;
+use crate::ring_chart::{smallest_share, RINGS};
 use crate::transfer_jobs::TransferEnd;
 use crate::properties::Properties;
 
@@ -85,6 +87,15 @@ pub enum AccountCall {
     WebUrl(String),
     /// `Files.Unpin` of the folder.
     UnpinAll(String),
+    /// `Files.SpaceBreakdown` of a directory of the folder, for the Space page.
+    /// `read` is the page's number of the reading.
+    SpaceBreakdown { read: u64, path: String },
+    /// `Files.FreeUp` of the item at this path.
+    FreeUp(String),
+    /// `Files.Menu` of one item, for the Space page's context menu: `number` is the menu's.
+    ItemMenu { number: u64, path: String },
+    /// `Files.Pin` of one item, or `Files.Unpin`.
+    SetAlwaysKeep { path: String, keep: bool },
 }
 
 /// A refused call: the D-Bus error's name, its message, and the values a client words its
@@ -144,6 +155,14 @@ pub enum AccountEvent {
     NotUploadedSummary(Result<Vec<KeptBackReason>, String>),
     NotUploadedFiles(String, Result<KeptBackFiles, String>),
     WebUrl(Result<String, String>),
+    /// `Files.SpaceBreakdown` answered the reading of this number.
+    SpaceRead { read: u64, answer: Result<SpaceBreakdown, String> },
+    /// `Files.FreeUp` answered for the item at `path`.
+    ItemFreedUp { path: String, answer: Result<Freed, String> },
+    /// `Files.Menu` answered for the menu of this number.
+    ItemMenuRead { number: u64, answer: Result<MenuOffers, String> },
+    /// `Files.Pin` (`keep`) or `Files.Unpin` answered for the item at `path`.
+    AlwaysKeepSet { path: String, keep: bool, answer: Result<(), String> },
 }
 
 fn text<T>(answer: zbus::Result<T>) -> Result<T, String> {
@@ -269,6 +288,25 @@ impl AccountCall {
             Self::WebUrl(root) => AccountEvent::WebUrl(text(async { files(limited).await?.web_url(&root).await }.await)),
             Self::UnpinAll(root) => {
                 AccountEvent::SyncCallDone(text(async { files(limited).await?.unpin(&[root.as_str()]).await.map(|_| ()) }.await))
+            }
+            Self::SpaceBreakdown { read, path } => {
+                let answer = text(async { files(limited).await?.space_breakdown(&path, RINGS, smallest_share()).await }.await);
+                AccountEvent::SpaceRead { read, answer }
+            }
+            Self::FreeUp(path) => {
+                let answer = text(async { files(unlimited).await?.free_up(&[path.as_str()]).await }.await);
+                AccountEvent::ItemFreedUp { path, answer }
+            }
+            Self::ItemMenu { number, path } => {
+                let answer = text(async { files(limited).await?.menu(&[path.as_str()]).await }.await);
+                AccountEvent::ItemMenuRead { number, answer: answer.map(|answer| MenuOffers::of(&answer)) }
+            }
+            Self::SetAlwaysKeep { path, keep } => {
+                let answer = async {
+                    let files = files(unlimited).await?;
+                    if keep { files.pin(&[path.as_str()]).await } else { files.unpin(&[path.as_str()]).await }
+                };
+                AccountEvent::AlwaysKeepSet { keep, answer: text(answer.await).map(|_| ()), path }
             }
         }
     }

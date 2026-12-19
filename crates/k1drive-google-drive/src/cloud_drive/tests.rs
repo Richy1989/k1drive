@@ -100,16 +100,17 @@ async fn the_drive_who_signed_in_and_how_full_it_is_are_read_from_google() {
     let server = MockServer::start().await;
     mount_root(&server).await;
     Mock::given(method("GET")).and(path("/drive/v3/about")).and(header("authorization", "Bearer T"))
-        .respond_with(ok(json!({ "user": { "displayName": "Ann", "emailAddress": "ann@example.com" }, "storageQuota": { "limit": "100", "usage": "30" } })))
+        .respond_with(ok(json!({ "user": { "displayName": "Ann", "emailAddress": "ann@example.com" }, "storageQuota": { "limit": "100", "usage": "30", "usageInDrive": "12", "usageInDriveTrash": "2" } })))
         .mount(&server).await;
     let drive = drive(&server);
     assert_eq!(drive.read_drive_id().await.unwrap(), DriveId::new("ROOT").unwrap());
     assert_eq!(drive.read_identity().await.unwrap(), CloudIdentity { display_name: "Ann".into(), address: "ann@example.com".into(), kind: None });
-    assert_eq!(drive.read_quota().await.unwrap(), Quota { total: 100, used: 30, remaining: Some(70), state: QuotaState::NotSaid });
+    assert_eq!(drive.read_quota().await.unwrap(), Quota { total: 100, used: 30, remaining: Some(70), state: QuotaState::NotSaid, in_recycle_bin: Some(2), in_other_services: Some(18) },
+        "what is not in Drive is Gmail's and Google Photos'");
 
     let server = MockServer::start().await;
     Mock::given(method("GET")).and(path("/drive/v3/about")).respond_with(ok(json!({ "storageQuota": { "usage": "30" } }))).mount(&server).await;
-    assert_eq!(self::drive(&server).read_quota().await.unwrap(), Quota { total: 0, used: 30, remaining: None, state: QuotaState::Unlimited });
+    assert_eq!(self::drive(&server).read_quota().await.unwrap(), Quota { total: 0, used: 30, remaining: None, state: QuotaState::Unlimited, in_recycle_bin: None, in_other_services: None });
 }
 
 /// `A` and `B` below it are My Drive's; `S` is in a folder shared with the account. The files of

@@ -355,7 +355,7 @@ impl TreeStore {
         let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.set_prepared_statement_cache_capacity(64);
-        Ok(Self { conn, path: None, counts_below_watcher: None })
+        Ok(Self { conn, path: None, counts_below_watcher: None, directory_usages: None })
     }
 
     /// A number that changes whenever another connection commits to the store: what a
@@ -384,7 +384,7 @@ impl TreeStore {
         }
         // The point queries run thousands of times.
         conn.set_prepared_statement_cache_capacity(64);
-        Ok(Self { conn, path: None, counts_below_watcher: None })
+        Ok(Self { conn, path: None, counts_below_watcher: None, directory_usages: None })
     }
 }
 

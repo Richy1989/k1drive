@@ -11,6 +11,7 @@ import { Sidebar } from "sidebar.slint";
 import { PageHeader } from "page_header.slint";
 import { StatusPage } from "status.slint";
 import { IssuesPage } from "issues.slint";
+import { SpacePage } from "space.slint";
 import { AccountSettingsPage, SettingsPage, SignInPage } from "settings.slint";
 import { AppRegistrationDialog, FolderDialogSmoke, GoogleRegistrationDialog, ModeChoiceDialog, PromptDialog, RenameDialog, ServiceLogDialog, SignInWaitDialog, TypedFolderDialog } from "dialogs.slint";
 
@@ -48,7 +49,7 @@ export component MainWindow inherits Window {
     // a page that is not an account's.
     function select-account(index: int) {
         Store.select-account(index);
-        if root.page != "status" && root.page != "issues" && root.page != "accountSettings" {
+        if root.page != "status" && root.page != "issues" && root.page != "space" && root.page != "accountSettings" {
             Store.show-page("status");
         }
         root.drawer-open = false;
@@ -120,6 +121,10 @@ export component MainWindow inherits Window {
                 }
             }
             if root.page == "issues": IssuesPage {
+                vertical-stretch: 1;
+            }
+            if root.page == "space": SpacePage {
+                room: root.sidebar-fits ? root.width - 16 * K.grid : root.width;
                 vertical-stretch: 1;
             }
             if root.page == "accountSettings": AccountSettingsPage {

@@ -64,7 +64,7 @@ component PageTab inherits Rectangle {
 }
 
 // The tabs of the account's pages that have something to show: Status, Issues with the count of
-// what needs the user, and Account Settings.
+// what needs the user, Space, and Account Settings.
 component PageTabs inherits Rectangle {
     in property <string> page;
     in property <int> issues;
@@ -90,6 +90,13 @@ component PageTabs inherits Rectangle {
                 root.show-page("issues");
             }
         }
+        if Store.window.show-space: PageTab {
+            text: "Space";
+            selected: root.page == "space";
+            clicked => {
+                root.show-page("space");
+            }
+        }
         if Store.window.show-account-settings: PageTab {
             text: "Account Settings";
             selected: root.page == "accountSettings";
@@ -111,7 +118,7 @@ export component PageHeader inherits VerticalLayout {
     callback show-page(string);
     // A page of the account shown, under its own head and tabs.
     property <bool> account-page: Store.window.has-current
-        && (root.page == "status" || root.page == "issues" || root.page == "accountSettings");
+        && (root.page == "status" || root.page == "issues" || root.page == "space" || root.page == "accountSettings");
     property <AccountSummary> account: Store.accounts[Store.window.current];
     // Pause's menu acts on the folder shown, while it runs: it closes when either changes.
     property <string> current: Store.window.current-id;

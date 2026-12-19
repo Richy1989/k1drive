@@ -163,7 +163,7 @@ async fn an_account_with_a_folder_waits_and_shows_what_its_cache_kept() {
     let info = k1drived::account::cache::AccountInfo {
         display_name: "Ann".into(),
         email: "ann@outlook.com".into(),
-        quota: k1drived::account::quota::QuotaFigures { used: 1, total: 2, remaining: 1, state: "normal".into(), read_at: 100 },
+        quota: k1drived::account::quota::QuotaFigures { used: 1, total: 2, remaining: 1, state: "normal".into(), read_at: 100, ..Default::default() },
         ..Default::default()
     };
     let cache = k1drived::config::Paths::in_dir(dir.path()).account(&AccountId::new(ACCOUNT)).unwrap().account_cache;

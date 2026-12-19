@@ -7,6 +7,10 @@ use slint::ComponentHandle;
 use crate::app::Action;
 use crate::daemon_connection::ManualProxy;
 use crate::app_registration::{self, AppRegistration};
+use crate::ring_chart::SizeBasis;
+use crate::item_menu::ItemMenuEntry;
+use crate::space_page::{SpaceAction, SpaceDisplay};
+use crate::space_table::SortColumn;
 use crate::{MainWindow, RegistrationCheck, Store};
 
 /// What the window's callbacks go to: the program, or a test.
@@ -18,6 +22,8 @@ pub trait Handler {
     fn rename_ready(&self, label: &str) -> bool;
     /// What the dialog of an app registration says of `typed`.
     fn registration_check(&self, typed: &AppRegistration) -> app_registration::Check;
+    /// What lies under the point (`x`, `y`) of the Space page's chart, in its 1000 × 1000 box.
+    fn space_sector_at(&self, x: i32, y: i32) -> i32;
 }
 
 /// Hands every callback of `window`'s `Store` to `handler`.
@@ -83,6 +89,29 @@ pub fn connect(window: &MainWindow, handler: Rc<dyn Handler>) {
     store.on_open_on_web({ let h = handler.clone(); move || h.act(Action::OpenOnWeb) });
     store.on_show_both({ let h = handler.clone(); move |original, copy| h.act(Action::ShowBoth(original.into(), copy.into())) });
     store.on_dismiss_conflict({ let h = handler.clone(); move |id| h.act(Action::DismissConflict(id.into())) });
+
+    store.on_space_show_table({ let h = handler.clone(); move |on| h.act(Action::Space(SpaceAction::ShowDisplay(if on { SpaceDisplay::Table } else { SpaceDisplay::Chart }))) });
+    store.on_space_show_device({ let h = handler.clone(); move |on| h.act(Action::Space(SpaceAction::ShowBasis(if on { SizeBasis::Device } else { SizeBasis::Cloud }))) });
+    store.on_space_sort_by({ let h = handler.clone(); move |column| h.act(Action::Space(SpaceAction::SortBy(SortColumn::at(column)))) });
+    store.on_space_chart_clicked({ let h = handler.clone(); move |x, y| h.act(Action::Space(SpaceAction::ClickChart { x, y })) });
+    store.on_space_sector_at({
+        let h = handler.clone();
+        move |x, y| h.space_sector_at(x, y)
+    });
+    store.on_space_go_up({ let h = handler.clone(); move || h.act(Action::Space(SpaceAction::GoUp)) });
+    store.on_space_open_crumb({ let h = handler.clone(); move |depth| h.act(Action::Space(SpaceAction::OpenCrumb(usize::try_from(depth).unwrap_or_default()))) });
+    store.on_space_pick({ let h = handler.clone(); move |item| { if let Ok(item) = usize::try_from(item) { h.act(Action::Space(SpaceAction::Pick(item))) } } });
+    store.on_space_open_item({ let h = handler.clone(); move |item| { if let Ok(item) = usize::try_from(item) { h.act(Action::Space(SpaceAction::OpenItem(item))) } } });
+    store.on_space_pick_next_row({ let h = handler.clone(); move || h.act(Action::Space(SpaceAction::PickNextRow)) });
+    store.on_space_pick_previous_row({ let h = handler.clone(); move || h.act(Action::Space(SpaceAction::PickPreviousRow)) });
+    store.on_space_open_picked({ let h = handler.clone(); move || h.act(Action::Space(SpaceAction::OpenPicked)) });
+    store.on_space_show_in_file_manager({ let h = handler.clone(); move || h.act(Action::Space(SpaceAction::ShowInFileManager)) });
+    store.on_space_free_up({ let h = handler.clone(); move || h.act(Action::Space(SpaceAction::FreeUp)) });
+    store.on_space_ask_menu_at({ let h = handler.clone(); move |x, y| h.act(Action::Space(SpaceAction::AskMenuAt { x, y })) });
+    store.on_space_ask_menu({ let h = handler.clone(); move |item| { if let Ok(item) = usize::try_from(item) { h.act(Action::Space(SpaceAction::AskMenu(item))) } } });
+    store.on_space_menu_always_keep({ let h = handler.clone(); move || h.act(Action::Space(SpaceAction::Choose(ItemMenuEntry::AlwaysKeep))) });
+    store.on_space_menu_free_up({ let h = handler.clone(); move || h.act(Action::Space(SpaceAction::Choose(ItemMenuEntry::FreeUp))) });
+    store.on_space_menu_show_in_file_manager({ let h = handler.clone(); move || h.act(Action::Space(SpaceAction::Choose(ItemMenuEntry::ShowInFileManager))) });
 
     store.on_refresh_account_info({ let h = handler.clone(); move || h.act(Action::RefreshAccountInfo) });
     store.on_set_two_way({ let h = handler.clone(); move |on| h.act(Action::SetTwoWay(on)) });

@@ -81,6 +81,16 @@ impl Files {
         Ok(unpinned)
     }
 
+    /// What the space below the directory at `path` is made of, for the window's Space page:
+    /// `(cloud_bytes, device_bytes, cloud_files, device_files)` of the directory, and its
+    /// entries, each after the one it is in (`dbus/io.github.kartas39.K1Drive.Files.xml`).
+    #[zbus(out_args("usage", "entries"))]
+    async fn space_breakdown(&self, path: &str, levels: u32, smallest_share: f64) -> Result<(SpaceUsageRow, Vec<SpaceEntryRow>), Fault> {
+        let account = self.manager.route(Path::new(path)).await.ok_or_else(|| outside(path))?;
+        let breakdown = account.sync.file_calls().break_down_space(Path::new(path), levels, smallest_share).await?;
+        Ok((usage_row(breakdown.usage), breakdown.entries.into_iter().map(entry_row).collect()))
+    }
+
     /// "Free up space" for each path, which no pin holds for afterwards. Every account's
     /// paths are checked first.
     #[zbus(out_args("files", "bytes", "skipped_pinned"))]
@@ -147,6 +157,29 @@ impl Files {
 }
 
 /// A revision as the bus carries it: a time the cloud did not say is 0, a name empty, a size -1.
+/// A `SpaceUsage` of `Files.SpaceBreakdown`: `(tttt)`.
+type SpaceUsageRow = (u64, u64, u64, u64);
+
+/// A `SpaceEntry` of `Files.SpaceBreakdown`: `(usst(tttt))`.
+type SpaceEntryRow = (u32, String, &'static str, u64, SpaceUsageRow);
+
+fn usage_row(usage: k1drive_tree::SpaceUsage) -> SpaceUsageRow {
+    (usage.cloud_bytes, usage.device_bytes, usage.cloud_files, usage.device_files)
+}
+
+/// The row of `entry`, its parent counted from 1 and 0 for the directory asked.
+fn entry_row(entry: k1drive_tree::SpaceEntry) -> SpaceEntryRow {
+    use k1drive_dbus::rows::{SPACE_DIRECTORY, SPACE_FILE, SPACE_SMALLER_ITEMS};
+    use k1drive_tree::SpaceEntryKind;
+    let parent = entry.parent.map_or(0, |at| u32::try_from(at + 1).unwrap_or(u32::MAX));
+    let (kind, items) = match entry.kind {
+        SpaceEntryKind::File => (SPACE_FILE, 0),
+        SpaceEntryKind::Directory => (SPACE_DIRECTORY, 0),
+        SpaceEntryKind::SmallerItems { items } => (SPACE_SMALLER_ITEMS, items),
+    };
+    (parent, entry.name, kind, items, usage_row(entry.usage))
+}
+
 fn revision_row(revision: k1drive_cloud::FileRevision) -> FileRevision {
     FileRevision {
         id: revision.id.as_str().to_owned(),

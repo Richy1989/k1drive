@@ -41,6 +41,7 @@ pub use step_memory::{
 };
 pub use item_store::{OwnUploadContent, PinChange};
 pub use item_store::{MadeEntryOwner, PlaceChangeRecord, PlaceChangeRecordId, PlaceChangeRowWrite};
+pub use item_store::{SpaceBreakdown, SpaceEntry, SpaceEntryKind, SpaceQuestion, SpaceUsage};
 pub use item_store::{CountsBelow, CountsBelowWatcher, FullListingCause, ItemCounts, ItemNotShown, ItemReader, ItemsNeverShown, PinnedDownloadTotal, PinnedTotal, ThumbnailCandidate, ThumbnailMark, UnsentTotal};
 pub use model::{
     usable_id, ChangeCursor, ChangePageEnd, CloudChange, CloudContent, CloudItemId, CloudItemKind, CloudItemReference, CloudItemState, ContentHash, ContentPresence, ContentTag, ContentVersion, DriveId,
@@ -137,6 +138,9 @@ pub struct TreeStore {
     /// Who is told of the directories whose count below turned to or from 0
     /// ([`TreeStore::watch_counts_below`]); `None` until one is given.
     counts_below_watcher: Option<CountsBelowWatcher>,
+    /// What is below each directory, as this connection last counted it: kept by the one that
+    /// reads the space, `None` in every other.
+    directory_usages: Option<item_store::DirectoryUsages>,
 }
 
 impl TreeStore {

@@ -380,7 +380,8 @@ The row says not on disk first (`commit_freed_content`), then the copy is remove
 (§9). A crash between the two leaves a whole copy under a row that says not on disk; the start-up
 check reads it as a copy that landed before its row (§7.2). A directory is freed one file per job,
 so a program's change waits for at most one file. An open that finds a clean copy missing marks the
-row not on disk and reads from OneDrive.
+row not on disk and reads from OneDrive. A copy that was set aside and could not be removed is gone
+from the folder and not counted as freed: its space is taken until the next start removes it.
 
 Why: a copy changed here is the only one, and the row-first order makes a crash harmless.
 

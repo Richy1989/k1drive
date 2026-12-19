@@ -774,7 +774,7 @@ fn the_queues_status_is_published_from_the_rows_the_answers_and_the_running_uplo
 
     // Whether the cloud is full is published with them.
     assert!(!published.quota_full);
-    fixture.cloud_space.apply_quota(&k1drive_cloud::Quota { total: 10, used: 10, remaining: Some(0), state: k1drive_cloud::QuotaState::Exceeded }, (fixture.clock())());
+    fixture.cloud_space.apply_quota(&k1drive_cloud::Quota { total: 10, used: 10, remaining: Some(0), state: k1drive_cloud::QuotaState::Exceeded, ..Default::default() }, (fixture.clock())());
     assert!(publish(false).quota_full);
 }
 

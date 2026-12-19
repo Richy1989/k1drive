@@ -175,6 +175,34 @@ fn a_copy_that_cannot_be_removed_is_on_disk_in_its_row_again() {
     fixture.assert_rows_and_disk_agree();
 }
 
+/// The copy is out of the folder and its last unlink fails: it is not counted as freed, and
+/// goes when the entries set aside are removed at the next start.
+#[test]
+fn a_copy_set_aside_that_cannot_be_removed_is_not_freed_space() {
+    let fixture = ItemFixture::new();
+    let clean = make_clean_copy(&fixture, "report.txt", b"the report");
+    let free_up = make_free_up(&fixture);
+    let folder = fixture.folder();
+    let item = clean.local_item_id;
+
+    let freed = fixture.run_on_write_operation_thread(move || {
+        let FreedRow { item, place, path, bytes, .. } = free_up.write_not_on_disk(item).expect("a clean copy");
+        let change = free_up.place_changes.begin();
+        let undo = change.set_aside(&path, item).expect("set aside");
+        drop(change);
+        // Nothing can be removed from the root from here on.
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
+        let freed = free_up.discard_freed_copy(item, place, bytes, undo);
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+        freed
+    });
+
+    assert_eq!(freed, FreedCopy::NotRemoved);
+    assert_eq!(presence_of(&fixture, &clean), ContentPresence::NotOnDisk);
+    assert_eq!(fixture.read_disk_file("report.txt"), None);
+    assert_eq!(fixture.place_changes.remove_aside_entries().unwrap(), 1, "it goes at the next start");
+}
+
 #[test]
 fn a_clean_row_that_says_on_disk_over_no_file_is_mended_to_not_on_disk() {
     let fixture = ItemFixture::new();

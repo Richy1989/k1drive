@@ -190,6 +190,7 @@ fn build_over(backing_directory: Arc<BackingDirectory>, setup: ItemMountSetup, r
         sync_plan_wake,
         Arc::clone(&inotify_bridge),
         running_steps,
+        Arc::clone(&backing_directory),
     ));
 
     let kernel_requests = ItemKernelRequests::new(

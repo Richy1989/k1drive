@@ -44,7 +44,7 @@ impl DriveApiClient {
     /// Who the account is, and how full its drive is.
     pub async fn about(&self) -> Result<About, ApiError> {
         let mut url = self.api_url(&["about"]);
-        url.query_pairs_mut().append_pair("fields", "user(displayName,emailAddress),storageQuota(limit,usage)");
+        url.query_pairs_mut().append_pair("fields", "user(displayName,emailAddress),storageQuota(limit,usage,usageInDrive,usageInDriveTrash)");
         self.get_json(&url).await
     }
 

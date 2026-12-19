@@ -56,6 +56,12 @@ pub struct Quota {
     /// `None` where the service left it out.
     pub remaining: Option<u64>,
     pub state: QuotaState,
+    /// What the files in the drive's recycle bin take of `used`; `None` where the service left
+    /// it out.
+    pub in_recycle_bin: Option<u64>,
+    /// What the account's other services take of `used`, where the drive shares its storage with
+    /// them (Google Drive's with Gmail and Google Photos); `None` where the service does not say.
+    pub in_other_services: Option<u64>,
 }
 
 /// How near the drive is to full, in Graph's words, which the bus publishes

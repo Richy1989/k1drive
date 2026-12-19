@@ -431,7 +431,7 @@ async fn startup_restores_session_from_secret_store_and_cache() {
         &AccountInfo {
             display_name: "Cached User".into(),
             email: "cached@example.com".into(),
-            quota: QuotaFigures { used: 1, total: 2, remaining: 3, state: "nearing".into(), read_at: 100 },
+            quota: QuotaFigures { used: 1, total: 2, remaining: 3, state: "nearing".into(), read_at: 100, ..Default::default() },
             fetched_at: 0,
             granted_scopes: String::new(),
             drive_id: String::new(),

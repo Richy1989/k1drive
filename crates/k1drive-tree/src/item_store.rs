@@ -79,6 +79,7 @@ pub(crate) mod bindings;
 mod content_presence;
 /// How many online-only files and unsent items each directory has below it.
 mod counts_below;
+mod directory_usages;
 /// A row of `items`: its columns, reading it, and its raw writers.
 pub(crate) mod item_row;
 /// An item of the cloud the folder ceases to show without it being removed here.
@@ -109,6 +110,8 @@ mod local_content;
 mod step_record;
 /// Which content of a file a thumbnail was made for.
 mod thumbnail_marks;
+/// What the space below a directory is made of, level by level.
+mod space_breakdown;
 
 pub(crate) use bindings::bind_root_once_known;
 pub(crate) use item_row::{find_item, list_web_links_by_name_in_cloud};
@@ -116,6 +119,8 @@ pub(crate) use item_row::find_bound_item as find_item_bound_to;
 pub(crate) use cloud_versions::confirm_cloud_version_of_item;
 pub use cloud_versions::name_in_store_of;
 pub use counts_below::{CountsBelow, CountsBelowWatcher};
+pub(crate) use directory_usages::DirectoryUsages;
+pub use space_breakdown::{SpaceBreakdown, SpaceEntry, SpaceEntryKind, SpaceQuestion, SpaceUsage};
 pub(crate) use counts_below::{count_anew as count_below_anew, schema as counts_below_schema, COLUMNS as COUNTS_BELOW_COLUMNS, TRIGGERS as COUNTS_BELOW_TRIGGERS};
 pub use step_commit::{ConfirmedItem, StepCommitOutcome};
 pub(crate) use full_listing_request::ask_full_listing;

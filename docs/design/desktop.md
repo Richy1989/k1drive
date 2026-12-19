@@ -125,15 +125,22 @@ OneDrive between that read and the restore is [F305](../limitations/F305.md).
 window's Space page (§4): the directory's usage, and its entries, each with the entry it is in. The
 first level comes whole, since a table lists it; below it, down to the levels asked, only what is
 at least the share asked of the directory, in the cloud or on this device; the rest of a directory
-is one entry of smaller items, with their count. It is read from the store's rows in one statement
-on its reading connection (`k1drive-tree`, `item_store/space_breakdown`), never by a walk of the
-folder. A file counts its size and one file in the cloud while the cloud has it; while its whole
-content is on disk, one file on this device and its local size rounded up to the block of the
-backing directory's filesystem (`f_frsize`), which is what `du` counts of a file with no holes. A
-file made here and not uploaded counts on this device alone, and a directory not in the cloud yet
-is answered as any other. A name that is not UTF-8 is answered with U+FFFD for what is not, and a
-call with that text finds no such item. A name the folder does not show is refused with
-`NotManaged`, a path in no account's folder with `OutsideRoot`.
+is one entry of smaller items, with their count. It is read from the store (`k1drive-tree`,
+`item_store/space_breakdown`), never by a walk of the folder. A file counts its size and one file
+in the cloud while the cloud has it; while its whole content is on disk, one file on this device
+and its local size rounded up to the block of the backing directory's filesystem (`f_frsize`),
+which is what `du` counts of a file with no holes. A file made here and not uploaded counts on this
+device alone, and a directory not in the cloud yet is answered as any other. A name that is not
+UTF-8 is answered with U+FFFD for what is not, and a call with that text finds no such item. A name
+the folder does not show is refused with `NotManaged`, a path in no account's folder with
+`OutsideRoot`.
+
+The first call counts what is below every directory of the folder, in one pass over the rows, and
+keeps the sums in memory (`item_store/directory_usages`): a few MB for 50,000 directories. While
+the store does not change, a call takes the directories' sizes from there and reads only the rows
+of the directories in its answer; after any commit (`PRAGMA data_version`) the next call counts
+anew. A pass goes over the whole store, so the space has a read-only connection of its own: the
+plan's reads and the other calls do not wait for it.
 
 ### 2.4 Errors
 

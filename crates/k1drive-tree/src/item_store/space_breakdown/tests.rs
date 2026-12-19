@@ -3,10 +3,9 @@ use std::os::unix::ffi::OsStrExt;
 
 use super::*;
 use crate::item_store::tests::listed_drive::{listed_file, store_with_listed_root, write_listing_of_changes};
-use crate::item_store::tests::{made, make_file};
+use crate::item_store::tests::{made, make_directory, make_file};
 use crate::item_store::tests::shown_items::{show, show_listed_directory};
 use crate::model::{ContentPresence, ItemPlace};
-use crate::TreeStore;
 
 const ROOT: LocalItemId = LocalItemId::ROOT;
 const BLOCK: u64 = 4096;
@@ -24,7 +23,9 @@ fn download(store: &mut TreeStore, file: LocalItemId) {
 
 fn breakdown(store: &mut TreeStore, directory: LocalItemId, levels: u32, smallest_share: f64) -> SpaceBreakdown {
     let question = SpaceQuestion { levels, smallest_share, block_size: BLOCK };
-    store.item_store().reader().read_space_breakdown(directory, question).unwrap()
+    let items = store.item_store();
+    let usages = items.reader().read_directory_usages(0, BLOCK).unwrap();
+    items.reader().read_space_breakdown(&usages, directory, question).unwrap()
 }
 
 /// The entry named `name`.
@@ -139,6 +140,99 @@ fn an_item_big_on_this_device_alone_is_kept() {
     let found = breakdown(&mut store, ROOT, 4, 0.05);
     assert_eq!(entry(&found, "kept here").usage, usage(10, BLOCK, 1, 1), "all of what is on this device");
     assert!(found.entries.iter().all(|entry| !matches!(entry.kind, SpaceEntryKind::SmallerItems { .. })), "{found:#?}");
+}
+
+#[test]
+fn what_is_too_small_is_so_in_the_cloud_and_on_this_device_both() {
+    let smallest = SmallestShown::of(usage(1000, 100, 9, 9), 0.0101);
+    assert!(smallest.is_shown(usage(11, 0, 1, 0)) && !smallest.is_shown(usage(10, 0, 1, 0)), "the share is rounded up");
+    assert!(smallest.is_shown(usage(0, 2, 0, 1)) && !smallest.is_shown(usage(0, 1, 0, 1)));
+    assert!(!SmallestShown::of(usage(0, 0, 0, 0), 0.0).is_shown(usage(0, 0, 1, 1)), "what takes nothing is never seen");
+}
+
+/// The connection that reads the space counts the directories once for a state of the store, and
+/// anew after any commit of the writer. That a question took the kept sums is seen by sums no
+/// store has.
+#[test]
+fn the_sums_are_kept_until_the_store_changes() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("tree.sqlite");
+    let mut writer = TreeStore::open(&path).unwrap();
+    let inner = make_directory(&mut writer, ROOT, "d");
+    make_file(&mut writer, inner, "a");
+    let mut reading = TreeStore::open_read_only(&path).unwrap();
+    let question = SpaceQuestion { levels: 4, smallest_share: 0.0, block_size: BLOCK };
+    let files_in = |reading: &mut TreeStore, path: &str, block_size: u64| reading.read_space_breakdown(Path::new(path), SpaceQuestion { block_size, ..question }).unwrap().map(|found| found.usage.device_files);
+
+    assert_eq!(files_in(&mut reading, "", BLOCK), Some(1));
+    reading.directory_usages.as_mut().expect("kept").add_below(inner, usage(0, 0, 0, 41));
+    assert_eq!(files_in(&mut reading, "d", BLOCK), Some(42), "nothing changed: the kept sums");
+    assert_eq!(files_in(&mut reading, "no such name", BLOCK), None);
+    assert_eq!(files_in(&mut reading, "d", BLOCK), Some(42), "and kept past a name that is not there");
+    make_file(&mut writer, inner, "b");
+    assert_eq!(files_in(&mut reading, "d", BLOCK), Some(2), "the writer committed");
+    reading.directory_usages.as_mut().expect("kept").add_below(inner, usage(0, 0, 0, 40));
+    assert_eq!(files_in(&mut reading, "d", 512), Some(2), "another block");
+}
+
+/// The writer's own connection is not told of its commits: nothing is kept there.
+#[test]
+fn a_store_that_writes_on_the_same_connection_is_counted_at_each_question() {
+    let mut store = TreeStore::in_memory().unwrap();
+    let question = SpaceQuestion { levels: 4, smallest_share: 0.0, block_size: BLOCK };
+    for (files, name) in [(1, "a"), (2, "b")] {
+        make_file(&mut store, ROOT, name);
+        assert_eq!(store.read_space_breakdown(Path::new(""), question).unwrap().unwrap().usage.device_files, files);
+        assert!(store.directory_usages.is_none());
+    }
+}
+
+/// The space is read on a connection of its own: while a job holds the other reads' connection
+/// the space is answered, and while one holds the space's the other reads are. Closing the store
+/// waits for both.
+#[test]
+fn the_reading_of_the_space_and_the_other_reads_do_not_wait_for_each_other() {
+    /// A job that holds its connection until it is let go, saying when it has begun.
+    fn hold() -> (impl FnOnce(&mut TreeStore) -> Result<(), TreeError> + Send, tokio::sync::oneshot::Receiver<()>, std::sync::mpsc::Sender<()>) {
+        let (begun, has_begun) = tokio::sync::oneshot::channel();
+        let (let_go, held) = std::sync::mpsc::channel::<()>();
+        let job = move |_: &mut TreeStore| {
+            let _ = begun.send(());
+            let _ = held.recv_timeout(std::time::Duration::from_secs(20));
+            Ok(())
+        };
+        (job, has_begun, let_go)
+    }
+
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::new(TreeStore::open(&directory.path().join("tree.sqlite")).unwrap());
+    let question = SpaceQuestion { levels: 4, smallest_share: 0.0, block_size: BLOCK };
+    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let wait = std::time::Duration::from_secs(10);
+    runtime.block_on(async {
+        store.call(|tree| Ok(make_file(tree, ROOT, "a"))).await.unwrap();
+
+        let (job, has_begun, let_go) = hold();
+        let holder = store.clone();
+        let holding = tokio::spawn(async move { holder.call_reading_connection(job).await });
+        has_begun.await.unwrap();
+        let found = tokio::time::timeout(wait, store.read_space_breakdown(PathBuf::new(), question)).await.expect("the space is read meanwhile");
+        assert_eq!(found.unwrap().unwrap().usage, usage(0, 0, 0, 1));
+        let_go.send(()).unwrap();
+        holding.await.unwrap().unwrap();
+
+        let (job, has_begun, let_go) = hold();
+        let holder = store.clone();
+        let holding = tokio::spawn(async move { holder.call_space_reading_connection(job).await });
+        has_begun.await.unwrap();
+        let found = tokio::time::timeout(wait, store.read_items(|reader| reader.list_children(ROOT))).await.expect("the rows are read meanwhile");
+        assert_eq!(found.unwrap().len(), 1);
+        let mut closing = Box::pin(store.close());
+        assert!(tokio::time::timeout(std::time::Duration::from_millis(100), &mut closing).await.is_err(), "the space's connection is open");
+        let_go.send(()).unwrap();
+        holding.await.unwrap().unwrap();
+        tokio::time::timeout(wait, closing).await.expect("the store closes once both are done");
+    });
 }
 
 /// The local item id of the item of the cloud `id`.

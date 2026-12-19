@@ -1,9 +1,11 @@
 //! What the space below a directory of the folder is made of, level by level
-//! ([`SpaceBreakdown`]): what the window's Space page shows of a folder, read from the rows in
-//! one statement, never by a walk of the folder (`docs/design/desktop.md` §4, "The Space page").
+//! ([`SpaceBreakdown`]): what the window's Space page shows of a folder, read from the rows,
+//! never by a walk of the folder (`docs/design/desktop.md` §4, "The Space page").
 //!
-//! **State owned:** none; one reader of the rows ([`ItemReader::read_space_breakdown`]) and the
-//! decision of what of its answer is too small to be shown (`break_down`).
+//! **State owned:** none; the decision of what is too small to be shown (`SmallestShown`) and
+//! the readers. What is below each directory comes from its sums (`directory_usages`),
+//! which the connection that reads the space keeps while the store does not change; the rows of
+//! the directories shown are read at each question, for their names and their files.
 //!
 //! **What is counted.** Only what the folder shows. A file the cloud has counts its cloud size
 //! and one file in the cloud. A file whose whole content is on disk counts one file on this
@@ -24,13 +26,18 @@
 // test: below_the_first_level_what_is_too_small_on_both_sides_is_one_entry_of_its_directory
 // test: an_item_big_on_this_device_alone_is_kept
 // test: a_name_that_is_not_utf8_is_told_as_text_and_the_rest_is_counted
+// test: what_is_too_small_is_so_in_the_cloud_and_on_this_device_both
+// test: the_sums_are_kept_until_the_store_changes
+// test: a_store_that_writes_on_the_same_connection_is_counted_at_each_question
+// test: the_reading_of_the_space_and_the_other_reads_do_not_wait_for_each_other
 
-use rusqlite::params;
+use std::path::{Path, PathBuf};
 
+use super::directory_usages::DirectoryUsages;
 use super::ItemReader;
 use crate::model::{ItemKind, LocalItemId, ON_DISK};
 use crate::path_column::path_from;
-use crate::{TreeError, MAX_CHAIN};
+use crate::{Store, TreeError, TreeStore, MAX_CHAIN};
 
 /// The space an item takes, or what is below a directory: bytes and files, in the cloud and
 /// on this device.
@@ -44,7 +51,7 @@ pub struct SpaceUsage {
 }
 
 impl SpaceUsage {
-    fn add(&mut self, other: SpaceUsage) {
+    pub(super) fn add(&mut self, other: SpaceUsage) {
         self.cloud_bytes += other.cloud_bytes;
         self.device_bytes += other.device_bytes;
         self.cloud_files += other.cloud_files;
@@ -94,136 +101,115 @@ pub struct SpaceQuestion {
     pub block_size: u64,
 }
 
-/// One item of the levels asked, as the statement reads it, with what is below it when it is on
-/// the last of them.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct SpaceRow {
-    item: i64,
-    parent: i64,
-    level: u32,
-    kind: ItemKind,
-    name: String,
-    usage: SpaceUsage,
+/// The columns a file's usage is read from ([`read_file_usage`]).
+pub(super) const COUNTED_COLUMNS: &str = "cloud_size, content_presence, local_size";
+
+/// What the file of `row` counts, whose [`COUNTED_COLUMNS`] begin at the column `first`, with its
+/// content on disk in whole blocks of `block_size`.
+pub(super) fn read_file_usage(row: &rusqlite::Row<'_>, first: usize, block_size: u64) -> rusqlite::Result<SpaceUsage> {
+    let size = |at: usize| -> rusqlite::Result<Option<u64>> { Ok(row.get::<_, Option<i64>>(at)?.map(|size| size.max(0) as u64)) };
+    let cloud_size = size(first)?;
+    let is_on_disk = row.get_ref(first + 1)?.as_str()? == ON_DISK;
+    let device_bytes = if is_on_disk { size(first + 2)?.unwrap_or(0).next_multiple_of(block_size) } else { 0 };
+    Ok(SpaceUsage { cloud_bytes: cloud_size.unwrap_or(0), device_bytes, cloud_files: u64::from(cloud_size.is_some()), device_files: u64::from(is_on_disk) })
 }
 
-/// SQL for what the row `row` (`i.` or the empty text) counts, as the four columns
-/// `cloud_bytes, device_bytes, cloud_file, device_file`; the block size is `?4`.
-fn counted(row: &str) -> String {
-    let file = ItemKind::File.as_str();
-    format!(
-        "CASE WHEN {row}kind = '{file}' AND {row}cloud_size IS NOT NULL THEN {row}cloud_size ELSE 0 END,
-         CASE WHEN {row}kind = '{file}' AND {row}content_presence = '{ON_DISK}' THEN (coalesce({row}local_size, 0) + ?4 - 1) / ?4 * ?4 ELSE 0 END,
-         ({row}kind = '{file}' AND {row}cloud_size IS NOT NULL),
-         ({row}kind = '{file}' AND {row}content_presence = '{ON_DISK}')"
-    )
+/// The least an item below the first level takes to be an entry of its own.
+#[derive(Debug, Clone, Copy)]
+struct SmallestShown {
+    cloud_bytes: u64,
+    device_bytes: u64,
 }
 
-/// The statement: every item below `?1`, with `top`, the item of the levels asked (`?2`) it is
-/// counted in, itself down to the last of them; then one row for each of those, its own columns
-/// and the sums of what is counted in it, parents first.
-fn statement() -> String {
-    let directory = ItemKind::Directory.as_str();
-    format!(
-        "WITH RECURSIVE below(id, parent, level, top, kind, name, cloud_bytes, device_bytes, cloud_file, device_file) AS (
-             SELECT local_item_id, local_parent_id, 1, local_item_id, kind, local_name, {first}
-               FROM items WHERE local_parent_id = ?1
-             UNION ALL
-             SELECT i.local_item_id, i.local_parent_id, b.level + 1, CASE WHEN b.level < ?2 THEN i.local_item_id ELSE b.top END,
-                    i.kind, i.local_name, {deeper}
-               FROM below b JOIN items i ON i.local_parent_id = b.id
-              WHERE b.kind = '{directory}' AND b.level < ?3)
-         SELECT top, max(CASE WHEN id = top THEN parent END), max(CASE WHEN id = top THEN level END),
-                max(CASE WHEN id = top THEN kind END), max(CASE WHEN id = top THEN name END),
-                sum(cloud_bytes), sum(device_bytes), sum(cloud_file), sum(device_file)
-           FROM below GROUP BY top ORDER BY 3, 1",
-        first = counted(""),
-        deeper = counted("i."),
-    )
+impl SmallestShown {
+    /// `share` of `whole`, what the directory asked takes.
+    fn of(whole: SpaceUsage, share: f64) -> Self {
+        let least = |bytes: u64| ((bytes as f64 * share).ceil() as u64).max(1);
+        SmallestShown { cloud_bytes: least(whole.cloud_bytes), device_bytes: least(whole.device_bytes) }
+    }
+
+    /// Whether an item of `usage` is an entry: it is big enough in the cloud or on this device.
+    fn is_shown(self, usage: SpaceUsage) -> bool {
+        usage.cloud_bytes >= self.cloud_bytes || usage.device_bytes >= self.device_bytes
+    }
 }
 
 impl ItemReader<'_> {
-    /// What the space below `directory` is made of, as `question` asks it: one statement over
-    /// the rows, then [`break_down`]. A directory with nothing below it, a file and an item that
-    /// is not there have no entries and nothing counted.
-    pub fn read_space_breakdown(&self, directory: LocalItemId, question: SpaceQuestion) -> Result<SpaceBreakdown, TreeError> {
-        let levels = question.levels.max(1);
-        let mut statement = self.conn().prepare_cached(&statement())?;
-        let read = statement.query_map(params![directory.as_i64(), levels, MAX_CHAIN as i64, question.block_size.max(1) as i64], |row| {
-            let number = |at: usize| -> rusqlite::Result<u64> { Ok(row.get::<_, Option<i64>>(at)?.unwrap_or(0).max(0) as u64) };
-            Ok(SpaceRow {
-                item: row.get(0)?,
-                parent: row.get(1)?,
-                level: row.get(2)?,
-                kind: ItemKind::decode(&row.get::<_, String>(3)?),
-                name: path_from(row.get_ref(4)?).to_string_lossy().into_owned(),
-                usage: SpaceUsage { cloud_bytes: number(5)?, device_bytes: number(6)?, cloud_files: number(7)?, device_files: number(8)? },
-            })
-        })?;
-        let rows = read.collect::<Result<Vec<_>, _>>()?;
-        Ok(break_down(rows, directory.as_i64(), question.smallest_share))
+    /// What the space below `directory` is made of, as `question` asks it: `usages` says what is
+    /// below each directory, and the rows of the directories shown, a level at a time, what is in
+    /// them. A directory with nothing below it, a file and an item that is not there have no
+    /// entries and nothing counted.
+    fn read_space_breakdown(&self, usages: &DirectoryUsages, directory: LocalItemId, question: SpaceQuestion) -> Result<SpaceBreakdown, TreeError> {
+        let usage = usages.find(directory);
+        let smallest = SmallestShown::of(usage, question.smallest_share);
+        let mut children = self.conn().prepare_cached(&format!("SELECT local_item_id, kind, local_name, {COUNTED_COLUMNS} FROM items WHERE local_parent_id = ?1"))?;
+        let mut entries = Vec::new();
+        // The directories whose rows are entries of the level, each with its own entry.
+        let mut directories = vec![(directory, None)];
+        for level in 1..=question.levels.clamp(1, MAX_CHAIN as u32) {
+            for (directory, parent) in std::mem::take(&mut directories) {
+                let (mut items, mut smaller) = (0, SpaceUsage::default());
+                let mut rows = children.query([directory.as_i64()])?;
+                while let Some(row) = rows.next()? {
+                    let item = LocalItemId::new(row.get(0)?);
+                    let (kind, usage) = match ItemKind::decode(&row.get::<_, String>(1)?) {
+                        ItemKind::File => (SpaceEntryKind::File, read_file_usage(row, 3, usages.block_size())?),
+                        ItemKind::Directory => (SpaceEntryKind::Directory, usages.find(item)),
+                    };
+                    if level > 1 && !smallest.is_shown(usage) {
+                        items += 1;
+                        smaller.add(usage);
+                        continue;
+                    }
+                    if kind == SpaceEntryKind::Directory {
+                        directories.push((item, Some(entries.len())));
+                    }
+                    entries.push(SpaceEntry { parent, name: path_from(row.get_ref(2)?).to_string_lossy().into_owned(), kind, usage });
+                }
+                if items > 0 {
+                    entries.push(SpaceEntry { parent, name: String::new(), kind: SpaceEntryKind::SmallerItems { items }, usage: smaller });
+                }
+            }
+            if directories.is_empty() {
+                break;
+            }
+        }
+        Ok(SpaceBreakdown { usage, entries })
     }
 }
 
-/// The breakdown of `directory` out of `rows`, parents first: each directory's usage is what is
-/// counted in it and below it; below the first level, an item smaller than `smallest_share` of
-/// the whole in the cloud and on this device both goes into its directory's smaller items, with
-/// whatever is below it.
-fn break_down(rows: Vec<SpaceRow>, directory: i64, smallest_share: f64) -> SpaceBreakdown {
-    let place_of: std::collections::HashMap<i64, usize> = rows.iter().enumerate().map(|(at, row)| (row.item, at)).collect();
-    let parents: Vec<Option<usize>> = rows.iter().map(|row| (row.parent != directory).then(|| place_of.get(&row.parent).copied()).flatten()).collect();
-    let mut usages: Vec<SpaceUsage> = rows.iter().map(|row| row.usage).collect();
-    for at in (0..rows.len()).rev() {
-        if let Some(parent) = parents[at] {
-            let usage = usages[at];
-            usages[parent].add(usage);
-        }
+impl TreeStore {
+    /// [`Store::read_space_breakdown`] on this connection, in one read transaction. The sums of
+    /// the directories are counted when the store changed since the last question, and kept for
+    /// the next: only by a connection that reads alone, whose [`data_version`](Self::data_version)
+    /// changes with every commit. One that writes is not told of its own.
+    fn read_space_breakdown(&mut self, path: &Path, question: SpaceQuestion) -> Result<Option<SpaceBreakdown>, TreeError> {
+        let block_size = question.block_size.max(1);
+        let kept = self.directory_usages.take();
+        let (usages, breakdown) = self.read_items(|reader| {
+            // The transaction's first read: the number is of the state all the others read.
+            let data_version = self.data_version()?;
+            let usages = match kept.filter(|kept| kept.is_counted_in(data_version, block_size)) {
+                Some(kept) => kept,
+                None => reader.read_directory_usages(data_version, block_size)?,
+            };
+            let item = reader.find_item_by_path(path)?;
+            let breakdown = item.map(|item| reader.read_space_breakdown(&usages, item.local_item_id, question)).transpose()?;
+            Ok((usages, breakdown))
+        })?;
+        self.directory_usages = self.conn.is_readonly(rusqlite::MAIN_DB)?.then_some(usages);
+        Ok(breakdown)
     }
-    let mut whole = SpaceUsage::default();
-    for (at, row) in rows.iter().enumerate() {
-        if row.level == 1 {
-            whole.add(usages[at]);
-        }
-    }
+}
 
-    let least = |bytes: u64| (bytes as f64 * smallest_share).ceil() as u64;
-    let (least_cloud, least_device) = (least(whole.cloud_bytes), least(whole.device_bytes));
-    let is_seen = |usage: &SpaceUsage| (usage.cloud_bytes > 0 && usage.cloud_bytes >= least_cloud) || (usage.device_bytes > 0 && usage.device_bytes >= least_device);
-
-    let mut new_place: Vec<Option<usize>> = vec![None; rows.len()];
-    let mut entries = Vec::new();
-    // The smaller items of a kept entry (or of the directory asked, `None`), by that entry.
-    let mut smaller: Vec<(Option<usize>, u64, SpaceUsage)> = Vec::new();
-    let mut smaller_of: std::collections::HashMap<Option<usize>, usize> = std::collections::HashMap::new();
-    for (at, row) in rows.into_iter().enumerate() {
-        let parent = match parents[at] {
-            None => None,
-            Some(parent) => match new_place[parent] {
-                Some(kept) => Some(kept),
-                // Its directory went into smaller items, and it with it.
-                None => continue,
-            },
-        };
-        if row.level > 1 && !is_seen(&usages[at]) {
-            let place = *smaller_of.entry(parent).or_insert_with(|| {
-                smaller.push((parent, 0, SpaceUsage::default()));
-                smaller.len() - 1
-            });
-            let (_, items, usage) = &mut smaller[place];
-            *items += 1;
-            usage.add(usages[at]);
-            continue;
-        }
-        new_place[at] = Some(entries.len());
-        let kind = match row.kind {
-            ItemKind::File => SpaceEntryKind::File,
-            ItemKind::Directory => SpaceEntryKind::Directory,
-        };
-        entries.push(SpaceEntry { parent, name: row.name, kind, usage: usages[at] });
+impl Store {
+    /// What the space below the item the folder shows at `path`, relative to the root, is made
+    /// of; `None` for a name the folder does not show. The first question and the first after a
+    /// change of the store go over every row, so it is read on a read-only connection of its own:
+    /// the plan's reads and the bus's other questions do not wait for it.
+    pub async fn read_space_breakdown(&self, path: PathBuf, question: SpaceQuestion) -> Result<Option<SpaceBreakdown>, TreeError> {
+        self.call_space_reading_connection(move |store: &mut TreeStore| store.read_space_breakdown(&path, question)).await
     }
-    for (parent, items, usage) in smaller {
-        entries.push(SpaceEntry { parent, name: String::new(), kind: SpaceEntryKind::SmallerItems { items }, usage });
-    }
-    SpaceBreakdown { usage: whole, entries }
 }
 
 #[cfg(test)]

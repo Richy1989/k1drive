@@ -145,19 +145,14 @@ impl ItemFilesInterface {
     }
 
     /// `Files.SpaceBreakdown` of `path`, a full path: what the space below the item the folder
-    /// shows there is made of (`ItemReader::read_space_breakdown`), down to `levels` levels,
-    /// read on the store's reading connection, never the mount's, with the block of the backing
-    /// directory's filesystem. `OutsideFolder` for a path that is not below the folder,
+    /// shows there is made of (`Store::read_space_breakdown`), down to `levels` levels, read on a
+    /// connection of its own, with the block of the backing directory's filesystem. `OutsideFolder` for a path that is not below the folder,
     /// `NotInCloud` for a name the folder does not show; the folder itself is its root.
     pub(crate) async fn break_down_space(&self, path: &Path, levels: u32, smallest_share: f64) -> Result<SpaceBreakdown, FilesRefusal> {
         let relative = path.strip_prefix(&self.folder).map(Path::to_owned).map_err(|_| FilesRefusal::OutsideFolder(path.to_owned()))?;
         let space = self.backing_directory.measure_space().map_err(|e| FilesRefusal::Io(format!("reading the filesystem of the folder's files: {e}")))?;
         let question = SpaceQuestion { levels, smallest_share, block_size: space.f_frsize as u64 };
-        let read = self.store.read_items(move |reader| match reader.find_item_by_path(&relative)? {
-            Some(item) => reader.read_space_breakdown(item.local_item_id, question).map(Some),
-            None => Ok(None),
-        });
-        read.await.map_err(to_refusal)?.ok_or(FilesRefusal::NotInCloud)
+        self.store.read_space_breakdown(relative, question).await.map_err(to_refusal)?.ok_or(FilesRefusal::NotInCloud)
     }
 
     /// The files the folder shows below `directory`, after the file `after`, a part at a

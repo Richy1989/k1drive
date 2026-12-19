@@ -137,6 +137,9 @@ pub struct TreeStore {
     /// Who is told of the directories whose count below turned to or from 0
     /// ([`TreeStore::watch_counts_below`]); `None` until one is given.
     counts_below_watcher: Option<CountsBelowWatcher>,
+    /// What is below each directory, as this connection last counted it: kept by the one that
+    /// reads the space, `None` in every other.
+    directory_usages: Option<item_store::DirectoryUsages>,
 }
 
 impl TreeStore {

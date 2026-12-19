@@ -2,13 +2,13 @@
 //! plan's own reading.
 
 use super::*;
-use crate::item_store::tests::listed_drive::{listed_file, listed_shortcut, store_with_listed_root, write_listing_of_changes};
-use crate::item_store::tests::shown_items::{bound, show_listed_file};
+use crate::item_store::tests::listed_drive::{in_other_drive, listed_file, listed_shortcut, other_reference, store_with_listed_root, write_listing_of_changes};
+use crate::item_store::tests::shown_items::{assert_rules_hold, bound, listed_content, show, show_listed_file};
 use crate::item_store::tests::shared_folder::SharedFolder;
 use crate::item_store::tests::{make_file, place};
 use crate::model::{ChangePageEnd, LocalVersionChange};
 use crate::sync_plan::make_temporary_name;
-use crate::{FactStanding, FolderStep, CloudStep, ListingRoot, Refusal, RefusedVersion, SyncStep, TreeStore};
+use crate::{ConfirmedItem, FactStanding, FolderStep, CloudStep, ListingRoot, Refusal, RefusedVersion, StepCommitOutcome, SyncStep, TreeStore};
 
 #[test]
 fn each_case_of_a_reading_is_enough_or_reads_more() {
@@ -186,4 +186,68 @@ fn the_removals_the_person_confirmed_are_given_to_the_plan() {
     assert_eq!(wait, Some(WaitReason::User(Reason::RemovalNotConfirmed)));
     assert_eq!(shared.store.item_store().confirm_removals(shared.shortcut).unwrap(), 1);
     assert!(matches!(step_of(&plan(&mut shared.store, &facts()), file), Some(SyncStep::Cloud(CloudStep::SendFileRemoval { .. }))));
+}
+
+/// The shared folder of the fixture with the owner's directory `B` in it, shown with the file `C`,
+/// and then a shortcut to `B` itself, shown in the root, whose first listing named `C`: the rows
+/// of `B`, of `C` and of the new shortcut. The first shortcut's later listing is one of changes.
+fn shared_folder_with_a_shortcut_into_it() -> (SharedFolder, [LocalItemId; 3]) {
+    let mut shared = SharedFolder::listed();
+    let directory = shared.show_directory("B", "T", "b");
+    let file = shared.show_file("C", "B", "c");
+    write_listing_of_changes(&mut shared.store, &[listed_shortcut("S2", "R", "inner", "B")]);
+    let inner = show(&mut shared.store, "S2");
+    let in_folder = [in_other_drive(listed_file("C", "B", "c", (3, "h-C"), "e-C"))];
+    let listing = shared.store.item_store().begin_full_listing(ListingRoot::Shortcut(inner)).unwrap();
+    shared.store.item_store().write_listed_changes(listing.id, &in_folder, listing.began_at_count, &ChangePageEnd::UpToDate("inner-link".into())).unwrap();
+    shared.list(&in_folder);
+    (shared, [directory, file, inner])
+}
+
+/// What is made in the new shortcut is sent into its target, and once confirmed it is in the new
+/// shortcut, where the folder shows it: not in the directory the target had in the first one.
+#[test]
+fn a_file_made_in_a_shortcut_to_a_folder_shown_before_is_confirmed_in_that_shortcut() {
+    let (mut shared, [_, _, inner]) = shared_folder_with_a_shortcut_into_it();
+    let file = make_file(&mut shared.store, inner, "new.txt");
+    let Some(SyncStep::Cloud(CloudStep::SendNewFile { item, parent, name, .. })) = step_of(&plan(&mut shared.store, &facts()), file) else { panic!("the file is not sent") };
+    assert_eq!(parent, other_reference("B"));
+    let made = ConfirmedItem { web_link_extension: None, item: other_reference("N"), parent: other_reference("B"), name: name.clone(), content: Some(listed_content("h-N")), item_tag: "e-N".into() };
+    assert_eq!(shared.store.item_store().commit_send_new_file(&item, &parent, &name, &made, None).unwrap(), StepCommitOutcome::Written);
+    let row = shared.row(file);
+    let in_inner = Some(place(inner, "new.txt"));
+    assert_eq!((row.cloud.and_then(|cloud| cloud.place), row.synced_place), (in_inner.clone(), in_inner));
+}
+
+/// The directory the target had in the first shortcut is taken off the folder, and what was in
+/// it goes to the new shortcut. Removed here before the plan did it, it is no removal of the
+/// owner's folder: nothing is asked, and no answer sends one.
+#[test]
+fn the_directory_a_new_shortcuts_target_had_is_no_removal_of_the_owners_folder() {
+    let (mut shared, [directory, file, inner]) = shared_folder_with_a_shortcut_into_it();
+    let Some(SyncStep::Folder(FolderStep::MoveItem { item, .. })) = step_of(&plan(&mut shared.store, &facts()), file) else { panic!("{:?}", plan(&mut shared.store, &facts()).plan) };
+    assert_eq!(shared.store.item_store().commit_move_item(&item, false, None).unwrap(), StepCommitOutcome::Written);
+    assert_eq!(shared.row(file).local.and_then(|local| local.place), Some(place(inner, "c")));
+    assert!(matches!(step_of(&plan(&mut shared.store, &facts()), directory), Some(SyncStep::Folder(_))), "taken off the folder: {:?}", plan(&mut shared.store, &facts()).plan);
+
+    shared.remove(directory);
+    assert_eq!(shared.store.item_store().reader().list_removals_to_confirm().unwrap(), []);
+    assert_eq!(shared.store.item_store().confirm_removals(shared.shortcut).unwrap(), 0);
+    let steps = plan(&mut shared.store, &facts()).plan.steps;
+    assert!(!steps.iter().any(|step| matches!(step, SyncStep::Cloud(_))), "{steps:?}");
+    assert_rules_hold(&mut shared.store);
+}
+
+/// The same directory removed here before the shortcut came, and asked about: the question goes
+/// with it.
+#[test]
+fn a_removal_that_waits_is_asked_no_more_once_a_shortcut_to_the_folder_comes() {
+    let mut shared = SharedFolder::listed();
+    let directory = shared.show_directory("B", "T", "b");
+    shared.remove(directory);
+    assert_eq!(shared.store.item_store().reader().list_removals_to_confirm().unwrap().len(), 1);
+    write_listing_of_changes(&mut shared.store, &[listed_shortcut("S2", "R", "inner", "B")]);
+    assert_eq!(shared.store.item_store().reader().list_removals_to_confirm().unwrap(), []);
+    let steps = plan(&mut shared.store, &facts()).plan.steps;
+    assert!(!steps.iter().any(|step| matches!(step, SyncStep::Cloud(_))), "{steps:?}");
 }

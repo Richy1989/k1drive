@@ -12,23 +12,53 @@
 // test: a_removal_of_the_owners_item_waits_until_it_is_confirmed
 // test: a_file_replaced_by_another_file_is_removed_without_asking
 // test: a_directory_waits_while_anything_removed_with_it_is_not_confirmed
-// test: a_file_is_replaced_by_a_file_shown_under_its_name_and_by_nothing_else
+// test: the_case_of_an_owners_item_is_said_by_its_kind_the_answer_and_what_has_its_name
 
 use crate::model::{Item, ItemKind};
 
 /// A removal made here, as its sending is decided.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct SharedRemovalCase {
-    /// The item is listed by a shortcut's root: it is in the drive of the folder's owner. False
-    /// for a shortcut's own row, which is the account's.
-    pub(crate) is_in_shared_folder: bool,
-    /// The person said that this removal is sent
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SharedRemovalCase {
+    /// The item is of the account's own drive, as a shortcut's own row is. An item of a shared
+    /// folder that was not removed here is given as one: nobody is asked about it.
+    OfAccount,
+    /// A file of a shared folder, whose removal the person confirmed
     /// ([`ItemMemory::is_removal_confirmed`](crate::ItemMemory::is_removal_confirmed)).
-    pub(crate) is_confirmed: bool,
-    /// Another file has the removed file's place here ([`is_file_replaced`]).
-    pub(crate) is_replaced: bool,
-    /// Of a directory: something removed here with it waits for the answer by itself.
-    pub(crate) has_unconfirmed_below: bool,
+    FileConfirmed,
+    /// A file of a shared folder that another file replaced: the folder shows a file under its
+    /// name, as the cloud compares names, in the directory it was in here.
+    FileReplaced,
+    /// Any other file of a shared folder.
+    FileNotConfirmed,
+    /// A directory of a shared folder, whose removal and that of all that was removed with it the
+    /// person confirmed.
+    DirectoryConfirmed,
+    /// A directory of a shared folder, with it or something removed with it not confirmed.
+    DirectoryNotConfirmed,
+}
+
+impl SharedRemovalCase {
+    /// The case of `removed`, an item of a shared folder that was removed here, by itself:
+    /// `is_confirmed`, whether the person confirmed its removal; `shown_with_its_name`, what the
+    /// folder shows under its name, as the cloud compares names, in the directory it was in here.
+    pub(crate) fn of_owners_item<'a>(removed: &Item, is_confirmed: bool, mut shown_with_its_name: impl Iterator<Item = &'a Item>) -> Self {
+        match removed.kind {
+            ItemKind::File if is_confirmed => Self::FileConfirmed,
+            ItemKind::File if shown_with_its_name.any(|shown| shown.kind == ItemKind::File) => Self::FileReplaced,
+            ItemKind::File => Self::FileNotConfirmed,
+            ItemKind::Directory if is_confirmed => Self::DirectoryConfirmed,
+            ItemKind::Directory => Self::DirectoryNotConfirmed,
+        }
+    }
+
+    /// The case of a directory once something removed here with it was found to wait for the
+    /// answer by itself: the owner may have moved it into the directory since the answer.
+    pub(crate) fn with_unconfirmed_below(self) -> Self {
+        match self {
+            Self::DirectoryConfirmed => Self::DirectoryNotConfirmed,
+            Self::OfAccount | Self::FileConfirmed | Self::FileReplaced | Self::FileNotConfirmed | Self::DirectoryNotConfirmed => self,
+        }
+    }
 }
 
 /// What becomes of a removal made here.
@@ -40,20 +70,14 @@ pub(crate) enum SharedRemoval {
     WaitsForAnswer,
 }
 
-/// What becomes of the removal of `case`. The first that holds:
-///
-/// - an item of the account's own drive: sent;
-/// - a directory with something removed with it that waits for the answer: it waits too. Its
-///   removal would take that item, which the owner may have moved into it since the answer;
-/// - confirmed, or a file replaced by another: sent. Whoever saves a file over another meant
-///   the other to go, and the new one could not have the name in the cloud before it;
-/// - otherwise it waits for the answer.
+/// What becomes of the removal of `case`. Sent: of an item of the account's own drive; one the
+/// person confirmed, of a directory with all that was removed with it, which its removal takes;
+/// and of a file replaced by another: whoever saves a file over another meant the other to go, and
+/// the new one could not have the name in the cloud before it. Any other waits for the answer.
 pub(crate) fn decide_shared_removal(case: SharedRemovalCase) -> SharedRemoval {
     match case {
-        SharedRemovalCase { is_in_shared_folder: false, .. } => SharedRemoval::IsSent,
-        SharedRemovalCase { has_unconfirmed_below: true, .. } => SharedRemoval::WaitsForAnswer,
-        SharedRemovalCase { is_confirmed: true, .. } | SharedRemovalCase { is_replaced: true, .. } => SharedRemoval::IsSent,
-        SharedRemovalCase { .. } => SharedRemoval::WaitsForAnswer,
+        SharedRemovalCase::OfAccount | SharedRemovalCase::FileConfirmed | SharedRemovalCase::FileReplaced | SharedRemovalCase::DirectoryConfirmed => SharedRemoval::IsSent,
+        SharedRemovalCase::FileNotConfirmed | SharedRemovalCase::DirectoryNotConfirmed => SharedRemoval::WaitsForAnswer,
     }
 }
 
@@ -61,13 +85,6 @@ pub(crate) fn decide_shared_removal(case: SharedRemovalCase) -> SharedRemoval {
 /// sides agreed on a place of it.
 pub(crate) fn is_removed_here(item: &Item) -> bool {
     item.local.is_none() && item.cloud.is_some() && item.synced_place.is_some()
-}
-
-/// Whether the file `removed` was replaced by another: `shown_with_its_name`, what the folder
-/// shows under its name, as the cloud compares names, in the directory it was in here, has a
-/// file among it.
-pub(crate) fn is_file_replaced<'a>(removed: &Item, mut shown_with_its_name: impl Iterator<Item = &'a Item>) -> bool {
-    removed.kind == ItemKind::File && shown_with_its_name.any(|shown| shown.kind == ItemKind::File)
 }
 
 #[cfg(test)]

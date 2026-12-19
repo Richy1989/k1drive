@@ -340,7 +340,7 @@ The decisions, each a function of typed cases with a test per case:
   `FirstListingNotEnded` is the store's: the shortcut has no change cursor yet.
 - `decide_shared_removal(case) -> SharedRemoval` in the plan: whether a removal made in a shared
   folder is sent or waits for the person's answer (§3.11).
-- `decide_rename_across(is_shortcut, source, target) -> RenameAcross`: a rename the mount answers
+- `decide_rename_across(renamed, source, target) -> RenameAcross`: a rename the mount answers
   `EXDEV`, or `EPERM` for a shortcut (§3.5).
 - `decide_item_writability(folder's mode, listing root, unwritable shortcuts) -> AccessMode` for
   `EROFS` (§3.6), with `is_shortcut_writable(state)`.
@@ -374,7 +374,12 @@ The mount, its node ids, pins, the plan and the bus need no second store.
   its folder at its own place, and the outer folder's listing writes nothing of it (Windows refuses
   that case [R9]; here it simply works). So does a shortcut to a folder inside another shortcut's:
   the outer listing leaves that folder, and what is in it, to the inner one (the page's
-  `is_other_shortcuts`), so no two listings move an item between them.
+  `is_other_shortcuts`), so no two listings move an item between them. Where the outer listing
+  wrote that folder before its shortcut came, the page that writes the shortcut's row takes it over
+  (`give_target_to_shortcut`): the folder's row has no cloud version from then on, and what is in
+  it is in the shortcut. The plan then moves what is shown of it there, its downloads with it, and
+  takes the old directory away; an answer for that directory's removal is asked no more. A folder
+  of the account's own drive stays where the account has it, whoever has a shortcut to it.
 - **`shortcut_listings`**: per shortcut row, its listing under way (id, kind, the count it began at,
   the next page's cursor) and its change cursor, deleted with the row. The account's own stay in
   `meta`. Listing ids come from one count, so the full listing mark on a row stays one column.
@@ -603,13 +608,15 @@ one fact, that the person answered Delete.
   5. a directory, it and all that was removed with it confirmed: sent;
   6. a directory with anything not confirmed: waits. An item the owner moved into it after the
      answer is never removed by that answer.
+
+  `SharedRemovalCase` has a case for each.
 - A directory that waits holds nothing below it (`wait_for_removals_of_directories`): each item
   below waits for the answer itself, so each is in the queue with the reason and the count is right.
   Below a shortcut that was removed, everything waits for the shortcut, and nothing is asked.
-- `decide_rename_across(is_shortcut, source, target) -> RenameAcross { Within, CopiedByProgram,
-  Refused }` in `shortcut_writability`: one root, it goes on; a file or an ordinary directory across
-  roots, `EXDEV` (F312); a shortcut's own directory across roots, `EPERM`. `mv` and Dolphin then say
-  so and copy nothing.
+- `decide_rename_across(renamed, source, target)` in `shortcut_writability`, answering
+  `RenameAcross { Within, CopiedByProgram, Refused }` for `RenamedItem { Shortcut, DirectoryOrFile }`:
+  one root, it goes on; a file or an ordinary directory across roots, `EXDEV` (F312); a shortcut's
+  own directory across roots, `EPERM`. `mv` and Dolphin then say so and copy nothing.
 - `decide_remove`: the directory of a shortcut is removed also when the shared folder holds what
   the folder cannot show (F299 is for directories whose removal takes that with it; a shortcut's
   takes nothing). Without it, such a folder could never be moved out.
@@ -711,7 +718,7 @@ schema 36, which no release has.
 - **`k1drive-tree`**: a shortcut's pages land below its row; the target's own entry writes no
   place, its removal clears what is below; an entry of another drive is refused; each full
   listing's end takes only its own root's unseen rows; a shortcut inside a shared folder shows
-  once; the migration 35 → 36; the plan sends into a shortcut's target, holds what is below a held
+  once, and one that comes to a folder listed already takes it over; the migration 35 → 36; the plan sends into a shortcut's target, holds what is below a held
   shortcut, and faults on a move across drives; the removal of a shortcut's row (§9, question 2).
 - **`k1drived`**: a shortcut opens its target's drive before any row of it; each decision of §3.2
   per case; a `403` per consent (`not-granted`, `Unreachable`); the

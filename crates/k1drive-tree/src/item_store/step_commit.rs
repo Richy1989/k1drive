@@ -426,11 +426,12 @@ fn is_directory_removal_as_planned(conn: &Connection, item: &ItemVersions, below
 
 /// The directory that has the binding `directory`, when a row has it and says the cloud has
 /// the directory: nothing is confirmed to be in a directory the cloud removed meanwhile. A
-/// shared folder has no row of its own: with no row bound to it, `directory` is the row of the
-/// shortcut whose target it is (`docs/design/shared-folders.md` §3.3).
+/// shared folder has no such row: `directory` is then the row of the shortcut whose target it is
+/// (`docs/design/shared-folders.md` §3.3), also while the directory it had in another shared
+/// folder, which the cloud has there no more as the rows say, still stands here.
 fn find_bound_directory(conn: &Connection, directory: &CloudItemReference) -> Result<Option<LocalItemId>, TreeError> {
-    if let Some(row) = find_bound_item(conn, directory)? {
-        return Ok(Some(row).filter(|row| row.kind == ItemKind::Directory && row.cloud.is_some()).map(|row| row.local_item_id));
+    if let Some(row) = find_bound_item(conn, directory)?.filter(|row| row.cloud.is_some()) {
+        return Ok((row.kind == ItemKind::Directory).then_some(row.local_item_id));
     }
     Ok(list_shortcuts(conn)?.into_iter().find(|shortcut| shortcut.target == *directory).map(|shortcut| shortcut.shortcut))
 }

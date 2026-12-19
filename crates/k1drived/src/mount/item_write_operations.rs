@@ -76,7 +76,7 @@ use super::mount_take_down::MountTakeDown;
 use super::place_changes::{PlaceChanges, PlaceRefusal};
 use super::read_connections::ReadConnections;
 use super::recorded_place_changes::{CommitRefusal, DiskChange, RecordedPlaceChange, RecordedPlaceChanges, RowsCommit};
-use super::shortcut_writability::{decide_item_writability, decide_rename_across, RenameAcross};
+use super::shortcut_writability::{decide_item_writability, decide_rename_across, RenameAcross, RenamedItem};
 use super::upload_rules::UploadRules;
 use crate::status::report::Report;
 use crate::sync_parts::running_steps::RunningSteps;
@@ -347,13 +347,16 @@ impl ItemWriteOperations {
     /// a shortcut that takes no change. All is read in one job, through the writer.
     fn check_rename_roots(&self, directory: LocalItemId, name: &OsStr, new_directory: LocalItemId) -> Result<(), Errno> {
         let name = name.to_owned();
-        let (is_shortcut, source, target) = self.run_store_job("the folders of a rename could not be read", move |store| {
+        let (renamed, source, target) = self.run_store_job("the folders of a rename could not be read", move |store| {
             let items = store.item_store();
             let reader = items.reader();
-            let is_shortcut = reader.find_item_at(directory, &name)?.is_some_and(|moved| moved.shortcut_target.is_some());
-            Ok((is_shortcut, reader.find_listing_root_within(directory)?, reader.find_listing_root_within(new_directory)?))
+            let renamed = match reader.find_item_at(directory, &name)?.and_then(|row| row.shortcut_target) {
+                Some(_) => RenamedItem::Shortcut,
+                None => RenamedItem::DirectoryOrFile,
+            };
+            Ok((renamed, reader.find_listing_root_within(directory)?, reader.find_listing_root_within(new_directory)?))
         })?;
-        match decide_rename_across(is_shortcut, source, target) {
+        match decide_rename_across(renamed, source, target) {
             RenameAcross::Within => self.check_root_writable(|| Ok(source)),
             RenameAcross::CopiedByProgram => Err(Errno::EXDEV),
             RenameAcross::Refused => Err(Errno::EPERM),

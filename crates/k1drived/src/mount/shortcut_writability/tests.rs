@@ -22,12 +22,12 @@ fn a_rename_between_two_roots_is_copied_by_the_program_and_of_a_shortcut_refused
     let (one, other) = (ListingRoot::Shortcut(LocalItemId::new(7)), ListingRoot::Shortcut(LocalItemId::new(8)));
     let drive = ListingRoot::Drive;
     for (source, target) in [(drive, drive), (one, one)] {
-        for is_shortcut in [false, true] {
-            assert_eq!(decide_rename_across(is_shortcut, source, target), RenameAcross::Within, "{source:?} to {target:?}");
+        for renamed in [RenamedItem::DirectoryOrFile, RenamedItem::Shortcut] {
+            assert_eq!(decide_rename_across(renamed, source, target), RenameAcross::Within, "{renamed:?}, {source:?} to {target:?}");
         }
     }
     for (source, target) in [(drive, one), (one, drive), (one, other)] {
-        assert_eq!(decide_rename_across(false, source, target), RenameAcross::CopiedByProgram, "{source:?} to {target:?}");
-        assert_eq!(decide_rename_across(true, source, target), RenameAcross::Refused, "{source:?} to {target:?}");
+        assert_eq!(decide_rename_across(RenamedItem::DirectoryOrFile, source, target), RenameAcross::CopiedByProgram, "{source:?} to {target:?}");
+        assert_eq!(decide_rename_across(RenamedItem::Shortcut, source, target), RenameAcross::Refused, "{source:?} to {target:?}");
     }
 }

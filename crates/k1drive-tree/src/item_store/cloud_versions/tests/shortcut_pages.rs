@@ -4,7 +4,7 @@
 
 use crate::item_store::tests::listed_drive::{in_other_drive, listed_directory, listed_file, listed_gone, listed_root, listed_shortcut, other_reference, store_with_listed_root, write_listing_of_changes};
 use crate::item_store::tests::shown_items::{assert_rules_hold, bound, row};
-use crate::model::{ChangePageEnd, CloudChange, Item, ItemPlace, LocalItemId};
+use crate::model::{ChangePageEnd, CloudChange, CloudItemState, Item, ItemPlace, LocalItemId};
 use crate::{ListedChangeOutcome, ListedChangeRefusal, ListingRoot, TreeStore};
 
 const ROOT: LocalItemId = LocalItemId::ROOT;
@@ -172,4 +172,41 @@ fn a_folder_inside_a_shared_folder_with_a_shortcut_of_its_own_is_listed_by_that_
     assert_eq!(cloud_place(&mut store, "B"), None, "the folder of the second shortcut has no row of its own");
     assert_eq!(cloud_place(&mut store, "A"), Some(ItemPlace { parent_local_item_id: outer, name: "a".into() }));
     assert_rules_hold(&mut store);
+}
+
+/// A shortcut to `B` that comes when the first shortcut's listings wrote `B` and what is in it
+/// already: `B` has no version at its old place from then on, what is in it is in the new
+/// shortcut, and the first's next listings, of changes alone, bring nothing of it back.
+#[test]
+fn a_folder_listed_already_is_given_to_the_shortcut_that_comes_to_it() {
+    let (mut store, outer) = store_with_listed_shortcut();
+    let directory = other_row(&mut store, "B").unwrap().local_item_id;
+    write_listing_of_changes(&mut store, &[listed_shortcut("S2", "R", "inner", "B")]);
+    let inner = bound(&mut store, "S2").local_item_id;
+    let in_inner = Some(ItemPlace { parent_local_item_id: inner, name: "c".into() });
+    assert_eq!(cloud_place(&mut store, "B"), None, "the target of a shortcut has no version of its own");
+    assert_eq!(cloud_place(&mut store, "C"), in_inner, "before the new shortcut's first listing");
+    assert_rules_hold(&mut store);
+
+    let outer_page = [in_other_drive(listed_directory("B", "T", "b", "e-B2")), in_other_drive(listed_file("C", "B", "c", (3, "h-c"), "e-C"))];
+    write_listing(&mut store, ListingRoot::Shortcut(outer), false, &outer_page, "folder-link-2");
+    write_listing(&mut store, ListingRoot::Shortcut(inner), true, &outer_page, "inner-link");
+    write_listing(&mut store, ListingRoot::Shortcut(outer), false, &outer_page, "folder-link-3");
+    assert_eq!((cloud_place(&mut store, "B"), cloud_place(&mut store, "C")), (None, in_inner));
+    assert_eq!(store.item_store().find_item(directory).unwrap(), None, "never shown here, its row goes");
+    assert_rules_hold(&mut store);
+}
+
+/// A shortcut in somebody's shared folder may point back into the account's own drive: the
+/// account's folder stays where the account has it.
+#[test]
+fn a_folder_of_the_accounts_own_drive_is_not_given_to_a_shortcut_to_it() {
+    let (mut store, shortcut) = store_with_listed_shortcut();
+    write_listing_of_changes(&mut store, &[listed_directory("P", "R", "mine", "e-P"), listed_file("G", "P", "g", (3, "h-g"), "e-G")]);
+    let own = bound(&mut store, "P");
+    let CloudChange::Present(state) = in_other_drive(listed_shortcut("S3", "T", "back", "unused")) else { unreachable!() };
+    let back = CloudChange::Present(CloudItemState { shortcut_target: own.cloud_item.clone(), ..state });
+    write_listing(&mut store, ListingRoot::Shortcut(shortcut), false, &[back], "folder-link-2");
+    assert_eq!(bound(&mut store, "P").cloud, own.cloud);
+    assert_eq!(bound(&mut store, "G").cloud.unwrap().place, Some(ItemPlace { parent_local_item_id: own.local_item_id, name: "g".into() }));
 }

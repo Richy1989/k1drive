@@ -29,6 +29,15 @@ pub(super) fn decide_item_writability(folder: AccessMode, root: ListingRoot, unw
     }
 }
 
+/// What is renamed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RenamedItem {
+    /// The directory of a shortcut itself.
+    Shortcut,
+    /// Any other directory, or a file.
+    DirectoryOrFile,
+}
+
 /// What a rename is between the listing roots it goes from and to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum RenameAcross {
@@ -40,13 +49,13 @@ pub(super) enum RenameAcross {
     Refused,
 }
 
-/// What a rename of an item, a shortcut's own directory when `is_shortcut`, from a directory
-/// whose content is in `source` into one whose content is in `target` is. Pure.
-pub(super) fn decide_rename_across(is_shortcut: bool, source: ListingRoot, target: ListingRoot) -> RenameAcross {
-    match (source == target, is_shortcut) {
-        (true, _) => RenameAcross::Within,
-        (false, true) => RenameAcross::Refused,
-        (false, false) => RenameAcross::CopiedByProgram,
+/// What a rename of `renamed` is, from a directory whose content is in `source` into one whose
+/// content is in `target`. Pure.
+pub(super) fn decide_rename_across(renamed: RenamedItem, source: ListingRoot, target: ListingRoot) -> RenameAcross {
+    match renamed {
+        _ if source == target => RenameAcross::Within,
+        RenamedItem::Shortcut => RenameAcross::Refused,
+        RenamedItem::DirectoryOrFile => RenameAcross::CopiedByProgram,
     }
 }
 

@@ -6,7 +6,7 @@
 # changes, beside a change made here; a change that waits while its folder is view only, not
 # reachable or its owner's drive full; what is removed in one, which waits for the person's answer
 # or for the folder itself to go, as it does when it is moved out; a shortcut moved, within the
-# account's files alone; and a shortcut removed here or on the web, which removes the shortcut and
+# account's files alone, and one that comes to a folder inside another's; and a shortcut removed here or on the web, which removes the shortcut and
 # nothing that is shared, and one into a SharePoint library, which is not synced.
 # Sourced by guest.sh; each scenario has a folder of its own (scenario_folder.sh).
 #
@@ -517,6 +517,46 @@ file_replaced_in_a_shared_folder_goes_unasked_and_a_shortcut_stays_in_the_accoun
     check_sent
 }
 
+# A shortcut that comes to a folder inside another shared folder, which the folder shows already:
+# that folder is shown at its own shortcut from then on and nowhere else, with what was downloaded
+# of it; what is made there goes into it; and removed here, it is the shortcut that goes.
+shortcut_to_a_folder_inside_a_shared_one_takes_it_over_and_removes_nothing() {
+    begin_folder
+    seed_shared_folder write
+    onedrive drive d2 folder B T sub > /dev/null
+    printf 'in the inner folder' > "$SRC/seed-C"
+    onedrive drive d2 file C B c.txt "$SRC/seed-C" > /dev/null
+    register_folder
+    wait_for 20 folder_has Trips/sub/c.txt
+    check_folder_holds Trips/sub/c.txt 'in the inner folder'
+    check_state Trips/sub/c.txt hydrated
+    local downloads
+    downloads=$(onedrive count GET drives/d2/dl/C)
+    # The outer folder's next listing is one of changes.
+    onedrive drive d2 file Y T y.txt "$SRC/seed-X" > /dev/null
+    check_after_refresh 30 "what Ann adds arrives" folder_has Trips/y.txt
+
+    onedrive shortcut S2 R Inner d2 B > /dev/null
+    check_after_refresh 30 "the inner folder is shown at its own shortcut" folder_has Inner/c.txt
+    check_after_refresh 30 "and not in the other any more" folder_lacks Trips/sub
+    check_folder_holds Inner/c.txt 'in the inner folder'
+    check "what was downloaded of it is not downloaded again" "$(onedrive count GET drives/d2/dl/C)" "$downloads"
+    check "nothing waits for an answer" "$(daemon removals)" ""
+
+    user "printf 'made here' > Inner/new.txt"
+    check_within 30 "a file made there goes into the folder it is" shared_drive_holds Trips/sub/new.txt "$(expected 'made here')"
+    check_sent
+    daemon refresh > /dev/null
+    check "and stays where it was made" "$(listing)" "Inner Inner/c.txt Inner/new.txt Trips Trips/x.txt Trips/y.txt"
+
+    user "rm -r Inner"
+    check_within 30 "removed here, the shortcut goes" onedrive_lacks Inner
+    check_sent
+    check "nothing waits for an answer" "$(daemon removals)" ""
+    check "Ann's drive holds all of it" "$(onedrive drive d2 paths)" "Trips Trips/sub Trips/sub/c.txt Trips/sub/new.txt Trips/x.txt Trips/y.txt"
+    check "nothing was removed in it" "$(onedrive count DELETE drives/d2)" 0
+}
+
 # A shortcut into a SharePoint library: the folder shows nothing of it, and nothing is asked of
 # the library's drive.
 shortcut_into_a_library_is_not_synced() {
@@ -548,6 +588,7 @@ shared_folders() {
         shared_folder_moved_out_file_by_file_is_copied_and_stays_in_its_owners_drive \
         removals_in_a_shared_folder_wait_across_a_restart_for_their_answer \
         file_replaced_in_a_shared_folder_goes_unasked_and_a_shortcut_stays_in_the_accounts_files \
+        shortcut_to_a_folder_inside_a_shared_one_takes_it_over_and_removes_nothing \
         shortcut_removed_in_the_folder_goes_and_what_is_shared_stays \
         shortcut_removed_on_the_web_takes_the_folder_and_keeps_an_unsent_change \
         upload_into_a_shared_folder_cut_by_a_kill_goes_on_where_it_stood \

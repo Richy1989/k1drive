@@ -257,8 +257,8 @@ pub(crate) struct ItemCase<'a> {
     /// For a directory that was removed here: what the rows and the caller say of each item
     /// the cloud has below it, at any depth. What its removal is decided from.
     pub(crate) below_in_cloud: Vec<ItemBelowRemovedDirectory>,
-    /// For an item that was removed here: what says whether its removal is sent to the owner
-    /// of the folder it is in ([`shared_removal`](super::shared_removal)).
+    /// For an item that was removed here: the case in which its removal is sent to the owner of
+    /// the folder it is in, or waits ([`shared_removal`](super::shared_removal)).
     pub(crate) removal: SharedRemovalCase,
     pub(crate) sending: SendingConditions,
 }

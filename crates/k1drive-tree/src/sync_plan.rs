@@ -80,7 +80,7 @@ pub(crate) use conflict_copy_name::list_conflict_copy_names;
 pub use name_exchange::{make_temporary_name, TEMPORARY_NAME_PREFIX};
 pub(crate) use name_exchange::list_temporary_names;
 pub(crate) use removed_directory::{decide_directory_removal, is_directory_removed_here, BelowRemovedDirectoryFacts, DirectoryRemovalOutcome, ItemBelowRemovedDirectory};
-pub(crate) use shared_removal::{decide_shared_removal, is_file_replaced, is_removed_here, SharedRemoval, SharedRemovalCase};
+pub(crate) use shared_removal::{decide_shared_removal, is_removed_here, SharedRemoval, SharedRemovalCase};
 pub(crate) use side_change::is_same_content_but_for_time;
 pub(crate) use side_change::{compare_local_content, ContentChange};
 pub use shortcut_hold::ShortcutHold;
@@ -570,20 +570,15 @@ fn find_shortcut_hold(input: &SyncPlanInput, root: ListingRoot) -> Option<Shortc
     }
 }
 
-/// What says whether the removal of `item`, listed by `root`, is sent to the owner of a shared
-/// folder; but what is below a directory ([`describe_items`]).
+/// The case in which the removal of `item`, listed by `root`, is sent to the owner of a shared
+/// folder or waits; but for what is below a directory ([`describe_items`]).
 fn describe_removal(input: &SyncPlanInput, items: &PlanItems<'_>, item: &Item, root: ListingRoot) -> SharedRemovalCase {
-    let is_in_shared_folder = matches!(root, ListingRoot::Shortcut(_));
-    if !is_in_shared_folder || !is_removed_here(item) {
-        return SharedRemovalCase::default();
+    if root == ListingRoot::Drive || !is_removed_here(item) {
+        return SharedRemovalCase::OfAccount;
     }
     let shown_with_its_name = item.synced_place.as_ref().map(|place| items.list_shown_with_name(place.parent_local_item_id, &items.fold(&place.name))).unwrap_or_default();
-    SharedRemovalCase {
-        is_in_shared_folder,
-        is_confirmed: input.confirmed_removals.contains(&item.local_item_id),
-        is_replaced: is_file_replaced(item, shown_with_its_name.into_iter().filter_map(|shown| items.find(shown))),
-        has_unconfirmed_below: false,
-    }
+    let is_confirmed = input.confirmed_removals.contains(&item.local_item_id);
+    SharedRemovalCase::of_owners_item(item, is_confirmed, shown_with_its_name.into_iter().filter_map(|shown| items.find(shown)))
 }
 
 /// Every item of `input` as the plan decides on it ([`describe_item`]), and with a
@@ -595,7 +590,9 @@ fn describe_items<'a>(input: &'a SyncPlanInput, items: &PlanItems<'_>) -> Vec<It
     let not_confirmed: BTreeSet<LocalItemId> = cases.iter().filter(|case| decide_shared_removal(case.removal) == SharedRemoval::WaitsForAnswer).map(|case| case.item.local_item_id).collect();
     for case in &mut cases {
         case.below_in_cloud = below.remove(&case.item.local_item_id).unwrap_or_default();
-        case.removal.has_unconfirmed_below = case.below_in_cloud.iter().any(|below| matches!(below, ItemBelowRemovedDirectory::RemovedHere(item) if not_confirmed.contains(&item.local_item_id)));
+        if case.below_in_cloud.iter().any(|below| matches!(below, ItemBelowRemovedDirectory::RemovedHere(item) if not_confirmed.contains(&item.local_item_id))) {
+            case.removal = case.removal.with_unconfirmed_below();
+        }
     }
     cases
 }

@@ -32,7 +32,7 @@ use super::ItemStore;
 use crate::listing_root::{directory_of, ListingRoot};
 use crate::model::{Item, LocalItemId};
 use crate::step_memory::{confirm_removal, find_item_memory};
-use crate::sync_plan::{decide_shared_removal, is_file_replaced, ItemVersions, SharedRemoval, SharedRemovalCase};
+use crate::sync_plan::{decide_shared_removal, ItemVersions, SharedRemoval, SharedRemovalCase};
 use crate::{meta, FoldedName, TreeError};
 
 /// A removal made here that waits for the person's answer.
@@ -110,13 +110,8 @@ fn list_removals_to_confirm(conn: &Connection) -> Result<Vec<(LocalItemId, Item)
         };
         let Some(shortcut) = shortcut else { continue };
         let shown_with_its_name = list_children_with_folded_name(conn, place.parent_local_item_id, &FoldedName::of(&place.name, rule))?;
-        let case = SharedRemovalCase {
-            is_in_shared_folder: true,
-            is_confirmed: find_item_memory(conn, item.local_item_id)?.is_removal_confirmed,
-            is_replaced: is_file_replaced(&item, shown_with_its_name.iter()),
-            has_unconfirmed_below: false,
-        };
-        if decide_shared_removal(case) == SharedRemoval::WaitsForAnswer {
+        let is_confirmed = find_item_memory(conn, item.local_item_id)?.is_removal_confirmed;
+        if decide_shared_removal(SharedRemovalCase::of_owners_item(&item, is_confirmed, shown_with_its_name.iter())) == SharedRemoval::WaitsForAnswer {
             waiting.push((shortcut, item));
         }
     }

@@ -640,6 +640,13 @@ pub(super) fn list_left_below_in_cloud(conn: &Connection, directory: LocalItemId
     list_cloud_item_ids(conn, &sql, &[directory.as_i64(), left_after_count as i64])
 }
 
+/// What the rows say the cloud has in `directory` is in `other` from now on, under the names it
+/// has: one statement, whatever is in it. What is below follows its directory.
+pub(super) fn move_children_in_cloud(conn: &Connection, directory: LocalItemId, other: LocalItemId) -> Result<(), TreeError> {
+    conn.prepare_cached("UPDATE items SET cloud_parent_id = ?2 WHERE cloud_parent_id = ?1")?.execute([directory.as_i64(), other.as_i64()])?;
+    Ok(())
+}
+
 /// What the rows say the cloud has in `directory` and below it has no cloud version from
 /// now on, all of it: one statement, whatever is below.
 pub(super) fn clear_cloud_versions_below(conn: &Connection, directory: LocalItemId) -> Result<(), TreeError> {

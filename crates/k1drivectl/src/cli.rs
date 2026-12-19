@@ -42,7 +42,7 @@ pub(crate) enum Cmd {
         #[command(subcommand)]
         command: SettingsCmd,
     },
-    /// Sign an account that is signed out in again with its Microsoft or Google account
+    /// Sign an account that is signed out in again with its Microsoft, Google or Nextcloud account
     ///
     /// It adds no account: `account add` does. The sign-in page's address is
     /// printed; it is also opened in the browser with xdg-open, but only when stdout is a

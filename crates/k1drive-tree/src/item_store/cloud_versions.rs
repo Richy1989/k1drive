@@ -106,7 +106,7 @@ use std::ffi::OsString;
 use rusqlite::Transaction;
 
 use super::bindings::{bind_root, make_cloud_item};
-use super::item_row::{clear_cloud_version, clear_cloud_versions_below, clear_cloud_versions_unseen, delete_rows_of_binding_alone, find_bound_item, is_parent_here_or_agreed, list_left_below_in_cloud, set_cloud_item_tag, set_cloud_version, shown_cloud_version, CloudVersionFacts};
+use super::item_row::{clear_cloud_version, clear_cloud_versions_below, clear_cloud_versions_unseen, delete_rows_of_binding_alone, find_bound_item, is_parent_here_or_agreed, list_left_below_in_cloud, mark_seen_below, set_cloud_item_tag, set_cloud_version, shown_cloud_version, CloudVersionFacts};
 use super::{refuse, ItemStore};
 use crate::model::{ChangePageEnd, CloudChange, CloudItemId, CloudItemKind, CloudItemReference, CloudItemState, ContentVersion, DriveId, Item, ItemKind, ItemPlace, ItemVersion, LocalItemId};
 use crate::{meta, TreeError};
@@ -289,7 +289,10 @@ pub(crate) fn write_listed_changes(tx: &Transaction<'_>, listing: ListingId, cha
     // Of several changes of one item, the last counts.
     let mut last_change_of = HashMap::new();
     for (at, change) in changes.iter().enumerate() {
-        last_change_of.insert(change.item_id().as_str(), at);
+        // What is said of a directory's inside is no change of the directory.
+        if !matches!(change, CloudChange::Unread(_)) {
+            last_change_of.insert(change.item_id().as_str(), at);
+        }
     }
     let counted = || changes.iter().enumerate().filter(|(at, change)| last_change_of.get(change.item_id().as_str()) == Some(at));
     let mut outcomes = vec![ListedChangeOutcome::Written; changes.len()];
@@ -364,6 +367,16 @@ pub(crate) fn write_listed_changes(tx: &Transaction<'_>, listing: ListingId, cha
                 outdated_items.extend(left_below);
             }
             (ListedChangeOutcome::Refused(refusal), _) => tracing::warn!("that the listing says the item {item_id:?} is gone is not written: {refusal:?}"),
+        }
+    }
+
+    // Before the sweep of this page or a later one, which takes what was not seen.
+    if let Some(full_listing) = full_listing {
+        for change in changes {
+            let CloudChange::Unread(item_id) = change else { continue };
+            if let Some(row) = find_row(item_id.as_str())? {
+                mark_seen_below(tx, row.local_item_id, full_listing)?;
+            }
         }
     }
 

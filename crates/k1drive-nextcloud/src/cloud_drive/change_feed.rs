@@ -8,7 +8,13 @@
 //! The drive changes while it is read. After a pass the root's tag is read again: one that moved
 //! begins another pass, and only a pass after which it did not ends the reading. Until then
 //! nothing is said to be gone: an item that is missing from its folder may have moved to one that
-//! was read before (`folder_tree`).
+//! was read before (`folder_tree`). A drive that does not come to rest ends a read of changes all
+//! the same, with what is there and nothing gone; a full listing it fails.
+//!
+//! A folder the server refuses to list (403) is left as it was last known and asked for again at
+//! every read; the rest goes on. After a restart what was in it is not known here: the full
+//! listing says it is unread, and once the folder can be listed the feed expires, so that a new
+//! full listing finds what is gone from it.
 //!
 //! **State owned:** the tree last read, the folders the pass has still to list, and what was read
 //! since the place the store last asked from. All in memory: after a restart the cursor is
@@ -25,9 +31,14 @@
 // test: only_the_folders_that_changed_are_listed_again
 // test: an_item_moved_is_told_at_its_new_place_and_is_not_gone
 // test: an_item_moved_while_the_drive_is_listed_is_not_missed
+// test: a_drive_that_never_rests_tells_what_is_new_and_nothing_gone
 // test: a_folder_not_found_once_is_looked_for_again
 // test: an_item_deleted_is_gone_with_all_that_was_in_it
 // test: a_server_that_fails_makes_nothing_gone
+// test: a_folder_the_server_refuses_to_list_stops_nothing_else
+// test: a_refused_root_fails_the_read
+// test: a_folder_refused_in_a_full_listing_is_unread_until_it_can_be_listed
+// test: a_folder_is_not_known_whole_while_one_below_it_is_refused
 // test: a_read_of_changes_cut_short_is_told_again_from_where_it_began
 // test: a_cursor_of_another_listing_is_expired
 
@@ -46,9 +57,18 @@ use crate::webdav::{FolderListing, WebDavClient};
 const FOLDERS_PER_PAGE: usize = 32;
 const FOLDERS_AT_ONCE: usize = 4;
 
-/// How many passes one reading makes over a drive that keeps changing, before it is left for the
-/// next cycle.
+/// How many passes a full listing makes over a drive that keeps changing, before it is left for
+/// the next cycle; and how many a read of changes makes, before it ends with what it found.
 const MAX_PASSES: u32 = 20;
+const MAX_PASSES_OF_CHANGES: u32 = 3;
+
+/// What became of the listing of one folder.
+enum FolderAnswer {
+    Listed(FolderListing),
+    /// It was not at its path.
+    NotThere,
+    Refused,
+}
 
 /// The reading of one drive's changes.
 #[derive(Default)]
@@ -75,6 +95,10 @@ struct Reading {
     told_gone: Vec<String>,
     /// The folders whose every item is told, changed or not: a read cut short had told them.
     tell_whole: HashSet<String>,
+    /// The folders the server refuses to list.
+    refused: BTreeSet<String>,
+    /// Those of them the full listing said to be unread.
+    told_unread: HashSet<String>,
 }
 
 impl Reading {
@@ -98,6 +122,7 @@ impl Reading {
                 self.told_folders.clear();
                 self.told_gone.clear();
                 self.tell_whole.clear();
+                self.ask_refused_again();
             }
             return true;
         }
@@ -110,8 +135,19 @@ impl Reading {
         self.tell_whole.extend(self.told_folders.iter().cloned());
         self.is_up_to_date = false;
         self.begin_pass();
+        self.ask_refused_again();
         self.passes = 0;
         true
+    }
+
+    /// The folders the server refused are listed by this read: a folder's tag does not say that
+    /// it can be listed now.
+    fn ask_refused_again(&mut self) {
+        for folder in &self.refused {
+            if self.waiting.insert(folder.clone()) {
+                self.to_list.push_back(folder.clone());
+            }
+        }
     }
 
     fn begin_pass(&mut self) {
@@ -132,20 +168,33 @@ impl Reading {
         self.to_list.iter().take(FOLDERS_PER_PAGE).map(|id| (id.clone(), self.tree.path_of(id))).collect()
     }
 
-    /// Takes the listings of the next folders, in their order; `None` for a folder that was not
-    /// at its path. What there is to tell of them.
-    fn take_listings(&mut self, listings: Vec<(String, Option<FolderListing>)>, drive: &DriveId) -> Vec<CloudChange> {
+    /// Takes the listings of the next folders, in their order. What there is to tell
+    /// of them.
+    fn take_listings(&mut self, listings: Vec<(String, FolderAnswer)>, drive: &DriveId) -> Vec<CloudChange> {
         let mut changes = Vec::new();
         for (folder, listing) in listings {
             // The folders asked for are the first that wait.
             self.to_list.pop_front();
             self.waiting.remove(&folder);
-            let Some(listing) = listing else {
-                // With the folders above it, the root too: the pass will not be the last. One set
-                // aside has none above it, and is listed where it is found.
-                self.tree.list_again(&folder);
-                continue;
+            let listing = match listing {
+                FolderAnswer::Listed(listing) => listing,
+                FolderAnswer::NotThere => {
+                    // With the folders above it, the root too: the pass will not be the last. One
+                    // set aside has none above it, and is listed where it is found.
+                    self.tree.list_again(&folder);
+                    continue;
+                }
+                FolderAnswer::Refused => {
+                    if self.refused.insert(folder.clone()) {
+                        tracing::warn!("Nextcloud refuses to list the folder {folder}: what is in it is left as it was");
+                    }
+                    if self.changes_from.is_none() && self.told_unread.insert(folder.clone()) {
+                        changes.push(CloudChange::Unread(CloudItemId::new(folder)));
+                    }
+                    continue;
+                }
             };
+            self.refused.remove(&folder);
             let items: Vec<ListedItem> =
                 listing.children.iter().map(|(name, entry)| ListedItem { state: to_item_state(entry, drive, Some(&folder), name), etag: entry.etag.clone() }).collect();
             let changed: HashSet<String> = self.tree.take_listing(&folder, &listing.folder.etag, &items).into_iter().collect();
@@ -155,7 +204,7 @@ impl Reading {
                     changes.push(CloudChange::Present(item.state.clone()));
                 }
                 let id = item.id();
-                if item.is_open_folder() && self.tree.listed_at(id) != Some(item.etag.as_str()) && self.waiting.insert(id.to_owned()) {
+                if item.is_open_folder() && self.tree.listed_at(id) != Some(item.etag.as_str()) && !self.told_unread.contains(id) && self.waiting.insert(id.to_owned()) {
                     self.to_list.push_back(id.to_owned());
                 }
             }
@@ -167,6 +216,14 @@ impl Reading {
     /// After a pass, `root` read again: the reading's end, or another pass.
     fn end_pass(&mut self, root: &DavEntry) -> Result<ChangePage, CloudError> {
         if self.tree.listed_at(self.tree.root()) != Some(root.etag.as_str()) {
+            // What is set aside stays so, and is told to be gone by a read after which the root's tag
+            // did not move. An upload of many files moves it for as long as it goes on. The end of a
+            // full listing would take what it missed for gone: it has no such end.
+            if self.changes_from.is_some() && self.passes >= MAX_PASSES_OF_CHANGES {
+                self.passes = 0;
+                self.is_up_to_date = true;
+                return Ok(self.page(Vec::new(), ChangePageEnd::UpToDate));
+            }
             if self.passes >= MAX_PASSES {
                 self.passes = 0;
                 return Err(CloudError::Transient("the drive changes faster than it can be listed".into()));
@@ -175,6 +232,8 @@ impl Reading {
             return Ok(self.page(Vec::new(), ChangePageEnd::NextPage));
         }
         self.told_gone.extend(self.tree.drop_detached());
+        self.refused.retain(|id| self.tree.state(id).is_some());
+        self.told_unread.retain(|id| self.tree.state(id).is_some());
         // One restored from the trash since has its id again.
         self.told_gone.retain(|id| self.tree.state(id).is_none());
         let gone = self.told_gone.iter().map(|id| CloudChange::Removed(CloudItemId::new(id.as_str()))).collect();
@@ -222,8 +281,10 @@ impl ChangeFeed {
                 };
                 match listing {
                     // Another folder may have come to that path.
-                    Ok(listing) => Ok((listing.folder.id == id).then_some(listing)),
-                    Err(CloudError::NotFound) => Ok(None),
+                    Ok(listing) if listing.folder.id == id => Ok(FolderAnswer::Listed(listing)),
+                    Ok(_) | Err(CloudError::NotFound) => Ok(FolderAnswer::NotThere),
+                    // The root is the whole drive: it is no folder to go on without.
+                    Err(CloudError::Forbidden) if path.as_deref() != Some("") => Ok(FolderAnswer::Refused),
                     Err(error) => Err(error),
                 }
                 .map(|listing| (id, listing))
@@ -234,6 +295,10 @@ impl ChangeFeed {
         let mut reading = crate::lock(&self.reading);
         awaited(&mut reading)?;
         let reading = reading.as_mut().ok_or(CloudError::ChangeFeedExpired)?;
+        // The store may hold items of such a folder that are not known here.
+        if listings.iter().any(|(id, answer)| matches!(answer, FolderAnswer::Listed(_)) && reading.told_unread.contains(id)) {
+            return Err(CloudError::ChangeFeedExpired);
+        }
         let changes = reading.take_listings(listings, drive);
         Ok(reading.page(changes, ChangePageEnd::NextPage))
     }
@@ -253,6 +318,8 @@ impl ChangeFeed {
             told_folders: BTreeSet::new(),
             told_gone: Vec::new(),
             tell_whole: HashSet::new(),
+            refused: BTreeSet::new(),
+            told_unread: HashSet::new(),
         };
         reading.begin_pass();
         let page = reading.page(vec![CloudChange::Root(root)], ChangePageEnd::NextPage);
@@ -261,10 +328,14 @@ impl ChangeFeed {
     }
 
     /// The tag the folder `id` had when it was listed with everything below it; `None` while a
-    /// reading is under way, or where the folder was not listed.
+    /// reading is under way, or where the folder or one below it was not listed.
     pub(crate) fn listed_tag_of(&self, id: &str) -> Option<String> {
         let reading = crate::lock(&self.reading);
-        reading.as_ref().filter(|reading| reading.is_up_to_date)?.tree.listed_at(id).map(str::to_owned)
+        let reading = reading.as_ref().filter(|reading| reading.is_up_to_date)?;
+        if reading.refused.iter().any(|refused| reading.tree.is_at_or_below(refused, id)) {
+            return None;
+        }
+        reading.tree.listed_at(id).map(str::to_owned)
     }
 
     /// The path of the item `id` where it was last read.

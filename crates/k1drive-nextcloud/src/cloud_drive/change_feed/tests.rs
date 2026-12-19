@@ -44,6 +44,13 @@ impl Reader {
                     CloudChange::Removed(_) => {
                         self.items.remove(&id);
                     }
+                    CloudChange::Unread(_) => {
+                        let mut below = vec![id];
+                        while let Some(folder) = below.pop() {
+                            let inside = self.items.iter().filter(|(_, state)| state.parent.as_ref().is_some_and(|parent| parent.item_id.as_str() == folder)).map(|(id, _)| id.clone());
+                            below.extend(inside.filter(|id| seen.insert(id.clone())));
+                        }
+                    }
                 }
             }
             pages.push(page.clone());
@@ -102,7 +109,7 @@ async fn a_full_listing_tells_every_item_after_its_folder() {
         match change {
             CloudChange::Present(state) => assert!(told.contains(state.parent.as_ref().unwrap().item_id.as_str()), "{}", state.name),
             CloudChange::Root(state) => assert!(state.parent.is_none()),
-            CloudChange::Removed(id) => panic!("{id:?} is said to be gone"),
+            CloudChange::Removed(id) | CloudChange::Unread(id) => panic!("{id:?} is said to be gone or unread"),
         }
         told.insert(change.item_id().as_str().to_owned());
     }
@@ -163,6 +170,36 @@ async fn an_item_moved_while_the_drive_is_listed_is_not_missed() {
     assert_eq!(reader.paths(), ["a", "a/two", "b", "b/deep", "b/deep/one", "three"]);
 }
 
+/// While many files are uploaded the root's tag moves at every request. What is gone is told once
+/// the drive rests, an item that only moved never; a full listing has no end meanwhile.
+#[tokio::test]
+async fn a_drive_that_never_rests_tells_what_is_new_and_nothing_gone() {
+    let fake = filled().await;
+    let mut reader = Reader::of(&fake).await;
+    let moved = fake.id("b/two");
+    fake.change(|files| {
+        files.remove("three");
+        files.rename("b/two", "a/two");
+        files.file("a/new", "n");
+    });
+    let mut number = 0;
+    fake.on_request(move |files, _, _| {
+        number += 1;
+        files.file("busy", &"x".repeat(number));
+    });
+    for _ in 0..3 {
+        let pages = reader.read().await.unwrap();
+        assert!(pages.iter().flat_map(|page| &page.changes).all(|change| !matches!(change, CloudChange::Removed(_))));
+    }
+    assert_eq!(reader.paths(), ["a", "a/deep", "a/deep/one", "a/new", "a/two", "b", "busy", "three"]);
+    let mut other = Reader { feed: ChangeFeed::default(), client: fake.client(), items: BTreeMap::new(), cursor: None };
+    assert!(matches!(other.read().await, Err(CloudError::Transient(_))));
+    fake.on_request(|_, _, _| {});
+    reader.read().await.unwrap();
+    assert_eq!(reader.paths(), ["a", "a/deep", "a/deep/one", "a/new", "a/two", "b", "busy"]);
+    assert!(reader.items.contains_key(&moved));
+}
+
 #[tokio::test]
 async fn a_folder_not_found_once_is_looked_for_again() {
     let fake = filled().await;
@@ -204,6 +241,97 @@ async fn a_server_that_fails_makes_nothing_gone() {
     fake.change(|files| files.fail_with(None));
     reader.read().await.unwrap();
     assert_eq!(reader.paths(), ["a", "a/deep", "a/deep/one", "b", "b/new", "b/two", "three"]);
+}
+
+/// The folder keeps what it had, changes elsewhere arrive, and the folder is asked for again though
+/// its tag did not move.
+#[tokio::test]
+async fn a_folder_the_server_refuses_to_list_stops_nothing_else() {
+    let fake = filled().await;
+    let mut reader = Reader::of(&fake).await;
+    fake.change(|files| {
+        files.refuse_to_list(Some("a"));
+        files.file("a/new", "n");
+        files.remove("a/deep/one");
+        files.file("b/new", "n");
+        files.remove("three");
+    });
+    reader.read().await.unwrap();
+    assert_eq!(reader.paths(), ["a", "a/deep", "a/deep/one", "b", "b/new", "b/two"]);
+    fake.change(|files| files.rename("b", "c"));
+    reader.read().await.unwrap();
+    assert_eq!(reader.paths(), ["a", "a/deep", "a/deep/one", "c", "c/new", "c/two"]);
+    fake.change(|files| files.refuse_to_list(None));
+    reader.read().await.unwrap();
+    assert_eq!(reader.paths(), ["a", "a/deep", "a/new", "c", "c/new", "c/two"]);
+    // Refused, and then deleted.
+    fake.change(|files| {
+        files.refuse_to_list(Some("a"));
+        files.file("a/other", "n");
+    });
+    reader.read().await.unwrap();
+    fake.change(|files| files.remove("a"));
+    reader.read().await.unwrap();
+    assert_eq!(reader.paths(), ["c", "c/new", "c/two"]);
+}
+
+/// A drive whose root is refused is not one with nothing in it.
+#[tokio::test]
+async fn a_refused_root_fails_the_read() {
+    let fake = filled().await;
+    let mut reader = Reader::of(&fake).await;
+    let before = reader.paths();
+    fake.change(|files| {
+        files.refuse_to_list(Some(""));
+        files.file("new", "n");
+    });
+    assert!(matches!(reader.read().await, Err(CloudError::Forbidden)));
+    reader.feed = ChangeFeed::default();
+    reader.cursor = None;
+    assert!(matches!(reader.read().await, Err(CloudError::Forbidden)));
+    assert_eq!(reader.paths(), before);
+}
+
+/// After a restart nothing is known of what was in the folder: it is unread, not gone, and what
+/// went from it meanwhile is found when it can be listed.
+#[tokio::test]
+async fn a_folder_refused_in_a_full_listing_is_unread_until_it_can_be_listed() {
+    let fake = filled().await;
+    let mut reader = Reader::of(&fake).await;
+    fake.change(|files| {
+        files.refuse_to_list(Some("a"));
+        files.remove("a/deep/one");
+        files.remove("three");
+    });
+    reader.feed = ChangeFeed::default();
+    assert!(matches!(reader.read().await, Err(CloudError::ChangeFeedExpired)));
+    reader.cursor = None;
+    reader.read().await.unwrap();
+    assert_eq!(reader.paths(), ["a", "a/deep", "a/deep/one", "b", "b/two"]);
+    fake.change(|files| files.file("b/new", "n"));
+    reader.read().await.unwrap();
+    assert_eq!(reader.paths(), ["a", "a/deep", "a/deep/one", "b", "b/new", "b/two"]);
+    fake.change(|files| files.refuse_to_list(None));
+    assert!(matches!(reader.read().await, Err(CloudError::ChangeFeedExpired)));
+    reader.cursor = None;
+    reader.read().await.unwrap();
+    assert_eq!(reader.paths(), ["a", "a/deep", "b", "b/new", "b/two"]);
+}
+
+/// A removal of a folder is held to this: it would take what nobody here has seen.
+#[tokio::test]
+async fn a_folder_is_not_known_whole_while_one_below_it_is_refused() {
+    let fake = filled().await;
+    let mut reader = Reader::of(&fake).await;
+    let (a, deep, b) = (fake.id("a"), fake.id("a/deep"), fake.id("b"));
+    assert!(reader.feed.listed_tag_of(&a).is_some());
+    fake.change(|files| {
+        files.refuse_to_list(Some("a/deep"));
+        files.file("a/deep/new", "n");
+    });
+    reader.read().await.unwrap();
+    assert_eq!((reader.feed.listed_tag_of(&a), reader.feed.listed_tag_of(&deep)), (None, None));
+    assert!(reader.feed.listed_tag_of(&b).is_some());
 }
 
 #[tokio::test]

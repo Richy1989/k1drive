@@ -41,6 +41,8 @@ pub(crate) struct Files {
     items: BTreeMap<String, Item>,
     last_number: u64,
     failing: Option<ResponseTemplate>,
+    /// The folder that is not listed, by its path.
+    refused: Option<String>,
     /// The chunks of each upload, by its name and their names.
     pub(crate) uploads: BTreeMap<String, BTreeMap<String, Vec<u8>>>,
     /// Whether the next content is damaged on its way.
@@ -111,6 +113,10 @@ impl Files {
 
     pub(crate) fn fail_with(&mut self, answer: Option<ResponseTemplate>) {
         self.failing = answer;
+    }
+
+    pub(crate) fn refuse_to_list(&mut self, folder: Option<&str>) {
+        self.refused = folder.map(str::to_owned);
     }
 
     pub(crate) fn text(&self, path: &str) -> Option<String> {
@@ -336,6 +342,9 @@ impl Respond for Answering {
         let mut files = crate::lock(&self.files);
         if let Some(hook) = crate::lock(&self.hook).as_mut() {
             hook(&mut files, request.method.as_str(), path.strip_prefix(ROOT).unwrap_or(&path).trim_matches('/'));
+        }
+        if request.headers.get("depth").is_some_and(|depth| depth == "1") && files.refused.is_some() && path.strip_prefix(ROOT).map(|path| path.trim_matches('/')) == files.refused.as_deref() {
+            return ResponseTemplate::new(403);
         }
         files.answer(request, &path)
     }

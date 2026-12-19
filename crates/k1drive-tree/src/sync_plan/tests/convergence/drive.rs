@@ -156,7 +156,7 @@ impl CloudChanges {
                 let _ = self.put(id, item) || self.put(id, elsewhere);
             }
             CloudChange::Removed(id) if self.items.contains_key(id.as_str()) => self.remove(id.as_str()),
-            CloudChange::Removed(_) | CloudChange::Root(_) => {}
+            CloudChange::Removed(_) | CloudChange::Unread(_) | CloudChange::Root(_) => {}
         }
     }
 

@@ -91,6 +91,19 @@ impl FolderTree {
         Some(names.join("/"))
     }
 
+    /// Whether `id` is `folder` or somewhere below it.
+    pub(crate) fn is_at_or_below(&self, id: &str, folder: &str) -> bool {
+        let mut at = Some(id);
+        for _ in 0..=self.nodes.len() {
+            match at {
+                Some(id) if id == folder => return true,
+                Some(id) => at = self.nodes.get(id).and_then(|node| node.parent.as_deref()),
+                None => return false,
+            }
+        }
+        false
+    }
+
     /// Takes the listing of `folder`, whose tag was `etag`: the ids of the items that are new or
     /// not as they were. What was in the folder and is not in the listing is set aside.
     pub(crate) fn take_listing(&mut self, folder: &str, etag: &str, items: &[ListedItem]) -> Vec<String> {

@@ -984,6 +984,31 @@ fn what_was_read_again_is_given_with_the_same_link_which_is_then_written() {
     assert_eq!(store.change_cursor().unwrap(), Some("link-2".into()), "a link to the next page ends no listing");
 }
 
+/// What a full listing could not read is not taken for gone: it stays, at any depth, though the
+/// page that says so is not the last; what is missing elsewhere goes. Said of a directory on the
+/// page that has the directory, it takes nothing from that. A listing of changes is told nothing
+/// by it, and the next full listing that reads the directory takes what is gone from it.
+#[test]
+fn a_full_listing_keeps_what_is_below_a_directory_it_could_not_read() {
+    let unread = |id: &str| CloudChange::Unread(CloudItemId::new(id));
+    let mut store = listed_store();
+    let all = [directory("D", "R", "d"), directory("E", "D", "e"), file("F", "E", "f", "1"), file("G", "R", "g", "1")];
+    write_fetched_at(&mut store, &all, 0, &up_to_date("link-1"));
+    let before = listed(&mut store, "F").cloud;
+
+    begin_full_listing(&mut store);
+    write_fetched_at(&mut store, &[root(), directory("D", "R", "renamed"), unread("D"), unread("unknown")], 0, &next_link("next-1"));
+    write_fetched_at(&mut store, &[], 0, &up_to_date("link-2"));
+    assert_eq!(cloud_side(&mut store).keys().map(String::as_str).collect::<Vec<_>>(), ["D", "E", "F", "R"]);
+    assert_eq!(listed(&mut store, "F").cloud, before);
+    assert_eq!(listed(&mut store, "D").cloud, version(ROOT, "renamed", None));
+
+    write_fetched_at(&mut store, &[unread("D")], 0, &up_to_date("link-3"));
+    begin_full_listing(&mut store);
+    write_fetched_at(&mut store, &[root(), directory("D", "R", "renamed"), directory("E", "D", "e")], 0, &up_to_date("link-4"));
+    assert_eq!(cloud_side(&mut store).keys().map(String::as_str).collect::<Vec<_>>(), ["D", "E", "R"]);
+}
+
 /// A full listing is resumed after a stop, and its remaining pages come
 /// with a later count. A new file a step sent, confirmed after the listing had passed its
 /// place, was not seen and is not taken: the sweep is bounded by the count the listing

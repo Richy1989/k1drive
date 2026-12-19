@@ -174,14 +174,15 @@ impl NextcloudDrive {
     }
 
     pub(super) async fn open_session(&self, target: &UploadTarget, size: u64, mtime: i64) -> Result<UploadSession, CloudError> {
-        let to = self.destination(target).await?;
         let name = format!("k1drive-{}", super::random_name()?);
         if size <= PART_SIZE {
+            // Where it goes is asked when it is sent, in one request.
             return Ok(UploadSession { address: Session::Whole { name, mtime }.write(), expires_at: None, size });
         }
         if size.div_ceil(PART_SIZE) > MAX_PARTS {
             return Err(CloudError::TooLarge);
         }
+        let to = self.destination(target).await?;
         if to.etag.is_none() {
             // Found out now, not after the whole content went up.
             match self.client.read_entry(&to.path).await {

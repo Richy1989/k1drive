@@ -145,6 +145,7 @@ fn name_by_asked_id(read: CloudChange, asked: &CloudItemId) -> CloudChange {
         CloudChange::Root(state) => CloudChange::Root(name(state)),
         CloudChange::Present(state) => CloudChange::Present(name(state)),
         CloudChange::Removed(_) => CloudChange::Removed(asked.clone()),
+        CloudChange::Unread(_) => CloudChange::Unread(asked.clone()),
     }
 }
 

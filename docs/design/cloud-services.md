@@ -208,7 +208,7 @@ of an item read after a lost answer instead of comparing tags itself.
 | `ContentHash` | a hash's text, of the drive's one `HashKind` (§4) |
 | `ContentHasher` | takes bytes in order and gives a `ContentHash`; one made at an offset combines with the others, where its kind allows |
 | `NameRefusal` | why the service refuses a name: the `Reason`s `name-characters`, `name-spaces`, `name-reserved`, `name-not-utf8` |
-| `CloudChange` | one entry of the feed: `Root(state)`, `Present(state)` or `Removed(id)` |
+| `CloudChange` | one entry of the feed: `Root(state)`, `Present(state)`, `Removed(id)`, or `Unread(id)`: a directory whose inside a full listing could not read, so that its end takes nothing known to be below it |
 | `ChangeFeedFrom` | `Beginning` (a full listing) or `Cursor(ChangeCursor)` |
 | `ChangeCursor` | the service's own token, kept as text: Graph's link, Google's page token, Dropbox's cursor, Box's stream position |
 | `ChangePage` | the changes, and how the page ends (`ChangePageEnd`): `NextPage(cursor)` or `UpToDate(cursor)` |

@@ -685,6 +685,13 @@ pub(super) fn clear_cloud_versions_unseen(conn: &Connection, full_listing: u64, 
     Ok(left)
 }
 
+/// What the rows say the cloud has in `directory` and below it counts as listed by the full
+/// listing of the id `full_listing`, which could not read it: one statement, whatever is below.
+pub(super) fn mark_seen_below(conn: &Connection, directory: LocalItemId, full_listing: u64) -> Result<(), TreeError> {
+    conn.prepare_cached(&format!("UPDATE items SET seen_in_full_listing = ?2 WHERE local_item_id IN ({BELOW_IN_CLOUD})"))?.execute([directory.as_i64(), full_listing as i64])?;
+    Ok(())
+}
+
 /// The rows that are a binding and nothing else, that no row names as its parent on any
 /// side, and that were not stamped after the count `left_after_count`, go. Found by the index of such rows.
 /// A row that goes names no parent, so none of them holds another.

@@ -19,6 +19,9 @@ pub enum CloudChange {
     Present(CloudItemState),
     /// An item the drive does not have any more.
     Removed(CloudItemId),
+    /// A directory of the drive whose inside a full listing could not read: what was known to be
+    /// in it and below it is not said to be gone.
+    Unread(CloudItemId),
 }
 
 impl CloudChange {
@@ -26,7 +29,7 @@ impl CloudChange {
     pub fn item_id(&self) -> &CloudItemId {
         match self {
             CloudChange::Root(state) | CloudChange::Present(state) => &state.item.item_id,
-            CloudChange::Removed(item) => item,
+            CloudChange::Removed(item) | CloudChange::Unread(item) => item,
         }
     }
 }

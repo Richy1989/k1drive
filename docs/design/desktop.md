@@ -353,11 +353,12 @@ cannot be read leaves the one said. The card of a folder that stopped says the s
   While the page is shown it follows the folder by two of its properties: `LocalBytes`, measured
   after each round of the sync, each download and each free-up, at most every 5 s, and
   `LastChecked`, set at the end of each check with the cloud, for the files that take nothing here.
-  One reading runs at a time: a change that comes during it is read by one more after it. A tree
-  equal to the one shown draws nothing anew. With another page shown, or the window closed to the
-  tray, changes start no reading; whether the window is closed is looked at once a second. What
-  began before is finished: a reading that a change came during is followed by one more, and so is
-  a Free Up Space.
+  Changes start one reading at a time: one that comes during a reading is read by one more after it.
+  What the person asks for, another folder or the page shown again, is read at once, and of the
+  answers only the newest is shown. A tree equal to the one shown draws nothing anew. With another
+  page shown, or the window closed to the tray, changes start no reading; whether the window is
+  closed is looked at once a second. What began before is finished: a reading that a change came
+  during is followed by one more, and so is a Free Up Space.
   The path above the chart is the folder and the last three directories, with “…” for those
   between, when it has more than five names.
 - **The quota beside the files.** At the folder itself the tree has, beside its files, what else of

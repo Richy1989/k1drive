@@ -1060,6 +1060,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "k1drive-nextcloud"
+version = "0.4.99"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "futures-util",
+ "getrandom 0.2.17",
+ "k1drive-cloud",
+ "k1drive-oauth",
+ "k1drive-proxy",
+ "percent-encoding",
+ "reqwest",
+ "roxmltree",
+ "serde",
+ "serde_json",
+ "sha1",
+ "thiserror",
+ "tokio",
+ "tokio-util",
+ "url",
+]
+
+[[package]]
 name = "k1drive-oauth"
 version = "0.4.99"
 dependencies = [
@@ -1149,6 +1172,7 @@ dependencies = [
  "k1drive-fs",
  "k1drive-google-drive",
  "k1drive-logging",
+ "k1drive-nextcloud",
  "k1drive-oauth",
  "k1drive-onedrive",
  "k1drive-proxy",
@@ -1911,6 +1935,15 @@ dependencies = [
  "libc",
  "untrusted",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "roxmltree"
+version = "0.21.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4a9cd7b33b8883867a277a43930e18c9ba8a6e0c4950fddc95e4bab50609787a"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]

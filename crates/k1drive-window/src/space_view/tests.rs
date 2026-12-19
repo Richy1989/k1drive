@@ -133,3 +133,14 @@ fn freeing_up_the_whole_folder_waits_for_the_one_under_way() {
     record.freeing_up = true;
     assert!(!data(&record).facts.can_free_up);
 }
+
+#[test]
+fn a_directory_whose_name_is_not_known_exactly_does_not_look_as_if_it_opened() {
+    let directory = |name: &str| SpaceEntry { parent: 0, name: name.to_owned(), kind: SPACE_DIRECTORY.to_owned(), items: 0, usage: usage(10, 10) };
+    let entries = vec![directory("Caf\u{FFFD}"), directory("Photos")];
+    let tree = SpaceTree::of(Vec::new(), "OneDrive".into(), SpaceBreakdown { usage: usage(20, 20), entries }, Default::default(), CloudService::OneDrive);
+    for (directory, opens_it) in [(1, false), (2, true)] {
+        assert_eq!(opens(&tree, SectorItem::Item(directory)), opens_it);
+        assert_eq!(opens(&tree, SectorItem::SmallerItems { directory, items: 1, bytes: 10 }), opens_it);
+    }
+}

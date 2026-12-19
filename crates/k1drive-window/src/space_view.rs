@@ -111,7 +111,7 @@ fn sector_line(tree: &SpaceTree, item: SectorItem, basis: SizeBasis) -> String {
 fn opens(tree: &SpaceTree, item: SectorItem) -> bool {
     match item {
         SectorItem::Item(at) => tree.items[at].kind == SpaceItemKind::Directory && tree.find_path_names(at).is_some(),
-        SectorItem::SmallerItems { directory, .. } => directory != SHOWN,
+        SectorItem::SmallerItems { directory, .. } => directory != SHOWN && tree.find_path_names(directory).is_some(),
     }
 }
 

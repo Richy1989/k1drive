@@ -34,6 +34,9 @@
 // test: a_file_is_removed_only_while_it_is_what_was_known
 // test: a_folder_is_removed_only_with_what_was_listed_in_it
 // test: the_root_is_never_removed_or_moved
+// test: an_item_written_here_and_deleted_at_the_server_before_a_listing_is_gone
+// test: an_item_read_alone_and_deleted_before_a_listing_is_gone
+// test: an_item_written_here_is_told_by_the_next_listing
 
 use k1drive_cloud::{CloudError, CloudItemId, CloudItemKind, CloudItemState, ContentHash, ItemMove, UploadPart, UploadPartAnswer, UploadProgress, UploadSession, UploadTarget, WriteKind, WritePrecondition};
 

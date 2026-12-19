@@ -126,6 +126,12 @@ impl NextcloudDrive {
         Ok(to_item_state(&found.entry, &drive, Some(&folder.id), name))
     }
 
+    /// `state` as the folder is told it, outside the feed: the feed is to know it too.
+    fn tell(&self, state: CloudItemState) -> CloudItemState {
+        self.feed.note(&state);
+        state
+    }
+
     /// The bytes of `range` at `path`, if they are of the content whose tag is `etag`.
     async fn download(&self, path: &str, etag: &str, range: ByteRange) -> Result<Option<ContentRead>, CloudError> {
         let download = self.client.download(path, range.from, range.end).await?;
@@ -197,7 +203,7 @@ impl CloudDrive for NextcloudDrive {
 
     async fn read_item(&self, item: &CloudItemId) -> Result<CloudItemState, CloudError> {
         let found = self.locate(item).await?;
-        self.state_of(&found).await
+        Ok(self.tell(self.state_of(&found).await?))
     }
 
     async fn read_child(&self, parent: &CloudItemId, name: &str) -> Result<Option<CloudItemState>, CloudError> {
@@ -208,7 +214,7 @@ impl CloudDrive for NextcloudDrive {
         let folder = self.locate(parent).await?;
         let path = if folder.path.is_empty() { name.to_owned() } else { format!("{}/{name}", folder.path) };
         match self.client.read_entry(&path).await {
-            Ok(entry) => Ok(Some(to_item_state(&entry, &self.drive_id().await?, Some(&folder.entry.id), name))),
+            Ok(entry) => Ok(Some(self.tell(to_item_state(&entry, &self.drive_id().await?, Some(&folder.entry.id), name)))),
             Err(CloudError::NotFound) => Ok(None),
             Err(error) => Err(error),
         }
@@ -259,11 +265,11 @@ impl CloudDrive for NextcloudDrive {
     }
 
     async fn make_directory(&self, parent: &CloudItemId, name: &str, _requested_id: Option<&CloudItemId>) -> Result<CloudItemState, CloudError> {
-        self.make_folder(parent, name).await
+        Ok(self.tell(self.make_folder(parent, name).await?))
     }
 
     async fn send_empty_file(&self, target: &UploadTarget, mtime: i64) -> Result<CloudItemState, CloudError> {
-        self.send_empty(target, mtime).await
+        Ok(self.tell(self.send_empty(target, mtime).await?))
     }
 
     async fn open_upload(&self, target: &UploadTarget, size: u64, mtime: i64) -> Result<UploadSession, CloudError> {
@@ -271,7 +277,10 @@ impl CloudDrive for NextcloudDrive {
     }
 
     async fn send_upload_part(&self, target: &UploadTarget, session: &UploadSession, part: &UploadPart) -> Result<UploadPartAnswer, CloudError> {
-        self.send_part(target, session, part).await
+        Ok(match self.send_part(target, session, part).await? {
+            UploadPartAnswer::Done(state) => UploadPartAnswer::Done(Box::new(self.tell(*state))),
+            more => more,
+        })
     }
 
     async fn read_upload_progress(&self, session: &UploadSession) -> Result<UploadPartAnswer, CloudError> {
@@ -283,7 +292,7 @@ impl CloudDrive for NextcloudDrive {
     }
 
     async fn move_item(&self, item: &CloudItemId, to: &ItemMove, precondition: &WritePrecondition) -> Result<CloudItemState, CloudError> {
-        self.move_to(item, to, precondition).await
+        Ok(self.tell(self.move_to(item, to, precondition).await?))
     }
 
     async fn remove_item(&self, item: &CloudItemId, precondition: &WritePrecondition) -> Result<(), CloudError> {

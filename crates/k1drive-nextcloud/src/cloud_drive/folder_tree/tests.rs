@@ -73,3 +73,27 @@ fn a_folder_inside_itself_has_no_path() {
     tree.list_again("2");
     assert_eq!(tree.listed_at("4"), None);
 }
+
+#[test]
+fn an_item_noted_is_new_to_the_listing_that_has_it_and_missing_from_one_that_has_not() {
+    for is_there in [true, false] {
+        let mut tree = tree();
+        let noted = item("6", "4", false);
+        tree.note(&noted.state);
+        // The folder is listed again, and so are those on the way to it.
+        assert_eq!(["1", "2", "4"].map(|id| tree.listed_at(id)), [None; 3]);
+        assert_eq!(tree.listed_at("3"), Some("e"));
+        match is_there {
+            true => assert_eq!(tree.take_listing("4", "e2", &[item("5", "4", false), noted]), ["6"]),
+            false => assert_eq!(tree.take_listing("4", "e2", &[item("5", "4", false)]), Vec::<String>::new()),
+        }
+        assert_eq!(tree.drop_detached(), if is_there { vec![] } else { vec!["6"] });
+    }
+    // One that was listed stays where it was, and one of an unknown folder is left out.
+    let mut tree = tree();
+    tree.note(&item("5", "3", false).state);
+    tree.note(&item("7", "unknown", false).state);
+    assert_eq!(tree.path_of("5").as_deref(), Some("n2/n4/n5"));
+    assert_eq!(tree.listed_at("4"), Some("e"));
+    assert!(tree.state("7").is_none());
+}

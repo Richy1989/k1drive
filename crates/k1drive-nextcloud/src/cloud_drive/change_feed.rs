@@ -46,7 +46,7 @@ use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::sync::Mutex;
 
 use futures_util::{StreamExt, TryStreamExt};
-use k1drive_cloud::{ChangeCursor, ChangeFeedFrom, ChangePage, ChangePageEnd, CloudChange, CloudError, CloudItemId, DriveId};
+use k1drive_cloud::{ChangeCursor, ChangeFeedFrom, ChangePage, ChangePageEnd, CloudChange, CloudError, CloudItemId, CloudItemState, DriveId};
 
 use super::folder_tree::{FolderTree, ListedItem};
 use super::item_state::to_item_state;
@@ -336,6 +336,15 @@ impl ChangeFeed {
             return None;
         }
         reading.tree.listed_at(id).map(str::to_owned)
+    }
+
+    /// Takes an item of `state`'s drive that the folder is told of by a write or a read of it
+    /// alone, so that it is missed if it goes before its folder is listed.
+    pub(crate) fn note(&self, state: &CloudItemState) {
+        let mut reading = crate::lock(&self.reading);
+        if let Some(reading) = reading.as_mut().filter(|reading| reading.is_of(&state.item.drive_id)) {
+            reading.tree.note(state);
+        }
     }
 
     /// The path of the item `id` where it was last read.

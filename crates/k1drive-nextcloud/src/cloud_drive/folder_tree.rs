@@ -8,11 +8,15 @@
 //! moved to a folder not read yet, and then takes its place there with everything below it. Only
 //! what is still set aside when the whole drive was read is gone.
 //!
+//! An item the folder was told of otherwise, by a write or a read of it alone, is kept too
+//! ([`note`](FolderTree::note)): else nobody would miss it when it goes before its folder is listed.
+//!
 //! **Tested without the rest:**
 // test: an_item_missing_from_its_folder_is_gone_only_when_it_is_found_nowhere
 // test: a_folder_moved_keeps_what_is_in_it
 // test: a_folder_gone_takes_what_is_in_it_the_deepest_first
 // test: a_folder_inside_itself_has_no_path
+// test: an_item_noted_is_new_to_the_listing_that_has_it_and_missing_from_one_that_has_not
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -44,6 +48,8 @@ struct Node {
     children: BTreeSet<String>,
     /// A folder's tag when it was listed; `None` while it was not.
     listed_at: Option<String>,
+    /// Whether a listing had it; not yet for an item only noted.
+    is_listed: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -57,7 +63,7 @@ impl FolderTree {
     /// A tree of the root alone, not listed yet.
     pub(crate) fn new(root: CloudItemState) -> Self {
         let id = root.item.item_id.as_str().to_owned();
-        let node = Node { state: root, parent: None, children: BTreeSet::new(), listed_at: None };
+        let node = Node { state: root, parent: None, children: BTreeSet::new(), listed_at: None, is_listed: true };
         Self { root: id.clone(), nodes: HashMap::from([(id, node)]), detached: BTreeSet::new() }
     }
 
@@ -142,15 +148,30 @@ impl FolderTree {
         match self.nodes.get_mut(id) {
             Some(node) => {
                 node.parent = Some(folder.to_owned());
-                let changed = node.state != item.state;
+                let changed = node.state != item.state || !node.is_listed;
+                node.is_listed = true;
                 node.state = item.state.clone();
                 changed
             }
             None => {
-                self.nodes.insert(id.to_owned(), Node { state: item.state.clone(), parent: Some(folder.to_owned()), children: BTreeSet::new(), listed_at: None });
+                self.nodes.insert(id.to_owned(), Node { state: item.state.clone(), parent: Some(folder.to_owned()), children: BTreeSet::new(), listed_at: None, is_listed: true });
                 true
             }
         }
+    }
+
+    /// Keeps an item that no listing had, in its folder, which is listed again by the next reading:
+    /// that one tells the item, or misses it. An item that is known stays as it was listed.
+    pub(crate) fn note(&mut self, state: &CloudItemState) {
+        let (id, Some(folder)) = (state.item.item_id.as_str(), &state.parent) else { return };
+        let folder = folder.item_id.as_str();
+        if self.nodes.contains_key(id) {
+            return;
+        }
+        let Some(node) = self.nodes.get_mut(folder) else { return };
+        node.children.insert(id.to_owned());
+        self.nodes.insert(id.to_owned(), Node { state: state.clone(), parent: Some(folder.to_owned()), children: BTreeSet::new(), listed_at: None, is_listed: false });
+        self.list_again(folder);
     }
 
     /// `folder` and every folder above it count as not listed, so that the next reading lists

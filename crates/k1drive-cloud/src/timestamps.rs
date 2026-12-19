@@ -1,6 +1,6 @@
 //! The times a service's answers carry, as text: a timestamp of RFC 3339 in UTC, which Graph
 //! and Google write ([`parse_rfc3339`], [`format_rfc3339`]), and the wait a `Retry-After`
-//! asks for ([`read_retry_after`]), in seconds or as an HTTP date.
+//! asks for ([`read_retry_after`]), in seconds or as an HTTP date ([`parse_http_date`]).
 //!
 //! **State owned:** none.
 //!
@@ -85,7 +85,7 @@ const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Au
 /// `Sun, 06 Nov 1994 08:49:37 GMT`, `Sunday, 06-Nov-94 08:49:37 GMT` and
 /// `Sun Nov  6 08:49:37 1994`. In all three the day comes before the year and
 /// the words other than the month (the weekday, `GMT`) say nothing.
-fn parse_http_date(value: &str) -> Option<SystemTime> {
+pub fn parse_http_date(value: &str) -> Option<SystemTime> {
     let (mut month, mut time, mut numbers) = (None, None, Vec::new());
     for token in value.split([' ', ',', '-']).filter(|token| !token.is_empty()) {
         if let Some(index) = MONTHS.iter().position(|m| m.eq_ignore_ascii_case(token)) {

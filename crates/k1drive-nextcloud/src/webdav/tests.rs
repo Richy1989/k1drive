@@ -1,0 +1,106 @@
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use wiremock::ResponseTemplate;
+
+use super::*;
+use crate::fake_nextcloud::{FakeNextcloud, PASSWORD, SECRET};
+
+#[derive(Default)]
+struct Password {
+    refusals: AtomicU32,
+}
+
+#[async_trait::async_trait]
+impl TokenSource for Password {
+    async fn access_token(&self) -> Result<String, AuthError> {
+        Ok(SECRET.into())
+    }
+
+    async fn reject(&self, token: &str) {
+        assert_eq!(token, SECRET);
+        self.refusals.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+#[tokio::test]
+async fn a_refused_password_is_sent_once() {
+    let fake = FakeNextcloud::start().await;
+    fake.change(|files| files.fail_with(Some(ResponseTemplate::new(401))));
+    let password = Arc::new(Password::default());
+    let client = WebDavClient::new(fake.client().server().clone(), Arc::clone(&password) as Arc<dyn TokenSource>, &HttpClient::direct());
+    assert!(matches!(client.read_user().await, Err(CloudError::SignedOut)));
+    assert_eq!(fake.requests().await.len(), 1);
+    assert_eq!(password.refusals.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn the_signed_in_user_is_read_from_every_form_of_the_answer() {
+    let fake = FakeNextcloud::start().await;
+    for (fields, name, used, limit) in [
+        (r#""displayname":"Me","display-name":"Me","quota":{"used":5,"quota":10}"#, "Me", 5, Some(10)),
+        (r#""displayname":"Me","quota":{"used":5.0e3,"quota":-3}"#, "Me", 5000, None),
+        (r#""display-name":"Me","email":"a@example.org","quota":{"used":0,"quota":0}"#, "Me", 0, Some(0)),
+        (r#""email":null"#, "me", 0, None),
+    ] {
+        let body = format!(r#"{{"ocs":{{"data":{{"id":"me",{fields}}}}}}}"#);
+        fake.change(|files| files.fail_with(Some(ResponseTemplate::new(200).set_body_string(body))));
+        let user = fake.client().read_user().await.unwrap();
+        assert_eq!((user.id.as_str(), user.display_name.as_str(), user.used, user.limit), ("me", name, used, limit), "{fields}");
+    }
+}
+
+#[tokio::test]
+async fn each_answer_of_the_server_is_its_cloud_error() {
+    let fake = FakeNextcloud::start().await;
+    let client = fake.client();
+    client.read_user().await.unwrap();
+    let said = r#"<?xml version="1.0"?><d:error xmlns:d="DAV:" xmlns:s="http://sabredav.org/ns"><s:message>Not like this</s:message></d:error>"#;
+    type Is = fn(&CloudError) -> bool;
+    let cases: [(u16, Is); 10] = [
+        (400, |e| matches!(e, CloudError::Refused(message) if message == "Not like this")),
+        (403, |e| matches!(e, CloudError::Forbidden)),
+        (404, |e| matches!(e, CloudError::NotFound)),
+        (412, |e| matches!(e, CloudError::ItemChanged)),
+        (423, |e| matches!(e, CloudError::Locked)),
+        (429, |e| matches!(e, CloudError::Throttled { retry_after: Some(wait) } if wait.as_secs() == 7)),
+        (503, |e| matches!(e, CloudError::Transient(_))),
+        (507, |e| matches!(e, CloudError::NoSpace)),
+        // A success, but no listing: a page of a proxy in between.
+        (200, |e| matches!(e, CloudError::Transient(_))),
+        (207, |e| matches!(e, CloudError::Transient(_))),
+    ];
+    for (status, is_expected) in cases {
+        fake.change(|files| files.fail_with(Some(ResponseTemplate::new(status).insert_header("retry-after", "7").set_body_string(said))));
+        let error = client.read_entry("").await.unwrap_err();
+        assert!(is_expected(&error), "{status}: {error:?}");
+        assert!(!format!("{error:?}").contains(PASSWORD));
+    }
+}
+
+#[tokio::test]
+async fn a_redirect_is_refused_and_not_followed() {
+    let (fake, other) = (FakeNextcloud::start().await, FakeNextcloud::start().await);
+    let elsewhere = other.client().server().as_url().to_string();
+    fake.change(|files| files.fail_with(Some(ResponseTemplate::new(301).insert_header("location", elsewhere))));
+    assert!(matches!(fake.client().read_user().await, Err(CloudError::Failed(_))));
+    assert_eq!(other.requests().await, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_content_is_read_whole_and_in_part() {
+    let fake = FakeNextcloud::start().await;
+    fake.change(|files| files.file("a #1%.txt", "0123456789"));
+    let client = fake.client();
+    for (from, end, expected) in [(0, None, "0123456789"), (3, None, "3456789"), (3, Some(5), "34"), (8, Some(50), "89"), (4, Some(4), "")] {
+        let mut download = client.download("a #1%.txt", from, end).await.unwrap();
+        let mut text = String::new();
+        download.stream.read_to_string(&mut text).await.unwrap();
+        assert_eq!((download.served_from, text.as_str()), (from, expected), "{from}..{end:?}");
+    }
+    // A server that ignores the range sends the whole.
+    fake.change(|files| files.fail_with(Some(ResponseTemplate::new(200).insert_header("etag", "\"x\"").set_body_string("0123456789"))));
+    let mut download = client.download("a #1%.txt", 3, Some(5)).await.unwrap();
+    let mut text = String::new();
+    download.stream.read_to_string(&mut text).await.unwrap();
+    assert_eq!((download.served_from, text.as_str()), (3, "34"));
+}

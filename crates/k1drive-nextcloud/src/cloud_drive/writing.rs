@@ -1,0 +1,310 @@
+//! What changes the drive: contents sent, folders made, items moved and removed.
+//!
+//! **Answers for:** nothing is overwritten or removed that the folder did not know of. Every
+//! write of an existing item first finds it by its id and holds it to the step's precondition;
+//! the server then holds the request to the tag just read, so a change in between refuses it.
+//! Two items can have one tag (a server may make it of the content alone), so the tag is never
+//! asked without the id.
+//!
+//! **A folder's removal** takes all that is in it, and the server checks no tag of a folder. So it
+//! is sent only while the folder's tag, which moves with everything below it, is the one it was
+//! listed with: what came into it since is listed first. A folder never listed is removed
+//! only when it is empty.
+//!
+//! **An upload** of one part is one request, and its session is nothing at the server: asked where
+//! it stands, it has ended, and the step looks for its content. A larger one goes in chunks to a
+//! folder of its own, and takes its place in one step. With each content goes its SHA-1,
+//! which the server keeps: a lost answer is settled by it.
+//!
+//! **State owned:** none.
+//!
+//! **Tested without the rest**, against the fake server:
+// test: a_new_file_is_sent_with_its_time_and_hash
+// test: a_content_never_replaces_one_the_folder_did_not_know
+// test: a_large_file_goes_in_chunks_and_takes_its_place_at_once
+// test: a_large_file_never_replaces_one_the_folder_did_not_know
+// test: an_upload_goes_on_after_the_chunks_the_server_has
+// test: an_upload_whose_place_moved_or_that_is_gone_has_ended
+// test: an_upload_given_up_leaves_nothing
+// test: a_content_damaged_on_its_way_is_told_by_its_hash
+// test: a_content_changed_right_after_it_was_sent_is_read_again
+// test: a_folder_is_made_once
+// test: an_item_moves_only_while_it_is_what_was_known_and_to_a_free_name
+// test: a_new_time_keeps_the_hash
+// test: a_file_is_removed_only_while_it_is_what_was_known
+// test: a_folder_is_removed_only_with_what_was_listed_in_it
+// test: the_root_is_never_removed_or_moved
+
+use k1drive_cloud::{CloudError, CloudItemId, CloudItemKind, CloudItemState, ContentHash, ItemMove, UploadPart, UploadPartAnswer, UploadProgress, UploadSession, UploadTarget, WriteKind, WritePrecondition};
+
+use super::{Located, NextcloudDrive};
+use crate::sha1_hasher::Sha1Hasher;
+use crate::webdav::writes::{sha1_up_to_end, ContentFacts, Place, TakenContent};
+use k1drive_cloud::ContentHasher;
+
+/// The size of each part of an upload but the last. The server takes chunks of 5 MB to 5 GB.
+pub(super) const PART_SIZE: u64 = 10 * 1024 * 1024;
+
+/// How many chunks the server takes of one upload.
+const MAX_PARTS: u64 = 10_000;
+
+/// How long an upload is gone on with: the server drops one after a day.
+const SESSION_SECONDS: i64 = 20 * 60 * 60;
+
+/// Where an upload's parts go: the text the step keeps as the session's address.
+#[derive(Debug, PartialEq, Eq)]
+enum Session {
+    /// One request, which names no session at the server.
+    Whole { name: String, mtime: i64 },
+    /// Chunks in the folder `name`, opened for the file at `path`.
+    Chunks { name: String, mtime: i64, path: String },
+}
+
+impl Session {
+    fn write(&self) -> String {
+        match self {
+            Session::Whole { name, mtime } => format!("whole:{name}:{mtime}"),
+            Session::Chunks { name, mtime, path } => format!("chunks:{name}:{mtime}:{path}"),
+        }
+    }
+
+    fn read(address: &str) -> Option<Self> {
+        let mut parts = address.splitn(4, ':');
+        let (kind, name, mtime) = (parts.next()?, parts.next()?.to_owned(), parts.next()?.parse().ok()?);
+        // The name becomes a part of an address: only one made here is taken.
+        let is_ours = name.strip_prefix("k1drive-").is_some_and(|random| !random.is_empty() && random.bytes().all(|b| b.is_ascii_hexdigit()));
+        match (kind, parts.next()) {
+            ("whole", None) if is_ours => Some(Session::Whole { name, mtime }),
+            ("chunks", Some(path)) if is_ours => Some(Session::Chunks { name, mtime, path: path.to_owned() }),
+            _ => None,
+        }
+    }
+}
+
+/// Where a content goes, and the tag of the content there now; none for a new file.
+struct Destination {
+    path: String,
+    etag: Option<String>,
+}
+
+impl Destination {
+    fn place(&self) -> Place<'_> {
+        match &self.etag {
+            Some(etag) => Place::Holds(etag),
+            None => Place::Free,
+        }
+    }
+}
+
+fn join(folder: &str, name: &str) -> String {
+    if folder.is_empty() { name.to_owned() } else { format!("{folder}/{name}") }
+}
+
+impl NextcloudDrive {
+    /// The item `id` where it is now, if it still is what `precondition` says for a write of
+    /// `kind`. A precondition that says nothing lets nothing through.
+    async fn find_for_write(&self, id: &CloudItemId, precondition: &WritePrecondition, kind: WriteKind) -> Result<(Located, CloudItemState), CloudError> {
+        let found = self.locate(id).await?;
+        let state = self.state_of(&found).await?;
+        if found.path.is_empty() {
+            return Err(CloudError::Failed("the root of the drive is never changed".into()));
+        }
+        match precondition.is_met_by(&state, kind) {
+            true => Ok((found, state)),
+            false => Err(CloudError::ItemChanged),
+        }
+    }
+
+    /// The path a new item `name` of the folder `parent` gets.
+    async fn new_path(&self, parent: &CloudItemId, name: &str) -> Result<String, CloudError> {
+        if matches!(name, "" | "." | "..") || name.contains('/') {
+            return Err(CloudError::Refused(format!("{name:?} is no name of a file")));
+        }
+        let folder = self.locate(parent).await?;
+        match self.state_of(&folder).await?.kind {
+            CloudItemKind::Directory => Ok(join(&folder.path, name)),
+            CloudItemKind::File => Err(CloudError::NotFound),
+        }
+    }
+
+    async fn destination(&self, target: &UploadTarget) -> Result<Destination, CloudError> {
+        match target {
+            UploadTarget::NewFile { parent, name, .. } => Ok(Destination { path: self.new_path(parent, name).await?, etag: None }),
+            UploadTarget::Existing { item, precondition } => {
+                let (found, state) = self.find_for_write(item, precondition, WriteKind::Content).await?;
+                match state.kind {
+                    CloudItemKind::File => Ok(Destination { path: found.path, etag: Some(found.entry.etag) }),
+                    CloudItemKind::Directory => Err(CloudError::ItemChanged),
+                }
+            }
+        }
+    }
+
+    /// The item a write left at `path`. What cannot be read leaves the write's fate to be read,
+    /// for the write is done.
+    async fn written_state(&self, path: String) -> Result<CloudItemState, CloudError> {
+        let read = async {
+            let entry = self.client.read_entry(&path).await?;
+            self.state_of(&Located { path, entry }).await
+        };
+        read.await.map_err(|error| CloudError::Transient(format!("what was written could not be read: {error}")))
+    }
+
+    /// The item a content sent to `path` is in, with the hash the server took of it. Another
+    /// content there by now is not the one sent: the step reads what became of it.
+    async fn sent_state(&self, path: String, taken: TakenContent) -> Result<CloudItemState, CloudError> {
+        let mut state = self.written_state(path).await?;
+        let Some(content) = &mut state.content else {
+            return Err(CloudError::Transient("a folder took the place of the file that was sent".into()));
+        };
+        if taken.etag.is_none() || content.content_tag.as_ref().map(|tag| tag.as_str()) != taken.etag.as_deref() {
+            return Err(CloudError::Transient("the file changed right after it was sent".into()));
+        }
+        if let Some(sha1) = taken.sha1 {
+            content.hash = Some(ContentHash::new(sha1));
+        }
+        Ok(state)
+    }
+
+    pub(super) async fn send_empty(&self, target: &UploadTarget, mtime: i64) -> Result<CloudItemState, CloudError> {
+        let to = self.destination(target).await?;
+        let sha1 = Sha1Hasher::new().finish();
+        let taken = self.client.put_file(&to.path, to.place(), None, ContentFacts { mtime, sha1: sha1.as_str() }).await?;
+        self.sent_state(to.path, taken).await
+    }
+
+    pub(super) async fn open_session(&self, target: &UploadTarget, size: u64, mtime: i64) -> Result<UploadSession, CloudError> {
+        let to = self.destination(target).await?;
+        let name = format!("k1drive-{}", super::random_name()?);
+        if size <= PART_SIZE {
+            return Ok(UploadSession { address: Session::Whole { name, mtime }.write(), expires_at: None, size });
+        }
+        if size.div_ceil(PART_SIZE) > MAX_PARTS {
+            return Err(CloudError::TooLarge);
+        }
+        if to.etag.is_none() {
+            // Found out now, not after the whole content went up.
+            match self.client.read_entry(&to.path).await {
+                Ok(_) => return Err(CloudError::NameTaken),
+                Err(CloudError::NotFound) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        self.client.open_chunks(&name, &to.path).await?;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs() as i64);
+        Ok(UploadSession { address: Session::Chunks { name, mtime, path: to.path }.write(), expires_at: Some(now + SESSION_SECONDS), size })
+    }
+
+    pub(super) async fn send_part(&self, target: &UploadTarget, session: &UploadSession, part: &UploadPart) -> Result<UploadPartAnswer, CloudError> {
+        let is_last = part.end() >= session.size;
+        match Session::read(&session.address).ok_or(CloudError::UploadSessionEnded)? {
+            Session::Whole { mtime, .. } => {
+                if part.offset() != 0 || part.end() != session.size {
+                    return Err(CloudError::UploadSessionEnded);
+                }
+                let sha1 = sha1_up_to_end(part).await?;
+                let to = self.destination(target).await?;
+                let taken = self.client.put_file(&to.path, to.place(), Some(part), ContentFacts { mtime, sha1: &sha1 }).await?;
+                Ok(UploadPartAnswer::Done(Box::new(self.sent_state(to.path, taken).await?)))
+            }
+            Session::Chunks { name, mtime, path } => {
+                if part.offset() % PART_SIZE != 0 || (!is_last && part.length() != PART_SIZE) || part.end() > session.size {
+                    return Err(CloudError::UploadSessionEnded);
+                }
+                // The upload is gone: dropped by the server, or put together already.
+                let ended = |error| if matches!(error, CloudError::NotFound) { CloudError::UploadSessionEnded } else { error };
+                self.client.put_chunk(&name, part.offset() / PART_SIZE + 1, &path, session.size, part).await.map_err(ended)?;
+                if !is_last {
+                    return Ok(UploadPartAnswer::More(UploadProgress { next_offset: part.end(), expires_at: session.expires_at }));
+                }
+                let sha1 = sha1_up_to_end(part).await?;
+                let to = self.destination(target).await?;
+                // The server was told where the content goes when the upload was opened.
+                if to.path != path {
+                    return Err(CloudError::UploadSessionEnded);
+                }
+                let taken = self.client.put_chunks_together(&name, &path, to.place(), session.size, ContentFacts { mtime, sha1: &sha1 }).await.map_err(ended)?;
+                Ok(UploadPartAnswer::Done(Box::new(self.sent_state(path, taken).await?)))
+            }
+        }
+    }
+
+    /// The chunks the server has whole, from the first on. The last part is never counted: it is
+    /// sent again, and puts them together.
+    pub(super) async fn read_progress(&self, session: &UploadSession) -> Result<UploadPartAnswer, CloudError> {
+        let Some(Session::Chunks { name, .. }) = Session::read(&session.address) else { return Err(CloudError::UploadSessionEnded) };
+        let chunks = self.client.list_chunks(&name).await.map_err(|error| if matches!(error, CloudError::NotFound) { CloudError::UploadSessionEnded } else { error })?;
+        let last = session.size.div_ceil(PART_SIZE);
+        let whole = (1..last).take_while(|number| chunks.contains(&(*number, PART_SIZE))).count() as u64;
+        Ok(UploadPartAnswer::More(UploadProgress { next_offset: whole * PART_SIZE, expires_at: session.expires_at }))
+    }
+
+    pub(super) async fn drop_session(&self, address: &str) -> Result<(), CloudError> {
+        match Session::read(address) {
+            Some(Session::Chunks { name, .. }) => self.client.drop_chunks(&name).await,
+            Some(Session::Whole { .. }) | None => Ok(()),
+        }
+    }
+
+    pub(super) async fn make_folder(&self, parent: &CloudItemId, name: &str) -> Result<CloudItemState, CloudError> {
+        let path = self.new_path(parent, name).await?;
+        self.client.make_folder(&path).await?;
+        self.written_state(path).await
+    }
+
+    pub(super) async fn move_to(&self, item: &CloudItemId, to: &ItemMove, precondition: &WritePrecondition) -> Result<CloudItemState, CloudError> {
+        let (found, before) = self.find_for_write(item, precondition, WriteKind::Item).await?;
+        let (folder, name) = found.path.rsplit_once('/').unwrap_or(("", &found.path));
+        let name = to.name.as_deref().unwrap_or(name);
+        let path = match &to.parent {
+            Some(parent) => self.new_path(parent, name).await?,
+            None => join(folder, name),
+        };
+        let etag = (before.kind == CloudItemKind::File).then_some(found.entry.etag.as_str());
+        if path != found.path {
+            self.client.move_entry(&found.path, &path, etag).await?;
+        }
+        if let (Some(mtime), Some(etag)) = (to.mtime, etag) {
+            if before.content.as_ref().is_some_and(|content| content.mtime != mtime) {
+                // After a move its fate is read whatever came of this.
+                self.client.set_mtime(&path, etag, mtime).await.map_err(|error| match path == found.path {
+                    true => error,
+                    false => CloudError::Transient(format!("the item moved, and its time was not set: {error}")),
+                })?;
+            }
+        }
+        let mut state = self.written_state(path).await?;
+        if state.item != before.item {
+            return Err(CloudError::Transient("another item took the place of the one that was moved".into()));
+        }
+        // The server forgets the hash with a new time. The content is the one held to its tag above.
+        if let (Some(content), Some(known)) = (&mut state.content, &before.content) {
+            if content.hash.is_none() && content.size == known.size {
+                content.hash = known.hash.clone();
+            }
+        }
+        Ok(state)
+    }
+
+    pub(super) async fn remove(&self, item: &CloudItemId, precondition: &WritePrecondition) -> Result<(), CloudError> {
+        let (found, state) = self.find_for_write(item, precondition, WriteKind::Item).await?;
+        match state.kind {
+            CloudItemKind::File => self.client.delete(&found.path, Some(&found.entry.etag)).await,
+            CloudItemKind::Directory => self.remove_folder(item).await,
+        }
+    }
+
+    pub(super) async fn remove_folder(&self, item: &CloudItemId) -> Result<(), CloudError> {
+        let found = self.locate(item).await?;
+        if self.feed.listed_tag_of(item.as_str()).as_deref() != Some(found.entry.etag.as_str()) {
+            let listing = self.client.list_folder(&found.path).await?;
+            if listing.folder.id != found.entry.id || !listing.children.is_empty() {
+                return Err(CloudError::ItemChanged);
+            }
+        }
+        self.client.delete(&found.path, None).await
+    }
+}
+
+#[cfg(test)]
+mod tests;

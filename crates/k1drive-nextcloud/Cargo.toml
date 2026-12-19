@@ -1,0 +1,31 @@
+[package]
+name = "k1drive-nextcloud"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+async-trait.workspace = true
+bytes.workspace = true
+futures-util.workspace = true
+getrandom.workspace = true
+k1drive-cloud = { path = "../k1drive-cloud" }
+k1drive-oauth = { path = "../k1drive-oauth" }
+k1drive-proxy = { path = "../k1drive-proxy" }
+percent-encoding.workspace = true
+reqwest.workspace = true
+roxmltree.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha1.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+wiremock.workspace = true
+
+[lints]
+workspace = true

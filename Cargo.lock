@@ -2893,6 +2893,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "k1drive-nextcloud"
+version = "0.4.99"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "futures-util",
+ "getrandom 0.2.17",
+ "k1drive-cloud",
+ "k1drive-oauth",
+ "k1drive-proxy",
+ "percent-encoding",
+ "reqwest",
+ "roxmltree",
+ "serde",
+ "serde_json",
+ "sha1",
+ "thiserror 2.0.20",
+ "tokio",
+ "tokio-util",
+ "url",
+ "wiremock",
+]
+
+[[package]]
 name = "k1drive-oauth"
 version = "0.4.99"
 dependencies = [

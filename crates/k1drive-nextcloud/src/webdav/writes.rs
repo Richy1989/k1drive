@@ -1,0 +1,235 @@
+//! The requests that change something at the server. Each is sent once, and each carries what the
+//! item must still be, so that the server itself refuses it otherwise: a new file or a move takes
+//! no name that is taken, and a content or a removal of a file goes only to the content whose tag
+//! it names.
+//!
+//! A large content goes in chunks to a folder of its own under the person's uploads, and takes
+//! its place in one step when all are there (Nextcloud's chunked upload, version 2). The server
+//! drops an upload left unfinished after a day.
+//!
+//! **State owned:** none.
+//!
+//! **Tested without the rest:** by the tests of `cloud_drive::writing`.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures_util::TryStreamExt;
+use k1drive_cloud::transfer_pool::TransferPool;
+use k1drive_cloud::{CloudError, ContentHasher, UploadPart};
+use reqwest::{header, RequestBuilder, Response, StatusCode};
+use url::Url;
+
+use super::multistatus::{read_etag, read_sizes};
+use super::{method, WebDavClient, ANSWER_TIMEOUT, UPLOAD_TIMEOUT};
+use crate::sha1_hasher::Sha1Hasher;
+
+/// The bound on putting the chunks of a large file together, which the server does before it
+/// answers.
+const ASSEMBLY_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+
+/// What must hold at the place a content goes to.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Place<'a> {
+    /// Nothing is there.
+    Free,
+    /// The content there has this tag.
+    Holds(&'a str),
+}
+
+/// What a content is sent with.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ContentFacts<'a> {
+    pub(crate) mtime: i64,
+    pub(crate) sha1: &'a str,
+}
+
+/// What the server says of a content it took.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TakenContent {
+    pub(crate) etag: Option<String>,
+    /// The hash the server took of the bytes it got.
+    pub(crate) sha1: Option<String>,
+}
+
+/// The SHA-1 of the content of `part` from its first byte to the part's end.
+pub(crate) async fn sha1_up_to_end(part: &UploadPart) -> Result<String, CloudError> {
+    // Read, and not sent: a pool of its own counts it.
+    let mut reads = std::pin::pin!(part.up_to_end().reads(TransferPool::new(1)));
+    let mut hasher = Sha1Hasher::new();
+    while let Some(bytes) = reads.try_next().await.map_err(CloudError::UploadPartNotRead)? {
+        hasher.update(&bytes);
+    }
+    Ok(hasher.finish().as_str().to_owned())
+}
+
+impl WebDavClient {
+    /// The whole content `part` (none of an empty one) to the file at `path`.
+    pub(crate) async fn put_file(&self, path: &str, place: Place<'_>, part: Option<&UploadPart>, facts: ContentFacts<'_>) -> Result<TakenContent, CloudError> {
+        let url = self.file_url(path).await?;
+        let answer = self
+            .send_within(UPLOAD_TIMEOUT, &url, |client| {
+                let request = match place {
+                    Place::Free => client.put(url.clone()).header(header::IF_NONE_MATCH, "*"),
+                    Place::Holds(etag) => client.put(url.clone()).header(header::IF_MATCH, quoted(etag)),
+                };
+                self.with_body(described(request, facts), part)
+            })
+            .await;
+        taken(answer, place)
+    }
+
+    /// A new folder at `path`.
+    pub(crate) async fn make_folder(&self, path: &str) -> Result<(), CloudError> {
+        let url = self.file_url(path).await?;
+        match self.send(&url, |client| client.request(method("MKCOL"), url.clone())).await {
+            Ok(_) => Ok(()),
+            // `405`, for a name that is taken and for a server that takes no new folder.
+            Err(CloudError::Failed(message)) => match self.read_entry(path).await {
+                Ok(_) => Err(CloudError::NameTaken),
+                Err(_) => Err(CloudError::Failed(message)),
+            },
+            Err(error) => Err(error),
+        }
+    }
+
+    /// What is at `from` goes to `to`, where nothing may be; a file only while its tag is `etag`.
+    pub(crate) async fn move_entry(&self, from: &str, to: &str, etag: Option<&str>) -> Result<(), CloudError> {
+        let (url, destination) = (self.file_url(from).await?, self.file_url(to).await?);
+        let moved = self
+            .send(&url, |client| {
+                let request = client.request(method("MOVE"), url.clone()).header("Destination", destination.as_str()).header("Overwrite", "F");
+                match etag {
+                    Some(etag) => request.header(header::IF_MATCH, quoted(etag)),
+                    None => request,
+                }
+            })
+            .await;
+        match moved {
+            Ok(_) => Ok(()),
+            // One status for both: the item changed, or the name is taken.
+            Err(CloudError::ItemChanged) => match self.read_entry(to).await {
+                Ok(_) => Err(CloudError::NameTaken),
+                Err(CloudError::NotFound) => Err(CloudError::ItemChanged),
+                Err(error) => Err(error),
+            },
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The file at `path`, while its tag is `etag`, was last modified at `mtime`.
+    pub(crate) async fn set_mtime(&self, path: &str, etag: &str, mtime: i64) -> Result<(), CloudError> {
+        let url = self.file_url(path).await?;
+        let body = format!(r#"<?xml version="1.0"?><d:propertyupdate xmlns:d="DAV:"><d:set><d:prop><d:lastmodified>{mtime}</d:lastmodified></d:prop></d:set></d:propertyupdate>"#);
+        self.send(&url, |client| {
+            client.request(method("PROPPATCH"), url.clone()).header(header::CONTENT_TYPE, "text/xml; charset=utf-8").header(header::IF_MATCH, quoted(etag)).body(body)
+        })
+        .await?;
+        Ok(())
+    }
+
+    /// The file at `path`, while its tag is `etag`, goes to the trash. A folder goes with all that
+    /// is in it and the server checks no tag of it: `None`, after the caller checked.
+    pub(crate) async fn delete(&self, path: &str, etag: Option<&str>) -> Result<(), CloudError> {
+        if path.split('/').all(str::is_empty) {
+            return Err(CloudError::Failed("the root of the drive is never removed".into()));
+        }
+        let url = self.file_url(path).await?;
+        self.send(&url, |client| match etag {
+            Some(etag) => client.delete(url.clone()).header(header::IF_MATCH, quoted(etag)),
+            None => client.delete(url.clone()),
+        })
+        .await?;
+        Ok(())
+    }
+
+    /// Opens the upload `name` of a content that goes to `path`.
+    pub(crate) async fn open_chunks(&self, name: &str, path: &str) -> Result<(), CloudError> {
+        let (url, destination) = (self.chunks_url(name, None).await?, self.file_url(path).await?);
+        self.send(&url, |client| client.request(method("MKCOL"), url.clone()).header("Destination", destination.as_str())).await?;
+        Ok(())
+    }
+
+    /// The chunk `number`, from 1, of the upload `name` of `size` bytes that go to `path`.
+    pub(crate) async fn put_chunk(&self, name: &str, number: u64, path: &str, size: u64, part: &UploadPart) -> Result<(), CloudError> {
+        let (url, destination) = (self.chunks_url(name, Some(&format!("{number:05}"))).await?, self.file_url(path).await?);
+        self.send_within(UPLOAD_TIMEOUT, &url, |client| {
+            self.with_body(client.put(url.clone()).header("Destination", destination.as_str()).header("OC-Total-Length", size), Some(part))
+        })
+        .await?;
+        Ok(())
+    }
+
+    /// The size of each chunk the upload `name` has, by its number.
+    pub(crate) async fn list_chunks(&self, name: &str) -> Result<Vec<(u64, u64)>, CloudError> {
+        let url = self.chunks_url(name, None).await?;
+        let body = r#"<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:getcontentlength/></d:prop></d:propfind>"#;
+        let response = self
+            .send(&url, |client| client.request(method("PROPFIND"), url.clone()).header("Depth", "1").header(header::CONTENT_TYPE, "text/xml; charset=utf-8").body(body))
+            .await?;
+        if response.status() != StatusCode::MULTI_STATUS {
+            return Err(CloudError::Transient("Nextcloud's answer says nothing of the upload".into()));
+        }
+        let answer = self.read_body(response).await?;
+        let sizes = read_sizes(&String::from_utf8_lossy(&answer)).map_err(|e| CloudError::Transient(format!("unreadable answer of Nextcloud: {e}")))?;
+        // Beside the chunks there is the whole to be (`.file`).
+        Ok(sizes.into_iter().filter_map(|(name, size)| Some((name.parse().ok()?, size))).collect())
+    }
+
+    /// The chunks of the upload `name` take their place at `path`, as one file of `size` bytes.
+    pub(crate) async fn put_chunks_together(&self, name: &str, path: &str, place: Place<'_>, size: u64, facts: ContentFacts<'_>) -> Result<TakenContent, CloudError> {
+        let (url, destination) = (self.chunks_url(name, Some(".file")).await?, self.file_url(path).await?);
+        let answer = self
+            .send_within(ASSEMBLY_TIMEOUT, &url, |client| {
+                let request = client.request(method("MOVE"), url.clone()).header("Destination", destination.as_str()).header("OC-Total-Length", size);
+                let request = match place {
+                    Place::Free => request.header("Overwrite", "F"),
+                    // `If-Match` would be asked of the chunks; this names the file.
+                    Place::Holds(etag) => request.header("If", format!("<{destination}> ([{}])", quoted(etag))),
+                };
+                described(request, facts)
+            })
+            .await;
+        taken(answer, place)
+    }
+
+    /// The upload `name` is given up with its chunks.
+    pub(crate) async fn drop_chunks(&self, name: &str) -> Result<(), CloudError> {
+        let url = self.chunks_url(name, None).await?;
+        match self.send_within(ANSWER_TIMEOUT, &url, |client| client.delete(url.clone())).await {
+            Ok(_) | Err(CloudError::NotFound) => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+
+    async fn chunks_url(&self, name: &str, chunk: Option<&str>) -> Result<Url, CloudError> {
+        let user = self.user_id().await?;
+        Ok(self.server.under(["remote.php", "dav", "uploads", &user, name].into_iter().chain(chunk)))
+    }
+
+    fn with_body(&self, request: RequestBuilder, part: Option<&UploadPart>) -> RequestBuilder {
+        match part {
+            Some(part) => request.header(header::CONTENT_LENGTH, part.length()).body(reqwest::Body::wrap_stream(part.reads(Arc::clone(&self.pool)))),
+            None => request.header(header::CONTENT_LENGTH, 0),
+        }
+    }
+}
+
+/// `request` with the content's time and hash, the hash taken by the server too asked for.
+fn described(request: RequestBuilder, facts: ContentFacts<'_>) -> RequestBuilder {
+    request.header("X-OC-Mtime", facts.mtime).header("OC-Checksum", format!("SHA1:{}", facts.sha1)).header("X-Hash", "sha1")
+}
+
+fn taken(answer: Result<Response, CloudError>, place: Place<'_>) -> Result<TakenContent, CloudError> {
+    let response = match (answer, place) {
+        (Ok(response), _) => response,
+        (Err(CloudError::ItemChanged), Place::Free) => return Err(CloudError::NameTaken),
+        (Err(error), _) => return Err(error),
+    };
+    let text = |name: &str| response.headers().get(name).and_then(|value| value.to_str().ok());
+    Ok(TakenContent { etag: text("oc-etag").or(text("etag")).and_then(read_etag), sha1: text("x-hash-sha1").map(str::to_ascii_lowercase) })
+}
+
+fn quoted(etag: &str) -> String {
+    format!("\"{etag}\"")
+}

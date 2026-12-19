@@ -1,0 +1,139 @@
+use k1drive_cloud::{ChangePageEnd, CloudItemKind};
+use tokio::io::AsyncReadExt;
+
+use super::*;
+use crate::fake_nextcloud::FakeNextcloud;
+
+async fn filled() -> (FakeNextcloud, NextcloudDrive) {
+    let fake = FakeNextcloud::start().await;
+    fake.change(|files| {
+        files.folder("a");
+        files.file("a/one", "0123456789");
+        files.folder("b");
+    });
+    let drive = NextcloudDrive::new(fake.client());
+    (fake, drive)
+}
+
+/// Reads the whole drive, as the folder does before anything is asked of an item.
+async fn list(drive: &NextcloudDrive) {
+    let mut from = ChangeFeedFrom::Beginning;
+    while let ChangePageEnd::NextPage(next) = drive.read_changes(&from).await.unwrap().end {
+        from = ChangeFeedFrom::Cursor(next);
+    }
+}
+
+fn id(fake: &FakeNextcloud, path: &str) -> CloudItemId {
+    CloudItemId::new(fake.id(path))
+}
+
+async fn text(read: ContentRead) -> String {
+    let (mut text, mut stream) = (String::new(), read.stream);
+    stream.read_to_string(&mut text).await.unwrap();
+    text
+}
+
+#[tokio::test]
+async fn who_is_signed_in_and_how_full_the_drive_is() {
+    let (fake, drive) = filled().await;
+    let identity = drive.read_identity().await.unwrap();
+    assert_eq!(identity.display_name, "The User");
+    assert!(identity.address.starts_with("the user@127.0.0.1:"));
+    assert!(drive.read_drive_id().await.unwrap().as_str().ends_with("/nc/the user"));
+    let quota = drive.read_quota().await.unwrap();
+    assert_eq!((quota.total, quota.used, quota.remaining), (100, 30, Some(70)));
+    let page = drive.read_web_page(&id(&fake, "a")).await.unwrap().unwrap();
+    assert!(page.path().ends_with(&format!("/nc/index.php/f/{}", fake.id("a"))));
+}
+
+#[tokio::test]
+async fn an_item_is_found_by_its_id_wherever_it_moved() {
+    let (fake, drive) = filled().await;
+    let one = id(&fake, "a/one");
+    // Before anything was listed, then where it was listed, then where it moved since.
+    assert_eq!(drive.read_item(&one).await.unwrap().name, "one");
+    list(&drive).await;
+    assert_eq!(drive.read_item(&one).await.unwrap().parent.unwrap().item_id, id(&fake, "a"));
+    fake.change(|files| files.rename("a/one", "b/new name"));
+    let moved = drive.read_item(&one).await.unwrap();
+    assert_eq!((moved.name.as_str(), moved.parent.unwrap().item_id), ("new name", id(&fake, "b")));
+    fake.change(|files| files.remove("b"));
+    assert!(matches!(drive.read_item(&one).await, Err(CloudError::NotFound)));
+    let root = drive.read_item(&id(&fake, "")).await.unwrap();
+    assert_eq!((root.parent, root.kind), (None, CloudItemKind::Directory));
+}
+
+#[tokio::test]
+async fn another_item_at_the_path_is_not_taken_for_the_one_asked_for() {
+    let (fake, drive) = filled().await;
+    list(&drive).await;
+    let one = id(&fake, "a/one");
+    assert_eq!(text(drive.read_content_range(&one, ByteRange::WHOLE).await.unwrap()).await, "0123456789");
+    fake.change(|files| {
+        files.rename("a/one", "b/one");
+        files.file("a/one", "another's bytes");
+    });
+    assert_eq!(text(drive.read_content_range(&one, ByteRange::WHOLE).await.unwrap()).await, "0123456789");
+    assert_eq!(text(drive.read_content(&one, ByteRange::WHOLE).await.unwrap()).await, "0123456789");
+    fake.change(|files| files.remove("b/one"));
+    assert!(matches!(drive.read_content_range(&one, ByteRange::WHOLE).await, Err(CloudError::NotFound)));
+    assert!(matches!(drive.read_content(&one, ByteRange::WHOLE).await, Err(CloudError::NotFound)));
+}
+
+#[tokio::test]
+async fn a_child_is_read_by_its_name() {
+    let (fake, drive) = filled().await;
+    let (root, a) = (id(&fake, ""), id(&fake, "a"));
+    assert_eq!(drive.read_child(&root, "a").await.unwrap().unwrap().item.item_id, a);
+    assert_eq!(drive.read_child(&a, "one").await.unwrap().unwrap().parent.unwrap().item_id, a);
+    for name in ["none", "", ".", "..", "../b"] {
+        assert_eq!(drive.read_child(&a, name).await.unwrap(), None, "{name}");
+    }
+    assert!(matches!(drive.read_child(&CloudItemId::new("999"), "one").await, Err(CloudError::NotFound)));
+}
+
+#[tokio::test]
+async fn a_content_is_read_with_what_tells_it() {
+    let (fake, drive) = filled().await;
+    let one = id(&fake, "a/one");
+    let state = drive.read_item(&one).await.unwrap().content.unwrap();
+    let read = drive.read_content(&one, ByteRange { from: 4, end: None }).await.unwrap();
+    assert_eq!((read.served_from, read.size, read.mtime), (4, Some(10), 784_111_777));
+    assert_eq!(read.content_tag, state.content_tag);
+    assert_eq!(text(read).await, "456789");
+    assert!(matches!(drive.read_content(&id(&fake, "a"), ByteRange::WHOLE).await, Err(CloudError::NotFound)));
+    // The file changes between the question about it and its bytes.
+    fake.on_request(|files, method, path| {
+        if method == "GET" && path == "a/one" {
+            files.file("a/one", "newer");
+        }
+    });
+    assert!(matches!(drive.read_content(&one, ByteRange::WHOLE).await, Err(CloudError::Transient(_))));
+}
+
+#[tokio::test]
+async fn pieces_of_a_file_are_read_from_where_it_is_now() {
+    let (fake, drive) = filled().await;
+    list(&drive).await;
+    let one = id(&fake, "a/one");
+    let piece = |from, end| ByteRange { from, end: Some(end) };
+    assert_eq!(text(drive.read_content_range(&one, piece(0, 2)).await.unwrap()).await, "01");
+    fake.requests().await;
+    assert_eq!(text(drive.read_content_range(&one, piece(2, 4)).await.unwrap()).await, "23");
+    assert_eq!(fake.requests().await, ["GET a/one"]);
+    fake.change(|files| files.rename("a", "b/a"));
+    assert_eq!(text(drive.read_content_range(&one, piece(4, 6)).await.unwrap()).await, "45");
+    // Another content: its bytes come with its own tag.
+    let tag = drive.read_content_range(&one, piece(0, 2)).await.unwrap().content_tag;
+    fake.change(|files| files.file("b/a/one", "abcdef"));
+    let changed = drive.read_content_range(&one, piece(0, 2)).await.unwrap();
+    assert_ne!(changed.content_tag, tag);
+    assert_eq!(text(changed).await, "ab");
+}
+
+#[tokio::test]
+async fn a_small_picture_is_read_where_the_server_makes_one() {
+    let (fake, drive) = filled().await;
+    assert_eq!(drive.read_thumbnail(&id(&fake, "a/one"), ThumbnailSize { pixels: 64 }).await.unwrap(), Thumbnail::Image(b"picture".to_vec()));
+    assert_eq!(drive.read_thumbnail(&id(&fake, "a"), ThumbnailSize { pixels: 64 }).await.unwrap(), Thumbnail::None);
+}

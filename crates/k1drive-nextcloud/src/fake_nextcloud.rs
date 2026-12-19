@@ -1,0 +1,392 @@
+//! A Nextcloud server for the tests ([`FakeNextcloud`]): a person's files in memory, answered over
+//! real HTTP as the server answers them, the tags of the folders above a change moved with it.
+//! Its refusals are those Nextcloud 35.0.4 was seen to make (2026-12-19).
+//!
+//! **State owned:** the files, the tags, and the answers a test asks it to fail with.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+use k1drive_oauth::token::StaticToken;
+use k1drive_proxy::http_client::HttpClient;
+use percent_encoding::percent_decode_str;
+use wiremock::matchers::any;
+use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
+
+use crate::sha1_hasher::Sha1Hasher;
+use crate::{ServerAddress, WebDavClient};
+use k1drive_cloud::ContentHasher;
+
+pub(crate) const PASSWORD: &str = "app-password";
+pub(crate) const SECRET: &str = "login:app-password";
+
+/// `user` has a space, so that every address is escaped.
+const ROOT: &str = "/nc/remote.php/dav/files/the user";
+
+struct Item {
+    id: u64,
+    etag: u64,
+    /// `None` for a folder.
+    content: Option<Vec<u8>>,
+    mtime: i64,
+    sha1: Option<String>,
+}
+
+/// What a test does when a request comes, before it is answered: the method and the path.
+type Hook = Box<dyn FnMut(&mut Files, &str, &str) + Send>;
+
+#[derive(Default)]
+pub(crate) struct Files {
+    /// By path; the root's is empty.
+    items: BTreeMap<String, Item>,
+    last_number: u64,
+    failing: Option<ResponseTemplate>,
+    /// The chunks of each upload, by its name and their names.
+    pub(crate) uploads: BTreeMap<String, BTreeMap<String, Vec<u8>>>,
+    /// Whether the next content is damaged on its way.
+    pub(crate) damages: bool,
+}
+
+/// The time every item has that no request gave one, `Sun, 06 Nov 1994 08:49:37 GMT`.
+const MTIME: i64 = 784_111_777;
+
+impl Files {
+    fn number(&mut self) -> u64 {
+        self.last_number += 1;
+        self.last_number
+    }
+
+    /// A new tag for `path` and every folder above it.
+    fn touch(&mut self, path: &str) {
+        let mut at = Some(path);
+        while let Some(path) = at {
+            let etag = self.number();
+            if let Some(item) = self.items.get_mut(path) {
+                item.etag = etag;
+            }
+            at = if path.is_empty() { None } else { Some(path.rsplit_once('/').map_or("", |(folder, _)| folder)) };
+        }
+    }
+
+    fn put(&mut self, path: &str, content: Option<Vec<u8>>) {
+        let id = match self.items.get(path) {
+            Some(item) => item.id,
+            None => self.number(),
+        };
+        self.items.insert(path.to_owned(), Item { id, etag: 0, content, mtime: MTIME, sha1: None });
+        self.touch(path);
+    }
+
+    pub(crate) fn file(&mut self, path: &str, content: &str) {
+        self.put(path, Some(content.as_bytes().to_vec()));
+    }
+
+    pub(crate) fn folder(&mut self, path: &str) {
+        self.put(path, None);
+    }
+
+    fn take(&mut self, path: &str) -> Vec<(String, Item)> {
+        let below = format!("{path}/");
+        let paths: Vec<String> = self.items.keys().filter(|at| *at == path || at.starts_with(&below)).cloned().collect();
+        paths.into_iter().map(|at| { let item = self.items.remove(&at).unwrap(); (at, item) }).collect()
+    }
+
+    pub(crate) fn remove(&mut self, path: &str) {
+        self.take(path);
+        self.touch(path);
+    }
+
+    /// The moved items keep their ids, and all but the one moved their tags.
+    pub(crate) fn rename(&mut self, from: &str, to: &str) {
+        for (path, item) in self.take(from) {
+            self.items.insert(format!("{to}{}", &path[from.len()..]), item);
+        }
+        self.touch(from);
+        self.touch(to);
+    }
+
+    pub(crate) fn id(&self, path: &str) -> String {
+        self.items[path].id.to_string()
+    }
+
+    pub(crate) fn fail_with(&mut self, answer: Option<ResponseTemplate>) {
+        self.failing = answer;
+    }
+
+    pub(crate) fn text(&self, path: &str) -> Option<String> {
+        self.items.get(path)?.content.as_ref().map(|content| String::from_utf8_lossy(content).into_owned())
+    }
+
+    pub(crate) fn content_len(&self, path: &str) -> Option<usize> {
+        self.items.get(path)?.content.as_ref().map(Vec::len)
+    }
+
+    fn parent_is_there(&self, path: &str) -> bool {
+        self.items.get(path.rsplit_once('/').map_or("", |(folder, _)| folder)).is_some_and(|item| item.content.is_none())
+    }
+
+    /// A content put at `path` by `request`.
+    fn take_content(&mut self, path: &str, request: &Request, mut content: Vec<u8>) -> ResponseTemplate {
+        let header = |name: &str| request.headers.get(name).and_then(|value| value.to_str().ok());
+        if std::mem::take(&mut self.damages) {
+            content[0] ^= 1;
+        }
+        let mut hasher = Sha1Hasher::new();
+        hasher.update(&content);
+        self.put(path, Some(content));
+        let item = self.items.get_mut(path).unwrap();
+        item.mtime = header("x-oc-mtime").map_or(MTIME, |mtime| mtime.parse().unwrap());
+        item.sha1 = header("oc-checksum").and_then(|sum| sum.strip_prefix("SHA1:")).map(str::to_owned);
+        ResponseTemplate::new(201).insert_header("oc-etag", format!("\"{}\"", item.etag)).insert_header("x-hash-sha1", hasher.finish().as_str())
+    }
+
+    /// `412`, where the conditions of `request` do not hold for what is at `path`.
+    fn refuses(&self, request: &Request, path: &str) -> Option<ResponseTemplate> {
+        let header = |name: &str| request.headers.get(name).and_then(|value| value.to_str().ok());
+        let item = self.items.get(path);
+        // Of a folder no tag is known to the server's check.
+        let has_tag = |tag: &str| item.is_some_and(|item| item.content.is_some() && format!("\"{}\"", item.etag) == tag);
+        let holds = header("if-match").is_none_or(has_tag) && (header("if-none-match") != Some("*") || item.is_none());
+        (!holds).then(|| ResponseTemplate::new(412))
+    }
+
+    fn write(&mut self, request: &Request, path: &str) -> ResponseTemplate {
+        let header = |name: &str| request.headers.get(name).and_then(|value| value.to_str().ok());
+        let decoded = |address: &str| percent_decode_str(url::Url::parse(address).unwrap().path()).decode_utf8().unwrap().strip_prefix(ROOT).unwrap().trim_matches('/').to_owned();
+        let destination = header("destination").map(decoded);
+        if let Some(rest) = path.strip_prefix("/nc/remote.php/dav/uploads/the user/") {
+            let (upload, chunk) = rest.split_once('/').unwrap_or((rest, ""));
+            if request.method.as_str() == "MKCOL" {
+                self.uploads.insert(upload.to_owned(), BTreeMap::new());
+                return ResponseTemplate::new(201);
+            }
+            let Some(chunks) = self.uploads.get_mut(upload) else { return ResponseTemplate::new(404) };
+            return match request.method.as_str() {
+                "PUT" => {
+                    chunks.insert(chunk.to_owned(), request.body.clone());
+                    ResponseTemplate::new(201)
+                }
+                "DELETE" => {
+                    self.uploads.remove(upload);
+                    ResponseTemplate::new(204)
+                }
+                "PROPFIND" => {
+                    let total: usize = chunks.values().map(Vec::len).sum();
+                    let entries: String = chunks.iter().map(|(name, chunk)| (name.as_str(), chunk.len())).chain([(".file", total)])
+                        .map(|(name, size)| format!("<d:response><d:href>{}/{name}</d:href><d:propstat><d:prop><d:getcontentlength>{size}</d:getcontentlength></d:prop></d:propstat></d:response>", upload))
+                        .collect();
+                    ResponseTemplate::new(207).set_body_string(format!(r#"<d:multistatus xmlns:d="DAV:"><d:response><d:href>{upload}/</d:href></d:response>{entries}</d:multistatus>"#))
+                }
+                "MOVE" if chunk == ".file" => {
+                    let destination = destination.unwrap();
+                    let item = self.items.get(&destination);
+                    let holds = match header("if") {
+                        Some(condition) => {
+                            let (address, tag) = condition.strip_prefix('<').unwrap().split_once("> ([").unwrap();
+                            assert_eq!(decoded(address), destination);
+                            item.is_some_and(|item| format!("\"{}\"", item.etag) == tag.trim_end_matches("])"))
+                        }
+                        None => header("overwrite") != Some("F") || item.is_none(),
+                    };
+                    if !holds {
+                        return ResponseTemplate::new(412);
+                    }
+                    let content: Vec<u8> = self.uploads.remove(upload).unwrap().into_values().flatten().collect();
+                    assert_eq!(header("oc-total-length"), Some(content.len().to_string().as_str()));
+                    self.take_content(&destination, request, content)
+                }
+                _ => ResponseTemplate::new(405),
+            };
+        }
+        let Some(path) = path.strip_prefix(ROOT).map(|path| path.trim_matches('/').to_owned()) else { return ResponseTemplate::new(405) };
+        let is_there = self.items.contains_key(&path);
+        if let Some(refused) = self.refuses(request, &path) {
+            return refused;
+        }
+        match request.method.as_str() {
+            "PUT" if !self.parent_is_there(&path) => ResponseTemplate::new(404),
+            "PUT" => self.take_content(&path, request, request.body.clone()),
+            "MKCOL" if is_there => ResponseTemplate::new(405),
+            "MKCOL" if !self.parent_is_there(&path) => ResponseTemplate::new(409),
+            "MKCOL" => {
+                self.folder(&path);
+                ResponseTemplate::new(201)
+            }
+            _ if !is_there => ResponseTemplate::new(404),
+            "DELETE" => {
+                self.remove(&path);
+                ResponseTemplate::new(204)
+            }
+            "MOVE" => {
+                let to = destination.unwrap();
+                if !self.parent_is_there(&to) {
+                    return ResponseTemplate::new(409);
+                }
+                if self.items.contains_key(&to) {
+                    return ResponseTemplate::new(412);
+                }
+                let etag = self.items[&path].etag;
+                self.rename(&path, &to);
+                self.items.get_mut(&to).unwrap().etag = etag;
+                ResponseTemplate::new(201)
+            }
+            "PROPPATCH" => {
+                let body = String::from_utf8_lossy(&request.body).into_owned();
+                let mtime = body.split("<d:lastmodified>").nth(1).and_then(|rest| rest.split('<').next()).unwrap().parse().unwrap();
+                self.touch(&path);
+                let item = self.items.get_mut(&path).unwrap();
+                (item.mtime, item.sha1) = (mtime, None);
+                ResponseTemplate::new(207)
+            }
+            _ => ResponseTemplate::new(405),
+        }
+    }
+
+    fn describe(&self, path: &str) -> String {
+        let item = &self.items[path];
+        let href = ServerAddress::parse("http://localhost").unwrap().under(format!("{ROOT}/{path}").split('/').filter(|name| !name.is_empty())).path().to_owned();
+        let kind = match &item.content {
+            Some(content) => format!("<d:resourcetype/><d:getcontentlength>{}</d:getcontentlength><d:getcontenttype>text/plain</d:getcontenttype>", content.len()),
+            None => "<d:resourcetype><d:collection/></d:resourcetype>".into(),
+        };
+        format!(
+            "<d:response><d:href>{href}</d:href><d:propstat><d:prop>{kind}<d:getetag>&quot;{}&quot;</d:getetag><d:getlastmodified>{}</d:getlastmodified>\
+             <oc:fileid>{}</oc:fileid><oc:checksums><oc:checksum>{}</oc:checksum></oc:checksums></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>",
+            item.etag,
+            httpdate(item.mtime),
+            item.id,
+            item.sha1.as_ref().map(|sha1| format!("SHA1:{sha1}")).unwrap_or_default()
+        )
+    }
+
+    fn multistatus<'a>(&self, paths: impl Iterator<Item = &'a String>) -> ResponseTemplate {
+        let entries: String = paths.map(|path| self.describe(path)).collect();
+        ResponseTemplate::new(207).set_body_string(format!(r#"<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">{entries}</d:multistatus>"#))
+    }
+
+    fn answer(&mut self, request: &Request, path: &str) -> ResponseTemplate {
+        // `login:app-password`.
+        if request.headers.get("authorization").and_then(|value| value.to_str().ok()) != Some("Basic bG9naW46YXBwLXBhc3N3b3Jk") {
+            return ResponseTemplate::new(401);
+        }
+        if let Some(failing) = &self.failing {
+            return failing.clone();
+        }
+        let header = |name: &str| request.headers.get(name).and_then(|value| value.to_str().ok());
+        match request.method.as_str() {
+            "GET" if path == "/nc/ocs/v2.php/cloud/user" => ResponseTemplate::new(200).set_body_raw(
+                r#"{"ocs":{"meta":{"status":"ok"},"data":{"id":"the user","displayname":"The User","display-name":"The User","email":null,"quota":{"free":70,"used":30,"total":100,"relative":30,"quota":100}}}}"#,
+                "application/json",
+            ),
+            "GET" if path == "/nc/index.php/core/preview" => {
+                let id = request.url.query_pairs().find(|(key, _)| key == "fileId").unwrap().1.into_owned();
+                match self.items.values().any(|item| item.content.is_some() && item.id.to_string() == id) {
+                    true => ResponseTemplate::new(200).set_body_string("picture"),
+                    false => ResponseTemplate::new(404),
+                }
+            }
+            "PROPFIND" if path.starts_with("/nc/remote.php/dav/uploads/") => self.write(request, path),
+            "SEARCH" => {
+                let body = String::from_utf8_lossy(&request.body).into_owned();
+                let id = body.split("<d:literal>").nth(1).and_then(|rest| rest.split('<').next()).unwrap_or_default().to_owned();
+                self.multistatus(self.items.iter().filter(|(_, item)| item.id.to_string() == id).map(|(path, _)| path))
+            }
+            "PROPFIND" | "GET" => {
+                let Some(path) = path.strip_prefix(ROOT).map(|path| path.trim_matches('/')) else { return ResponseTemplate::new(404) };
+                let Some(item) = self.items.get(path) else { return ResponseTemplate::new(404) };
+                if request.method.as_str() == "PROPFIND" {
+                    let below = if path.is_empty() { String::new() } else { format!("{path}/") };
+                    let is_child = |at: &str| at != path && at.strip_prefix(&below).is_some_and(|name| !name.contains('/'));
+                    return self.multistatus(self.items.keys().filter(|at| *at == path || (header("depth") == Some("1") && is_child(at))));
+                }
+                let Some(content) = &item.content else { return ResponseTemplate::new(405) };
+                let etag = format!("\"{}\"", item.etag);
+                match header("range").and_then(|range| range.strip_prefix("bytes=")).and_then(|range| range.split_once('-')) {
+                    Some((from, last)) => {
+                        let from: usize = from.parse().unwrap();
+                        let end = last.parse::<usize>().map_or(content.len(), |last| (last + 1).min(content.len()));
+                        ResponseTemplate::new(206)
+                            .insert_header("etag", etag)
+                            .insert_header("content-range", format!("bytes {from}-{}/{}", end - 1, content.len()))
+                            .set_body_bytes(content[from..end].to_vec())
+                    }
+                    None => ResponseTemplate::new(200).insert_header("etag", etag).set_body_bytes(content.clone()),
+                }
+            }
+            _ => self.write(request, path),
+        }
+    }
+}
+
+/// `seconds` as an HTTP date; the weekday says nothing.
+fn httpdate(seconds: i64) -> String {
+    let text = k1drive_cloud::timestamps::format_rfc3339(seconds);
+    let month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][text[5..7].parse::<usize>().unwrap() - 1];
+    format!("Sun, {} {month} {} {} GMT", &text[8..10], &text[..4], &text[11..19])
+}
+
+struct Answering {
+    files: Arc<Mutex<Files>>,
+    hook: Arc<Mutex<Option<Hook>>>,
+}
+
+impl Respond for Answering {
+    fn respond(&self, request: &Request) -> ResponseTemplate {
+        let path = percent_decode_str(request.url.path()).decode_utf8().unwrap().into_owned();
+        let mut files = crate::lock(&self.files);
+        if let Some(hook) = crate::lock(&self.hook).as_mut() {
+            hook(&mut files, request.method.as_str(), path.strip_prefix(ROOT).unwrap_or(&path).trim_matches('/'));
+        }
+        files.answer(request, &path)
+    }
+}
+
+pub(crate) struct FakeNextcloud {
+    server: MockServer,
+    files: Arc<Mutex<Files>>,
+    hook: Arc<Mutex<Option<Hook>>>,
+    /// How many requests [`requests`](Self::requests) gave.
+    given: Mutex<usize>,
+}
+
+impl FakeNextcloud {
+    /// A server whose person has an empty root.
+    pub(crate) async fn start() -> Self {
+        let server = MockServer::start().await;
+        let (files, hook) = (Arc::new(Mutex::new(Files::default())), Arc::default());
+        Mock::given(any()).respond_with(Answering { files: Arc::clone(&files), hook: Arc::clone(&hook) }).mount(&server).await;
+        let fake = Self { server, files, hook, given: Mutex::default() };
+        fake.change(|files| files.folder(""));
+        fake
+    }
+
+    pub(crate) fn change<T>(&self, change: impl FnOnce(&mut Files) -> T) -> T {
+        change(&mut crate::lock(&self.files))
+    }
+
+    pub(crate) fn on_request(&self, hook: impl FnMut(&mut Files, &str, &str) + Send + 'static) {
+        *crate::lock(&self.hook) = Some(Box::new(hook));
+    }
+
+    pub(crate) fn id(&self, path: &str) -> String {
+        self.change(|files| files.id(path))
+    }
+
+    pub(crate) fn client(&self) -> WebDavClient {
+        let address = ServerAddress::parse(&format!("{}/nc", self.server.uri())).unwrap();
+        WebDavClient::new(address, Arc::new(StaticToken::new(SECRET)), &HttpClient::direct())
+    }
+
+    /// The requests that came since the last call, as `METHOD path`.
+    pub(crate) async fn requests(&self) -> Vec<String> {
+        let received = self.server.received_requests().await.unwrap();
+        let given = std::mem::replace(&mut *crate::lock(&self.given), received.len());
+        received[given..]
+            .iter()
+            .map(|request| {
+                let path = percent_decode_str(request.url.path()).decode_utf8().unwrap().into_owned();
+                format!("{} {}", request.method, path.strip_prefix(ROOT).unwrap_or(&path).trim_matches('/'))
+            })
+            .collect()
+    }
+}

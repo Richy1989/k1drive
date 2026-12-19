@@ -109,6 +109,12 @@ impl UploadPart {
         self.offset + self.length
     }
 
+    /// The content from its first byte to this part's end: what a service that is told the hash
+    /// of the whole content with its last part hashes.
+    pub fn up_to_end(&self) -> Self {
+        Self { offset: 0, length: self.end(), content: Arc::clone(&self.content) }
+    }
+
     /// The part's bytes as the HTTP client takes them: reads of at most [`READ`](Self::READ)
     /// bytes, one at a time, each counted into `pool` as gone up when it is taken. Made anew for
     /// each send of the part, which so reads the content again. A read that fails ends the

@@ -45,6 +45,9 @@ pub enum HashKind {
     /// MD5, in lower-case hexadecimal: Google Drive's `md5Checksum`. Taken from a content's
     /// start only, so a download is not made in parts.
     Md5,
+    /// SHA-1, in lower-case hexadecimal: what Nextcloud's own clients send with a content. A
+    /// file that came to the server another way has none. Taken from a content's start only.
+    Sha1,
 }
 
 /// What an upload session holds at the service while it is not finished.

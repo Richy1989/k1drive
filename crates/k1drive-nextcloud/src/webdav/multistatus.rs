@@ -1,0 +1,162 @@
+//! What the server says of files and folders: the `207 Multi-Status` answer of a `PROPFIND` or
+//! a `SEARCH`, read into its entries ([`DavEntry`]).
+//!
+//! **State owned:** none: a pure function.
+//!
+//! **Answers for:** an answer is read whole or not at all. An entry that lacks what tells it
+//! (its id, its tag, a file's size) refuses the whole answer: an entry left out in silence would
+//! be taken for one that was deleted.
+//!
+//! **Tested without the rest:**
+// test: the_entries_of_an_answer_are_read_with_their_properties
+// test: a_sha1_is_read_in_either_case
+// test: an_answer_that_lacks_something_is_refused_whole
+// test: a_tag_is_read_without_its_quotes_and_marks
+
+use k1drive_cloud::timestamps::parse_http_date;
+use percent_encoding::percent_decode_str;
+use roxmltree::{Document, Node};
+use url::Url;
+
+const DAV: &str = "DAV:";
+const OWNCLOUD: &str = "http://owncloud.org/ns";
+const NEXTCLOUD: &str = "http://nextcloud.org/ns";
+
+/// The properties every entry is asked for, as the body of a request holds them.
+pub(crate) const PROPERTIES: &str = "<d:prop><d:resourcetype/><d:getetag/><d:getlastmodified/><d:getcontentlength/><d:getcontenttype/>\
+     <oc:fileid/><oc:checksums/><nc:is-encrypted/></d:prop>";
+
+/// The namespaces [`PROPERTIES`] is written with.
+pub(crate) const NAMESPACES: &str = r#"xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns" xmlns:nc="http://nextcloud.org/ns""#;
+
+/// A file or a folder as the server describes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DavEntry {
+    /// Its path at the server, unescaped, with no `/` at its end.
+    pub path: String,
+    /// `oc:fileid`: kept when the item is renamed or moved.
+    pub id: String,
+    /// The entry's tag: of a file's content, and of a folder with everything below it.
+    pub etag: String,
+    /// When the content was last modified, Unix seconds; 0 where the server did not say it.
+    pub mtime: i64,
+    pub kind: DavKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DavKind {
+    File {
+        size: u64,
+        mime: Option<String>,
+        /// In lower-case hexadecimal, where a client sent one with the content.
+        sha1: Option<String>,
+    },
+    Folder {
+        /// Encrypted end to end: the server has only scrambled names and contents of what is in
+        /// it.
+        is_encrypted: bool,
+    },
+}
+
+/// Why an answer is not taken.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum UnreadableAnswer {
+    #[error("it is not XML: {0}")]
+    NotXml(String),
+    #[error("it is no multi-status answer")]
+    NotMultiStatus,
+    #[error("an entry has no readable address")]
+    NoAddress,
+    #[error("an entry has no {0}")]
+    Lacks(&'static str),
+}
+
+/// The entries of `answer`, whose addresses are relative to `base`.
+pub(crate) fn read_multistatus(answer: &str, base: &Url) -> Result<Vec<DavEntry>, UnreadableAnswer> {
+    let document = Document::parse(answer).map_err(|e| UnreadableAnswer::NotXml(e.to_string()))?;
+    let root = document.root_element();
+    if !root.has_tag_name((DAV, "multistatus")) {
+        return Err(UnreadableAnswer::NotMultiStatus);
+    }
+    root.children().filter(|node| node.has_tag_name((DAV, "response"))).map(|response| read_entry(response, base)).collect()
+}
+
+/// The last name of each address of `answer` that has a size, with the size.
+pub(crate) fn read_sizes(answer: &str) -> Result<Vec<(String, u64)>, UnreadableAnswer> {
+    let document = Document::parse(answer).map_err(|e| UnreadableAnswer::NotXml(e.to_string()))?;
+    if !document.root_element().has_tag_name((DAV, "multistatus")) {
+        return Err(UnreadableAnswer::NotMultiStatus);
+    }
+    let responses = document.root_element().children().filter(|node| node.has_tag_name((DAV, "response")));
+    Ok(responses
+        .filter_map(|response| {
+            let name = child(response, DAV, "href")?.text()?.trim().trim_end_matches('/').rsplit('/').next()?.to_owned();
+            let size = response.descendants().find(|node| node.has_tag_name((DAV, "getcontentlength")))?.text()?.trim().parse().ok()?;
+            Some((name, size))
+        })
+        .collect())
+}
+
+fn read_entry(response: Node<'_, '_>, base: &Url) -> Result<DavEntry, UnreadableAnswer> {
+    let href = child(response, DAV, "href").and_then(|node| node.text()).ok_or(UnreadableAnswer::NoAddress)?;
+    let path = decoded_path(&base.join(href.trim()).map_err(|_| UnreadableAnswer::NoAddress)?).ok_or(UnreadableAnswer::NoAddress)?;
+    // Of the groups of properties, the one of those the server has.
+    let found = response
+        .children()
+        .filter(|node| node.has_tag_name((DAV, "propstat")))
+        .find(|group| child(*group, DAV, "status").and_then(|status| status.text()).is_some_and(|status| status.split_whitespace().nth(1) == Some("200")))
+        .and_then(|group| child(group, DAV, "prop"))
+        .ok_or(UnreadableAnswer::Lacks("properties"))?;
+    let text = |namespace, name| child(found, namespace, name).and_then(|node| node.text()).map(str::trim).filter(|text| !text.is_empty());
+
+    let is_folder = child(found, DAV, "resourcetype").is_some_and(|kind| child(kind, DAV, "collection").is_some());
+    let kind = if is_folder {
+        DavKind::Folder { is_encrypted: matches!(text(NEXTCLOUD, "is-encrypted"), Some("1" | "true")) }
+    } else {
+        DavKind::File {
+            size: text(DAV, "getcontentlength").and_then(|size| size.parse().ok()).ok_or(UnreadableAnswer::Lacks("size"))?,
+            mime: text(DAV, "getcontenttype").map(str::to_owned),
+            sha1: child(found, OWNCLOUD, "checksums").and_then(|sums| sums.descendants().filter_map(|node| node.text()).find_map(read_sha1)),
+        }
+    };
+    Ok(DavEntry {
+        path,
+        id: text(OWNCLOUD, "fileid").ok_or(UnreadableAnswer::Lacks("id"))?.to_owned(),
+        etag: text(DAV, "getetag").and_then(read_etag).ok_or(UnreadableAnswer::Lacks("tag"))?,
+        mtime: text(DAV, "getlastmodified").and_then(read_http_time).unwrap_or(0),
+        kind,
+    })
+}
+
+fn child<'a, 'input>(node: Node<'a, 'input>, namespace: &str, name: &str) -> Option<Node<'a, 'input>> {
+    node.children().find(|child| child.tag_name().namespace() == Some(namespace) && child.tag_name().name() == name)
+}
+
+/// The path of `url`, unescaped, with no `/` at its end; `None` where it is no UTF-8.
+pub(crate) fn decoded_path(url: &Url) -> Option<String> {
+    let path = percent_decode_str(url.path()).decode_utf8().ok()?;
+    Some(path.trim_end_matches('/').to_owned())
+}
+
+/// The tag `text` writes: with no quotes, no mark of a weak tag, and none of the endings a web
+/// server adds to the tag of an answer it compressed.
+pub(crate) fn read_etag(text: &str) -> Option<String> {
+    let text = text.trim();
+    let text = text.strip_prefix("W/").unwrap_or(text).trim_matches('"');
+    let text = text.strip_suffix("-gzip").or_else(|| text.strip_suffix("-br")).unwrap_or(text);
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+/// The SHA-1 among checksums as clients write them: `SHA1:… MD5:… ADLER32:…`, in either case.
+fn read_sha1(text: &str) -> Option<String> {
+    let sum = text.split_whitespace().filter_map(|sum| sum.split_once(':')).find(|(kind, _)| kind.eq_ignore_ascii_case("sha1"))?.1;
+    (sum.len() == 40 && sum.bytes().all(|b| b.is_ascii_hexdigit())).then(|| sum.to_ascii_lowercase())
+}
+
+fn read_http_time(text: &str) -> Option<i64> {
+    let since = parse_http_date(text)?.duration_since(std::time::UNIX_EPOCH).ok()?;
+    i64::try_from(since.as_secs()).ok()
+}
+
+#[cfg(test)]
+mod tests;

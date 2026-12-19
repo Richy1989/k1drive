@@ -1,0 +1,382 @@
+use std::sync::Arc;
+
+use bytes::Bytes;
+use k1drive_cloud::{ChangeFeedFrom, ChangePageEnd, CloudDrive, ContentTag, ItemTag, UploadContent};
+
+use super::*;
+use crate::fake_nextcloud::FakeNextcloud;
+
+async fn filled() -> (FakeNextcloud, NextcloudDrive) {
+    let fake = FakeNextcloud::start().await;
+    fake.change(|files| {
+        files.folder("a");
+        files.file("a/one", "known");
+        files.folder("b");
+    });
+    let drive = NextcloudDrive::new(fake.client());
+    (fake, drive)
+}
+
+/// Reads all that changed, as the folder does every minute.
+async fn list(drive: &NextcloudDrive) {
+    let mut from = ChangeFeedFrom::Beginning;
+    while let ChangePageEnd::NextPage(next) = drive.read_changes(&from).await.unwrap().end {
+        from = ChangeFeedFrom::Cursor(next);
+    }
+}
+
+fn id(fake: &FakeNextcloud, path: &str) -> CloudItemId {
+    CloudItemId::new(fake.id(path))
+}
+
+fn new_file(fake: &FakeNextcloud, folder: &str, name: &str) -> UploadTarget {
+    UploadTarget::NewFile { parent: id(fake, folder), name: name.into(), requested_id: None }
+}
+
+/// What the folder knows of the item at `path` now.
+async fn known(fake: &FakeNextcloud, drive: &NextcloudDrive, path: &str) -> WritePrecondition {
+    let state = drive.read_item(&id(fake, path)).await.unwrap();
+    let content_tag = state.content.and_then(|content| content.content_tag);
+    WritePrecondition { item_tag: state.item_tag, cloud_content_tag: content_tag.clone(), synced_content_tag: content_tag }
+}
+
+async fn existing(fake: &FakeNextcloud, drive: &NextcloudDrive, path: &str) -> UploadTarget {
+    UploadTarget::Existing { item: id(fake, path), precondition: known(fake, drive, path).await }
+}
+
+/// The parts of `content` from `from` on, as the step sends them.
+fn parts(content: &Bytes, from: u64) -> Vec<UploadPart> {
+    let (size, content) = (content.len() as u64, Arc::new(content.clone()) as Arc<dyn UploadContent>);
+    (from..size).step_by(PART_SIZE as usize).map(|at| UploadPart::new(Arc::clone(&content), at, (size - at).min(PART_SIZE)).unwrap()).collect()
+}
+
+/// `content` sent whole to `target`.
+async fn send(drive: &NextcloudDrive, target: &UploadTarget, content: &Bytes) -> Result<CloudItemState, CloudError> {
+    let session = drive.open_upload(target, content.len() as u64, 1_700_000_000).await?;
+    for part in parts(content, 0) {
+        if let UploadPartAnswer::Done(state) = drive.send_upload_part(target, &session, &part).await? {
+            return Ok(*state);
+        }
+    }
+    panic!("the last part ended nothing");
+}
+
+fn sha1(content: &[u8]) -> ContentHash {
+    let mut hasher = Sha1Hasher::new();
+    hasher.update(content);
+    hasher.finish()
+}
+
+/// Two whole parts and a rest, each of its own bytes.
+fn large() -> Bytes {
+    let mut content = vec![1u8; PART_SIZE as usize];
+    content.extend(vec![2u8; PART_SIZE as usize]);
+    content.extend(b"rest");
+    content.into()
+}
+
+#[tokio::test]
+async fn a_new_file_is_sent_with_its_time_and_hash() {
+    let (fake, drive) = filled().await;
+    for content in ["hello", ""] {
+        let name = format!("ü #{}%", content.len());
+        let target = new_file(&fake, "a", &name);
+        let state = match content {
+            "" => drive.send_empty_file(&target, 1_700_000_000).await.unwrap(),
+            _ => send(&drive, &target, &Bytes::from(content)).await.unwrap(),
+        };
+        assert_eq!(fake.change(|files| files.text(&format!("a/{name}"))).as_deref(), Some(content));
+        assert_eq!((state.name.as_str(), state.parent.as_ref().unwrap().item_id.clone()), (name.as_str(), id(&fake, "a")));
+        let sent = state.content.clone().unwrap();
+        assert_eq!((sent.size, sent.mtime, sent.hash), (content.len() as u64, 1_700_000_000, Some(sha1(content.as_bytes()))));
+        // What is read later is the same: a lost answer is settled by it.
+        assert_eq!(drive.read_item(&state.item.item_id).await.unwrap(), state);
+    }
+}
+
+#[tokio::test]
+async fn a_content_never_replaces_one_the_folder_did_not_know() {
+    let (fake, drive) = filled().await;
+    let content = Bytes::from("mine");
+    // A new file under a name that is taken.
+    assert!(matches!(send(&drive, &new_file(&fake, "a", "one"), &content).await, Err(CloudError::NameTaken)));
+    assert!(matches!(drive.send_empty_file(&new_file(&fake, "a", "one"), 0).await, Err(CloudError::NameTaken)));
+    assert_eq!(fake.change(|files| files.text("a/one")).unwrap(), "known");
+    // What is known is replaced.
+    let target = existing(&fake, &drive, "a/one").await;
+    send(&drive, &target, &content).await.unwrap();
+    assert_eq!(fake.change(|files| files.text("a/one")).unwrap(), "mine");
+    // By now it is another content than the target knew of.
+    fake.change(|files| files.file("a/one", "theirs"));
+    assert!(matches!(send(&drive, &target, &content).await, Err(CloudError::ItemChanged)));
+    assert!(matches!(drive.send_empty_file(&target, 0).await, Err(CloudError::ItemChanged)));
+    // It changes as the content goes, after it was read.
+    let target = existing(&fake, &drive, "a/one").await;
+    fake.on_request(|files, method, _| {
+        if method == "PUT" {
+            files.file("a/one", "theirs, later");
+        }
+    });
+    assert!(matches!(send(&drive, &target, &content).await, Err(CloudError::ItemChanged)));
+    assert_eq!(fake.change(|files| files.text("a/one")).unwrap(), "theirs, later");
+    // It is gone: it is not made again.
+    fake.on_request(|_, _, _| {});
+    fake.change(|files| files.remove("a/one"));
+    assert!(matches!(send(&drive, &target, &content).await, Err(CloudError::NotFound)));
+    assert_eq!(fake.change(|files| files.text("a/one")), None);
+    // A precondition that says nothing guards nothing.
+    fake.change(|files| files.file("a/one", "again"));
+    let unguarded = UploadTarget::Existing { item: id(&fake, "a/one"), precondition: WritePrecondition::default() };
+    assert!(matches!(send(&drive, &unguarded, &content).await, Err(CloudError::ItemChanged)));
+}
+
+#[tokio::test]
+async fn a_large_file_goes_in_chunks_and_takes_its_place_at_once() {
+    let (fake, drive) = filled().await;
+    let content = large();
+    fake.on_request(|files, method, _| assert!(method != "PUT" || files.content_len("b/big").is_none(), "seen before it is whole"));
+    let state = send(&drive, &new_file(&fake, "b", "big"), &content).await.unwrap();
+    let sent = state.content.clone().unwrap();
+    assert_eq!((sent.size, sent.mtime, sent.hash), (content.len() as u64, 1_700_000_000, Some(sha1(&content))));
+    assert_eq!(drive.read_item(&state.item.item_id).await.unwrap(), state);
+    assert!(fake.change(|files| files.uploads.is_empty()));
+    fake.on_request(|_, _, _| {});
+    let target = existing(&fake, &drive, "b/big").await;
+    let shorter = content.slice(1..);
+    assert_eq!(send(&drive, &target, &shorter).await.unwrap().item, state.item);
+    assert_eq!(fake.change(|files| files.content_len("b/big")), Some(shorter.len()));
+}
+
+#[tokio::test]
+async fn a_large_file_never_replaces_one_the_folder_did_not_know() {
+    let (fake, drive) = filled().await;
+    let content = large();
+    assert!(matches!(drive.open_upload(&new_file(&fake, "a", "one"), content.len() as u64, 0).await, Err(CloudError::NameTaken)));
+    // The name is taken, or the file changed, as the chunks are put together.
+    let known_one = existing(&fake, &drive, "a/one").await;
+    for (target, path, refused) in [(new_file(&fake, "b", "big"), "b/big", "taken"), (known_one, "a/one", "changed")] {
+        fake.on_request(move |files, method, at| {
+            if method == "MOVE" && at.ends_with(".file") {
+                files.file(path, "theirs");
+            }
+        });
+        let error = send(&drive, &target, &content).await.unwrap_err();
+        assert!(matches!((&error, refused), (CloudError::NameTaken, "taken") | (CloudError::ItemChanged, "changed")), "{error:?}");
+        assert_eq!(fake.change(|files| files.text(path)).unwrap(), "theirs");
+    }
+}
+
+#[tokio::test]
+async fn an_upload_goes_on_after_the_chunks_the_server_has() {
+    let (fake, drive) = filled().await;
+    let content = large();
+    let target = new_file(&fake, "b", "big");
+    let session = drive.open_upload(&target, content.len() as u64, 5).await.unwrap();
+    let next = async |drive: &NextcloudDrive| match drive.read_upload_progress(&session).await.unwrap() {
+        UploadPartAnswer::More(progress) => progress.next_offset,
+        UploadPartAnswer::Done(_) => panic!("nothing is whole yet"),
+    };
+    assert_eq!(next(&drive).await, 0);
+    drive.send_upload_part(&target, &session, &parts(&content, 0)[0]).await.unwrap();
+    // After a restart: another drive, with the session the step kept.
+    let drive = NextcloudDrive::new(fake.client());
+    assert_eq!(next(&drive).await, PART_SIZE);
+    // A chunk cut short is sent again, and so is all after it.
+    let name = fake.change(|files| files.uploads.keys().next().unwrap().clone());
+    fake.change(|files| files.uploads.get_mut(&name).unwrap().insert("00002".into(), b"cut".to_vec()));
+    assert_eq!(next(&drive).await, PART_SIZE);
+    let mut done = None;
+    for part in parts(&content, PART_SIZE) {
+        if let UploadPartAnswer::Done(state) = drive.send_upload_part(&target, &session, &part).await.unwrap() {
+            done = Some(state);
+        }
+    }
+    assert_eq!(done.unwrap().content.unwrap().hash, Some(sha1(&content)));
+}
+
+#[tokio::test]
+async fn an_upload_whose_place_moved_or_that_is_gone_has_ended() {
+    let (fake, drive) = filled().await;
+    let content = large();
+    let target = new_file(&fake, "b", "big");
+    let session = drive.open_upload(&target, content.len() as u64, 5).await.unwrap();
+    let sent = parts(&content, 0);
+    fake.change(|files| files.rename("b", "c"));
+    assert!(matches!(drive.send_upload_part(&target, &session, &sent[2]).await, Err(CloudError::UploadSessionEnded)));
+    fake.change(|files| files.uploads.clear());
+    assert!(matches!(drive.send_upload_part(&target, &session, &sent[0]).await, Err(CloudError::UploadSessionEnded)));
+    assert!(matches!(drive.read_upload_progress(&session).await, Err(CloudError::UploadSessionEnded)));
+    // One request is no session at the server; an address not made here is none at all.
+    let small = drive.open_upload(&target, 5, 5).await.unwrap();
+    assert!(matches!(drive.read_upload_progress(&small).await, Err(CloudError::UploadSessionEnded)));
+    for address in ["", "chunks:../files:1:x", "chunks:k1drive-:1:x", "whole:k1drive-ab:x"] {
+        assert_eq!(Session::read(address), None, "{address}");
+    }
+}
+
+#[tokio::test]
+async fn an_upload_given_up_leaves_nothing() {
+    let (fake, drive) = filled().await;
+    let session = drive.open_upload(&new_file(&fake, "b", "a:b"), PART_SIZE + 1, 5).await.unwrap();
+    assert!(!fake.change(|files| files.uploads.is_empty()));
+    for _ in 0..2 {
+        drive.cancel_upload(&session.address).await.unwrap();
+        assert!(fake.change(|files| files.uploads.is_empty()));
+    }
+    fake.requests().await;
+    drive.cancel_upload("chunks:../files/the user:1:x").await.unwrap();
+    assert_eq!(fake.requests().await, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_content_damaged_on_its_way_is_told_by_its_hash() {
+    let (fake, drive) = filled().await;
+    for content in [Bytes::from("hello"), large()] {
+        let target = new_file(&fake, "b", &format!("f{}", content.len()));
+        let session = drive.open_upload(&target, content.len() as u64, 5).await.unwrap();
+        let mut hash = None;
+        for part in parts(&content, 0) {
+            fake.change(|files| files.damages = part.end() == content.len() as u64);
+            if let UploadPartAnswer::Done(state) = drive.send_upload_part(&target, &session, &part).await.unwrap() {
+                hash = state.content.unwrap().hash;
+            }
+        }
+        assert!(hash.is_some_and(|hash| hash != sha1(&content)));
+    }
+}
+
+#[tokio::test]
+async fn a_content_changed_right_after_it_was_sent_is_read_again() {
+    let (fake, drive) = filled().await;
+    let target = existing(&fake, &drive, "a/one").await;
+    let mut was_sent = false;
+    fake.on_request(move |files, method, path| {
+        if was_sent && method == "PROPFIND" && path == "a/one" {
+            files.file("a/one", "theirs");
+        }
+        was_sent |= method == "PUT";
+    });
+    // Were theirs taken for what was sent, it would never be downloaded.
+    assert!(matches!(send(&drive, &target, &Bytes::from("mine")).await, Err(CloudError::Transient(_))));
+}
+
+#[tokio::test]
+async fn a_folder_is_made_once() {
+    let (fake, drive) = filled().await;
+    let made = drive.make_directory(&id(&fake, "a"), "new", None).await.unwrap();
+    assert_eq!((made.kind, made.item.item_id, made.parent.unwrap().item_id), (CloudItemKind::Directory, id(&fake, "a/new"), id(&fake, "a")));
+    assert!(matches!(drive.make_directory(&id(&fake, "a"), "new", None).await, Err(CloudError::NameTaken)));
+    assert!(matches!(drive.make_directory(&id(&fake, "a/one"), "new", None).await, Err(CloudError::NotFound)));
+    for name in ["", ".", "..", "x/y"] {
+        assert!(matches!(drive.make_directory(&id(&fake, "a"), name, None).await, Err(CloudError::Refused(_))), "{name}");
+    }
+}
+
+#[tokio::test]
+async fn an_item_moves_only_while_it_is_what_was_known_and_to_a_free_name() {
+    let (fake, drive) = filled().await;
+    let one = id(&fake, "a/one");
+    let to = |name: &str, parent: Option<&str>| ItemMove { name: Some(name.into()), parent: parent.map(|parent| id(&fake, parent)), mtime: None };
+    let before = known(&fake, &drive, "a/one").await;
+    let moved = drive.move_item(&one, &to("two", Some("b")), &before).await.unwrap();
+    assert_eq!((moved.name.as_str(), moved.item.item_id, moved.parent.unwrap().item_id), ("two", one.clone(), id(&fake, "b")));
+    // It is elsewhere than was known.
+    assert!(matches!(drive.move_item(&one, &to("three", None), &before).await, Err(CloudError::ItemChanged)));
+    // The name is taken.
+    fake.change(|files| files.file("b/taken", "theirs"));
+    assert!(matches!(drive.move_item(&one, &to("taken", None), &known(&fake, &drive, "b/two").await).await, Err(CloudError::NameTaken)));
+    assert_eq!(fake.change(|files| (files.text("b/taken"), files.text("b/two"))), (Some("theirs".into()), Some("known".into())));
+    // It changes as it moves.
+    let before = known(&fake, &drive, "b/two").await;
+    fake.on_request(|files, method, _| {
+        if method == "MOVE" {
+            files.file("b/two", "theirs");
+        }
+    });
+    assert!(matches!(drive.move_item(&one, &to("three", None), &before).await, Err(CloudError::ItemChanged)));
+    // A folder moves with what is in it, whatever changed there.
+    fake.on_request(|_, _, _| {});
+    let folder = known(&fake, &drive, "b").await;
+    fake.change(|files| files.file("b/new", "n"));
+    drive.move_item(&id(&fake, "b"), &to("c", Some("a")), &folder).await.unwrap();
+    assert_eq!(fake.change(|files| files.text("a/c/new")).as_deref(), Some("n"));
+}
+
+#[tokio::test]
+async fn a_new_time_keeps_the_hash() {
+    let (fake, drive) = filled().await;
+    let sent = send(&drive, &new_file(&fake, "a", "timed"), &Bytes::from("x")).await.unwrap();
+    for (name, path) in [(None, "a/timed"), (Some("renamed".to_owned()), "a/renamed")] {
+        let from = if name.is_some() { "a/timed" } else { path };
+        let mtime = 1_600_000_000 + path.len() as i64;
+        let state = drive.move_item(&sent.item.item_id, &ItemMove { name, parent: None, mtime: Some(mtime) }, &known(&fake, &drive, from).await).await;
+        let content = state.unwrap().content.unwrap();
+        assert_eq!(content.mtime, mtime);
+        if path == "a/timed" {
+            assert_eq!(content.hash, Some(sha1(b"x")));
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_file_is_removed_only_while_it_is_what_was_known() {
+    let (fake, drive) = filled().await;
+    let one = id(&fake, "a/one");
+    let before = known(&fake, &drive, "a/one").await;
+    fake.change(|files| files.file("a/one", "theirs"));
+    assert!(matches!(drive.remove_item(&one, &before).await, Err(CloudError::ItemChanged)));
+    let before = known(&fake, &drive, "a/one").await;
+    fake.on_request(|files, method, _| {
+        if method == "DELETE" {
+            files.file("a/one", "theirs, later");
+        }
+    });
+    assert!(matches!(drive.remove_item(&one, &before).await, Err(CloudError::ItemChanged)));
+    assert_eq!(fake.change(|files| files.text("a/one")).unwrap(), "theirs, later");
+    // Another file of the same tag stands at its path: a server may make a tag of the content.
+    fake.on_request(|_, _, _| {});
+    let other = WritePrecondition { item_tag: Some(ItemTag::new("x")), cloud_content_tag: Some(ContentTag::new("x")), synced_content_tag: None };
+    assert!(matches!(drive.remove_item(&one, &other).await, Err(CloudError::ItemChanged)));
+    drive.remove_item(&one, &known(&fake, &drive, "a/one").await).await.unwrap();
+    assert!(matches!(drive.remove_item(&one, &before).await, Err(CloudError::NotFound)));
+}
+
+#[tokio::test]
+async fn a_folder_is_removed_only_with_what_was_listed_in_it() {
+    let (fake, drive) = filled().await;
+    let a = id(&fake, "a");
+    // Never listed, and not empty.
+    assert!(matches!(drive.remove_directory(&a).await, Err(CloudError::ItemChanged)));
+    list(&drive).await;
+    fake.change(|files| {
+        files.folder("a/deep");
+        files.file("a/deep/new", "theirs");
+    });
+    for precondition in [None, Some(known(&fake, &drive, "a").await)] {
+        let removed = match precondition {
+            Some(precondition) => drive.remove_item(&a, &precondition).await,
+            None => drive.remove_directory(&a).await,
+        };
+        assert!(matches!(removed, Err(CloudError::ItemChanged)));
+    }
+    assert_eq!(fake.change(|files| files.text("a/deep/new")).unwrap(), "theirs");
+    list(&drive).await;
+    drive.remove_directory(&a).await.unwrap();
+    assert_eq!(fake.change(|files| files.text("a/one")), None);
+    // One made just now was not listed, and is empty.
+    let made = drive.make_directory(&id(&fake, "b"), "new", None).await.unwrap();
+    drive.remove_directory(&made.item.item_id).await.unwrap();
+}
+
+#[tokio::test]
+async fn the_root_is_never_removed_or_moved() {
+    let (fake, drive) = filled().await;
+    list(&drive).await;
+    let root = id(&fake, "");
+    let precondition = known(&fake, &drive, "").await;
+    assert!(matches!(drive.remove_directory(&root).await, Err(CloudError::Failed(_))));
+    assert!(matches!(drive.remove_item(&root, &precondition).await, Err(CloudError::Failed(_))));
+    let to = ItemMove { name: Some("x".into()), parent: None, mtime: None };
+    assert!(matches!(drive.move_item(&root, &to, &precondition).await, Err(CloudError::Failed(_))));
+    assert_eq!(fake.change(|files| files.text("a/one")).unwrap(), "known");
+}

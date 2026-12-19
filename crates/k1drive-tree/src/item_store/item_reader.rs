@@ -44,6 +44,7 @@
 // test: an_item_an_upload_left_below_a_directory_is_none_the_folder_never_showed
 // test: an_item_not_shown_is_found_at_its_name_as_cloud_compares_names
 // test: the_shown_directories_are_read_the_root_first_bounded_and_past_rows_with_no_path
+// test: a_shortcut_shown_below_a_directory_is_found_at_any_depth
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
@@ -320,6 +321,12 @@ impl ItemReader<'_> {
     /// Every shortcut's row with its target: the listings of the shortcuts are of these.
     pub fn list_shortcuts(&self) -> Result<Vec<Shortcut>, TreeError> {
         item_row::list_shortcuts(self.conn())
+    }
+
+    /// Whether the folder shows a shortcut below `directory`, at any depth. The mount's, for a
+    /// directory renamed into a shared folder.
+    pub fn is_shortcut_shown_below(&self, directory: LocalItemId) -> Result<bool, TreeError> {
+        item_row::is_shortcut_shown_below(self.conn(), directory)
     }
 
     /// The shortcuts whose first listing has not ended: those with no change cursor. A full

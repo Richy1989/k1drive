@@ -767,6 +767,16 @@ pub(super) fn list_shortcuts(conn: &Connection) -> Result<Vec<Shortcut>, TreeErr
     Ok(rows.into_iter().filter_map(|(shortcut, drive, item)| Some(Shortcut { shortcut, target: CloudItemReference { drive_id: DriveId::new(drive)?, item_id: CloudItemId::new(item) } })).collect())
 }
 
+/// Whether the folder shows a shortcut below `directory`, at any depth: the directories above the
+/// shortcuts shown, each read once.
+pub(super) fn is_shortcut_shown_below(conn: &Connection, directory: LocalItemId) -> Result<bool, TreeError> {
+    let sql = "WITH RECURSIVE above(id) AS (
+            SELECT local_parent_id FROM items INDEXED BY items_shortcut WHERE target_item_id IS NOT NULL AND local_parent_id IS NOT NULL
+            UNION SELECT items.local_parent_id FROM above JOIN items ON items.local_item_id = above.id WHERE items.local_parent_id IS NOT NULL
+        ) SELECT EXISTS (SELECT 1 FROM above WHERE id = ?1)";
+    Ok(conn.prepare_cached(sql)?.query_row([directory.as_i64()], |row| row.get(0))?)
+}
+
 /// Every row, by local item id.
 pub(super) fn list_items(conn: &Connection) -> Result<Vec<Item>, TreeError> {
     let sql = format!("SELECT {ITEM_COLUMNS} FROM items ORDER BY local_item_id");

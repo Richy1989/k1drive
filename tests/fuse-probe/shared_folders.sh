@@ -5,9 +5,10 @@
 # shared to view only, which takes no change while its shortcut is renamed; what the owner
 # changes, beside a change made here; a change that waits while its folder is view only, not
 # reachable or its owner's drive full; what is removed in one, which waits for the person's answer
-# or for the folder itself to go, as it does when it is moved out; a shortcut moved, within the
-# account's files alone, and one that comes to a folder inside another's; and a shortcut removed here or on the web, which removes the shortcut and
-# nothing that is shared, and one into a SharePoint library, which is not synced.
+# or for the folder itself to go, as it does when it is moved out; a shortcut, and a folder that
+# holds one, moved within the account's files alone; a shortcut that comes to a folder inside
+# another's; and a shortcut removed here or on the web, which removes the shortcut and nothing
+# that is shared, and one into a SharePoint library, which is not synced.
 # Sourced by guest.sh; each scenario has a folder of its own (scenario_folder.sh).
 #
 # No id a scenario gives what it seeds is `N<n>`: the fake gives those to what is made in it.
@@ -488,7 +489,7 @@ removals_in_a_shared_folder_wait_across_a_restart_for_their_answer() {
 
 # A file put in the place of another removes that one with no question asked: the person replaced
 # it. The shortcut moves within the account's own files, and into another shared folder not at
-# all: `mv` says so and copies nothing.
+# all: `mv` says so and copies nothing. So does a folder of the account's that holds the shortcut.
 file_replaced_in_a_shared_folder_goes_unasked_and_a_shortcut_stays_in_the_accounts_files() {
     begin_folder
     seed_folder D R docs
@@ -515,6 +516,19 @@ file_replaced_in_a_shared_folder_goes_unasked_and_a_shortcut_stays_in_the_accoun
     check "the same shortcut" "$(onedrive id docs/Trips)" S
     check_folder_holds docs/Trips/y.txt 'in the shared folder'
     check_sent
+
+    # The account's folder that holds the shortcut now: it goes into no other shared folder either.
+    local before
+    before=$(listing)
+    check "a folder with a shortcut in it moved into another shared folder is refused" "$(errno_of "os.rename('docs', 'Plans/docs')")" EPERM
+    check "mv says so" "$(user "mv docs Plans/ 2>&1" | grep -c 'Operation not permitted')" 1
+    check "and copies nothing" "$(listing)" "$before"
+    user "mkdir projects && mv docs projects/"
+    check_within 30 "into a folder of the account's own it moves" onedrive_has projects/docs/Trips
+    check "the same shortcut" "$(onedrive id projects/docs/Trips)" S
+    check_folder_holds projects/docs/Trips/y.txt 'in the shared folder'
+    check_sent
+    check "nothing waits for an answer" "$(daemon removals)" ""
 }
 
 # A shortcut that comes to a folder inside another shared folder, which the folder shows already:

@@ -3,8 +3,9 @@
 //! whose changes are not listed (`EROFS`, and no write bits), and no rename from one listing root
 //! into another: the service moves nothing across drives. A file or a directory is answered
 //! `EXDEV`, so that a program copies and removes, as between two folders of two accounts; a
-//! shortcut's own directory `EPERM`, since a copy of it would put the files of one owner into
-//! the folder of another and then remove them where they are.
+//! shortcut's own directory `EPERM`, and so a directory of the account's own files that holds a
+//! shortcut, since a copy would put the files of one owner into the folder of another and then
+//! remove them where they are.
 //!
 //! **State owned:** none: which shortcuts take no change is `ShortcutStates`', the root an item
 //! is in the rows'.
@@ -12,6 +13,7 @@
 //! **Tested without the rest**, a test per case:
 // test: an_item_below_a_shortcut_that_takes_no_change_is_read_only_and_any_other_as_its_folder
 // test: a_rename_between_two_roots_is_copied_by_the_program_and_of_a_shortcut_refused
+// test: a_directory_of_the_accounts_that_holds_a_shortcut_is_refused_into_a_shared_folder_alone
 
 use std::collections::BTreeSet;
 
@@ -34,6 +36,8 @@ pub(super) fn decide_item_writability(folder: AccessMode, root: ListingRoot, unw
 pub(super) enum RenamedItem {
     /// The directory of a shortcut itself.
     Shortcut,
+    /// A directory that holds a shortcut, at any depth.
+    DirectoryWithShortcut,
     /// Any other directory, or a file.
     DirectoryOrFile,
 }
@@ -45,7 +49,7 @@ pub(super) enum RenameAcross {
     Within,
     /// Across two, of a file or a directory: `EXDEV`.
     CopiedByProgram,
-    /// Across two, of a shortcut's own directory: `EPERM`.
+    /// Across two, with another owner's files: `EPERM`.
     Refused,
 }
 
@@ -55,7 +59,8 @@ pub(super) fn decide_rename_across(renamed: RenamedItem, source: ListingRoot, ta
     match renamed {
         _ if source == target => RenameAcross::Within,
         RenamedItem::Shortcut => RenameAcross::Refused,
-        RenamedItem::DirectoryOrFile => RenameAcross::CopiedByProgram,
+        RenamedItem::DirectoryWithShortcut if source == ListingRoot::Drive => RenameAcross::Refused,
+        RenamedItem::DirectoryWithShortcut | RenamedItem::DirectoryOrFile => RenameAcross::CopiedByProgram,
     }
 }
 

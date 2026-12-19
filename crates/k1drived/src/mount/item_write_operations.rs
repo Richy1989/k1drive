@@ -66,7 +66,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use fuser::Errno;
-use k1drive_tree::{ItemReader, ListingRoot, LocalItemId, PlaceChangeRecord, PlaceChangeRecordId, Placement, RowRefusalReason, SkipReason, Store, TreeError, TreeStore};
+use k1drive_tree::{ItemKind, ItemReader, ListingRoot, LocalItemId, PlaceChangeRecord, PlaceChangeRecordId, Placement, RowRefusalReason, SkipReason, Store, TreeError, TreeStore};
 
 use super::access_mode_switch::{AccessMode, AccessModeSwitch};
 use super::backing_directory::BackingDirectory;
@@ -343,16 +343,18 @@ impl ItemWriteOperations {
     }
 
     /// A rename of `name` from `directory` into `new_directory`: across two listing roots
-    /// `EXDEV`, and `EPERM` for a shortcut's own directory (`decide_rename_across`); `EROFS` in
-    /// a shortcut that takes no change. All is read in one job, through the writer.
+    /// `EXDEV`, and `EPERM` for a shortcut's own directory and for one of the account's own files
+    /// that holds a shortcut (`decide_rename_across`); `EROFS` in a shortcut that takes no
+    /// change. All is read in one job, through the writer.
     fn check_rename_roots(&self, directory: LocalItemId, name: &OsStr, new_directory: LocalItemId) -> Result<(), Errno> {
         let name = name.to_owned();
         let (renamed, source, target) = self.run_store_job("the folders of a rename could not be read", move |store| {
             let items = store.item_store();
             let reader = items.reader();
-            let renamed = match reader.find_item_at(directory, &name)?.and_then(|row| row.shortcut_target) {
-                Some(_) => RenamedItem::Shortcut,
-                None => RenamedItem::DirectoryOrFile,
+            let renamed = match reader.find_item_at(directory, &name)? {
+                Some(row) if row.shortcut_target.is_some() => RenamedItem::Shortcut,
+                Some(row) if row.kind == ItemKind::Directory && reader.is_shortcut_shown_below(row.local_item_id)? => RenamedItem::DirectoryWithShortcut,
+                Some(_) | None => RenamedItem::DirectoryOrFile,
             };
             Ok((renamed, reader.find_listing_root_within(directory)?, reader.find_listing_root_within(new_directory)?))
         })?;

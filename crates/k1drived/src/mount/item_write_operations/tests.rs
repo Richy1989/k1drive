@@ -403,7 +403,8 @@ fn a_folder_shared_to_view_only_refuses_every_change_in_it_and_its_shortcut_is_r
 
 /// A rename out of a shared folder into the account's own items, or into it, is `EXDEV`: a
 /// program copies and removes instead. Within it, it is a rename. The shortcut's own directory
-/// is refused `EPERM` into another shared folder, and moves among the account's own items.
+/// is refused `EPERM` into another shared folder, and moves among the account's own items; so a
+/// directory of the account's that holds a shortcut.
 #[test]
 fn a_rename_between_two_listing_roots_is_exdev_and_of_a_shortcut_eperm() {
     let operations = OperationsFixture::new();
@@ -420,6 +421,14 @@ fn a_rename_between_two_listing_roots_is_exdev_and_of_a_shortcut_eperm() {
     assert!(operations.fixture.find_item_at("second").is_some(), "nothing moved");
     operations.fixture.make_own_directory("mine");
     operations.rename("second", "mine/second").expect("a shortcut moves among the account's own items");
+
+    // A directory of the account's own that holds a shortcut, at any depth, the same.
+    operations.fixture.make_own_directory("outer");
+    operations.rename("mine", "outer/mine").expect("a directory with a shortcut in it moves among the account's own items");
+    assert_eq!(operations.rename("outer", "shared/outer"), Err(Errno::EPERM));
+    assert!(operations.fixture.find_item_at("outer/mine/second").is_some(), "nothing moved");
+    operations.fixture.make_own_directory("plain");
+    assert_eq!(operations.rename("plain", "shared/plain"), Err(Errno::EXDEV), "a directory with none is copied");
 
     assert_eq!(operations.list_records(), []);
     operations.fixture.assert_rows_and_disk_agree();

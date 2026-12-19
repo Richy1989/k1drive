@@ -341,7 +341,7 @@ The decisions, each a function of typed cases with a test per case:
 - `decide_shared_removal(case) -> SharedRemoval` in the plan: whether a removal made in a shared
   folder is sent or waits for the person's answer (§3.11).
 - `decide_rename_across(renamed, source, target) -> RenameAcross`: a rename the mount answers
-  `EXDEV`, or `EPERM` for a shortcut (§3.5).
+  `EXDEV`, or `EPERM` for a shortcut and for a directory of the account's that holds one (§3.5).
 - `decide_item_writability(folder's mode, listing root, unwritable shortcuts) -> AccessMode` for
   `EROFS` (§3.6), with `is_shortcut_writable(state)`.
 - `decide_shortcut_wait(schedule, end)` in `listing_poller/poll_wait.rs`: when a shortcut's next
@@ -474,7 +474,9 @@ wait for the shortcuts'. The plan's reading gives each row the shortcut it is be
   (`decide_rename_across`), so `mv` and file managers copy and remove, as between two accounts.
   The shortcut's own row is in its directory's root: renaming it and moving it within the account's
   files is a move of the shortcut (§1.8, item 7). Into another shared folder it is refused `EPERM`,
-  not `EXDEV`: a program would copy all of the owner's items and then remove them. The plan never
+  not `EXDEV`: a program would copy all of the owner's items and then remove them. So is a
+  directory of the account's own files that holds a shortcut, at any depth
+  (`ItemReader::is_shortcut_shown_below`); within the account's files it moves. The plan never
   plans a move across drives; a step that would is a plan fault, with a test.
 - **A removal inside** goes to the owner's recycle bin [R8], and not by itself, as other removals do
   ([F302](../limitations/F302.md)): it waits for the person's answer (§3.11).
@@ -615,9 +617,11 @@ one fact, that the person answered Delete.
   below waits for the answer itself, so each is in the queue with the reason and the count is right.
   Below a shortcut that was removed, everything waits for the shortcut, and nothing is asked.
 - `decide_rename_across(renamed, source, target)` in `shortcut_writability`, answering
-  `RenameAcross { Within, CopiedByProgram, Refused }` for `RenamedItem { Shortcut, DirectoryOrFile }`:
-  one root, it goes on; a file or an ordinary directory across roots, `EXDEV` (F312); a shortcut's
-  own directory across roots, `EPERM`. `mv` and Dolphin then say so and copy nothing.
+  `RenameAcross { Within, CopiedByProgram, Refused }` for `RenamedItem { Shortcut,
+  DirectoryWithShortcut, DirectoryOrFile }`: one root, it goes on; a file or an ordinary directory
+  across roots, `EXDEV` (F312); a shortcut's own directory across roots, `EPERM`; a directory that
+  holds a shortcut, `EPERM` from the account's own files into a shared folder, else `EXDEV`. `mv`
+  and Dolphin then say so and copy nothing.
 - `decide_remove`: the directory of a shortcut is removed also when the shared folder holds what
   the folder cannot show (F299 is for directories whose removal takes that with it; a shortcut's
   takes nothing). Without it, such a folder could never be moved out.
@@ -741,7 +745,7 @@ schema 36, which no release has.
   lost or that a kill cuts) is made in the owner's drive once; the folder moved out by `mv`, and
   file by file as a file manager does, with pauses, leaves all of it with the owner; a move out that
   stops half-way waits across a restart, and is answered Delete, then Restore; a file replaced by
-  another is not asked about; a shortcut moved into another shared
+  another is not asked about; a shortcut, and a folder that holds one, moved into another shared
   folder is refused `EPERM` and nothing is copied; a shortcut that comes to a folder inside a shared
   one takes it over; offline, the changes wait and go once; what the owner does arrives, and a
   change made on both sides keeps both; a change waits while the folder is view only, not reachable

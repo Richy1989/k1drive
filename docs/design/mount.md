@@ -240,7 +240,7 @@ The trash is refused so that removals go to OneDrive's recycle bin.
 | `EEXIST` | the place is taken in the rows, on disk, or in OneDrive ([F304](../limitations/F304.md)) |
 | `ENOTEMPTY`, `ENOENT` | the database refuses a removal or a make ([F299](../limitations/F299.md)) |
 | `EACCES` | an open to write or a truncation of a web link ([F307](../limitations/F307.md)) |
-| `EPERM` | a rename onto a web link ([F307](../limitations/F307.md)); a shared folder's own directory moved into another shared folder ([F312](../limitations/F312.md)) |
+| `EPERM` | a rename onto a web link ([F307](../limitations/F307.md)); a shared folder's own directory, or a directory of the account's that holds one, moved into another shared folder ([F312](../limitations/F312.md)) |
 | `EAGAIN` | OneDrive asks the account to wait (§5.6) |
 | `EINTR` | a wait for OneDrive interrupted by a signal the program takes (§4.1) |
 | `ENOSPC`, `EDQUOT` | out of space |

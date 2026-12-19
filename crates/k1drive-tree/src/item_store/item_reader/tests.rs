@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use super::*;
 use crate::item_store::tests::listed_drive::{listed_directory, listed_file, listed_gone, not_placed, reference, store_with_listed_root, write_listing_of_changes};
 use crate::item_store::tests::shown_items::{bound, row, show_listed_directory, show_listed_file, store_in_file_with_listed_root};
+use crate::item_store::tests::shared_folder::SharedFolder;
 use crate::item_store::tests::{made, make_directory, make_file, place};
 use crate::item_store::apply_change;
 use crate::model::{ContentPresence, ContentVersion, ItemKind, LocalVersionChange, SkipReason};
@@ -447,6 +448,23 @@ fn an_item_not_shown_is_found_at_its_name_as_cloud_compares_names() {
     assert_eq!(at(&mut store, other, "IT"), [], "another directory");
     write_listing_of_changes(&mut store, &[listed_gone("N")]);
     assert_eq!(at(&mut store, a, "IT"), [], "gone from OneDrive");
+}
+
+#[test]
+fn a_shortcut_shown_below_a_directory_is_found_at_any_depth() {
+    let mut shared = SharedFolder::listed();
+    let inner = shared.show_directory("D", "T", "d");
+    let outer = make_directory(&mut shared.store, LocalItemId::ROOT, "outer");
+    let middle = make_directory(&mut shared.store, outer, "middle");
+    let beside = make_directory(&mut shared.store, LocalItemId::ROOT, "beside");
+    let shortcut = shared.shortcut;
+    let found = |shared: &mut SharedFolder| [LocalItemId::ROOT, outer, middle, beside, shortcut, inner].map(|directory| shared.store.item_store().reader().is_shortcut_shown_below(directory).unwrap());
+    assert_eq!(found(&mut shared), [true, false, false, false, false, false], "a shortcut is not below itself, nor is what is in it");
+    shared.store.item_store().apply(&LocalVersionChange::Moved { item: shortcut, place: place(middle, "shared"), is_name_ignored: false }).unwrap();
+    assert_eq!(found(&mut shared), [true, true, true, false, false, false]);
+    shared.remove(inner);
+    shared.remove(shortcut);
+    assert_eq!(found(&mut shared), [false; 6], "removed here, it is shown nowhere");
 }
 
 #[test]

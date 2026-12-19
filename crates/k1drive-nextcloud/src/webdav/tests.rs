@@ -104,3 +104,23 @@ async fn a_content_is_read_whole_and_in_part() {
     download.stream.read_to_string(&mut text).await.unwrap();
     assert_eq!((download.served_from, text.as_str()), (3, "34"));
 }
+
+#[tokio::test]
+async fn a_content_is_not_waited_for_as_long_as_a_listing() {
+    let fake = FakeNextcloud::start().await;
+    fake.change(|files| files.file("one", "1"));
+    let client = fake.client();
+    // The connection is there before the clock is the test's, which then runs to the limit at once.
+    client.read_entry("one").await.unwrap();
+    fake.change(|files| files.fail_with(Some(ResponseTemplate::new(500).set_delay(Duration::from_secs(3)))));
+    tokio::time::pause();
+    let said = |error: Option<CloudError>| error.map(|error| error.to_string()).unwrap_or_default();
+    let answers = [
+        (said(client.download("one", 0, None).await.err()), "60 s"),
+        (said(client.read_entry("one").await.err()), "60 s"),
+        (said(client.list_folder("").await.err()), "120 s"),
+    ];
+    for (said, limit) in answers {
+        assert!(said.contains(&format!("did not answer in {limit}")), "{limit}: {said}");
+    }
+}

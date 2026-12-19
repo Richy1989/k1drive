@@ -15,6 +15,7 @@
 // test: each_answer_of_the_server_is_its_cloud_error
 // test: a_redirect_is_refused_and_not_followed
 // test: a_content_is_read_whole_and_in_part
+// test: a_content_is_not_waited_for_as_long_as_a_listing
 
 pub mod multistatus;
 pub(crate) mod writes;
@@ -41,6 +42,10 @@ use multistatus::{decoded_path, read_etag, read_multistatus, DavEntry, DavKind, 
 /// The longest a request waits for its answer: the first listing of a large folder takes the
 /// server a while.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// The longest a program that opens a file waits for an answer: one about the file, and one with
+/// its content. As with the other services.
+const CONTENT_ANSWER_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The bound on a request that sends a content: 10 MiB in 10 minutes needs about 140 kbit/s.
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(600);
@@ -151,7 +156,7 @@ impl WebDavClient {
     pub async fn read_entry(&self, path: &str) -> Result<DavEntry, CloudError> {
         let url = self.file_url(path).await?;
         let wanted = decoded_path(&url);
-        let entries = self.propfind(&url, "0").await?;
+        let entries = self.propfind(CONTENT_ANSWER_TIMEOUT, &url, "0").await?;
         entries.into_iter().find(|entry| Some(&entry.path) == wanted.as_ref()).ok_or_else(|| CloudError::Transient("Nextcloud's answer does not hold the item asked for".into()))
     }
 
@@ -161,7 +166,7 @@ impl WebDavClient {
         let url = self.file_url(path).await?;
         let at = decoded_path(&url).unwrap_or_default();
         let (mut folder, mut children) = (None, Vec::new());
-        for entry in self.propfind(&url, "1").await? {
+        for entry in self.propfind(ANSWER_TIMEOUT, &url, "1").await? {
             if entry.path == at {
                 folder = Some(entry);
                 continue;
@@ -195,7 +200,7 @@ impl WebDavClient {
             r#"<?xml version="1.0"?><d:searchrequest {NAMESPACES}><d:basicsearch><d:select>{PROPERTIES}</d:select><d:from><d:scope><d:href>/files/{}</d:href><d:depth>infinity</d:depth></d:scope></d:from><d:where><d:eq><d:prop><oc:fileid/></d:prop><d:literal>{id}</d:literal></d:eq></d:where><d:orderby/></d:basicsearch></d:searchrequest>"#,
             escape_xml(escaped_user),
         );
-        let entries = self.read_entries(&url, method("SEARCH"), None, body).await?;
+        let entries = self.read_entries(ANSWER_TIMEOUT, &url, method("SEARCH"), None, body).await?;
         let found = entries.into_iter().find(|entry| entry.id == id);
         Ok(found.and_then(|entry| entry.path.strip_prefix(&root).map(|path| path.trim_start_matches('/').to_owned())))
     }
@@ -211,7 +216,7 @@ impl WebDavClient {
             None => None,
         };
         let response = self
-            .send(&url, |client| match &range {
+            .send_within(CONTENT_ANSWER_TIMEOUT, &url, |client| match &range {
                 Some(range) => client.get(url.clone()).header(header::RANGE, range.as_str()),
                 None => client.get(url.clone()),
             })
@@ -255,14 +260,14 @@ impl WebDavClient {
         Ok(self.server.under(["remote.php", "dav", "files", &user].into_iter().chain(path.split('/').filter(|name| !name.is_empty()))))
     }
 
-    async fn propfind(&self, url: &Url, depth: &'static str) -> Result<Vec<DavEntry>, CloudError> {
+    async fn propfind(&self, limit: Duration, url: &Url, depth: &'static str) -> Result<Vec<DavEntry>, CloudError> {
         let body = format!(r#"<?xml version="1.0"?><d:propfind {NAMESPACES}>{PROPERTIES}</d:propfind>"#);
-        self.read_entries(url, method("PROPFIND"), Some(depth), body).await
+        self.read_entries(limit, url, method("PROPFIND"), Some(depth), body).await
     }
 
-    async fn read_entries(&self, url: &Url, method: Method, depth: Option<&'static str>, body: String) -> Result<Vec<DavEntry>, CloudError> {
+    async fn read_entries(&self, limit: Duration, url: &Url, method: Method, depth: Option<&'static str>, body: String) -> Result<Vec<DavEntry>, CloudError> {
         let response = self
-            .send(url, |client| {
+            .send_within(limit, url, |client| {
                 let request = client.request(method.clone(), url.clone()).header(header::CONTENT_TYPE, "text/xml; charset=utf-8").body(body.clone());
                 match depth {
                     Some(depth) => request.header("Depth", depth),

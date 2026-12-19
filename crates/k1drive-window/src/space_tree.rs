@@ -113,6 +113,17 @@ impl SpaceTree {
         names
     }
 
+    /// The names of `item` as a path to open it, keep it or free it by; none for what is no file
+    /// or folder. None, too, when a name of it has U+FFFD, which the service puts for what is not
+    /// UTF-8: the text is then not the item's name, and may be that of another item beside it.
+    pub fn find_path_names(&self, item: usize) -> Option<Vec<String>> {
+        if !matches!(self.items[item].kind, SpaceItemKind::File | SpaceItemKind::Directory) {
+            return None;
+        }
+        let names = self.names_of(item);
+        (!names.iter().any(|name| name.contains(char::REPLACEMENT_CHARACTER))).then_some(names)
+    }
+
     /// The item of this tree that has `names` below the folder and is a `kind`.
     pub fn find(&self, names: &[String], kind: SpaceItemKind) -> Option<usize> {
         (0..self.items.len()).find(|&item| self.items[item].kind == kind && self.names_of(item) == names)

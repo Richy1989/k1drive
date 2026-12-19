@@ -375,3 +375,24 @@ fn a_reading_with_nothing_new_leaves_what_is_drawn() {
     page.answered(page.reads, Ok(grown), FOLDER, quota(), CloudService::OneDrive);
     assert_ne!(drawn.generation, page.layout.as_ref().unwrap().generation);
 }
+
+/// The service puts U+FFFD for what of a name is not UTF-8: the text may be the name of another
+/// item, which nothing done here may reach. The item is shown and picked.
+#[test]
+fn an_item_whose_name_is_not_known_exactly_is_shown_and_acted_on_by_nothing() {
+    let mut page = SpacePage::default();
+    page.read(FOLDER);
+    let mut replaced = breakdown();
+    replaced.entries[0].name = "Caf\u{FFFD}".into();
+    page.answered(1, Ok(replaced), FOLDER, quota(), CloudService::OneDrive);
+    for name in ["Caf\u{FFFD}", "b.jpg"] {
+        let item = item_named(&page, name);
+        assert_eq!(page.act(SpaceAction::OpenItem(item), FOLDER), None);
+        assert_eq!(page.act(SpaceAction::AskMenu(item), FOLDER), None);
+        assert_eq!((page.menu.clone(), page.picked), (None, Some(item)));
+        assert_eq!(page.acted_on_path(FOLDER), None);
+        assert_eq!(page.act(SpaceAction::FreeUp, FOLDER), None);
+    }
+    let notes = item_named(&page, "notes.txt");
+    assert!(menu_asked(page.act(SpaceAction::AskMenu(notes), FOLDER)).is_some(), "the item beside it is not touched");
+}

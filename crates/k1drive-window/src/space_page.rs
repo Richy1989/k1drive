@@ -341,7 +341,7 @@ impl SpacePage {
         if !is_directory || item == SHOWN {
             return None;
         }
-        Some(self.open(layout.tree.names_of(item), folder))
+        Some(self.open(layout.tree.find_path_names(item)?, folder))
     }
 
     /// Goes to the directory the one wanted is in.
@@ -370,15 +370,11 @@ impl SpacePage {
         Some((self.picked.unwrap_or(SHOWN), &layout.tree))
     }
 
-    /// The path in `folder` of the item acted on, and whether it is a directory; none for a part
-    /// of the quota.
+    /// The path in `folder` of the item acted on, and whether it is a directory; none for an item
+    /// with no path to act on ([`SpaceTree::find_path_names`]).
     pub fn acted_on_path(&self, folder: &str) -> Option<(String, bool)> {
         let (item, tree) = self.acted_on()?;
-        let kind = tree.items[item].kind;
-        if kind.is_quota_part() {
-            return None;
-        }
-        Some((path_below(folder, &tree.names_of(item)), kind == SpaceItemKind::Directory))
+        Some((path_below(folder, &tree.find_path_names(item)?), tree.items[item].kind == SpaceItemKind::Directory))
     }
 
     /// Whether the panel acts on the account's folder itself.
@@ -413,16 +409,13 @@ impl SpacePage {
         self.ask_menu(item, folder)
     }
 
-    /// Picks `item` of the tree shown and asks what its menu offers. A part of the quota is no
-    /// file or folder, and has no menu.
+    /// Picks `item` of the tree shown and asks what its menu offers. An item with no path to act
+    /// on has no menu ([`SpaceTree::find_path_names`]).
     fn ask_menu(&mut self, item: usize, folder: &str) -> Option<AccountCall> {
         self.pick(item);
         let tree = &self.layout.as_ref()?.tree;
         let asked = tree.items.get(item)?;
-        if asked.kind.is_quota_part() {
-            return None;
-        }
-        let path = path_below(folder, &tree.names_of(item));
+        let path = path_below(folder, &tree.find_path_names(item)?);
         let is_whole_folder = item == SHOWN && tree.directory.is_empty();
         self.menus += 1;
         self.menu = Some(ItemMenu {

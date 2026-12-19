@@ -131,9 +131,10 @@ in the cloud while the cloud has it; while its whole content is on disk, one fil
 and its local size rounded up to the block of the backing directory's filesystem (`f_frsize`),
 which is what `du` counts of a file with no holes. A file made here and not uploaded counts on this
 device alone, and a directory not in the cloud yet is answered as any other. A name that is not
-UTF-8 is answered with U+FFFD for what is not, and a call with that text finds no such item. A name
-the folder does not show is refused with `NotManaged`, a path in no account's folder with
-`OutsideRoot`.
+UTF-8 is answered with U+FFFD for what is not, and a call with that text finds no such item, or
+another one that has that name: the window shows an item with U+FFFD in its path and opens, keeps
+and frees nothing by it. A name the folder does not show is refused with `NotManaged`, a path in no
+account's folder with `OutsideRoot`.
 
 The first call counts what is below every directory of the folder, in one pass over the rows, and
 keeps the sums in memory (`item_store/directory_usages`): a few MB for 50,000 directories. While

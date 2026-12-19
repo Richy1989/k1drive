@@ -19,22 +19,23 @@ thread_local! {
     static OWNING: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
+/// Held by every handle of a store and by every thread that owns a connection of it, until that
+/// is closed: with the last one gone, the store is closed ([`Store::close`]).
+type OpenMark = tokio::sync::watch::Sender<()>;
+
 /// One thread that owns a connection and runs the jobs sent to it, one at a
 /// time, in the order they arrive.
 struct Owner {
     jobs: tokio::sync::mpsc::Sender<Job>,
     id: u64,
-    /// True once the thread has dropped its connection ([`Store::close`]).
-    closed: tokio::sync::watch::Receiver<bool>,
 }
 
 impl Owner {
-    /// Starts the thread. It ends, dropping the connection, once every
+    /// Starts the thread. It ends, dropping the connection and then `open`, once every
     /// sender is gone and the jobs already queued have run.
-    fn spawn(mut store: TreeStore, name: &str) -> Self {
+    fn spawn(mut store: TreeStore, name: &str, open: OpenMark) -> Self {
         let id = NEXT_OWNER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let (jobs, mut queue) = tokio::sync::mpsc::channel::<Job>(QUEUE);
-        let (closing, closed) = tokio::sync::watch::channel(false);
         // The thread's lines are in the span the store is opened in, as a task's started there.
         let span = tracing::Span::current();
         std::thread::Builder::new()
@@ -55,10 +56,10 @@ impl Owner {
                 }
                 // The connection is closed before anyone is told so.
                 drop(store);
-                let _ = closing.send(true);
+                drop(open);
             })
             .expect("the tree store's thread starts");
-        Owner { jobs, id, closed }
+        Owner { jobs, id }
     }
 
     /// A call from inside one of this owner's jobs would wait for itself:
@@ -120,17 +121,20 @@ pub struct Store {
     /// As `reader`, for [`Store::read_space_breakdown`] alone.
     space_reader: std::sync::Arc<std::sync::OnceLock<Option<Owner>>>,
     path: Option<PathBuf>,
+    open: OpenMark,
 }
 
 impl Store {
     pub fn new(store: TreeStore) -> Self {
         let path = store.path.clone();
-        let owner = Owner::spawn(store, "k1drive-store");
+        let open = OpenMark::default();
+        let owner = Owner::spawn(store, "k1drive-store", open.clone());
         Self {
             owner: std::sync::Arc::new(owner),
             reader: Default::default(),
             space_reader: Default::default(),
             path,
+            open,
         }
     }
 
@@ -138,21 +142,13 @@ impl Store {
     /// until every other clone has been dropped too and the owner threads have ended. For
     /// whoever removes the store's files, which must not go while a connection is open:
     /// SQLite's last close removes the journal beside the database by name, and would
-    /// take a newer store's with it. The caller bounds the wait.
+    /// take a newer store's with it. A connection another clone opens after this call is
+    /// waited for too. The caller bounds the wait.
     pub fn close(self) -> impl std::future::Future<Output = ()> + Send + 'static {
-        let mut waits = vec![self.owner.closed.clone()];
-        for reader in [&self.reader, &self.space_reader] {
-            if let Some(Some(reader)) = reader.get() {
-                waits.push(reader.closed.clone());
-            }
-        }
+        let mut open = self.open.subscribe();
         drop(self);
-        async move {
-            for mut closed in waits {
-                // An owner thread that ended without saying so has closed too.
-                let _ = closed.wait_for(|closed| *closed).await;
-            }
-        }
+        // Nothing is ever sent: it ends with the last mark gone.
+        async move { while open.changed().await.is_ok() {} }
     }
 
     /// Runs `f` on the store's thread and waits for its answer: for async
@@ -183,7 +179,7 @@ impl Store {
         let path = self.path.as_ref()?;
         reader
             .get_or_init(|| match TreeStore::open_read_only(path) {
-                Ok(opened) => Some(Owner::spawn(opened, name)),
+                Ok(opened) => Some(Owner::spawn(opened, name, self.open.clone())),
                 Err(e) => {
                     tracing::warn!("the tree store cannot be opened for reading alone ({e}): {name} is not started");
                     None

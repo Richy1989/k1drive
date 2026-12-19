@@ -110,7 +110,7 @@ fn sector_line(tree: &SpaceTree, item: SectorItem, basis: SizeBasis) -> String {
 
 fn opens(tree: &SpaceTree, item: SectorItem) -> bool {
     match item {
-        SectorItem::Item(at) => tree.items[at].kind == SpaceItemKind::Directory,
+        SectorItem::Item(at) => tree.items[at].kind == SpaceItemKind::Directory && tree.find_path_names(at).is_some(),
         SectorItem::SmallerItems { directory, .. } => directory != SHOWN,
     }
 }
@@ -159,7 +159,7 @@ pub fn lists(layout: &SpaceLayout, folder_name: &str) -> SpaceLists {
                 device_files: if quota_part { dash() } else { count_text(it.usage.device_files).into() },
                 share: it.usage.cloud_bytes as f32 / whole as f32,
                 quota_part,
-                opens: it.kind == SpaceItemKind::Directory,
+                opens: opens(tree, SectorItem::Item(at)),
             }
         })
         .collect();
@@ -197,6 +197,7 @@ fn facts(record: &AccountRecord, folder_name: &str) -> SpaceFacts {
     let Some((item, tree)) = page.acted_on() else { return SpaceFacts::default() };
     let it = &tree.items[item];
     let quota_part = it.kind.is_quota_part();
+    let has_path = tree.find_path_names(item).is_some();
     let whole_folder = page.acts_on_whole_folder();
     let dash = || "—".into();
     SpaceFacts {
@@ -209,8 +210,8 @@ fn facts(record: &AccountRecord, folder_name: &str) -> SpaceFacts {
         cloud_files: if quota_part { dash() } else { count_text(it.usage.cloud_files).into() },
         device_files: if quota_part { dash() } else { count_text(it.usage.device_files).into() },
         line: figures_line(it.kind, &it.usage).into(),
-        can_open: !quota_part,
-        can_free_up: !quota_part && it.usage.device_bytes > 0 && !(whole_folder && record.freeing_up),
+        can_open: has_path,
+        can_free_up: has_path && it.usage.device_bytes > 0 && !(whole_folder && record.freeing_up),
         whole_folder,
     }
 }

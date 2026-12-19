@@ -15,6 +15,7 @@ use crate::account_connection::{AccountCall, AccountEvent, CallError, UnsentPurp
 use crate::app_registration::{self, AppRegistration};
 use crate::data_size;
 use crate::properties::{get, has, take, Properties};
+use crate::sign_in_wait::BrowserSignIn;
 use crate::skip_reason;
 use crate::speed_history::SpeedHistory;
 
@@ -301,9 +302,13 @@ pub struct AccountRecord {
     pub not_uploaded: NotUploaded,
     pub freeing_up: bool,
     pub free_up_result: String,
-    /// How many changes made here are not uploaded, read for the question and for the card of a
+    /// How many items wait to be sent, read for the question and for the card of a
     /// folder that stopped.
     pub unsent: HashMap<UnsentPurpose, u64>,
+    /// The reads of `UnsentCount` under way, one at a time for each purpose, and whether
+    /// another is due once it answers: so that the last answer is the newest, and a queue
+    /// that moves fast asks no more than one read at a time.
+    unsent_reads: HashMap<UnsentPurpose, bool>,
     pub history: SpeedHistory,
 }
 
@@ -346,6 +351,7 @@ impl AccountRecord {
             freeing_up: false,
             free_up_result: String::new(),
             unsent: HashMap::new(),
+            unsent_reads: HashMap::new(),
             history: SpeedHistory::default(),
         }
     }
@@ -380,6 +386,23 @@ impl AccountRecord {
     /// up. The account's state does not change while it waits.
     pub fn registration_sign_in_pending(&self) -> bool {
         self.changing_registration && !self.sign_in_url.is_empty()
+    }
+
+    /// The sign-in of the account the window asked for, while it waits for the user in the
+    /// browser: only the window's own has its page. One that `k1drivectl` asked for waits there
+    /// too, and the window shows it only as the account's state.
+    pub fn browser_sign_in(&self) -> Option<BrowserSignIn> {
+        if self.sign_in_url.is_empty() {
+            None
+        } else if self.mode_sign_in_pending() {
+            Some(BrowserSignIn::TwoWay)
+        } else if self.registration_sign_in_pending() {
+            Some(BrowserSignIn::Registration)
+        } else if self.all_files_sign_in_pending() {
+            Some(BrowserSignIn::AllFiles)
+        } else {
+            Some(BrowserSignIn::Again)
+        }
     }
 
     /// A change of app registration was asked for and has not ended: its answer is on its way,
@@ -420,9 +443,26 @@ impl AccountRecord {
         }
     }
 
-    /// The daemon left the bus: nothing it said moves any more, and a mode switch or a change of
-    /// app registration under way is gone with it.
+    /// The daemon left the bus: nothing it said moves any more, and a sign-in, a mode switch, a
+    /// change of app registration or the consent to reach all files under way is gone with it. One the window asked for, asked
+    /// or waiting in the browser, is said on the account's error line, to be asked again once
+    /// the service runs.
     pub fn service_gone(&mut self) {
+        let stopped = if self.beginning_sign_in || self.browser_sign_in() == Some(BrowserSignIn::Again) {
+            Some("The sign-in stopped: the K1Drive service stopped. Sign in again.")
+        } else if self.switching_to == READ_WRITE {
+            Some("The switch to two-way sync stopped: the K1Drive service stopped. Turn it on again.")
+        } else if self.changing_registration {
+            Some("The app registration was not changed: the K1Drive service stopped. Change it again.")
+        } else if self.asking_all_files {
+            Some("Access to files shared with you was not allowed: the K1Drive service stopped. Allow it again.")
+        } else {
+            None
+        };
+        if let Some(stopped) = stopped {
+            self.account_error = stopped.to_owned();
+        }
+        self.beginning_sign_in = false;
         self.account_available = false;
         self.mode_call += 1;
         self.end_mode_switch();
@@ -430,6 +470,7 @@ impl AccountRecord {
         self.end_registration_change();
         self.consent_call += 1;
         self.end_all_files_consent();
+        self.sign_in_url.clear();
         self.sync_available = false;
         self.service_departures += 1;
         self.transfers.downloads.clear();
@@ -564,6 +605,11 @@ impl AccountRecord {
                 }
                 Effects::none()
             }
+            // The answer of a service that has left since: its sign-in went with it, and is said.
+            AccountEvent::SignInUrl(_) if !self.account_available => {
+                self.beginning_sign_in = false;
+                Effects::none()
+            }
             AccountEvent::SignInUrl(answer) => match answer {
                 Ok(url) => {
                     self.beginning_sign_in = false;
@@ -652,6 +698,9 @@ impl AccountRecord {
                 }
                 Effects::none()
             }
+            // What the window says of the answer is the App's (`App::folder_registered`), where the
+            // folder was picked or typed: it never comes here.
+            AccountEvent::FolderRegistered { .. } => Effects::none(),
             AccountEvent::Unregistered { register, answer } => match answer {
                 Err(error) => {
                     self.sync_error = error;
@@ -669,9 +718,16 @@ impl AccountRecord {
                 }
                 Effects::none()
             }
+            // A count that could not be read leaves what was said: never "nothing waits"
+            // for what is not known.
             AccountEvent::UnsentCount(purpose, count) => {
-                self.unsent.insert(purpose, count);
-                Effects::none()
+                if let Some(count) = count {
+                    self.unsent.insert(purpose, count);
+                }
+                match self.unsent_reads.remove(&purpose) {
+                    Some(true) => self.read_unsent_again(purpose),
+                    _ => Effects::none(),
+                }
             }
             AccountEvent::Recent(answer) => {
                 self.activity_loads = self.activity_loads.saturating_sub(1);
@@ -956,8 +1012,21 @@ impl AccountRecord {
         self.account_call(AccountCall::BeginSignIn)
     }
 
+    /// Cancel of the account's sign-in. One the window asked for, waiting in the browser, ends
+    /// here at once, whatever the daemon answers; one asked for elsewhere ends as the daemon
+    /// says.
     pub fn cancel_sign_in(&mut self) -> Effects {
-        self.account_call(AccountCall::CancelSignIn)
+        match self.browser_sign_in() {
+            Some(BrowserSignIn::TwoWay) => self.cancel_mode_switch(),
+            Some(BrowserSignIn::Registration) => self.cancel_registration_change(),
+            Some(BrowserSignIn::AllFiles) => self.cancel_all_files_consent(),
+            // Sign In Again's.
+            Some(_) => {
+                self.sign_in_url.clear();
+                self.account_call(AccountCall::CancelSignIn)
+            }
+            None => self.account_call(AccountCall::CancelSignIn),
+        }
     }
 
     pub fn sign_out(&mut self) -> Effects {
@@ -984,7 +1053,7 @@ impl AccountRecord {
     }
 
     /// Cancel of a switch to two-way that waits in the browser.
-    pub fn cancel_mode_switch(&mut self) -> Effects {
+    fn cancel_mode_switch(&mut self) -> Effects {
         if !self.mode_sign_in_pending() {
             return Effects::none();
         }
@@ -1038,7 +1107,7 @@ impl AccountRecord {
     }
 
     /// Cancel of the consent to reach all files that waits in the browser.
-    pub fn cancel_all_files_consent(&mut self) -> Effects {
+    fn cancel_all_files_consent(&mut self) -> Effects {
         if !self.all_files_sign_in_pending() {
             return Effects::none();
         }
@@ -1048,7 +1117,7 @@ impl AccountRecord {
     }
 
     /// Cancel of a change of app registration that waits in the browser.
-    pub fn cancel_registration_change(&mut self) -> Effects {
+    fn cancel_registration_change(&mut self) -> Effects {
         if !self.registration_sign_in_pending() {
             return Effects::none();
         }
@@ -1064,7 +1133,7 @@ impl AccountRecord {
         Effects::call(call)
     }
 
-    /// Registers `folder`, which exists by now.
+    /// Registers `folder`: whether it can be the account's is the service's to say.
     pub fn register(&mut self, folder: String) -> Effects {
         self.sync_call(AccountCall::Register(folder))
     }
@@ -1074,10 +1143,26 @@ impl AccountRecord {
         self.sync_call(AccountCall::Unregister { register: folder })
     }
 
-    /// Reads how many changes are not uploaded, for `purpose`; 0 until it answers.
+    /// Reads how many items wait to be sent, for `purpose`; 0 until it answers.
     pub fn read_unsent(&mut self, purpose: UnsentPurpose) -> Effects {
         self.unsent.insert(purpose, 0);
-        Effects::call(AccountCall::UnsentCount(purpose))
+        self.read_unsent_again(purpose)
+    }
+
+    /// Reads again how many items wait to be sent, for `purpose`, while what was read is
+    /// shown: it stays until the answer. With a read under way, the next is asked once that
+    /// one answers.
+    pub fn read_unsent_again(&mut self, purpose: UnsentPurpose) -> Effects {
+        match self.unsent_reads.get_mut(&purpose) {
+            Some(again) => {
+                *again = true;
+                Effects::none()
+            }
+            None => {
+                self.unsent_reads.insert(purpose, false);
+                Effects::call(AccountCall::UnsentCount(purpose))
+            }
+        }
     }
 
     pub fn refresh(&mut self) -> Effects {

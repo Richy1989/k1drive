@@ -71,6 +71,7 @@ pub fn connect(window: &MainWindow, handler: Rc<dyn Handler>) {
     store.on_sign_in_again({ let h = handler.clone(); move || h.act(Action::SignInAgain) });
     store.on_cancel_sign_in({ let h = handler.clone(); move || h.act(Action::CancelSignIn) });
     store.on_copy_sign_in_link({ let h = handler.clone(); move || h.act(Action::CopySignInLink) });
+    store.on_open_sign_in_page({ let h = handler.clone(); move || h.act(Action::OpenSignInPage) });
     store.on_start_service({ let h = handler.clone(); move || h.act(Action::StartService) });
     store.on_show_service_log({ let h = handler.clone(); move || h.act(Action::ShowServiceLog) });
     store.on_toggle_history({ let h = handler.clone(); move || h.act(Action::ToggleHistory) });
@@ -85,10 +86,7 @@ pub fn connect(window: &MainWindow, handler: Rc<dyn Handler>) {
 
     store.on_refresh_account_info({ let h = handler.clone(); move || h.act(Action::RefreshAccountInfo) });
     store.on_set_two_way({ let h = handler.clone(); move |on| h.act(Action::SetTwoWay(on)) });
-    store.on_cancel_mode_switch({ let h = handler.clone(); move || h.act(Action::CancelModeSwitch) });
-    store.on_cancel_registration_change({ let h = handler.clone(); move || h.act(Action::CancelRegistrationChange) });
     store.on_allow_all_files({ let h = handler.clone(); move || h.act(Action::AllowAllFiles) });
-    store.on_cancel_all_files_consent({ let h = handler.clone(); move || h.act(Action::CancelAllFilesConsent) });
     store.on_switch_to_read_only_now({ let h = handler.clone(); move || h.act(Action::SwitchToReadOnlyNow) });
     store.on_keep_two_way({ let h = handler.clone(); move || h.act(Action::KeepTwoWay) });
     store.on_set_thumbnails({ let h = handler.clone(); move |on| h.act(Action::SetThumbnails(on)) });
@@ -111,9 +109,6 @@ pub fn connect(window: &MainWindow, handler: Rc<dyn Handler>) {
     });
     store.on_cancel_manual_proxy({ let h = handler.clone(); move || h.act(Action::CancelManualProxy) });
     store.on_quit({ let h = handler.clone(); move || h.act(Action::Quit) });
-
-    store.on_cancel_add({ let h = handler.clone(); move || h.act(Action::CancelAdd) });
-    store.on_copy_add_link({ let h = handler.clone(); move || h.act(Action::CopyAddLink) });
 }
 
 /// An app registration of Microsoft's as typed: its client ID and its tenant.

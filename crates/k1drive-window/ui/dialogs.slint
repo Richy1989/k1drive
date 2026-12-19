@@ -17,6 +17,8 @@ export component PromptDialog inherits Rectangle {
     in property <bool> accept-enabled: true;
     // The button that answers no: Cancel, or Close for a dialog that only shows.
     in property <string> reject-text: "Cancel";
+    // Whether the dialog can be answered no now: not while what it asked for is being done.
+    in property <bool> reject-enabled: true;
     in property <length> box-width: 28 * K.grid;
     // The dialog's child, a field, comes first among its controls and takes the focus itself as
     // the dialog opens; `focus-child` gives it the focus again.
@@ -128,6 +130,7 @@ export component PromptDialog inherits Rectangle {
                         reject-button := Button {
                             horizontal-stretch: 1;
                             text: root.reject-text;
+                            enabled: root.reject-enabled;
                             clicked => {
                                 root.rejected();
                             }
@@ -172,13 +175,16 @@ export component RenameDialog inherits PromptDialog {
     }
 }
 
-// The folder of an account, typed: the desktop has no dialog to pick it with. A folder refused
-// keeps the dialog open, with why under the field.
+// The folder of an account, typed: the desktop has no dialog to pick it with. The dialog stays
+// open while the service sets the folder up, taking nothing until it answers, and when it
+// refuses the folder, with why under the field.
 export component TypedFolderDialog inherits PromptDialog {
+    property <bool> setting-up: Store.window.setting-up-folder != "";
     title: "Choose an Empty Folder for " + Store.accounts[Store.window.dialog-account].service;
     text: "The desktop has no folder chooser: its FileChooser portal is missing or does not answer. Type the full path of an empty folder instead.";
     accept-text: "Use This Folder";
-    accept-enabled: field.text != "";
+    accept-enabled: field.text != "" && !root.setting-up;
+    reject-enabled: !root.setting-up;
     child-first: true;
     focus-child => {
         field.focus();
@@ -188,16 +194,21 @@ export component TypedFolderDialog inherits PromptDialog {
     }
     field := LineEdit {
         accessible-label: "Folder";
+        enabled: !root.setting-up;
         init => {
             self.focus();
         }
         accepted(text) => {
-            if text != "" {
+            if text != "" && !root.setting-up {
                 Store.folder-typed(text);
             }
         }
     }
-    if Store.window.dialog-text != "": SmallLabel {
+    if root.setting-up: SmallLabel {
+        text: "Setting up " + Store.window.setting-up-folder + "…";
+        wrap: word-wrap;
+    }
+    if !root.setting-up && Store.window.dialog-text != "": SmallLabel {
         text: Store.window.dialog-text;
         color: K.negative;
         wrap: word-wrap;
@@ -428,8 +439,10 @@ export component ServiceLogDialog inherits PromptDialog {
 // page takes the place of the one it picks for, and a card in its middle that says what the
 // window waits for. That dialog is the desktop's, in a process of its own: the window cannot
 // bring it forward, so the card says where to find it, and offers to type the folder's path
-// instead, for a dialog that never shows.
+// instead, for a dialog that never shows. Once a folder is picked the smoke stays while the
+// service sets it up, and the card says that, with nothing to press.
 export component FolderDialogSmoke inherits Rectangle {
+    property <bool> setting-up: Store.window.setting-up-folder != "";
     background: K.dim-overlay;
     FocusScope {
         focus-on-click: false;
@@ -440,6 +453,9 @@ export component FolderDialogSmoke inherits Rectangle {
         // Tab reaches Type the Path Instead, and Return or Space presses it; no other key goes
         // to the window under the smoke.
         capture-key-pressed(event) => {
+            if root.setting-up {
+                return accept;
+            }
             if event.text == Key.Tab || event.text == Key.Backtab {
                 type-button.focus();
                 return accept;
@@ -470,7 +486,7 @@ export component FolderDialogSmoke inherits Rectangle {
                         size: K.icon-medium;
                     }
                     Text {
-                        text: "Choose the Folder in the Open Dialog";
+                        text: root.setting-up ? "Setting Up the Folder" : "Choose the Folder in the Open Dialog";
                         color: K.text;
                         font-size: K.subtitle-font;
                         font-weight: 600;
@@ -478,16 +494,21 @@ export component FolderDialogSmoke inherits Rectangle {
                         wrap: word-wrap;
                     }
                 }
-                Label {
+                if root.setting-up: Label {
+                    text: "K1Drive checks " + Store.window.setting-up-folder + " and sets it up as this account's folder.";
+                    wrap: word-wrap;
+                }
+                if !root.setting-up: Label {
                     text: "The window waits until you choose a folder there, or cancel it to leave everything as it is.";
                     wrap: word-wrap;
                 }
-                DimLabel {
+                if !root.setting-up: DimLabel {
                     text: "Can't see it? Find it among your windows, with Alt+Tab, or type the folder's path instead.";
                     wrap: word-wrap;
                 }
                 HorizontalLayout {
                     alignment: end;
+                    visible: !root.setting-up;
                     type-button := Button {
                         text: "Type the Path Instead";
                         clicked => {
@@ -495,6 +516,40 @@ export component FolderDialogSmoke inherits Rectangle {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+// The card over the window while a sign-in it asked for waits in the browser: an adding, Sign
+// In Again, a switch to two-way sync or a change of app registration. Everything under it
+// waits: what the sign-in is for and what it waits for, Open Browser Again and Copy Sign-In
+// Link, which take the sign-in's page once the service gave it, for a browser closed or one
+// that never opened, and Cancel, which Escape answers too.
+export component SignInWaitDialog inherits PromptDialog {
+    title: Store.window.dialog-title;
+    text: Store.window.dialog-text;
+    accept-text: "Open Browser Again";
+    accept-enabled: Store.window.sign-in-page-ready;
+    accepted => {
+        Store.open-sign-in-page();
+    }
+    rejected => {
+        Store.cancel-sign-in();
+    }
+    DimLabel {
+        text: "Browser closed, or no page opened? Open Browser Again opens the sign-in page once more, or copy its link and open it in any browser.";
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        alignment: start;
+        Button {
+            text: "Copy Sign-In Link";
+            icon: Icons.get("copy", 16, K.dark);
+            colorize-icon: true;
+            enabled: Store.window.sign-in-page-ready;
+            clicked => {
+                Store.copy-sign-in-link();
             }
         }
     }

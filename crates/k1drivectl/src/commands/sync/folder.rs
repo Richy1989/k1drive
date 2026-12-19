@@ -11,7 +11,7 @@ use k1drivectl::text::refusals::SyncAction;
 use k1drivectl::text::transfers::{transfers_text, uploading_line};
 use k1drivectl::text::uploads::{not_uploaded_text, upload_queue_text, quota_text, PER_FILE_SHOWN};
 
-use super::explain::{absolute_str, explained, fail_if_folder_unhealthy, folder_trouble};
+use super::explain::{explained, fail_if_folder_unhealthy, folder_path_str, folder_trouble};
 use crate::cli::{FolderCmd, IgnoreCmd};
 use crate::daemon::{Chosen, Daemon};
 use crate::{read, Usage};
@@ -32,15 +32,25 @@ pub(super) async fn folder_command(
     let unlimited_folder = async || daemon.unlimited_folder(&chosen.account.path).await;
     match command {
         FolderCmd::Register { path } => {
-            let absolute = absolute_str(&path)?;
+            let absolute = folder_path_str(&path)?;
             let result = unlimited_folder().await?.register(&absolute).await;
             explained(chosen, proxy, SyncAction::Register(&absolute), result).await?;
             fail_if_not_recovered(proxy, &absolute).await?;
             println!("{tag}{}", said::registered_text(&absolute));
         }
         FolderCmd::Forget { yes } => {
-            // Never refused for what is unsent: the user is told what stays only here, and may leave it.
-            warn_of_unsent_changes(proxy, yes, service).await?;
+            // Never refused for what is unsent: the user is told what stays only here, and may
+            // leave it. Asked only where something of the folder may be here: with no folder
+            // recorded the daemon says so, and one deleted is forgotten unasked. Only "no such
+            // file" is gone: a mount whose daemon died answers otherwise, and is asked about.
+            let folder = proxy.folder.path().await.ok();
+            let is_gone = folder.as_deref().is_some_and(|folder| {
+                !folder.is_empty() && std::fs::symlink_metadata(folder).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+            });
+            if said::is_forget_asked(folder.as_deref(), is_gone) {
+                let named = folder.as_deref().filter(|folder| !folder.is_empty()).unwrap_or("the account's folder");
+                ask_to_go_on(proxy, yes, service, &said::forget_question_text(named, service)).await?;
+            }
             explained(chosen, proxy, SyncAction::Forget, unlimited_folder().await?.unregister().await).await?;
             println!("{tag}{}", said::FORGOTTEN);
             fail_if_folder_unhealthy(proxy).await?;
@@ -207,33 +217,37 @@ async fn ignore(daemon: &Daemon, chosen: &Chosen, proxy: &FolderProxies<'_>, act
 }
 
 /// Before a Forget and before the removal of an account, neither of which is refused for
-/// what is unsent: reads how many changes made here are not sent
-/// (`UploadQueue.UnsentCount()`, answered for a folder in any state) and, when it is not
-/// 0, says "N changes were not uploaded to OneDrive and will stay only on this computer" and
-/// asks whether to go on; with `is_asking_skipped` — the command's `--yes` — it says it
-/// and goes on unasked, as a script needs. `Ok` when the caller goes on, at once for
-/// 0; a "no" is the error `Declined`, which ends the command with status 1. A count that cannot be read is said, and asked about too. The question is asked of
-/// a terminal alone: with an input that is none (a script, a pipe, a loop that reads a
-/// list) nothing is read from it and the command fails, naming `--yes`; so does an input
-/// that ends with no answer. The texts and the two decisions are `text::folder`'s.
-pub(crate) async fn warn_of_unsent_changes(proxy: &FolderProxies<'_>, is_asking_skipped: bool, service: CloudService) -> anyhow::Result<()> {
+/// what is unsent: says how many items of this computer wait to be sent
+/// (`UploadQueue.UnsentCount()`, answered for a folder in any state), when any — "N items are
+/// waiting to be sent to OneDrive: … If you go on, they are not sent." — then `leaving`, what
+/// the command leaves, and asks whether to go on. Asked whenever it is called: a forgotten
+/// folder is taken again only empty. With `is_asking_skipped` — the command's `--yes` — it says the count
+/// and goes on unasked, as a script needs. `Ok` when the caller goes on; a "no" is the error
+/// `Declined`, which ends the command with status 1. A count that cannot be read is said too.
+/// The question is asked of a terminal alone: with an input that is none (a script, a pipe,
+/// a loop that reads a list) nothing is read from it and the command fails, naming `--yes`;
+/// so does an input that ends with no answer. The texts and the two decisions are
+/// `text::folder`'s.
+pub(crate) async fn ask_to_go_on(proxy: &FolderProxies<'_>, is_asking_skipped: bool, service: CloudService, leaving: &str) -> anyhow::Result<()> {
     use std::io::{IsTerminal as _, Write as _};
     let count = proxy.queue.unsent_count().await.map_err(|error| error.to_string());
-    let Some(warning) = said::unsent_warning_text(count.as_ref().map(|count| *count).map_err(String::as_str), service) else { return Ok(()) };
-    eprintln!("{warning}");
-    match said::decide_unsent_question(is_asking_skipped, std::io::stdin().is_terminal()) {
-        said::UnsentQuestion::Skipped => return Ok(()),
-        said::UnsentQuestion::NoTerminal => bail!("{}", said::NO_TERMINAL_TO_ASK),
-        said::UnsentQuestion::Asked => {}
+    if let Some(warning) = said::unsent_warning_text(count.as_ref().map(|count| *count).map_err(String::as_str), service) {
+        eprintln!("{warning}");
     }
+    match said::decide_go_on_question(is_asking_skipped, std::io::stdin().is_terminal()) {
+        said::GoOnQuestion::Skipped => return Ok(()),
+        said::GoOnQuestion::NoTerminal => bail!("{}", said::NO_TERMINAL_TO_ASK),
+        said::GoOnQuestion::Asked => {}
+    }
+    eprintln!("{leaving}");
     eprint!("{}", said::GO_ON_QUESTION);
     std::io::stderr().flush().context("cannot write the question")?;
     let mut line = String::new();
     let is_line_read = std::io::stdin().read_line(&mut line).context("cannot read the answer")? > 0;
-    match said::decide_unsent_answer(is_line_read.then_some(line.as_str())) {
-        said::UnsentAnswer::GoOn => Ok(()),
-        said::UnsentAnswer::NotAnswered => bail!("{}", said::QUESTION_NOT_ANSWERED),
+    match said::decide_go_on_answer(is_line_read.then_some(line.as_str())) {
+        said::GoOnAnswer::GoOn => Ok(()),
+        said::GoOnAnswer::NotAnswered => bail!("{}", said::QUESTION_NOT_ANSWERED),
         // A command the user declined did not do what it was asked: it says so and exits with status 1.
-        said::UnsentAnswer::Declined => Err(crate::Declined(said::NOTHING_CHANGED).into()),
+        said::GoOnAnswer::Declined => Err(crate::Declined(said::NOTHING_CHANGED).into()),
     }
 }

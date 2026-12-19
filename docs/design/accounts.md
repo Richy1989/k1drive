@@ -285,18 +285,19 @@ not.
   compared by component, and directories by device and inode. Every registration holds the
   registry's lock from this check to its end, so two cannot both pass it.
 - **A folder remembers its drive.** The folder's directory carries `user.k1drive.drive`, written
-  once the drive is known, where it carries none. A folder with our root id may be registered again
-  without being empty (§7.1). So that no account takes over another's forgotten folder, one that
-  carries another drive than the account's (any drive, for an account with none recorded) is
-  refused `ForeignFolder`. An empty one has its stale drive taken off, so Remove, then Add, on an
-  emptied folder works.
+  once the drive is known, where it carries none. A folder that carries another drive than the
+  account's (any drive, for an account with none recorded) and is not empty is refused
+  `ForeignFolder`, which says more than `NotEmpty`: it holds another account's files. An empty one
+  has its stale drive taken off, so Remove, then Add, on an emptied folder works.
 - **A hand-edited configuration** whose folders collide is held back at load (§4.2).
 
 ## 7. An account's folder
 
 ### 7.1 Register
 
-`Folder.Register(path)` binds a folder to the account (`account_folder/folder_lifecycle/bring_up.rs`). It is
+`Folder.Register(path)` binds an empty folder to the account (`account_folder/folder_lifecycle/bring_up.rs`).
+The path starts at `/`, or the call is refused `InvalidArgs`: the daemon's own working directory is
+nobody's folder. The path recorded is the one the kernel resolves: no `..`, no symbolic link. It is
 refused, before anything is touched, in this order:
 
 1. the account is held back, or being removed: `Failed`;
@@ -304,14 +305,18 @@ refused, before anything is touched, in this order:
 3. the account has a folder already, up or not: `AlreadyRegistered`;
 4. the folder overlaps another account's: `Overlaps` (§6.3);
 5. the folder carries another account's drive and is not empty: `ForeignFolder` (§6.3);
-6. the folder is no directory, a symbolic link, or on a filesystem that fails the probe:
-   `Unsupported`; it is not empty and has no root id of ours: `NotEmpty`.
+6. nothing is at the path, it is no directory, a symbolic link, or on a filesystem that fails the
+   probe: `Unsupported`, with why ("no such folder" for the first); it is not empty: `NotEmpty`,
+   whatever it carries. An account's forgotten folder is the user's plain files: it is taken again
+   only empty (§7.2).
 
 **The probe** (`k1drive_fs::probe`) checks that the filesystem keeps a sparse size and a `user.*`
-extended attribute, on one nameless file. A folder that has our root id is not probed again.
+extended attribute, on one nameless file. Every registration probes; a bring-up of the recorded
+folder that carries one of our root ids takes it as it is, full of its files, and does not probe it
+again (§7.2).
 
 **The root id** is a random UUID in `user.k1drive.root`. A folder keeps the one it has, so that a
-registration made again after a failure, a Forget or a restart names the same folder.
+registration made again after a failure, or a start, names the same folder.
 
 The folder then comes up: kept out of Baloo ([desktop.md](desktop.md) §9), marked with the drive,
 recorded in `config.toml`, and its sync started, which mounts it ([sync.md](sync.md) §9). A
@@ -320,12 +325,14 @@ registration that fails leaves nothing recorded.
 ### 7.2 Bring-up, Refresh and Forget
 
 - **At the start**, a recorded folder is brought up without the sign-in check: the mount shows its
-  names, and its sync says what it lacks. A bring-up that fails says why in `LastError`; the next
+  names, and its sync says what it lacks. Only here is a folder that is not empty taken: the one
+  `config.toml` records, carrying one of our root ids. A bring-up that fails says why in `LastError`; the next
   start and `Folder.Refresh` try again.
 - **`Folder.Unregister`** (Forget) stops the sync, takes the mount off, gives the backing directory
   its write bits back, removes the store, and takes off the Baloo exclusion this daemon added. The
-  folder is a plain directory again, with the downloaded files and the user's own. Unsent changes
-  stay only on this computer: a client warns first with `UploadQueue.UnsentCount`.
+  folder is a plain directory again, with the downloaded files and the user's own, and is
+  registered again only once it is empty (§7.1). Unsent changes stay only on this computer: a
+  client asks first, and says how many with `UploadQueue.UnsentCount`.
   It removes `folder.toml` first (§4.4); if that fails, Forget is refused with `Failed` and
   nothing changes.
 

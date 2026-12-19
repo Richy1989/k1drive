@@ -528,15 +528,16 @@ fn an_account_is_added_with_an_app_registration_typed_in_its_dialog() {
         live.app.borrow_mut().message(message, std::time::Instant::now());
     };
     told(DaemonEvent::SignInStarted { attempt: 1, answer: Ok((3, "https://login".into())) });
-    live.act(Action::CancelAdd);
+    live.act(Action::CancelSignIn);
     told(DaemonEvent::SignInCancelled { number: 3, answer: Err("gone".into()) });
     live.act(Action::AddWithOwnApplication);
     assert_eq!(field(&window, "Application (client) ID").accessible_value().unwrap_or_default(), OWN);
     assert_eq!(field(&window, "Directory (tenant) ID").accessible_value().unwrap_or_default(), "consumers");
 }
 
-/// Account Settings: the app registration in words, Change… to another, and the wait for its
-/// sign-in with Cancel.
+/// Account Settings: the app registration in words, Change… to another, and the card over the
+/// window while its sign-in waits in the browser: Open Browser Again and Copy Sign-In Link take
+/// its page, nothing under the card is pressed, and Cancel ends the wait.
 #[test]
 fn the_app_registration_is_changed_from_account_settings() {
     let mut app = one_account();
@@ -555,10 +556,17 @@ fn the_app_registration_is_changed_from_account_settings() {
     let commands = live.app.borrow_mut().message(crate::app::Message::Bus(crate::daemon_connection::Event::Account(path, answer)), std::time::Instant::now());
     assert!(commands.contains(&crate::app::Command::OpenUrl("https://login".into())));
     live.show();
-    assert!(!labelled(&window, "Waiting for you to sign in with the new app registration in your browser…").is_empty());
+    assert!(!labelled(&window, "Sign In with the New App Registration").is_empty());
+    assert!(!labelled(&window, "Browser closed, or no page opened? Open Browser Again opens the sign-in page once more, or copy its link and open it in any browser.").is_empty());
+    click(&window, "Open Browser Again");
+    click(&window, "Copy Sign-In Link");
+    click(&window, "Change…");
+    use crate::app::Command;
+    assert_eq!(*live.commands.borrow(), [Command::OpenUrl("https://login".into()), Command::Copy("https://login".into())]);
+    live.commands.borrow_mut().clear();
     click(&window, "Cancel");
     assert_eq!(live.calls(), [account_call(crate::account_connection::AccountCall::CancelSignIn)]);
-    assert!(labelled(&window, "Waiting for you to sign in with the new app registration in your browser…").is_empty());
+    assert!(labelled(&window, "Sign In with the New App Registration").is_empty());
 }
 
 const GOOGLE_CLIENT: &str = "1234-abc.apps.googleusercontent.com";
@@ -598,7 +606,7 @@ fn a_google_drive_is_added_with_its_client_id_and_secret() {
         live.app.borrow_mut().message(message, std::time::Instant::now());
     };
     told(DaemonEvent::SignInStarted { attempt: 1, answer: Ok((3, "https://accounts.google.com".into())) });
-    live.act(Action::CancelAdd);
+    live.act(Action::CancelSignIn);
     told(DaemonEvent::SignInCancelled { number: 3, answer: Err("gone".into()) });
     live.act(Action::AddGoogleDrive);
     assert_eq!(field(&window, "Client ID").accessible_value().unwrap_or_default(), GOOGLE_CLIENT);
@@ -969,37 +977,65 @@ fn a_folder_is_typed_in_the_windows_own_dialog() {
     assert_eq!(*recorder.actions.borrow(), [Action::FolderTyped("~/OneDrive".into())]);
 }
 
-/// Each folder that cannot be the account's, picked in the desktop's dialog: the window says what
-/// to choose instead and what is wrong in a message of its own, and nothing opens by itself. Choose Another Folder… asks for the
-/// desktop's dialog again; Cancel closes the message, and leaves the account as it was.
+/// A folder typed is sent to the service as it is, and the dialog stays open while the service
+/// sets it up: it says so under the field, which takes nothing more, nor does Cancel, until the
+/// answer.
+#[test]
+fn a_folder_typed_is_set_up_with_the_dialog_open() {
+    let mut app = one_account();
+    app.action(Action::ChooseFolder, std::time::Instant::now());
+    app.message(crate::app::Message::NoFolderChooser, std::time::Instant::now());
+    let (window, live) = live(app);
+    field(&window, "Folder").set_accessible_value("~/OneDrive");
+    click(&window, "Use This Folder");
+    live.show();
+    assert_eq!(window.global::<crate::Store>().get_window().dialog, "typedFolder");
+    assert_eq!(labelled(&window, "Setting up ~/OneDrive…").len(), 1);
+    for label in ["Use This Folder", "Cancel"] {
+        let button = labelled(&window, label).into_iter().find(|element| element.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Button));
+        assert_eq!(button.expect(label).accessible_enabled(), Some(false), "{label}");
+    }
+}
+
+/// A folder picked is sent to the service as it is, and the smoke stays while the service sets
+/// it up, saying so. One it refuses is said by the refusal's name in a message of its own: what
+/// to choose instead and what is wrong, and nothing opens by itself. Choose Another Folder… asks
+/// for the desktop's dialog again; Cancel closes the message. Use Another Folder forgets the
+/// account's folder first, and the folder picked is registered once that is done.
 #[test]
 fn a_folder_refused_is_said_in_a_message_that_offers_another() {
+    use crate::account_connection::{AccountEvent, CallError};
     use crate::app::{Command, Message};
-    use crate::folder_choice::{refusal, FolderCheck};
-    let not_empty = tempfile::tempdir().unwrap();
-    std::fs::write(not_empty.path().join(".directory"), b"").unwrap();
-    let not_empty = not_empty.path().to_str().unwrap().to_owned();
+    use crate::daemon_connection::Event;
+    use k1drive_dbus::RefusalValues;
+    let path = || zbus::zvariant::OwnedObjectPath::try_from(PATH).unwrap();
+    let refused = |name: &str, why: Option<&str>| CallError {
+        name: format!("{}.{name}", k1drive_dbus::ERROR_PREFIX),
+        message: "the service's own words".into(),
+        values: RefusalValues { path: None, why: why.map(str::to_owned) },
+    };
     // Asked by Choose Folder, or by Use Another Folder, which leaves the folder the account has.
     let cases = [
-        (FolderCheck::Missing, false, "/nonexistent/OneDrive".to_owned()),
-        (FolderCheck::NotEmpty, false, not_empty),
-        (FolderCheck::AnotherAccountsFolder, false, "/home/u/Work".to_owned()),
-        (FolderCheck::InsideAnotherAccountsFolder, false, "/home/u/Work/a".to_owned()),
-        (FolderCheck::ItsOwnFolder, true, "/home/u/OneDrive".to_owned()),
-        (FolderCheck::InsideItsOwnFolder, true, "/home/u/OneDrive/a".to_owned()),
+        ("NotEmpty", None, false, "/home/u/Docs", "Choose an Empty Folder", "~/Docs is not empty. Hidden files count too."),
+        ("ForeignFolder", None, false, "/home/u/Old", "Choose an Empty Folder", "~/Old holds the files of another account's folder."),
+        ("Overlaps", None, false, "/home/u/Work/a", "Choose Another Folder", "~/Work/a is used by another account."),
+        ("Unsupported", Some("no such folder"), true, "/home/u/New", "Choose Another Folder", "~/New cannot be used as this account's folder: no such folder."),
     ];
     let accounts = || {
         let mut app = two_accounts();
-        app.list.record_mut(SECOND).unwrap().folder.path = "/home/u/Work".into();
         // Settled, as `live` settles it: a dialog opened in the first change would close.
         app.action(Action::Search(String::new()), std::time::Instant::now());
         app
     };
     let (window, live) = live(accounts());
     let dialog = || window.global::<crate::Store>().get_window().dialog;
-    for (check, replace, folder) in cases {
+    for (name, why, replace, folder, title, reason) in cases {
         *live.app.borrow_mut() = accounts();
         live.show();
+        let message = |message| {
+            live.app.borrow_mut().message(message, std::time::Instant::now());
+            live.show();
+        };
         let pick = || {
             if replace {
                 live.act(Action::OpenDialog("anotherFolder".into()));
@@ -1007,28 +1043,34 @@ fn a_folder_refused_is_said_in_a_message_that_offers_another() {
             } else {
                 live.act(Action::ChooseFolder);
             }
-            assert_eq!(live.commands.borrow_mut().drain(..).filter(|command| *command == Command::ChooseFolder).count(), 1, "{check:?}");
-            let commands = live.app.borrow_mut().message(Message::FolderPicked(Some(folder.clone())), std::time::Instant::now());
-            live.show();
-            assert!(!commands.contains(&Command::ChooseFolder), "{check:?}: a dialog opened by itself");
+            assert_eq!(live.commands.borrow_mut().drain(..).filter(|command| *command == Command::ChooseFolder).count(), 1, "{name}");
+            message(Message::FolderPicked(Some(folder.to_owned())));
+            assert_eq!(dialog(), "chooseFolder", "{name}: the smoke stays while the service sets the folder up");
+            assert_eq!(labelled(&window, "Setting Up the Folder").len(), 1, "{name}");
+            assert!(labelled(&window, "Type the Path Instead").is_empty(), "{name}: nothing to press while the service sets it up");
+            if replace {
+                message(Message::Bus(Event::Account(path(), AccountEvent::Unregistered { register: folder.to_owned(), answer: Ok(()) })));
+                assert_eq!(dialog(), "chooseFolder", "{name}: the change goes on to the Register");
+            }
+            message(Message::Bus(Event::Account(path(), AccountEvent::FolderRegistered { folder: folder.to_owned(), answer: Err(refused(name, why)) })));
         };
 
         pick();
-        assert_eq!(dialog(), if replace { "refusedAnotherFolder" } else { "refusedFolder" }, "{check:?}");
-        let said = refusal(check, &folder, "/home/u").unwrap();
-        assert_eq!(labelled(&window, said.title).len(), 1, "{check:?}: {}", said.title);
-        assert_eq!(labelled(&window, &said.reason).len(), 1, "{check:?}: {}", said.reason);
+        assert_eq!(dialog(), if replace { "refusedAnotherFolder" } else { "refusedFolder" }, "{name}");
+        assert_eq!(labelled(&window, title).len(), 1, "{name}: {title}");
+        assert_eq!(labelled(&window, reason).len(), 1, "{name}: {reason}");
+        live.commands.borrow_mut().clear();
         click(&window, "Choose Another Folder…");
-        assert_eq!(*live.commands.borrow(), [Command::ChooseFolder], "{check:?}");
-        assert_eq!(dialog(), "chooseFolder", "{check:?}");
+        assert_eq!(*live.commands.borrow(), [Command::ChooseFolder], "{name}");
+        assert_eq!(dialog(), "chooseFolder", "{name}");
         live.app.borrow_mut().message(Message::FolderPicked(None), std::time::Instant::now());
         live.commands.borrow_mut().clear();
 
         pick();
+        live.commands.borrow_mut().clear();
         click(&window, "Cancel");
-        assert!(live.commands.borrow().is_empty(), "{check:?}");
-        assert_eq!(dialog(), "", "{check:?}");
-        assert_eq!(live.app.borrow().list.record(PATH).unwrap().folder.path, "/home/u/OneDrive", "{check:?}");
+        assert!(live.commands.borrow().is_empty(), "{name}");
+        assert_eq!(dialog(), "", "{name}");
     }
 }
 
@@ -1052,19 +1094,26 @@ fn type_the_path_instead_is_pressed_from_the_keyboard() {
 fn a_dialogs_buttons_stay_in_the_least_window() {
     let (window, live) = live(one_account());
     window.window().set_size(slint::LogicalSize::new(320.0, 320.0));
-    for (opening, accept) in [(Action::AddWithOwnApplication, "Next"), (Action::AddGoogleDrive, "Next"), (Action::AddAccount, "Sign In…")] {
-        live.act(Action::CloseDialog);
-        live.act(opening);
-        live.show();
-        for label in [accept, "Cancel"] {
+    let in_window = |labels: [&str; 2]| {
+        for label in labels {
             let button = labelled(&window, label)
                 .into_iter()
                 .find(|element| element.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Button))
                 .unwrap_or_else(|| panic!("no {label} button"));
             let (top, bottom) = (button.absolute_position().y, button.absolute_position().y + button.size().height);
-            assert!(top >= 0.0 && bottom <= 320.0, "{label} is at {top}..{bottom}");
+            let (left, right) = (button.absolute_position().x, button.absolute_position().x + button.size().width);
+            assert!(top >= 0.0 && bottom <= 320.0 && left >= 0.0 && right <= 320.0, "{label} is at {left}..{right} × {top}..{bottom}");
         }
+    };
+    for (opening, accept) in [(Action::AddWithOwnApplication, "Next"), (Action::AddGoogleDrive, "Next"), (Action::AddAccount, "Sign In…")] {
+        live.act(Action::CloseDialog);
+        live.act(opening);
+        live.show();
+        in_window([accept, "Cancel"]);
     }
+    // The card of the sign-in that Sign In… started.
+    live.act(Action::AddInMode(READ_ONLY.into()));
+    in_window(["Open Browser Again", "Cancel"]);
 }
 
 /// The cards take the page's width, however wide the window is.
@@ -1120,5 +1169,5 @@ fn a_failed_sign_in_offers_to_try_again() {
         mode: READ_ONLY.into(),
     });
     assert_eq!(live.calls(), [again]);
-    assert!(!labelled(&window, "Waiting for you to sign in in your browser…").is_empty());
+    assert!(!labelled(&window, "Sign In in Your Browser").is_empty());
 }

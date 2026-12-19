@@ -125,7 +125,7 @@ fn cancel_asks_the_daemon_and_a_failed_cancel_ends_the_adding() {
     assert!(list.failed_sign_in.is_none());
 }
 
-/// A failed adding keeps why and what it asked, to ask it again, until it is cleared.
+/// A failed adding keeps why and what it asked, to ask it again, until another starts.
 #[test]
 fn a_failed_sign_in_keeps_its_request_until_cleared() {
     let mut list = running(&[]);
@@ -134,7 +134,7 @@ fn a_failed_sign_in_keeps_its_request_until_cleared() {
     list.apply_daemon(DaemonEvent::SignInStarted { attempt: 1, answer: Err("no listener".into()) });
     let request = SignInRequest { service: CloudService::OneDrive, registration, mode: READ_ONLY.into() };
     assert_eq!(list.failed_sign_in, Some(FailedSignIn { why: "no listener".into(), request }));
-    list.clear_failed_sign_in();
+    list.add_account(CloudService::OneDrive, &AppRegistration::default(), READ_ONLY);
     assert!(list.failed_sign_in.is_none());
 }
 

@@ -51,8 +51,7 @@ fn a_switch_under_way_shows_the_mode_asked_for_and_what_it_waits_for() {
     assert_eq!(data.mode_line, "Starting the sign-in…");
     list.record_mut(PATH).unwrap().sign_in_url = "https://login".into();
     let data = account_settings(&list, list.record(PATH), "/home/u");
-    assert!(data.mode_sign_in_pending && data.copy_link_enabled);
-    assert_eq!(data.mode_line, "Waiting for you to allow K1Drive to change your files in your browser…");
+    assert_eq!(data.mode_line, "", "the card over the window says what it waits for");
 
     let record = list.record_mut(PATH).unwrap();
     record.switching_to.clear();
@@ -141,7 +140,7 @@ fn adding_a_onedrive_shows_its_intro_only_with_none() {
     assert!(sign_in(&list).intro);
     list.add_account(CloudService::OneDrive, &AppRegistration::default(), READ_ONLY);
     let data = sign_in(&list);
-    assert!(!data.intro && data.adding && !data.copy_link_enabled);
+    assert!(!data.intro && data.adding);
 }
 
 /// The app registration in words, and no other sign-in of the account offered while a change
@@ -151,20 +150,18 @@ fn the_app_registration_and_its_change() {
     let mut list = list();
     let data = account_settings(&list, list.record(PATH), "/home/u");
     assert_eq!(data.registration, "K1Drive's own");
-    assert!(data.change_registration_enabled && !data.registration_sign_in_pending);
+    assert!(data.change_registration_enabled);
 
     let own = AppRegistration { client_id: "0f8fad5b-d9cb-469f-a165-70867728950e".into(), tenant: String::new(), secret: String::new() };
     list.record_mut(PATH).unwrap().set_app_registration(&own);
     let data = account_settings(&list, list.record(PATH), "/home/u");
-    assert!(!data.change_registration_enabled && !data.two_way_enabled && !data.registration_sign_in_pending);
+    assert!(!data.change_registration_enabled && !data.two_way_enabled);
     list.record_mut(PATH).unwrap().sign_in_url = "https://login".into();
-    let data = account_settings(&list, list.record(PATH), "/home/u");
-    assert!(data.registration_sign_in_pending && data.copy_link_enabled);
-    assert!(data.registration_hint.starts_with("If Microsoft shows an error"));
+    assert!(!account_settings(&list, list.record(PATH), "/home/u").change_registration_enabled);
 
     // Not while a switch to two-way waits, nor while the account signs in.
     let record = list.record_mut(PATH).unwrap();
-    record.cancel_registration_change();
+    record.cancel_sign_in();
     record.switching_to = READ_WRITE.into();
     assert!(!account_settings(&list, list.record(PATH), "/home/u").change_registration_enabled);
     let record = list.record_mut(PATH).unwrap();
@@ -184,18 +181,16 @@ fn the_files_shared_with_an_organizations_account() {
     }
     list.record_mut(PATH).unwrap().account.all_files_consent = ALL_FILES_NOT_GIVEN.into();
     let data = account_settings(&list, list.record(PATH), "/home/u");
-    assert!(data.all_files_shown && !data.all_files_given && data.allow_all_files_enabled && !data.all_files_sign_in_pending);
+    assert!(data.all_files_shown && !data.all_files_given && data.allow_all_files_enabled);
     assert_eq!(data.all_files_description, "Only this account's own files. Your organization's administrator may have to approve more.");
 
     list.record_mut(PATH).unwrap().ask_all_files_consent();
     let data = account_settings(&list, list.record(PATH), "/home/u");
     assert!(!data.allow_all_files_enabled && !data.change_registration_enabled && !data.two_way_enabled);
     list.record_mut(PATH).unwrap().sign_in_url = "https://login".into();
-    let data = account_settings(&list, list.record(PATH), "/home/u");
-    assert!(data.all_files_sign_in_pending && data.copy_link_enabled);
 
     let record = list.record_mut(PATH).unwrap();
-    record.cancel_all_files_consent();
+    record.cancel_sign_in();
     record.switching_to = READ_WRITE.into();
     assert!(!account_settings(&list, list.record(PATH), "/home/u").allow_all_files_enabled, "not while a switch waits");
     let record = list.record_mut(PATH).unwrap();
@@ -206,14 +201,4 @@ fn the_files_shared_with_an_organizations_account() {
     assert_eq!(data.all_files_description, "K1Drive can reach files shared with you and your organization's libraries.");
     list.record_mut(PATH).unwrap().account.state = "signed-out".into();
     assert!(!account_settings(&list, list.record(PATH), "/home/u").all_files_shown, "signed out: not shown");
-}
-
-#[test]
-fn adding_with_an_app_registration_of_the_users_own_says_what_to_do_when_it_does_not_fit() {
-    let mut list = AccountList::new(String::new(), "1", "c");
-    list.add_account(CloudService::OneDrive, &AppRegistration::default(), READ_ONLY);
-    assert_eq!(sign_in(&list).wait_description, "If no browser opened, copy the link and open it in one.");
-    list.adding = None;
-    list.add_account(CloudService::OneDrive, &AppRegistration { client_id: "0f8fad5b-d9cb-469f-a165-70867728950e".into(), tenant: String::new(), secret: String::new() }, READ_ONLY);
-    assert!(sign_in(&list).wait_description.ends_with("see “Your own app registration” in the user guide, then Cancel."));
 }

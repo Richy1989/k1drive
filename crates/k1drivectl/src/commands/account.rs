@@ -71,7 +71,8 @@ pub(crate) async fn account(daemon: &Daemon, option: Option<&str>, command: Acco
             let sync = daemon.sync(&target.path).await?;
             let folder = sync.folder.path().await.unwrap_or_default();
             // Never refused for what is unsent: the user is told what stays only here, and may leave it.
-            super::sync::folder::warn_of_unsent_changes(&sync, yes, target.service).await?;
+            let leaving = k1drivectl::text::folder::remove_question_text(&target.label, &folder, target.service);
+            super::sync::folder::ask_to_go_on(&sync, yes, target.service, &leaving).await?;
             // Without the answer limit: answered once the account's folder is forgotten.
             let result = daemon.unlimited_manager().await?.remove(&target.path.as_ref()).await;
             if let Err(error) = result {

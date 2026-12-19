@@ -33,8 +33,8 @@ k1drivectl account consent                    # a work or school account: reach 
 - `account add` needs `--mode`: `read-only`, or `read-write` for two-way sync. The sign-in asks
   Microsoft or Google for that permission alone. `account mode` changes it later.
 - `account remove` forgets the folder, signs the account out, and deletes its token, a Google
-  Drive's client secret, and its data on this computer. The folder keeps the downloaded files and your own. If changes were not
-  uploaded, it says how many and asks first. `--yes` skips the question.
+  Drive's client secret, and its data on this computer. The folder keeps the downloaded files and your own. It asks first,
+  and says how many items are waiting to be sent to the cloud, if any. `--yes` skips the question.
 - `account consent` opens the browser for Microsoft's permission to reach every file a work or
   school account can open: folders shared with it and its organization's libraries. It waits, and
   nothing changes until you allow it. If Microsoft says "Need admin approval", your organization's
@@ -83,8 +83,14 @@ nothing to say is left out.
 When OneDrive asks K1Drive to wait, `status` and `sync status` say so, with the time left.
 Until then, a file that is not downloaded cannot be read, and `sync hydrate` is refused.
 
-`sync forget` leaves the folder a plain folder. Changes not uploaded stay in it as plain files.
-If there are any, it says how many and asks first. `--yes` skips the question.
+`sync register` takes an empty folder, and the service decides whether it can be the account's: one
+with files in it is refused, an account's forgotten folder too, and a path where nothing is says
+so.
+
+`sync forget` leaves the folder a plain folder, its files local files. It asks first when the folder
+is on this computer, and says how many items are waiting to be sent to the cloud, if any; they are
+not sent. A folder that is no longer there is forgotten unasked. `--yes` skips the question. The
+folder is registered again only once it is empty.
 
 ## Files
 
@@ -223,6 +229,6 @@ k1drived-login.service` turns it off ([the user guide](user-guide.md#at-login)).
 ## For scripts
 
 When the service refuses a command, `k1drivectl` says why and what to do, and exits non-zero.
-`sync forget` and `account remove` ask a question when changes were not uploaded. Without a
-terminal to ask on, they fail unless given `--yes`. Answered "no", they change nothing and exit
+`account remove` always asks first, and `sync forget` asks when the account's folder is on this
+computer. Without a terminal to ask on, they fail unless given `--yes`. Answered "no", they change nothing and exit
 with status 1.

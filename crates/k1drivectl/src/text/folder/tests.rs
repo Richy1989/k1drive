@@ -1,5 +1,5 @@
 use k1drive_text::CloudService;
-use super::{activity_text, decide_unsent_answer, decide_unsent_question, needs_attention_text, paused_now_text, unsent_warning_text, UnsentAnswer, UnsentQuestion, NO_TERMINAL_TO_ASK, QUESTION_NOT_ANSWERED};
+use super::{activity_text, decide_go_on_answer, decide_go_on_question, forget_question_text, is_forget_asked, needs_attention_text, paused_now_text, remove_question_text, unsent_warning_text, GoOnAnswer, GoOnQuestion, NO_TERMINAL_TO_ASK, QUESTION_NOT_ANSWERED};
 use crate::text::files::{folders_unread_text, pin_text, PLAIN_PREFIX};
 use crate::text::formats::{local_time, warning_text};
 
@@ -40,24 +40,49 @@ fn a_pause_says_when_it_ends() {
 /// with why.
 #[test]
 fn the_unsent_changes_are_said_with_their_count_and_none_is_not_said() {
+    let kinds = "new or changed files and folders, renames, deletions";
     assert_eq!(unsent_warning_text(Ok(0), CloudService::OneDrive), None);
-    assert_eq!(unsent_warning_text(Ok(1), CloudService::OneDrive).as_deref(), Some("1 change was not uploaded to OneDrive and will stay only on this computer."));
-    assert_eq!(unsent_warning_text(Ok(12), CloudService::OneDrive).as_deref(), Some("12 changes were not uploaded to OneDrive and will stay only on this computer."));
+    assert_eq!(unsent_warning_text(Ok(1), CloudService::OneDrive), Some(format!("1 item is waiting to be sent to OneDrive: {kinds}. If you go on, it is not sent.")));
+    assert_eq!(unsent_warning_text(Ok(12), CloudService::OneDrive), Some(format!("12 items are waiting to be sent to OneDrive: {kinds}. If you go on, they are not sent.")));
     assert_eq!(
         unsent_warning_text(Err("the daemon does not answer"), CloudService::OneDrive).as_deref(),
-        Some("Could not read how many changes were not uploaded to OneDrive (the daemon does not answer); any that were not will stay only on this computer.")
+        Some("Could not read how many items are waiting to be sent to OneDrive (the daemon does not answer); if you go on, any that are waiting are not sent.")
     );
-    assert_eq!(unsent_warning_text(Ok(1), CloudService::GoogleDrive).as_deref(), Some("1 change was not uploaded to Google Drive and will stay only on this computer."));
+    assert_eq!(unsent_warning_text(Ok(1), CloudService::GoogleDrive), Some(format!("1 item is waiting to be sent to Google Drive: {kinds}. If you go on, it is not sent.")));
+}
+
+/// Before its question a Forget says what the folder is left as, and that it is registered
+/// again only empty; a removal says the account is signed out, with its folder or without one.
+#[test]
+fn the_question_says_what_the_forget_or_the_removal_leaves() {
+    let forget = forget_question_text("/home/u/OneDrive", CloudService::OneDrive);
+    assert!(forget.starts_with("K1Drive stops syncing /home/u/OneDrive. The files downloaded so far, and your own, stay there as local files"), "{forget}");
+    assert!(forget.contains("the rest are only in OneDrive") && forget.ends_with("To sync again, register an empty folder."), "{forget}");
+    let remove = remove_question_text("Home", "/home/u/OneDrive", CloudService::GoogleDrive);
+    assert!(remove.starts_with("K1Drive stops syncing /home/u/OneDrive and signs out of Home."), "{remove}");
+    assert!(remove.ends_with("Nothing in Google Drive is deleted."), "{remove}");
+    assert_eq!(remove_question_text("Home", "", CloudService::OneDrive), "K1Drive signs out of Home and forgets it on this computer. Nothing in OneDrive is deleted.");
+}
+
+/// `sync forget` asks only where something of the folder may be on this computer: not with no
+/// folder recorded, nor once the folder is gone from its path; a path that could not be read
+/// is asked about.
+#[test]
+fn a_forget_asks_only_where_the_folder_may_be_here() {
+    assert!(!is_forget_asked(Some(""), false));
+    assert!(is_forget_asked(Some("/home/u/OneDrive"), false));
+    assert!(!is_forget_asked(Some("/home/u/OneDrive"), true), "a folder deleted is forgotten unasked");
+    assert!(is_forget_asked(None, false), "a path the daemon did not give is asked about");
 }
 
 /// `--yes` skips the question whatever the input is; without it the question is asked of a
 /// terminal alone, and with no terminal the command fails with a text that names `--yes`.
 #[test]
 fn the_question_is_skipped_by_yes_and_asked_of_a_terminal_alone() {
-    assert_eq!(decide_unsent_question(true, true), UnsentQuestion::Skipped);
-    assert_eq!(decide_unsent_question(true, false), UnsentQuestion::Skipped, "a script that passed --yes");
-    assert_eq!(decide_unsent_question(false, true), UnsentQuestion::Asked);
-    assert_eq!(decide_unsent_question(false, false), UnsentQuestion::NoTerminal, "nothing is read from an input that is no terminal");
+    assert_eq!(decide_go_on_question(true, true), GoOnQuestion::Skipped);
+    assert_eq!(decide_go_on_question(true, false), GoOnQuestion::Skipped, "a script that passed --yes");
+    assert_eq!(decide_go_on_question(false, true), GoOnQuestion::Asked);
+    assert_eq!(decide_go_on_question(false, false), GoOnQuestion::NoTerminal, "nothing is read from an input that is no terminal");
     assert!(NO_TERMINAL_TO_ASK.contains("--yes") && QUESTION_NOT_ANSWERED.contains("--yes"));
 }
 
@@ -66,12 +91,12 @@ fn the_question_is_skipped_by_yes_and_asked_of_a_terminal_alone() {
 #[test]
 fn only_y_and_yes_go_on_and_an_input_that_ended_is_no_answer() {
     for line in ["y\n", "Y\n", "yes\n", " YES \n", "y"] {
-        assert_eq!(decide_unsent_answer(Some(line)), UnsentAnswer::GoOn, "{line:?}");
+        assert_eq!(decide_go_on_answer(Some(line)), GoOnAnswer::GoOn, "{line:?}");
     }
     for line in ["n\n", "N\n", "no\n", "\n", "", "yes please\n", "да\n"] {
-        assert_eq!(decide_unsent_answer(Some(line)), UnsentAnswer::Declined, "{line:?}");
+        assert_eq!(decide_go_on_answer(Some(line)), GoOnAnswer::Declined, "{line:?}");
     }
-    assert_eq!(decide_unsent_answer(None), UnsentAnswer::NotAnswered, "Ctrl-D, or a pipe that ended");
+    assert_eq!(decide_go_on_answer(None), GoOnAnswer::NotAnswered, "Ctrl-D, or a pipe that ended");
 }
 
 /// `sync activity` says of a directory that could not be removed here, and of a name

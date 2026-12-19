@@ -4,8 +4,10 @@
 use crate::account_connection::UnsentPurpose;
 use crate::account_list::AccountList;
 use crate::account_record::AccountRecord;
-use crate::account_status::plural;
+use crate::app::BrowserWait;
+use crate::app_registration::own_registration_hint;
 use crate::data_size;
+use crate::sign_in_wait::BrowserSignIn;
 
 pub const SIGN_IN: &str = "signIn";
 pub const STATUS: &str = "status";
@@ -87,19 +89,64 @@ pub fn unpin_question(record: &AccountRecord) -> String {
     }
 }
 
-/// A question whose answer leaves the folder behind: first how many changes made here are not
-/// uploaded, then the question.
+/// A question whose answer leaves the folder behind: first how many items made here wait to be
+/// sent ([`waiting_to_be_sent`]), then the question. Built again at every change: while the
+/// question is open the count is read again as the upload queue moves (`App`), and the line
+/// goes once nothing waits.
 fn unsent_first(record: &AccountRecord, question: String) -> String {
     let unsent = record.unsent.get(&UnsentPurpose::Prompt).copied().unwrap_or(0);
-    if unsent == 0 {
-        return question;
+    match waiting_to_be_sent(unsent, record.account.service.name(), "If you go on") {
+        Some(first) => format!("{first}\n\n{question}"),
+        None => question,
     }
-    let first = plural(
-        unsent,
-        "1 change made here is not uploaded yet: it stays on this device only, as a plain file.",
-        "%1 changes made here are not uploaded yet: they stay on this device only, as plain files.",
-    );
-    format!("{first}\n\n{question}")
+}
+
+/// What `UploadQueue.UnsentCount` says, `unsent` items of this device that wait to be sent to
+/// `cloud`, said before what `going_on` leaves them unsent; `None` for none. Not "uploaded": a
+/// deletion or a rename is sent, not uploaded.
+pub fn waiting_to_be_sent(unsent: u64, cloud: &str, going_on: &str) -> Option<String> {
+    let kinds = "new or changed files and folders, renames, deletions";
+    match unsent {
+        0 => None,
+        1 => Some(format!("1 item is waiting to be sent to {cloud}: {kinds}. {going_on}, it is not sent.")),
+        count => Some(format!("{count} items are waiting to be sent to {cloud}: {kinds}. {going_on}, they are not sent.")),
+    }
+}
+
+/// The card over the window while a sign-in the window asked for waits in the browser: its
+/// title, and what it waits for, with what Cancel leaves. The company in what the sign-in asks,
+/// the service in the rest.
+pub fn browser_wait_text(wait: &BrowserWait) -> (String, String) {
+    let company = wait.service.company();
+    let cloud = wait.service.name();
+    let (title, text) = match wait.kind {
+        BrowserSignIn::Adding => {
+            ("Sign In in Your Browser", format!("K1Drive waits until you sign in to {company} in your browser. Cancel adds no account."))
+        }
+        BrowserSignIn::Again => (
+            "Sign In in Your Browser",
+            format!("K1Drive waits until you sign in to {company} again in your browser. Cancel leaves the account signed out."),
+        ),
+        BrowserSignIn::TwoWay => (
+            "Allow Two-Way Sync in Your Browser",
+            format!("K1Drive waits until you allow it, in your browser, to change your files in {cloud}. Cancel keeps the folder read-only."),
+        ),
+        BrowserSignIn::Registration => (
+            "Sign In with the New App Registration",
+            format!(
+                "K1Drive waits until you sign in to {company} with the new app registration in your browser. Cancel keeps the app \
+                 registration the account has."
+            ),
+        ),
+        BrowserSignIn::AllFiles => (
+            "Allow Access in Your Browser",
+            "K1Drive waits until you allow it, in your browser, to reach the files shared with you and your organization's \
+             libraries. Cancel keeps this account to its own files."
+                .to_owned(),
+        ),
+    };
+    let text = if wait.own_registration { format!("{text} {}", own_registration_hint(wait.service)) } else { text };
+    (title.to_owned(), text)
 }
 
 /// What the dialog `kind`, asked about `record`, says of it; empty for a dialog whose words are
@@ -113,9 +160,10 @@ pub fn dialog_text(kind: &str, record: Option<&AccountRecord>, journal: &str) ->
                 String::new()
             } else {
                 format!(
-                    "You choose an empty folder, and your OneDrive moves there: files download again when you open them. K1Drive \
-                     stops syncing {} and leaves the files downloaded so far, and your own, there as plain files. Until you choose \
+                    "You choose an empty folder, and your {} moves there: files download again when you open them. K1Drive \
+                     stops syncing {} and leaves the files downloaded so far, and your own, there as local files. Until you choose \
                      a folder, nothing changes.",
+                    record.account.service.name(),
                     record.folder.path
                 )
             };
@@ -128,7 +176,7 @@ pub fn dialog_text(kind: &str, record: Option<&AccountRecord>, journal: &str) ->
             } else {
                 format!(
                     "K1Drive stops syncing {} and signs out of the account. The files downloaded so far, and your own, stay there as \
-                     plain files; the rest are only in {cloud}. Nothing in {cloud} is deleted.",
+                     local files; the rest are only in {cloud}. Nothing in {cloud} is deleted.",
                     record.folder.path
                 )
             };

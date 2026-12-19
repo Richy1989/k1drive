@@ -55,7 +55,7 @@ fn a_working_folder_shows_everything_and_a_stopped_one_its_card() {
     assert!(shown.stopped_folder_line.starts_with("K1Drive forgets ~/OneDrive and leaves"));
     assert_eq!(
         shown.stopped_unsent_line,
-        "2 changes made here are not uploaded yet: they stay in the old folder only, as plain files."
+        "2 items are waiting to be sent to OneDrive: new or changed files and folders, renames, deletions. If you choose another folder, they are not sent."
     );
 }
 
@@ -72,11 +72,8 @@ fn no_service_shows_nothing_of_the_account() {
 fn the_head_offers_its_one_action() {
     let list = list(Reason::NoFolder);
     assert_eq!(data(&input(&list)).action, "choose-folder");
-    let mut list = self::list(Reason::SigningIn);
+    let list = self::list(Reason::SigningIn);
     assert_eq!(data(&input(&list)).action, "cancel-sign-in");
-    assert!(!data(&input(&list)).copy_link_enabled);
-    list.record_mut(PATH).unwrap().sign_in_url = "https://login".into();
-    assert!(data(&input(&list)).copy_link_enabled);
 }
 
 #[test]

@@ -74,17 +74,25 @@ export struct WindowData {
     // registration), typedFolder or
     // typedAnotherFolder (a folder typed, with no dialog of the desktop), refusedFolder or
     // refusedAnotherFolder (a folder picked that cannot be the account's); or chooseFolder, while
-    // the desktop's dialog that picks a folder is open, over the window or on its own; or none.
+    // the desktop's dialog that picks a folder is open, over the window or on its own, and while
+    // the service sets up the folder it picked; or signInWait, over any other, while a sign-in
+    // the window asked for waits in the browser; or none.
     dialog: string,
     // The account the dialog is about, at its place in the accounts; or -1.
     dialog-account: int,
-    // The title of a folder refused, picked or typed: what to choose instead; empty for any other
-    // dialog, whose title is its own.
+    // The title of a folder refused, picked or typed: what to choose instead; of signInWait,
+    // what the sign-in is for; empty for any other dialog, whose title is its own.
     dialog-title: string,
     // What a dialog about the account shown says of it: its question, with the account's folder,
     // what it holds and what is not uploaded; the service's log for serviceLog; what is wrong with
-    // a folder picked or typed that cannot be the account's.
+    // a folder picked or typed that cannot be the account's; what signInWait waits for.
     dialog-text: string,
+    // The page of the sign-in signInWait waits for came: it can be opened again, or copied.
+    sign-in-page-ready: bool,
+    // The folder the service is asked to take as the account's, written from `~`, while its
+    // answer is awaited: on chooseFolder's card, or under the field of typedFolder and
+    // typedAnotherFolder, which take nothing until it comes; empty otherwise.
+    setting-up-folder: string,
     // Rename's name when it opened.
     rename-name: string,
     // What Change App Registration opens with: what the last change asked for, until a change
@@ -150,9 +158,9 @@ export struct StatusData {
     detail: string,
     trouble-line: string,
     scan-line: string,
-    // cancel-sign-in, sign-in, choose-folder, sync-anyway, or none.
+    // cancel-sign-in, sign-in, choose-folder, sync-anyway, or none. Cancel of a sign-in is of
+    // one asked for elsewhere: the window's own waits under the card over the window.
     action: string,
-    copy-link-enabled: bool,
     issues-line: string,
 
     // A folder that stopped.
@@ -244,24 +252,17 @@ export struct AccountSettingsData {
     // The app registration it signs in with, in words; and its change.
     registration: string,
     change-registration-enabled: bool,
-    registration-sign-in-pending: bool,
-    // What to do when the service's company refuses the user's own registration; empty for
-    // K1Drive's.
-    registration-hint: string,
-    // The consent to reach all files: shown for an organization's account alone; and its sign-in.
+    // The consent to reach all files: shown for an organization's account alone.
     all-files-shown: bool,
     all-files-given: bool,
     all-files-description: string,
     allow-all-files-enabled: bool,
-    all-files-sign-in-pending: bool,
 
     // What the switch shows: the mode asked for while a switch is under way.
     two-way: bool,
     two-way-description: string,
     two-way-enabled: bool,
     mode-line: string,
-    mode-sign-in-pending: bool,
-    copy-link-enabled: bool,
     read-only-pending: bool,
     read-only-buttons-enabled: bool,
 
@@ -308,8 +309,6 @@ export struct SignInData {
     intro: bool,
     add-error: string,
     adding: bool,
-    wait-description: string,
-    copy-link-enabled: bool,
 }
 
 // What the dialog of an app registration says of what is typed in it.
@@ -385,8 +384,11 @@ export global Store {
     // The folder typed in the window's own dialog, with no dialog of the desktop to pick it.
     callback folder-typed(string);
     callback sign-in-again();
+    // Cancel of the sign-in signInWait waits for; on Status, of one asked for elsewhere.
     callback cancel-sign-in();
+    // Copy Sign-In Link and Open Browser Again of signInWait.
     callback copy-sign-in-link();
+    callback open-sign-in-page();
     callback start-service();
     callback show-service-log();
     callback toggle-history();
@@ -403,10 +405,7 @@ export global Store {
     // Account Settings.
     callback refresh-account-info();
     callback set-two-way(bool);
-    callback cancel-mode-switch();
-    callback cancel-registration-change();
     callback allow-all-files();
-    callback cancel-all-files-consent();
     callback switch-to-read-only-now();
     callback keep-two-way();
     callback set-thumbnails(bool);
@@ -428,8 +427,4 @@ export global Store {
     callback save-manual-proxy(string, string, string);
     callback cancel-manual-proxy();
     callback quit();
-
-    // Adding an account.
-    callback cancel-add();
-    callback copy-add-link();
 }

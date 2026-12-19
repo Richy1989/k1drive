@@ -339,15 +339,6 @@ component HeadCard inherits FormCard {
                 spacing: K.small;
                 alignment: start;
                 if Store.status.action == "cancel-sign-in": Button {
-                    text: "Copy Sign-In Link";
-                    icon: Icons.get("copy", 16, K.dark);
-                    colorize-icon: true;
-                    enabled: Store.status.copy-link-enabled;
-                    clicked => {
-                        Store.copy-sign-in-link();
-                    }
-                }
-                if Store.status.action == "cancel-sign-in": Button {
                     text: "Cancel";
                     icon: Icons.get("dismiss", 16, K.dark);
                     colorize-icon: true;

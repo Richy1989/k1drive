@@ -10,7 +10,9 @@ and downloads when you open it. To do the same tasks in a terminal, see [command
    [Google Drive](#google-drive) first.
 3. Choose **Read-only** or **Two-way sync**. Read-only never changes your OneDrive. Two-way sync
    uploads what you change in the folder. You can switch later.
-4. Choose **Sign In…**, and sign in to Microsoft in your browser.
+4. Choose **Sign In…**, and sign in to Microsoft in your browser. The window waits until you do.
+   If the browser closed or showed nothing, choose **Open Browser Again**, or **Copy Sign-In
+   Link** and open it yourself; **Cancel** adds no account.
 5. Choose an empty folder, such as a new `~/OneDrive`.
 
 Your files appear in the folder, and take no space until you open them. If your organization
@@ -331,8 +333,10 @@ Kerberos are not supported.
 
 On Account Settings, **Use Another Folder…** moves the account to a new empty folder.
 **Disconnect This Account…** also signs the account out and forgets it here. Either way, the old
-folder keeps the downloaded files and your own, as plain files. Nothing in the cloud is deleted.
-Changes not uploaded yet stay only on this computer, and the window says how many first.
+folder keeps the downloaded files and your own, as local files. Nothing in the cloud is deleted.
+The window asks first, and says how many items are still waiting to be sent to the cloud: new or
+changed files and folders, renames, deletions. Those are not sent. The old folder can be chosen
+again only once it is empty.
 
 ## Dolphin
 

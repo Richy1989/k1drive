@@ -39,12 +39,18 @@ fn check_absent(folder: &Folder) -> Result<(), SyncError> {
 }
 
 impl FolderLifecycle {
-    /// Binds an empty (or previously-registered) folder to the account, and brings it up.
+    /// Binds an empty folder to the account, and brings it up.
     ///
-    /// Refused before anything is touched when nobody is signed in, when the daemon was
-    /// given no drive to show, or when a folder is already recorded (`docs/design/accounts.md` §7.1).
+    /// Refused before anything is touched for a path that does not start at `/` (the
+    /// daemon's own working directory is nobody's folder), when nobody is signed in, when
+    /// the daemon was given no drive to show, or when a folder is already recorded
+    /// (`docs/design/accounts.md` §7.1). The path recorded is the one the kernel resolves
+    /// (`root::register_root`): no `..`, no symbolic link.
     #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub async fn register_root(&self, path: &Path) -> Result<(), SyncError> {
+        if !path.is_absolute() {
+            return Err(SyncError::InvalidArgs(format!("{} is not a full path: a folder is named from /", path.display())));
+        }
         // A folder that is up refuses at once: its sync is not stopped for a call that
         // changes nothing.
         if self.published_folder().record.is_some() && self.published_folder().down.is_none() {
@@ -112,11 +118,9 @@ impl FolderLifecycle {
     /// leaves no folder behind that would make every retry answer "already registered".
     async fn register(&self, stopped: &mut Stopped<'_>, path: &Path) -> Result<(), SyncError> {
         // An account's folder remembers its account's drive (`docs/design/accounts.md` §6.3):
-        // one forgotten by another account is that account's files, and a
-        // folder carrying a root id may be registered again without being
-        // empty — so it is refused unless the drive is this account's, or
-        // the folder is empty: then there is nothing to adopt, and the stale
-        // drive comes off (Remove, then Add, on the same folder).
+        // one forgotten by another account with files in it is that account's files, and
+        // is refused as such, before the plainer "not empty". An empty one has nothing to
+        // adopt: the stale drive comes off (Remove, then Add, on the same folder).
         match root::drive_of(path, self.wiring.account_section.read_drive().map(DriveId::into_string)).await {
             root::DriveOf::Free => {}
             root::DriveOf::Stale(_) => root::forget_drive(path).await,
@@ -124,7 +128,7 @@ impl FolderLifecycle {
         }
         // A tree store left by a folder forgotten earlier describes another folder.
         self.remove_tree_store().await;
-        let root = root::register_root(path).await?;
+        let root = root::register_root(path, root::RootCheck::New).await?;
         self.come_up(stopped, root, true).await;
         Ok(())
     }
@@ -293,7 +297,7 @@ impl FolderLifecycle {
             stopped.folder_mut().is = Is::Down(record, Down::Failed { why });
             return;
         }
-        match root::register_root(&path).await {
+        match root::register_root(&path, root::RootCheck::Recorded).await {
             Ok(root) => self.come_up(stopped, root, false).await,
             Err(e) => {
                 let why = FolderTrouble::RootNotRegistered { path: path.clone(), detail: SyncError::from(e).to_string() };

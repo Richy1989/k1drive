@@ -173,6 +173,20 @@ fn a_registration_refused_for_another_accounts_files_says_whose_they_are() {
     assert!(foreign.contains("sign the account in first (`k1drivectl login`)"), "{foreign}");
 }
 
+/// A folder that is, is inside, or contains another account's is "used by another account", as
+/// the window says it, followed by the daemon's words, which name that account.
+#[test]
+fn a_registration_refused_for_another_accounts_folder_says_it_is_used_by_another_account() {
+    let told = refusal_text(
+        SyncAction::Register("/home/u/Work"),
+        Some("io.github.kartas39.K1Drive.Error.Overlaps"),
+        "this folder is, is inside, or contains the folder of the account 'Work'",
+        "",
+    );
+    assert!(told.starts_with("/home/u/Work is used by another account: this folder is, is inside, or contains the folder of the account 'Work'."), "{told}");
+    assert!(told.contains("`k1drivectl account list` shows them"), "{told}");
+}
+
 /// `sync open` refused `Unreachable`: the sentence, then the daemon's own
 /// message when there is one — the cause is not always the network.
 #[test]

@@ -18,20 +18,23 @@ pub struct AppRegistration {
     pub client_id: String,
     pub tenant: String,
     pub secret: String,
+    /// The address of the person's own server, where an account signs in at one: Nextcloud's,
+    /// which has no app registration.
+    pub server: String,
 }
 
 /// Says whether there is a secret, never the secret: a value may reach a log or a test's output.
 impl std::fmt::Debug for AppRegistration {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let secret = if self.secret.is_empty() { "" } else { "(hidden)" };
-        f.debug_struct("AppRegistration").field("client_id", &self.client_id).field("tenant", &self.tenant).field("secret", &secret).finish()
+        f.debug_struct("AppRegistration").field("client_id", &self.client_id).field("tenant", &self.tenant).field("secret", &secret).field("server", &self.server).finish()
     }
 }
 
 impl AppRegistration {
     /// What is typed, trimmed, as it is asked for.
     pub fn trimmed(&self) -> Self {
-        Self { client_id: self.client_id.trim().to_owned(), tenant: self.tenant.trim().to_owned(), secret: self.secret.trim().to_owned() }
+        Self { client_id: self.client_id.trim().to_owned(), tenant: self.tenant.trim().to_owned(), secret: self.secret.trim().to_owned(), server: self.server.trim().to_owned() }
     }
 }
 
@@ -39,7 +42,7 @@ impl AppRegistration {
 /// `SignInToService` and changed with `SetAppRegistrationWithSecret`.
 pub fn has_secret(service: CloudService) -> bool {
     match service {
-        CloudService::OneDrive => false,
+        CloudService::OneDrive | CloudService::Nextcloud => false,
         CloudService::GoogleDrive => true,
     }
 }
@@ -50,6 +53,7 @@ pub fn has_secret(service: CloudService) -> bool {
 pub struct Check {
     pub client_id_problem: &'static str,
     pub tenant_problem: &'static str,
+    pub server_problem: &'static str,
     pub ready: bool,
 }
 
@@ -57,6 +61,9 @@ pub struct Check {
 /// registration the account `has`, by the daemon's rule, in the window's words. A problem is said
 /// only for what is typed: an add with nothing typed is not ready, and says nothing.
 pub fn check(typed: &AppRegistration, has: Option<&AppRegistration>, service: CloudService) -> Check {
+    if service.signs_in_with_password() {
+        return check_server(&typed.server);
+    }
     if has_secret(service) {
         return check_google(typed);
     }
@@ -82,7 +89,21 @@ pub fn check(typed: &AppRegistration, has: Option<&AppRegistration>, service: Cl
         None => !arguments.client_id.is_empty(),
         Some(has) => arguments.client_id != has.client_id || arguments.tenant.unwrap_or_default() != has.tenant,
     });
-    Check { client_id_problem, tenant_problem, ready }
+    Check { client_id_problem, tenant_problem, ready, ..Check::default() }
+}
+
+/// The address of a server as it is typed: what is plainly none is said here, and the daemon,
+/// which asks the server, says the rest.
+fn check_server(typed: &str) -> Check {
+    let typed = typed.trim();
+    let server_problem = if typed.starts_with("http://") {
+        "The address must begin with https://, so that your password is sent encrypted."
+    } else if typed.contains(char::is_whitespace) || typed.contains('@') {
+        "This is not the address of a server. It looks like cloud.example.org."
+    } else {
+        ""
+    };
+    Check { server_problem, ready: server_problem.is_empty() && !typed.is_empty(), ..Check::default() }
 }
 
 /// `typed` for Google, by [`check_google_registration`]: a client ID of Google's and a secret.
@@ -95,13 +116,15 @@ fn check_google(typed: &AppRegistration) -> Check {
     } else {
         ""
     };
-    Check { client_id_problem, tenant_problem: "", ready: problems.is_empty() }
+    Check { client_id_problem, tenant_problem: "", ready: problems.is_empty(), ..Check::default() }
 }
 
 /// What Account Settings says under App registration, for the registration an account of
-/// `service` `has`.
+/// `service` `has`; empty for a service that has none, whose accounts show no such row.
 pub fn line(has: &AppRegistration, service: CloudService) -> String {
-    if has_secret(service) {
+    if service.signs_in_with_password() {
+        String::new()
+    } else if has_secret(service) {
         format!("Your own: {}", has.client_id)
     } else if has.client_id.is_empty() {
         "K1Drive's own".to_owned()
@@ -116,6 +139,7 @@ pub fn line(has: &AppRegistration, service: CloudService) -> String {
 /// the company of `service` refuses it.
 pub fn own_registration_hint(service: CloudService) -> String {
     let (company, section) = match service {
+        CloudService::Nextcloud => return String::new(),
         CloudService::OneDrive => ("Microsoft", "Your own app registration"),
         CloudService::GoogleDrive => ("Google", "Google Drive"),
     };

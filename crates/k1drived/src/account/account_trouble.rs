@@ -32,6 +32,8 @@ pub enum SignInFailure {
     Unidentified { detail: String },
     /// Microsoft gave no device code: why.
     DeviceCodeNotIssued { detail: String },
+    /// The person's own server began no sign-in, or ended it: why.
+    ServerNotAsked { detail: String },
     /// The person declined the sign-in with the device code.
     DeviceCodeDeclined,
     /// The device code expired before the sign-in was finished.

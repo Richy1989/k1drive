@@ -30,7 +30,7 @@ pub fn newer_release_line((version, page): &(String, String)) -> String {
 
 /// `status`'s `Accounts:` line when there is no account yet.
 pub fn no_account_line() -> String {
-    format!("{:<12}none yet: `k1drivectl account add` signs in to OneDrive or Google Drive and adds one\n", "Accounts:")
+    format!("{:<12}none yet: `k1drivectl account add` signs in to OneDrive, Google Drive or Nextcloud and adds one\n", "Accounts:")
 }
 
 /// One account's block under its label, in `status` and `sync status` when they show several.
@@ -50,7 +50,7 @@ pub struct AccountStatus {
     pub mode: Option<String>,
     pub display_name: Option<String>,
     pub email: String,
-    /// Bytes used and in all.
+    /// Bytes used and in all; 0 in all where there is no limit.
     pub quota: Option<(u64, u64)>,
     pub last_error: String,
     /// `Account.ReadOnlyWanted` with `Account.UnsentBeforeReadOnly`: how many changes an
@@ -88,6 +88,9 @@ pub fn registration_lines(client_id: &str, tenant: &str, service: CloudService) 
 /// says it, under the account's label when there are several (`tag`); for an account on
 /// K1Drive's, that. `service` is the account's.
 pub fn registration_shown_text(tag: &str, client_id: &str, tenant: &str, service: CloudService) -> String {
+    if service.signs_in_with_password() {
+        return format!("{tag}None: a {} account needs no app registration\n", service.name());
+    }
     if client_id.is_empty() {
         return format!("{tag}K1Drive's own app registration\n");
     }
@@ -183,7 +186,9 @@ pub fn status_text(status: &AccountStatus, alone: bool) -> String {
         if let Some(name) = &status.display_name {
             line("Account:", &format!("{name} <{}>", status.email));
         }
-        if let Some((used, total)) = status.quota {
+        if let Some((used, 0)) = status.quota {
+            line("Storage:", &format!("{} used", human_bytes(used)));
+        } else if let Some((used, total)) = status.quota {
             line("Storage:", &format!("{} of {} used", human_bytes(used), human_bytes(total)));
         }
     }

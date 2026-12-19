@@ -137,11 +137,12 @@ pub(crate) const WAITING_FOR_SECRET_SERVICE: &str = "waiting for the system's wa
      wallet, or keep the secrets in files (k1drivectl settings secret-store files)";
 
 /// The drive an account of `service` has, as a sentence names it: "OneDrive drive" (a person's
-/// OneDrive, or an organization's), "Google Drive" (My Drive).
+/// OneDrive, or an organization's), "Google Drive" (My Drive), "Nextcloud drive".
 pub(crate) fn drive_of(service: CloudService) -> &'static str {
     match service {
         CloudService::OneDrive => "OneDrive drive",
         CloudService::GoogleDrive => "Google Drive",
+        CloudService::Nextcloud => "Nextcloud drive",
     }
 }
 
@@ -374,6 +375,11 @@ impl AccountService {
         let span = k1drive_logging::account_span(&label);
         let registration = config.app_registration(id);
         let service = config.account(id).map(|a| a.service).unwrap_or_default();
+        // An account at a server of the person's own asks that one alone.
+        let endpoints = match config.account(id).and_then(|a| a.server_address()) {
+            Some(server) => endpoints.with_server(server),
+            None => endpoints,
+        };
         // Read-only until startup has read what the last token was valid for.
         let state = StateHandle::new(AccountSnapshot {
             registration: registration.clone(),
@@ -381,7 +387,8 @@ impl AccountService {
             service,
             ..AccountSnapshot::default()
         });
-        let tokens = Arc::new(TokenManager::new(secrets.clone(), state.clone(), access_scopes(service)));
+        let tokens = TokenManager::new(secrets.clone(), state.clone(), access_scopes(service));
+        let tokens = Arc::new(if service.signs_in_with_password() { tokens.of_password() } else { tokens });
         let connection = connect(service, &endpoints, Arc::clone(&tokens) as Arc<dyn k1drive_oauth::token::TokenSource>, http);
         let drive = connection.open_alone();
         let cache_lock = Arc::new(std::sync::Mutex::new(()));
@@ -509,7 +516,9 @@ impl AccountService {
     fn offers_device_code(&self) -> Result<(), String> {
         match self.service.sign_in_rule().device_code {
             k1drive_cloud::Use::Used => Ok(()),
-            k1drive_cloud::Use::NotUsed => Err(NO_DEVICE_CODE.to_owned()),
+            k1drive_cloud::Use::NotUsed => {
+                Err(format!("{} offers no sign-in with a device code for the access K1Drive asks: sign in in the browser", self.service.name()))
+            }
         }
     }
 
@@ -862,9 +871,8 @@ fn keep_quota(cache: PathBuf, lock: Arc<std::sync::Mutex<()>>) -> crate::account
 /// What a retired account answers a sign-in.
 const RETIRED: &str = "this account is being removed";
 
-/// What a sign-in with a device code is refused with for an account of a service that offers
-/// none for the access K1Drive asks.
-const NO_DEVICE_CODE: &str = "Google Drive offers no sign-in with a device code for the access K1Drive asks: sign in in the browser";
+/// What a change of app registration is refused with for an account of a service that has none.
+const NO_APP_REGISTRATION: &str = "a Nextcloud account has no app registration";
 
 /// What a change of a Google Drive account's app registration by `SetAppRegistration` is
 /// refused with.

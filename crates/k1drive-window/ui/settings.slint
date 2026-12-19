@@ -236,9 +236,9 @@ export component AccountSettingsPage inherits Rectangle {
                         }
                     }
                 }
-                // The app registration it signs in with, and its change.
-                FormSeparator { }
-                FormTextRow {
+                // The app registration it signs in with, and its change; none for a Nextcloud account.
+                if Store.account-settings.registration != "": FormSeparator { }
+                if Store.account-settings.registration != "": FormTextRow {
                     text: "App registration";
                     description: Store.account-settings.registration;
                     VerticalLayout {
@@ -625,7 +625,7 @@ export component SignInPage inherits Rectangle {
                 top-margin: K.large * 2;
                 if Store.sign-in.intro: FormPlaceholder {
                     text: "Add your account";
-                    explanation: "Sign in with your Microsoft or Google account in the browser, then choose an empty folder: your OneDrive or Google Drive shows up in it, and files download when you open them.";
+                    explanation: "Sign in with your Microsoft, Google or Nextcloud account in the browser, then choose an empty folder: your files show up in it, and download when you open them.";
                     icon: "cloud";
                 }
                 if Store.sign-in.intro: FormSeparator { }
@@ -659,6 +659,13 @@ export component SignInPage inherits Rectangle {
                     icon: "arrow_right";
                     clicked => {
                         Store.add-google-drive();
+                    }
+                }
+                if Store.sign-in.add-error == "" && !Store.sign-in.adding: FormButtonRow {
+                    text: "Add Nextcloud…";
+                    icon: "arrow_right";
+                    clicked => {
+                        Store.add-nextcloud();
                     }
                 }
             }

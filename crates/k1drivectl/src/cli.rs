@@ -74,7 +74,7 @@ pub(crate) enum Cmd {
 pub(crate) enum AccountCmd {
     /// List every account: id, label, email, sign-in state, mode, and folder with its state
     List,
-    /// Add an account by signing in to OneDrive or Google Drive; it is named by its email
+    /// Add an account by signing in to OneDrive, Google Drive or Nextcloud; it is named by its email
     ///
     /// --mode says how the account syncs: read-only, or read-write, which uploads what is
     /// changed in its folder. The sign-in asks Microsoft or Google for that permission alone;
@@ -95,13 +95,20 @@ pub(crate) enum AccountCmd {
     /// (docs/google-app-registration.md): --client-id is its client ID, and its client secret
     /// is asked for in the terminal without being shown, or read as the first line of
     /// standard input when that is no terminal. --tenant and --device-code are Microsoft's.
+    ///
+    /// --service nextcloud adds the account of a Nextcloud server, --server its address. You sign
+    /// in and approve K1Drive on the server's own page, which gives K1Drive a password of its own;
+    /// it is revoked in the server's settings, under Security.
     Add {
         /// How the account syncs: read-only, or read-write
         #[arg(long, value_parser = ["read-only", "read-write"])]
         mode: String,
         /// The account's cloud drive service
-        #[arg(long, value_parser = ["onedrive", "google-drive"], default_value = "onedrive")]
+        #[arg(long, value_parser = ["onedrive", "google-drive", "nextcloud"], default_value = "onedrive")]
         service: String,
+        /// The address of the Nextcloud server: cloud.example.org
+        #[arg(long, value_name = "ADDRESS", conflicts_with_all = ["client_id", "device_code"])]
+        server: Option<String>,
         /// Add the account with your own app registration: for OneDrive, its Application
         /// (client) ID in Microsoft Entra, and the account keeps it until `account
         /// app-registration` changes it, K1Drive's own without it; for Google Drive, the client

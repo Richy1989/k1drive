@@ -35,6 +35,7 @@ k1drive-dbus = { path = "../k1drive-dbus" }
 k1drive-cloud = { path = "../k1drive-cloud" }
 k1drive-google-drive = { path = "../k1drive-google-drive" }
 k1drive-fs = { path = "../k1drive-fs" }
+k1drive-nextcloud = { path = "../k1drive-nextcloud" }
 # The log: its lines on the standard error, a panic among them (`main`), and each account's span,
 # whose label names the account in them (`account`).
 k1drive-logging = { path = "../k1drive-logging" }

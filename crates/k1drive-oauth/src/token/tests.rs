@@ -564,3 +564,39 @@ async fn set_scope_keeps_the_client() {
     let pkce = crate::pkce::Pkce::from_verifier("v".into());
     assert!(oauth.authorize_url("http://localhost:1", &pkce, "s").path().starts_with("/consumers/"));
 }
+
+/// A password that stays the same is handed out as it is kept, whatever is asked for, and no
+/// token endpoint is asked: the server here answers nothing.
+#[tokio::test]
+async fn a_password_is_handed_out_with_no_request() {
+    let server = MockServer::start().await;
+    let store = Arc::new(RefreshTokenMemoryStore::default());
+    store.store("ann:secret").await.unwrap();
+    let (tokens, state) = manager(&server, store.clone());
+    let tokens = tokens.of_password();
+    assert_eq!(tokens.access_token_and_scope().await.unwrap(), ("ann:secret".into(), SCOPES.read_only.into()));
+    tokens.set_scope(SCOPES.read_write);
+    assert_eq!(tokens.access_token_and_scope().await.unwrap(), ("ann:secret".into(), SCOPES.read_write.into()));
+    assert!(server.received_requests().await.unwrap().is_empty());
+    assert_eq!(state.get().state, SignInState::SignedIn);
+}
+
+/// A refused password is deleted and the account signed out, so that it is not sent again; one a
+/// new sign-in stored meanwhile stays.
+#[tokio::test]
+async fn a_refused_password_signs_the_account_out() {
+    let server = MockServer::start().await;
+    let store = Arc::new(RefreshTokenMemoryStore::default());
+    store.store("ann:new").await.unwrap();
+    let (tokens, state) = manager(&server, store.clone());
+    let tokens = tokens.of_password();
+    assert_eq!(tokens.access_token().await.unwrap(), "ann:new");
+    tokens.reject("ann:old").await;
+    assert_eq!(tokens.access_token().await.unwrap(), "ann:new");
+    assert_eq!(state.get().state, SignInState::SignedIn);
+
+    tokens.reject("ann:new").await;
+    assert_eq!(store.load().await.unwrap(), None);
+    assert_eq!((state.get().state, state.get().last_error.as_str()), (SignInState::SignedOut, SESSION_EXPIRED));
+    assert_eq!(tokens.access_token().await, Err(AuthError::SignedOut));
+}

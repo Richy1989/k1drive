@@ -28,8 +28,9 @@ use k1drive_cloud::transfer_pool::TransferPool;
 use k1drive_cloud::{CloudDrive, DriveId};
 use k1drive_google_drive::drive_api::{DriveApiClient, RetryPolicy as DriveApiRetryPolicy};
 use k1drive_google_drive::GoogleDrive;
+use k1drive_nextcloud::{NextcloudDrive, WebDavClient};
 use k1drive_oauth::access_scopes::AccessScopes;
-use k1drive_oauth::oauth_client::OAuthEndpoints;
+use k1drive_oauth::oauth_client::{AuthorizationParameters, OAuthEndpoints};
 use k1drive_oauth::token::TokenSource;
 use k1drive_onedrive::drive::{DriveClient, RetryPolicy};
 use k1drive_onedrive::OneDrive;
@@ -39,6 +40,8 @@ use tokio::sync::watch;
 use url::Url;
 
 pub use k1drive_cloud::CloudService;
+pub use k1drive_nextcloud::sign_in::{LoginError, LoginFlow, ASK_EVERY};
+pub use k1drive_nextcloud::ServerAddress;
 
 /// A case of trouble whose sentence names the account's service. Its sentences are
 /// `crate::sentences`'s; a layer below it says one through [`said`](ForService::said), as it
@@ -62,17 +65,19 @@ impl<T: ForService + ?Sized> fmt::Display for Said<'_, T> {
     }
 }
 
-/// The addresses of every service. Tests point them at a mock server.
+/// The addresses of every service. Tests point them at a mock server. Nextcloud's is an
+/// account's own ([`with_server`](Self::with_server)).
 #[derive(Debug, Clone)]
 pub struct ServiceEndpoints {
     pub microsoft: k1drive_onedrive::sign_in::Endpoints,
     pub google: k1drive_google_drive::sign_in::Endpoints,
+    pub nextcloud: ServerAddress,
 }
 
 impl ServiceEndpoints {
     /// The services' own.
     pub fn real() -> Self {
-        Self { microsoft: k1drive_onedrive::sign_in::Endpoints::microsoft(), google: k1drive_google_drive::sign_in::Endpoints::google() }
+        Self { microsoft: k1drive_onedrive::sign_in::Endpoints::microsoft(), google: k1drive_google_drive::sign_in::Endpoints::google(), nextcloud: ServerAddress::nowhere() }
     }
 
     /// Every service under `base`, an address ending in `/`: Microsoft's sign-in and Graph
@@ -82,7 +87,13 @@ impl ServiceEndpoints {
         Self {
             microsoft: k1drive_onedrive::sign_in::Endpoints { login: base.clone(), graph: base.clone() },
             google: k1drive_google_drive::sign_in::Endpoints { authorization: under("authorize"), token: under("token"), api: base.clone() },
+            nextcloud: ServerAddress::parse(base.as_str()).unwrap_or_else(|_| ServerAddress::nowhere()),
         }
+    }
+
+    /// These, with the Nextcloud server `server`: those of an account at it.
+    pub fn with_server(self, server: ServerAddress) -> Self {
+        Self { nextcloud: server, ..self }
     }
 }
 
@@ -92,6 +103,7 @@ pub fn connect(service: CloudService, endpoints: &ServiceEndpoints, tokens: Arc<
     match service {
         CloudService::OneDrive => DriveConnection::new(DriveClient::new(endpoints.microsoft.graph.clone(), tokens, http)),
         CloudService::GoogleDrive => DriveConnection::new(DriveApiClient::new(endpoints.google.api.clone(), tokens, http)),
+        CloudService::Nextcloud => DriveConnection::new(WebDavClient::new(endpoints.nextcloud.clone(), tokens, http)),
     }
 }
 
@@ -100,23 +112,35 @@ pub fn access_scopes(service: CloudService) -> &'static AccessScopes {
     match service {
         CloudService::OneDrive => &k1drive_onedrive::sign_in::ACCESS_SCOPES,
         CloudService::GoogleDrive => &k1drive_google_drive::sign_in::ACCESS_SCOPES,
+        CloudService::Nextcloud => &k1drive_nextcloud::sign_in::ACCESS_SCOPES,
     }
 }
 
 /// Where an account of `service` signs in, at `endpoints`; `tenant` is the sign-in address's
-/// directory where the service has one (`SignInRule::tenant`), and nothing elsewhere.
+/// directory where the service has one (`SignInRule::tenant`), and nothing elsewhere. A service
+/// that signs in with a password has no such address, and is asked at none: its is the server's.
 pub fn oauth_endpoints(service: CloudService, endpoints: &ServiceEndpoints, tenant: &str) -> OAuthEndpoints {
     match service {
         CloudService::OneDrive => endpoints.microsoft.oauth_endpoints(tenant),
         CloudService::GoogleDrive => endpoints.google.oauth_endpoints(),
+        CloudService::Nextcloud => OAuthEndpoints {
+            issuer: "Nextcloud",
+            authorization: endpoints.nextcloud.as_url().clone(),
+            token: endpoints.nextcloud.as_url().clone(),
+            device_authorization: None,
+            parameters: AuthorizationParameters { every: &[], picker: &[], pinned: &[] },
+            refresh_names_scope: false,
+        },
     }
 }
 
 /// The host the redirect of a sign-in to `service` names, on the loopback listener's port.
+/// A sign-in to Nextcloud has no redirect.
 pub fn redirect_host(service: CloudService) -> &'static str {
     match service {
         CloudService::OneDrive => k1drive_onedrive::sign_in::REDIRECT_HOST,
         CloudService::GoogleDrive => k1drive_google_drive::sign_in::REDIRECT_HOST,
+        CloudService::Nextcloud => "http://localhost",
     }
 }
 
@@ -125,6 +149,7 @@ pub fn redirect_host(service: CloudService) -> &'static str {
 pub enum ServiceClient {
     OneDrive(DriveClient),
     GoogleDrive(DriveApiClient),
+    Nextcloud(WebDavClient),
 }
 
 impl From<DriveClient> for ServiceClient {
@@ -136,6 +161,12 @@ impl From<DriveClient> for ServiceClient {
 impl From<DriveApiClient> for ServiceClient {
     fn from(client: DriveApiClient) -> Self {
         Self::GoogleDrive(client)
+    }
+}
+
+impl From<WebDavClient> for ServiceClient {
+    fn from(client: WebDavClient) -> Self {
+        Self::Nextcloud(client)
     }
 }
 
@@ -176,16 +207,17 @@ impl DriveConnection {
         match &self.client {
             ServiceClient::OneDrive(client) => Arc::new(OneDrive::new(self.reporting(client.clone()))),
             ServiceClient::GoogleDrive(client) => Arc::new(GoogleDrive::new(client.clone().with_pool(Arc::clone(&self.pool)).with_reachability(Arc::clone(&self.reachability)))),
+            ServiceClient::Nextcloud(client) => Arc::new(NextcloudDrive::new(client.clone().with_pool(Arc::clone(&self.pool)).with_reachability(Arc::clone(&self.reachability)))),
         }
     }
 
     /// Another drive the account's token reaches, by its id, reporting into the same pool and
     /// reachability as the account's own; `None` for a service that opens no drive but the
-    /// account's own (Google Drive, `docs/design/google-drive.md` §8).
+    /// account's own (Google Drive, `docs/design/google-drive.md` §8; Nextcloud).
     pub fn open_drive(&self, id: DriveId) -> Option<Arc<dyn CloudDrive>> {
         match &self.client {
             ServiceClient::OneDrive(client) => Some(Arc::new(OneDrive::new(self.reporting(client.clone().with_drive(id))))),
-            ServiceClient::GoogleDrive(_) => None,
+            ServiceClient::GoogleDrive(_) | ServiceClient::Nextcloud(_) => None,
         }
     }
 
@@ -202,6 +234,8 @@ impl DriveConnection {
         match &self.client {
             ServiceClient::OneDrive(client) => Arc::new(OneDrive::new(client.clone().with_retry(RetryPolicy { attempts: 1, ..RetryPolicy::default() }))),
             ServiceClient::GoogleDrive(client) => Arc::new(GoogleDrive::new(client.clone().with_retry(DriveApiRetryPolicy { attempts: 1, ..DriveApiRetryPolicy::default() }))),
+            // It never waits a throttle out by itself.
+            ServiceClient::Nextcloud(client) => Arc::new(NextcloudDrive::new(client.clone())),
         }
     }
 
@@ -210,6 +244,7 @@ impl DriveConnection {
         match &self.client {
             ServiceClient::OneDrive(client) => client.http().resolver().changes(),
             ServiceClient::GoogleDrive(client) => client.http().resolver().changes(),
+            ServiceClient::Nextcloud(client) => client.http().resolver().changes(),
         }
     }
 }

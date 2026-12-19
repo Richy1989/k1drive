@@ -71,3 +71,11 @@ async fn a_password_is_in_no_debug_output() {
     Mock::given(path("/nc/login/v2/poll")).respond_with(ResponseTemplate::new(200).set_body_string(broken)).mount(&server).await;
     assert_eq!(flow.ask().await, Err(LoginError::NotNextcloud));
 }
+
+#[test]
+fn a_password_is_never_taken_for_one_that_can_only_read() {
+    for asked in [ACCESS_SCOPES.read_only, ACCESS_SCOPES.read_write] {
+        assert!(!(ACCESS_SCOPES.is_read_only)(asked));
+    }
+    assert!((ACCESS_SCOPES.grants_writes)(ACCESS_SCOPES.read_write) && !(ACCESS_SCOPES.grants_writes)(ACCESS_SCOPES.read_only));
+}

@@ -1,7 +1,8 @@
 //! One sign-in attempt, whoever it is for, in either way: in the browser on this computer
 //! ([`BrowserAttempt`]: the loopback listener, the wait for the browser, the exchange of the
 //! code), or with a device code entered on any device ([`DeviceCodeAttempt`]: the code asked
-//! of Microsoft, the polls); then the question of which drive and whose email the tokens are
+//! of Microsoft, the polls), or at the person's own server ([`ServerAttempt`]: the page to
+//! approve it at asked of the server, which is then asked until it gives a password); then the question of which drive and whose email the tokens are
 //! for ([`confirm`]), the same for both. An account runs it to sign in again, to switch to
 //! read-write and to change its app registration; the accounts manager runs it for a new
 //! account, which is made only once the attempt has succeeded (`Accounts.SignIn`). What a
@@ -22,7 +23,7 @@ use tokio::sync::oneshot;
 
 use crate::account::account_trouble::SignInFailure;
 use crate::cloud_service::ForService;
-use crate::cloud_service::{connect, oauth_endpoints, redirect_host, CloudService, ServiceEndpoints};
+use crate::cloud_service::{connect, oauth_endpoints, redirect_host, CloudService, LoginError, LoginFlow, ServiceEndpoints, ASK_EVERY};
 use crate::config::{AppRegistration, DriveId};
 
 /// A client of `registration` to `service`, at its tenant where the service has them, asking
@@ -37,6 +38,7 @@ pub fn oauth_client(http: HttpClient, service: CloudService, endpoints: &Service
 pub(crate) enum Attempt {
     Browser(BrowserAttempt),
     DeviceCode(DeviceCodeAttempt),
+    Server(ServerAttempt),
 }
 
 impl From<BrowserAttempt> for Attempt {
@@ -51,12 +53,19 @@ impl From<DeviceCodeAttempt> for Attempt {
     }
 }
 
+impl From<ServerAttempt> for Attempt {
+    fn from(attempt: ServerAttempt) -> Self {
+        Attempt::Server(attempt)
+    }
+}
+
 impl Attempt {
     /// The client the attempt signs in with.
     pub(crate) fn oauth(&self) -> &OAuthClient {
         match self {
             Attempt::Browser(attempt) => &attempt.oauth,
             Attempt::DeviceCode(attempt) => &attempt.oauth,
+            Attempt::Server(attempt) => &attempt.oauth,
         }
     }
 
@@ -67,11 +76,13 @@ impl Attempt {
 
     /// Waits for the tokens, and `Cancelled` when `cancel` ends the wait: in the browser for
     /// at most `timeout`, with the browser's request still unanswered ([`BrowserAttempt::tokens`]);
-    /// with a device code until the code expires, and no browser to answer.
+    /// with a device code until the code expires, and no browser to answer; at the person's
+    /// server for at most `timeout`, and the browser shows the server's page, not ours.
     pub(crate) async fn tokens(self, timeout: Duration, cancel: oneshot::Receiver<()>) -> Result<(TokenResponse, Option<Answer>), SignInFailure> {
         match self {
             Attempt::Browser(attempt) => attempt.tokens(timeout, cancel).await.map(|(tokens, browser)| (tokens, Some(browser))),
             Attempt::DeviceCode(attempt) => attempt.tokens(cancel).await.map(|tokens| (tokens, None)),
+            Attempt::Server(attempt) => attempt.tokens(timeout, cancel).await.map(|tokens| (tokens, None)),
         }
     }
 }
@@ -131,6 +142,51 @@ impl DeviceCodeAttempt {
             DeviceCodeError::Expired => SignInFailure::DeviceCodeExpired,
             DeviceCodeError::Refused { error, description } => SignInFailure::ServiceRefused { error, description },
         })
+    }
+}
+
+/// An attempt at the person's own server: it gave the page they approve the sign-in at, and is
+/// asked until they have.
+pub(crate) struct ServerAttempt {
+    /// Never asks anything: it carries the scope of the account's mode.
+    oauth: OAuthClient,
+    flow: LoginFlow,
+}
+
+impl ServerAttempt {
+    /// Asks the server of `endpoints` to begin a sign-in. `Err` says why it did not, or did not
+    /// within [`CODE_REQUEST_LIMIT`], for the reason a device code is waited for no longer.
+    pub(crate) async fn begin(oauth: OAuthClient, endpoints: &ServiceEndpoints, http: &HttpClient) -> Result<Self, SignInFailure> {
+        let not_begun = |detail: String| SignInFailure::ServerNotAsked { detail };
+        let flow = tokio::time::timeout(CODE_REQUEST_LIMIT, LoginFlow::begin(&endpoints.nextcloud, http))
+            .await
+            .map_err(|_| not_begun(format!("the server did not answer within {} seconds", CODE_REQUEST_LIMIT.as_secs())))?
+            .map_err(|e| not_begun(e.to_string()))?;
+        Ok(Self { oauth, flow })
+    }
+
+    /// The page the person approves the sign-in at.
+    pub(crate) fn page(&self) -> String {
+        self.flow.page().to_string()
+    }
+
+    /// Asks until the person has approved, `timeout` is over, or `cancel` ends it. A server that
+    /// cannot answer now is asked again.
+    async fn tokens(self, timeout: Duration, cancel: oneshot::Receiver<()>) -> Result<TokenResponse, SignInFailure> {
+        let approved = async {
+            loop {
+                tokio::time::sleep(ASK_EVERY).await;
+                match self.flow.ask().await {
+                    Ok(Some(credentials)) => return Ok(TokenResponse::of_password(credentials.to_secret())),
+                    Ok(None) | Err(LoginError::Unreachable(_) | LoginError::Answered(429 | 500..)) => {}
+                    Err(e) => return Err(SignInFailure::ServerNotAsked { detail: e.to_string() }),
+                }
+            }
+        };
+        tokio::select! {
+            ended = tokio::time::timeout(timeout, approved) => ended.unwrap_or(Err(SignInFailure::BrowserTimedOut)),
+            _ = cancel => Err(SignInFailure::Cancelled),
+        }
     }
 }
 

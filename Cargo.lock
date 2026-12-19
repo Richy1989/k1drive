@@ -3102,6 +3102,7 @@ dependencies = [
  "k1drive-fs",
  "k1drive-google-drive",
  "k1drive-logging",
+ "k1drive-nextcloud",
  "k1drive-oauth",
  "k1drive-onedrive",
  "k1drive-proxy",

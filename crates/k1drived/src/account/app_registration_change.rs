@@ -52,6 +52,7 @@ impl AccountService {
     /// empty secret.
     #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub async fn set_app_registration_with_secret(self: &Arc<Self>, client_id: &str, client_secret: &str) -> Result<String, AccountError> {
+        self.has_app_registration()?;
         if self.service.sign_in_rule().client_secret != k1drive_cloud::Use::Used {
             return Err(AccountError::InvalidAppRegistration(ONEDRIVE_REGISTRATION_CHANGE.into()));
         }
@@ -60,10 +61,19 @@ impl AccountService {
         Ok(started.unwrap_or_default())
     }
 
+    /// Refuses a change for an account of a service that has no app registrations.
+    fn has_app_registration(&self) -> Result<(), AccountError> {
+        match self.service.sign_in_rule().registration {
+            k1drive_cloud::Registration::NotUsed => Err(AccountError::InvalidAppRegistration(NO_APP_REGISTRATION.into())),
+            k1drive_cloud::Registration::BuiltInOrOwn | k1drive_cloud::Registration::OwnOnly => Ok(()),
+        }
+    }
+
     /// `client_id` at `tenant` as the app registration of a OneDrive account. Refused
     /// `InvalidAppRegistration` for what [`AppRegistration::parse`] refuses, and for an account
     /// of a service whose registration has a secret.
     fn microsoft_registration(&self, client_id: &str, tenant: &str) -> Result<AppRegistration, AccountError> {
+        self.has_app_registration()?;
         if self.service.sign_in_rule().client_secret == k1drive_cloud::Use::Used {
             return Err(AccountError::InvalidAppRegistration(GOOGLE_REGISTRATION_CHANGE.into()));
         }

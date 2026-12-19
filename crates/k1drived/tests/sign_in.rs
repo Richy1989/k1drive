@@ -1,7 +1,8 @@
-//! `Accounts.SignIn`, `Accounts.SignInWithDeviceCode` and `Accounts.SignInToService` over a
+//! `Accounts.SignIn`, `Accounts.SignInWithDeviceCode`, `Accounts.SignInToService` and
+//! `Accounts.SignInToServer` over a
 //! private test bus: a sign-in for a new account belongs to no account, and the account is
 //! made, named by its email, only once it has succeeded; a sign-in that did not succeed never
-//! made anything. Microsoft and Google are wiremock; the secret store is in memory.
+//! made anything. Microsoft, Google and Nextcloud are wiremock; the secret store is in memory.
 
 mod common;
 
@@ -693,4 +694,120 @@ async fn a_google_drive_account_is_added_with_its_own_client_and_secret() {
     s.there_are(0).await;
     assert_eq!(secrets(&s), (None, None), "both secrets go with the account");
     s.no_more_finished().await;
+}
+
+/// A Nextcloud server where `ann` approves a sign-in at the second asking, with `password`.
+async fn mock_nextcloud(server: &MockServer, password: &str) {
+    let uri = server.uri();
+    Mock::given(method("POST"))
+        .and(path("/index.php/login/v2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "poll": { "token": "ask-token", "endpoint": format!("{uri}/login/v2/poll") },
+            "login": format!("{uri}/login/v2/flow/page")
+        })))
+        .mount(server)
+        .await;
+    let ask = || Mock::given(method("POST")).and(path("/login/v2/poll")).and(body_string_contains("token=ask-token"));
+    ask().respond_with(ResponseTemplate::new(404)).up_to_n_times(1).with_priority(1).mount(server).await;
+    ask().respond_with(ResponseTemplate::new(200).set_body_json(json!({ "server": uri, "loginName": "ann", "appPassword": password })))
+        .up_to_n_times(1)
+        .with_priority(2)
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/ocs/v2.php/cloud/user"))
+        .and(wiremock::matchers::basic_auth("ann", password))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "ocs": { "data": {
+            "id": "ann", "displayname": "Ann", "email": null, "quota": { "used": 1, "quota": -3 }
+        } } })))
+        .mount(server)
+        .await;
+}
+
+/// `SignInToServer` adds a Nextcloud account: the server's own page to open, and once it is
+/// approved there an account of `nextcloud` with the server's address in `config.toml` and the
+/// password in the secret store alone. Its mode is switched with no sign-in. A password the
+/// server refuses is deleted and signs the account out, and signing in again, at the same server,
+/// is the same account.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_nextcloud_account_is_added_at_its_own_server() {
+    let mut s = setup(Duration::from_secs(20)).await;
+    let nextcloud = MockServer::start().await;
+    let address = nextcloud.uri();
+    for (service, address, words) in [
+        ("google-drive", address.as_str(), "no cloud service with servers"),
+        ("nextcloud", "http://cloud.example.org", "https://"),
+        ("nextcloud", "", "not the address of a server"),
+    ] {
+        let refused = s.manager.sign_in_to_server(service, address, "read-only").await.unwrap_err();
+        assert!(refused_as(&refused, INVALID_ARGS, words), "{service} {address:?}: {refused:?}");
+    }
+    let refused = s.manager.sign_in_to_server("nextcloud", &address, "read-only").await.unwrap_err();
+    assert!(refused_as(&refused, "org.freedesktop.DBus.Error.Failed", "no Nextcloud at this address"), "{refused:?}");
+    s.no_more_finished().await;
+    s.there_are(0).await;
+
+    mock_nextcloud(&nextcloud, "app-password-1").await;
+    let (sign_in, url) = s.manager.sign_in_to_server("nextcloud", &address, "read-only").await.unwrap();
+    assert_eq!(url, format!("{address}/login/v2/flow/page"));
+    s.there_are(0).await;
+    let (ended, outcome, message, path) = s.next_finished().await;
+    let host = address.trim_start_matches("http://");
+    assert_eq!((ended, outcome.as_str(), message), (sign_in, SIGNED_IN, format!("ann@{host}")));
+    s.there_are(1).await;
+    let config = s.config_text();
+    assert!(config.contains("service = \"nextcloud\"") && config.contains(&format!("server = \"{address}/\"")), "{config}");
+    assert!(!config.contains("app-password") && !config.contains("client_id"), "{config}");
+    let slot = SecretId::AccountToken(id_of(&path));
+    assert_eq!(s.secret_store.current(&slot), Some("ann:app-password-1".into()));
+
+    // Both ways of the mode, with nothing to open.
+    let account = s.account(&path).await;
+    assert_eq!((account.service().await.unwrap(), account.mode().await.unwrap()), ("nextcloud".into(), "read-only".into()));
+    for mode in ["read-write", "read-only", "read-write"] {
+        assert_eq!(account.set_mode(mode, false).await.unwrap(), "", "{mode}");
+        assert_eq!((account.mode().await.unwrap(), account.last_error().await.unwrap()), (mode.to_owned(), String::new()));
+        assert!(s.config_text().contains(&format!("mode = \"{mode}\"")));
+    }
+    let refused = account.set_app_registration(CLIENT_ID, "").await.unwrap_err();
+    assert!(refused_as(&refused, INVALID_ARGS, "no app registration"), "{refused:?}");
+
+    // The password is revoked at the server: it is sent once more, and never again.
+    nextcloud.reset().await;
+    Mock::given(method("GET")).respond_with(ResponseTemplate::new(401)).mount(&nextcloud).await;
+    let _ = account.refresh_info().await;
+    eventually("signed out", || async { account.state().await.unwrap() == "signed-out" }).await;
+    assert_eq!(account.last_error().await.unwrap(), "Session expired. Sign in again.");
+    assert_eq!(s.secret_store.current(&slot), None);
+
+    nextcloud.reset().await;
+    mock_nextcloud(&nextcloud, "app-password-2").await;
+    assert_eq!(account.begin_sign_in().await.unwrap(), format!("{address}/login/v2/flow/page"));
+    eventually("signed in again", || async { account.state().await.unwrap() == "signed-in" }).await;
+    assert_eq!(s.secret_store.current(&slot), Some("ann:app-password-2".into()));
+    assert_eq!(account.mode().await.unwrap(), "read-write", "as config.toml keeps it");
+    s.there_are(1).await;
+}
+
+/// The same user at the same server is one account, and a sign-in that is cancelled makes none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_nextcloud_user_is_added_once() {
+    let mut s = setup(Duration::from_secs(20)).await;
+    let nextcloud = MockServer::start().await;
+    mock_nextcloud(&nextcloud, "p1").await;
+    let (cancelled, _) = s.manager.sign_in_to_server("nextcloud", &nextcloud.uri(), "read-write").await.unwrap();
+    assert!(s.manager.cancel_sign_in(cancelled).await.unwrap());
+    assert_eq!(s.next_finished().await.1, CANCELLED);
+    s.there_are(0).await;
+
+    s.manager.sign_in_to_server("nextcloud", &nextcloud.uri(), "read-write").await.unwrap();
+    let (_, outcome, _, first) = s.next_finished().await;
+    assert_eq!(outcome, SIGNED_IN);
+    assert_eq!(s.account(&first).await.mode().await.unwrap(), "read-write");
+    nextcloud.reset().await;
+    mock_nextcloud(&nextcloud, "p2").await;
+    s.manager.sign_in_to_server("nextcloud", &nextcloud.uri(), "read-only").await.unwrap();
+    let (_, outcome, _, other) = s.next_finished().await;
+    assert_eq!((outcome.as_str(), other), (ALREADY_ADDED, first));
+    s.there_are(1).await;
 }

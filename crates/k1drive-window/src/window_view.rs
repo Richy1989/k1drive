@@ -23,6 +23,8 @@ pub const OWN_APPLICATION: &str = "ownApplication";
 pub const APP_REGISTRATION: &str = "appRegistration";
 /// The dialog that adds a Google Drive: the app registration of the user's own it signs in with.
 pub const GOOGLE_DRIVE: &str = "googleDrive";
+/// The dialog that adds a Nextcloud: the address of its server.
+pub const NEXTCLOUD: &str = "nextcloud";
 /// The dialog that changes the app registration of the Google Drive account shown.
 pub const GOOGLE_REGISTRATION: &str = "googleRegistration";
 /// The window's own dialog where an account's folder is typed, when the desktop has no dialog

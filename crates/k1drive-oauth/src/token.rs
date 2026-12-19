@@ -77,6 +77,9 @@ struct Slots {
 }
 
 pub struct TokenManager {
+    /// What the secret store keeps is a password that stays the same
+    /// ([`of_password`](Self::of_password)), not a refresh token.
+    is_password: bool,
     secrets: Arc<dyn RefreshTokenStore>,
     /// The service's scopes: what a read-only account asks for, and what a granted scope says.
     scopes: &'static AccessScopes,
@@ -97,6 +100,7 @@ pub struct TokenManager {
 impl TokenManager {
     pub fn new(secrets: Arc<dyn RefreshTokenStore>, state: impl RefreshReport + 'static, scopes: &'static AccessScopes) -> Self {
         Self {
+            is_password: false,
             secrets,
             scopes,
             state: Box::new(state),
@@ -105,6 +109,14 @@ impl TokenManager {
             cached: std::sync::Mutex::new(Slots::default()),
             on_granted: std::sync::Mutex::new(None),
         }
+    }
+
+    /// For a service that signs in with a password that stays the same until it is revoked: it
+    /// is handed out as the access token, with no request to any token endpoint. Once the
+    /// service refuses it ([`reject`](Self::reject)) there is no other, and the account is
+    /// signed out: a server slows down or shuts out whoever keeps sending a refused password.
+    pub fn of_password(self) -> Self {
+        Self { is_password: true, ..self }
     }
 
     pub fn set_oauth(&self, oauth: Option<OAuthClient>) {
@@ -253,12 +265,38 @@ impl TokenManager {
     /// [`invalidate`](Self::invalidate), while one of them is still `token`. Requests sent at
     /// once with one token are each rejected: the first that renews it leaves the renewed
     /// one cached, and a later answer to the old token does not drop it.
+    ///
+    /// A password that stays the same ([`of_password`](Self::of_password)) is not renewed: it is
+    /// deleted, and the account signed out.
     pub async fn reject(&self, token: &str) {
+        if self.is_password {
+            return self.forget_refused(token).await;
+        }
         // One lock for the look and the drop: a renewal between them would be dropped.
         let mut slots = crate::lock(&self.cached);
         if [&slots.own, &slots.read_only].into_iter().flatten().any(|cached| cached.token == token) {
             *slots = Slots::default();
         }
+    }
+
+    /// The service refused the password `refused`: deleted, unless a sign-in has stored another
+    /// since, and the account signed out. Under the refresh lock, so that nobody is handed it
+    /// meanwhile.
+    async fn forget_refused(&self, refused: &str) {
+        let _refreshing = self.refreshing.lock().await;
+        match self.secrets.load().await {
+            Ok(Some(kept)) if kept == refused => {}
+            Ok(_) => return,
+            Err(e) => {
+                tracing::warn!("cannot read the password the service refused, to delete it: {e}");
+                return self.clear();
+            }
+        }
+        if let Err(e) = self.secrets.delete().await {
+            tracing::warn!("cannot delete the password the service refused: {e}");
+        }
+        self.clear();
+        self.state.signed_out(SESSION_EXPIRED);
     }
 
     /// Deletes the stored refresh token and clears the cached access tokens, holding the
@@ -358,6 +396,9 @@ impl TokenManager {
             Err(SecretError::Locked) => return Err(locked()),
             Err(e) => return Err(AuthError::Transient(e.to_string())),
         };
+        if self.is_password {
+            return Ok((TokenResponse::of_password(refresh_token), oauth.scope().to_owned()));
+        }
         // The app registration's secret, where its service has one: read with the token, kept
         // nowhere else.
         let with_secret;

@@ -111,7 +111,7 @@ fn an_account_added_is_shown_with_the_dialog_that_picks_its_folder() {
 const OWN: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
 
 fn own(tenant: &str) -> AppRegistration {
-    AppRegistration { client_id: OWN.into(), tenant: tenant.into(), secret: String::new() }
+    AppRegistration { client_id: OWN.into(), tenant: tenant.into(), secret: String::new(), ..AppRegistration::default() }
 }
 
 /// Adding an account asks how it syncs before its sign-in: Sign In… starts the sign-in in the mode

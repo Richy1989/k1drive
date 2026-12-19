@@ -21,7 +21,7 @@ use crate::notifier::{Notice, Notifier};
 use crate::transfer_jobs::{Direction, JobCommand, JobIds, TransferEnd, TransferJobs};
 use crate::tray_icons::TrayDeed;
 use crate::window_view::{
-    self, Presence, APP_REGISTRATION, GOOGLE_DRIVE, GOOGLE_REGISTRATION, ISSUES, MODE_CHOICE, OWN_APPLICATION, REFUSED_ANOTHER_FOLDER,
+    self, Presence, APP_REGISTRATION, GOOGLE_DRIVE, GOOGLE_REGISTRATION, ISSUES, MODE_CHOICE, NEXTCLOUD, OWN_APPLICATION, REFUSED_ANOTHER_FOLDER,
     REFUSED_FOLDER, SIGN_IN, STATUS, TYPED_ANOTHER_FOLDER, TYPED_FOLDER,
 };
 use crate::{folder_choice, issues_view, settings_view, status_view};
@@ -61,6 +61,8 @@ pub enum Action {
     /// Add Google Drive…: the dialog that asks for the app registration, Google's always the
     /// user's own.
     AddGoogleDrive,
+    /// Add Nextcloud…: the dialog that asks for the server's address.
+    AddNextcloud,
     /// Sign In… of the dialog that asks how an account being added syncs, with the mode chosen.
     AddInMode(String),
     /// Try Again on the page of an adding that failed: the same sign-in, asked again.
@@ -770,6 +772,7 @@ impl App {
             Action::AddAccount => self.choose_mode(CloudService::OneDrive, AppRegistration::default()),
             Action::AddWithOwnApplication => self.ask_registration(OWN_APPLICATION),
             Action::AddGoogleDrive => self.ask_registration(GOOGLE_DRIVE),
+            Action::AddNextcloud => self.ask_registration(NEXTCLOUD),
             Action::AddInMode(mode) => {
                 if mode == READ_ONLY || mode == READ_WRITE {
                     match self.dialog.take() {
@@ -801,6 +804,7 @@ impl App {
                     match self.dialog.take() {
                         Some(dialog) if dialog.kind == OWN_APPLICATION => self.choose_mode(CloudService::OneDrive, typed),
                         Some(dialog) if dialog.kind == GOOGLE_DRIVE => self.choose_mode(CloudService::GoogleDrive, typed),
+                        Some(dialog) if dialog.kind == NEXTCLOUD => self.choose_mode(CloudService::Nextcloud, typed),
                         Some(Dialog { kind, account: Some(path), .. }) if kind == APP_REGISTRATION || kind == GOOGLE_REGISTRATION => {
                             self.on_account(&path, &mut commands, |record| record.set_app_registration(&typed));
                         }
@@ -1051,6 +1055,7 @@ impl App {
         match dialog.kind.as_str() {
             OWN_APPLICATION => app_registration::check(typed, None, CloudService::OneDrive),
             GOOGLE_DRIVE => app_registration::check(typed, None, CloudService::GoogleDrive),
+            NEXTCLOUD => app_registration::check(typed, None, CloudService::Nextcloud),
             APP_REGISTRATION | GOOGLE_REGISTRATION => match dialog.account.as_ref().and_then(|path| self.list.record(path.as_str())) {
                 Some(record) => app_registration::check(typed, Some(&record.account.registration), record.account.service),
                 None => app_registration::Check::default(),

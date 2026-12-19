@@ -71,7 +71,7 @@ export struct WindowData {
     // modeChoice (how an account being added syncs), ownApplication (adding a OneDrive with the
     // user's own app registration), appRegistration (changing it), googleDrive (adding a Google
     // Drive, with the app registration it signs in with), googleRegistration (changing that
-    // registration), typedFolder or
+    // registration), nextcloud (adding a Nextcloud, by its server's address), typedFolder or
     // typedAnotherFolder (a folder typed, with no dialog of the desktop), refusedFolder or
     // refusedAnotherFolder (a folder picked that cannot be the account's); or chooseFolder, while
     // the desktop's dialog that picks a folder is open, over the window or on its own, and while
@@ -315,6 +315,7 @@ export struct SignInData {
 export struct RegistrationCheck {
     client-id-problem: string,
     tenant-problem: string,
+    server-problem: string,
     ready: bool,
 }
 
@@ -371,6 +372,12 @@ export global Store {
     pure callback google-registration-check(string, string) -> RegistrationCheck;
     // The client ID typed to add a Google Drive, kept as own-client-id is; never the secret.
     in-out property <string> google-client-id;
+    // Add Nextcloud…: the dialog of its server's address; Next with it; and what is said of the
+    // address as it is typed, which is kept as own-client-id is.
+    callback add-nextcloud();
+    callback server-accepted(string);
+    pure callback server-check(string) -> RegistrationCheck;
+    in-out property <string> server-address;
 
     // Status.
     callback sync-now();

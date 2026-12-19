@@ -33,6 +33,7 @@ fn each_failure_of_a_sign_in_says_what_happened() {
             "Microsoft gave no sign-in code: invalid_client: AADSTS70002",
         ),
         (SignInFailure::DeviceCodeDeclined, "The sign-in was declined."),
+        (SignInFailure::ServerNotAsked { detail: "there is no Nextcloud at this address".into() }, "Could not sign in to Nextcloud: there is no Nextcloud at this address"),
         (SignInFailure::DeviceCodeExpired, "The code expired before the sign-in was finished."),
     ];
     for (failure, sentence) in said {

@@ -510,7 +510,7 @@ fn an_account_is_added_with_an_app_registration_typed_in_its_dialog() {
     assert_eq!(live.calls(), [], "nothing starts before the mode is chosen");
     radio(&window, "Two-way sync").invoke_accessible_default_action();
     click(&window, "Sign In…");
-    let registration = AppRegistration { client_id: OWN.into(), tenant: "consumers".into(), secret: String::new() };
+    let registration = AppRegistration { client_id: OWN.into(), tenant: "consumers".into(), secret: String::new(), ..AppRegistration::default() };
     assert_eq!(
         live.calls(),
         [crate::daemon_connection::Call::Daemon(crate::daemon_connection::DaemonCall::SignIn {
@@ -591,7 +591,7 @@ fn a_google_drive_is_added_with_its_client_id_and_secret() {
     assert!(!labelled(&window, "You can change this later with Two-way sync in Account Settings. Sign In… opens Google's sign-in in your browser.").is_empty());
     radio(&window, "Read-only").invoke_accessible_default_action();
     click(&window, "Sign In…");
-    let registration = AppRegistration { client_id: GOOGLE_CLIENT.into(), tenant: String::new(), secret: "GOCSPX-secret".into() };
+    let registration = AppRegistration { client_id: GOOGLE_CLIENT.into(), tenant: String::new(), secret: "GOCSPX-secret".into(), ..AppRegistration::default() };
     assert_eq!(
         live.calls(),
         [crate::daemon_connection::Call::Daemon(crate::daemon_connection::DaemonCall::SignIn {
@@ -611,6 +611,40 @@ fn a_google_drive_is_added_with_its_client_id_and_secret() {
     live.act(Action::AddGoogleDrive);
     assert_eq!(field(&window, "Client ID").accessible_value().unwrap_or_default(), GOOGLE_CLIENT);
     assert_eq!(field(&window, "Client secret").accessible_value().unwrap_or_default(), "");
+}
+
+/// Add Nextcloud…: the dialog says what is wrong with an address as it is typed; Next asks how the
+/// Nextcloud syncs, and Sign In… signs in at that server. The address is kept for the next try.
+#[test]
+fn a_nextcloud_is_added_by_its_servers_address() {
+    let (window, live) = live(one_account());
+    click(&window, "Add Account");
+    click(&window, "Add Nextcloud…");
+    click(&window, "Next");
+    assert!(labelled(&window, "How should this Nextcloud sync?").is_empty(), "no address, no further");
+    field(&window, "Server address").set_accessible_value("http://cloud.example.org");
+    assert!(!labelled(&window, "The address must begin with https://, so that your password is sent encrypted.").is_empty());
+    field(&window, "Server address").set_accessible_value(" cloud.example.org");
+    click(&window, "Next");
+    assert!(!labelled(&window, "How should this Nextcloud sync?").is_empty());
+    radio(&window, "Read-only").invoke_accessible_default_action();
+    click(&window, "Sign In…");
+    let registration = AppRegistration { server: "cloud.example.org".into(), ..AppRegistration::default() };
+    assert_eq!(
+        live.calls(),
+        [crate::daemon_connection::Call::Daemon(crate::daemon_connection::DaemonCall::SignIn { service: CloudService::Nextcloud, attempt: 1, registration, mode: READ_ONLY.into() })]
+    );
+}
+
+/// A Nextcloud account has no app registration: Account Settings shows none, and no change of one.
+#[test]
+fn a_nextcloud_account_shows_no_app_registration() {
+    let mut app = one_account();
+    app.list.record_mut(PATH).unwrap().account.service = CloudService::Nextcloud;
+    let (window, live) = live(app);
+    live.act(Action::ShowPage("accountSettings".into()));
+    assert!(!labelled(&window, "Two-way sync").is_empty(), "Account Settings is shown");
+    assert!(labelled(&window, "App registration").is_empty());
 }
 
 /// A Google Drive account: the sidebar and the head name its service, Account Settings says its
@@ -838,7 +872,7 @@ fn a_taller_window_leaves_room_under_the_page() {
 
 /// The sidebar lists every account with the state of its sync and its space, the one shown
 /// chosen; a click shows another. Add Account's menu, as KDE's: a click or the arrows, which go round, and Return choose one
-/// of its three lines.
+/// of its four lines.
 #[test]
 fn the_sidebar_lists_the_accounts_and_adds_one_from_its_menu() {
     use slint::platform::Key;
@@ -868,6 +902,11 @@ fn the_sidebar_lists_the_accounts_and_adds_one_from_its_menu() {
     press(&window, Key::UpArrow);
     press(&window, Key::Return);
     open();
+    press(&window, Key::UpArrow);
+    press(&window, Key::UpArrow);
+    press(&window, Key::Return);
+    open();
+    press(&window, Key::DownArrow);
     press(&window, Key::DownArrow);
     press(&window, Key::DownArrow);
     press(&window, Key::DownArrow);
@@ -881,6 +920,7 @@ fn the_sidebar_lists_the_accounts_and_adds_one_from_its_menu() {
             Action::SelectAccount(1),
             Action::AddAccount,
             Action::AddWithOwnApplication,
+            Action::AddNextcloud,
             Action::AddGoogleDrive,
             Action::AddAccount,
             Action::AddWithOwnApplication

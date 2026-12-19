@@ -403,6 +403,42 @@ export component GoogleRegistrationDialog inherits PromptDialog {
     }
 }
 
+// Adding a Nextcloud: the address of the person's own server. They sign in on the server's page.
+export component NextcloudDialog inherits PromptDialog {
+    in-out property <string> address;
+    property <RegistrationCheck> check: Store.server-check(root.address);
+    title: "Add Nextcloud";
+    text: "You sign in on your server's own page and allow K1Drive there. Your server then gives this computer a password of its own, which you can revoke in its settings, under Security.";
+    accept-text: "Next";
+    accept-enabled: root.check.ready;
+    child-first: true;
+    focus-child => {
+        address-field.focus();
+    }
+    accepted => {
+        Store.server-accepted(root.address);
+    }
+    Label {
+        text: "Server address";
+    }
+    address-field := LineEdit {
+        accessible-label: "Server address";
+        text <=> root.address;
+        placeholder-text: "cloud.example.org";
+        init => {
+            self.focus();
+        }
+        accepted => {
+            Store.server-accepted(root.address);
+        }
+    }
+    if root.check.server-problem != "": SmallLabel {
+        text: root.check.server-problem;
+        color: K.negative;
+        wrap: word-wrap;
+    }
+}
+
 // The K1Drive service's log, to see why it stopped, with Copy.
 export component ServiceLogDialog inherits PromptDialog {
     title: "K1Drive Service Log";

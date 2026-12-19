@@ -305,6 +305,9 @@ QString serviceName(const QString &word)
     if (word == QLatin1String("google-drive")) {
         return QStringLiteral("Google Drive");
     }
+    if (word == QLatin1String("nextcloud")) {
+        return QStringLiteral("Nextcloud");
+    }
     return QString();
 }
 

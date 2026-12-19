@@ -31,6 +31,7 @@ impl ForService for SignInFailure {
                     "Timed out waiting for the browser. If Google showed an error page, check the app registration: \
                      its client ID and secret, an OAuth client of type Desktop app made under this Google account."
                 ),
+                CloudService::Nextcloud => write!(f, "Timed out waiting for the sign-in to be approved on the Nextcloud server's page."),
             },
             SignInFailure::Browser { detail } => write!(f, "{detail}"),
             SignInFailure::AccessDenied => write!(f, "Access was denied in the browser."),
@@ -39,6 +40,7 @@ impl ForService for SignInFailure {
             SignInFailure::NoRefreshToken => write!(f, "{company} did not return a refresh token."),
             SignInFailure::Unidentified { detail } => write!(f, "Could not check which account this is ({detail}); try again."),
             SignInFailure::DeviceCodeNotIssued { detail } => write!(f, "{company} gave no sign-in code: {detail}"),
+            SignInFailure::ServerNotAsked { detail } => write!(f, "Could not sign in to Nextcloud: {detail}"),
             SignInFailure::DeviceCodeDeclined => write!(f, "The sign-in was declined."),
             SignInFailure::DeviceCodeExpired => write!(f, "The code expired before the sign-in was finished."),
         }
@@ -130,6 +132,7 @@ impl ForService for AppRegistrationFailure {
                 match service {
                     CloudService::OneDrive => write!(f, "Another organization or another Microsoft account is a different OneDrive")?,
                     CloudService::GoogleDrive => write!(f, "Another Google account is a different Google Drive")?,
+                    CloudService::Nextcloud => write!(f, "Another user or another server is a different Nextcloud drive")?,
                 }
                 write!(f, ": add it as one more, or remove this one and add that one.")
             }
@@ -170,6 +173,8 @@ impl ForService for ModeNote {
                      K1Drive uses it to read only. The access stays with Google until it is removed at \
                      https://myaccount.google.com/connections"
                 ),
+                // Never said: a password is taken to allow what is asked for (`TokenManager::of_password`).
+                CloudService::Nextcloud => write!(f, "this account's password can also change files ({granted}); K1Drive uses it to read only"),
             },
             ModeNote::WritesRefused(refusal) => refusal.say(f, service),
         }

@@ -57,7 +57,16 @@ pub struct TokenResponse {
     pub scope: Option<String>,
 }
 
+/// How long a password is used before it is read from the secret store again.
+const PASSWORD_KEPT: Duration = Duration::from_secs(24 * 60 * 60);
+
 impl TokenResponse {
+    /// A password that stays the same, as a sign-in's tokens: it is what is sent, and what is
+    /// kept to send it again.
+    pub fn of_password(password: String) -> Self {
+        Self { access_token: password.clone(), expires_in: PASSWORD_KEPT.as_secs(), refresh_token: Some(password), scope: None }
+    }
+
     /// What the token is valid for: its `scope`, or `asked` when the response has none.
     pub fn granted(&self, asked: &str) -> String {
         self.scope.clone().unwrap_or_else(|| asked.to_owned())

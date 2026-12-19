@@ -311,6 +311,7 @@ fn bin_text(service: CloudService) -> &'static str {
     match service {
         CloudService::OneDrive => "Moved to OneDrive's recycle bin",
         CloudService::GoogleDrive => "Moved to Google Drive's trash",
+        CloudService::Nextcloud => "Moved to Nextcloud's deleted files",
     }
 }
 

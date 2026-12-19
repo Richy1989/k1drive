@@ -87,6 +87,11 @@ fn each_service_signs_in_at_its_own_addresses_with_its_own_scopes() {
     assert_eq!((google.authorization.as_str(), google.token.as_str()), ("http://127.0.0.1:9/authorize", "http://127.0.0.1:9/token"));
     assert!(google.device_authorization.is_none());
 
+    let server = ServerAddress::parse("https://cloud.example.org/nc").unwrap();
+    let nextcloud = oauth_endpoints(CloudService::Nextcloud, &endpoints.clone().with_server(server), "contoso.com");
+    assert_eq!(nextcloud.token.as_str(), "https://cloud.example.org/nc/");
+    assert_eq!(ServiceEndpoints::real().nextcloud, ServerAddress::nowhere(), "no server but an account's own");
+
     assert_eq!(access_scopes(CloudService::OneDrive).read_write, k1drive_onedrive::sign_in::READ_WRITE_SCOPES);
     assert_eq!(access_scopes(CloudService::GoogleDrive).read_only, k1drive_google_drive::sign_in::READ_ONLY_SCOPE);
     assert_eq!(access_scopes(CloudService::GoogleDrive).read_write, k1drive_google_drive::sign_in::READ_WRITE_SCOPE);

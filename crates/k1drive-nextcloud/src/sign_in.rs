@@ -9,16 +9,22 @@
 //! address to ask at must be of the server the person named, as encrypted as that one is.
 //! What is secret is in no `Debug`.
 //!
+//! The server knows no scopes: the password may do all the person may. What an account asks for
+//! in each mode ([`ACCESS_SCOPES`]) is the program's own rule, which it keeps by sending no
+//! writes for a read-only account.
+//!
 //! **Tested without the rest**, against wiremock:
 // test: an_approved_sign_in_gives_the_app_password
 // test: a_sign_in_led_to_another_server_is_refused
 // test: a_server_that_is_no_nextcloud_is_said_to_be_none
 // test: the_credentials_are_kept_as_one_text
 // test: a_password_is_in_no_debug_output
+// test: a_password_is_never_taken_for_one_that_can_only_read
 
 use std::fmt;
 use std::time::Duration;
 
+use k1drive_oauth::access_scopes::AccessScopes;
 use k1drive_proxy::http_client::HttpClient;
 use reqwest::{Response, StatusCode};
 use serde::de::DeserializeOwned;
@@ -26,6 +32,13 @@ use serde::Deserialize;
 use url::Url;
 
 use crate::server_address::ServerAddress;
+
+const READ: &str = "files:read";
+const READ_WRITE: &str = "files:read files:write";
+
+/// What each mode asks for. No password can only read, so none is ever handed out as one that
+/// does (`is_read_only`).
+pub static ACCESS_SCOPES: AccessScopes = AccessScopes { read_only: READ, read_write: READ_WRITE, grants_writes: |scope| scope == READ_WRITE, is_read_only: |_| false, all_files: None };
 
 /// How often the server is asked whether the person approved.
 pub const ASK_EVERY: Duration = Duration::from_secs(2);

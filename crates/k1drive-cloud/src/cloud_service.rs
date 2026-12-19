@@ -25,34 +25,40 @@ pub enum CloudService {
     /// Google Drive's My Drive, through the Drive API v3.
     #[serde(rename = "google-drive")]
     GoogleDrive,
+    /// The files at a person's Nextcloud server, over WebDAV.
+    #[serde(rename = "nextcloud")]
+    Nextcloud,
 }
 
 impl CloudService {
     /// Every service built in.
-    pub const ALL: [CloudService; 2] = [CloudService::OneDrive, CloudService::GoogleDrive];
+    pub const ALL: [CloudService; 3] = [CloudService::OneDrive, CloudService::GoogleDrive, CloudService::Nextcloud];
 
     /// Its word in `config.toml`, on the bus and on the command line.
     pub fn as_str(self) -> &'static str {
         match self {
             CloudService::OneDrive => "onedrive",
             CloudService::GoogleDrive => "google-drive",
+            CloudService::Nextcloud => "nextcloud",
         }
     }
 
-    /// Its name, as a person reads it: "OneDrive", "Google Drive".
+    /// Its name, as a person reads it: "OneDrive", "Google Drive", "Nextcloud".
     pub fn name(self) -> &'static str {
         match self {
             CloudService::OneDrive => "OneDrive",
             CloudService::GoogleDrive => "Google Drive",
+            CloudService::Nextcloud => "Nextcloud",
         }
     }
 
     /// The company whose accounts sign in to it, as in "a Microsoft account": "Microsoft",
-    /// "Google".
+    /// "Google". Nextcloud is no company's: its accounts are named by it.
     pub fn company(self) -> &'static str {
         match self {
             CloudService::OneDrive => "Microsoft",
             CloudService::GoogleDrive => "Google",
+            CloudService::Nextcloud => "Nextcloud",
         }
     }
 
@@ -66,7 +72,15 @@ impl CloudService {
         match self {
             CloudService::OneDrive => SignInRule { registration: Registration::BuiltInOrOwn, client_secret: Use::NotUsed, tenant: Use::Used, device_code: Use::Used },
             CloudService::GoogleDrive => SignInRule { registration: Registration::OwnOnly, client_secret: Use::Used, tenant: Use::NotUsed, device_code: Use::NotUsed },
+            CloudService::Nextcloud => SignInRule { registration: Registration::NotUsed, client_secret: Use::NotUsed, tenant: Use::NotUsed, device_code: Use::NotUsed },
         }
+    }
+
+    /// Whether an account signs in at a server the person names, which gives it a password of
+    /// its own that stays the same until it is revoked: the service has no app registration, no
+    /// scopes and no tokens that expire.
+    pub fn signs_in_with_password(self) -> bool {
+        self.sign_in_rule().registration == Registration::NotUsed
     }
 }
 
@@ -90,6 +104,8 @@ pub enum Registration {
     BuiltInOrOwn,
     /// Only the person's own.
     OwnOnly,
+    /// None: the service has no app registrations.
+    NotUsed,
 }
 
 /// Whether a part of a sign-in is the service's.

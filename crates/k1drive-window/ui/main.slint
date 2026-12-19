@@ -12,7 +12,7 @@ import { PageHeader } from "page_header.slint";
 import { StatusPage } from "status.slint";
 import { IssuesPage } from "issues.slint";
 import { AccountSettingsPage, SettingsPage, SignInPage } from "settings.slint";
-import { AppRegistrationDialog, FolderDialogSmoke, GoogleRegistrationDialog, ModeChoiceDialog, PromptDialog, RenameDialog, ServiceLogDialog, SignInWaitDialog, TypedFolderDialog } from "dialogs.slint";
+import { AppRegistrationDialog, FolderDialogSmoke, GoogleRegistrationDialog, ModeChoiceDialog, NextcloudDialog, PromptDialog, RenameDialog, ServiceLogDialog, SignInWaitDialog, TypedFolderDialog } from "dialogs.slint";
 
 export { K, Icons, Store, AccountSummary, QuotaLevel, WindowData, CardData, HistoryRow, ServiceData, StatusData, ReasonRow, FileRow, PerFileRow, ConflictRow, IssuesData, AccountSettingsData, AppSettingsData, SignInData, RegistrationCheck }
 
@@ -98,6 +98,9 @@ export component MainWindow inherits Window {
             add-google-drive-requested => {
                 Store.add-google-drive();
             }
+            add-nextcloud-requested => {
+                Store.add-nextcloud();
+            }
         }
         if root.sidebar-fits: VSeparator { }
         VerticalLayout {
@@ -167,6 +170,10 @@ export component MainWindow inherits Window {
             add-google-drive-requested => {
                 root.drawer-open = false;
                 Store.add-google-drive();
+            }
+            add-nextcloud-requested => {
+                root.drawer-open = false;
+                Store.add-nextcloud();
             }
         }
     }
@@ -261,6 +268,12 @@ export component MainWindow inherits Window {
         init => {
             self.client-id = Store.window.registration-client-id;
         }
+        rejected => {
+            Store.close-dialog();
+        }
+    }
+    if Store.window.dialog == "nextcloud": NextcloudDialog {
+        address <=> Store.server-address;
         rejected => {
             Store.close-dialog();
         }

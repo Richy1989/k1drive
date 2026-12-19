@@ -42,6 +42,12 @@ pub fn connect(window: &MainWindow, handler: Rc<dyn Handler>) {
     store.on_add_own_application({ let h = handler.clone(); move || h.act(Action::AddWithOwnApplication) });
     store.on_retry_sign_in({ let h = handler.clone(); move || h.act(Action::RetrySignIn) });
     store.on_add_google_drive({ let h = handler.clone(); move || h.act(Action::AddGoogleDrive) });
+    store.on_add_nextcloud({ let h = handler.clone(); move || h.act(Action::AddNextcloud) });
+    store.on_server_accepted({ let h = handler.clone(); move |address| h.act(Action::RegistrationAccepted(at_server(&address))) });
+    store.on_server_check({
+        let h = handler.clone();
+        move |address| said(h.registration_check(&at_server(&address)))
+    });
     store.on_registration_accepted({
         let h = handler.clone();
         move |client_id, tenant| h.act(Action::RegistrationAccepted(microsofts(&client_id, &tenant)))
@@ -113,17 +119,22 @@ pub fn connect(window: &MainWindow, handler: Rc<dyn Handler>) {
 
 /// An app registration of Microsoft's as typed: its client ID and its tenant.
 fn microsofts(client_id: &str, tenant: &str) -> AppRegistration {
-    AppRegistration { client_id: client_id.to_owned(), tenant: tenant.to_owned(), secret: String::new() }
+    AppRegistration { client_id: client_id.to_owned(), tenant: tenant.to_owned(), secret: String::new(), ..AppRegistration::default() }
 }
 
 /// An app registration of Google's as typed: its client ID and its client secret.
 fn googles(client_id: &str, secret: &str) -> AppRegistration {
-    AppRegistration { client_id: client_id.to_owned(), tenant: String::new(), secret: secret.to_owned() }
+    AppRegistration { client_id: client_id.to_owned(), tenant: String::new(), secret: secret.to_owned(), ..AppRegistration::default() }
+}
+
+/// The person's own server as typed.
+fn at_server(address: &str) -> AppRegistration {
+    AppRegistration { server: address.to_owned(), ..AppRegistration::default() }
 }
 
 /// What the dialog of an app registration says, as the window's `Store` takes it.
 fn said(check: app_registration::Check) -> RegistrationCheck {
-    RegistrationCheck { client_id_problem: check.client_id_problem.into(), tenant_problem: check.tenant_problem.into(), ready: check.ready }
+    RegistrationCheck { client_id_problem: check.client_id_problem.into(), tenant_problem: check.tenant_problem.into(), server_problem: check.server_problem.into(), ready: check.ready }
 }
 
 #[cfg(test)]

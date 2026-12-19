@@ -129,7 +129,7 @@ fn cancel_asks_the_daemon_and_a_failed_cancel_ends_the_adding() {
 #[test]
 fn a_failed_sign_in_keeps_its_request_until_cleared() {
     let mut list = running(&[]);
-    let registration = AppRegistration { client_id: "1234".into(), tenant: "organizations".into(), secret: String::new() };
+    let registration = AppRegistration { client_id: "1234".into(), tenant: "organizations".into(), secret: String::new(), ..AppRegistration::default() };
     list.add_account(CloudService::OneDrive, &registration, READ_ONLY);
     list.apply_daemon(DaemonEvent::SignInStarted { attempt: 1, answer: Err("no listener".into()) });
     let request = SignInRequest { service: CloudService::OneDrive, registration, mode: READ_ONLY.into() };

@@ -113,7 +113,7 @@ fn a_sign_in_a_service_of_another_build_refuses_says_to_restart_it() {
 #[test]
 fn own_application_is_a_client_id_of_the_users() {
     assert!(!SignInWait::new(1, SignInRequest::default()).own_application());
-    let request = SignInRequest { service: CloudService::OneDrive, registration: AppRegistration { client_id: "1234".into(), tenant: String::new(), secret: String::new() }, mode: "read-only".into() };
+    let request = SignInRequest { service: CloudService::OneDrive, registration: AppRegistration { client_id: "1234".into(), tenant: String::new(), secret: String::new(), ..AppRegistration::default() }, mode: "read-only".into() };
     assert!(SignInWait::new(1, request).own_application());
 }
 

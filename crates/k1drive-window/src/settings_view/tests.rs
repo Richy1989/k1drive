@@ -152,7 +152,7 @@ fn the_app_registration_and_its_change() {
     assert_eq!(data.registration, "K1Drive's own");
     assert!(data.change_registration_enabled);
 
-    let own = AppRegistration { client_id: "0f8fad5b-d9cb-469f-a165-70867728950e".into(), tenant: String::new(), secret: String::new() };
+    let own = AppRegistration { client_id: "0f8fad5b-d9cb-469f-a165-70867728950e".into(), tenant: String::new(), secret: String::new(), ..AppRegistration::default() };
     list.record_mut(PATH).unwrap().set_app_registration(&own);
     let data = account_settings(&list, list.record(PATH), "/home/u");
     assert!(!data.change_registration_enabled && !data.two_way_enabled);

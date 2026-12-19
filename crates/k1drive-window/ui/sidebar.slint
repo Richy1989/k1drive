@@ -227,12 +227,13 @@ component MenuRow inherits Rectangle {
 }
 
 // Add Account: a menu of the ways to add an account: a OneDrive with K1Drive's app
-// registration or with the user's own, and a Google Drive, always with the user's own.
+// registration or with the user's own, a Google Drive, always with the user's own, and a Nextcloud, at the user's own server.
 component AddAccountEntry inherits Rectangle {
     in property <bool> selected;
     callback add-requested();
     callback add-own-application-requested();
     callback add-google-drive-requested();
+    callback add-nextcloud-requested();
     // An account coming or going closes the menu.
     property <int> count: Store.accounts.length;
     changed count => {
@@ -268,18 +269,18 @@ component AddAccountEntry inherits Rectangle {
             // The keys while the menu is open: the arrows go through its lines, round, Return and
             // Space choose, Escape closes; Tab stays in it.
             keys := FocusScope {
-                // The line reached: 0, 1 or 2; none at first.
+                // The line reached: 0 to 3; none at first.
                 property <int> highlighted: -1;
                 init => {
                     self.focus();
                 }
                 key-pressed(event) => {
                     if event.text == Key.DownArrow {
-                        self.highlighted = self.highlighted < 0 ? 0 : Math.mod(self.highlighted + 1, 3);
+                        self.highlighted = self.highlighted < 0 ? 0 : Math.mod(self.highlighted + 1, 4);
                         return accept;
                     }
                     if event.text == Key.UpArrow {
-                        self.highlighted = self.highlighted < 0 ? 2 : Math.mod(self.highlighted + 2, 3);
+                        self.highlighted = self.highlighted < 0 ? 3 : Math.mod(self.highlighted + 3, 4);
                         return accept;
                     }
                     if event.text == Key.Return || event.text == " " {
@@ -292,6 +293,9 @@ component AddAccountEntry inherits Rectangle {
                         } else if self.highlighted == 2 {
                             menu.close();
                             root.add-google-drive-requested();
+                        } else if self.highlighted == 3 {
+                            menu.close();
+                            root.add-nextcloud-requested();
                         }
                         return accept;
                     }
@@ -342,6 +346,18 @@ component AddAccountEntry inherits Rectangle {
                             root.add-google-drive-requested();
                         }
                     }
+                    MenuRow {
+                        icon: "person_add";
+                        label: "Add Nextcloud…";
+                        highlighted: keys.highlighted == 3;
+                        hovered => {
+                            keys.highlighted = 3;
+                        }
+                        activated => {
+                            menu.close();
+                            root.add-nextcloud-requested();
+                        }
+                    }
                 }
             }
         }
@@ -363,6 +379,7 @@ export component Sidebar inherits Rectangle {
     callback add-requested();
     callback add-own-application-requested();
     callback add-google-drive-requested();
+    callback add-nextcloud-requested();
     property <bool> account-page: root.page == "status" || root.page == "issues" || root.page == "accountSettings";
     background: K.window;
     VerticalLayout {
@@ -400,6 +417,9 @@ export component Sidebar inherits Rectangle {
                     }
                     add-google-drive-requested => {
                         root.add-google-drive-requested();
+                    }
+                    add-nextcloud-requested => {
+                        root.add-nextcloud-requested();
                     }
                 }
             }

@@ -54,6 +54,11 @@ impl ServerAddress {
         Ok(Self(url))
     }
 
+    /// An address no server has (RFC 2606): an account's whose own cannot be read.
+    pub fn nowhere() -> Self {
+        Self(Url::parse("https://nextcloud.invalid/").expect("an address"))
+    }
+
     pub fn as_url(&self) -> &Url {
         &self.0
     }

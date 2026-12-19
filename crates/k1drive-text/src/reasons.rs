@@ -111,7 +111,7 @@ const GOOGLE_DRIVE: &[ReasonText] = &[
 /// The entries of `service` that differ from [`REASONS`].
 pub fn own(service: CloudService) -> &'static [ReasonText] {
     match service {
-        CloudService::OneDrive => &[],
+        CloudService::OneDrive | CloudService::Nextcloud => &[],
         CloudService::GoogleDrive => GOOGLE_DRIVE,
     }
 }

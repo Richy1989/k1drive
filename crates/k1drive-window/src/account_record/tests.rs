@@ -532,7 +532,7 @@ fn files_moving_keep_the_order_they_were_first_seen_in() {
 const OWN: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
 
 fn own() -> AppRegistration {
-    AppRegistration { client_id: OWN.into(), tenant: "contoso.onmicrosoft.com".into(), secret: String::new() }
+    AppRegistration { client_id: OWN.into(), tenant: "contoso.onmicrosoft.com".into(), secret: String::new(), ..AppRegistration::default() }
 }
 
 /// Asks for a change of app registration to `to`, and answers it with `url`.
@@ -564,7 +564,7 @@ fn a_change_of_app_registration_waits_for_its_sign_in() {
 
     // Refused in the browser: LastError says why, and the registration stays. Asked for, it is
     // under way before its answer comes; trimmed, as the daemon trims it.
-    let typed = AppRegistration { client_id: format!(" {OWN}"), tenant: "contoso.onmicrosoft.com ".into(), secret: String::new() };
+    let typed = AppRegistration { client_id: format!(" {OWN}"), tenant: "contoso.onmicrosoft.com ".into(), secret: String::new(), ..AppRegistration::default() };
     let effects = record.set_app_registration(&typed);
     assert_eq!(
         effects.calls,
@@ -613,7 +613,7 @@ fn a_change_of_app_registration_waits_for_its_sign_in() {
     // The registration it has already: no sign-in. A refused call says so.
     assert_eq!(change(&mut record, &own(), Ok("")), Effects::default());
     assert!(!record.changing_registration());
-    change(&mut record, &AppRegistration { client_id: "bad".into(), tenant: String::new(), secret: String::new() }, Err("invalid client ID"));
+    change(&mut record, &AppRegistration { client_id: "bad".into(), tenant: String::new(), secret: String::new(), ..AppRegistration::default() }, Err("invalid client ID"));
     assert!(!record.changing_registration());
     assert_eq!(record.account_error, "The app registration was not changed: invalid client ID");
 }
@@ -727,7 +727,7 @@ fn a_google_drive_accounts_change_to_another_secret_ends_when_the_changes_rise()
     record.account.service = CloudService::GoogleDrive;
     record.account.registration.client_id = "1-x.apps.googleusercontent.com".into();
     record.account.registration_changes = 4;
-    let to = AppRegistration { client_id: "1-x.apps.googleusercontent.com".into(), tenant: String::new(), secret: "GOCSPX-new".into() };
+    let to = AppRegistration { client_id: "1-x.apps.googleusercontent.com".into(), tenant: String::new(), secret: "GOCSPX-new".into(), ..AppRegistration::default() };
     let call = match record.set_app_registration(&to).calls.as_slice() {
         [AccountCall::SetAppRegistrationWithSecret { call, .. }] => *call,
         calls => panic!("{calls:?}"),

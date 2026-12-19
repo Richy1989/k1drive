@@ -50,9 +50,9 @@ pub(crate) async fn account(daemon: &Daemon, option: Option<&str>, command: Acco
                 eprintln!("{}", warning_text(&trouble));
             }
         }
-        AccountCmd::Add { mode, service, client_id, tenant, device_code } => {
+        AccountCmd::Add { mode, service, server, client_id, tenant, device_code } => {
             let service = CloudService::from_word(&service).context("a service --service does not take")?;
-            return super::add::add(daemon, &mode, service, client_id.as_deref(), tenant.as_deref(), device_code).await;
+            return super::add::add(daemon, &mode, service, server.as_deref(), client_id.as_deref(), tenant.as_deref(), device_code).await;
         }
         AccountCmd::Rename { named, label } => {
             let accounts = daemon.accounts().await?;

@@ -68,7 +68,8 @@ pub enum DaemonCall {
     /// `GetAll` of `Accounts`.
     Fetch,
     /// `SignIn` with `registration` in `mode`, for the adding numbered `attempt`; for a
-    /// `service` whose app registration has a secret, `SignInToService`.
+    /// `service` whose app registration has a secret, `SignInToService`, and at the person's own
+    /// server `SignInToServer`.
     SignIn { attempt: u64, service: CloudService, registration: AppRegistration, mode: String },
     CancelSignIn { number: u32 },
     SetPauseOnMetered(bool),
@@ -145,7 +146,9 @@ impl DaemonCall {
                 answer: text(
                     async {
                         let manager = manager(limited).await?;
-                        if app_registration::has_secret(service) {
+                        if service.signs_in_with_password() {
+                            manager.sign_in_to_server(service.as_str(), &registration.server, &mode).await
+                        } else if app_registration::has_secret(service) {
                             manager.sign_in_to_service(service.as_str(), &registration.client_id, &registration.secret, &mode).await
                         } else {
                             manager.sign_in(&registration.client_id, &registration.tenant, &mode).await

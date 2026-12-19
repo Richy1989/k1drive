@@ -65,6 +65,7 @@ impl fmt::Display for AccountHold {
                 "a Google Drive account signs in with the client ID of an OAuth client of Google's, ending in \
                  .apps.googleusercontent.com, and no tenant"
             ),
+            AccountHold::NoServerAddress => write!(f, "a Nextcloud account needs its server's address, beginning with https://, in `server`"),
             AccountHold::SameRoot { other } => write!(f, "its folder has the root id of the folder of {other:?}"),
             AccountHold::NestedFolder { folder, other, other_folder } => write!(
                 f,

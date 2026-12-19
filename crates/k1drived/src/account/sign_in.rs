@@ -47,12 +47,19 @@ pub(crate) struct NewAccountRegistration {
     pub(crate) service: CloudService,
     pub(crate) registration: AppRegistration,
     pub(crate) client_secret: Option<String>,
+    /// The person's own server, where the service has one: a Nextcloud account's.
+    pub(crate) server: Option<crate::cloud_service::ServerAddress>,
 }
 
 impl NewAccountRegistration {
     /// A OneDrive account's: `Accounts.SignIn`'s.
     pub(crate) fn onedrive(registration: AppRegistration) -> Self {
-        Self { service: CloudService::OneDrive, registration, client_secret: None }
+        Self { service: CloudService::OneDrive, registration, client_secret: None, server: None }
+    }
+
+    /// An account at the Nextcloud server `server`: `Accounts.SignInToServer`'s.
+    pub(crate) fn nextcloud(server: crate::cloud_service::ServerAddress) -> Self {
+        Self { service: CloudService::Nextcloud, registration: AppRegistration::BuiltIn, client_secret: None, server: Some(server) }
     }
 }
 
@@ -72,6 +79,7 @@ pub(crate) fn own_registration(service: &str, client_id: &str, client_secret: &s
     };
     match service {
         CloudService::OneDrive => Err("a OneDrive account is added with Accounts.SignIn, and its app registration changed with Account.SetAppRegistration".into()),
+        CloudService::Nextcloud => Err("a Nextcloud account is added with Accounts.SignInToServer".into()),
         CloudService::GoogleDrive => {
             let (client_id, client_secret) = k1drive_dbus::app_registration::check_google_registration(client_id, client_secret).map_err(|problems| {
                 match problems[0] {
@@ -81,7 +89,7 @@ pub(crate) fn own_registration(service: &str, client_id: &str, client_secret: &s
                 .to_owned()
             })?;
             let registration = AppRegistration::Own { client_id: client_id.to_owned(), tenant: crate::config::Tenant::Common };
-            Ok(NewAccountRegistration { service, registration, client_secret: Some(client_secret.to_owned()) })
+            Ok(NewAccountRegistration { service, registration, client_secret: Some(client_secret.to_owned()), server: None })
         }
     }
 }
@@ -90,7 +98,7 @@ pub(crate) fn own_registration(service: &str, client_id: &str, client_secret: &s
 /// and the account it allows, in one change of `config` — so one `ConfigStore` update, as
 /// [`AccountService::claim`] is: when no other account has `drive`, a new account after
 /// every other, under a fresh id, with the drive, the `email` as its `login_hint`, the service
-/// and the app registration it signed in with (`new`), the `mode` chosen for it, and its label
+/// and the app registration or the server it signed in with (`new`), the `mode` chosen for it, and its label
 /// ([`crate::config::signed_in_label`]). `Err` says why the sign-in is refused, and nothing was added.
 pub fn claim_new(
     config: &mut Config,
@@ -108,6 +116,9 @@ pub fn claim_new(
     account.mode = mode;
     account.service = new.service;
     account.set_app_registration(&new.registration);
+    if let Some(server) = &new.server {
+        account.server = server.as_url().to_string();
+    }
     if let Some(email) = email.filter(|email| !email.is_empty()) {
         account.login_hint = email.to_owned();
     }
@@ -214,9 +225,15 @@ impl AccountService {
         Ok(told)
     }
 
-    /// An attempt in the browser with `oauth`, and the URL to open ([`authorize_url`](Self::authorize_url)).
+    /// An attempt in the browser with `oauth`, and the URL to open ([`authorize_url`](Self::authorize_url)),
+    /// or the page of the person's own server.
     #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(super) async fn start_in_browser(&self, oauth: OAuthClient) -> Result<(Attempt, String), SignInFailure> {
+        if self.service.signs_in_with_password() {
+            let attempt = attempt::ServerAttempt::begin(oauth, &self.endpoints, &self.http).await?;
+            let page = attempt.page();
+            return Ok((attempt.into(), page));
+        }
         let browser = BrowserAttempt::bind(oauth, self.service).await?;
         let url = self.authorize_url(&browser);
         Ok((browser.into(), url))
@@ -465,7 +482,8 @@ impl AccountService {
     }
 
     /// Records `drive` as this account's when it has none yet; the drive recorded.
-    fn record_drive(&self, drive: &DriveId) -> Result<DriveId, String> {
+    #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
+    pub(super) fn record_drive(&self, drive: &DriveId) -> Result<DriveId, String> {
         let recorded = self.config.record_drive(&self.id, drive).map_err(|e| e.to_string())?;
         if recorded != *drive {
             tracing::warn!(

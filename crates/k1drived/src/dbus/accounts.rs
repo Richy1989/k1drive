@@ -127,6 +127,20 @@ impl Accounts {
         Ok(self.manager.sign_in_to_service(connection, service, client_id, client_secret, mode).await?)
     }
 
+    /// [`sign_in`](Self::sign_in) for a new account of `service`, `nextcloud`, at the person's own
+    /// server `address`: the sign-in's number and the server's page to open.
+    #[zbus(out_args("sign_in", "url"))]
+    async fn sign_in_to_server(
+        &self,
+        service: &str,
+        address: &str,
+        mode: &str,
+        #[zbus(connection)] connection: &Connection,
+    ) -> Result<(u32, String), Fault> {
+        let mode = read_mode(mode)?;
+        Ok(self.manager.sign_in_to_server(connection, service, address, mode).await?)
+    }
+
     /// [`sign_in`](Self::sign_in) with a device code: the sign-in's number, the code to enter,
     /// where, and how many seconds it works for. It ends as `sign_in`'s does.
     #[zbus(out_args("sign_in", "user_code", "verification_uri", "expires_in"))]

@@ -87,7 +87,48 @@ impl AccountService {
         if snapshot.mode == Mode::ReadWrite {
             return Ok(None);
         }
+        if self.service.signs_in_with_password() {
+            return self.allow_writes_with_password().await.map(|()| None);
+        }
         self.begin_grant_request(GrantRequest::Writes, snapshot, start).await.map(Some)
+    }
+
+    /// The switch to read-write of an account that signs in with a password: it may do all the
+    /// person may already, so there is nothing to sign in for. Taken, as every switch is, only
+    /// for the account's own drive, which the service is asked for now.
+    async fn allow_writes_with_password(&self) -> Result<(), ModeError> {
+        let failed = |why: String| ModeError::Failed(format!("cannot switch to read-write now: {why}"));
+        let password = self.tokens.access_token().await.map_err(|e| failed(e.to_string()))?;
+        let drive = self.drive.read_drive_id().await.map_err(|e| failed(e.to_string()))?;
+        self.record_drive(&drive).map_err(failed)?;
+        let _session = self.session.lock().await;
+        if self.is_retired() || self.state.get().state != SignInState::SignedIn {
+            return Err(GrantRequest::Writes.not_signed_in());
+        }
+        let (asked, who) = (self.scopes().read_write, self.who());
+        // Under the refresh lock, for the reason `commit_grant_request` gives.
+        self.tokens
+            .commit_as(&k1drive_oauth::oauth_client::TokenResponse::of_password(password), asked, || {
+                self.record_granted(asked, asked);
+                self.record_live_drive(drive.as_str());
+                let written = self.config.update(|config| match grant_request::grant_refusal(config, &self.id, &drive, &who) {
+                    Some(why) => Err(why),
+                    None => {
+                        config.account_mut(&self.id).expect("checked above").mode = Mode::ReadWrite;
+                        Ok(())
+                    }
+                });
+                self.update_with_mode(|s| {
+                    if written.is_ok() {
+                        s.clear_error();
+                    }
+                });
+                written
+            })
+            .await
+            .map_err(|failure| ModeError::Failed(AccountTrouble::Grant { request: GrantRequest::Writes, failure }.said(self.service).to_string()))?;
+        tracing::info!("the account {:?} is read-write now", self.id);
+        Ok(())
     }
 
     /// Keeps the user's wish for read-only until nothing is unsent: written to

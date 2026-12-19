@@ -190,6 +190,10 @@ pub struct AccountConfig {
     /// beside `client_id`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub(crate) tenant: String,
+    /// The address of the account's server, as [`ServerAddress`](crate::cloud_service::ServerAddress)
+    /// reads it: a Nextcloud account's alone.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(crate) server: String,
     /// The account's registered folder; `None` when it has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) root: Option<RootConfig>,
@@ -235,6 +239,7 @@ impl AccountConfig {
             login_hint: String::new(),
             client_id: String::new(),
             tenant: String::new(),
+            server: String::new(),
             root: None,
             ignore: None,
             machine_name: String::new(),
@@ -253,14 +258,21 @@ impl AccountConfig {
 
     /// Whether its app registration is one its service signs in with: a OneDrive account's
     /// is any ([`AppRegistration::read`] takes every pair); a Google Drive account's is a
-    /// client ID of Google's, with no tenant (`docs/design/google-drive.md` §7.2).
+    /// client ID of Google's, with no tenant (`docs/design/google-drive.md` §7.2). A Nextcloud
+    /// account has none; what it needs is its server's address.
     pub(crate) fn registration_fits_service(&self) -> bool {
         match self.service {
             crate::cloud_service::CloudService::OneDrive => true,
             crate::cloud_service::CloudService::GoogleDrive => {
                 self.tenant.trim().is_empty() && k1drive_dbus::app_registration::check_google_registration(&self.client_id, "-").is_ok()
             }
+            crate::cloud_service::CloudService::Nextcloud => self.server_address().is_some(),
         }
+    }
+
+    /// The address of the account's server, where it has one that can be one.
+    pub(crate) fn server_address(&self) -> Option<crate::cloud_service::ServerAddress> {
+        crate::cloud_service::ServerAddress::parse(&self.server).ok()
     }
 
     /// The account signs in with `registration` from now on: both keys written, or both gone
@@ -563,7 +575,7 @@ impl Config {
     /// with the reason when the account is *held*. An account is held when its id is not
     /// an account id (it would not fit an object path or a file path), when its app
     /// registration is not one of its service's (a Google Drive account's needs a client ID of
-    /// Google's, and takes no tenant), or when it repeats
+    /// Google's, and takes no tenant), when a Nextcloud account has no server's address, or when it repeats
     /// an earlier account's id, label (whatever the case) or drive, or its folder has an
     /// earlier folder's root id, or is, is inside or contains an earlier folder. One held
     /// for its id is not loaded at all; any other is loaded, but its folder is not brought
@@ -577,7 +589,10 @@ impl Config {
                     return Some(AccountHold::BadId { id: account.id.clone() });
                 }
                 if !account.registration_fits_service() {
-                    return Some(AccountHold::NotGoogleRegistration);
+                    return Some(match account.service {
+                        crate::cloud_service::CloudService::Nextcloud => AccountHold::NoServerAddress,
+                        _ => AccountHold::NotGoogleRegistration,
+                    });
                 }
                 self.accounts[..i].iter().find_map(|earlier| conflict(earlier, account))
             })

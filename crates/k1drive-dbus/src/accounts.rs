@@ -58,6 +58,11 @@ pub trait Accounts {
     /// keeps: the secret in the secret store. Refused `InvalidArgs` for a service that is not
     /// one, `onedrive`, a client ID that is not Google's, an empty secret and any other mode.
     fn sign_in_to_service(&self, service: &str, client_id: &str, client_secret: &str, mode: &str) -> zbus::Result<(u32, String)>;
+    /// [`sign_in`](Self::sign_in) for a new account of `service`, `nextcloud`, at the person's own
+    /// server `address`: its number and the server's page, where they approve it. The account
+    /// keeps the address. Refused `InvalidArgs` for any other service, an address that cannot be
+    /// one or is not encrypted, and any other mode; `Failed` when the server begins no sign-in.
+    fn sign_in_to_server(&self, service: &str, address: &str, mode: &str) -> zbus::Result<(u32, String)>;
     /// Cancels the sign-in `sign_in`: `true` when this call ended it, and `cancelled`
     /// follows. `false` for a number that is not under way, which includes a sign-in whose
     /// account is being made at that moment: its own `SignInFinished` says how it ended.

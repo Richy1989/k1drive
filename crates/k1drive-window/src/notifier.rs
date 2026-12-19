@@ -110,6 +110,7 @@ fn space_place(service: CloudService) -> &'static str {
     match service {
         CloudService::OneDrive => "OneDrive",
         CloudService::GoogleDrive => "the Google account's storage",
+        CloudService::Nextcloud => "Nextcloud",
     }
 }
 

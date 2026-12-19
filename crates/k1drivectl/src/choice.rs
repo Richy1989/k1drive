@@ -78,17 +78,17 @@ impl std::fmt::Display for NoChoice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             NoChoice::NoAccountYet => {
-                write!(f, "No account yet: `k1drivectl account add` signs in to OneDrive or Google Drive and adds one")
+                write!(f, "No account yet: `k1drivectl account add` signs in to OneDrive, Google Drive or Nextcloud and adds one")
             }
             NoChoice::Unknown { wanted, source: Source::Environment, labels } if labels.is_empty() => write!(
                 f,
                 "{ACCOUNT_VARIABLE} names the account {wanted:?}, and there are no accounts yet. \
-                 `k1drivectl account add` signs in to OneDrive or Google Drive and adds one, named by its email"
+                 `k1drivectl account add` signs in to OneDrive, Google Drive or Nextcloud and adds one, named by its email"
             ),
             NoChoice::Unknown { wanted, labels, .. } if labels.is_empty() => write!(
                 f,
                 "there is no account {wanted:?}: there are no accounts yet. `k1drivectl account add` signs \
-                 in to OneDrive or Google Drive and adds one"
+                 in to OneDrive, Google Drive or Nextcloud and adds one"
             ),
             NoChoice::Unknown { wanted, source: Source::Environment, labels } => write!(
                 f,

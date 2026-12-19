@@ -26,13 +26,14 @@ type End = (String, String);
 /// `Accounts.SignIn`, or `Accounts.SignInWithDeviceCode` with `device_code`, with the app
 /// registration `client_id` at `tenant`, K1Drive's own without them; for Google Drive,
 /// `Accounts.SignInToService` with the client `client_id` and its secret, read here
-/// ([`read_hidden_line`]). The daemon makes the account only once the sign-in has succeeded,
+/// ([`read_hidden_line`]); for Nextcloud, `Accounts.SignInToServer` at `server`. The daemon makes the account only once the sign-in has succeeded,
 /// names it by its email, and says how the sign-in ended in `SignInFinished`; a sign-in that
 /// did not succeed made nothing.
 pub(crate) async fn add(
     daemon: &Daemon,
     mode: &str,
     service: CloudService,
+    server: Option<&str>,
     client_id: Option<&str>,
     tenant: Option<&str>,
     device_code: bool,
@@ -41,6 +42,7 @@ pub(crate) async fn add(
     if service == CloudService::GoogleDrive {
         check_google_asked(client_id.unwrap_or_default(), tenant.unwrap_or_default(), device_code)?;
     }
+    let server = check_server_asked(service, server, client_id.is_some() || device_code)?;
     // An unreadable configuration first: a sign-in would be refused for it too.
     let accounts = daemon.accounts().await?;
     daemon.check_loaded(&accounts).await?;
@@ -52,7 +54,11 @@ pub(crate) async fn add(
     let (client_id, tenant) = (client_id.unwrap_or_default(), tenant.unwrap_or_default());
     let explain = |e: zbus::Error| anyhow!(explain_account_error(AccountAction::Add, &e));
     let company = service.company();
-    let (sign_in, wait) = if service == CloudService::GoogleDrive {
+    let (sign_in, wait) = if let Some(server) = server {
+        let (sign_in, url) = daemon.manager.sign_in_to_server(service.as_str(), server, mode).await.map_err(explain)?;
+        print!("{}", sign_in_page_text(&url, company));
+        (sign_in, SIGN_IN_WAIT)
+    } else if service == CloudService::GoogleDrive {
         let secret = read_hidden_line("The client secret of the app registration: ", "the client secret")?;
         let (sign_in, url) = daemon.manager.sign_in_to_service(service.as_str(), client_id, &secret, mode).await.map_err(explain)?;
         print!("{}", sign_in_page_text(&url, company));
@@ -127,6 +133,18 @@ async fn wait_for_end(finished: &mut SignInFinishedStream, owners: &mut NameOwne
         biased;
         end = own_end(finished, sign_in) => end?.ok_or_else(stopped),
         _ = owners.next() => Err(stopped()),
+    }
+}
+
+/// The server an account of `service` signs in at, `None` for a service that has no servers of the
+/// person's own. Refused: a Nextcloud account with no server or with Microsoft's and Google's
+/// options (`has_others`), and any other account with one.
+fn check_server_asked(service: CloudService, server: Option<&str>, has_others: bool) -> anyhow::Result<Option<&str>> {
+    match (service.signs_in_with_password(), server) {
+        (true, None) => bail!("give the address of the Nextcloud server with --server"),
+        (true, Some(_)) if has_others => bail!("a Nextcloud account has no app registration and no device code: leave --client-id and --device-code out"),
+        (false, Some(_)) => bail!("--server is Nextcloud's: add --service nextcloud"),
+        (_, server) => Ok(server),
     }
 }
 

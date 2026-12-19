@@ -65,6 +65,25 @@
       <arg name="sign_in" type="u" direction="out"/>
       <arg name="url" type="s" direction="out"/>
     </method>
+    <!-- SignIn for a new account of a service whose servers are the person's
+         own: "nextcloud", at address, "https://cloud.example.org" or with no
+         scheme, which is https. The URL is a page of that server, where the
+         person signs in and approves K1Drive; the server then gives the
+         daemon a password made for it, kept in the secret store as a refresh
+         token is, and in no property and no log. The address is kept in
+         config.toml. It is SignIn in everything else: the sign-in's number,
+         one at a time with SignIn's, CancelSignIn and SignInFinished.
+         Refused, with nothing started: InvalidArgs for any other service, an
+         address that is none or not encrypted, and any other mode; Failed as
+         SignIn, and when the server does not answer, is no Nextcloud or sends
+         the sign-in to another address. -->
+    <method name="SignInToServer">
+      <arg name="service" type="s" direction="in"/>
+      <arg name="address" type="s" direction="in"/>
+      <arg name="mode" type="s" direction="in"/>
+      <arg name="sign_in" type="u" direction="out"/>
+      <arg name="url" type="s" direction="out"/>
+    </method>
     <!-- SignIn with a device code (OAuth 2.0 device authorization grant),
          for a computer reached over SSH or with no browser: the person
          enters user_code at verification_uri on any device and signs in

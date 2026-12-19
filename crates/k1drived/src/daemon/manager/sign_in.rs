@@ -1,5 +1,5 @@
-//! `Accounts.SignIn` and `Accounts.SignInWithDeviceCode`: a sign-in for a new account, in the
-//! browser or with a device code. It belongs to no account: the manager runs it, and until it
+//! `Accounts.SignIn`, `Accounts.SignInWithDeviceCode` and `Accounts.SignInToServer`: a sign-in for
+//! a new account, in the browser, with a device code or at the person's own server. It belongs to no account: the manager runs it, and until it
 //! has succeeded and its drive is known not to be another account's, nothing exists for it —
 //! no id, no entry in `config.toml`, no directory, no stored token, no object on the bus.
 //! Then the account is made, already signed in. One at a time, whichever way; each has a
@@ -18,8 +18,8 @@ use zbus::Connection;
 use super::unowned_tokens::STORE_ANSWER;
 use super::{follow_mode, remove_account_dir, Account, AccountManager, ManagerError};
 use crate::account::account_trouble::SignInFailure;
-use crate::account::attempt::{self, Attempt, BrowserAttempt, DeviceCodeAttempt, SignedIn, UserCode};
-use crate::cloud_service::ForService;
+use crate::account::attempt::{self, Attempt, BrowserAttempt, DeviceCodeAttempt, ServerAttempt, SignedIn, UserCode};
+use crate::cloud_service::{CloudService, ForService, ServerAddress};
 use crate::account::{claim_new, new_account_access, own_registration, signed_in_sentence, NewAccountAccess, NewAccountRegistration, Refused};
 use crate::account::secret::{Missing, SecretId};
 use crate::config::{AccountId, AppRegistration, Mode};
@@ -94,6 +94,24 @@ impl AccountManager {
         self.sign_in_in_browser(connection, new, mode).await
     }
 
+    /// `Accounts.SignInToServer`: [`sign_in`](Self::sign_in) for a new account of `service` at the
+    /// person's own server, `address`: the URL is the server's page, where they approve it.
+    /// Refused `InvalidArgs` for a service that has no such servers and an address that cannot be
+    /// one.
+    pub(crate) async fn sign_in_to_server(self: &Arc<Self>, connection: &Connection, service: &str, address: &str, mode: Mode) -> Result<(u32, String), ManagerError> {
+        if !CloudService::from_word(service).is_some_and(CloudService::signs_in_with_password) {
+            return Err(ManagerError::InvalidArgs(format!("{service:?} is no cloud service with servers of the person's own")));
+        }
+        let server = ServerAddress::parse(address).map_err(|e| ManagerError::InvalidArgs(e.to_string()))?;
+        let (endpoints, http) = (self.options.endpoints.clone().with_server(server.clone()), self.http.clone());
+        let start = async move |oauth| {
+            let attempt = ServerAttempt::begin(oauth, &endpoints, &http).await?;
+            let page = attempt.page();
+            Ok((Attempt::from(attempt), page))
+        };
+        self.start_sign_in(connection, NewAccountRegistration::nextcloud(server), mode, start).await
+    }
+
     /// A sign-in in the browser for a new account with `new`: the service's account picker.
     async fn sign_in_in_browser(self: &Arc<Self>, connection: &Connection, new: NewAccountRegistration, mode: Mode) -> Result<(u32, String), ManagerError> {
         let service = new.service;
@@ -146,9 +164,12 @@ impl AccountManager {
         if *self.secret_store_awaited.borrow() == Some(Missing::Store) {
             return Err(ManagerError::Failed(crate::account::WAITING_FOR_SECRET_SERVICE.into()));
         }
-        let (endpoints, http) = (self.options.endpoints.clone(), self.http.clone());
+        let (mut endpoints, http) = (self.options.endpoints.clone(), self.http.clone());
+        if let Some(server) = &new.server {
+            endpoints = endpoints.with_server(server.clone());
+        }
         let access = new_account_access(new.service, mode);
-        let mut oauth = attempt::oauth_client(self.http.clone(), new.service, &self.options.endpoints, &new.registration, access.scope);
+        let mut oauth = attempt::oauth_client(self.http.clone(), new.service, &endpoints, &new.registration, access.scope);
         if let Some(secret) = &new.client_secret {
             oauth = oauth.with_client_secret(secret.clone());
         }

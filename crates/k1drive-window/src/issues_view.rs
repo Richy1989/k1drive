@@ -33,6 +33,10 @@ fn skipped_intro(service: CloudService) -> &'static str {
             "These are in your Google Drive but can't be shown in the folder: names too long for Linux, Google items with no page \
              to open… What is inside such a folder is covered by the folder's own entry."
         }
+        CloudService::Nextcloud => {
+            "These are in your Nextcloud but can't be shown in the folder: names too long for Linux, two names that differ only \
+             in upper and lower case… What is inside such a folder is covered by the folder's own entry."
+        }
     }
 }
 

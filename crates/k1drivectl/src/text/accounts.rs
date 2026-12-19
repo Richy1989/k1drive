@@ -65,7 +65,7 @@ pub fn added_text(outcome: &str, message: &str, service: CloudService) -> Result
 /// `Folder.State`.
 pub fn account_list_text(rows: &[AccountRow]) -> String {
     if rows.is_empty() {
-        return "No accounts yet. `k1drivectl account add` signs in to OneDrive or Google Drive and adds one.\n".to_owned();
+        return "No accounts yet. `k1drivectl account add` signs in to OneDrive, Google Drive or Nextcloud and adds one.\n".to_owned();
     }
     let none = || "\u{2014}".to_owned();
     let mut table = vec![["ID", "LABEL", "SERVICE", "EMAIL", "STATE", "MODE", "APP REGISTRATION", "FOLDER"].map(str::to_owned)];
@@ -73,6 +73,7 @@ pub fn account_list_text(rows: &[AccountRow]) -> String {
         let email = if row.email.is_empty() { none() } else { row.email.clone() };
         let registration = match row.client_id.as_deref() {
             None => none(),
+            _ if row.service.signs_in_with_password() => none(),
             Some("") => "K1Drive's own".to_owned(),
             Some(_) => "your own".to_owned(),
         };

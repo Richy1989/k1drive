@@ -19,6 +19,8 @@ pub enum AccountHold {
     /// A Google Drive account whose `client_id` is not a client ID of Google's, or that has a
     /// `tenant`: it cannot sign in.
     NotGoogleRegistration,
+    /// A Nextcloud account whose `server` is not the address of one.
+    NoServerAddress,
     /// Its folder has the root id of the earlier account's folder.
     SameRoot { other: String },
     /// Its folder is, is inside, or contains the earlier account's folder.

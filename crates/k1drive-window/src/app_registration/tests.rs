@@ -5,7 +5,7 @@ use super::*;
 const OWN: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
 
 fn typed(client_id: &str, tenant: &str) -> AppRegistration {
-    AppRegistration { client_id: client_id.to_owned(), tenant: tenant.to_owned(), secret: String::new() }
+    AppRegistration { client_id: client_id.to_owned(), tenant: tenant.to_owned(), secret: String::new(), ..AppRegistration::default() }
 }
 
 /// An add needs a client ID of the GUID form, any case, trimmed, and a tenant of letters,
@@ -51,7 +51,7 @@ fn a_change_takes_another_registration_or_the_built_in_one() {
 /// with a new secret too; the line names the client ID alone, and the hint Google.
 #[test]
 fn googles_takes_its_client_id_and_a_secret() {
-    let google = |client_id: &str, secret: &str| AppRegistration { client_id: client_id.into(), tenant: String::new(), secret: secret.into() };
+    let google = |client_id: &str, secret: &str| AppRegistration { client_id: client_id.into(), tenant: String::new(), secret: secret.into(), ..AppRegistration::default() };
     let client = "1234-abc.apps.googleusercontent.com";
     let check_google = |typed: &AppRegistration, has: Option<&AppRegistration>| check(typed, has, CloudService::GoogleDrive);
     assert_eq!(check_google(&google("", ""), None), Check::default());

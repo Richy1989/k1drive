@@ -305,8 +305,8 @@ warn when changes are unsent.
   When the account's folder becomes another one, what was read is forgotten, so that nothing
   picked in the folder before is freed in the new one.
 - **What it reads.** The page shown, a directory opened, the centre or the path above the chart
-  clicked, a Free Up Space done and a new reading of the account's quota each read the directory
-  with `Files.SpaceBreakdown` (§2.3), four levels and the share below which no ring draws
+  clicked, a Free Up Space done and the quota told for the first time each read the directory with
+  `Files.SpaceBreakdown` (§2.3), four levels and the share below which no ring draws
   (`ring_chart::smallest_share`). Each reading has a number, and only the last one's answer is
   taken. A reading that fails says why over the page, and the directory shown stays the one wanted.
 - **The quota beside the files.** At the folder itself the tree has, beside its files, what else

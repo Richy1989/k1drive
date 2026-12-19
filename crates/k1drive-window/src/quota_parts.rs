@@ -14,6 +14,13 @@ pub struct QuotaReading {
     pub in_other_services: u64,
 }
 
+impl QuotaReading {
+    /// The account told it: the limit or what is used.
+    pub fn is_told(&self) -> bool {
+        self.used > 0 || self.total > 0
+    }
+}
+
 /// What is left of the quota used beyond the files, the recycle bin and the other services.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QuotaRest {

@@ -315,6 +315,8 @@ pub struct AccountRecord {
     pub skipped: Vec<SkippedRow>,
     pub not_uploaded: NotUploaded,
     pub freeing_up: bool,
+    /// The folder the last Free Up Space of all was asked for.
+    freed_folder: String,
     pub free_up_result: String,
     /// How many changes made here are not uploaded, read for the question and for the card of a
     /// folder that stopped.
@@ -361,6 +363,7 @@ impl AccountRecord {
             skipped: Vec::new(),
             not_uploaded: NotUploaded::default(),
             freeing_up: false,
+            freed_folder: String::new(),
             free_up_result: String::new(),
             unsent: HashMap::new(),
             history: SpeedHistory::default(),
@@ -731,12 +734,13 @@ impl AccountRecord {
                     Ok(freed) if freed.files == 1 => format!("Freed 1 file ({}).", data_size::text(freed.bytes)),
                     Ok(freed) => format!("Freed {} files ({}).", freed.files, data_size::text(freed.bytes)),
                 };
-                // The Space page, once it read something, says it too and reads it again.
-                if self.space.layout.is_none() {
+                // The Space page, once it read something, says it too and reads it again: not for
+                // a folder the account had before.
+                if self.space.layout.is_none() || self.freed_folder != self.folder.path {
                     return Effects::none();
                 }
                 let answer = answer.map(|freed| Freed { files: freed.files, bytes: freed.bytes, pinned: 0 });
-                self.space.freed_up(&self.folder.path.clone(), answer, &self.folder.path).map_or_else(Effects::none, Effects::call)
+                self.space.freed_up(&self.freed_folder, answer, &self.folder.path).map_or_else(Effects::none, Effects::call)
             }
             AccountEvent::NotUploadedSummary(answer) => {
                 // Refused for a folder not connected to OneDrive: nothing is shown as kept back.
@@ -1168,6 +1172,7 @@ impl AccountRecord {
             return Effects::none();
         }
         self.freeing_up = true;
+        self.freed_folder = self.folder.path.clone();
         self.free_up_result.clear();
         Effects::call(AccountCall::FreeUpSpace)
     }

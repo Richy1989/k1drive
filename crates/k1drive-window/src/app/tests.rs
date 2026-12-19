@@ -544,12 +544,18 @@ fn space_reads_the_folder_again_when_the_quota_is_told() {
     let mut app = app(&[FIRST]);
     let start = Instant::now();
     app.action(Action::ShowPage("space".into()), start);
-    let told = || {
-        let properties = Ok(of([("QuotaInRecycleBin", Value::from(300_u64))]));
-        Message::Bus(Event::Account(path(FIRST), AccountEvent::AccountFetched { then_mode_call: None, properties }))
+    let told = |used: u64| {
+        Message::Bus(Event::Account(
+            path(FIRST),
+            AccountEvent::Changed {
+                interface: k1drive_dbus::ACCOUNT_INTERFACE_NAME.into(),
+                properties: of([("QuotaUsed", Value::from(used)), ("QuotaTotal", Value::from(10_000_u64))]),
+                invalidated: false,
+            },
+        ))
     };
-    assert_eq!(calls(&app.message(told(), start)), vec![AccountCall::SpaceBreakdown { read: 2, path: "/home/u/aaaa".into() }]);
-    assert!(calls(&app.message(told(), start)).is_empty(), "the same quota reads nothing");
+    assert_eq!(calls(&app.message(told(300), start)), vec![AccountCall::SpaceBreakdown { read: 2, path: "/home/u/aaaa".into() }]);
+    assert!(calls(&app.message(told(301), start)).is_empty(), "a file uploaded moves the quota and reads nothing");
 }
 
 #[test]
@@ -816,4 +822,17 @@ fn space_frees_up_the_whole_folder_as_status_does() {
     let commands = app.message(account(AccountEvent::FreedUp(Ok(FreedSpace { files: 1, bytes: 10 }))), start);
     assert_eq!(calls(&commands), vec![AccountCall::SpaceBreakdown { read: 2, path: "/home/u/aaaa".into() }]);
     assert_eq!(app.current().unwrap().space.note, "aaaa: freed 1 file (10 bytes).");
+
+    // Another folder takes the place of the one being freed: nothing is said of it.
+    app.action(Action::OpenDialog("freeUp".into()), start);
+    app.action(Action::AcceptDialog, start);
+    let moved = of([("Path", Value::from("/home/u/other"))]);
+    let commands = app.message(account(AccountEvent::Changed { interface: k1drive_dbus::FOLDER_INTERFACE_NAME.into(), properties: moved, invalidated: false }), start);
+    let read = calls(&commands).into_iter().find_map(|call| match call {
+        AccountCall::SpaceBreakdown { read, .. } => Some(read),
+        _ => None,
+    });
+    app.message(account(AccountEvent::SpaceRead { read: read.expect("the other folder is read"), answer: Ok(SpaceBreakdown { usage, entries: Vec::new() }) }), start);
+    assert!(calls(&app.message(account(AccountEvent::FreedUp(Ok(FreedSpace { files: 1, bytes: 10 }))), start)).is_empty());
+    assert_eq!(app.current().unwrap().space.note, "");
 }

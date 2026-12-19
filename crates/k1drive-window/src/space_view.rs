@@ -243,12 +243,11 @@ pub fn data(record: &AccountRecord) -> SpaceData {
 /// quota is not known.
 fn quota_bar(record: &AccountRecord, data: &mut SpaceData) {
     let Some(FolderReading { files, quota }) = record.space.folder_reading else { return };
-    let whole = quota.total.max(quota.used);
-    if whole == 0 {
+    if !quota.is_told() {
         return;
     }
     let parts = parts_of(quota, files);
-    let whole = whole as f32;
+    let whole = quota.total.max(quota.used) as f32;
     let share = |bytes: u64| bytes as f32 / whole;
     data.has_quota = true;
     data.quota_text = if quota.total > 0 {

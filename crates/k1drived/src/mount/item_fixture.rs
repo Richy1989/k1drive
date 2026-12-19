@@ -79,6 +79,7 @@ use crate::local::{IgnoreList, SharedIgnore};
 use crate::listing::listing_poller::ListingPollHandle;
 use crate::status::report::Report;
 use crate::status::snapshot::{SyncSnapshot, SyncStateHandle};
+use crate::conditions::network::NetworkPresence;
 use crate::status::throttle_wait::ThrottleWait;
 use crate::sync_plan_task::step_runners::StepRunners;
 use crate::sync_parts::cloud_space::CloudSpace;
@@ -275,6 +276,8 @@ pub(crate) struct ItemFixture {
     /// The folder's published state, as far as the fixture's leaves read it: whether
     /// the cloud asks the account to wait (`start_throttle_wait`). Nothing publishes it.
     pub(crate) sync_state: SyncStateHandle,
+    /// There is a network until the test says otherwise (`set_said_gone`), and no route.
+    pub(crate) network: NetworkPresence,
     pub(crate) split_download_share: Arc<Share>,
     /// Unix seconds: what `clock()` answers; the test sets it.
     pub(crate) now: Arc<AtomicI64>,
@@ -347,6 +350,7 @@ impl ItemFixture {
             cloud_space: Arc::new(CloudSpace::new(Quota::detached())),
             pool,
             sync_state,
+            network: NetworkPresence::with_routes(|| false),
             split_download_share: Share::new(),
             now: Arc::new(AtomicI64::new(START_TIME)),
             take_downs,
@@ -517,7 +521,7 @@ impl ItemFixture {
     /// fixture's (`sync_state`): what a downloader over the fixture's leaves is made
     /// with when a test starts a wait.
     pub fn report(&self) -> Report {
-        Report { throttle_wait: ThrottleWait::new(self.sync_state.clone()), ..Report::nowhere() }
+        Report { throttle_wait: ThrottleWait::new(self.sync_state.clone()), network: self.network.clone(), ..Report::nowhere() }
     }
 
     /// The cloud asks the account to wait, and `seconds_left` of the wait are left, as the

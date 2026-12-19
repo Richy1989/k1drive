@@ -14,6 +14,10 @@ use fuser::Errno;
 // TODO: check in the VM that the kernel hands this errno of a read through the page cache to the program as it is (`file_reads.sh`, `read_while_onedrive_asks_to_wait_fails_at_once_and_works_after`) and fix if needed
 pub(super) const THROTTLE_WAIT_ERRNO: i32 = libc::EAGAIN;
 
+/// The errno a program is answered when it opens a file that needs content of the cloud while
+/// the machine has no network (`conditions::network`): "Network is unreachable".
+pub(super) const NO_NETWORK_ERRNO: i32 = libc::ENETUNREACH;
+
 /// The errno of `e` as a number, or `EIO` for an error that carries none: what a download
 /// and a fetched range, which run off the kernel's requests, fail with.
 pub(super) fn to_raw_errno(e: &io::Error) -> i32 {

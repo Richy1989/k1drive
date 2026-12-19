@@ -10,6 +10,7 @@
 
 use std::sync::Arc;
 
+use crate::conditions::network::NetworkPresence;
 use crate::status::activity::Activity;
 #[cfg(test)]
 use crate::status::snapshot::SyncSnapshot;
@@ -29,6 +30,8 @@ pub struct Report {
     pub(crate) transfer_ends: TransferEnds,
     pub(crate) space: Arc<LocalSpace>,
     pub(crate) throttle_wait: ThrottleWait,
+    /// Whether there is a network to ask the cloud through.
+    pub(crate) network: NetworkPresence,
 }
 
 impl Report {
@@ -39,6 +42,7 @@ impl Report {
             transfers: Transfers::new(transfer_ends.clone()),
             transfer_ends,
             throttle_wait: ThrottleWait::new(state.clone()),
+            network: NetworkPresence::new(),
             space: Arc::new(LocalSpace::new(state)),
         }
     }
@@ -54,6 +58,7 @@ impl Report {
             transfers: Transfers::new(transfer_ends.clone()),
             transfer_ends,
             throttle_wait: ThrottleWait::new(state.clone()),
+            network: NetworkPresence::new(),
             space: Arc::new(LocalSpace::inert(state)),
         }
     }

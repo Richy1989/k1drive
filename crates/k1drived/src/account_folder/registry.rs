@@ -7,6 +7,9 @@
 //! The list has one writer: `daemon::manager`, which adds an account in the lines that add
 //! it to its own list and removes it where it removes it there. A service does not put
 //! itself on it.
+//!
+//! **Tested without the rest:**
+// test: an_account_is_told_whether_the_network_is_gone_when_it_is_added_and_when_it_changes
 
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
@@ -22,6 +25,8 @@ use crate::config::AccountId;
 struct Told {
     conditions: Conditions,
     hold: HoldSettings,
+    /// Whether NetworkManager says that nothing is connected.
+    is_network_gone: bool,
 }
 
 thread_local! {
@@ -82,6 +87,7 @@ impl Registry {
         {
             let _telling = Telling::begin();
             account.sync_settings().hold_by(told.hold, told.conditions);
+            account.report().network.set_said_gone(told.is_network_gone);
         }
         accounts.push((account.id().clone(), Arc::downgrade(account)));
     }
@@ -139,6 +145,19 @@ impl Registry {
                 if conditions.power_saver { ", in power-saver mode" } else { "" }
             );
         }
+    }
+
+    /// Whether NetworkManager says that nothing is connected: told under the accounts' lock, as
+    /// [`tell`](Self::tell) does. No account works its hold out again for it.
+    pub fn set_network_gone(&self, is_gone: bool) {
+        let accounts = self.list();
+        if std::mem::replace(&mut crate::panic::lock(&self.told).is_network_gone, is_gone) == is_gone {
+            return;
+        }
+        for account in accounts.iter().filter_map(|(_, account)| account.upgrade()) {
+            account.report().network.set_said_gone(is_gone);
+        }
+        tracing::info!("{}", if is_gone { "there is no network" } else { "a network is there again" });
     }
 
     /// Takes `change` into what every account is told, and tells them when it changed
@@ -229,9 +248,16 @@ impl crate::conditions::Accounts for Registry {
         Registry::set_conditions(self, conditions);
     }
 
+    fn set_network_gone(&self, is_gone: bool) {
+        Registry::set_network_gone(self, is_gone);
+    }
+
     fn refresh_now(&self) {
         for account in self.accounts() {
             alone(&account, "asking for a cycle", || account.folder_lifecycle().refresh_now());
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -808,6 +808,11 @@ impl ItemDownloader {
         &self.report.throttle_wait
     }
 
+    /// Whether there is a network to download through.
+    pub(super) fn network(&self) -> &crate::conditions::network::NetworkPresence {
+        &self.report.network
+    }
+
     /// A program was refused the content of `item` because the cloud asked the account to
     /// wait: told as the file refused during the wait, by the path the folder shows it
     /// at, when it is the first of this wait (`ThrottleWait::tell_refusal`); the path is

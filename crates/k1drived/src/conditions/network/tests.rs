@@ -40,7 +40,7 @@ async fn coming_back_online_asks_for_a_cycle_once() {
     tokio::spawn(async move {
         super::watch_on(&client, move || {
             counted.fetch_add(1, Ordering::SeqCst);
-        })
+        }, |_| {})
         .await
     });
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -54,4 +54,61 @@ async fn coming_back_online_asks_for_a_cycle_once() {
     }
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(calls.load(Ordering::SeqCst), 2, "each return to connected counts once");
+}
+
+/// What is told of the network while NetworkManager says `states`, its first before the watch.
+async fn told_of(first: u32, states: &[u32], leaves: bool) -> Vec<bool> {
+    let bus = TestBus::start();
+    let path = "/org/freedesktop/NetworkManager";
+    let server = bus.builder().name("org.freedesktop.NetworkManager").unwrap().serve_at(path, FakeNetworkManager { state: first }).unwrap().build().await.unwrap();
+    let client = bus.connect().await;
+    let told = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let kept = Arc::clone(&told);
+    let watching = tokio::spawn(async move { super::watch_on(&client, || {}, move |is_gone| kept.lock().unwrap().push(is_gone)).await });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let iface = server.object_server().interface::<_, FakeNetworkManager>(path).await.unwrap();
+    for state in states {
+        FakeNetworkManager::announce_state(iface.signal_emitter(), *state).await.unwrap();
+    }
+    if leaves {
+        assert!(server.release_name("org.freedesktop.NetworkManager").await.unwrap());
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    watching.abort();
+    let told = told.lock().unwrap().clone();
+    told
+}
+
+#[tokio::test]
+async fn the_network_is_gone_while_nothing_is_connected_and_no_longer_than_networkmanager_is_there() {
+    // Disconnecting, connecting, and connected to this site alone are no "gone".
+    assert_eq!(told_of(70, &[30, 20, 40, 50, 60, 70], false).await, [false, true, false]);
+    assert_eq!(told_of(20, &[], false).await, [true], "it was gone at the start");
+    assert_eq!(told_of(70, &[10], false).await, [false, true], "asleep, or its networking turned off");
+    assert_eq!(told_of(70, &[20], true).await, [false, true, false], "nobody is there to say that it is back");
+}
+
+#[test]
+fn a_route_to_everywhere_is_found_in_the_kernels_tables() {
+    let head = "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n";
+    let local = "eth0\t0000A8C0\t00000000\t0001\t0\t0\t100\t00FFFFFF\t0\t0\t0\nwg0\t0100400A\t00000000\t0005\t0\t0\t0\tFFFFFFFF\t0\t0\t0\n";
+    let everywhere = "eth0\t00000000\t0100A8C0\t0003\t0\t0\t100\t00000000\t0\t0\t0\n";
+    let zeros = "0".repeat(32);
+    let unreachable = format!("{zeros} 00 {zeros} 00 {zeros} ffffffff 00000001 00000000 00200200       lo\n");
+    let link = format!("fe80{} 40 {zeros} 00 {zeros} 00000400 00000001 00000000 00000001     eth0\n", "0".repeat(28));
+    let everywhere_6 = format!("{zeros} 00 {zeros} 00 fe80{} 00000400 00000001 00000000 00000003     eth0\n", "0".repeat(28));
+    assert!(!super::holds_default_route("", ""));
+    assert!(!super::holds_default_route(&format!("{head}{local}"), &format!("{unreachable}{link}")));
+    assert!(super::holds_default_route(&format!("{head}{local}{everywhere}"), &unreachable));
+    assert!(super::holds_default_route(head, &format!("{link}{everywhere_6}{unreachable}")));
+}
+
+#[test]
+fn the_network_is_gone_only_where_there_is_no_route_either() {
+    // Something NetworkManager does not manage may connect the machine.
+    for (is_said_gone, has_route, is_gone) in [(true, false, true), (true, true, false), (false, false, false), (false, true, false)] {
+        let presence = super::NetworkPresence::with_routes(if has_route { || true } else { || false });
+        presence.clone().set_said_gone(is_said_gone);
+        assert_eq!(presence.is_gone(), is_gone, "said {is_said_gone}, a route {has_route}");
+    }
 }

@@ -31,6 +31,8 @@ pub trait Accounts: Send + Sync {
     fn set_conditions(&self, conditions: Conditions);
     /// The machine is online again: every account's folder is asked for a cycle.
     fn refresh_now(&self);
+    /// NetworkManager says that nothing is connected, or does not any more.
+    fn set_network_gone(&self, is_gone: bool);
 }
 
 /// NetworkManager's `NM_METERED_YES` and `NM_METERED_GUESS_YES`.

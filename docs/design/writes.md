@@ -447,6 +447,11 @@ answer came back (OneDrive's: `drive/send.rs`). While none comes, the hold `Unre
 a pinned file or an unsent change is not tried and failed file by file. Thumbnails wait too. A
 program that opens a file is not held; its download fails at once.
 
+Without any network an open of a file that is not on this computer is refused before anything is
+asked, with "Network is unreachable" (`ENETUNREACH`): a connection can take long to fail. That is
+only while NetworkManager says that nothing is connected and the kernel has no route to everywhere
+(`conditions/network.rs`). In every other state the cloud is asked.
+
 The listing keeps retrying on its own schedule, and the hold asks it for a cycle at once.
 NetworkManager's "connected" asks for one too (`conditions/network.rs`). The first answer ends the
 hold.

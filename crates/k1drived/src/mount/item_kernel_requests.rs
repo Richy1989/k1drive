@@ -134,6 +134,7 @@
 // test: what_a_read_does_once_its_whole_download_ended_per_case
 // test: reads_of_a_remembered_content_join_its_download_until_cloud_has_answered
 // test: while_cloud_asks_to_wait_what_needs_its_content_fails_at_once_and_the_rest_is_answered
+// test: without_a_network_a_file_not_on_disk_is_refused_at_its_open_and_the_rest_is_answered
 // test: a_directory_is_synced_and_one_the_folder_does_not_show_has_nothing_to_sync
 
 use std::ffi::OsStr;
@@ -148,7 +149,7 @@ use k1drive_tree::{Item, ItemKind, LocalItemId, Store, TreeError};
 use tokio::sync::oneshot;
 
 use super::access_mode_switch::AccessModeSwitch;
-use super::errno::{to_errno, THROTTLE_WAIT_ERRNO};
+use super::errno::{to_errno, NO_NETWORK_ERRNO, THROTTLE_WAIT_ERRNO};
 use super::item_announcements::{find_announced_name, AnnouncedName, ItemAnnouncement};
 use super::item_download_states::{is_whole_download_due, DownloadAsker, DownloadKey, FileReading, ItemDownloadStates};
 use super::item_downloader::{ItemDownloader, ItemToDownload};
@@ -536,6 +537,8 @@ impl ItemKernelRequests {
                 // VM: `cat` said "Input/output error"). A handle opened before the wait is
                 // refused at its read all the same (`fetch_range`).
                 OpenToRead::NotOnDisk { .. } if self.downloader.throttle_wait().seconds_left() > 0 => return Err(Errno::from_i32(THROTTLE_WAIT_ERRNO)),
+                // So it is without a network, where each request may take its whole time to fail.
+                OpenToRead::NotOnDisk { .. } if self.downloader.network().is_gone() => return Err(Errno::from_i32(NO_NETWORK_ERRNO)),
                 OpenToRead::NotOnDisk { file } => {
                     let fh = self.item_handles.add_file(OpenItemFile::ReadingNotOnDisk { item: file.item, content: file.content.clone(), bytes_read: BytesReadAsRanges::default() });
                     if is_whole_download_due(FileReading::Opened, 0, file.content.size(), self.download_after) {
@@ -739,9 +742,18 @@ impl ItemKernelRequests {
     }
 
     /// open for writing, without `O_TRUNC`, on the mount's thread: what must be on disk
-    /// first (`ItemWriteOperations::find_file_to_fill`). `EROFS` in a read-only folder.
+    /// first (`ItemWriteOperations::find_file_to_fill`). `EROFS` in a read-only folder; and
+    /// without a network what must be downloaded is refused ([`refuse_without_network`](Self::refuse_without_network)).
     pub(super) fn decide_open_to_write(&self, node: LocalItemId) -> Result<FileToFill, Errno> {
-        self.write_operations.find_file_to_fill(node, None)
+        self.refuse_without_network(self.write_operations.find_file_to_fill(node, None)?)
+    }
+
+    /// `fill`, unless it is a download and the machine has no network: the program is told at once.
+    fn refuse_without_network(&self, fill: FileToFill) -> Result<FileToFill, Errno> {
+        match fill {
+            FileToFill::Download(_) if self.downloader.network().is_gone() => Err(Errno::from_i32(NO_NETWORK_ERRNO)),
+            FileToFill::Download(_) | FileToFill::Nothing => Ok(fill),
+        }
     }
 
     /// The rest of an open for writing once its download ended
@@ -820,13 +832,14 @@ impl ItemKernelRequests {
     /// (`find_file_to_fill` with the size). A file a program holds open for writing has
     /// its content on disk, and is asked nothing of its row: so a truncation through the
     /// handle of a file that was removed or saved over since is not refused here
-    /// (`docs/design/mount.md` §4.1). `EROFS` in a read-only folder.
+    /// (`docs/design/mount.md` §4.1). `EROFS` in a read-only folder. Without a network as
+    /// [`decide_open_to_write`](Self::decide_open_to_write).
     pub(super) fn decide_truncate(&self, node: LocalItemId, size: u64) -> Result<FileToFill, Errno> {
         if self.item_handles.is_open_for_writing(node) {
             self.access_mode_switch.check_read_write()?;
             return Ok(FileToFill::Nothing);
         }
-        self.write_operations.find_file_to_fill(node, Some(size))
+        self.refuse_without_network(self.write_operations.find_file_to_fill(node, Some(size))?)
     }
 
     /// The rest of a truncation once its download ended

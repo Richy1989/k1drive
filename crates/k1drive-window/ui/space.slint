@@ -180,8 +180,10 @@ component QuotaBar inherits VerticalLayout {
             background: SpaceColours.versions;
         }
     }
-    HorizontalLayout {
-        spacing: K.grid + K.small;
+    // On as many lines as it takes.
+    FlexboxLayout {
+        spacing-horizontal: K.grid + K.small;
+        spacing-vertical: K.small;
         alignment: start;
         LegendEntry {
             swatch: K.highlight;
@@ -698,12 +700,32 @@ component FactsStrip inherits Rectangle {
     }
 }
 
+// The size the chart is drawn by.
+component BasisChoice inherits Segmented {
+    options: ["In the Cloud", "On This Device"];
+    current: Store.space.device ? 1 : 0;
+    chosen(i) => {
+        Store.space-show-device(i == 1);
+    }
+}
+
+// The chart or the table.
+component DisplayChoice inherits Segmented {
+    options: ["Chart", "Table"];
+    current: Store.space.table ? 1 : 0;
+    chosen(i) => {
+        Store.space-show-table(i == 1);
+    }
+}
+
 export component SpacePage inherits Rectangle {
     // The page's width as the window gives it: not the page's own, which would come from what
     // it decides.
     in property <length> room;
     // The panel has its place beside the table with its bars, or beside a chart of some size.
     property <bool> panel-beside: root.room >= (Store.space.table ? 74 * K.grid : 40 * K.grid);
+    // The choices have their place beside the path; narrower, they are under it.
+    property <bool> choices-beside: root.room >= 36 * K.grid;
     // Where the menu was asked for, on the page.
     property <length> menu-x;
     property <length> menu-y;
@@ -770,20 +792,15 @@ export component SpacePage inherits Rectangle {
                         }
                     }
                 }
-                if !Store.space.table: Segmented {
-                    options: ["In the Cloud", "On This Device"];
-                    current: Store.space.device ? 1 : 0;
-                    chosen(i) => {
-                        Store.space-show-device(i == 1);
-                    }
-                }
-                Segmented {
-                    options: ["Chart", "Table"];
-                    current: Store.space.table ? 1 : 0;
-                    chosen(i) => {
-                        Store.space-show-table(i == 1);
-                    }
-                }
+                if root.choices-beside && !Store.space.table: BasisChoice { }
+                if root.choices-beside: DisplayChoice { }
+            }
+            if !root.choices-beside: FlexboxLayout {
+                vertical-stretch: 0;
+                spacing: K.large;
+                alignment: start;
+                if !Store.space.table: BasisChoice { }
+                DisplayChoice { }
             }
 
             HorizontalLayout {
@@ -820,6 +837,7 @@ export component SpacePage inherits Rectangle {
                 text: Store.space.table
                     ? "Click a row to pick it · double-click a folder to open it · right-click for its menu"
                     : "Click a folder to open it · click the centre to go up · right-click for a menu";
+                wrap: word-wrap;
             }
         }
     }

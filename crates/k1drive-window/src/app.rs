@@ -1200,25 +1200,28 @@ impl App {
             }
         }
         // The space: read when Space is shown, another account is, its folder, the service or the
-        // window again, and when the quota is told after it was; not for each change of the quota, which
-        // moves with every file uploaded.
+        // window again.
         let space_again = before.is_none_or(|before| {
             before.page != loads.page
                 || before.account != loads.account
                 || before.folder != loads.folder
                 || before.sync_available != loads.sync_available
-                || before.quota_told != loads.quota_told
                 || before.window_shown != loads.window_shown
         });
         // While it is shown it follows the folder: what its files take on this device, which the
         // service measures at most every 5 s, and each check with the cloud, for the files that
         // take nothing here.
         let files_changed = before.is_some_and(|before| before.local_bytes != loads.local_bytes || before.last_checked != loads.last_checked);
+        // And the quota when it is first told, not each change of it, which comes with every file
+        // uploaded.
+        let quota_told = before.is_some_and(|before| before.quota_told != loads.quota_told);
         if shown(SPACE) && loads.sync_available && loads.window_shown {
             if space_again {
                 self.on_current(commands, AccountRecord::read_space);
             } else if files_changed {
                 self.on_current(commands, AccountRecord::follow_space_changes);
+            } else if quota_told {
+                self.on_current(commands, AccountRecord::take_first_quota_on_space);
             }
         }
         // A folder that stopped says how many changes stay in it.

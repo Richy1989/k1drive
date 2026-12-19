@@ -191,6 +191,12 @@ impl SpacePage {
         Some(self.read(folder))
     }
 
+    /// The quota is told for the first time: reads the directory again for the parts of it. A
+    /// reading under way takes the quota as it is when it is answered.
+    pub fn take_first_quota(&mut self, folder: &str) -> Option<AccountCall> {
+        (!self.reading).then(|| self.read(folder))
+    }
+
     /// Opens the directory `names` below the folder.
     fn open(&mut self, names: Vec<String>, folder: &str) -> AccountCall {
         self.wanted = names;

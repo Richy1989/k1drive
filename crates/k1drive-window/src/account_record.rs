@@ -1236,6 +1236,14 @@ impl AccountRecord {
         self.space.follow_changes(&self.folder.path).map_or_else(Effects::none, Effects::call)
     }
 
+    /// Reads it again for the quota, told for the first time.
+    pub fn take_first_quota_on_space(&mut self) -> Effects {
+        if self.folder.path.is_empty() {
+            return Effects::none();
+        }
+        self.space.take_first_quota(&self.folder.path).map_or_else(Effects::none, Effects::call)
+    }
+
     /// Does `action` on the Space page.
     pub fn act_on_space(&mut self, action: SpaceAction) -> Effects {
         if self.folder.path.is_empty() {

@@ -721,8 +721,20 @@ fn space_reads_the_folder_again_when_the_quota_is_told() {
             },
         ))
     };
+    let answered = |read| Message::Bus(Event::Account(path(FIRST), AccountEvent::SpaceRead { read, answer: Ok(Default::default()) }));
+    app.message(answered(1), start);
     assert_eq!(calls(&app.message(told(300), start)), vec![AccountCall::SpaceBreakdown { read: 2, path: "/home/u/aaaa".into() }]);
+    app.message(answered(2), start);
     assert!(calls(&app.message(told(301), start)).is_empty(), "a file uploaded moves the quota and reads nothing");
+
+    // Told while the folder is read: that reading takes it.
+    app.list.record_mut(FIRST).unwrap().account.quota_total = 0;
+    app.list.record_mut(FIRST).unwrap().account.quota_used = 0;
+    app.action(Action::ShowPage("status".into()), start);
+    app.action(Action::ShowPage("space".into()), start);
+    assert!(calls(&app.message(told(302), start)).is_empty(), "one reading at a time");
+    assert!(calls(&app.message(answered(3), start)).is_empty());
+    assert_eq!(app.current().unwrap().space.folder_reading.map(|reading| reading.quota.used), Some(302));
 }
 
 #[test]

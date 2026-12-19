@@ -1351,3 +1351,41 @@ fn the_menu_key_opens_the_menu_of_the_row_picked() {
     });
     assert_eq!(calls, photos_menu_calls());
 }
+
+/// With all a Google account's legend and a long path, the choices, the buttons and every entry of
+/// the legend are inside the window at any width it can have.
+#[test]
+fn the_space_page_fits_a_narrow_window() {
+    use crate::account_connection::{AccountCall, AccountEvent};
+    use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+    let mut app = space_read();
+    let record = app.list.record_mut(PATH).unwrap();
+    record.account.service = CloudService::GoogleDrive;
+    record.account.quota_used = 10 << 30;
+    record.account.quota_total = 100 << 30;
+    record.account.quota_in_recycle_bin = 1 << 30;
+    record.account.quota_in_other_services = 2 << 30;
+    let AccountCall::SpaceBreakdown { read, .. } = record.space.read("/home/u/OneDrive") else { panic!("a reading") };
+    record.apply(AccountEvent::SpaceRead { read, answer: Ok(Default::default()) });
+    record.space.wanted = vec!["a long name".to_owned(); 8];
+    record.space.read("/home/u/OneDrive");
+    record.apply(AccountEvent::SpaceRead { read: read + 1, answer: Ok(Default::default()) });
+    let (window, live) = live(app);
+    for table in [false, true] {
+        let display = if table { crate::space_page::SpaceDisplay::Table } else { crate::space_page::SpaceDisplay::Chart };
+        live.act(Action::Space(crate::space_page::SpaceAction::ShowDisplay(display)));
+        for width in [320.0, 480.0, 640.0, 800.0, 900.0, 1024.0, 1440.0] {
+            window.window().set_size(slint::LogicalSize::new(width, 800.0));
+            live.show();
+            let legend: Vec<_> = ElementHandle::find_by_element_type_name(&window, "LegendEntry").collect();
+            assert_eq!(legend.len(), 5, "at {width}");
+            let of_role = |label: &str, role| labelled(&window, label).into_iter().filter(|element| element.accessible_role() == Some(role)).collect::<Vec<_>>();
+            let controls = [of_role("Table", AccessibleRole::Tab), of_role("Free Up Space", AccessibleRole::Button)];
+            assert!(controls.iter().all(|found| !found.is_empty()), "at {width}");
+            for element in legend.iter().chain(controls.iter().flatten()) {
+                let (at, size) = (element.absolute_position(), element.size());
+                assert!(at.x >= 0.0 && at.x + size.width <= width && at.y + size.height <= 800.0, "table {table}, at {width} {:?} ends at {}, {}", element.accessible_label(), at.x + size.width, at.y + size.height);
+            }
+        }
+    }
+}

@@ -354,8 +354,9 @@ cannot be read leaves the one said. The card of a folder that stopped says the s
   after each round of the sync, each download and each free-up, at most every 5 s, and
   `LastChecked`, set at the end of each check with the cloud, for the files that take nothing here.
   One reading runs at a time: a change that comes during it is read by one more after it. A tree
-  equal to the one shown draws nothing anew. Closed to the tray, the window reads nothing for the
-  page.
+  equal to the one shown draws nothing anew. Closed to the tray, the window follows nothing: what
+  was asked before is still answered, and whether it is closed is looked at once a second, so one
+  more reading may come after it.
   The path above the chart is the folder and the last three directories, with “…” for those
   between, when it has more than five names.
 - **The quota beside the files.** At the folder itself the tree has, beside its files, what else of
@@ -387,7 +388,8 @@ cannot be read leaves the one said. The card of a folder that stopped says the s
   Status's: it asks first, and `Folder.FreeUpSpace` leaves what is pinned, where `Files.FreeUp`
   would take every pin off. Where the window has no room for it beside the table, as at its usual
   size, it is a strip under the table, and the table has no bars of share; narrower yet, the table
-  scrolls sideways, and the chart too has the strip.
+  scrolls sideways, the chart too has the strip, and the choices of size and of chart or table are
+  under the path. The legend of the quota takes as many lines as it needs.
 
 - **The context menu** (`item_menu.rs`) opens by a right click on a sector or a row, and by the
   Menu key for the row picked. The item is picked and not opened, so several can be gone through

@@ -381,11 +381,16 @@ impl PlaceChanges {
     /// The row was written and the change ended: removes for good what `undo` kept set
     /// aside. Outside every change: an aside name is no row's path, so no reader needs the
     /// count for it, and the unlink of a large file holds up no opener. A failure is
-    /// logged and left for [`remove_aside_entries`](Self::remove_aside_entries).
-    pub(crate) fn discard(&self, undo: PlaceUndo) {
-        let (PlaceUndo::Restore { set_aside, .. } | PlaceUndo::MoveBackAndRestore { set_aside, .. }) = undo else { return };
-        if let Err(error) = self.remove_aside_entry(&set_aside) {
-            tracing::warn!("cannot remove {} from the backing directory, which was set aside: {error}; it goes at the next start", set_aside.display());
+    /// logged and left for [`remove_aside_entries`](Self::remove_aside_entries). Whether
+    /// nothing is set aside any more: a free-up counts by it what it freed.
+    pub(crate) fn discard(&self, undo: PlaceUndo) -> bool {
+        let (PlaceUndo::Restore { set_aside, .. } | PlaceUndo::MoveBackAndRestore { set_aside, .. }) = undo else { return true };
+        match self.remove_aside_entry(&set_aside) {
+            Ok(()) => true,
+            Err(error) => {
+                tracing::warn!("cannot remove {} from the backing directory, which was set aside: {error}; it goes at the next start", set_aside.display());
+                false
+            }
         }
     }
 

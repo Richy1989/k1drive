@@ -13,6 +13,7 @@
 // test: an_item_with_no_binding_is_not_in_cloud
 // test: a_download_asked_by_path_is_the_items_download_and_is_awaited
 // test: a_directory_is_freed_file_by_file_each_by_its_own_decision
+// test: a_copy_that_still_takes_its_space_is_neither_freed_nor_kept
 // test: a_pin_is_set_by_the_stores_job_and_the_plan_woken
 // test: the_status_of_a_path_is_the_rows_sync_state_its_pin_and_what_runs_for_it
 // test: a_directory_is_downloaded_file_by_file_and_a_failure_is_said_after_the_rest
@@ -70,11 +71,11 @@ impl ItemPathStatus {
 }
 
 /// What a free-up counts for one file it asked about: freed, kept back, or neither — a
-/// file that had nothing to free. Pure.
+/// file that had nothing to free, and one whose copy still takes its space. Pure.
 pub(super) fn count_freed_copy(freed: FreedSpace, copy: FreedCopy) -> FreedSpace {
     match copy {
         FreedCopy::Freed { bytes } => FreedSpace { files: freed.files + 1, bytes: freed.bytes + bytes, ..freed },
-        FreedCopy::Left(FreeUpDecision::NothingToFree) => freed,
+        FreedCopy::Left(FreeUpDecision::NothingToFree) | FreedCopy::NotRemoved => freed,
         FreedCopy::Left(_) | FreedCopy::RowsChanged => FreedSpace { kept: freed.kept + 1, ..freed },
     }
 }

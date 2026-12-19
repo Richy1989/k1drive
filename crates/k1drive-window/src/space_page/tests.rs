@@ -218,3 +218,19 @@ fn the_whole_folder_is_never_freed_up_as_an_item() {
     assert!(!page.acts_on_whole_folder());
     assert_eq!(page.act(SpaceAction::FreeUp, FOLDER), Some(AccountCall::FreeUp("/home/me/OneDrive/Photos".to_owned())));
 }
+
+/// The folder was read before the account told its quota, and a directory of it was opened
+/// meanwhile: the bar has the quota there too, and keeps it through a later one.
+#[test]
+fn a_quota_told_in_a_directory_below_is_the_folders() {
+    let mut page = SpacePage::default();
+    page.read(FOLDER);
+    page.answered(1, Ok(breakdown()), FOLDER, QuotaReading::default(), CloudService::OneDrive);
+    let files = page.folder_reading.expect("the folder is read").files;
+    page.open(vec!["Photos".into()], FOLDER);
+    page.answered(2, Ok(breakdown()), FOLDER, quota(), CloudService::OneDrive);
+    assert_eq!(page.folder_reading, Some(FolderReading { files, quota: quota() }));
+    page.read(FOLDER);
+    page.answered(3, Ok(breakdown()), FOLDER, QuotaReading { used: 1, ..quota() }, CloudService::OneDrive);
+    assert_eq!(page.folder_reading, Some(FolderReading { files, quota: quota() }), "of one moment after that");
+}

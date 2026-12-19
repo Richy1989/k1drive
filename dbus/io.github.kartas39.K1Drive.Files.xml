@@ -65,7 +65,8 @@
          they hold a change not uploaded yet. A file named
          itself that has a change waiting to be uploaded refuses the call
          NotUploaded, before anything changes; one inside a folder is left.
-         Routed as Pin. Counts are summed over the accounts. -->
+         A file whose copy could not be removed from the disk is in none of
+         the counts. Routed as Pin. Counts are summed over the accounts. -->
     <method name="FreeUp">
       <arg name="paths" type="as" direction="in"/>
       <arg name="files" type="u" direction="out"/>

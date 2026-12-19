@@ -34,8 +34,8 @@ pub struct QuotaFigures {
     /// Unix seconds of the last read; 0 for none. Not on the bus.
     #[serde(rename = "quota_read_at")]
     pub read_at: i64,
-    /// `QuotaInRecycleBin`: what the recycle bin takes of `used`; 0 until read. Absent from
-    /// the `account.json` of 0.4.0 and before: 0 there.
+    /// `QuotaInRecycleBin`: what the recycle bin takes of `used`; 0 until read, and when the
+    /// last read did not say it. Absent from the `account.json` of 0.4.0 and before: 0 there.
     #[serde(rename = "quota_in_recycle_bin", default)]
     pub in_recycle_bin: u64,
     /// `QuotaInOtherServices`: what the account's other services take of `used` (Google
@@ -47,8 +47,8 @@ pub struct QuotaFigures {
 
 impl QuotaFigures {
     /// `quota`, read at `at`: `used` and `total` when the cloud gave them (a total of 0 is
-    /// none given, but for a drive with no limit, whose `used` is taken), `remaining` and
-    /// `state` likewise.
+    /// none given, but for a drive with no limit, whose `used` is taken), `remaining`, `state`
+    /// and `in_other_services` likewise. The recycle bin is empty when it is not said.
     pub(crate) fn read(&mut self, quota: &CloudQuota, at: i64) {
         if quota.total > 0 || quota.state == QuotaState::Unlimited {
             self.total = quota.total;
@@ -60,9 +60,7 @@ impl QuotaFigures {
         if quota.state != QuotaState::NotSaid {
             self.state = quota.state.as_str().to_owned();
         }
-        if let Some(in_recycle_bin) = quota.in_recycle_bin {
-            self.in_recycle_bin = in_recycle_bin;
-        }
+        self.in_recycle_bin = quota.in_recycle_bin.unwrap_or(0);
         if let Some(in_other_services) = quota.in_other_services {
             self.in_other_services = in_other_services;
         }
@@ -120,7 +118,7 @@ impl Quota {
     }
 
     /// A read of the quota, now: every figure it gave replaces the last one, and what it did
-    /// not give keeps its last value.
+    /// not give keeps its last value, but for the recycle bin, which is empty then.
     pub(crate) fn read(&self, quota: &CloudQuota) {
         self.read_at(quota, unix_now());
     }

@@ -2,7 +2,7 @@
 //! ([`SpaceBreakdown`]): what the window's Space page shows of a folder, read from the rows,
 //! never by a walk of the folder (`docs/design/desktop.md` §4, "The Space page").
 //!
-//! **State owned:** none; the decision of what is too small to be shown (`SmallestShown`) and
+//! **State owned:** none; the decision of what is too small to be shown (`SmallestEntry`) and
 //! the readers. What is below each directory comes from its sums (`directory_usages`),
 //! which the connection that reads the space keeps while the store does not change; the rows of
 //! the directories shown are read at each question, for their names and their files.
@@ -116,20 +116,20 @@ pub(super) fn read_file_usage(row: &rusqlite::Row<'_>, first: usize, block_size:
 
 /// The least an item below the first level takes to be an entry of its own.
 #[derive(Debug, Clone, Copy)]
-struct SmallestShown {
+struct SmallestEntry {
     cloud_bytes: u64,
     device_bytes: u64,
 }
 
-impl SmallestShown {
+impl SmallestEntry {
     /// `share` of `whole`, what the directory asked takes.
     fn of(whole: SpaceUsage, share: f64) -> Self {
         let least = |bytes: u64| ((bytes as f64 * share).ceil() as u64).max(1);
-        SmallestShown { cloud_bytes: least(whole.cloud_bytes), device_bytes: least(whole.device_bytes) }
+        SmallestEntry { cloud_bytes: least(whole.cloud_bytes), device_bytes: least(whole.device_bytes) }
     }
 
     /// Whether an item of `usage` is an entry: it is big enough in the cloud or on this device.
-    fn is_shown(self, usage: SpaceUsage) -> bool {
+    fn is_reached_by(self, usage: SpaceUsage) -> bool {
         usage.cloud_bytes >= self.cloud_bytes || usage.device_bytes >= self.device_bytes
     }
 }
@@ -141,7 +141,7 @@ impl ItemReader<'_> {
     /// entries and nothing counted.
     fn read_space_breakdown(&self, usages: &DirectoryUsages, directory: LocalItemId, question: SpaceQuestion) -> Result<SpaceBreakdown, TreeError> {
         let usage = usages.find(directory);
-        let smallest = SmallestShown::of(usage, question.smallest_share);
+        let smallest = SmallestEntry::of(usage, question.smallest_share);
         let mut children = self.conn().prepare_cached(&format!("SELECT local_item_id, kind, local_name, {COUNTED_COLUMNS} FROM items WHERE local_parent_id = ?1"))?;
         let mut entries = Vec::new();
         // The directories whose rows are entries of the level, each with its own entry.
@@ -156,7 +156,7 @@ impl ItemReader<'_> {
                         ItemKind::File => (SpaceEntryKind::File, read_file_usage(row, 3, usages.block_size())?),
                         ItemKind::Directory => (SpaceEntryKind::Directory, usages.find(item)),
                     };
-                    if level > 1 && !smallest.is_shown(usage) {
+                    if level > 1 && !smallest.is_reached_by(usage) {
                         items += 1;
                         smaller.add(usage);
                         continue;

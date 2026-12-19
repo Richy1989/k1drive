@@ -60,6 +60,15 @@ fn the_rows_of_the_folder_itself_have_the_parts_of_the_quota_with_nothing_on_thi
 }
 
 #[test]
+fn a_deep_path_leaves_out_its_middle() {
+    let names: Vec<String> = ["Archive", "Photos", "2024", "Trip", "Day1"].map(String::from).to_vec();
+    let crumbs = |names: &[String]| -> Vec<(String, i32)> { crumbs_of(names, "OneDrive").into_iter().map(|crumb| (crumb.name.to_string(), crumb.depth)).collect() };
+    let shown = |of: &[(&str, i32)]| -> Vec<(String, i32)> { of.iter().map(|(name, depth)| (name.to_string(), *depth)).collect() };
+    assert_eq!(crumbs(&names[..4]), shown(&[("OneDrive", 0), ("Archive", 1), ("Photos", 2), ("2024", 3), ("Trip", 4)]), "as many as there is room for");
+    assert_eq!(crumbs(&names), shown(&[("OneDrive", 0), ("…", -1), ("2024", 3), ("Trip", 4), ("Day1", 5)]), "each opens its own directory");
+}
+
+#[test]
 fn a_directory_below_has_its_path_above_the_chart_and_its_centre_goes_up() {
     let record = record(&["Photos"]);
     let lists = lists(record.space.layout.as_ref().unwrap(), "OneDrive");

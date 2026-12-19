@@ -44,15 +44,15 @@ fn a_drive_with_no_limit_has_its_used_space_read_without_a_total() {
     assert_eq!((s.used, s.total, s.state.as_str()), (40, 0, "unlimited"));
 }
 
-/// The recycle bin and the other services are taken from a read that gives them, and kept
-/// through one that does not.
+/// The recycle bin and the other services are taken from a read that gives them. Through one
+/// that does not, the other services are kept and the recycle bin is empty.
 #[test]
-fn a_read_takes_the_recycle_bin_and_the_other_services_and_keeps_them_when_not_said() {
+fn a_read_that_does_not_say_the_recycle_bin_empties_it_and_keeps_the_other_services() {
     let q = Quota::new(StateHandle::new(AccountSnapshot::default()), None);
     q.read(&CloudQuota { in_recycle_bin: Some(7), in_other_services: Some(9), ..quota(100, 40, Some(60), "normal") });
     let s = q.state().get().quota;
     assert_eq!((s.in_recycle_bin, s.in_other_services), (7, 9));
     q.read(&quota(100, 41, Some(59), "normal"));
     let s = q.state().get().quota;
-    assert_eq!((s.used, s.in_recycle_bin, s.in_other_services), (41, 7, 9));
+    assert_eq!((s.used, s.in_recycle_bin, s.in_other_services), (41, 0, 9));
 }

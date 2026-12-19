@@ -88,7 +88,8 @@ pub struct SpacePage {
     pub picked: Option<usize>,
     /// What the last Free Up Space here did, or could not do.
     pub note: String,
-    /// What the quota bar shows: the last reading of the folder itself.
+    /// What the quota bar shows: the last reading of the folder itself, with the quota told
+    /// after it when none was then.
     pub folder_reading: Option<FolderReading>,
 }
 
@@ -179,6 +180,10 @@ impl SpacePage {
             return;
         }
         self.reading = false;
+        // The folder was read before the quota was told: the bar has it from here on.
+        if let Some(reading) = self.folder_reading.as_mut().filter(|reading| !reading.quota.is_told()) {
+            reading.quota = quota;
+        }
         match answer {
             Err(error) => {
                 self.failure = error;

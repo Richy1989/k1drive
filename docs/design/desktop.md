@@ -317,15 +317,18 @@ warn when changes are unsent.
   `Files.SpaceBreakdown` (§2.3), four levels and the share below which no ring draws
   (`ring_chart::smallest_share`). Each reading has a number, and only the last one's answer is
   taken. A reading that fails says why over the page, and the directory shown stays the one wanted.
-- **The quota beside the files.** At the folder itself the tree has, beside its files, what else
-  of `Account.QuotaUsed` is used: `QuotaInRecycleBin` (OneDrive's `quota.deleted`, Google Drive's
-  `usageInDriveTrash`), `QuotaInOtherServices` (Google Drive's only: its `usage` less
-  `usageInDrive`, Gmail and Google Photos), and the rest, versions and other, which no service
-  says. `quota_parts::decide_rest` takes the rest as what the quota used leaves beyond the files
-  and those two, and none when the files take more than that: a file another person shared counts
-  in the folder and not in this account's quota, and a quota read before the last uploads is
-  behind. Each part is shown only when it is more than nothing. The bar over the page has the
-  same parts and what is free, all of one moment (`FolderReading`).
+  The path above the chart is the folder and the last three directories, with “…” for those
+  between, when it has more than five names.
+- **The quota beside the files.** At the folder itself the tree has, beside its files, what else of
+  `Account.QuotaUsed` is used: `QuotaInRecycleBin` (OneDrive's `quota.deleted`, Google Drive's
+  `usageInDriveTrash`; 0 when a read does not say it), `QuotaInOtherServices` (Google Drive's only:
+  its `usage` less `usageInDrive`, Gmail and Google Photos), and the rest, versions and other,
+  which no service says. `quota_parts::decide_rest` takes the rest as what the quota used leaves
+  beyond the files and those two, and none when the files take more than that: a file another
+  person shared counts in the folder and not in this account's quota, and a quota read before the
+  last uploads is behind. Each part is shown only when it is more than nothing. The bar over the
+  page has the same parts and what is free, all of one moment (`FolderReading`); a quota told only
+  after the folder was read joins that reading.
 - **The ring chart** (`ring_chart`) puts the directory's items on the first ring and theirs
   outward: at most four rings, never more than the tree is deep, each sector's angle its share of
   the directory. A sector whose arc at its ring's inner edge is shorter than 14 of the chart's

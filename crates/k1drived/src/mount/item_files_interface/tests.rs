@@ -391,6 +391,13 @@ fn a_download_asked_by_path_while_cloud_asks_to_wait_is_refused_with_the_time_le
     assert_eq!(fixture.read_disk_file("report.txt").as_deref(), Some(&b"the report"[..]));
 }
 
+#[test]
+fn a_copy_that_still_takes_its_space_is_neither_freed_nor_kept() {
+    let freed = count_freed_copy(FreedSpace::default(), FreedCopy::Freed { bytes: 10 });
+    assert_eq!(freed, FreedSpace { files: 1, bytes: 10, kept: 0 });
+    assert_eq!(count_freed_copy(freed, FreedCopy::NotRemoved), freed);
+}
+
 /// The space below a path is the rows' (`Store::read_space_breakdown`), the folder itself
 /// being the root, and a file on disk takes whole blocks of the backing directory's filesystem;
 /// a path outside the folder and a name it does not show are refused.

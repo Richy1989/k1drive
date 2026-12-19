@@ -140,8 +140,6 @@ pub fn lists(layout: &SpaceLayout, folder_name: &str) -> SpaceLists {
             size: data_size::text(layout.basis.bytes(&tree.items[label.item].usage)).into(),
         })
         .collect();
-    let mut crumbs = vec![SpaceCrumb { name: folder_name.into(), depth: 0 }];
-    crumbs.extend(tree.directory.iter().enumerate().map(|(at, name)| SpaceCrumb { name: name.clone().into(), depth: at as i32 + 1 }));
     let whole = tree.items[SHOWN].usage.cloud_bytes.max(1);
     let rows = layout
         .rows
@@ -164,7 +162,23 @@ pub fn lists(layout: &SpaceLayout, folder_name: &str) -> SpaceLists {
             }
         })
         .collect();
-    SpaceLists { sectors, labels, crumbs, rows }
+    SpaceLists { sectors, labels, crumbs: crumbs_of(&tree.directory, folder_name), rows }
+}
+
+/// The crumbs a path has at most.
+const MOST_CRUMBS: usize = 5;
+
+/// The path above the chart: the folder and the directories `names` below it. Of a path with more
+/// than [`MOST_CRUMBS`], the folder and the last ones, and in place of those between a crumb that
+/// opens nothing.
+fn crumbs_of(names: &[String], folder_name: &str) -> Vec<SpaceCrumb> {
+    let mut crumbs = vec![SpaceCrumb { name: folder_name.into(), depth: 0 }];
+    crumbs.extend(names.iter().enumerate().map(|(at, name)| SpaceCrumb { name: name.into(), depth: at as i32 + 1 }));
+    if crumbs.len() > MOST_CRUMBS {
+        let last = crumbs.len() - (MOST_CRUMBS - 2);
+        crumbs.splice(1..last, [SpaceCrumb { name: "…".into(), depth: -1 }]);
+    }
+    crumbs
 }
 
 /// The figures of an item in one line.

@@ -332,7 +332,8 @@ export struct SpaceLabel {
     size: string,
 }
 
-// A folder of the path above the chart, and how many names below the account's folder it is.
+// A folder of the path above the chart, and how many names below the account's folder it is; -1
+// for the folders left out in the middle of a deep path, which open nothing.
 export struct SpaceCrumb {
     name: string,
     depth: int,

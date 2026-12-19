@@ -1204,18 +1204,28 @@ fn the_space_table_fits_the_window_at_its_usual_size() {
     }
 }
 
-/// A folder with a long name, opened: the choices beside its path stay in the window.
-#[test]
-fn a_long_path_leaves_the_choices_of_the_space_page_in_the_window() {
+/// Where the choice Table ends in a window of the usual width, with the directory `wanted` open.
+fn table_choice_end(wanted: Vec<String>) -> f32 {
     let mut app = space_read();
     let record = app.list.record_mut(PATH).unwrap();
-    record.space.wanted = vec!["long name ".repeat(20), "another ".repeat(20)];
+    record.space.wanted = wanted;
     let crate::account_connection::AccountCall::SpaceBreakdown { read, .. } = record.space.read("/home/u/OneDrive") else { panic!("a reading") };
     record.apply(crate::account_connection::AccountEvent::SpaceRead { read, answer: Ok(Default::default()) });
     let (window, live) = live(app);
     window.window().set_size(slint::LogicalSize::new(1024.0, 800.0));
     live.show();
     let table = labelled(&window, "Table").into_iter().find(|element| element.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Tab)).expect("the choice Table");
-    let end = table.absolute_position().x + table.size().width;
+    table.absolute_position().x + table.size().width
+}
+
+#[test]
+fn long_names_leave_the_choices_of_the_space_page_in_the_window() {
+    let end = table_choice_end(vec!["long name ".repeat(20), "another ".repeat(20)]);
+    assert!(end <= 1024.0, "Table ends at {end}");
+}
+
+#[test]
+fn a_deep_path_leaves_the_choices_of_the_space_page_in_the_window() {
+    let end = table_choice_end(vec!["folder".to_owned(); 60]);
     assert!(end <= 1024.0, "Table ends at {end}");
 }

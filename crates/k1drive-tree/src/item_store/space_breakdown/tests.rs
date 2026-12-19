@@ -144,10 +144,10 @@ fn an_item_big_on_this_device_alone_is_kept() {
 
 #[test]
 fn what_is_too_small_is_so_in_the_cloud_and_on_this_device_both() {
-    let smallest = SmallestShown::of(usage(1000, 100, 9, 9), 0.0101);
-    assert!(smallest.is_shown(usage(11, 0, 1, 0)) && !smallest.is_shown(usage(10, 0, 1, 0)), "the share is rounded up");
-    assert!(smallest.is_shown(usage(0, 2, 0, 1)) && !smallest.is_shown(usage(0, 1, 0, 1)));
-    assert!(!SmallestShown::of(usage(0, 0, 0, 0), 0.0).is_shown(usage(0, 0, 1, 1)), "what takes nothing is never seen");
+    let smallest = SmallestEntry::of(usage(1000, 100, 9, 9), 0.0101);
+    assert!(smallest.is_reached_by(usage(11, 0, 1, 0)) && !smallest.is_reached_by(usage(10, 0, 1, 0)), "the share is rounded up");
+    assert!(smallest.is_reached_by(usage(0, 2, 0, 1)) && !smallest.is_reached_by(usage(0, 1, 0, 1)));
+    assert!(!SmallestEntry::of(usage(0, 0, 0, 0), 0.0).is_reached_by(usage(0, 0, 1, 1)), "what takes nothing is never seen");
 }
 
 /// The connection that reads the space counts the directories once for a state of the store, and

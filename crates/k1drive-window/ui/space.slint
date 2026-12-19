@@ -708,7 +708,10 @@ export component SpacePage inherits Rectangle {
                         if i > 0: DimLabel {
                             text: "›";
                         }
-                        Text {
+                        if crumb.depth < 0: DimLabel {
+                            text: crumb.name;
+                        }
+                        if crumb.depth >= 0: Text {
                             text: crumb.name;
                             overflow: elide;
                             vertical-alignment: center;

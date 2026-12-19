@@ -407,7 +407,7 @@ fn a_folder_shared_to_view_only_refuses_every_change_in_it_and_its_shortcut_is_r
 #[test]
 fn a_rename_between_two_listing_roots_is_exdev_and_a_removal_is_noted() {
     let operations = OperationsFixture::new();
-    let (shared, _) = show_shared_folder(&operations, k1drive_cloud::ItemAccess::Write);
+    show_shared_folder(&operations, k1drive_cloud::ItemAccess::Write);
     operations.fixture.make_own_file("mine.txt", b"mine");
 
     assert_eq!(operations.rename("mine.txt", "shared/mine.txt"), Err(Errno::EXDEV));

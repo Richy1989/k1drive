@@ -749,14 +749,6 @@ pub(super) fn list_shortcuts(conn: &Connection) -> Result<Vec<Shortcut>, TreeErr
     Ok(rows.into_iter().filter_map(|(shortcut, drive, item)| Some(Shortcut { shortcut, target: CloudItemReference { drive_id: DriveId::new(drive)?, item_id: CloudItemId::new(item) } })).collect())
 }
 
-/// The rows of the shortcuts whose target is `target`, by local item id. Found by the index of
-/// such rows.
-pub(super) fn list_shortcuts_to(conn: &Connection, target: &CloudItemReference) -> Result<Vec<LocalItemId>, TreeError> {
-    let mut statement = conn.prepare_cached("SELECT local_item_id FROM items INDEXED BY items_shortcut WHERE target_drive_id = ?1 AND target_item_id = ?2 ORDER BY local_item_id")?;
-    let rows = statement.query_map([target.drive_id.as_str(), target.item_id.as_str()], |row| row.get(0))?.collect::<Result<Vec<i64>, _>>()?;
-    Ok(rows.into_iter().map(LocalItemId::new).collect())
-}
-
 /// Every row, by local item id.
 pub(super) fn list_items(conn: &Connection) -> Result<Vec<Item>, TreeError> {
     let sql = format!("SELECT {ITEM_COLUMNS} FROM items ORDER BY local_item_id");

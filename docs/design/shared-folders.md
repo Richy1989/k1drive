@@ -363,7 +363,7 @@ The mount, its node ids, pins, the plan and the bus need no second store.
 
 - **The shortcut's row** is bound to the shortcut, the item of the account's drive: its name and
   place are the shortcut's, as Windows shows them. Its target is in two new columns of `items`,
-  `target_drive_id` and `target_item_id`: a directory only, both or neither, unique. The account's
+  `target_drive_id` and `target_item_id`: a directory only, both or neither. The account's
   listing writes them with the cloud version and clears them with it.
 - **The rows below it** are bound in the target's drive. A listed item whose directory is the
   target is in the shortcut's row, and so is one a step's answer says is there (the commit's
@@ -375,8 +375,7 @@ The mount, its node ids, pins, the plan and the bus need no second store.
   its folder at its own place, and the outer folder's listing writes nothing of it (Windows refuses
   that case [R9]; here it simply works). So does a shortcut to a folder inside another shortcut's:
   the outer listing leaves that folder, and what is in it, to the inner one (the page's
-  `is_other_shortcuts`). Of two shortcuts to one folder, the first row's lists it, and the other's
-  directory stays empty: no two listings move an item between them.
+  `is_other_shortcuts`), so no two listings move an item between them.
 - **`shortcut_listings`**: per shortcut row, its listing under way (id, kind, the count it began at,
   the next page's cursor) and its change cursor, deleted with the row. The account's own stay in
   `meta`. Listing ids come from one count, so the full listing mark on a row stays one column.

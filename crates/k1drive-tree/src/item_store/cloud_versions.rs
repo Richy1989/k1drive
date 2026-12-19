@@ -331,12 +331,11 @@ pub(crate) fn write_listed_changes(tx: &Transaction<'_>, listing: ListingId, cha
     }
 
     // The targets of the other shortcuts into the drive a shortcut's page lists: what is in
-    // them is theirs to list, whichever folder of the owner's holds them; of two shortcuts to
-    // one folder, the first row's.
+    // them is theirs to list, whichever folder of the owner's holds them.
     let other_targets: Vec<CloudItemId> = match &page_root.shortcut {
         Some(own) => list_shortcuts(tx)?
             .into_iter()
-            .filter(|other| other.shortcut != own.shortcut && other.target.drive_id == drive_id && (other.target.item_id != own.target.item_id || other.shortcut < own.shortcut))
+            .filter(|other| other.target != own.target && other.target.drive_id == drive_id)
             .map(|other| other.target.item_id)
             .collect(),
         None => Vec::new(),

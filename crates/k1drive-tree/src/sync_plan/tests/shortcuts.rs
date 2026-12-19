@@ -94,7 +94,7 @@ fn everything_removed_with_a_directory_of_a_shared_folder_waits_by_itself() {
     // What is confirmed goes; the directory waits for what is not, though it is confirmed itself:
     // its removal would take the file.
     let given = confirmed(given, &[3, 4]);
-    assert_eq!(answer(&given, 3), NOT_CONFIRMED);
+    assert_eq!(answer(&given, 3), Answer::Wait(WaitReason::AnotherItem(id(5))));
     assert_eq!(answer(&given, 4), cloud_step(CloudStep::SendFileRemoval { item: versions(&given, 4) }));
     assert_eq!(answer(&given, 5), NOT_CONFIRMED);
     // All confirmed, the directory's removal takes everything, as in the account's own files.

@@ -296,9 +296,10 @@ impl ItemCase<'_> {
     }
 
     /// Whether the item is a directory that was removed here in a shared folder and that could
-    /// be sent, but waits for the person's answer: so does each item below it, by itself.
+    /// be sent, but waits for the person's answer, its own or that of an item below it: each item
+    /// below it waits by itself.
     pub(crate) fn waits_for_answer(&self) -> bool {
-        matches!(self.find_directory_removal_outcome(), Some(DirectoryRemovalOutcome::IsSent { .. })) && decide_shared_removal(self.removal) == SharedRemoval::WaitsForAnswer
+        matches!(self.find_directory_removal_outcome(), Some(DirectoryRemovalOutcome::IsSent { .. })) && decide_shared_removal(self.removal) != SharedRemoval::IsSent
     }
 }
 
@@ -499,10 +500,12 @@ fn find_decision_not_to_send(case: &ItemCase<'_>, sent_part: SentPart) -> Option
 
 /// What keeps the removal of the item from being sent, as the plan answers it; `None` when it
 /// is sent. Of an item of a shared folder the person's answer is waited for first, whatever
-/// holds the folder: until then the item can be brought back.
+/// holds the folder: until then the item can be brought back. A directory that was answered for
+/// waits for what was removed with it and was not.
 fn find_decision_not_to_remove(case: &ItemCase<'_>) -> Option<ItemDecision> {
     match decide_shared_removal(case.removal) {
         SharedRemoval::WaitsForAnswer => Some(ItemDecision::Wait(WaitReason::User(Reason::RemovalNotConfirmed))),
+        SharedRemoval::WaitsForAnswerOf(below) => Some(ItemDecision::Wait(WaitReason::AnotherItem(below))),
         SharedRemoval::IsSent => find_decision_not_to_send(case, SentPart::Removal),
     }
 }

@@ -593,21 +593,22 @@ one fact, that the person answered Delete.
 | A removal that waits | the item's row (`items`), as any unsent removal | the mount's removal; a listing that says the owner changed or removed the item; Restore |
 | The answer Delete | `step_memory`, `is_removal_confirmed`, under the stamp of the unsent change (`ItemMemory`): void by itself once the row is another change | `ItemStore::confirm_removals(shortcut)`, from the bus alone |
 | The answer Restore | none is kept: what was agreed on is forgotten in one transaction, as `RowStep::ForgetSyncedVersion` does for one item, and the plan shows the items | `ItemStore::restore_removed(shortcut)`, from the bus alone |
-| The counts shown | `UploadQueue.RemovalsToConfirm`, read from the rows | the plan's task (`publish_queue_status`), after each plan |
+| The counts shown | `UploadQueue.RemovalsToConfirm`, and these removals in `BlockedCount`, the rows of `Changes()` and what is not uploaded: all from the rows (`ItemReader::list_removals_to_confirm`), never from the plan's answers (`decide_entry_answer`) | the plan's task (`publish_queue_status`), after each plan |
 | The notification shown | the window's `RemovalsNotices`, in memory, and the desktop's server | a change of that property, the person closing it |
 
 **The decisions**, each a pure function with a test per case:
 
-- `decide_shared_removal(case) -> SharedRemoval { IsSent, WaitsForAnswer }`, in
-  `k1drive-tree`, `sync_plan/shared_removal.rs`; asked before any hold of the shortcut, so that
+- `decide_shared_removal(case) -> SharedRemoval { IsSent, WaitsForAnswer, WaitsForAnswerOf(item) }`,
+  in `k1drive-tree`, `sync_plan/shared_removal.rs`; asked before any hold of the shortcut, so that
   Restore is there also while the folder is view only or not reachable:
   1. listed by the account's own drive, a shortcut's own row among it: sent;
   2. a file, confirmed: sent;
   3. a file another file replaced at its place: sent;
   4. any other file: waits;
   5. a directory, it and all that was removed with it confirmed: sent;
-  6. a directory with anything not confirmed: waits. An item the owner moved into it after the
-     answer is never removed by that answer.
+  6. a directory confirmed, with an item removed with it that is not: waits for that item. An
+     item the owner moved into it after the answer is never removed by that answer;
+  7. any other directory: waits.
 
   `SharedRemovalCase` has a case for each.
 - A directory that waits holds nothing below it (`wait_for_removals_of_directories`): each item
@@ -718,12 +719,15 @@ schema 36, which no release has.
 - **`k1drive-tree`**: a shortcut's pages land below its row; the target's own entry writes no
   place, its removal clears what is below; an entry of another drive is refused; each full
   listing's end takes only its own root's unseen rows; a shortcut inside a shared folder shows
-  once, and one that comes to a folder listed already takes it over; the migration 35 → 36; the plan sends into a shortcut's target, holds what is below a held
-  shortcut, and faults on a move across drives; the removal of a shortcut's row (§9, question 2).
+  once, and one that comes to a folder listed already takes it over; the migration 35 → 36; the
+  plan sends into a shortcut's target, holds what is below a held shortcut, and faults on a move
+  across drives; the removal of a shortcut's row (§9, question 2).
 - **`k1drived`**: a shortcut opens its target's drive before any row of it; each decision of §3.2
   per case; a `403` per consent (`not-granted`, `Unreachable`); the
   listing cycle of a shortcut against the fake OneDrive; the mount's `EXDEV` and `EROFS` in the
-  fixture; the bus, `k1drivectl` and the window's model.
+  fixture; the removals that wait, counted beside what is blocked, right after a start, below a
+  directory that waits for an item still shown and below one answered for; the bus, `k1drivectl`
+  and the window's model.
 - **The fake OneDrive** (`crates/k1drived/src/tests/fake_onedrive/` and the VM suite's
   `tests/fuse-probe/src/fake_onedrive_commands.rs`) gains other drives, each a fake of its own on
   the same server addressed `drives/{d}/…`: a shortcut item with `remoteItem` in the person's
@@ -737,11 +741,11 @@ schema 36, which no release has.
   lost or that a kill cuts) is made in the owner's drive once; the folder moved out by `mv`, and
   file by file as a file manager does, with pauses, leaves all of it with the owner; a move out that
   stops half-way waits across a restart, and is answered Delete, then Restore; a file replaced by
-  another is not asked about; a shortcut moved into another shared folder is refused `EPERM` and
-  nothing is copied; offline, the changes wait and go once; what the owner
-  does arrives, and a change made on both sides keeps both; a change waits while the folder is view
-  only, not reachable or its owner's drive full; a view-only folder refuses with `EROFS` and its
-  shortcut is renamed; the shortcut removed here or on the web goes alone, an unsent change kept
+  another is not asked about; a shortcut moved into another shared
+  folder is refused `EPERM` and nothing is copied; a shortcut that comes to a folder inside a shared
+  one takes it over; offline, the changes wait and go once; what the owner does arrives, and a
+  change made on both sides keeps both; a change waits while the folder is view only, not reachable
+  or its owner's drive full; a view-only folder refuses with `EROFS` and its shortcut is renamed; the shortcut removed here or on the web goes alone, an unsent change kept
   (§3.9); a shortcut into a library is not synced. Run once at the end, all groups, `kio_trash` by
   its name too.
 - **What the fake cannot show**: what Graph answers when a share ends or a drive is full, its tags

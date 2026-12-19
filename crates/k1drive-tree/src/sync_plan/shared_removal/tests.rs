@@ -4,7 +4,7 @@ use crate::sync_plan::tests::{id, removed_here, synced_directory, synced_file};
 #[test]
 fn a_removal_in_the_accounts_own_drive_is_sent() {
     assert_eq!(decide_shared_removal(SharedRemovalCase::OfAccount), SharedRemoval::IsSent);
-    assert_eq!(SharedRemovalCase::OfAccount.with_unconfirmed_below(), SharedRemovalCase::OfAccount, "a shortcut takes nothing of what is below it");
+    assert_eq!(SharedRemovalCase::OfAccount.with_unconfirmed_below(id(4)), SharedRemovalCase::OfAccount, "a shortcut takes nothing of what is below it");
 }
 
 #[test]
@@ -23,9 +23,11 @@ fn a_file_replaced_by_another_file_is_removed_without_asking() {
 }
 
 #[test]
-fn a_directory_waits_while_anything_removed_with_it_is_not_confirmed() {
-    let case = SharedRemovalCase::DirectoryConfirmed.with_unconfirmed_below();
-    assert_eq!(decide_shared_removal(case), SharedRemoval::WaitsForAnswer);
+fn a_confirmed_directory_waits_for_what_was_removed_with_it_and_is_not_confirmed() {
+    let case = SharedRemovalCase::DirectoryConfirmed.with_unconfirmed_below(id(4));
+    assert_eq!(decide_shared_removal(case), SharedRemoval::WaitsForAnswerOf(id(4)));
+    let case = SharedRemovalCase::DirectoryNotConfirmed.with_unconfirmed_below(id(4));
+    assert_eq!(decide_shared_removal(case), SharedRemoval::WaitsForAnswer, "not confirmed itself, it waits for its own answer");
 }
 
 #[test]

@@ -11,10 +11,10 @@
 // test: a_removal_in_the_accounts_own_drive_is_sent
 // test: a_removal_of_the_owners_item_waits_until_it_is_confirmed
 // test: a_file_replaced_by_another_file_is_removed_without_asking
-// test: a_directory_waits_while_anything_removed_with_it_is_not_confirmed
+// test: a_confirmed_directory_waits_for_what_was_removed_with_it_and_is_not_confirmed
 // test: the_case_of_an_owners_item_is_said_by_its_kind_the_answer_and_what_has_its_name
 
-use crate::model::{Item, ItemKind};
+use crate::model::{Item, ItemKind, LocalItemId};
 
 /// A removal made here, as its sending is decided.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,7 +33,10 @@ pub(crate) enum SharedRemovalCase {
     /// A directory of a shared folder, whose removal and that of all that was removed with it the
     /// person confirmed.
     DirectoryConfirmed,
-    /// A directory of a shared folder, with it or something removed with it not confirmed.
+    /// A directory of a shared folder, whose removal the person confirmed and that of this item,
+    /// removed with it, they did not.
+    DirectoryConfirmedAbove(LocalItemId),
+    /// Any other directory of a shared folder.
     DirectoryNotConfirmed,
 }
 
@@ -51,12 +54,12 @@ impl SharedRemovalCase {
         }
     }
 
-    /// The case of a directory once something removed here with it was found to wait for the
+    /// The case of a directory once `below`, removed here with it, was found to wait for the
     /// answer by itself: the owner may have moved it into the directory since the answer.
-    pub(crate) fn with_unconfirmed_below(self) -> Self {
+    pub(crate) fn with_unconfirmed_below(self, below: LocalItemId) -> Self {
         match self {
-            Self::DirectoryConfirmed => Self::DirectoryNotConfirmed,
-            Self::OfAccount | Self::FileConfirmed | Self::FileReplaced | Self::FileNotConfirmed | Self::DirectoryNotConfirmed => self,
+            Self::DirectoryConfirmed => Self::DirectoryConfirmedAbove(below),
+            Self::OfAccount | Self::FileConfirmed | Self::FileReplaced | Self::FileNotConfirmed | Self::DirectoryConfirmedAbove(_) | Self::DirectoryNotConfirmed => self,
         }
     }
 }
@@ -68,16 +71,21 @@ pub(crate) enum SharedRemoval {
     IsSent,
     /// It waits for the person's answer.
     WaitsForAnswer,
+    /// It was answered for, and waits for this item, whose removal waits for the answer and
+    /// would go with it.
+    WaitsForAnswerOf(LocalItemId),
 }
 
 /// What becomes of the removal of `case`. Sent: of an item of the account's own drive; one the
 /// person confirmed, of a directory with all that was removed with it, which its removal takes;
 /// and of a file replaced by another: whoever saves a file over another meant the other to go, and
-/// the new one could not have the name in the cloud before it. Any other waits for the answer.
+/// the new one could not have the name in the cloud before it. Any other waits for the answer, its
+/// own or that of what was removed with it.
 pub(crate) fn decide_shared_removal(case: SharedRemovalCase) -> SharedRemoval {
     match case {
         SharedRemovalCase::OfAccount | SharedRemovalCase::FileConfirmed | SharedRemovalCase::FileReplaced | SharedRemovalCase::DirectoryConfirmed => SharedRemoval::IsSent,
         SharedRemovalCase::FileNotConfirmed | SharedRemovalCase::DirectoryNotConfirmed => SharedRemoval::WaitsForAnswer,
+        SharedRemovalCase::DirectoryConfirmedAbove(below) => SharedRemoval::WaitsForAnswerOf(below),
     }
 }
 

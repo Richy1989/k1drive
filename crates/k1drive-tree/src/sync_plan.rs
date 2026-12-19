@@ -590,8 +590,12 @@ fn describe_items<'a>(input: &'a SyncPlanInput, items: &PlanItems<'_>) -> Vec<It
     let not_confirmed: BTreeSet<LocalItemId> = cases.iter().filter(|case| decide_shared_removal(case.removal) == SharedRemoval::WaitsForAnswer).map(|case| case.item.local_item_id).collect();
     for case in &mut cases {
         case.below_in_cloud = below.remove(&case.item.local_item_id).unwrap_or_default();
-        if case.below_in_cloud.iter().any(|below| matches!(below, ItemBelowRemovedDirectory::RemovedHere(item) if not_confirmed.contains(&item.local_item_id))) {
-            case.removal = case.removal.with_unconfirmed_below();
+        let unconfirmed_below = case.below_in_cloud.iter().find_map(|below| match below {
+            ItemBelowRemovedDirectory::RemovedHere(item) if not_confirmed.contains(&item.local_item_id) => Some(item.local_item_id),
+            _ => None,
+        });
+        if let Some(below) = unconfirmed_below {
+            case.removal = case.removal.with_unconfirmed_below(below);
         }
     }
     cases

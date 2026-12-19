@@ -1,9 +1,8 @@
 // Issues: what needs the user, for the account chosen, in sections. Removed From Shared Folders:
-// what was removed here of other people's, each folder with Delete for Everyone and Restore. Can't
-// Upload: the
-// changes that can't upload, by what can be done about them — a reason one action fixes is
-// one line with its buttons, files are listed only where each needs something, and only once
-// their reason is opened. Kept Both Versions: the files changed here and in the cloud, each
+// what was removed here of other people's, each folder with Delete for Everyone and Restore.
+// Can't Upload: the changes that can't upload, by what can be done about them — a reason one
+// action fixes is one line with its buttons, files are listed only where each needs something,
+// and only once their reason is opened. Kept Both Versions: the files changed here and in the cloud, each
 // with Show Both and Dismiss. Can't Be Shown in the Folder: what the cloud has that the folder
 // can't show, and why. What waits and goes up by itself is on Status.
 
@@ -14,8 +13,9 @@ import { KIcon, Label, DimLabel, FormCard, FormHeader, FormSectionText, FormSepa
 
 export component IssuesPage inherits Rectangle {
     // A section brought to the top when a notice leads there, on the page shown and on the page
-    // made for the notice: Removed From Shared Folders heads the list. Once the page is laid out with the
-    // section's rows, on the event loop's next turn: before, they are not there to scroll past.
+    // made for the notice: Removed From Shared Folders heads the list. Once the page is laid out
+    // with the section's rows, on the event loop's next turn: before, they are not there to scroll
+    // past.
     property <int> request: Store.window.section-request;
     init => {
         bring.running = true;

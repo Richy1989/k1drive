@@ -203,7 +203,7 @@ fn every_reason_is_stored_under_its_spelling_and_is_worded() {
 #[test]
 fn an_answer_for_what_was_removed_says_how_many_items_it_was_for() {
     let (path, service) = ("/f/Trips", CloudService::OneDrive);
-    assert_eq!(removals_deleted_text(12, path, service), "12 items of /f/Trips removed here: deleted in the owner's OneDrive too.");
+    assert_eq!(removals_deleted_text(12, path, service), "12 items of /f/Trips removed here will be deleted in the owner's OneDrive too.");
     assert_eq!(removals_restored_text(1, path, service), "1 item of /f/Trips will be shown here again, files as online-only: their content is in OneDrive alone.");
     for said in [removals_deleted_text(0, path, service), removals_restored_text(0, path, service)] {
         assert_eq!(said, "Nothing removed in /f/Trips waits for an answer.");

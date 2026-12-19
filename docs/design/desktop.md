@@ -386,7 +386,8 @@ With several accounts, the title names the account. A click opens the window whe
 dealt with (`Notice.section`). `removalsWait` is a question, not an event (`removals_notice`): one
 notice for each shared folder, which stands until it is answered, follows the count and closes by
 itself ([shared-folders.md](shared-folders.md) §3.11). With the app quit, nothing notifies, and
-nothing is told later.
+nothing is told later; the questions still shown are closed with it, and asked again at its next
+start.
 
 ## 7. Download and upload progress in Plasma
 

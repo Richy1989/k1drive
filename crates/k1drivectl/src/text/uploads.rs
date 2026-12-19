@@ -36,11 +36,12 @@ pub fn removals_to_confirm_text(waiting: &RemovalsToConfirm, prefix: &str, servi
     format!("{} of {path} {are} still in the owner's {name} (`{prefix} sync delete-removed <path>` deletes there too, `{prefix} sync restore-removed <path>` brings back)", items_text(*count))
 }
 
-/// `sync delete-removed`, done: `count` items of the shared folder at `path`.
+/// `sync delete-removed`, answered: `count` items of the shared folder at `path`, which the
+/// sync deletes now.
 pub fn removals_deleted_text(count: u32, path: &str, service: CloudService) -> String {
     match count {
         0 => nothing_waits_text(path),
-        count => format!("{} of {path} removed here: deleted in the owner's {} too.", items_text(count), service.name()),
+        count => format!("{} of {path} removed here will be deleted in the owner's {} too.", items_text(count), service.name()),
     }
 }
 

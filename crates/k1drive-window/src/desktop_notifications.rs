@@ -2,13 +2,15 @@
 //! ([`DesktopNotifications`]): each notice with "Show in Folder" or "Open Release Page" when it
 //! has one, filed under the app. A click comes back as a [`NoticeClick`], with the token the
 //! server gave for it. A notice that asks about a shared folder's removals stands until it is
-//! answered or closed, one at a time for each folder ([`NoticeChange`]).
+//! answered or closed, one at a time for each folder ([`NoticeChange`]): its changes are made one
+//! after another, and those still shown are closed when the program ends, whose buttons they are.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use futures_util::StreamExt;
-use tokio::sync::{Mutex, OnceCell};
+use tokio::sync::{mpsc, Mutex, OnceCell};
+use tokio::task::JoinHandle;
 use zbus::zvariant::{OwnedObjectPath, Value};
 
 use crate::notifier::Notice;
@@ -70,27 +72,62 @@ impl Sent {
 }
 
 /// The notices sent, and the clicks on them.
-#[derive(Clone)]
 pub struct DesktopNotifications {
-    connection: zbus::Connection,
+    server: NotificationServer,
     runtime: tokio::runtime::Handle,
-    sent: Arc<Mutex<Sent>>,
-    markup: Arc<OnceCell<bool>>,
+    changes: mpsc::UnboundedSender<NoticeChange>,
+    changing: JoinHandle<()>,
 }
 
 impl DesktopNotifications {
     /// Listens for clicks on `connection`; each goes to `clicked`.
     pub fn start(connection: zbus::Connection, runtime: &tokio::runtime::Handle, clicked: fn(NoticeClick)) -> Self {
-        let this = Self { connection, runtime: runtime.clone(), sent: Arc::default(), markup: Arc::default() };
-        let listener = this.clone();
+        let server = NotificationServer { connection, sent: Arc::default(), markup: Arc::default() };
+        let listener = server.clone();
         runtime.spawn(async move {
             if let Err(error) = listener.listen(clicked).await {
                 tracing::warn!("could not listen to notifications: {error}");
             }
         });
-        this
+        let (changes, mut queue) = mpsc::unbounded_channel();
+        let asking = server.clone();
+        let changing = runtime.spawn(async move {
+            while let Some(change) = queue.recv().await {
+                asking.change(change).await;
+            }
+            asking.close_questions().await;
+        });
+        Self { server, runtime: runtime.clone(), changes, changing }
     }
 
+    /// Shows `notice`.
+    pub fn send(&self, notice: Notice) {
+        let server = self.server.clone();
+        self.runtime.spawn(async move { server.show(notice, 0).await });
+    }
+
+    /// Makes `change` of the notice of a shared folder's removals, after those asked for before.
+    pub fn change(&self, change: NoticeChange) {
+        let _ = self.changes.send(change);
+    }
+
+    /// Takes no more changes: the task ends once those asked for are made and the notices of
+    /// removals still shown are closed.
+    pub fn finish(self) -> JoinHandle<()> {
+        drop(self.changes);
+        self.changing
+    }
+}
+
+/// The desktop's server, and what it was sent.
+#[derive(Clone)]
+struct NotificationServer {
+    connection: zbus::Connection,
+    sent: Arc<Mutex<Sent>>,
+    markup: Arc<OnceCell<bool>>,
+}
+
+impl NotificationServer {
     async fn listen(self, clicked: fn(NoticeClick)) -> zbus::Result<()> {
         // The server's own: the name it owns is the interface's.
         let rule = zbus::MatchRule::builder()
@@ -142,29 +179,28 @@ impl DesktopNotifications {
         asked.await.copied().unwrap_or(false)
     }
 
-    /// Shows `notice`.
-    pub fn send(&self, notice: Notice) {
-        let this = self.clone();
-        self.runtime.spawn(async move { this.show(notice, 0).await });
+    /// Makes `change` of the notice of a shared folder's removals.
+    async fn change(&self, change: NoticeChange) {
+        let (account, shared_folder) = match &change {
+            NoticeChange::Show(notice) | NoticeChange::Update(notice) => (notice.account.as_ref(), &notice.shared_folder),
+            NoticeChange::Close { account, shared_folder } => (Some(account), shared_folder),
+        };
+        let shown = self.sent.lock().await.id_of(account, shared_folder);
+        match (change, shown) {
+            (NoticeChange::Show(notice), shown) => self.show(notice, shown.unwrap_or(0)).await,
+            (NoticeChange::Update(notice), Some(shown)) => self.show(notice, shown).await,
+            (NoticeChange::Close { .. }, Some(shown)) => self.close(shown).await,
+            // Closed meanwhile, by the person or by its button.
+            (NoticeChange::Update(_) | NoticeChange::Close { .. }, None) => {}
+        }
     }
 
-    /// Makes `change` of the notice of a shared folder's removals.
-    pub fn change(&self, change: NoticeChange) {
-        let this = self.clone();
-        self.runtime.spawn(async move {
-            let (account, shared_folder) = match &change {
-                NoticeChange::Show(notice) | NoticeChange::Update(notice) => (notice.account.as_ref(), &notice.shared_folder),
-                NoticeChange::Close { account, shared_folder } => (Some(account), shared_folder),
-            };
-            let shown = this.sent.lock().await.id_of(account, shared_folder);
-            match (change, shown) {
-                (NoticeChange::Show(notice), shown) => this.show(notice, shown.unwrap_or(0)).await,
-                (NoticeChange::Update(notice), Some(shown)) => this.show(notice, shown).await,
-                (NoticeChange::Close { .. }, Some(shown)) => this.close(shown).await,
-                // Closed meanwhile, by the person or by its button.
-                (NoticeChange::Update(_) | NoticeChange::Close { .. }, None) => {}
-            }
-        });
+    /// Closes every notice of removals still shown.
+    async fn close_questions(&self) {
+        let shown: Vec<u32> = self.sent.lock().await.notices.iter().filter(|(_, notice)| !notice.shared_folder.is_empty()).map(|(&id, _)| id).collect();
+        for id in shown {
+            self.close(id).await;
+        }
     }
 
     /// Shows `notice`, in the place of the one with the id `replaced` unless that is 0.
@@ -186,6 +222,7 @@ impl DesktopNotifications {
     }
 
     async fn close(&self, id: u32) {
+        self.sent.lock().await.notices.remove(&id);
         if let Err(error) = self.connection.call_method(Some(SERVER), SERVER_PATH, Some(SERVER), "CloseNotification", &id).await {
             tracing::warn!("could not close a notification: {error}");
         }

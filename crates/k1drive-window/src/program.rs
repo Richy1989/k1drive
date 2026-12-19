@@ -291,6 +291,12 @@ impl Program {
         Some(view.finish())
     }
 
+    /// The notices that ask about removals are closed; what finishes once they are, if the bus was
+    /// reached.
+    fn end_notifications(&self) -> Option<tokio::task::JoinHandle<()>> {
+        Some(self.notifications.borrow_mut().take()?.finish())
+    }
+
     fn notify(&self, notice: Notice) {
         match self.notifications.borrow().as_ref() {
             Some(notifications) => notifications.send(notice),
@@ -646,11 +652,11 @@ pub fn run(background: bool) -> Result<(), Box<dyn std::error::Error>> {
     // The last line of a start: the release's test of the installed package waits for it.
     tracing::info!("ready, window {}", if background { "hidden" } else { "shown" });
     slint::run_event_loop_until_quit()?;
-    // Plasma is told the jobs are over, rather than see them left behind by a program gone.
-    if let Some(sent) = program.end_jobs() {
-        // The timer is made inside the runtime: outside it, there is no clock to make it on.
-        let _ = runtime.block_on(async { tokio::time::timeout(Duration::from_secs(1), sent).await });
-    }
+    // Plasma is told the jobs are over and the questions are closed, rather than see them left
+    // behind by a program gone.
+    let ending = [program.end_jobs(), program.end_notifications()];
+    // The timer is made inside the runtime: outside it, there is no clock to make it on.
+    let _ = runtime.block_on(async { tokio::time::timeout(Duration::from_secs(1), futures_util::future::join_all(ending.into_iter().flatten())).await });
     let restart = program.restart.get();
     let program_path = program.self_restart.borrow().program.clone();
     drop(program);

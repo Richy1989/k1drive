@@ -526,14 +526,14 @@ fn file_operation(told: &Told<'_>, operation: Operation, refusal: &Refusal) -> S
 fn uploads(told: &Told<'_>, refusal: &Refusal) -> String {
     match refusal {
         Refusal::Unsupported => format!("this folder is not connected to {}, so nothing is uploaded from it", told.service.name()),
-        // A pattern that can match no name (`sync ignore add`): the daemon's message is the
-        // pattern and what is wrong with it.
         Refusal::InvalidArgs | Refusal::OutsideRoot | Refusal::NotManaged if matches!(told.action, SyncAction::AnswerRemovals(_)) => format!(
             "{} is not a folder shared with you{}. `{} sync status` names those in which something removed waits for your answer",
             told.path(),
             told.folder(),
             told.prefix
         ),
+        // A pattern that can match no name (`sync ignore add`): the daemon's message is the
+        // pattern and what is wrong with it.
         Refusal::InvalidArgs if matches!(told.action, SyncAction::Ignore) => format!("the ignore list was not changed: {}", told.detail),
         Refusal::NoRoot
         | Refusal::NotEmpty

@@ -130,7 +130,8 @@ impl QuestionServer {
 
 /// A shared folder's question is one notice that stands: a new count takes its place, and it is
 /// closed once nothing waits. Closed already, a smaller count does not bring it back, and a
-/// larger one does.
+/// larger one does. Asked to close before the server answered the show, it is closed all the same;
+/// and one that stands when the program ends is closed with it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_question_is_one_notice_until_it_is_closed() {
     let bus = k1drive_dbus::testing::TestBus::start();
@@ -145,7 +146,7 @@ async fn a_question_is_one_notice_until_it_is_closed() {
     let settle = async |change: NoticeChange, shown: usize, titled: &str| {
         notifications.change(change);
         for _ in 0..500 {
-            let sent = notifications.sent.lock().await;
+            let sent = notifications.server.sent.lock().await;
             if sent.notices.len() == shown && sent.notices.values().all(|notice| notice.title == titled) {
                 return;
             }
@@ -159,10 +160,26 @@ async fn a_question_is_one_notice_until_it_is_closed() {
     settle(NoticeChange::Update(trips("2 items")), 1, "2 items").await;
     settle(close.clone(), 0, "").await;
     settle(NoticeChange::Update(trips("1 item")), 0, "").await;
-    settle(close, 0, "").await;
+    settle(close.clone(), 0, "").await;
     settle(NoticeChange::Show(trips("4 items")), 1, "4 items").await;
+    notifications.change(close.clone());
+    notifications.change(NoticeChange::Show(trips("5 items")));
+    notifications.change(close);
+    notifications.change(NoticeChange::Show(trips("6 items")));
+    notifications.finish().await.unwrap();
     assert_eq!(
         *told.lock().unwrap(),
-        ["1 item, in the place of 0, for 0", "3 items, in the place of 1, for 0", "2 items, in the place of 1, for 0", "close 1", "4 items, in the place of 0, for 0"]
+        [
+            "1 item, in the place of 0, for 0",
+            "3 items, in the place of 1, for 0",
+            "2 items, in the place of 1, for 0",
+            "close 1",
+            "4 items, in the place of 0, for 0",
+            "close 2",
+            "5 items, in the place of 0, for 0",
+            "close 3",
+            "6 items, in the place of 0, for 0",
+            "close 4",
+        ]
     );
 }

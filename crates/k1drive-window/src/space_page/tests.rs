@@ -234,3 +234,144 @@ fn a_quota_told_in_a_directory_below_is_the_folders() {
     page.answered(3, Ok(breakdown()), FOLDER, QuotaReading { used: 1, ..quota() }, CloudService::OneDrive);
     assert_eq!(page.folder_reading, Some(FolderReading { files, quota: quota() }), "of one moment after that");
 }
+
+/// The number and the path of the menu `call` asks about.
+fn menu_asked(call: Option<AccountCall>) -> Option<(u64, String)> {
+    match call {
+        Some(AccountCall::ItemMenu { number, path }) => Some((number, path)),
+        _ => None,
+    }
+}
+
+const OFFERS: MenuOffers = MenuOffers { always_keep: AlwaysKeep::Off, free_up: crate::item_menu::FreeUpOffer::Enabled };
+
+fn page_read() -> SpacePage {
+    let mut page = SpacePage::default();
+    page.read(FOLDER);
+    answer(&mut page);
+    page
+}
+
+/// A right click picks the item and opens nothing; its menu keeps, lets go and frees that item.
+#[test]
+fn the_menu_of_a_sector_acts_on_its_item() {
+    let mut page = page_read();
+    let photos = item_named(&page, "Photos");
+    let (x, y) = point_on(&page, photos);
+    let path = format!("{FOLDER}/Photos");
+    let ask = |page: &mut SpacePage, offers: MenuOffers| {
+        let (number, asked) = menu_asked(page.act(SpaceAction::AskMenuAt { x, y }, FOLDER)).expect("the service is asked");
+        assert_eq!((asked, page.picked, page.wanted.len()), (path.clone(), Some(photos), 0));
+        assert_eq!(page.menu.as_ref().unwrap().offers, None, "nothing is shown before the answer");
+        page.menu_answered(number, Ok(offers));
+        assert_eq!(page.menu.as_ref().unwrap().offers, Some(offers));
+    };
+    ask(&mut page, OFFERS);
+    assert_eq!(page.act(SpaceAction::Choose(ItemMenuEntry::AlwaysKeep), FOLDER), Some(AccountCall::SetAlwaysKeep { path: path.clone(), keep: true }));
+    assert_eq!(page.menu, None);
+    ask(&mut page, MenuOffers { always_keep: AlwaysKeep::On, ..OFFERS });
+    assert_eq!(page.act(SpaceAction::Choose(ItemMenuEntry::AlwaysKeep), FOLDER), Some(AccountCall::SetAlwaysKeep { path: path.clone(), keep: false }));
+    ask(&mut page, OFFERS);
+    assert_eq!(page.act(SpaceAction::Choose(ItemMenuEntry::FreeUp), FOLDER), Some(AccountCall::FreeUp(path.clone())));
+}
+
+/// The page follows the folder while a menu is open: an item that goes meanwhile does not make
+/// its menu that of the directory shown.
+#[test]
+fn the_menu_acts_on_the_item_it_was_asked_for_also_when_that_is_gone() {
+    let mut page = page_read();
+    let notes = item_named(&page, "notes.txt");
+    let (number, _) = menu_asked(page.act(SpaceAction::AskMenu(notes), FOLDER)).unwrap();
+    page.menu_answered(number, Ok(OFFERS));
+    page.follow_changes(FOLDER).expect("read again");
+    let mut without = breakdown();
+    without.entries.remove(1);
+    for entry in &mut without.entries {
+        entry.parent = entry.parent.min(2);
+    }
+    page.answered(page.reads, Ok(without), FOLDER, quota(), CloudService::OneDrive);
+    assert_eq!(page.picked, None);
+    assert_eq!(page.act(SpaceAction::Choose(ItemMenuEntry::FreeUp), FOLDER), Some(AccountCall::FreeUp(format!("{FOLDER}/notes.txt"))));
+}
+
+#[test]
+fn an_answer_for_a_menu_no_longer_wanted_is_dropped() {
+    let mut page = page_read();
+    let (photos, notes) = (item_named(&page, "Photos"), item_named(&page, "notes.txt"));
+    let (first, _) = menu_asked(page.act(SpaceAction::AskMenu(photos), FOLDER)).unwrap();
+    let (second, _) = menu_asked(page.act(SpaceAction::AskMenu(notes), FOLDER)).unwrap();
+    page.menu_answered(first, Ok(OFFERS));
+    assert_eq!(page.menu.as_ref().unwrap().offers, None, "it is the menu of another item");
+    page.act(SpaceAction::OpenItem(photos), FOLDER);
+    page.menu_answered(second, Ok(OFFERS));
+    assert_eq!(page.menu, None, "another directory was opened meanwhile");
+}
+
+/// What the service could not say is not offered; the file manager needs no service.
+#[test]
+fn a_menu_the_service_did_not_answer_has_what_the_window_does() {
+    let mut page = page_read();
+    let photos = item_named(&page, "Photos");
+    let (number, _) = menu_asked(page.act(SpaceAction::AskMenu(photos), FOLDER)).unwrap();
+    page.menu_answered(number, Err("no answer".into()));
+    assert_eq!(page.menu.as_ref().unwrap().offers, Some(MenuOffers::default()));
+    assert_eq!(page.act(SpaceAction::Choose(ItemMenuEntry::AlwaysKeep), FOLDER), None);
+}
+
+#[test]
+fn the_centre_has_the_menu_of_the_directory_shown_and_a_part_of_the_quota_has_none() {
+    let mut page = page_read();
+    let centre = SpaceAction::AskMenuAt { x: 500, y: 500 };
+    assert_eq!(page.act(centre, FOLDER), None, "the service says nothing of the folder itself");
+    let menu = page.menu.clone().unwrap();
+    assert_eq!((menu.path.as_str(), menu.is_whole_folder, menu.offers), (FOLDER, true, Some(MenuOffers::of_whole_folder(100))));
+    assert_eq!(page.act(SpaceAction::Choose(ItemMenuEntry::FreeUp), FOLDER), None, "asked about first");
+
+    let recycle_bin = page.layout.as_ref().unwrap().tree.items.iter().position(|item| item.kind.is_quota_part()).unwrap();
+    assert_eq!(page.act(SpaceAction::AskMenu(recycle_bin), FOLDER), None);
+    assert_eq!((page.menu.clone(), page.picked), (None, Some(recycle_bin)));
+
+    page.open(vec!["Photos".into()], FOLDER);
+    answer(&mut page);
+    let (_, path) = menu_asked(page.act(centre, FOLDER)).expect("a directory below can be kept");
+    assert_eq!(path, format!("{FOLDER}/Photos"));
+}
+
+#[test]
+fn what_always_keep_did_is_said_unless_the_folder_is_another_one() {
+    let mut page = page_read();
+    let path = format!("{FOLDER}/Photos");
+    page.always_keep_set(&path, true, Ok(()), FOLDER);
+    assert_eq!(page.note, "Photos: always kept on this device. What is not here yet will be downloaded.");
+    page.always_keep_set(&path, false, Err("no such file".into()), FOLDER);
+    assert_eq!(page.note, "Photos: is still always kept on this device: no such file");
+    page.note.clear();
+    page.always_keep_set(&path, true, Ok(()), "/home/me/Other");
+    assert_eq!(page.note, "");
+}
+
+/// Changes that come during a reading are read once, after it.
+#[test]
+fn the_changes_of_the_folder_are_followed_one_reading_at_a_time() {
+    let mut page = page_read();
+    assert!(directory_read(page.follow_changes(FOLDER)).is_some());
+    assert_eq!(page.follow_changes(FOLDER), None);
+    assert_eq!(page.follow_changes(FOLDER), None);
+    let next = page.answered(page.reads, Ok(breakdown()), FOLDER, quota(), CloudService::OneDrive);
+    assert_eq!(directory_read(next).as_deref(), Some(FOLDER));
+    assert_eq!(page.answered(page.reads, Ok(breakdown()), FOLDER, quota(), CloudService::OneDrive), None, "nothing changed since");
+}
+
+#[test]
+fn a_reading_with_nothing_new_leaves_what_is_drawn() {
+    let mut page = page_read();
+    let drawn = page.layout.clone().unwrap();
+    page.follow_changes(FOLDER);
+    answer(&mut page);
+    assert!(Rc::ptr_eq(&drawn, page.layout.as_ref().unwrap()));
+    page.follow_changes(FOLDER);
+    let mut grown = breakdown();
+    grown.entries[0].usage.device_bytes = 50;
+    page.answered(page.reads, Ok(grown), FOLDER, quota(), CloudService::OneDrive);
+    assert_ne!(drawn.generation, page.layout.as_ref().unwrap().generation);
+}

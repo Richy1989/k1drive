@@ -1229,3 +1229,76 @@ fn a_deep_path_leaves_the_choices_of_the_space_page_in_the_window() {
     let end = table_choice_end(vec!["folder".to_owned(); 60]);
     assert!(end <= 1024.0, "Table ends at {end}");
 }
+
+/// The Space page as `display` shows it, with the menu of Photos asked by `ask` and answered: the
+/// calls its first entry makes, and the second.
+fn menu_calls(display: crate::space_page::SpaceDisplay, ask: impl Fn(&MainWindow, &Live)) -> Vec<Vec<crate::daemon_connection::Call>> {
+    use crate::account_connection::{AccountCall, AccountEvent};
+    use crate::item_menu::{AlwaysKeep, FreeUpOffer, MenuOffers};
+    use slint::platform::Key;
+    let mut app = space_read();
+    app.action(Action::Space(crate::space_page::SpaceAction::ShowDisplay(display)), std::time::Instant::now());
+    let (window, live) = live(app);
+    (1..=2)
+        .map(|entry| {
+            live.calls();
+            ask(&window, &live);
+            let asked = AccountCall::ItemMenu { number: entry, path: "/home/u/OneDrive/Photos".into() };
+            assert_eq!(live.calls(), [account_call(asked)]);
+            let offers = MenuOffers { always_keep: AlwaysKeep::On, free_up: FreeUpOffer::Enabled };
+            live.app.borrow_mut().list.record_mut(PATH).unwrap().apply(AccountEvent::ItemMenuRead { number: entry, answer: Ok(offers) });
+            live.show();
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(1));
+            for _ in 0..entry {
+                press(&window, Key::DownArrow);
+            }
+            press(&window, Key::Return);
+            live.calls()
+        })
+        .collect()
+}
+
+/// What the entries of the menu of Photos, which a pin holds, ask of the service.
+fn photos_menu_calls() -> Vec<Vec<crate::daemon_connection::Call>> {
+    use crate::account_connection::AccountCall;
+    let photos = || "/home/u/OneDrive/Photos".to_owned();
+    vec![vec![account_call(AccountCall::SetAlwaysKeep { path: photos(), keep: false })], vec![account_call(AccountCall::FreeUp(photos()))]]
+}
+
+/// A right click in the middle of what is labelled Photos and has this role.
+fn right_click_photos(window: &MainWindow, role: i_slint_backend_testing::AccessibleRole) {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let photos = labelled(window, "Photos").into_iter().find(|element| element.accessible_role() == Some(role)).expect("Photos");
+    let (at, size) = (photos.absolute_position(), photos.size());
+    let position = slint::LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0);
+    window.window().dispatch_event(WindowEvent::PointerPressed { position, button: PointerEventButton::Right });
+    window.window().dispatch_event(WindowEvent::PointerReleased { position, button: PointerEventButton::Right });
+}
+
+#[test]
+fn a_right_click_on_a_row_of_the_space_table_opens_its_menu() {
+    let calls = menu_calls(crate::space_page::SpaceDisplay::Table, |window, _| right_click_photos(window, i_slint_backend_testing::AccessibleRole::ListItem));
+    assert_eq!(calls, photos_menu_calls());
+}
+
+#[test]
+fn a_right_click_on_a_sector_of_the_space_chart_opens_its_menu() {
+    let calls = menu_calls(crate::space_page::SpaceDisplay::Chart, |window, _| right_click_photos(window, i_slint_backend_testing::AccessibleRole::Text));
+    assert_eq!(calls, photos_menu_calls());
+}
+
+#[test]
+fn the_menu_key_opens_the_menu_of_the_row_picked() {
+    use slint::platform::Key;
+    let calls = menu_calls(crate::space_page::SpaceDisplay::Table, |window, live| {
+        for _ in 0..40 {
+            if live.app.borrow().list.record(PATH).unwrap().space.picked.is_some() {
+                return press(window, Key::Menu);
+            }
+            press(window, Key::Tab);
+            press(window, Key::DownArrow);
+        }
+        panic!("Tab never reached the rows");
+    });
+    assert_eq!(calls, photos_menu_calls());
+}

@@ -212,6 +212,8 @@ component RingChart inherits VerticalLayout {
     // The sector under the pointer, -2 for the centre, -1 for nothing: asked of the program as
     // the pointer moves, forgotten when the chart is drawn anew.
     property <int> hovered: -1;
+    // The menu of what is under the pointer was asked for, at this place in the window.
+    callback menu-asked(x: length, y: length);
     property <int> layout: Store.space.layout;
     changed layout => {
         root.hovered = -1;
@@ -315,6 +317,10 @@ component RingChart inherits VerticalLayout {
                 if (event.kind == PointerEventKind.move) {
                     root.hovered = Store.space-sector-at(self.box-x, self.box-y);
                 }
+                if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right) {
+                    root.menu-asked(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                    Store.space-ask-menu-at(self.box-x, self.box-y);
+                }
             }
             clicked => {
                 root.hovered = -1;
@@ -339,6 +345,8 @@ component RingChart inherits VerticalLayout {
 component SpaceTable inherits Rectangle {
     // With the bar of each item's share.
     in property <bool> bars;
+    // The menu of an item was asked for at this place in the window.
+    callback menu-asked(x: length, y: length);
     property <length> row-height: 32px;
     property <length> bar-width: 110px;
     property <length> cloud-width: 104px;
@@ -446,6 +454,12 @@ component SpaceTable inherits Rectangle {
                             Store.space-go-up();
                             return accept;
                         }
+                        // Under the name of the row picked.
+                        if event.text == Key.Menu && root.picked-row >= 0 {
+                            root.menu-asked(list.absolute-position.x + 40px, list.absolute-position.y + list.content-y + (root.picked-row + 1) * root.row-height);
+                            Store.space-ask-menu(Store.space.picked);
+                            return accept;
+                        }
                         reject
                     }
                     list := ListView {
@@ -533,6 +547,12 @@ component SpaceTable inherits Rectangle {
                                 }
                                 double-clicked => {
                                     Store.space-open-item(row.item);
+                                }
+                                pointer-event(event) => {
+                                    if (event.kind == PointerEventKind.down && event.button == PointerEventButton.right) {
+                                        root.menu-asked(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                        Store.space-ask-menu(row.item);
+                                    }
                                 }
                             }
                         }
@@ -684,6 +704,19 @@ export component SpacePage inherits Rectangle {
     in property <length> room;
     // The panel has its place beside the table with its bars, or beside a chart of some size.
     property <bool> panel-beside: root.room >= (Store.space.table ? 74 * K.grid : 40 * K.grid);
+    // Where the menu was asked for, on the page.
+    property <length> menu-x;
+    property <length> menu-y;
+    property <int> menu-number: Store.space.menu.number;
+    changed menu-number => {
+        if root.menu-number != 0 {
+            item-menu.show({ x: root.menu-x, y: root.menu-y });
+        }
+    }
+    function place-menu(x: length, y: length) {
+        root.menu-x = x - root.absolute-position.x;
+        root.menu-y = y - root.absolute-position.y;
+    }
     background: K.page;
     VerticalLayout {
         if Store.space.failure != "": InlineMessage {
@@ -765,10 +798,16 @@ export component SpacePage inherits Rectangle {
                 }
                 if Store.space.read && !Store.space.table: RingChart {
                     horizontal-stretch: 1;
+                    menu-asked(x, y) => {
+                        root.place-menu(x, y);
+                    }
                 }
                 if Store.space.read && Store.space.table: SpaceTable {
                     horizontal-stretch: 1;
                     bars: root.panel-beside;
+                    menu-asked(x, y) => {
+                        root.place-menu(x, y);
+                    }
                 }
                 if Store.space.read && root.panel-beside: FactsPanel {
                     width: 300px;
@@ -779,8 +818,40 @@ export component SpacePage inherits Rectangle {
             if Store.space.read: SmallLabel {
                 vertical-stretch: 0;
                 text: Store.space.table
-                    ? "Click a row to pick it · double-click a folder to open it · click a column's head to sort"
-                    : "Click a folder to open it · click the centre to go up · click a file to pick it";
+                    ? "Click a row to pick it · double-click a folder to open it · right-click for its menu"
+                    : "Click a folder to open it · click the centre to go up · right-click for a menu";
+            }
+        }
+    }
+    // The menu of the item last asked about: shown once the service said what it offers, since a
+    // menu shown does not change. It has no size, so that no click is its own.
+    item-menu := ContextMenuArea {
+        x: 0;
+        y: 0;
+        width: 0;
+        height: 0;
+        Menu {
+            if Store.space.menu.keep-offered: MenuItem {
+                title: "Always Keep on This Device";
+                checkable: true;
+                checked: Store.space.menu.kept;
+                activated => {
+                    Store.space-menu-always-keep();
+                }
+            }
+            if Store.space.menu.free-up-offered: MenuItem {
+                title: Store.space.menu.whole-folder ? "Free Up Space…" : "Free Up Space";
+                enabled: Store.space.menu.can-free-up;
+                activated => {
+                    Store.space-menu-free-up();
+                }
+            }
+            MenuSeparator { }
+            MenuItem {
+                title: "Open in File Manager";
+                activated => {
+                    Store.space-menu-show-in-file-manager();
+                }
             }
         }
     }

@@ -7,11 +7,12 @@ use k1drive_text::CloudService;
 use slint::Color;
 
 use crate::account_record::AccountRecord;
+use crate::item_menu::{AlwaysKeep, FreeUpOffer};
 use crate::quota_parts::parts_of;
 use crate::ring_chart::{SectorItem, SizeBasis};
 use crate::space_page::{path_below, FolderReading, SpaceDisplay, SpaceLayout};
 use crate::space_tree::{SpaceItemKind, SpaceTree, SHOWN};
-use crate::{data_size, SpaceCrumb, SpaceData, SpaceFacts, SpaceLabel, SpaceRow, SpaceSector};
+use crate::{data_size, SpaceCrumb, SpaceData, SpaceFacts, SpaceLabel, SpaceMenu, SpaceRow, SpaceSector};
 
 /// The lists of one layout.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -233,6 +234,7 @@ pub fn data(record: &AccountRecord) -> SpaceData {
         picked: page.picked.map_or(-1, |item| item as i32),
         picked_row: page.picked_row().map_or(-1, |row| row as i32),
         facts: facts(record, &folder_name),
+        menu: menu(record),
         note: page.note.clone().into(),
         ..SpaceData::default()
     };
@@ -250,6 +252,19 @@ pub fn data(record: &AccountRecord) -> SpaceData {
     }
     quota_bar(record, &mut data);
     data
+}
+
+/// The context menu, once the service said what it offers; its number is 0 until then.
+fn menu(record: &AccountRecord) -> SpaceMenu {
+    let Some((menu, offers)) = record.space.menu.as_ref().and_then(|menu| Some((menu, menu.offers?))) else { return SpaceMenu::default() };
+    SpaceMenu {
+        number: menu.number as i32,
+        keep_offered: offers.always_keep != AlwaysKeep::Hidden,
+        kept: offers.always_keep == AlwaysKeep::On,
+        free_up_offered: offers.free_up != FreeUpOffer::Hidden,
+        can_free_up: offers.free_up == FreeUpOffer::Enabled && !(menu.is_whole_folder && record.freeing_up),
+        whole_folder: menu.is_whole_folder,
+    }
 }
 
 /// The quota bar over the page: the folder's files, the parts of the quota beside them, and

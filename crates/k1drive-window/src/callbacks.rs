@@ -8,6 +8,7 @@ use crate::app::Action;
 use crate::daemon_connection::ManualProxy;
 use crate::app_registration::{self, AppRegistration};
 use crate::ring_chart::SizeBasis;
+use crate::item_menu::ItemMenuEntry;
 use crate::space_page::{SpaceAction, SpaceDisplay};
 use crate::space_table::SortColumn;
 use crate::{MainWindow, RegistrationCheck, Store};
@@ -105,6 +106,11 @@ pub fn connect(window: &MainWindow, handler: Rc<dyn Handler>) {
     store.on_space_open_picked({ let h = handler.clone(); move || h.act(Action::Space(SpaceAction::OpenPicked)) });
     store.on_space_show_in_file_manager({ let h = handler.clone(); move || h.act(Action::Space(SpaceAction::ShowInFileManager)) });
     store.on_space_free_up({ let h = handler.clone(); move || h.act(Action::Space(SpaceAction::FreeUp)) });
+    store.on_space_ask_menu_at({ let h = handler.clone(); move |x, y| h.act(Action::Space(SpaceAction::AskMenuAt { x, y })) });
+    store.on_space_ask_menu({ let h = handler.clone(); move |item| { if let Ok(item) = usize::try_from(item) { h.act(Action::Space(SpaceAction::AskMenu(item))) } } });
+    store.on_space_menu_always_keep({ let h = handler.clone(); move || h.act(Action::Space(SpaceAction::Choose(ItemMenuEntry::AlwaysKeep))) });
+    store.on_space_menu_free_up({ let h = handler.clone(); move || h.act(Action::Space(SpaceAction::Choose(ItemMenuEntry::FreeUp))) });
+    store.on_space_menu_show_in_file_manager({ let h = handler.clone(); move || h.act(Action::Space(SpaceAction::Choose(ItemMenuEntry::ShowInFileManager))) });
 
     store.on_refresh_account_info({ let h = handler.clone(); move || h.act(Action::RefreshAccountInfo) });
     store.on_set_two_way({ let h = handler.clone(); move |on| h.act(Action::SetTwoWay(on)) });

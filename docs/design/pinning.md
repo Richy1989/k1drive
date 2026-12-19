@@ -176,8 +176,9 @@ writing. Its keys are in `dbus/io.github.kartas39.K1Drive.Files.xml`.
 - `k1drivectl sync pin`, `unpin`, `free`, `menu`, `dehydrate`, `free-up-space` and
   `free-space` call the members above ([command-line.md](../command-line.md)).
 - Dolphin shows the emblems and the menu ([desktop.md](desktop.md) §11.1, §11.2).
-- The window's Status shows the pins and **Unpin All…**, and Account Settings has the free space
-  to keep ([desktop.md](desktop.md) §4).
+- The window's Status shows the pins and **Unpin All…**, Account Settings has the free space to
+  keep, and the context menu of the Space page pins, unpins and frees one item
+  ([desktop.md](desktop.md) §4).
 
 ## 6. Known limits
 

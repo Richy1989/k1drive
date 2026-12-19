@@ -18,6 +18,7 @@ mod folder_dialog;
 mod folder_text;
 mod icons;
 mod issues_view;
+mod item_menu;
 mod window_settings;
 mod notifier;
 mod opener;

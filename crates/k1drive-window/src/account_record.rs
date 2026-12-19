@@ -764,7 +764,15 @@ impl AccountRecord {
                 Effects::none()
             }
             AccountEvent::SpaceRead { read, answer } => {
-                self.space.answered(read, answer, &self.folder.path, self.account.quota_reading(), self.account.service);
+                let next = self.space.answered(read, answer, &self.folder.path, self.account.quota_reading(), self.account.service);
+                next.map_or_else(Effects::none, Effects::call)
+            }
+            AccountEvent::ItemMenuRead { number, answer } => {
+                self.space.menu_answered(number, answer);
+                Effects::none()
+            }
+            AccountEvent::AlwaysKeepSet { path, keep, answer } => {
+                self.space.always_keep_set(&path, keep, answer, &self.folder.path);
                 Effects::none()
             }
             AccountEvent::ItemFreedUp { path, answer } => {
@@ -1133,6 +1141,14 @@ impl AccountRecord {
             return Effects::none();
         }
         Effects::call(self.space.read(&self.folder.path))
+    }
+
+    /// Reads it again after a change of the folder's files.
+    pub fn follow_space_changes(&mut self) -> Effects {
+        if self.folder.path.is_empty() {
+            return Effects::none();
+        }
+        self.space.follow_changes(&self.folder.path).map_or_else(Effects::none, Effects::call)
     }
 
     /// Does `action` on the Space page.

@@ -256,7 +256,9 @@ impl Program {
     }
 
     fn tick(&self) {
-        let commands = self.app.borrow_mut().tick(Instant::now());
+        let now = Instant::now();
+        let mut commands = self.app.borrow_mut().set_window_shown(self.window.window().is_visible(), now);
+        commands.extend(self.app.borrow_mut().tick(now));
         self.update(commands);
     }
 

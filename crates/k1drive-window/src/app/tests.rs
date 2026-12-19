@@ -836,3 +836,57 @@ fn space_frees_up_the_whole_folder_as_status_does() {
     assert!(calls(&app.message(account(AccountEvent::FreedUp(Ok(FreedSpace { files: 1, bytes: 10 }))), start)).is_empty());
     assert_eq!(app.current().unwrap().space.note, "");
 }
+
+/// While Space is shown it follows the folder: its size on this device and each check with the
+/// cloud read it again. On another page nothing is read for them.
+#[test]
+fn space_follows_the_changes_of_the_folder_while_it_is_shown() {
+    let mut app = app(&[FIRST]);
+    let start = Instant::now();
+    let account = |event| Message::Bus(Event::Account(path(FIRST), event));
+    let changed = |name: &'static str, value: Value<'static>| {
+        account(AccountEvent::Changed { interface: k1drive_dbus::FOLDER_INTERFACE_NAME.into(), properties: of([(name, value)]), invalidated: false })
+    };
+    let reads = |commands: &[Command]| calls(commands).iter().filter(|call| matches!(call, AccountCall::SpaceBreakdown { .. })).count();
+    assert_eq!(reads(&app.message(changed("LocalBytes", Value::from(1_u64)), start)), 0, "Status is shown");
+    app.action(Action::ShowPage("space".into()), start);
+    let answered = |read| account(AccountEvent::SpaceRead { read, answer: Ok(Default::default()) });
+    app.message(answered(1), start);
+    assert_eq!(reads(&app.message(changed("LocalBytes", Value::from(2_u64)), start)), 1);
+    assert_eq!(reads(&app.message(changed("LastChecked", Value::from(7_i64)), start)), 0, "one reading at a time");
+    assert_eq!(reads(&app.message(answered(2), start)), 1, "and one more for what came meanwhile");
+    app.message(answered(3), start);
+    assert_eq!(reads(&app.message(changed("LastChecked", Value::from(8_i64)), start)), 1);
+    app.message(answered(4), start);
+
+    // Closed to the tray, the window reads nothing, and all of it once when it is back.
+    assert_eq!(reads(&app.set_window_shown(false, start)), 0);
+    assert_eq!(reads(&app.message(changed("LocalBytes", Value::from(3_u64)), start)), 0);
+    assert_eq!(reads(&app.set_window_shown(true, start)), 1);
+}
+
+/// The menu of the whole folder frees it as the button does, and a menu goes with its page.
+#[test]
+fn the_menu_of_space_asks_before_it_frees_the_whole_folder_and_goes_with_the_page() {
+    use crate::item_menu::ItemMenuEntry;
+    use k1drive_dbus::rows::{SpaceBreakdown, SpaceEntry, SpaceUsage, SPACE_FILE};
+    let mut app = app(&[FIRST, SECOND]);
+    let start = Instant::now();
+    app.action(Action::ShowPage("space".into()), start);
+    let usage = SpaceUsage { cloud_bytes: 10, device_bytes: 10, cloud_files: 1, device_files: 1 };
+    let entries = vec![SpaceEntry { parent: 0, name: "a.txt".into(), kind: SPACE_FILE.into(), items: 0, usage }];
+    app.message(Message::Bus(Event::Account(path(FIRST), AccountEvent::SpaceRead { read: 1, answer: Ok(SpaceBreakdown { usage, entries }) })), start);
+
+    app.action(Action::Space(SpaceAction::AskMenu(0)), start);
+    let commands = app.action(Action::Space(SpaceAction::Choose(ItemMenuEntry::ShowInFileManager)), start);
+    assert_eq!(commands, [Command::OpenFolder("/home/u/aaaa".into())]);
+    app.action(Action::Space(SpaceAction::AskMenu(0)), start);
+    assert!(calls(&app.action(Action::Space(SpaceAction::Choose(ItemMenuEntry::FreeUp)), start)).is_empty(), "asked first");
+    assert_eq!(app.dialog.as_ref().map(|dialog| dialog.kind.as_str()), Some("freeUp"));
+    app.action(Action::CloseDialog, start);
+
+    let asked = calls(&app.action(Action::Space(SpaceAction::AskMenu(1)), start));
+    assert_eq!(asked, [AccountCall::ItemMenu { number: 3, path: "/home/u/aaaa/a.txt".into() }]);
+    app.action(Action::SelectAccount(1), start);
+    assert_eq!(app.list.record(FIRST).unwrap().space.menu, None);
+}

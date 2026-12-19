@@ -373,6 +373,19 @@ export struct SpaceFacts {
     whole-folder: bool,
 }
 
+// The context menu of an item on the Space page.
+export struct SpaceMenu {
+    // Another number than 0 and the one before: the menu is shown.
+    number: int,
+    // Always Keep on This Device is in it, and a pin holds for the item.
+    keep-offered: bool,
+    kept: bool,
+    free-up-offered: bool,
+    can-free-up: bool,
+    // It is the account's folder itself: freeing it up asks first.
+    whole-folder: bool,
+}
+
 // The Space page of the account shown: how it shows the folder, what it read, and the quota bar.
 export struct SpaceData {
     // The table in place of the chart; sizes on this device in place of those in the cloud.
@@ -391,7 +404,8 @@ export struct SpaceData {
     picked: int,
     picked-row: int,
     facts: SpaceFacts,
-    // What the last Free Up Space did.
+    menu: SpaceMenu,
+    // What the last Free Up Space or Always Keep on This Device did.
     note: string,
     // The table's order: a column from the left, 0 to 4.
     sort-column: int,
@@ -523,6 +537,13 @@ export global Store {
     callback space-open-picked();
     callback space-show-in-file-manager();
     callback space-free-up();
+    // A right click on a point of the chart, in its box, and on an item of the table.
+    callback space-ask-menu-at(int, int);
+    callback space-ask-menu(int);
+    // The entries of the menu shown.
+    callback space-menu-always-keep();
+    callback space-menu-free-up();
+    callback space-menu-show-in-file-manager();
 
     // Account Settings.
     callback refresh-account-info();

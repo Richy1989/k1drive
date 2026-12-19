@@ -132,9 +132,9 @@
       <arg name="etag" type="s" direction="in"/>
       <arg name="revision_id" type="s" direction="in"/>
     </method>
-    <!-- What a file manager's context menu may offer for a selection: one
-         call per menu, so that the rules of Pin, Unpin, FreeUp, WebUrl and
-         Revisions are
+    <!-- What the context menu of a file manager, or of the window's Space
+         page, may offer for a selection: one call per menu, so that the
+         rules of Pin, Unpin, FreeUp, WebUrl and Revisions are
          decided here and nowhere else. Nothing is changed and no file is
          opened (nothing is downloaded): the answer comes from what the
          daemon's store says of the paths, and does not wait for a

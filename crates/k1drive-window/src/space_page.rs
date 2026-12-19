@@ -11,6 +11,7 @@ use k1drive_text::CloudService;
 
 use crate::account_connection::AccountCall;
 use crate::data_size;
+use crate::item_menu::{AlwaysKeep, ItemMenu, ItemMenuEntry, MenuOffers};
 use crate::quota_parts::{parts_of, QuotaReading};
 use crate::ring_chart::{self, find_target, PointTarget, RingChart, SectorItem, SizeBasis};
 use crate::space_table::{sorted_children, SortColumn, SortOrder};
@@ -47,6 +48,11 @@ pub enum SpaceAction {
     /// Open in the File Manager, for the item acted on.
     ShowInFileManager,
     FreeUp,
+    /// A right click on the point (`x`, `y`) of the chart's box, and on an item of the table.
+    AskMenuAt { x: i32, y: i32 },
+    AskMenu(usize),
+    /// A click on an entry of the context menu.
+    Choose(ItemMenuEntry),
 }
 
 /// What [`SpacePage::sector_at`] answers for the centre, and for a point on nothing.
@@ -77,6 +83,8 @@ pub struct SpacePage {
     /// How many readings were asked: the number of the last one, the only one whose answer is
     /// taken.
     reads: u64,
+    /// Something changed while a reading was under way: one more follows it.
+    is_behind: bool,
     /// What the last reading could not do; empty when it did.
     pub failure: String,
     pub display: SpaceDisplay,
@@ -86,7 +94,11 @@ pub struct SpacePage {
     pub layout: Option<Rc<SpaceLayout>>,
     /// The item of the layout's tree the panel shows; the directory when none.
     pub picked: Option<usize>,
-    /// What the last Free Up Space here did, or could not do.
+    /// The context menu asked for last, until it or anything else of the page is used.
+    pub menu: Option<ItemMenu>,
+    /// How many context menus were asked for.
+    menus: u64,
+    /// What the last Free Up Space or Always Keep on This Device here did, or could not do.
     pub note: String,
     /// What the quota bar shows: the last reading of the folder itself, with the quota told
     /// after it when none was then.
@@ -115,6 +127,8 @@ impl SpacePage {
     /// Does `action` on the page of the account whose folder is `folder`; the call it needs.
     /// Open in the File Manager is the window's, not the page's.
     pub fn act(&mut self, action: SpaceAction, folder: &str) -> Option<AccountCall> {
+        // One use of the page ends the menu asked before: an answer still to come shows nothing.
+        let menu = self.menu.take();
         match action {
             SpaceAction::ShowDisplay(display) => {
                 self.display = display;
@@ -147,20 +161,34 @@ impl SpacePage {
             SpaceAction::OpenPicked => self.picked.and_then(|item| self.open_item(item, folder)),
             SpaceAction::ShowInFileManager => None,
             SpaceAction::FreeUp => self.free_up(folder),
+            SpaceAction::AskMenuAt { x, y } => self.ask_menu_at(x, y, folder),
+            SpaceAction::AskMenu(item) => self.ask_menu(item, folder),
+            SpaceAction::Choose(entry) => self.choose(entry, menu?),
         }
     }
 
     /// The account's folder is another one, or none: what was read of the one before is gone,
     /// and how the page shows stays.
     pub fn forget_folder(&mut self) {
-        *self = Self { display: self.display, basis: self.basis, order: self.order, reads: self.reads + 1, ..Self::default() };
+        *self = Self { display: self.display, basis: self.basis, order: self.order, reads: self.reads + 1, menus: self.menus, ..Self::default() };
     }
 
     /// Reads the directory wanted of `folder` anew.
     pub fn read(&mut self, folder: &str) -> AccountCall {
         self.reading = true;
+        self.is_behind = false;
         self.reads += 1;
         AccountCall::SpaceBreakdown { read: self.reads, path: path_below(folder, &self.wanted) }
+    }
+
+    /// The folder's files changed while the page is shown: reads the directory again, after the
+    /// reading under way when there is one.
+    pub fn follow_changes(&mut self, folder: &str) -> Option<AccountCall> {
+        if self.reading {
+            self.is_behind = true;
+            return None;
+        }
+        Some(self.read(folder))
     }
 
     /// Opens the directory `names` below the folder.
@@ -174,10 +202,12 @@ impl SpacePage {
     /// Takes the answer of the reading `read`: a tree of the directory wanted, whose items at the folder
     /// itself have what else of `quota` is used beside them. An answer of
     /// another reading than the last is dropped: it is of another directory, of a folder the
-    /// account had before, or older than the one to come. When the directory could not be read, the one shown is wanted again.
-    pub fn answered(&mut self, read: u64, answer: Result<rows::SpaceBreakdown, String>, folder: &str, quota: QuotaReading, service: CloudService) {
+    /// account had before, or older than the one to come. When the directory could not be read,
+    /// the one shown is wanted again. The call is the next reading, when something changed during
+    /// this one.
+    pub fn answered(&mut self, read: u64, answer: Result<rows::SpaceBreakdown, String>, folder: &str, quota: QuotaReading, service: CloudService) -> Option<AccountCall> {
         if read != self.reads {
-            return;
+            return None;
         }
         self.reading = false;
         // The folder was read before the quota was told: the bar has it from here on.
@@ -205,9 +235,13 @@ impl SpacePage {
                     tree.find(&before.names_of(item), before.items[item].kind)
                 });
                 self.picked = picked;
-                self.lay_out(tree);
+                // Nothing changed: what is drawn stays, with what the pointer is on.
+                if self.layout.as_ref().is_none_or(|layout| layout.tree != tree) {
+                    self.lay_out(tree);
+                }
             }
         }
+        self.is_behind.then(|| self.read(folder))
     }
 
     fn lay_out(&mut self, tree: SpaceTree) {
@@ -265,11 +299,11 @@ impl SpacePage {
         }
     }
 
-    /// Picks `item` of the tree shown for the panel.
+    /// Picks `item` of the tree shown for the panel; the directory shown is none picked.
     fn pick(&mut self, item: usize) {
         let Some(layout) = &self.layout else { return };
         if item < layout.tree.items.len() {
-            self.picked = Some(item);
+            self.picked = (item != SHOWN).then_some(item);
             self.note.clear();
         }
     }
@@ -364,11 +398,90 @@ impl SpacePage {
         Some(AccountCall::FreeUp(path))
     }
 
+    /// Asks for the menu of what is under the point (`x`, `y`) of the chart: an item, or the
+    /// directory shown in the centre. Smaller items are no one item, and have none.
+    fn ask_menu_at(&mut self, x: i32, y: i32, folder: &str) -> Option<AccountCall> {
+        let layout = self.layout.as_ref()?;
+        let item = match find_target(&layout.chart, f64::from(x), f64::from(y)) {
+            PointTarget::Centre => SHOWN,
+            PointTarget::Nothing => return None,
+            PointTarget::Sector(at) => match layout.chart.sectors[at].item {
+                SectorItem::Item(item) => item,
+                SectorItem::SmallerItems { .. } => return None,
+            },
+        };
+        self.ask_menu(item, folder)
+    }
+
+    /// Picks `item` of the tree shown and asks what its menu offers. A part of the quota is no
+    /// file or folder, and has no menu.
+    fn ask_menu(&mut self, item: usize, folder: &str) -> Option<AccountCall> {
+        self.pick(item);
+        let tree = &self.layout.as_ref()?.tree;
+        let asked = tree.items.get(item)?;
+        if asked.kind.is_quota_part() {
+            return None;
+        }
+        let path = path_below(folder, &tree.names_of(item));
+        let is_whole_folder = item == SHOWN && tree.directory.is_empty();
+        self.menus += 1;
+        self.menu = Some(ItemMenu {
+            number: self.menus,
+            path: path.clone(),
+            is_directory: asked.kind == SpaceItemKind::Directory,
+            is_whole_folder,
+            offers: is_whole_folder.then(|| MenuOffers::of_whole_folder(asked.usage.device_bytes)),
+        });
+        (!is_whole_folder).then_some(AccountCall::ItemMenu { number: self.menus, path })
+    }
+
+    /// Takes what the service offers in the menu `number`, which is shown now. When it could not
+    /// say, the menu has only what the window does itself.
+    pub fn menu_answered(&mut self, number: u64, answer: Result<MenuOffers, String>) {
+        if let Some(menu) = self.menu.as_mut().filter(|menu| menu.number == number) {
+            menu.offers = Some(answer.unwrap_or_default());
+        }
+    }
+
+    /// The page is left: a menu asked for on it is not shown on another one.
+    pub fn close_menu(&mut self) {
+        self.menu = None;
+    }
+
+    /// Does `entry` of `menu`. Free Up Space of the whole folder asks first, which the window
+    /// does, as it does Open in the File Manager.
+    fn choose(&mut self, entry: ItemMenuEntry, menu: ItemMenu) -> Option<AccountCall> {
+        match entry {
+            ItemMenuEntry::AlwaysKeep => {
+                let keep = match menu.offers?.always_keep {
+                    AlwaysKeep::Hidden => return None,
+                    AlwaysKeep::Off => true,
+                    AlwaysKeep::On => false,
+                };
+                self.note.clear();
+                Some(AccountCall::SetAlwaysKeep { path: menu.path, keep })
+            }
+            ItemMenuEntry::FreeUp if !menu.is_whole_folder => {
+                self.note.clear();
+                Some(AccountCall::FreeUp(menu.path))
+            }
+            ItemMenuEntry::FreeUp | ItemMenuEntry::ShowInFileManager => None,
+        }
+    }
+
+    /// Takes what pinning the item at `path` did, or taking its pin off. Nothing of a folder that
+    /// is no longer the account's is said. What is downloaded for a pin is read as it comes.
+    pub fn always_keep_set(&mut self, path: &str, keep: bool, answer: Result<(), String>, folder: &str) {
+        if is_in(folder, path) {
+            self.note = format!("{}: {}", folder_name(path), always_keep_text(keep, answer));
+        }
+    }
+
     /// Takes what Free Up Space did with the item at `path`, and reads the directory again. The
     /// note names the item: another one may be picked by now. Nothing of a folder that is no
     /// longer the account's is said.
     pub fn freed_up(&mut self, path: &str, answer: Result<Freed, String>, folder: &str) -> Option<AccountCall> {
-        if folder.is_empty() || !std::path::Path::new(path).starts_with(folder) {
+        if !is_in(folder, path) {
             return None;
         }
         self.note = format!("{}: {}", folder_name(path), freed_text(answer));
@@ -378,6 +491,21 @@ impl SpacePage {
 
 fn folder_name(folder: &str) -> String {
     folder.trim_end_matches('/').rsplit('/').next().unwrap_or_default().to_owned()
+}
+
+/// Whether `path` is the account's folder `folder` or below it; not while the account has none.
+fn is_in(folder: &str, path: &str) -> bool {
+    !folder.is_empty() && std::path::Path::new(path).starts_with(folder)
+}
+
+/// What Always Keep on This Device did with an item, after the item's name.
+fn always_keep_text(keep: bool, answer: Result<(), String>) -> String {
+    match (keep, answer) {
+        (true, Ok(())) => "always kept on this device. What is not here yet will be downloaded.".to_owned(),
+        (true, Err(error)) => format!("could not be kept on this device: {error}"),
+        (false, Ok(())) => "no longer always kept on this device. What is here stays.".to_owned(),
+        (false, Err(error)) => format!("is still always kept on this device: {error}"),
+    }
 }
 
 /// What Free Up Space did with an item, after the item's name.

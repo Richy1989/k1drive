@@ -23,6 +23,7 @@ use crate::window_view::{
     self, Presence, APP_REGISTRATION, GOOGLE_DRIVE, GOOGLE_REGISTRATION, ISSUES, MODE_CHOICE, OWN_APPLICATION, REFUSED_ANOTHER_FOLDER,
     REFUSED_FOLDER, SIGN_IN, SPACE, STATUS, TYPED_ANOTHER_FOLDER, TYPED_FOLDER,
 };
+use crate::item_menu::ItemMenuEntry;
 use crate::space_page::{SpaceAction, AT_NOTHING};
 use crate::{folder_choice, issues_view, settings_view, status_view};
 
@@ -206,12 +207,17 @@ struct Loads {
     adding: bool,
     folder: String,
     quota_told: bool,
+    local_bytes: u64,
+    last_checked: i64,
+    window_shown: bool,
 }
 
 /// The window's state.
 pub struct App {
     pub list: AccountList,
     pub page: &'static str,
+    /// The window is on the screen, not closed to the tray.
+    window_shown: bool,
     pub dialog: Option<Dialog>,
     pub history_shown: bool,
     pub search: String,
@@ -239,6 +245,7 @@ impl App {
         let mut app = Self {
             list,
             page: STATUS,
+            window_shown: true,
             dialog: None,
             history_shown: false,
             search: String::new(),
@@ -453,6 +460,16 @@ impl App {
             }
         }
         commands.extend(out.into_iter().map(Command::Job));
+    }
+
+    /// The window is shown, or closed to the tray: the page shown is read again when it is back.
+    pub fn set_window_shown(&mut self, shown: bool, now: Instant) -> Vec<Command> {
+        let mut commands = Vec::new();
+        if shown != self.window_shown {
+            self.window_shown = shown;
+            self.settle(now, &mut commands);
+        }
+        commands
     }
 
     /// One second passed: the charts move, and what waited for the second is read.
@@ -748,11 +765,21 @@ impl App {
             Action::Space(SpaceAction::ShowInFileManager) => {
                 let acted_on = self.current().and_then(|record| record.space.acted_on_path(&record.folder.path));
                 if let Some((path, is_directory)) = acted_on {
-                    commands.push(if is_directory { Command::OpenFolder(path) } else { Command::ShowItems(vec![path]) });
+                    commands.push(show_in_file_manager(path, is_directory));
+                }
+            }
+            Action::Space(SpaceAction::Choose(ItemMenuEntry::ShowInFileManager)) => {
+                if let Some(menu) = self.current().and_then(|record| record.space.menu.as_ref()) {
+                    commands.push(show_in_file_manager(menu.path.clone(), menu.is_directory));
                 }
             }
             // The whole folder: the question Status asks first, and the pins stay.
             Action::Space(SpaceAction::FreeUp) if self.current().is_some_and(|record| record.space.acts_on_whole_folder()) => {
+                self.open_dialog("freeUp".to_owned(), &mut commands);
+            }
+            Action::Space(SpaceAction::Choose(ItemMenuEntry::FreeUp))
+                if self.current().is_some_and(|record| record.space.menu.as_ref().is_some_and(|menu| menu.is_whole_folder)) =>
+            {
                 self.open_dialog("freeUp".to_owned(), &mut commands);
             }
             Action::Space(action) => self.on_current(&mut commands, |record| record.act_on_space(action)),
@@ -1001,6 +1028,9 @@ impl App {
             adding: self.list.adding.is_some(),
             folder: record.map(|record| record.folder.path.clone()).unwrap_or_default(),
             quota_told: record.is_some_and(|record| record.account.quota_reading().is_told()),
+            local_bytes: record.map_or(0, |record| record.folder.local_bytes),
+            last_checked: record.map_or(0, |record| record.folder.last_checked),
+            window_shown: self.window_shown,
         };
         let before = self.loads.replace(loads.clone());
         let before = before.as_ref();
@@ -1020,6 +1050,12 @@ impl App {
             // sight belongs to the showing of the page it was asked for: another page ends both.
             self.dialog = None;
             self.section.clear();
+        }
+        // A menu asked for on the Space page is not shown on another page or account.
+        if page_changed || account_changed {
+            if let Some(record) = before.and_then(|before| before.account.as_ref()).and_then(|old| self.list.record_mut(old.as_str())) {
+                record.space.close_menu();
+            }
         }
         let shown = |page: &str| loads.page == page;
         let read_again = |before: Option<&Loads>| {
@@ -1045,19 +1081,27 @@ impl App {
                 self.skipped_reload = Some(now + SKIPPED_RELOAD);
             }
         }
-        // The space: read when Space is shown, another account is, its folder, or the service
-        // again, and when the quota is told after it was; not for each change of the quota, which
-        // moves with every file uploaded. It changes as the folder syncs, so each showing reads it
-        // anew.
+        // The space: read when Space is shown, another account is, its folder, the service or the
+        // window again, and when the quota is told after it was; not for each change of the quota, which
+        // moves with every file uploaded.
         let space_again = before.is_none_or(|before| {
             before.page != loads.page
                 || before.account != loads.account
                 || before.folder != loads.folder
                 || before.sync_available != loads.sync_available
                 || before.quota_told != loads.quota_told
+                || before.window_shown != loads.window_shown
         });
-        if shown(SPACE) && loads.sync_available && space_again {
-            self.on_current(commands, AccountRecord::read_space);
+        // While it is shown it follows the folder: what its files take on this device, which the
+        // service measures at most every 5 s, and each check with the cloud, for the files that
+        // take nothing here.
+        let files_changed = before.is_some_and(|before| before.local_bytes != loads.local_bytes || before.last_checked != loads.last_checked);
+        if shown(SPACE) && loads.sync_available && loads.window_shown {
+            if space_again {
+                self.on_current(commands, AccountRecord::read_space);
+            } else if files_changed {
+                self.on_current(commands, AccountRecord::follow_space_changes);
+            }
         }
         // A folder that stopped says how many changes stay in it.
         if shown(STATUS) && loads.stopped && before.is_none_or(|before| !before.stopped || page_changed || account_changed) {
@@ -1090,6 +1134,15 @@ impl App {
             self.section = wanted;
             self.section_request += 1;
         }
+    }
+}
+
+/// Open in the File Manager: a directory opens, a file is shown in its own.
+fn show_in_file_manager(path: String, is_directory: bool) -> Command {
+    if is_directory {
+        Command::OpenFolder(path)
+    } else {
+        Command::ShowItems(vec![path])
     }
 }
 

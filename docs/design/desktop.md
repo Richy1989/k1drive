@@ -313,10 +313,17 @@ warn when changes are unsent.
   When the account's folder becomes another one, what was read is forgotten, so that nothing
   picked in the folder before is freed in the new one.
 - **What it reads.** The page shown, a directory opened, the centre or the path above the chart
-  clicked, a Free Up Space done and the quota told for the first time each read the directory with
+  clicked, a Free Up Space done, the quota told for the first time and the window back from the tray
+  each read the directory with
   `Files.SpaceBreakdown` (§2.3), four levels and the share below which no ring draws
   (`ring_chart::smallest_share`). Each reading has a number, and only the last one's answer is
   taken. A reading that fails says why over the page, and the directory shown stays the one wanted.
+  While the page is shown it follows the folder by two of its properties: `LocalBytes`, measured
+  after each round of the sync, each download and each free-up, at most every 5 s, and
+  `LastChecked`, set at the end of each check with the cloud, for the files that take nothing here.
+  One reading runs at a time: a change that comes during it is read by one more after it. A tree
+  equal to the one shown draws nothing anew. Closed to the tray, the window reads nothing for the
+  page.
   The path above the chart is the folder and the last three directories, with “…” for those
   between, when it has more than five names.
 - **The quota beside the files.** At the folder itself the tree has, beside its files, what else of
@@ -350,7 +357,20 @@ warn when changes are unsent.
   size, it is a strip under the table, and the table has no bars of share; narrower yet, the table
   scrolls sideways, and the chart too has the strip.
 
-The page is a view and has no command of its own (§3): Free Up Space is `k1drivectl sync free`.
+- **The context menu** (`item_menu.rs`) opens by a right click on a sector or a row, and by the
+  Menu key for the row picked. The item is picked and not opened, so several can be gone through
+  without leaving the directory. It has “Always Keep on This Device”, checked when a pin holds,
+  “Free Up Space” and “Open in File Manager”. The first two follow `Files.Menu`, as Dolphin's do
+  (§11.2), so Free Up Space is there for every folder, also to take its pin off, while the panel's
+  button needs something on this device. Slint changes nothing in a menu that is open, so the
+  window asks first and shows the menu on the answer; with no answer it has “Open in File Manager”
+  alone. Its entries act on the item it was asked for, by its path, whatever is read or picked
+  while it is open. The centre has the menu of the directory shown; the account's folder itself has
+  no pin, and its Free Up Space… asks first. Smaller items and the parts of the quota are no one
+  file or folder, and have no menu.
+
+The page is a view and has no command of its own (§3): its actions are `k1drivectl sync pin`,
+`unpin` and `free`.
 
 **The consent to reach all files.** Account Settings' Account card has a row "Files shared with
 you" while `Account.AllFilesConsent` is `not-given` or `given`: an organization's account, never one

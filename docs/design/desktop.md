@@ -354,9 +354,10 @@ cannot be read leaves the one said. The card of a folder that stopped says the s
   after each round of the sync, each download and each free-up, at most every 5 s, and
   `LastChecked`, set at the end of each check with the cloud, for the files that take nothing here.
   One reading runs at a time: a change that comes during it is read by one more after it. A tree
-  equal to the one shown draws nothing anew. Closed to the tray, the window follows nothing: what
-  was asked before is still answered, and whether it is closed is looked at once a second, so one
-  more reading may come after it.
+  equal to the one shown draws nothing anew. With another page shown, or the window closed to the
+  tray, changes start no reading; whether the window is closed is looked at once a second. What
+  began before is finished: a reading that a change came during is followed by one more, and so is
+  a Free Up Space.
   The path above the chart is the folder and the last three directories, with “…” for those
   between, when it has more than five names.
 - **The quota beside the files.** At the folder itself the tree has, beside its files, what else of

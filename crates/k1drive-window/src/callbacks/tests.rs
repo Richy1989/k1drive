@@ -1371,21 +1371,33 @@ fn the_space_page_fits_a_narrow_window() {
     record.space.read("/home/u/OneDrive");
     record.apply(AccountEvent::SpaceRead { read: read + 1, answer: Ok(Default::default()) });
     let (window, live) = live(app);
+    let of_role = |label: &str, role| labelled(&window, label).into_iter().filter(|element| element.accessible_role() == Some(role)).collect::<Vec<_>>();
+    let ends = |element: &ElementHandle| (element.absolute_position().x + element.size().width, element.absolute_position().y + element.size().height);
+    // The narrowest, and each side of every width where the page is laid out another way: where
+    // the choices go under the path, where the panel goes under the chart or the table, each
+    // without the sidebar and with it, and where the sidebar is folded.
+    let widths = [320.0, 575.0, 576.0, 639.0, 640.0, 671.0, 672.0, 831.0, 832.0, 895.0, 896.0, 1439.0, 1440.0];
     for table in [false, true] {
         let display = if table { crate::space_page::SpaceDisplay::Table } else { crate::space_page::SpaceDisplay::Chart };
         live.act(Action::Space(crate::space_page::SpaceAction::ShowDisplay(display)));
-        for width in [320.0, 480.0, 640.0, 800.0, 900.0, 1024.0, 1440.0] {
+        for width in widths {
             window.window().set_size(slint::LogicalSize::new(width, 800.0));
             live.show();
             let legend: Vec<_> = ElementHandle::find_by_element_type_name(&window, "LegendEntry").collect();
             assert_eq!(legend.len(), 5, "at {width}");
-            let of_role = |label: &str, role| labelled(&window, label).into_iter().filter(|element| element.accessible_role() == Some(role)).collect::<Vec<_>>();
-            let controls = [of_role("Table", AccessibleRole::Tab), of_role("Free Up Space", AccessibleRole::Button)];
-            assert!(controls.iter().all(|found| !found.is_empty()), "at {width}");
-            for element in legend.iter().chain(controls.iter().flatten()) {
-                let (at, size) = (element.absolute_position(), element.size());
-                assert!(at.x >= 0.0 && at.x + size.width <= width && at.y + size.height <= 800.0, "table {table}, at {width} {:?} ends at {}, {}", element.accessible_label(), at.x + size.width, at.y + size.height);
+            let mut choices = of_role("Table", AccessibleRole::Tab);
+            let basis = of_role("On This Device", AccessibleRole::Tab);
+            assert_eq!(basis.is_empty(), table, "the table has both sizes");
+            choices.extend(basis);
+            let free_up = of_role("Free Up Space", AccessibleRole::Button);
+            assert!(!choices.is_empty() && !free_up.is_empty(), "at {width}");
+            for element in legend.iter().chain(&choices).chain(&free_up) {
+                let (right, bottom) = ends(element);
+                assert!(element.absolute_position().x >= 0.0 && right <= width && bottom <= 800.0, "table {table}, at {width}: {:?} ends at {right}, {bottom}", element.accessible_label());
             }
+            // The lines of the legend push what is under it down.
+            let legend_ends = legend.iter().map(|entry| ends(entry).1).fold(0.0, f32::max);
+            assert!(choices.iter().all(|choice| choice.absolute_position().y >= legend_ends), "table {table}, at {width}: the legend ends at {legend_ends}");
         }
     }
 }

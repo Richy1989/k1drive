@@ -70,7 +70,8 @@ pub(super) struct ListedItem {
     pub(super) placement: Placement,
     /// The web link extension `name` ends with, of a web link (`CloudItemState::web_link_extension`).
     pub(super) web_link_extension: Option<String>,
-    /// The folder of another drive a shortcut points to, of a directory (`CloudItemState::shortcut_target`).
+    /// The folder of another drive than the account's a shortcut points to, of a directory
+    /// (`CloudItemState::shortcut_target`).
     pub(super) shortcut_target: Option<CloudItemReference>,
 }
 

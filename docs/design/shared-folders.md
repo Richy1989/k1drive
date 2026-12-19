@@ -379,8 +379,7 @@ The mount, its node ids, pins, the plan and the bus need no second store.
   between them. Where the outer listing wrote that folder before its shortcut came, the page that
   writes the shortcut's row takes it over (`give_target_to_shortcut`): the folder's row gets that
   placement, and what is in it is in the shortcut. The plan then moves what is shown of it there,
-  its downloads with it and what was made in it meanwhile, and takes the old directory away. A
-  folder of the account's own drive stays where the account has it, whoever has a shortcut to it.
+  its downloads with it and what was made in it meanwhile, and takes the old directory away.
 
   The row is there for two things:
   - **No directory above it is removed in the owner's drive.** It is an item the folder does not
@@ -396,6 +395,11 @@ The mount, its node ids, pins, the plan and the bus need no second store.
     full one (`full_listing_request`), also after a restart and whatever took the shortcut away.
     The placement stands until that listing begins, so that no listing of changes brings the folder
     back with a part of what is in it. The poller makes that listing due at once (§3.4).
+- **A shortcut to a folder of the account's own drive is not shown**, whichever drive it is in. A
+  shared folder may hold one: its owner moved their shortcut to the person's folder into the folder
+  they share with the person. The person's folder stays where the account has it, and nowhere else.
+  The page that names such a shortcut writes its row with no target and the reason `shared`
+  (`listed_item_of`), so it is no shortcut to list, and no page moves what is in the folder into it.
 - **`shortcut_listings`**: per shortcut row, its listing under way (id, kind, the count it began at,
   the next page's cursor) and its change cursor, deleted with the row. The account's own stay in
   `meta`. Listing ids come from one count, so the full listing mark on a row stays one column.
@@ -746,16 +750,18 @@ schema 36, which no release has.
   once, and one that comes to a folder listed already takes it over; no removal of a directory that
   holds that folder is asked about or sent, whether the plan made the step before the shortcut came
   or after; the folder comes back when its shortcut goes, though the outer folder's listings are of
-  changes; the migration 35 → 36; the plan sends into a shortcut's target, holds what is below a
-  held shortcut, and faults on a move across drives; the removal of a shortcut's row (§9, question
-  2).
+  changes; a shortcut in a shared folder to a folder of the account's own drive is not shown, and
+  that folder stays through the listings of both; the migration 35 → 36; the plan sends into a
+  shortcut's target, holds what is below a held shortcut, and faults on a move across drives; the
+  removal of a shortcut's row (§9, question 2).
 - **`k1drived`**: a shortcut opens its target's drive before any row of it; each decision of §3.2
   per case; a `403` per consent (`not-granted`, `Unreachable`); the
-  listing cycle of a shortcut against the fake OneDrive, and the poller bringing a folder back at
-  once when its shortcut goes; the mount's `EXDEV` and `EROFS` in the fixture, and its `ENOTEMPTY`
-  for a directory that holds a folder shown at its own shortcut; the removals that wait, counted
-  beside what is blocked, right after a start, below a directory that waits for an item still shown
-  and below one answered for; the bus, `k1drivectl` and the window's model.
+  listing cycle of a shortcut against the fake OneDrive, also with a shortcut to the account's own
+  folder in it, and the poller bringing a folder back at once when its shortcut goes; the mount's
+  `EXDEV` and `EROFS` in the fixture, and its `ENOTEMPTY` for a directory that holds a folder shown
+  at its own shortcut; the removals that wait, counted beside what is blocked, right after a start,
+  below a directory that waits for an item still shown and below one answered for; the bus,
+  `k1drivectl` and the window's model.
 - **The fake OneDrive** (`crates/k1drived/src/tests/fake_onedrive/` and the VM suite's
   `tests/fuse-probe/src/fake_onedrive_commands.rs`) gains other drives, each a fake of its own on
   the same server addressed `drives/{d}/…`: a shortcut item with `remoteItem` in the person's

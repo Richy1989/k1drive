@@ -88,6 +88,7 @@
 // test: a_shortcuts_cycle_lists_its_target_below_its_row_and_reads_its_access
 // test: a_shared_folder_that_refuses_its_listing_is_the_shortcuts_trouble_and_not_the_folders
 // test: the_accounts_cycle_keeps_the_shortcuts_its_pages_wrote
+// test: a_folder_of_the_account_stays_where_it_is_while_a_shared_folder_holds_a_shortcut_to_it
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};

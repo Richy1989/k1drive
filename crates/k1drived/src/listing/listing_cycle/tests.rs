@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use k1drive_tree::{ChangeCursor, ConfirmedCloudVersion, FullListingCause, Item, ItemPlace, ItemVersion, Store, TreeStore};
+use k1drive_tree::{ChangeCursor, ConfirmedCloudVersion, FullListingCause, Item, ItemPlace, ItemVersion, Placement, SkipReason, Store, TreeStore};
 use serde_json::{json, Value};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, ResponseTemplate};
@@ -940,4 +940,34 @@ async fn the_accounts_cycle_keeps_the_shortcuts_its_pages_wrote() {
     folder.graph.with(|cloud| cloud.rename("a.txt", "R", "a2.txt"));
     folder.run().await.expect("the next cycle");
     assert!(folder.cycle.take_shortcuts_written().is_empty());
+}
+
+/// Ann's shared folder holds a shortcut to the account's own `docs`: through the cycles of the
+/// account's drive and of the shared folder, `docs` and what is in it stay where the account has
+/// them, the shortcut is not shown, and nothing is listed through it.
+#[tokio::test]
+async fn a_folder_of_the_account_stays_where_it_is_while_a_shared_folder_holds_a_shortcut_to_it() {
+    let folder = ListedFolder::start_with_shortcut().await;
+    folder.graph.with(|cloud| cloud.other_drive(SHARED_DRIVE).add_shortcut("S3", "T", "Their docs", DRIVE_ID, "docs"));
+    let own_places = || ["docs", "docs!c.txt"].map(|id| folder.item(id).and_then(|row| row.cloud).and_then(|cloud| cloud.place));
+    let placed = own_places();
+    assert!(placed.iter().all(Option::is_some), "{placed:?}");
+
+    for (round, kind) in [ListingKind::Full, ListingKind::Delta].into_iter().enumerate() {
+        folder.run().await.expect("the account's cycle");
+        // The only shortcut the rows have, also once Ann's was listed.
+        let report = folder.run_shortcut(&folder.shortcut()).await.expect("the shared folder's cycle");
+        assert_eq!(report.kind, kind);
+        assert_eq!(own_places(), placed, "round {round}");
+        let back = folder.item("S3").expect("the row of Ann's shortcut");
+        assert_eq!((back.shortcut_target, back.placement), (None, Placement::Skipped(SkipReason::Shared)), "round {round}");
+        // Both drives have something new of them for the next round.
+        folder.graph.with(|cloud| {
+            cloud.add_file("docs!d.txt", "docs", "d.txt", b"d");
+            cloud.other_drive(SHARED_DRIVE).rename("S3", "T", "Their docs 2");
+        });
+    }
+    folder.run().await.expect("the account's cycle");
+    assert_eq!(folder.item("docs!d.txt").and_then(|row| row.cloud).and_then(|cloud| cloud.place).map(|place| place.parent_local_item_id), folder.item("docs").map(|row| row.local_item_id));
+    assert_eq!(folder.graph.with(|cloud| cloud.count("GET", "items/docs/delta")), 0, "nothing is listed through it");
 }

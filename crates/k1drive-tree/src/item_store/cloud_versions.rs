@@ -226,15 +226,23 @@ pub fn name_in_store_of(state: &CloudItemState) -> OsString {
 
 /// What a listing says the cloud has of an item, in the store's own types. A time the cloud
 /// gave is whole seconds; a file it gives no hash for is told by its content tag alone.
-fn listed_item_of(state: &CloudItemState) -> ListedItem {
+///
+/// A shortcut to a folder of `own_drive`, the account's, is one the folder does not show, whatever
+/// drive it is in (`docs/design/shared-folders.md` §3.3): its target is not kept, so it has no
+/// listing, and the folder it points to is where the account has it and nowhere else.
+fn listed_item_of(state: &CloudItemState, own_drive: &DriveId) -> ListedItem {
     let kind = item_kind_of(state.kind);
     let file_content = state.content.as_ref().filter(|_| kind == ItemKind::File);
     let content = file_content.map(|content| ContentVersion::Hashed { size: content.size, mtime: content.mtime, mtime_nsec: 0, hash: content.hash.clone(), content_tag: content.content_tag.clone() });
     let mime = file_content.and_then(|content| content.mime.clone());
     let parent_id = state.parent.as_ref().map(|parent| parent.item_id.as_str().to_owned()).unwrap_or_default();
     let web_link_extension = state.web_link_extension.clone().filter(|_| kind == ItemKind::File);
-    let shortcut_target = state.shortcut_target.clone().filter(|_| kind == ItemKind::Directory);
-    ListedItem { item_id: state.item.item_id.as_str().to_owned(), parent_id, kind, name: name_in_store_of(state), content, item_tag: state.item_tag.clone(), mime, placement: state.placement, web_link_extension, shortcut_target }
+    let target = state.shortcut_target.clone().filter(|_| kind == ItemKind::Directory);
+    let (placement, shortcut_target) = match target {
+        Some(target) if target.drive_id == *own_drive => (Placement::Skipped(SkipReason::Shared), None),
+        target => (state.placement, target),
+    };
+    ListedItem { item_id: state.item.item_id.as_str().to_owned(), parent_id, kind, name: name_in_store_of(state), content, item_tag: state.item_tag.clone(), mime, placement, web_link_extension, shortcut_target }
 }
 
 /// The row of `item` says the cloud has what `listed` says: a change that was decided to be
@@ -366,7 +374,7 @@ pub(crate) fn write_listed_changes(tx: &Transaction<'_>, listing: ListingId, cha
     };
     for (at, change) in counted() {
         let CloudChange::Present(listed_state) = change else { continue };
-        let mut listed = listed_item_of(listed_state);
+        let mut listed = listed_item_of(listed_state, &own_drive);
         // A shortcut's target is the shortcut's row, whose place is the drive's to say.
         if page_root.shortcut_of_target(&listed.item_id).is_some() {
             continue;
@@ -389,9 +397,7 @@ pub(crate) fn write_listed_changes(tx: &Transaction<'_>, listing: ListingId, cha
         match outcomes[at] {
             ListedChangeOutcome::Written => {
                 let item = write_listed_item(tx, &listed, row.as_ref(), parent_row.as_ref(), &drive_id, full_listing)?;
-                // A folder of the account's own drive stays where the account has it, whoever
-                // has a shortcut to it.
-                if let Some(target) = listed.shortcut_target.as_ref().filter(|target| target.drive_id != own_drive) {
+                if let Some(target) = &listed.shortcut_target {
                     give_target_to_shortcut(tx, item, target)?;
                 }
             }

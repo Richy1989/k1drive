@@ -4,7 +4,7 @@
 
 use crate::item_store::tests::listed_drive::{in_other_drive, listed_directory, listed_file, listed_gone, listed_root, listed_shortcut, other_reference, store_with_listed_root, write_listing_of_changes};
 use crate::item_store::tests::shown_items::{assert_rules_hold, bound, row};
-use crate::model::{ChangePageEnd, CloudChange, CloudItemState, Item, ItemPlace, LocalItemId};
+use crate::model::{ChangePageEnd, CloudChange, CloudItemState, Item, ItemPlace, LocalItemId, Placement, SkipReason};
 use crate::{ListedChangeOutcome, ListedChangeRefusal, ListingRoot, TreeStore};
 
 const ROOT: LocalItemId = LocalItemId::ROOT;
@@ -254,16 +254,34 @@ fn a_folder_whose_shortcut_is_gone_comes_back_in_the_shared_folder_it_is_in() {
     }
 }
 
-/// A shortcut in somebody's shared folder may point back into the account's own drive: the
-/// account's folder stays where the account has it.
+/// A shortcut in somebody's shared folder may point back into the account's own drive: it is not
+/// shown and is no shortcut to list, and through the listings of both drives, full and of changes,
+/// the account's folder stays where the account has it, with what is in it.
 #[test]
-fn a_folder_of_the_accounts_own_drive_is_not_given_to_a_shortcut_to_it() {
+fn a_shortcut_in_a_shared_folder_to_the_accounts_own_drive_is_not_shown_and_takes_nothing() {
     let (mut store, shortcut) = store_with_listed_shortcut();
     write_listing_of_changes(&mut store, &[listed_directory("P", "R", "mine", "e-P"), listed_file("G", "P", "g", (3, "h-g"), "e-G")]);
     let own = bound(&mut store, "P");
+    let file = bound(&mut store, "G");
     let CloudChange::Present(state) = in_other_drive(listed_shortcut("S3", "T", "back", "unused")) else { unreachable!() };
     let back = CloudChange::Present(CloudItemState { shortcut_target: own.cloud_item.clone(), ..state });
-    write_listing(&mut store, ListingRoot::Shortcut(shortcut), false, &[back], "folder-link-2");
-    assert_eq!(bound(&mut store, "P").cloud, own.cloud);
-    assert_eq!(bound(&mut store, "G").cloud.unwrap().place, Some(ItemPlace { parent_local_item_id: own.local_item_id, name: "g".into() }));
+    let shared_folder = [in_other_drive(listed_directory("T", "OWNER-ROOT", "Shared", "e-T")), in_other_drive(listed_file("A", "T", "a", (3, "h-a"), "e-A")), back.clone()];
+    let drive = [listed_root(), listed_shortcut("S", "R", "shared", "T"), listed_directory("P", "R", "mine", "e-P"), listed_file("G", "P", "g", (3, "h-g"), "e-G")];
+
+    for (what, is_full, shared_page, own_page) in [
+        ("the changes of both", false, &shared_folder[2..], &drive[2..]),
+        ("all of both", true, &shared_folder[..], &drive[..]),
+        ("the changes of both again", false, &shared_folder[2..], &drive[2..]),
+    ] {
+        for (root, page) in [(ListingRoot::Shortcut(shortcut), shared_page), (ListingRoot::Drive, own_page)] {
+            write_listing(&mut store, root, is_full, page, "next-link");
+            let shown = other_row(&mut store, "S3").expect("the row of what the shared folder holds");
+            assert_eq!((shown.shortcut_target, shown.placement), (None, Placement::Skipped(SkipReason::Shared)), "{what}");
+            let listed_shortcuts: Vec<LocalItemId> = store.read_items(|reader| reader.list_shortcuts()).unwrap().into_iter().map(|listed| listed.shortcut).collect();
+            assert_eq!(listed_shortcuts, [shortcut], "{what}: the one that has a listing");
+            assert_eq!(bound(&mut store, "P").cloud, own.cloud, "{what}");
+            assert_eq!(bound(&mut store, "G").cloud, file.cloud, "{what}");
+            assert_rules_hold(&mut store);
+        }
+    }
 }

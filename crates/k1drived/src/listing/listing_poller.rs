@@ -35,6 +35,7 @@
 // test: no_cycle_runs_while_the_accounts_work_is_stopped
 // test: a_handle_with_no_poller_counts_the_cycles_it_is_asked_for
 // test: the_shortcuts_are_listed_after_the_accounts_cycle_and_again_when_due
+// test: a_folder_whose_shortcut_is_gone_is_listed_at_once_in_the_shared_folder_it_is_in
 
 use crate::cloud_service::ForService;
 use std::time::Duration;

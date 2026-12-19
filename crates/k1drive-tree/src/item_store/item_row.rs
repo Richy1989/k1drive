@@ -5,7 +5,7 @@
 //! [`ItemStore`]'s operations and the operations on bindings call it, and
 //! nothing outside `item_store` can.
 
-use crate::model::{ContentHash, ContentTag, ItemTag};
+use crate::model::{encode_placement, ContentHash, ContentTag, ItemTag, SkipReason};
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::path::Path;
@@ -16,7 +16,7 @@ use rusqlite::types::Value;
 use rusqlite::{params, Connection, OptionalExtension};
 
 use super::item_pins::forget_pins_of_rows;
-use super::refuse;
+use super::{refuse, NOT_PLACED};
 use crate::model::{ContentPresence, ContentVersion, DriveId, Item, ItemKind, ItemPlace, ItemVersion, LocalItemId, CloudItemId, CloudItemReference, Placement, PLACED};
 use crate::path_column::{path_from, path_value};
 use crate::duplicate_number::{keep_number, show_with_number};
@@ -645,6 +645,43 @@ pub(super) fn list_left_below_in_cloud(conn: &Connection, directory: LocalItemId
 pub(super) fn move_children_in_cloud(conn: &Connection, directory: LocalItemId, other: LocalItemId) -> Result<(), TreeError> {
     conn.prepare_cached("UPDATE items SET cloud_parent_id = ?2 WHERE cloud_parent_id = ?1")?.execute([directory.as_i64(), other.as_i64()])?;
     Ok(())
+}
+
+/// The placement of `item`, which the cloud has, is `placement` from now on; nothing else of the
+/// row is written.
+pub(super) fn set_placement(conn: &Connection, item: LocalItemId, placement: Placement) -> Result<(), TreeError> {
+    conn.prepare_cached("UPDATE items SET placement = ?2 WHERE local_item_id = ?1 AND cloud_parent_id IS NOT NULL")?.execute(params![item.as_i64(), encode_placement(placement)])?;
+    Ok(())
+}
+
+/// The folders inside shared folders that were shown at a shortcut of their own
+/// ([`Item::is_shown_at_shortcut`]) and that no shortcut points to any more, by local item id.
+pub(super) fn list_left_by_shortcuts(conn: &Connection) -> Result<Vec<LocalItemId>, TreeError> {
+    let sql = format!(
+        "SELECT local_item_id FROM items INDEXED BY items_not_placed WHERE {NOT_PLACED} AND placement = ?1
+            AND NOT EXISTS (SELECT 1 FROM items shortcut INDEXED BY items_shortcut WHERE shortcut.target_drive_id = items.cloud_drive_id AND shortcut.target_item_id = items.cloud_item_id)
+         ORDER BY local_item_id"
+    );
+    list_ids(conn, &sql)
+}
+
+/// The folders shown at a shortcut of their own ([`Item::is_shown_at_shortcut`]), and every
+/// directory the cloud has above one.
+pub(super) fn list_holding_shown_at_shortcut(conn: &Connection) -> Result<HashSet<LocalItemId>, TreeError> {
+    let sql = format!(
+        "WITH RECURSIVE above(id) AS (
+            SELECT local_item_id FROM items INDEXED BY items_not_placed WHERE {NOT_PLACED} AND placement = ?1
+            UNION SELECT items.cloud_parent_id FROM above JOIN items ON items.local_item_id = above.id WHERE items.cloud_parent_id IS NOT NULL
+        ) SELECT id FROM above"
+    );
+    Ok(list_ids(conn, &sql)?.into_iter().collect())
+}
+
+/// The local item ids `sql` answers for the placement of a folder shown at a shortcut of its own.
+fn list_ids(conn: &Connection, sql: &str) -> Result<Vec<LocalItemId>, TreeError> {
+    let placement = encode_placement(Placement::Skipped(SkipReason::ShownAtShortcut));
+    let ids = conn.prepare_cached(sql)?.query_map([placement], |row| row.get(0).map(LocalItemId::new))?.collect::<Result<Vec<_>, _>>()?;
+    Ok(ids)
 }
 
 /// What the rows say the cloud has in `directory` and below it has no cloud version from

@@ -511,7 +511,7 @@ open for writing goes up once the program closes it.
   owner's OneDrive does not list a folder's changes. Open it on the web.
   [F314](limitations/F314.md)
 - **A folder that looks empty will not delete: "Directory not empty".** It holds something the
-  folder cannot show. Delete it on the web. [F299](limitations/F299.md)
+  folder cannot show there. Issues lists it. Delete it on the web. [F299](limitations/F299.md)
 - **"File exists" for a name you do not see.** OneDrive holds the name, in any letter case, with
   an item the folder cannot show. Use another name. [F304](limitations/F304.md)
 - **A Git checkout or a build fails in the folder.** It takes no links, device files, pipes,

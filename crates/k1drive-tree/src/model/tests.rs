@@ -12,6 +12,7 @@ fn the_stored_words_are_spelled_as_they_always_were() {
         (SkipReason::Library, "skipped:library"),
         (SkipReason::OneNote, "skipped:onenote"),
         (SkipReason::ReservedName, "skipped:reserved-name"),
+        (SkipReason::ShownAtShortcut, "skipped:shown-at-shortcut"),
         (SkipReason::Unsupported, "skipped:unsupported"),
     ];
     for (reason, stored) in skips {

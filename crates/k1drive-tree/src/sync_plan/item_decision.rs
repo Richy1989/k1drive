@@ -281,10 +281,12 @@ impl ItemCase<'_> {
 
     /// What becomes of the removal of the item, a directory that was removed here: that of a
     /// shortcut ([`decide_shortcut_removal`]) or of a directory ([`decide_directory_removal`]),
-    /// from what is below it.
+    /// from what is below it. The old directory of a folder that a shortcut came to is of this
+    /// folder alone: the owner's is at the shortcut now, and is not removed with it.
     fn decide_directory_removal(&self) -> DirectoryRemovalOutcome {
         match self.item.shortcut_target {
             Some(_) => decide_shortcut_removal(&self.below_in_cloud),
+            None if self.item.is_shown_at_shortcut() => DirectoryRemovalOutcome::IsOfFolderAlone,
             None => decide_directory_removal(self.is_listing_under_way, &self.below_in_cloud),
         }
     }

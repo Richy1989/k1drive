@@ -333,6 +333,13 @@ impl Item {
         self.shortcut_target.as_ref().or(self.cloud_item.as_ref())
     }
 
+    /// Whether the item is a folder inside a shared folder that a shortcut of the account's points
+    /// to: the folder shows it, and what is in it, at that shortcut, and not here
+    /// (`docs/design/shared-folders.md` §3.3).
+    pub fn is_shown_at_shortcut(&self) -> bool {
+        self.placement == Placement::Skipped(SkipReason::ShownAtShortcut)
+    }
+
     /// Whether the cloud has the item as a web link ([`Item::cloud_web_link_extension`]):
     /// a file whose content no program writes.
     pub fn is_web_link(&self) -> bool {

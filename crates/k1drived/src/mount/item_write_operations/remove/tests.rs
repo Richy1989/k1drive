@@ -265,6 +265,24 @@ fn a_directory_that_holds_what_cannot_be_shown_is_not_removed_and_the_user_is_to
     assert_eq!(operations.list_records(), [], "nothing was begun on disk");
 }
 
+/// In a shared folder, a directory that holds a folder the account has a shortcut to: the folder
+/// shows that one at its shortcut and nothing in the directory, and removing the directory would
+/// take it from its owner. Shown there before the shortcut came, it is the same.
+#[test]
+fn a_directory_that_holds_a_folder_shown_at_its_own_shortcut_is_not_removed() {
+    let (operations, activity) = operations_with_activity();
+    let fixture = &operations.fixture;
+    for directory in ["docs", "docs/b"] {
+        fixture.show_cloud_directory(directory);
+    }
+    let inner = fixture.find_item_at("docs/b").unwrap().local_item_id;
+    assert_eq!(operations.remove("docs/b", ItemKind::Directory), Ok(()));
+    fixture.write_rows(move |store| store.bench_sql(&format!("UPDATE items SET placement = 'skipped:shown-at-shortcut' WHERE local_item_id = {inner}")));
+    assert_eq!(operations.remove("docs", ItemKind::Directory), Err(Errno::ENOTEMPTY));
+    assert_eq!(list_told(&activity), [fixture.folder().join("docs").display().to_string()]);
+    assert!(fixture.find_item_at("docs").is_some_and(|row| row.unsent_since.is_none()), "nothing of it is unsent");
+}
+
 #[test]
 fn a_directory_with_an_item_not_shown_yet_is_not_removed_and_nothing_is_told() {
     let (operations, activity) = operations_with_activity();

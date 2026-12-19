@@ -10,7 +10,9 @@
 //!
 //! Whether one waits is the plan's decision
 //! ([`shared_removal`](crate::sync_plan::decide_shared_removal)), asked here of the item by
-//! itself; and of none whose shortcut was removed here too: those wait for the shortcut.
+//! itself; and of none whose shortcut was removed here too: those wait for the shortcut. Nor of a
+//! folder that is shown at a shortcut of its own, or of a directory that holds one: no removal of
+//! it is sent (`sync_plan/removed_directory`), and nothing is asked.
 //!
 //! **Tested without the rest**, against a store in memory:
 // test: the_removals_of_a_shared_folder_wait_for_an_answer_each_with_its_shortcut
@@ -26,7 +28,7 @@ use std::collections::HashMap;
 use rusqlite::{Connection, Transaction};
 
 use super::item_reader::ItemReader;
-use super::item_row::{find_item, find_listing_root_within, item_from, left_here, list_children_with_folded_name, ITEM_COLUMNS};
+use super::item_row::{find_item, find_listing_root_within, item_from, left_here, list_children_with_folded_name, list_holding_shown_at_shortcut, ITEM_COLUMNS};
 use super::step_commit::commit_forget_synced_version;
 use super::ItemStore;
 use crate::listing_root::{directory_of, ListingRoot};
@@ -96,9 +98,10 @@ fn list_removals_to_confirm(conn: &Connection) -> Result<Vec<(LocalItemId, Item)
     );
     let removed = conn.prepare_cached(&sql)?.query_map([], item_from)?.collect::<Result<Vec<Item>, _>>()?;
     let rule = meta::name_rule(conn)?;
+    let holding_shown_at_shortcut = list_holding_shown_at_shortcut(conn)?;
     let mut shortcut_of: HashMap<LocalItemId, Option<LocalItemId>> = HashMap::new();
     let mut waiting = Vec::new();
-    for item in removed {
+    for item in removed.into_iter().filter(|item| !holding_shown_at_shortcut.contains(&item.local_item_id)) {
         let (Some(directory), Some(place)) = (directory_of(&item), item.synced_place.clone()) else { continue };
         let shortcut = match shortcut_of.get(&directory) {
             Some(shortcut) => *shortcut,

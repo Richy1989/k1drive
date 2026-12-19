@@ -396,7 +396,9 @@ impl ItemReader<'_> {
     ///
     /// Nor is an item of a shared folder, when the directory is its shortcut's or has the
     /// shortcut below it: the removal takes the shortcut alone, and what the owner has that was
-    /// never shown stays the owner's.
+    /// never shown stays the owner's. But inside a shared folder, a folder the folder shows at a
+    /// shortcut of its own ([`Item::is_shown_at_shortcut`]) is one it cannot show here, whatever
+    /// was agreed on of it before that shortcut came: the removal would take it from the owner.
     pub fn find_cloud_items_never_shown_below(&self, directory: LocalItemId) -> Result<ItemsNeverShown, TreeError> {
         if item_row::find_item(self.conn(), directory)?.is_some_and(|row| row.shortcut_target.is_some()) {
             return Ok(ItemsNeverShown::Nothing);
@@ -407,6 +409,9 @@ impl ItemReader<'_> {
         for row in below {
             if in_shared_folders.contains(&row.local_item_id) {
                 continue;
+            }
+            if row.is_shown_at_shortcut() && row.local.is_none() {
+                return Ok(ItemsNeverShown::CannotBeShown);
             }
             // What the folder shows, and what the two sides agreed on (removed here, the removal unsent), was shown.
             if row.local.is_some() || row.synced_place.is_some() || row.synced_content.is_some() {

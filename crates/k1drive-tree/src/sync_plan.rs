@@ -430,7 +430,9 @@ fn find_folder_visibility(input: &SyncPlanInput, items: &PlanItems<'_>, item: &I
 /// the rows say the cloud has the directory: one it removed, and one no listing told of yet,
 /// keep their binding and are nothing to send into. Nor is a directory that is left here,
 /// or one cloud has where the folder cannot show it. What is sent into a shortcut's directory
-/// goes into the shared folder it points to, its target (`docs/design/shared-folders.md` §3.5).
+/// goes into the shared folder it points to, its target (`docs/design/shared-folders.md` §3.5);
+/// and so it does from the old directory of a folder that a shortcut came to, while that still
+/// stands in another shared folder.
 fn find_local_directory_binding(input: &SyncPlanInput, items: &PlanItems<'_>, item: &Item) -> LocalDirectoryBinding {
     let Some(place) = item.local.as_ref().and_then(|local| local.place.as_ref()) else { return LocalDirectoryBinding::NoLocalPlace };
     let id = place.parent_local_item_id;
@@ -439,6 +441,7 @@ fn find_local_directory_binding(input: &SyncPlanInput, items: &PlanItems<'_>, it
         return LocalDirectoryBinding::LeftHere(id);
     }
     match directory.cloud.as_ref().and(directory.contents_binding().cloned()) {
+        Some(target) if directory.is_shown_at_shortcut() => LocalDirectoryBinding::Bound(target),
         Some(_) if find_folder_visibility(input, items, directory) == FolderVisibility::CannotBeShown => LocalDirectoryBinding::CannotBeShown(id),
         Some(directory) => LocalDirectoryBinding::Bound(directory),
         None => LocalDirectoryBinding::NotBound(id),

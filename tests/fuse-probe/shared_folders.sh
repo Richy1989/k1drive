@@ -533,17 +533,19 @@ file_replaced_in_a_shared_folder_goes_unasked_and_a_shortcut_stays_in_the_accoun
 
 # A shortcut that comes to a folder inside another shared folder, which the folder shows already:
 # that folder is shown at its own shortcut from then on and nowhere else, with what was downloaded
-# of it; what is made there goes into it; and removed here, it is the shortcut that goes.
+# of it; the directory it is in looks empty and cannot be removed; what is made there goes into it;
+# and removed here, it is the shortcut that goes, and the folder is where its owner has it again.
 shortcut_to_a_folder_inside_a_shared_one_takes_it_over_and_removes_nothing() {
     begin_folder
     seed_shared_folder write
-    onedrive drive d2 folder B T sub > /dev/null
+    onedrive drive d2 folder P T plans > /dev/null
+    onedrive drive d2 folder B P sub > /dev/null
     printf 'in the inner folder' > "$SRC/seed-C"
     onedrive drive d2 file C B c.txt "$SRC/seed-C" > /dev/null
     register_folder
-    wait_for 20 folder_has Trips/sub/c.txt
-    check_folder_holds Trips/sub/c.txt 'in the inner folder'
-    check_state Trips/sub/c.txt hydrated
+    wait_for 20 folder_has Trips/plans/sub/c.txt
+    check_folder_holds Trips/plans/sub/c.txt 'in the inner folder'
+    check_state Trips/plans/sub/c.txt hydrated
     local downloads
     downloads=$(onedrive count GET drives/d2/dl/C)
     # The outer folder's next listing is one of changes.
@@ -552,22 +554,30 @@ shortcut_to_a_folder_inside_a_shared_one_takes_it_over_and_removes_nothing() {
 
     onedrive shortcut S2 R Inner d2 B > /dev/null
     check_after_refresh 30 "the inner folder is shown at its own shortcut" folder_has Inner/c.txt
-    check_after_refresh 30 "and not in the other any more" folder_lacks Trips/sub
+    check_after_refresh 30 "and not in the other any more" folder_lacks Trips/plans/sub
     check_folder_holds Inner/c.txt 'in the inner folder'
     check "what was downloaded of it is not downloaded again" "$(onedrive count GET drives/d2/dl/C)" "$downloads"
     check "nothing waits for an answer" "$(daemon removals)" ""
 
     user "printf 'made here' > Inner/new.txt"
-    check_within 30 "a file made there goes into the folder it is" shared_drive_holds Trips/sub/new.txt "$(expected 'made here')"
+    check_within 30 "a file made there goes into the folder it is" shared_drive_holds Trips/plans/sub/new.txt "$(expected 'made here')"
     check_sent
     daemon refresh > /dev/null
-    check "and stays where it was made" "$(listing)" "Inner Inner/c.txt Inner/new.txt Trips Trips/x.txt Trips/y.txt"
+    check "and stays where it was made" "$(listing)" "Inner Inner/c.txt Inner/new.txt Trips Trips/plans Trips/x.txt Trips/y.txt"
+
+    check "the directory that holds the inner folder is not removed" "$(errno_of "os.rmdir('Trips/plans')")" ENOTEMPTY
+    check "nor with rm -r" "$(user "rm -r Trips/plans 2>&1" | grep -c 'Directory not empty')" 1
+    check "nothing waits for an answer" "$(daemon removals)" ""
+    check_sent
 
     user "rm -r Inner"
     check_within 30 "removed here, the shortcut goes" onedrive_lacks Inner
+    check_after_refresh 30 "and the folder is in the other again" folder_has Trips/plans/sub/new.txt
+    check_folder_holds Trips/plans/sub/c.txt 'in the inner folder'
+    check "all of it, and once" "$(listing)" "Trips Trips/plans Trips/plans/sub Trips/plans/sub/c.txt Trips/plans/sub/new.txt Trips/x.txt Trips/y.txt"
     check_sent
     check "nothing waits for an answer" "$(daemon removals)" ""
-    check "Ann's drive holds all of it" "$(onedrive drive d2 paths)" "Trips Trips/sub Trips/sub/c.txt Trips/sub/new.txt Trips/x.txt Trips/y.txt"
+    check "Ann's drive holds all of it" "$(onedrive drive d2 paths)" "Trips Trips/plans Trips/plans/sub Trips/plans/sub/c.txt Trips/plans/sub/new.txt Trips/x.txt Trips/y.txt"
     check "nothing was removed in it" "$(onedrive count DELETE drives/d2)" 0
 }
 

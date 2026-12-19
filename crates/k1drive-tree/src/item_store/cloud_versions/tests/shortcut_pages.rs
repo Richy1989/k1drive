@@ -141,10 +141,17 @@ fn a_removal_of_an_item_another_shortcut_lists_is_not_written() {
     assert_eq!(cloud_place(&mut store, "C"), None);
 }
 
+/// The place the cloud has `B` at in the first shortcut, and whether it is shown at a shortcut of
+/// its own.
+fn b_in_outer(store: &mut TreeStore) -> (Option<ItemPlace>, bool) {
+    let row = other_row(store, "B").expect("a row of the folder inside the shared folder");
+    (row.cloud.as_ref().and_then(|cloud| cloud.place.clone()), row.is_shown_at_shortcut())
+}
+
 /// A shortcut to `B`, a folder inside the target `T` of the first shortcut: each listing that
-/// names the items of `B` leaves them to the second, which shows them, as it shows no row of
-/// `B` itself; and so it stays, whichever listing comes next, the first's full listing sweeping
-/// the row of `B` it had (`docs/design/shared-folders.md` §3.3).
+/// names the items of `B` leaves them to the second, which shows them, and `B` itself is in the
+/// first as a folder that is shown at its shortcut; and so it stays, whichever listing comes next
+/// (`docs/design/shared-folders.md` §3.3).
 #[test]
 fn a_folder_inside_a_shared_folder_with_a_shortcut_of_its_own_is_listed_by_that_shortcut_alone() {
     let (mut store, outer) = store_with_listed_shortcut();
@@ -169,32 +176,82 @@ fn a_folder_inside_a_shared_folder_with_a_shortcut_of_its_own_is_listed_by_that_
         write_listing(&mut store, ListingRoot::Shortcut(inner), false, &inner_page(), &format!("inner-{cursor}"));
         assert_eq!(cloud_place(&mut store, "C"), in_inner);
     }
-    assert_eq!(cloud_place(&mut store, "B"), None, "the folder of the second shortcut has no row of its own");
+    assert_eq!(b_in_outer(&mut store), (Some(ItemPlace { parent_local_item_id: outer, name: "b".into() }), true));
     assert_eq!(cloud_place(&mut store, "A"), Some(ItemPlace { parent_local_item_id: outer, name: "a".into() }));
     assert_rules_hold(&mut store);
 }
 
 /// A shortcut to `B` that comes when the first shortcut's listings wrote `B` and what is in it
-/// already: `B` has no version at its old place from then on, what is in it is in the new
-/// shortcut, and the first's next listings, of changes alone, bring nothing of it back.
+/// already: `B` is shown at that shortcut from then on and has no pin, what is in it is in the new
+/// shortcut, and the first's next listings, of changes alone, bring nothing of it back; they say
+/// where the owner has `B`, and that it is gone.
 #[test]
 fn a_folder_listed_already_is_given_to_the_shortcut_that_comes_to_it() {
     let (mut store, outer) = store_with_listed_shortcut();
     let directory = other_row(&mut store, "B").unwrap().local_item_id;
+    store.item_store().set_item_pin(directory, true).unwrap();
     write_listing_of_changes(&mut store, &[listed_shortcut("S2", "R", "inner", "B")]);
     let inner = bound(&mut store, "S2").local_item_id;
     let in_inner = Some(ItemPlace { parent_local_item_id: inner, name: "c".into() });
-    assert_eq!(cloud_place(&mut store, "B"), None, "the target of a shortcut has no version of its own");
+    let in_outer = |name: &str| Some(ItemPlace { parent_local_item_id: outer, name: name.into() });
+    assert_eq!(b_in_outer(&mut store), (in_outer("b"), true));
+    assert_eq!(store.item_store().reader().count_pins().unwrap(), 0);
     assert_eq!(cloud_place(&mut store, "C"), in_inner, "before the new shortcut's first listing");
     assert_rules_hold(&mut store);
 
-    let outer_page = [in_other_drive(listed_directory("B", "T", "b", "e-B2")), in_other_drive(listed_file("C", "B", "c", (3, "h-c"), "e-C"))];
+    let outer_page = [in_other_drive(listed_directory("B", "T", "b2", "e-B2")), in_other_drive(listed_file("C", "B", "c", (3, "h-c"), "e-C"))];
     write_listing(&mut store, ListingRoot::Shortcut(outer), false, &outer_page, "folder-link-2");
     write_listing(&mut store, ListingRoot::Shortcut(inner), true, &outer_page, "inner-link");
     write_listing(&mut store, ListingRoot::Shortcut(outer), false, &outer_page, "folder-link-3");
-    assert_eq!((cloud_place(&mut store, "B"), cloud_place(&mut store, "C")), (None, in_inner));
+    assert_eq!((b_in_outer(&mut store), cloud_place(&mut store, "C")), ((in_outer("b2"), true), in_inner.clone()));
+    write_listing(&mut store, ListingRoot::Shortcut(outer), false, &[listed_gone("B")], "folder-link-4");
+    assert_eq!((cloud_place(&mut store, "B"), cloud_place(&mut store, "C")), (None, in_inner), "what is in it is the second shortcut's to say");
     assert_eq!(store.item_store().find_item(directory).unwrap(), None, "never shown here, its row goes");
     assert_rules_hold(&mut store);
+}
+
+/// The shortcut to `B` goes, or points elsewhere: `B` is in the first shortcut again with all that
+/// is in it, though the first's change cursor is kept and no listing of changes names what is in
+/// `B`. The first's next listing is a full one: until it begins, `B` stays a folder that is not
+/// shown, also when a listing of changes names it.
+#[test]
+fn a_folder_whose_shortcut_is_gone_comes_back_in_the_shared_folder_it_is_in() {
+    for (what, drives_page) in [("gone", [listed_gone("S2")]), ("pointing elsewhere", [listed_shortcut("S2", "R", "inner", "T9")])] {
+        let (mut store, outer) = store_with_listed_shortcut();
+        let root = ListingRoot::Shortcut(outer);
+        write_listing_of_changes(&mut store, &[listed_shortcut("S2", "R", "inner", "B")]);
+        let inner = bound(&mut store, "S2").local_item_id;
+        let inner_page = [in_other_drive(listed_file("C", "B", "c", (3, "h-c"), "e-C"))];
+        write_listing(&mut store, ListingRoot::Shortcut(inner), true, &inner_page, "inner-link");
+        write_listing(&mut store, root, false, &[], "folder-link-2");
+        let is_requested = |store: &mut TreeStore| store.item_store().reader().is_full_listing_requested(root).unwrap();
+        assert!(!is_requested(&mut store), "{what}");
+
+        write_listing_of_changes(&mut store, &drives_page);
+        assert_eq!(cloud_place(&mut store, "C"), None, "{what}: the shortcut has nothing of it any more");
+        assert!(store.change_cursor(root).unwrap().is_some(), "{what}: the first's listings are of changes");
+        assert!(is_requested(&mut store), "{what}: the first lists all of its folder next");
+
+        let renamed = [in_other_drive(listed_directory("B", "T", "b2", "e-B2")), in_other_drive(listed_file("D", "B", "d", (3, "h-d"), "e-D"))];
+        write_listing(&mut store, root, false, &renamed, "folder-link-3");
+        assert_eq!(b_in_outer(&mut store), (Some(ItemPlace { parent_local_item_id: outer, name: "b2".into() }), true), "{what}: a listing of changes names not all that is in it");
+        assert!(is_requested(&mut store), "{what}");
+
+        let all = [
+            in_other_drive(listed_file("A", "T", "a", (3, "h-a"), "e-A")),
+            in_other_drive(listed_directory("B", "T", "b2", "e-B2")),
+            in_other_drive(listed_file("C", "B", "c", (3, "h-c"), "e-C")),
+            in_other_drive(listed_file("D", "B", "d", (3, "h-d"), "e-D")),
+        ];
+        write_listing(&mut store, root, true, &all, "folder-link-4");
+        let directory = other_row(&mut store, "B").unwrap().local_item_id;
+        assert_eq!(b_in_outer(&mut store), (Some(ItemPlace { parent_local_item_id: outer, name: "b2".into() }), false), "{what}");
+        for (item_id, name) in [("C", "c"), ("D", "d")] {
+            assert_eq!(cloud_place(&mut store, item_id), Some(ItemPlace { parent_local_item_id: directory, name: name.into() }), "{what}");
+        }
+        assert!(!is_requested(&mut store), "{what}: it was listed");
+        assert_rules_hold(&mut store);
+    }
 }
 
 /// A shortcut in somebody's shared folder may point back into the account's own drive: the

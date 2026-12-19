@@ -157,7 +157,7 @@ impl ListedFolder {
         self.forgotten_request_count.store(self.every_request().await.len(), std::sync::atomic::Ordering::SeqCst);
     }
 
-    fn item(&self, cloud_id: &str) -> Option<Item> {
+    pub(in crate::listing) fn item(&self, cloud_id: &str) -> Option<Item> {
         let cloud_id = cloud_id.to_owned();
         self.fixture.list_items().into_iter().find(|item| item.cloud_item.as_ref().is_some_and(|reference| reference.item_id.as_str() == cloud_id))
     }

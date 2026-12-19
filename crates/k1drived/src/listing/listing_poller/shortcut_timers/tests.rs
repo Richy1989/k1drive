@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use k1drive_tree::{CloudItemId, DriveId};
+use k1drive_tree::CloudItemId;
 
 use super::*;
 
@@ -52,9 +52,12 @@ fn a_refresh_and_a_pointer_written_make_a_shortcut_due_and_a_changed_target_star
     assert_eq!(ids(timers.list_due(now)), [2]);
 
     timers.follow(&[shortcut(1, "T1"), shortcut(2, "T2"), shortcut(3, "T9")], false, &HashSet::new(), now);
-    assert_eq!(ids(timers.list_due(now)), [2, 3]);
-    assert_eq!(timers.count_failures(LocalItemId::new(3)), 0);
+    assert_eq!(ids(timers.list_due(now)), [1, 2, 3], "and the others into the drive it pointed into");
+    assert_eq!((timers.count_failures(LocalItemId::new(1)), timers.count_failures(LocalItemId::new(3))), (1, 0));
 
+    for id in 1..=3 {
+        timers.note_end(LocalItemId::new(id), ShortcutCycleEnd::Ended, &schedule(), now);
+    }
     timers.follow(&[shortcut(1, "T1"), shortcut(2, "T2"), shortcut(3, "T9")], true, &HashSet::new(), now);
     assert_eq!(ids(timers.list_due(now)), [1, 2, 3]);
 }
@@ -75,4 +78,25 @@ fn a_shortcut_the_rows_do_not_have_is_forgotten_and_failures_count_up_to_an_end(
     assert_eq!(ids(timers.list_due(now + Duration::from_secs(300))), [2]);
     timers.note_end(LocalItemId::new(1), ShortcutCycleEnd::Ended, &schedule(), now);
     assert_eq!(timers.count_failures(LocalItemId::new(1)), 0);
+}
+
+/// The folder a shortcut showed may be inside the one another shows, which lists it from then on:
+/// each other shortcut into the same drive is due, and one into another drive is not.
+#[test]
+fn a_shortcut_that_goes_makes_the_others_into_its_drive_due() {
+    let now = Instant::now();
+    let elsewhere = Shortcut { shortcut: LocalItemId::new(4), target: CloudItemReference { drive_id: DriveId::new("d3").expect("a drive id"), item_id: CloudItemId::new("T4") } };
+    let mut timers = ShortcutTimers::default();
+    let follow = |timers: &mut ShortcutTimers, shortcuts: &[Shortcut]| {
+        timers.follow(shortcuts, false, &HashSet::new(), now);
+        let due = ids(timers.list_due(now));
+        for id in 1..=4 {
+            timers.note_end(LocalItemId::new(id), ShortcutCycleEnd::Ended, &schedule(), now);
+        }
+        due
+    };
+    assert_eq!(follow(&mut timers, &[shortcut(1, "T1"), shortcut(2, "T2"), shortcut(3, "T3"), elsewhere.clone()]), [1, 2, 3, 4]);
+    assert_eq!(follow(&mut timers, &[shortcut(1, "T1"), shortcut(2, "T2"), elsewhere.clone()]), [1, 2], "the third is gone");
+    assert_eq!(follow(&mut timers, &[shortcut(1, "T1"), shortcut(2, "T9"), elsewhere.clone()]), [1, 2], "the second points elsewhere");
+    assert_eq!(follow(&mut timers, &[shortcut(1, "T1"), shortcut(2, "T9"), elsewhere]), Vec::<i64>::new());
 }

@@ -9,7 +9,7 @@ use k1drive_tree::{FullListingCause, ListingRoot};
 
 use super::*;
 use crate::conditions::running::{Settings, SystemClock};
-use crate::listing::listing_cycle::tests::ListedFolder;
+use crate::listing::listing_cycle::tests::{ListedFolder, SHARED_DRIVE};
 
 const LONG: Duration = Duration::from_secs(3600);
 
@@ -190,6 +190,31 @@ async fn the_shortcuts_are_listed_after_the_accounts_cycle_and_again_when_due() 
     let shared = folder.state.get().cycle.shared_folders;
     assert!(shared[0].path.ends_with("Trips"), "{shared:?}");
     assert_eq!((shared[0].owner.as_str(), shared[0].access.as_str(), shared[0].state.as_str()), ("Ann", "read", "syncing"));
+
+    poller.stop().await;
+}
+
+/// A shortcut to a folder inside the folder of another goes: the other, whose own next listing is
+/// an hour away and would be one of changes, lists all it has at once, and the folder is in it
+/// again with what is in it.
+#[tokio::test]
+async fn a_folder_whose_shortcut_is_gone_is_listed_at_once_in_the_shared_folder_it_is_in() {
+    let folder = ListedFolder::start_with_shortcut().await;
+    folder.graph.with(|cloud| {
+        let shared = cloud.other_drive(SHARED_DRIVE);
+        shared.add(crate::fake_onedrive::FakeItem { id: "B".into(), parent: Some("T".into()), name: "b".into(), folder: true, content: Vec::new(), hash: None, size: 0, item_tag: "e-B".into(), content_tag: "c-B".into(), mtime: 0 });
+        shared.add_file("B!c.txt", "B", "c.txt", b"c");
+        cloud.add_shortcut("S2", "R", "Inner", SHARED_DRIVE, "B");
+    });
+    let poller = start(&folder, Schedule { shortcut_interval: LONG, ..Schedule::polled(Duration::from_millis(50), Vec::new()) });
+    let directory_of_c = || folder.item("B!c.txt").and_then(|row| row.cloud).and_then(|cloud| cloud.place).map(|place| place.parent_local_item_id);
+    let id_of = |item: &str| folder.item(item).map(|row| row.local_item_id);
+    wait_until("the folder is at its own shortcut", || directory_of_c().is_some_and(|directory| Some(directory) == id_of("S2"))).await;
+    wait_until("and in the other as one that is shown there", || folder.item("B").is_some_and(|row| row.is_shown_at_shortcut())).await;
+
+    folder.graph.with(|cloud| cloud.trash("S2"));
+    wait_until("the folder is in the other with what is in it", || directory_of_c().is_some_and(|directory| Some(directory) == id_of("B"))).await;
+    assert!(folder.item("B").is_some_and(|row| !row.is_shown_at_shortcut()));
 
     poller.stop().await;
 }

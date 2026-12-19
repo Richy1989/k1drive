@@ -27,8 +27,9 @@
 //!    is all the schema asks of it. No index asks for one item per name in the cloud, so
 //!    two rows may say one place between two statements and between two pages, and a
 //!    directory may be below what is below it. With a shortcut's row, the folder it points to
-//!    is the shortcut's: a row another shortcut's listing made of that folder has no version
-//!    from then on, and what is in it is in the shortcut (`give_target_to_shortcut`).
+//!    is the shortcut's: a row another shortcut's listing made of that folder says from then on
+//!    that it is shown at the shortcut, and what is in it is in the shortcut
+//!    (`give_target_to_shortcut`).
 //! 4. Every item the page says is gone, after all of the above: its row has no cloud
 //!    version from then on, and neither has what the rows say the cloud has below it, which
 //!    a listing does not always name. What the same page moved out of a directory is not
@@ -107,13 +108,14 @@ use std::ffi::OsString;
 use rusqlite::Transaction;
 
 use super::bindings::{bind_root, make_cloud_item};
+use super::item_pins::forget_pin_of_binding;
 use super::item_row::{
-    clear_cloud_version, clear_cloud_versions_below, clear_cloud_versions_unseen, delete_rows_of_binding_alone, find_bound_item, find_item, find_listing_root, find_listing_root_within, list_children_in_cloud, list_left_below_in_cloud, list_shortcuts, move_children_in_cloud, set_cloud_item_tag, set_cloud_version,
+    clear_cloud_version, clear_cloud_versions_below, clear_cloud_versions_unseen, delete_rows_of_binding_alone, find_bound_item, find_item, find_listing_root, find_listing_root_within, list_children_in_cloud, list_left_below_in_cloud, list_shortcuts, move_children_in_cloud, set_cloud_item_tag, set_cloud_version, set_placement,
     shown_cloud_version, CloudVersionFacts,
 };
 use crate::listing_root::{ListingRoot, Shortcut};
 use super::{refuse, ItemStore};
-use crate::model::{ChangePageEnd, CloudChange, CloudItemId, CloudItemKind, CloudItemReference, CloudItemState, ContentVersion, DriveId, Item, ItemKind, ItemPlace, ItemVersion, LocalItemId};
+use crate::model::{ChangePageEnd, CloudChange, CloudItemId, CloudItemKind, CloudItemReference, CloudItemState, ContentVersion, DriveId, Item, ItemKind, ItemPlace, ItemVersion, LocalItemId, Placement, SkipReason};
 use crate::{meta, TreeError};
 
 /// What the cloud confirmed of an item to a step, written into its row; the count of
@@ -280,11 +282,11 @@ fn write_listed_item(tx: &Transaction<'_>, listed: &ListedItem, row: Option<&Ite
 }
 
 /// The folder `target` of another drive is shown at `shortcut` from now on, the row of a shortcut
-/// that points to it: the target has no row of its own (`docs/design/shared-folders.md` §3.3). A
-/// row it has, which the listing of a shortcut to a folder above it made before this one came,
-/// loses its cloud version, and what the rows say the cloud has in it is in the shortcut, where
-/// the shortcut's listing has it. The folder then moves what it shows of it there, and takes the
-/// directory away.
+/// that points to it (`docs/design/shared-folders.md` §3.3). A row it has, which the listing of a
+/// shortcut to a folder above it made before this one came, says so
+/// ([`Item::is_shown_at_shortcut`]) and loses its pin, and what the rows say the cloud has in it is
+/// in the shortcut, where the shortcut's listing has it. The folder then moves what it shows of it
+/// there, and takes the directory away.
 fn give_target_to_shortcut(tx: &Transaction<'_>, shortcut: LocalItemId, target: &CloudItemReference) -> Result<(), TreeError> {
     let Some(directory) = find_bound_item(tx, target)?.filter(|row| row.cloud.is_some()).map(|row| row.local_item_id) else { return Ok(()) };
     // A temporary name a step remembered of an item is of the directory it was in.
@@ -294,7 +296,8 @@ fn give_target_to_shortcut(tx: &Transaction<'_>, shortcut: LocalItemId, target: 
         }
     }
     move_children_in_cloud(tx, directory, shortcut)?;
-    clear_cloud_version(tx, directory)
+    forget_pin_of_binding(tx, target)?;
+    set_placement(tx, directory, Placement::Skipped(SkipReason::ShownAtShortcut))
 }
 
 /// [`ItemStore::write_listed_changes`], inside the caller's transaction, which is dropped
@@ -363,7 +366,7 @@ pub(crate) fn write_listed_changes(tx: &Transaction<'_>, listing: ListingId, cha
     };
     for (at, change) in counted() {
         let CloudChange::Present(listed_state) = change else { continue };
-        let listed = listed_item_of(listed_state);
+        let mut listed = listed_item_of(listed_state);
         // A shortcut's target is the shortcut's row, whose place is the drive's to say.
         if page_root.shortcut_of_target(&listed.item_id).is_some() {
             continue;
@@ -374,8 +377,13 @@ pub(crate) fn write_listed_changes(tx: &Transaction<'_>, listing: ListingId, cha
             continue;
         }
         let (row, parent_row) = (find_row(&listed.item_id)?, find_directory_row(&listed.parent_id)?);
-        if !other_targets.is_empty() && is_other_shortcuts(tx, &listed, parent_row.as_ref(), &other_targets, listing.root)? {
+        if !other_targets.is_empty() && is_in_other_shortcut(tx, &listed, parent_row.as_ref(), &other_targets, listing.root)? {
             continue;
+        }
+        // What was shown at a shortcut that is gone stays so until a full listing of its root
+        // begins, which names what is in it too (`full_listing_request`).
+        if other_targets.iter().any(|target| target.as_str() == listed.item_id) || row.as_ref().is_some_and(Item::is_shown_at_shortcut) {
+            listed.placement = Placement::Skipped(SkipReason::ShownAtShortcut);
         }
         outcomes[at] = decide_listed_item(&listed, row.as_ref(), parent_row.as_ref(), fetch_began_at_count);
         match outcomes[at] {
@@ -481,13 +489,13 @@ pub(crate) fn write_listed_changes(tx: &Transaction<'_>, listing: ListingId, cha
 }
 
 /// Whether `listed`, said by the listing of `root`, a shortcut's, in the directory whose row is
-/// `parent_row`, is another shortcut's to list, `other_targets` being the targets of the
-/// shortcuts into the same drive (`docs/design/shared-folders.md` §3.3): such a target, an item
-/// in one, or an item in a directory another root lists. A folder of the owner's is then shown
-/// once, at the shortcut that points to it, and no two listings move its items between them.
-fn is_other_shortcuts(tx: &Transaction<'_>, listed: &ListedItem, parent_row: Option<&Item>, other_targets: &[CloudItemId], root: ListingRoot) -> Result<bool, TreeError> {
-    let is_target = |item_id: &str| other_targets.iter().any(|target| target.as_str() == item_id);
-    if is_target(&listed.item_id) || is_target(&listed.parent_id) {
+/// `parent_row`, is in another shortcut, whose listing has it, `other_targets` being the targets
+/// of the shortcuts into the same drive (`docs/design/shared-folders.md` §3.3): an item in such a
+/// target, or in a directory another root lists. No two listings then move the items of a folder
+/// between them. The target itself is in no shortcut: it is written where the owner has it, as a
+/// folder that is shown at its shortcut.
+fn is_in_other_shortcut(tx: &Transaction<'_>, listed: &ListedItem, parent_row: Option<&Item>, other_targets: &[CloudItemId], root: ListingRoot) -> Result<bool, TreeError> {
+    if other_targets.iter().any(|target| target.as_str() == listed.parent_id) {
         return Ok(true);
     }
     match parent_row {

@@ -391,13 +391,14 @@ fn find_planned_new_item(conn: &Connection, planned: &ItemVersions) -> Result<Op
 }
 
 /// Whether the removal of the directory of `item` with `below` is still what the rows say
-/// ([`ItemStore::can_directory_removal_be_sent`]): the directory's row is as planned, and
-/// the plan's own decision ([`decide_directory_removal`]), made from all the rows say
-/// the cloud has below it now, is that the removal is sent, for `below` and nothing else.
+/// ([`ItemStore::can_directory_removal_be_sent`]): the directory's row is as planned and it is
+/// not shown at a shortcut that came since, and the plan's own decision
+/// ([`decide_directory_removal`]), made from all the rows say the cloud has below it now, is that
+/// the removal is sent, for `below` and nothing else.
 /// `is_held_back`: what the caller says of an item the rows do not say. Whether an upload
 /// left an item the folder does not show is read from the step memory here.
 fn is_directory_removal_as_planned(conn: &Connection, item: &ItemVersions, below: &[ItemVersions], is_listing_under_way: bool, is_held_back: &dyn Fn(LocalItemId) -> bool) -> Result<bool, TreeError> {
-    if find_planned(conn, item)?.is_none() {
+    if find_planned(conn, item)?.is_none_or(|row| row.is_shown_at_shortcut()) {
         return Ok(false);
     }
     let mut rows_below = Vec::new();
@@ -426,14 +427,30 @@ fn is_directory_removal_as_planned(conn: &Connection, item: &ItemVersions, below
 
 /// The directory that has the binding `directory`, when a row has it and says the cloud has
 /// the directory: nothing is confirmed to be in a directory the cloud removed meanwhile. A
-/// shared folder has no such row: `directory` is then the row of the shortcut whose target it is
-/// (`docs/design/shared-folders.md` §3.3), also while the directory it had in another shared
-/// folder, which the cloud has there no more as the rows say, still stands here.
+/// shared folder is the row of the shortcut whose target it is (`docs/design/shared-folders.md`
+/// §3.3): it has no such row, or, inside another shared folder, one that says it is shown at the
+/// shortcut.
 fn find_bound_directory(conn: &Connection, directory: &CloudItemReference) -> Result<Option<LocalItemId>, TreeError> {
-    if let Some(row) = find_bound_item(conn, directory)?.filter(|row| row.cloud.is_some()) {
+    let row = find_bound_item(conn, directory)?.filter(|row| row.cloud.is_some());
+    if let Some(row) = row.as_ref().filter(|row| !row.is_shown_at_shortcut()) {
         return Ok((row.kind == ItemKind::Directory).then_some(row.local_item_id));
     }
-    Ok(list_shortcuts(conn)?.into_iter().find(|shortcut| shortcut.target == *directory).map(|shortcut| shortcut.shortcut))
+    let shortcut = list_shortcuts(conn)?.into_iter().find(|shortcut| shortcut.target == *directory).map(|shortcut| shortcut.shortcut);
+    Ok(shortcut.or(row.map(|row| row.local_item_id)))
+}
+
+/// The directory `item` was sent from into `parent`, which its place is agreed on in: the one
+/// bound to `parent` ([`find_bound_directory`]); but for an item sent from a folder that a
+/// shortcut came to since, whose old directory still stands in another shared folder, that
+/// directory. The cloud has the item in the shortcut then, and the plan moves it there.
+fn find_sent_directory(conn: &Connection, item: &ItemVersions, parent: &CloudItemReference) -> Result<Option<LocalItemId>, TreeError> {
+    let Some(bound) = find_bound_directory(conn, parent)? else { return Ok(None) };
+    let shown_in = item.local.as_ref().and_then(|local| local.place.as_ref()).map(|place| place.parent_local_item_id);
+    let is_old_directory = match shown_in {
+        Some(directory) => find_item(conn, directory)?.is_some_and(|row| row.is_shown_at_shortcut() && row.cloud_item.as_ref() == Some(parent)),
+        None => false,
+    };
+    Ok(Some(shown_in.filter(|_| is_old_directory).unwrap_or(bound)))
 }
 
 /// Whether a check of the rows' rules held: a refusal says it did not, and anything else
@@ -504,7 +521,7 @@ pub(crate) fn commit_new_item(
     if row.kind != kind || row.cloud_item.is_some() || row.local.is_none() {
         return Err(refuse_step(id, "it is of another kind, has a binding, or the folder does not show it"));
     }
-    let (Some(sent_directory), Some(_)) = (find_bound_directory(tx, parent)?, find_bound_directory(tx, &made.parent)?) else { return Ok(StepCommitOutcome::RowsChanged) };
+    let (Some(sent_directory), Some(_)) = (find_sent_directory(tx, item, parent)?, find_bound_directory(tx, &made.parent)?) else { return Ok(StepCommitOutcome::RowsChanged) };
     // A listing brought the new item, and the folder shows it as an item of its own.
     let listed = find_bound_item(tx, &made.item)?;
     if listed.as_ref().is_some_and(|holder| holder.local.is_some()) {
@@ -567,7 +584,7 @@ pub(crate) fn commit_send_content(tx: &Transaction<'_>, item: &ItemVersions, sen
 /// [`ItemStore::commit_send_move`], inside the caller's transaction, which is dropped on any
 /// error.
 pub(crate) fn commit_send_move(tx: &Transaction<'_>, item: &ItemVersions, parent: &CloudItemReference, name: &OsStr, moved: &ConfirmedItem) -> Result<StepCommitOutcome, TreeError> {
-    let Some(sent_directory) = find_bound_directory(tx, parent)? else { return Ok(StepCommitOutcome::RowsChanged) };
+    let Some(sent_directory) = find_sent_directory(tx, item, parent)? else { return Ok(StepCommitOutcome::RowsChanged) };
     let Some(id) = find_planned_item_of_cloud(tx, item, moved)?.map(|row| row.local_item_id) else { return Ok(StepCommitOutcome::RowsChanged) };
     if !confirm_item(tx, id, moved)? {
         return Ok(StepCommitOutcome::RowsChanged);

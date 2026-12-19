@@ -11,7 +11,7 @@
 
 /// Why an item of the service is not in the folder: the service's own reasons, which its
 /// implementation gives (§3.2 of `docs/design/cloud-services.md`), and the folder's, which the
-/// listing adds. Its words are the bus's (`Folder.Skipped`).
+/// listing and the store add. Its words are the bus's (`Folder.Skipped`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SkipReason {
     NameTooLong,
@@ -23,6 +23,9 @@ pub enum SkipReason {
     Library,
     OneNote,
     ReservedName,
+    /// A folder inside a shared folder that has a shortcut of its own in the account's files: the
+    /// folder shows it there (`docs/design/shared-folders.md` §3.3). The store's reason.
+    ShownAtShortcut,
     Unsupported,
 }
 
@@ -35,12 +38,13 @@ impl SkipReason {
             SkipReason::Library => "library",
             SkipReason::OneNote => "onenote",
             SkipReason::ReservedName => "reserved-name",
+            SkipReason::ShownAtShortcut => "shown-at-shortcut",
             SkipReason::Unsupported => "unsupported",
         }
     }
 
     pub fn parse(value: &str) -> Option<Self> {
-        [Self::NameTooLong, Self::PersonalVault, Self::Shared, Self::Library, Self::OneNote, Self::ReservedName, Self::Unsupported]
+        [Self::NameTooLong, Self::PersonalVault, Self::Shared, Self::Library, Self::OneNote, Self::ReservedName, Self::ShownAtShortcut, Self::Unsupported]
             .into_iter()
             .find(|reason| reason.as_str() == value)
     }

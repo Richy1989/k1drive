@@ -6,18 +6,25 @@
 //! root its cause names; taken away by `begin_full_listing` of that root, in its transaction.
 //!
 //! **Answers for:** the plan's `PlanFault::FullListingNeeded` and a listing cycle that
-//! failed part-way reaching the next cycle, also after a restart.
+//! failed part-way reaching the next cycle, also after a restart; and a folder inside a shared
+//! folder coming back there once the shortcut it was shown at is gone
+//! (`docs/design/shared-folders.md` §3.3). That one is asked for by its row, with no key: a row
+//! that says it is shown at a shortcut ([`Item::is_shown_at_shortcut`](crate::Item::is_shown_at_shortcut)),
+//! while no shortcut points to it, asks for a full listing of the root it is in, as no listing of
+//! changes names again what is in it. The beginning of that listing makes it an item like any
+//! other.
 //!
 //! **Tested without the rest:**
 // test: a_full_listing_that_was_asked_for_is_still_asked_for_after_the_store_is_opened_again
 // test: beginning_a_full_listing_takes_the_request_away
 // test: beginning_a_listing_of_changes_leaves_the_request
+// test: a_folder_whose_own_shortcut_is_gone_asks_for_a_full_listing_of_the_root_it_is_in
 use rusqlite::Connection;
 
-use super::item_row::{find_listing_root, list_shortcuts};
+use super::item_row::{find_listing_root, list_left_by_shortcuts, list_shortcuts, set_placement};
 use super::{shortcut_listings, ItemStore};
 use crate::listing_root::ListingRoot;
-use crate::model::LocalItemId;
+use crate::model::{LocalItemId, Placement};
 use crate::{meta, TreeError};
 
 /// Why a full listing is asked for.
@@ -33,13 +40,27 @@ pub enum FullListingCause {
 
 /// Whether a full listing of `root` was asked for and has not begun.
 pub(super) fn is_full_listing_requested(conn: &Connection, root: ListingRoot) -> Result<bool, TreeError> {
-    Ok(shortcut_listings::get(conn, root, meta::FULL_LISTING_REQUESTED)?.is_some())
+    Ok(shortcut_listings::get(conn, root, meta::FULL_LISTING_REQUESTED)?.is_some() || !list_left_by_shortcuts_in(conn, root)?.is_empty())
 }
 
 /// A full listing of `root` begins: what was asked for is under way. Called by the beginning
 /// of a full listing, in its transaction.
 pub(super) fn forget_full_listing_request(conn: &Connection, root: ListingRoot) -> Result<(), TreeError> {
+    for folder in list_left_by_shortcuts_in(conn, root)? {
+        set_placement(conn, folder, Placement::Placed)?;
+    }
     shortcut_listings::set(conn, root, meta::FULL_LISTING_REQUESTED, None)
+}
+
+/// The folders `root` lists that were shown at a shortcut that is gone.
+fn list_left_by_shortcuts_in(conn: &Connection, root: ListingRoot) -> Result<Vec<LocalItemId>, TreeError> {
+    let mut folders = Vec::new();
+    for folder in list_left_by_shortcuts(conn)? {
+        if find_listing_root(conn, folder)? == root {
+            folders.push(folder);
+        }
+    }
+    Ok(folders)
 }
 
 impl FullListingCause {

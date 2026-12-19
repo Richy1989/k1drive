@@ -368,18 +368,34 @@ The mount, its node ids, pins, the plan and the bus need no second store.
   target is in the shortcut's row, and so is one a step's answer says is there (the commit's
   `find_bound_directory`); what is made in the shortcut's row is sent into the target
   (`Item::contents_binding`).
-- **The target itself has no row.** What its own listing says of it is not a place: its name and
-  place in the owner's drive are not the person's. So a folder of another drive is shown once,
-  whichever shortcut lists it: a shortcut inside a shared folder that the person also added shows
-  its folder at its own place, and the outer folder's listing writes nothing of it (Windows refuses
-  that case [R9]; here it simply works). So does a shortcut to a folder inside another shortcut's:
-  the outer listing leaves that folder, and what is in it, to the inner one (the page's
-  `is_other_shortcuts`), so no two listings move an item between them. Where the outer listing
-  wrote that folder before its shortcut came, the page that writes the shortcut's row takes it over
-  (`give_target_to_shortcut`): the folder's row has no cloud version from then on, and what is in
-  it is in the shortcut. The plan then moves what is shown of it there, its downloads with it, and
-  takes the old directory away; an answer for that directory's removal is asked no more. A folder
-  of the account's own drive stays where the account has it, whoever has a shortcut to it.
+- **The target itself is the shortcut's row.** What its own listing says of it is not a place: its
+  name and place in the owner's drive are not the person's. So a folder of another drive is shown
+  once, whichever shortcut lists it: a shortcut inside a shared folder that the person also added
+  shows its folder at its own place (Windows refuses that case [R9]; here it simply works).
+- **A folder inside a shared folder that has a shortcut of its own** is shown at that shortcut
+  alone. The outer folder keeps a row of it, with the owner's place and name for it and the
+  placement `shown-at-shortcut` (`Item::is_shown_at_shortcut`), and leaves what is in it to the
+  inner shortcut's listing (the page's `is_in_other_shortcut`), so no two listings move an item
+  between them. Where the outer listing wrote that folder before its shortcut came, the page that
+  writes the shortcut's row takes it over (`give_target_to_shortcut`): the folder's row gets that
+  placement, and what is in it is in the shortcut. The plan then moves what is shown of it there,
+  its downloads with it and what was made in it meanwhile, and takes the old directory away. A
+  folder of the account's own drive stays where the account has it, whoever has a shortcut to it.
+
+  The row is there for two things:
+  - **No directory above it is removed in the owner's drive.** It is an item the folder does not
+    show in that directory, so the rule of every such item holds
+    ([F299](../limitations/F299.md)): `rmdir` answers `ENOTEMPTY`; a removal made before the folder
+    came there, or before its shortcut did, is of this folder alone and is neither asked about nor
+    sent (`ItemBelowRemovedDirectory::ShownAtShortcut`, asked by the plan, by the step before its
+    request leaves and by its commit). It holds its name as they all do
+    ([F304](../limitations/F304.md)), and Issues and `k1drivectl` list it with the reason.
+  - **It comes back when its shortcut goes**, or points elsewhere. The outer folder's change cursor
+    is past what is in it, so no listing of changes would name it again. The row itself asks: one
+    with that placement that no shortcut points to makes the next listing of the root it is in a
+    full one (`full_listing_request`), also after a restart and whatever took the shortcut away.
+    The placement stands until that listing begins, so that no listing of changes brings the folder
+    back with a part of what is in it. The poller makes that listing due at once (§3.4).
 - **`shortcut_listings`**: per shortcut row, its listing under way (id, kind, the count it began at,
   the next page's cursor) and its change cursor, deleted with the row. The account's own stay in
   `meta`. Listing ids come from one count, so the full listing mark on a row stays one column.
@@ -422,6 +438,8 @@ zero, so the measurement cannot rule the dropped zero out.
 - an item's directory is found by its binding, or is the shortcut's row when it is the target;
 - the target's own entry writes no place; its removal clears what the rows say the cloud has below
   the shortcut, and the shortcut stays as the account's listing has it;
+- a folder that another shortcut points to is written as one that is shown there, and what is in it
+  is not written (§3.3);
 - an entry of another drive than the target's is refused, that item alone;
 - an item whose directory the listing never names is not in the shared folder: a full listing's end
   takes it as gone, as what it did not see (§1.8, item 2, says whether a delta names it gone);
@@ -432,10 +450,11 @@ zero, so the measurement cannot rule the dropped zero out.
 
 **When it runs.** The poller runs the account's cycle as now, and after it each shortcut whose
 listing is due, one cycle at a time: every 5 minutes, and at once at the folder's start, on
-Refresh, and when the account's listing writes the shortcut's row (Graph updates the pointer for
-some changes inside [R4]). A step sent into it needs no listing after it: its answer is the
-version confirmed, as in the account's drive. A shortcut gets no push channel (§1.8, item 8). Its
-first listing is a full one.
+Refresh, when the account's listing writes the shortcut's row (Graph updates the pointer for
+some changes inside [R4]), and when another shortcut into the same drive went or points elsewhere
+(what it showed may be in this one, §3.3). A step sent into it needs no listing after it: its
+answer is the version confirmed, as in the account's drive. A shortcut gets no push channel (§1.8,
+item 8). Its first listing is a full one.
 
 **What it costs.** One request per shortcut every 5 minutes while nothing changes, 12 an hour, and
 one read of its rights an hour (§3.6). 100 shortcuts cost 1,300 requests an hour; Microsoft allows
@@ -624,7 +643,8 @@ one fact, that the person answered Delete.
   and Dolphin then say so and copy nothing.
 - `decide_remove`: the directory of a shortcut is removed also when the shared folder holds what
   the folder cannot show (F299 is for directories whose removal takes that with it; a shortcut's
-  takes nothing). Without it, such a folder could never be moved out.
+  takes nothing). Without it, such a folder could never be moved out. A directory inside the shared
+  folder that holds a folder with a shortcut of its own is not (§3.3).
 - `decide_removals_notice(shown, waiting, now) -> RemovalsNotice { Nothing, Show, Update, Close }`
   in the window: the first is shown once the removals have stood 2 s, so that an `rm -r` of the
   folder flashes nothing (this delays the notice, never a removal); a new count replaces it; none
@@ -723,15 +743,19 @@ schema 36, which no release has.
 - **`k1drive-tree`**: a shortcut's pages land below its row; the target's own entry writes no
   place, its removal clears what is below; an entry of another drive is refused; each full
   listing's end takes only its own root's unseen rows; a shortcut inside a shared folder shows
-  once, and one that comes to a folder listed already takes it over; the migration 35 → 36; the
-  plan sends into a shortcut's target, holds what is below a held shortcut, and faults on a move
-  across drives; the removal of a shortcut's row (§9, question 2).
+  once, and one that comes to a folder listed already takes it over; no removal of a directory that
+  holds that folder is asked about or sent, whether the plan made the step before the shortcut came
+  or after; the folder comes back when its shortcut goes, though the outer folder's listings are of
+  changes; the migration 35 → 36; the plan sends into a shortcut's target, holds what is below a
+  held shortcut, and faults on a move across drives; the removal of a shortcut's row (§9, question
+  2).
 - **`k1drived`**: a shortcut opens its target's drive before any row of it; each decision of §3.2
   per case; a `403` per consent (`not-granted`, `Unreachable`); the
-  listing cycle of a shortcut against the fake OneDrive; the mount's `EXDEV` and `EROFS` in the
-  fixture; the removals that wait, counted beside what is blocked, right after a start, below a
-  directory that waits for an item still shown and below one answered for; the bus, `k1drivectl`
-  and the window's model.
+  listing cycle of a shortcut against the fake OneDrive, and the poller bringing a folder back at
+  once when its shortcut goes; the mount's `EXDEV` and `EROFS` in the fixture, and its `ENOTEMPTY`
+  for a directory that holds a folder shown at its own shortcut; the removals that wait, counted
+  beside what is blocked, right after a start, below a directory that waits for an item still shown
+  and below one answered for; the bus, `k1drivectl` and the window's model.
 - **The fake OneDrive** (`crates/k1drived/src/tests/fake_onedrive/` and the VM suite's
   `tests/fuse-probe/src/fake_onedrive_commands.rs`) gains other drives, each a fake of its own on
   the same server addressed `drives/{d}/…`: a shortcut item with `remoteItem` in the person's
@@ -747,7 +771,8 @@ schema 36, which no release has.
   stops half-way waits across a restart, and is answered Delete, then Restore; a file replaced by
   another is not asked about; a shortcut, and a folder that holds one, moved into another shared
   folder is refused `EPERM` and nothing is copied; a shortcut that comes to a folder inside a shared
-  one takes it over; offline, the changes wait and go once; what the owner does arrives, and a
+  one takes it over, the directory that holds it cannot be removed, and it comes back when the
+  shortcut goes; offline, the changes wait and go once; what the owner does arrives, and a
   change made on both sides keeps both; a change waits while the folder is view only, not reachable
   or its owner's drive full; a view-only folder refuses with `EROFS` and its shortcut is renamed; the shortcut removed here or on the web goes alone, an unsent change kept
   (§3.9); a shortcut into a library is not synced. Run once at the end, all groups, `kio_trash` by

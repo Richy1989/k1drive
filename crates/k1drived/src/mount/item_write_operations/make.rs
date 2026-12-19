@@ -26,6 +26,7 @@
 // test: a_name_of_the_daemons_own_and_the_trash_are_refused
 // test: a_name_that_is_taken_is_refused_before_the_disk_is_touched
 // test: a_name_cloud_holds_with_an_item_not_shown_is_refused_and_told_once
+// test: the_name_a_notebook_has_in_the_cloud_is_refused_and_told_once
 // test: a_name_the_disk_holds_though_no_row_says_so_is_refused_and_nothing_is_replaced
 // test: a_file_created_is_made_and_open_for_writing_in_one_transaction
 // test: a_row_refused_after_the_disk_removes_what_was_made

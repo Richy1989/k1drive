@@ -29,7 +29,7 @@ pub struct DriveItem {
     #[serde(default)]
     pub remote_item: Option<serde_json::Value>,
     #[serde(default)]
-    pub package: Option<serde_json::Value>,
+    pub package: Option<PackageFacet>,
     #[serde(default)]
     pub special_folder: Option<SpecialFolder>,
     #[serde(default)]
@@ -72,6 +72,24 @@ pub struct FileFacet {
 pub struct Hashes {
     #[serde(default)]
     pub quick_xor_hash: Option<String>,
+}
+
+/// An item OneDrive keeps as one unit, though it holds others: a OneNote notebook, whose `kind`
+/// is `oneNote`, the only one Graph documents ("expect other package types").
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct PackageFacet {
+    #[serde(default, rename = "type")]
+    pub kind: Option<String>,
+}
+
+impl PackageFacet {
+    /// Graph's `package.type` of a OneNote notebook.
+    pub const ONE_NOTE: &'static str = "oneNote";
+
+    /// Whether it is a OneNote notebook.
+    pub fn is_one_note(&self) -> bool {
+        self.kind.as_deref() == Some(Self::ONE_NOTE)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

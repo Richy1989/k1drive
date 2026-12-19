@@ -42,7 +42,7 @@ fn a_google_document_becomes_a_web_link_whose_content_is_its_page() {
     let sheet = FileResource { name: "Budget".into(), mime_type: "application/vnd.google-apps.spreadsheet".into(), md5_checksum: None, size: None, head_revision_id: None, ..file("S") };
     let state = to_item_state(&sheet, &drive(), "ROOT");
     assert_eq!((state.name.as_str(), state.web_link_extension.as_deref(), state.placement), ("Budget", Some(".gsheet.html"), Placement::Placed));
-    let bytes = web_link::bytes_of("https://drive.google.com/file/d/S/view");
+    let bytes = k1drive_cloud::web_link::bytes_of("https://drive.google.com/file/d/S/view");
     let content = state.content.unwrap();
     assert_eq!((content.size, content.hash, content.content_tag, content.mime.as_deref()), (bytes.len() as u64, Some(Md5Hasher::of(&bytes)), None, Some("text/html")));
     let pageless = to_item_state(&FileResource { web_view_link: None, ..sheet }, &drive(), "ROOT");

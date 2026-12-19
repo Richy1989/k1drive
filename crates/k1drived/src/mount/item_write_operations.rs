@@ -139,14 +139,34 @@ pub(super) fn decide_commit_errno(refusal: &CommitRefusal) -> Errno {
     }
 }
 
-/// An item the cloud has under the name a make or a rename asks for, which the folder
-/// cannot show by its own placement (`ItemReader::list_items_not_shown_at`): it holds the
-/// name in the cloud though the folder shows nothing there.
+/// An item the cloud has under the name a make or a rename asks for, which the folder does
+/// not show under it (`ItemReader::list_items_not_shown_at`): it holds the name in the cloud
+/// though the folder shows nothing there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct HolderNotShown {
     pub(super) item: LocalItemId,
-    pub(super) reason: SkipReason,
+    pub(super) reason: NotShownReason,
     pub(super) name_match: NameMatch,
+}
+
+/// Why the folder shows nothing under the name a [`HolderNotShown`] has in the cloud.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NotShownReason {
+    /// Its own placement says the folder cannot show it.
+    CannotBeShown(SkipReason),
+    /// It is a web link, shown under that name and its extension: where names are unique in the
+    /// cloud, a OneNote notebook.
+    ShownAsWebLink,
+}
+
+impl NotShownReason {
+    /// The reason as the event of a taken name says it (`ActivityKind::NameTakenInCloud`).
+    fn as_str(self) -> &'static str {
+        match self {
+            NotShownReason::CannotBeShown(reason) => reason.as_str(),
+            NotShownReason::ShownAsWebLink => "onenote",
+        }
+    }
 }
 
 /// How the name an item has in the cloud is the name asked for.
@@ -168,14 +188,20 @@ pub(super) fn is_name_taken_by(holder: Option<&HolderNotShown>, is_name_ignored:
     holder.is_some_and(|holder| holder.name_match == NameMatch::Same || !is_name_ignored)
 }
 
-/// The item the cloud has under `name` in `directory` that the folder cannot show, other than
-/// `moved`, the item a rename moves (one the folder still shows though a listing said it
-/// cannot be shown holds no name against itself): one under the very name before one whose
-/// name only folds to it. Read in the job of an operation's case.
+/// The item the cloud has under `name` in `directory` that the folder shows nothing of there,
+/// other than `moved`, the item a rename moves (one the folder still shows though a listing
+/// said it cannot be shown holds no name against itself): one under the very name before one
+/// whose name only folds to it. Read in the job of an operation's case.
 fn find_holder_not_shown(reader: &ItemReader<'_>, directory: LocalItemId, name: &OsStr, moved: Option<LocalItemId>) -> Result<Option<HolderNotShown>, TreeError> {
     let holders = reader.list_items_not_shown_at(directory, &reader.fold(name)?)?.into_iter().filter(|holder| Some(holder.local_item_id) != moved).filter_map(|holder| {
-        let Placement::Skipped(reason) = holder.placement else { return None };
-        let is_same_name = holder.cloud.as_ref().and_then(|cloud| cloud.place.as_ref()).is_some_and(|place| place.name == name);
+        let reason = match holder.placement {
+            Placement::Skipped(reason) => NotShownReason::CannotBeShown(reason),
+            Placement::Placed if holder.is_web_link() => NotShownReason::ShownAsWebLink,
+            Placement::Placed => return None,
+        };
+        // A web link is found by its own name in the cloud, or, where it is not placed, by the one it would be shown under.
+        let is_shown_name = holder.cloud.as_ref().and_then(|cloud| cloud.place.as_ref()).is_some_and(|place| place.name == name);
+        let is_same_name = is_shown_name || k1drive_tree::name_in_cloud(&holder).is_some_and(|held| held == name);
         Some(HolderNotShown { item: holder.local_item_id, reason, name_match: if is_same_name { NameMatch::Same } else { NameMatch::Folded } })
     });
     Ok(holders.min_by_key(|holder| holder.name_match == NameMatch::Folded))
@@ -334,13 +360,14 @@ impl ItemWriteOperations {
     }
 
     /// Tells the user that `name` cannot be given in the directory at `directory_path`
-    /// because the cloud has `holder` under it, which the folder cannot show, and that the
+    /// because the cloud has `holder` under it, which the folder does not show there, and that the
     /// holder is to be renamed in the cloud: the make's or the rename's `EEXIST` says only
     /// that the name is taken, and the folder shows nothing there. One event of the activity
     /// log (`ActivityKind::NameTakenInCloud`, the full path of the name asked for, the
     /// holder's reason), recorded and announced through the mount's report — at most once
     /// per holder while the mount is up, so that a program that tries again says it once.
-    /// The holder itself is in the bus's list of what is not shown (`Folder.Skipped()`).
+    /// A holder the folder cannot show is in the bus's list of what is not shown
+    /// (`Folder.Skipped()`).
     /// Called by make and rename, on the write-operation thread, after the decision and
     /// before the errno is answered.
     fn tell_name_taken_in_cloud(&self, directory_path: &std::path::Path, name: &OsStr, holder: &HolderNotShown) {

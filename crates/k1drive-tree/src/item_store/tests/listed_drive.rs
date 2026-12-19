@@ -49,6 +49,13 @@ pub(crate) fn listed_file(id: &str, parent: &str, name: &str, (size, hash): (u64
     CloudChange::Present(listed_state(id, Some(parent), name, Some(listed_file_content(size, 1000, hash)), item_tag))
 }
 
+/// The OneNote notebook `id` as a listing gives it: a web link in `parent`, `name` in the cloud
+/// and `<name>.onenote.html` in the folder, with the item tag `e-<id>`.
+pub(crate) fn listed_notebook(id: &str, parent: &str, name: &str) -> CloudChange {
+    let state = listed_state(id, Some(parent), name, Some(listed_file_content(120, 1000, "h-page")), &format!("e-{id}"));
+    CloudChange::Present(CloudItemState { web_link_extension: Some(".onenote.html".to_owned()), ..state })
+}
+
 /// `change`, of an item the folder cannot show.
 pub(crate) fn not_placed(change: CloudChange) -> CloudChange {
     match change {

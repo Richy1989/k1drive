@@ -57,8 +57,8 @@ pub(crate) fn find_broken_rule(items: &[Item], is_listing_under_way: bool) -> Op
         }
         if let Some(place) = place_of(&item.cloud).filter(|_| !is_listing_under_way) {
             let parent = by_id.get(&place.parent_local_item_id);
-            if !parent.is_some_and(|parent| parent.kind == ItemKind::Directory && parent.cloud.is_some()) {
-                return Some(format!("OneDrive has item {id} in item {}, which is no directory OneDrive has", place.parent_local_item_id));
+            if !parent.is_some_and(|parent| parent.cloud.is_some()) {
+                return Some(format!("OneDrive has item {id} in item {}, which OneDrive does not have", place.parent_local_item_id));
             }
             // The very name: of two names that fold to one, the cloud is the judge.
             if !cloud_names.insert((place.parent_local_item_id, place.name.clone())) {

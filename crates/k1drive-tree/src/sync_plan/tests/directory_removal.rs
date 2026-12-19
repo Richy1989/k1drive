@@ -53,6 +53,37 @@ fn a_directory_the_folder_cannot_show_removed_here_is_not_removed_from_cloud_wit
     assert_eq!((answer(&given, 4), answer(&given, 8)), (Answer::Exclusion(ExclusionReason::CannotBeShown), Answer::Exclusion(ExclusionReason::CannotBeShown)));
 }
 
+/// The file `number` in the directory 2 as a OneNote notebook, with what Graph lists in it: a
+/// section, and a section group with one.
+fn with_its_inside(notebook: Item) -> Vec<Item> {
+    let within = notebook.local_item_id;
+    let notebook = Item { cloud_web_link_extension: Some(".onenote.html".to_owned()), ..notebook };
+    vec![notebook, listed(4, ItemKind::File, within, "Untitled Section.one"), listed(5, ItemKind::Directory, within, "Group"), listed(6, ItemKind::File, id(5), "Inside.one")]
+}
+
+/// What is inside a OneNote notebook goes with it (`docs/design/cloud-services.md` §6.4.1): an
+/// `rm -r` of the directory that holds it is one removal, with the notebook among what goes; a
+/// notebook not shown yet, and one the folder cannot show (a name too long with its
+/// extension), is what the folder never showed, as any item. The notebook alone removed is one
+/// removal of a file, and of its inside nothing is planned.
+#[test]
+fn a_directory_removed_with_a_notebook_in_it_is_one_removal_that_takes_what_is_inside() {
+    let of = |notebook: Item| cannot_be_shown(input([vec![removed_here(synced_directory(2, ROOT, "d"))], with_its_inside(notebook)].concat()), &[4, 5, 6]);
+    let given = of(removed_here(synced_file(3, id(2), "Notes.onenote.html")));
+    assert_eq!(answer(&given, 2), cloud_step(CloudStep::SendDirectoryRemoval { item: versions(&given, 2), below: vec![versions(&given, 3)] }));
+    assert_eq!(answer(&given, 3), waits_for(2));
+    let given = of(listed(3, ItemKind::File, id(2), "Notes.onenote.html"));
+    assert_eq!(answer(&given, 2), forgets(&given, 2));
+    let given = cannot_be_shown(of(Item { placement: Placement::Skipped(crate::model::SkipReason::NameTooLong), ..listed(3, ItemKind::File, id(2), "Notes.onenote.html") }), &[3]);
+    assert_eq!(answer(&given, 2), forgets(&given, 2), "nothing is removed in the cloud");
+
+    let given = cannot_be_shown(input([vec![synced_directory(2, ROOT, "d")], with_its_inside(removed_here(synced_file(3, id(2), "Notes.onenote.html")))].concat()), &[4, 5, 6]);
+    assert_eq!(answer(&given, 3), cloud_step(CloudStep::SendFileRemoval { item: versions(&given, 3) }));
+    for inside in [4, 5, 6] {
+        assert_eq!(answer(&given, inside), Answer::Exclusion(ExclusionReason::CannotBeShown), "item {inside}");
+    }
+}
+
 /// Directories removed in one another, and the cloud made a file in the inner one: neither
 /// removal is sent. Both forget — the outer one first, the inner one in the plan after —,
 /// and each file the user removed is a removal of its own where no directory above it is

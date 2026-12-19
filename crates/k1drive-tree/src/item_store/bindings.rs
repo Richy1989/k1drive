@@ -85,12 +85,15 @@ fn move_children_of_binding(conn: &Connection, from: LocalItemId, to: LocalItemI
 }
 
 /// What is the cloud's of `from` is `to`'s: the binding, the cloud version, its item tag, the
-/// MIME type of its content, the placement and the stamp. `from` keeps none of it.
+/// MIME type of its content, its duplicate number and web link extension, the placement and
+/// the stamp. `from` keeps none of it.
 fn move_cloud_side(from: &mut Item, to: &mut Item) {
     to.cloud_item = from.cloud_item.take();
     to.cloud = from.cloud.take();
     to.cloud_item_tag = from.cloud_item_tag.take();
     to.cloud_mime = from.cloud_mime.take();
+    to.duplicate_number = from.duplicate_number.take();
+    to.cloud_web_link_extension = from.cloud_web_link_extension.take();
     to.placement = std::mem::replace(&mut from.placement, Placement::Placed);
     to.confirmed_at_count = std::mem::take(&mut from.confirmed_at_count);
 }

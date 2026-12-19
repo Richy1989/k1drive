@@ -65,6 +65,27 @@ fn items_that_exchange_names_here_go_through_a_temporary_name_in_cloud() {
     assert_eq!((answer(&given, 3), answer(&given, 4)), (waits_for(4), waits_for(2)));
 }
 
+/// Two OneNote notebooks exchange their names here: the temporary name of a web link has the
+/// extension every name it has in the cloud is shown with, and so is known again once the
+/// cloud has the item under it: the second is sent, and then the first, which is not moved here.
+#[test]
+fn notebooks_that_exchange_names_go_through_a_temporary_name_with_the_extension() {
+    let web_link = |item: Item| Item { cloud_web_link_extension: Some(".onenote.html".to_owned()), ..item };
+    let notebook = |number: i64, name: &str| web_link(synced_file(number, ROOT, name));
+    let temporary = ".k1drive-swap-2.onenote.html";
+    let second = moved_here(notebook(3, "Y.onenote.html"), ROOT, "X.onenote.html");
+    let given = input(vec![moved_here(notebook(2, "X.onenote.html"), ROOT, "Y.onenote.html"), second.clone()]);
+    assert_eq!(answer(&given, 2), cloud_step(CloudStep::SendMove { item: versions(&given, 2), parent: reference("root"), name: temporary.into() }));
+    assert_eq!(answer(&given, 3), waits_for(2));
+
+    let mut first = moved_here(notebook(2, "X.onenote.html"), ROOT, "Y.onenote.html");
+    first.cloud.as_mut().unwrap().place = Some(place(ROOT, temporary));
+    let mut given = input(vec![first, second]);
+    given.temporary_names = [(id(2), crate::TemporaryName { name: temporary.into(), toward: place(ROOT, "Y.onenote.html") })].into();
+    assert_eq!(answer(&given, 3), cloud_step(CloudStep::SendMove { item: versions(&given, 3), parent: reference("root"), name: "X.onenote.html".into() }));
+    assert_eq!(answer(&given, 2), waits_for(3));
+}
+
 /// Names exchanged in the cloud: through a temporary name here.
 #[test]
 fn items_cloud_exchanged_the_names_of_go_through_a_temporary_name_in_the_folder() {
@@ -264,6 +285,12 @@ fn an_item_whose_name_cloud_answered_is_taken_is_renamed_to_a_conflict_copys_nam
     // A listing under way may yet bring the item that has the name.
     given.is_listing_under_way = true;
     assert_eq!(answer(&given, 2), Answer::Wait(WaitReason::Listing));
+
+    // A OneNote notebook renamed here to a name taken in OneDrive: the mark goes into the name the cloud stores.
+    let web_link = Item { cloud_web_link_extension: Some(".onenote.html".to_owned()), ..moved_here(synced_file(2, ROOT, "Notes.onenote.html"), ROOT, "Taken.onenote.html") };
+    let mut given = input(vec![web_link]);
+    given.places_taken_in_cloud = [(id(2), place(ROOT, "Taken.onenote.html"))].into();
+    assert_eq!(answer(&given, 2), folder_step(FolderStep::RenameToConflictCopy { item: versions(&given, 2), name: "Taken-pc.onenote.html".into() }));
 }
 
 /// While a listing is written page by page, two rows may say one name on the cloud

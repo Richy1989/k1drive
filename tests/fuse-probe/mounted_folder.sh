@@ -129,7 +129,7 @@ name_held_by_what_the_folder_cannot_show_is_refused() {
     seed_folder D R Documents
     seed_notebook N D IT
     register_folder
-    check "the folder shows the directory and not the notebook" "$(listing)" "Documents"
+    check "the folder shows the directory and the notebook, a file" "$(listing)" "Documents Documents/IT.onenote.html"
     user "mkdir Documents/IT-soname-krasnov"
     check_within 30 "the directory made here is sent" onedrive_has Documents/IT-soname-krasnov
     check "no directory is made at the notebook's name" "$(errno_of "os.mkdir('Documents/IT')")" EEXIST
@@ -140,10 +140,48 @@ name_held_by_what_the_folder_cannot_show_is_refused() {
     check "mv of a directory to it is refused" "$(user "mv Documents/IT-soname-krasnov Documents/IT 2>&1")" \
         "mv: cannot overwrite non-directory 'Documents/IT' with directory 'Documents/IT-soname-krasnov'"
     check "mv of a file to it is refused" "$(user "mv notes.txt Documents/IT 2>&1")" "mv: cannot overwrite 'Documents/IT': File exists"
-    check "each stays where it was" "$(listing)" "Documents Documents/IT-soname-krasnov notes.txt"
+    check "each stays where it was" "$(user "test -d Documents/IT-soname-krasnov && test -f notes.txt && test -f Documents/IT.onenote.html && find . -mindepth 1 | wc -l")" 4
     check "the user is told once" "$(daemon activity | grep -o NameTakenInCloud | wc -l)" 1
     check_sent
-    check "OneDrive holds the notebook and the rest as they were" "$(onedrive paths)" "Documents Documents/IT Documents/IT-soname-krasnov notes.txt"
+    check "OneDrive holds the notebook and the rest as they were" "$(onedrive paths)" \
+        "Documents Documents/IT Documents/IT-soname-krasnov Documents/IT/Group Documents/IT/Group/Inside.one Documents/IT/OneNote_RecycleBin Documents/IT/OneNote_RecycleBin/Deleted.one Documents/IT/Untitled Section.one notes.txt"
+}
+
+# The owner's decision of 2026-12-18 (#420): a OneNote notebook is a read-only HTML file that
+# opens it in OneNote for the web, and nothing of what is in it is shown; a rename, a move and
+# a removal of the file are done to the notebook in OneDrive, and an rm -r of a directory that
+# holds it removes the directory with the notebook.
+onenote_notebook_is_a_read_only_file_that_opens_it() {
+    begin_folder
+    seed_folder D R docs
+    seed_notebook N D IT
+    seed_file A R a.txt 'a file'
+    seed_folder M R more
+    seed_notebook Q M Diary
+    register_folder
+    check "the folder shows the notebook as a file, and nothing in it" "$(listing)" "a.txt docs docs/IT.onenote.html more more/Diary.onenote.html"
+    check "the file is read-only" "$($U stat -c %a "$F/docs/IT.onenote.html")" 444
+    check_holds "it opens the notebook's page" "$(user "cat docs/IT.onenote.html")" "/onenote/N\">"
+    check "a write to it is refused" "$(errno_of "open('docs/IT.onenote.html', 'w')")" EACCES
+    check "a rename onto it is refused" "$(errno_of "os.rename('a.txt', 'docs/IT.onenote.html')")" EPERM
+    check "the notebook's own name is held" "$(errno_of "os.mkdir('docs/IT')")" EEXIST
+    check_folder_holds a.txt 'a file'
+    user "mkdir work && mv docs/IT.onenote.html work/Plans.onenote.html"
+    check_within 20 "OneDrive renames and moves the notebook, its name without the extension" onedrive_has work/Plans
+    check "the notebook is the same item" "$(onedrive id work/Plans)" N
+    check "what is in it went with it" "$(onedrive id work/Plans/Group/Inside.one)" NGS
+    check "the file is where it was put" "$(listing)" "a.txt docs more more/Diary.onenote.html work work/Plans.onenote.html"
+    user "rm work/Plans.onenote.html"
+    check_within 20 "the notebook goes to OneDrive's recycle bin" onedrive_lacks work/Plans
+    check "with what is in it" "$(onedrive id work/Plans/Group)" absent
+    check_sent
+    check "one removal was sent, of the notebook" "$(onedrive count DELETE items/N)" 1
+    # Whether the notebook's own removal is sent before the directory's is the plan's timing: not checked.
+    check "an rm -r of a directory that holds a notebook goes through" "$(user "rm -r more 2>&1 && echo removed")" removed
+    check_within 20 "the directory leaves OneDrive" onedrive_lacks more
+    check_sent
+    check "the directory and the notebook are in OneDrive's recycle bin" "$(onedrive bin | tr ' ' '\n' | grep -x -e M -e Q | tr '\n' ' ')" "M Q "
+    check "the folder" "$(listing)" "a.txt docs work"
 }
 
 # The owner's decision of 2026-10-11: Forget is never refused for what is unsent; the unsent
@@ -179,6 +217,7 @@ mounted_folder() {
         changes_made_in_onedrive_arrive_in_the_folder \
         directory_holding_what_the_folder_cannot_show_is_not_removed \
         name_held_by_what_the_folder_cannot_show_is_refused \
+        onenote_notebook_is_a_read_only_file_that_opens_it \
         forgotten_folder_with_unsent_changes_keeps_them_as_plain_files; do
         folder_scenario $name
     done

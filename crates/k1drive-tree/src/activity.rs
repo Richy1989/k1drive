@@ -62,9 +62,10 @@ activity_kinds! {
     /// cannot be shown here: it is to be removed in the cloud. The path is the directory.
     NotRemovedHere => "not-removed-here",
     /// A name could not be given here, by a make or a rename, because the cloud has an item
-    /// under it, as the cloud compares names, that the folder cannot show (a OneNote
-    /// notebook…): that item is to be renamed in the cloud. The path is the name asked for;
-    /// the detail, the item's reason (`SkipReason::as_str`).
+    /// under it, as the cloud compares names, that the folder does not show under it: one it
+    /// cannot show, or a OneNote notebook, shown under another name. That item is to be renamed.
+    /// The path is the name asked for; the detail, the item's reason (`SkipReason::as_str`), or
+    /// `onenote`.
     NameTakenInCloud => "name-taken-in-onedrive",
     /// A download that failed: one a program's read or open asked for, or `Hydrate`. Detail: why,
     /// as a code (`k1drive_dbus::DownloadFailure`): `no-disk-space` when the disk is full.

@@ -188,8 +188,8 @@ fn each_failure_says_what_and_where() {
     assert_eq!((notice.event, notice.section, notice.title.as_str()), ("nameTaken", "notInFolder", "Name taken in OneDrive"));
     assert_eq!(
         notice.text,
-        "IT can't be used here: OneDrive has an item of this name that can't be shown in the folder. A OneNote notebook, which is not a file. \
-         Rename it in OneDrive to use the name."
+        "IT can't be used here: OneDrive has an item of this name, not shown under it in the folder. A OneNote notebook, shown here as a file: \
+         its name and .onenote.html. Rename it in OneDrive to use the name."
     );
     assert_eq!(notice.show_path, "");
 }

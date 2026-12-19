@@ -530,6 +530,75 @@ async fn a_move_whose_name_is_taken_answers_the_holder_as_cloud_spells_it() {
     assert_eq!(folder.records(), []);
 }
 
+/// `notebook`, which the folder shows, moved here to `to` in the root: the step that sends its
+/// move, and its place here.
+fn stage_notebook_move(fixture: &ItemFixture, notebook: &Item, to: &str) -> (CloudStep, k1drive_tree::ItemPlace) {
+    let moved = fixture.move_here(notebook.local_item_id, to);
+    let place = moved.local.as_ref().and_then(|local| local.place.clone()).expect("a local place");
+    (CloudStep::SendMove { item: fixture.versions_of(moved.local_item_id), parent: StepsFolder::root(), name: place.name.clone() }, place)
+}
+
+/// A OneNote notebook is renamed in OneDrive without the extension the folder shows it with, and
+/// comes back with it: the two sides agree. Under a temporary name too, which the step memory
+/// keeps as the row then says it.
+#[tokio::test]
+async fn a_notebooks_move_sends_its_name_without_the_extension() {
+    let fixture = ItemFixture::new();
+    let notebook = fixture.show_cloud_notebook("Notes");
+    let (step, place) = stage_notebook_move(&fixture, &notebook, "Plans.onenote.html");
+    let CloudStep::SendMove { item, parent, .. } = step.clone() else { unreachable!() };
+    let folder = StepsFolder::start(fixture).await;
+
+    let through = format!(".k1drive-swap-{}.onenote.html", item.local_item_id);
+    let outcome = folder.run(CloudStep::SendMove { item: item.clone(), parent, name: through.clone().into() }).await;
+    assert!(matches!(outcome, StepOutcome::Written { .. }), "{outcome:?}");
+    assert!(folder.cloud_paths().contains(&format!(".k1drive-swap-{}", item.local_item_id)), "{:?}", folder.cloud_paths());
+    let row = folder.fixture.find_item(item.local_item_id).unwrap();
+    let in_cloud = row.cloud.and_then(|cloud| cloud.place).unwrap();
+    assert_eq!((in_cloud.name.to_str(), row.local.and_then(|local| local.place)), (Some(through.as_str()), Some(place.clone())));
+    assert!(folder.memory(item.local_item_id).temporary_name.is_some_and(|kept| kept.is_at(&in_cloud)), "known again as the temporary name it is");
+
+    let CloudStep::SendMove { parent, name, .. } = step else { unreachable!() };
+    let outcome = folder.run(CloudStep::SendMove { item: folder.fixture.versions_of(item.local_item_id), parent, name }).await;
+    assert!(matches!(outcome, StepOutcome::Written { .. }), "{outcome:?}");
+    assert!(folder.cloud_paths().contains(&"Plans".to_owned()), "{:?}", folder.cloud_paths());
+    let row = folder.fixture.find_item(item.local_item_id).unwrap();
+    assert_eq!((row.cloud.and_then(|cloud| cloud.place), row.synced_place, row.unsent_since), (Some(place.clone()), Some(place), None));
+}
+
+/// A OneNote notebook renamed to `Taken.onenote.html` beside a directory `Taken`: its name
+/// `Taken` is taken in OneDrive, and the holder is found under that name, so the step answers
+/// `NameTaken`, not a failure that is tried again for good.
+#[tokio::test]
+async fn a_notebooks_move_to_a_taken_name_answers_the_holder_of_the_name_the_cloud_stores() {
+    let fixture = ItemFixture::new();
+    let notebook = fixture.show_cloud_notebook("Notes");
+    fixture.show_cloud_directory("Taken");
+    let (step, place) = stage_notebook_move(&fixture, &notebook, "Taken.onenote.html");
+    let folder = StepsFolder::start(fixture).await;
+    assert_eq!(folder.run(step).await, StepOutcome::Refused(StepRefusal::NameTaken { place, holder_name: "Taken".into() }));
+    assert_eq!(folder.count("PATCH", "items/Notes"), 1);
+}
+
+/// A OneNote notebook shown under a number, `Notes (2).onenote.html` beside a file
+/// `Notes.onenote.html`, moved under that name into a directory that holds a directory
+/// `Notes`: the move sends no name, the notebook keeps its own, `Notes`, which is taken there,
+/// and its holder is found under it.
+#[tokio::test]
+async fn a_numbered_notebooks_move_into_a_directory_that_holds_its_name_answers_the_holder() {
+    let fixture = ItemFixture::new();
+    fixture.show_cloud_directory("D");
+    fixture.show_cloud_file("D/Notes.onenote.html", b"a page saved by hand");
+    let listed = fixture.list_cloud_notebook("D/Notes");
+    assert_eq!(listed.duplicate_number, Some(2), "the file holds the name");
+    let notebook = fixture.show_listed_item(&listed);
+    fixture.show_cloud_directory("Notes");
+    let (step, place) = stage_notebook_move(&fixture, &notebook, "Notes (2).onenote.html");
+    let folder = StepsFolder::start(fixture).await;
+    assert_eq!(folder.run(step).await, StepOutcome::Refused(StepRefusal::NameTaken { place, holder_name: "Notes".into() }));
+    assert_eq!(folder.count("PATCH", "items/D!Notes"), 1, "moved with no name");
+}
+
 /// A 412 of a move whose earlier request went through: the item is there already under
 /// the place sent, and is adopted.
 #[tokio::test]

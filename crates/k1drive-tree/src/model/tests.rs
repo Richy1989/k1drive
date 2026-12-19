@@ -9,7 +9,6 @@ fn the_stored_words_are_spelled_as_they_always_were() {
         (SkipReason::NameTooLong, "skipped:name-too-long"),
         (SkipReason::PersonalVault, "skipped:personal-vault"),
         (SkipReason::Shared, "skipped:shared"),
-        (SkipReason::OneNote, "skipped:onenote"),
         (SkipReason::ReservedName, "skipped:reserved-name"),
         (SkipReason::Unsupported, "skipped:unsupported"),
     ];

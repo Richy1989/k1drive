@@ -380,6 +380,10 @@ fn with_cloud_version(store: &mut TreeStore, id: LocalItemId, at: crate::model::
     let content = (row.kind == ItemKind::File).then(|| hashed(item_tag));
     row.cloud = Some(crate::model::ItemVersion { place: Some(at), content });
     row.cloud_item_tag = Some(item_tag.into());
+    if row.kind == ItemKind::File {
+        row.duplicate_number = Some(2);
+        row.cloud_web_link_extension = Some(".onenote.html".to_owned());
+    }
     row.placement = crate::model::Placement::Skipped(crate::model::SkipReason::NameTooLong);
     row.confirmed_at_count = 7;
     write_item(&store.conn, &row).unwrap();
@@ -413,6 +417,20 @@ fn an_item_that_takes_a_binding_takes_what_cloud_has_under_it() {
     assert_eq!(seen_in_full_listing(&store, local), 3);
     assert_eq!(item(&mut store, child).cloud.unwrap().place, Some(place(local, "child")), "what OneDrive has in the directory is in the row that has its binding");
     assert_eq!(store.item_store().find_item(listed).unwrap(), None);
+}
+
+/// The same of a file: with its duplicate number and its web link extension, which say what
+/// name the cloud itself has it under; the row that gives the binding up has neither.
+#[test]
+fn a_files_number_and_web_link_extension_go_with_its_binding() {
+    let mut store = TreeStore::in_memory().unwrap();
+    let file = make_file(&mut store, ROOT, "Notes (2).onenote.html");
+    synced(&mut store, file, "N");
+    with_cloud_version(&mut store, file, place(ROOT, "Notes (2).onenote.html"), "e-N");
+    let taker = store.item_store().give_up_binding(file, false).unwrap();
+    let (giver, taker) = (item(&mut store, file), item(&mut store, taker));
+    assert_eq!((giver.duplicate_number, giver.cloud_web_link_extension), (None, None));
+    assert_eq!((taker.duplicate_number, taker.cloud_web_link_extension.as_deref()), (Some(2), Some(".onenote.html")));
 }
 
 /// `give_up_binding`: the new row takes the binding and what the cloud has under it, and

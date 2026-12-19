@@ -5,7 +5,7 @@ use k1drive_tree::{ContentVersion, FileSyncState};
 use super::*;
 use crate::mount::item_fixture::{cloud_id_of, ItemFixture};
 use crate::mount::item_write_operations::tests::{bind, list_names_told_taken, make_row, operations_with_activity, take_off_disk, OperationPoint, OperationsFixture};
-use crate::mount::item_write_operations::MadeKind;
+use crate::mount::item_write_operations::{MadeKind, NotShownReason};
 use crate::mount::mount_take_down::TakeDownCause;
 
 /// The rename of `moved`, which is on disk, into a directory the folder shows, to a name
@@ -70,7 +70,7 @@ fn each_case_of_a_rename_is_decided() {
         assert_eq!(decide_rename(&RenameCase { mode: RenameMode::NoReplace, ..over(moved, displaced) }), Err(Errno::EEXIST), "the mode keeps what is there");
     }
     // A new name the cloud holds with an item the folder cannot show: in every mode, nothing shown being there to replace.
-    let not_shown = |name_match| Some(HolderNotShown { item: LocalItemId::new(9), reason: k1drive_tree::SkipReason::OneNote, name_match });
+    let not_shown = |name_match| Some(HolderNotShown { item: LocalItemId::new(9), reason: NotShownReason::ShownAsWebLink, name_match });
     for moved in [&file, &directory] {
         let item = moved.local_item_id;
         for mode in [RenameMode::Replace, RenameMode::NoReplace] {
@@ -316,7 +316,7 @@ fn a_rename_to_a_name_cloud_holds_with_an_item_not_shown_is_refused_and_told_onc
     let (operations, activity) = operations_with_activity();
     let fixture = &operations.fixture;
     fixture.show_cloud_directory("Documents");
-    fixture.list_cloud_file_not_placed("Documents/IT", b"a notebook", k1drive_tree::SkipReason::OneNote);
+    let notebook = fixture.show_cloud_notebook("Documents/IT").local_item_id;
     fixture.make_own_directory("Documents/IT-soname-krasnov");
     fixture.make_own_file("notes.txt", b"mine");
 
@@ -331,6 +331,11 @@ fn a_rename_to_a_name_cloud_holds_with_an_item_not_shown_is_refused_and_told_onc
 
     // Another name is free.
     assert_eq!(operations.rename("Documents/IT-soname-krasnov", "Documents/IT work"), Ok(()));
+    // The notebook itself is renamed as any file, to its own name in OneDrive too: it holds that name itself.
+    for name in ["Documents/Plans.onenote.html", "Documents/IT"] {
+        let from = fixture.find_item(notebook).and_then(|row| row.local).and_then(|local| local.place).unwrap().name;
+        assert_eq!(operations.rename(&format!("Documents/{}", from.to_str().unwrap()), name), Ok(()), "{name}");
+    }
     assert_eq!(list_names_told_taken(&activity).len(), 1);
     fixture.assert_rows_and_disk_agree();
 }

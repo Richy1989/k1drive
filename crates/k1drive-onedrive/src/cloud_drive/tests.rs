@@ -5,7 +5,7 @@ use k1drive_oauth::token::StaticToken;
 use k1drive_proxy::http_client::HttpClient;
 use serde_json::{json, Value};
 use tokio::io::AsyncReadExt;
-use wiremock::matchers::{header, method, path, query_param};
+use wiremock::matchers::{body_partial_json, header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
@@ -272,6 +272,55 @@ async fn an_items_page_and_the_roots_are_each_one_request() {
     assert_eq!(drive.read_root_web_page().await.unwrap().map(String::from).as_deref(), Some("https://onedrive.example/root"));
     assert_eq!(drive.read_web_page(&id("E")).await, Ok(None), "an empty address is none");
     assert_eq!(server.received_requests().await.unwrap().len(), 3, "the root's page is asked of the root itself, not by its id");
+}
+
+const NOTEBOOK_PAGE: &str = "https://onedrive.live.com/personal/d0/_layouts/15/doc.aspx?resid=N&cid=d0";
+
+/// The OneNote notebook `N`, `name`, under the tag `etag`, as Graph answers it.
+fn notebook(name: &str, etag: &str) -> Value {
+    json!({
+        "id": "N", "name": name, "eTag": etag, "size": 22522, "package": { "type": "oneNote" }, "folder": { "childCount": 2 },
+        "parentReference": { "id": "R", "driveId": "d0" }, "webUrl": NOTEBOOK_PAGE,
+        "fileSystemInfo": { "lastModifiedDateTime": "2026-12-18T16:15:08Z" }
+    })
+}
+
+#[tokio::test]
+async fn a_notebook_is_read_as_the_file_that_opens_it_and_moved_and_removed_as_any_item() {
+    let server = MockServer::start().await;
+    mount_drive(&server).await;
+    Mock::given(method("GET")).and(path("/me/drive/items/N")).respond_with(ResponseTemplate::new(200).set_body_json(notebook("Notes", "e1"))).mount(&server).await;
+    Mock::given(method("GET")).and(path("/me/drive/items/G")).respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "G", "deleted": {}, "package": { "type": "oneNote" }, "webUrl": NOTEBOOK_PAGE }))).mount(&server).await;
+    Mock::given(method("GET")).and(path("/me/drive/items/D")).respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "D", "name": "d", "folder": {}, "webUrl": "https://onedrive.example/d" }))).mount(&server).await;
+    Mock::given(method("PATCH")).and(path("/me/drive/items/N")).and(header("if-match", "e1")).and(body_partial_json(json!({ "name": "Plans", "parentReference": { "id": "P" } })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(notebook("Plans", "e2"))).mount(&server).await;
+    Mock::given(method("DELETE")).and(path("/me/drive/items/N")).and(header("if-match", "e2")).respond_with(ResponseTemplate::new(204)).mount(&server).await;
+    let drive = drive(&server);
+    let bytes = k1drive_cloud::web_link::bytes_of(NOTEBOOK_PAGE);
+    let mut hasher = QuickXor::new();
+    ContentHasher::update(&mut hasher, &bytes);
+    let hash = ContentHasher::finish(&hasher);
+
+    let read = drive.read_item(&id("N")).await.unwrap();
+    assert_eq!((read.item.item_id.as_str(), read.kind, read.name.as_str(), read.web_link_extension.as_deref()), ("N", CloudItemKind::File, "Notes", Some(".onenote.html")));
+    assert_eq!(read.content.unwrap().hash, Some(hash.clone()));
+    let whole = drive.read_content(&id("N"), ByteRange::WHOLE).await.unwrap();
+    assert_eq!((whole.size, whole.hash.clone(), whole.content_tag.clone()), (Some(bytes.len() as u64), Some(hash), None));
+    assert_eq!(read_all(whole).await, bytes, "the link to its page, not the notebook's files");
+    let part = drive.read_content_range(&id("N"), ByteRange { from: 10, end: Some(20) }).await.unwrap();
+    assert_eq!(part.served_from, 10);
+    assert_eq!(read_all(part).await, bytes[10..20]);
+    assert_eq!(drive.read_web_page(&id("N")).await.unwrap().map(String::from).as_deref(), Some(NOTEBOOK_PAGE));
+    for none in ["G", "D"] {
+        assert_eq!(drive.read_content(&id(none), ByteRange::WHOLE).await.err(), Some(CloudError::NotFound), "a notebook removed, and a directory: {none}");
+        assert_eq!(drive.read_content_range(&id(none), ByteRange::WHOLE).await.err(), Some(CloudError::NotFound), "{none}");
+    }
+
+    let to = ItemMove { name: Some("Plans".into()), parent: Some(id("P")), mtime: None };
+    let moved = drive.move_item(&id("N"), &to, &precondition("e1", "c", "c")).await.unwrap();
+    assert_eq!((moved.item.item_id.as_str(), moved.name.as_str(), moved.kind, moved.web_link_extension.as_deref()), ("N", "Plans", CloudItemKind::File, Some(".onenote.html")));
+    drive.remove_item(&id("N"), &precondition("e2", "c", "c")).await.unwrap();
+    assert_eq!(count(&server, "DELETE", "/me/drive/items/N").await, 1, "the notebook, with all it holds, to the recycle bin");
 }
 
 /// The kind of account is its own drive's type: `business` is an organization's; another type,

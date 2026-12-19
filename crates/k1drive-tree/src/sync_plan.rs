@@ -73,7 +73,7 @@ mod tried_step;
 pub(crate) use conflict_copy_name::list_conflict_copy_names;
 pub use name_exchange::{make_temporary_name, TEMPORARY_NAME_PREFIX};
 pub(crate) use name_exchange::list_temporary_names;
-pub(crate) use removed_directory::{decide_directory_removal, is_directory_removed_here, DirectoryRemovalOutcome, ItemBelowRemovedDirectory};
+pub(crate) use removed_directory::{decide_directory_removal, is_directory_removed_here, leave_out_inside_of_files, DirectoryRemovalOutcome, ItemBelowRemovedDirectory};
 pub(crate) use side_change::is_same_content_but_for_time;
 pub(crate) use side_change::{compare_local_content, ContentChange};
 pub use sync_step::{FolderStep, FolderStepKind, ItemVersions, CloudStep, RowStep, RowStepKind, SyncStep};

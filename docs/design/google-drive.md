@@ -357,6 +357,9 @@ Decided: each Google Doc, Sheet and Slide is shown as a file that opens its page
 This piece applies the same to every Google item without bytes but a folder: Forms, Drawings, My
 Maps, Sites, Apps Script, shortcuts, whose page is their target's, and the rest (§14, decision 3).
 
+The file, its content and what a local action does are the same for OneDrive's OneNote notebooks,
+whose web link is made by the same code (`k1drive_cloud::web_link`): cloud-services.md §6.4.
+
 **What is a web link**, by one rule: an item that is no folder and has no `md5Checksum`. Google
 gives that checksum for "files with binary content" and only for them, so the rule needs no list
 of Google's types and takes the types Google adds; that it holds is measured (§10).
@@ -408,11 +411,11 @@ Drive is `Budget.gsheet.html` here.
   folder shows it: one past 255 bytes is not shown (`SkipReason::NameTooLong`), as now. A
   duplicate number that would take a shown name past 255 bytes shortens the name before it, at a
   character's edge, so that it fits.
-- **A rename sent** takes the extension off a local name that ends with it (`GoogleDrive`'s
-  `move_item`), and sends the rest as typed: `Budget 2026.gsheet.html` here renames the sheet
-  `Budget 2026`. A local name without the extension is sent whole; Drive's answer then shows it
-  with the extension, and the folder follows, as for any name the cloud stores otherwise than it
-  was sent (sync.md §6.5).
+- **A rename sent** takes the extension off a local name that ends with it (`to_stored_name` of
+  `cloud_steps`, for every service), and sends the rest as typed: `Budget 2026.gsheet.html` here
+  renames the sheet `Budget 2026`. A local name without the extension is sent whole; Drive's
+  answer then shows it with the extension, and the folder follows, as for any name the cloud
+  stores otherwise than it was sent (sync.md §6.5).
 
 ### 5.3 What a local action does
 
@@ -509,6 +512,10 @@ columns are added; nothing is lost.
 | `request_records` | `requested_item_id TEXT` | the id a new item of one request is made with (§3.2) |
 
 A store of version 34 has OneDrive's rows only, so its folded names are right as they are.
+
+Version 36 adds nothing to the columns: the index of web links by their directory, and the triggers
+that let the cloud have items below a file. A store of 35 or before that holds a OneNote notebook
+asks for one full listing, which makes it a web link (cloud-services.md §6.4.1).
 
 ### 7.2 `config.toml`
 

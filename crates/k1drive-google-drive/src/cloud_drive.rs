@@ -23,7 +23,7 @@
 // test: a_content_is_read_with_its_hash_and_a_web_links_is_made_here
 // test: ids_are_asked_in_tens_and_a_create_answered_409_is_read_by_its_id
 // test: a_write_is_refused_when_the_item_is_no_longer_what_the_step_planned_from
-// test: a_move_sends_a_web_links_name_without_its_extension
+// test: a_web_links_move_sends_the_name_as_given_and_answers_the_web_link
 // test: an_upload_gone_on_with_after_a_restart_reads_the_item_again_before_its_last_part
 // test: an_upload_gone_on_with_after_a_restart_ends_when_the_item_did_not_change
 // test: a_content_written_into_a_google_document_is_refused
@@ -245,13 +245,8 @@ impl GoogleDrive {
 
     /// The bytes of `file`'s web link in `range`, as a content read.
     fn web_link_read(file: &FileResource, state: &CloudItemState, range: ByteRange) -> ContentRead {
-        let bytes = web_link::bytes_of(file.web_view_link.as_deref().unwrap_or_default());
-        let size = bytes.len() as u64;
-        let from = range.from.min(size);
-        let end = range.end.unwrap_or(size).clamp(from, size);
-        let hash = Some(Md5Hasher::of(&bytes));
-        let part = bytes[from as usize..end as usize].to_vec();
-        ContentRead { served_from: from, size: Some(size), mtime: state.content.as_ref().map_or(0, |content| content.mtime), content_tag: None, hash, stream: Box::new(std::io::Cursor::new(part)) }
+        let mtime = state.content.as_ref().map_or(0, |content| content.mtime);
+        k1drive_cloud::web_link::read(file.web_view_link.as_deref().unwrap_or_default(), range, mtime, &mut Md5Hasher::new())
     }
 
     /// The metadata of a content sent at `mtime`.
@@ -468,13 +463,11 @@ impl CloudDrive for GoogleDrive {
         Ok(())
     }
 
-    /// A web link's name is sent without the extension it is shown under.
     async fn move_item(&self, item: &CloudItemId, to: &ItemMove, precondition: &WritePrecondition) -> Result<CloudItemState, CloudError> {
-        let (found, state) = self.read_before_write(item, precondition, WriteKind::Item).await?;
+        let (found, _) = self.read_before_write(item, precondition, WriteKind::Item).await?;
         let mut metadata = Map::new();
         if let Some(name) = &to.name {
-            let sent = state.web_link_extension.as_deref().map_or(name.as_str(), |extension| web_link::strip_extension(name, extension));
-            metadata.insert("name".into(), json!(sent));
+            metadata.insert("name".into(), json!(name));
         }
         if let Some(mtime) = to.mtime {
             metadata.insert("modifiedTime".into(), json!(format_rfc3339(mtime)));

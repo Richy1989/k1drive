@@ -7,7 +7,7 @@ use crate::account_folder::testing::make_file_calls;
 use crate::mount::item_fixture::ItemFixture;
 
 fn taken(is_dir: bool, pinned: bool, hydrated: bool) -> Taken {
-    Taken { is_dir, pinned, hydrated }
+    Taken { is_dir, pinned, hydrated, is_web_link: false }
 }
 
 fn menu_of(paths: &[&str], parts: Vec<(Vec<usize>, Part)>, account_folder: Option<CloudService>) -> Menu {
@@ -70,7 +70,7 @@ fn open_online_is_for_one_path_that_cloud_has_or_an_accounts_folder() {
 }
 
 /// "Version History…" is for one selected file, which the cloud has; never for a
-/// folder, a selection of several, an account's folder or what no folder shows.
+/// folder, a web link, a selection of several, an account's folder or what no folder shows.
 #[test]
 fn revision_history_is_for_one_file() {
     let file = taken(false, false, false);
@@ -81,7 +81,9 @@ fn revision_history_is_for_one_file() {
     let account_folder = menu_of(&["/f"], vec![], Some(CloudService::OneDrive));
     let nobody = menu_of(&["/elsewhere"], vec![], None);
     let google = menu_of(&["/f/a"], vec![(vec![0], Part { service: CloudService::GoogleDrive, ..part(vec![Some(file)]) })], None);
-    for menu in [folder, two, account_folder, nobody, google] {
+    let notebook = menu_of(&["/f/Notes.onenote.html"], vec![(vec![0], part(vec![Some(Taken { is_web_link: true, ..file })]))], None);
+    assert_eq!(notebook.open_online, Offer::Enabled, "its page is the notebook's");
+    for menu in [folder, two, account_folder, nobody, google, notebook] {
         assert_eq!(menu.revision_history, Offer::Hidden);
     }
 }

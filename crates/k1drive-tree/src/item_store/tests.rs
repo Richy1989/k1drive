@@ -573,6 +573,25 @@ fn a_made_file_does_not_replace_a_confirmed_removal_nor_an_item_the_folder_never
     assert_eq!(store.item_store().list_items().unwrap(), before);
 }
 
+/// A web link removed here is replaced by no made file, not at its place either: its content is
+/// its page's, and none is sent into it. The file made there is a new item, beside the removal
+/// still to be sent.
+#[test]
+fn a_made_file_does_not_replace_a_web_link_removed_here() {
+    use listed_drive::{listed_notebook, write_listing_of_changes};
+    let mut store = listed_drive::store_with_listed_root();
+    write_listing_of_changes(&mut store, &[listed_notebook("NB", "R", "Notes")]);
+    let notebook = shown_items::show(&mut store, "NB");
+    store.item_store().apply(&LocalVersionChange::Removed { item: notebook }).unwrap();
+    let name = "Notes.onenote.html";
+    assert_eq!(store.item_store().reader().find_removed_file_at_synced_place(ROOT, OsStr::new(name)).unwrap(), None);
+    assert!(is_refused(store.item_store().apply(&made_replacing(place(ROOT, name), notebook))));
+    let made = make_file(&mut store, ROOT, name);
+    assert_ne!(made, notebook);
+    let removed = item(&mut store, notebook);
+    assert!(removed.cloud.is_some() && removed.unsent_since.is_some(), "its removal is sent as any: {removed:?}");
+}
+
 /// A file saved over another (an editor's temporary file renamed over the original) has its
 /// place and takes over its binding; the replaced row goes.
 #[test]

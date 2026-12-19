@@ -17,9 +17,6 @@ use super::web_link;
 use crate::drive_api::file_resource::{Change, FileResource};
 use crate::md5_hasher::Md5Hasher;
 
-/// The MIME type a web link's content is given: an HTML file, which no thumbnail is asked of.
-const WEB_LINK_MIME_TYPE: &str = "text/html";
-
 /// The change of the feed `change` is, in the drive whose root is `root`: `None` for a shared
 /// drive's own change, which My Drive's feed does not list. An item removed, trashed, or in no
 /// folder (no longer in My Drive) is `Removed`.
@@ -39,9 +36,9 @@ pub(crate) fn to_change(change: &Change, drive: &DriveId, root: &str) -> Option<
 }
 
 /// The state `file` says, in `drive`, whose root folder is `root`. The root has no parent and
-/// no name. A folder has no content; a web link has the bytes of its page
-/// ([`web_link::bytes_of`]), with their size and MD5, and the extension it is shown under; one
-/// with no page is not placed. Whether it is trashed is the caller's to read.
+/// no name. A folder has no content; a web link has the content of its page's link
+/// (`k1drive_cloud::web_link::content_of`), hashed by MD5, and the extension it is shown under;
+/// one with no page is not placed. Whether it is trashed is the caller's to read.
 pub(crate) fn to_item_state(file: &FileResource, drive: &DriveId, root: &str) -> CloudItemState {
     let reference = |id: &str| CloudItemReference { drive_id: drive.clone(), item_id: CloudItemId::new(id) };
     let is_root = file.id == root;
@@ -52,10 +49,7 @@ pub(crate) fn to_item_state(file: &FileResource, drive: &DriveId, root: &str) ->
     let is_web_link = kind == CloudItemKind::File && web_link::is_web_link(file);
     let mtime = file.modified_time.as_deref().and_then(parse_rfc3339).unwrap_or(0);
     let content = (kind == CloudItemKind::File).then(|| match is_web_link {
-        true => {
-            let bytes = web_link::bytes_of(file.web_view_link.as_deref().unwrap_or_default());
-            CloudContent { size: bytes.len() as u64, mtime, hash: Some(Md5Hasher::of(&bytes)), content_tag: None, mime: Some(WEB_LINK_MIME_TYPE.into()) }
-        }
+        true => k1drive_cloud::web_link::content_of(file.web_view_link.as_deref().unwrap_or_default(), mtime, &mut Md5Hasher::new()),
         false => CloudContent {
             size: file.size.unwrap_or(0),
             mtime,

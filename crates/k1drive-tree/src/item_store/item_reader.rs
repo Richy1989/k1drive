@@ -37,10 +37,12 @@
 // test: the_shown_files_below_a_directory_are_read_at_any_depth_and_bounded
 // test: the_counts_tell_what_cloud_has_what_is_shown_and_what_cannot_be_shown
 // test: of_what_cannot_be_shown_the_top_item_of_each_part_is_listed_with_its_reason
+// test: what_is_inside_a_file_is_neither_listed_nor_counted_as_not_shown
 // test: the_unsent_total_leaves_out_what_is_left_here_and_sums_the_local_content
 // test: the_path_of_an_item_the_folder_does_not_show_is_that_of_its_synced_place
 // test: what_cloud_has_below_a_directory_that_was_never_shown_is_told_from_what_was_removed_here
 // test: an_item_an_upload_left_below_a_directory_is_none_the_folder_never_showed
+// test: below_a_directory_what_is_inside_a_file_is_never_shown_as_the_file_is
 // test: an_item_not_shown_is_found_at_its_name_as_cloud_compares_names
 // test: the_shown_directories_are_read_the_root_first_bounded_and_past_rows_with_no_path
 use std::ffi::OsStr;
@@ -52,6 +54,7 @@ use super::item_row::{self, item_from, left_here, name_value, CONTENT_COLUMNS, I
 use super::{find_folder_visibility, find_path, is_ignored, list_rows_up_in_cloud, refuse};
 use crate::model::{FolderVisibility, Item, ItemKind, LocalItemId, CloudItemId, CloudItemReference, Placement, SkipReason};
 use crate::step_memory::find_mismatched_item;
+use crate::sync_plan::leave_out_inside_of_files;
 use crate::{FoldedName, ListingUnderWay, Store, TreeError, TreeStore, MAX_CHAIN};
 
 /// SQL for "the row's own placement says the folder cannot show the item". The index
@@ -76,8 +79,8 @@ pub enum ItemsNeverShown {
     /// Items a listing brought that no step has shown yet, and none the folder cannot
     /// show: they appear by themselves.
     NotShownYet,
-    /// At least one item the folder cannot show at all (a name too long, a OneNote
-    /// notebook…): it stays in the cloud whatever is done here.
+    /// At least one item the folder cannot show at all (a name too long, an item shared with
+    /// the account…): it stays in the cloud whatever is done here.
     CannotBeShown,
 }
 
@@ -96,11 +99,12 @@ impl ItemReader<'_> {
 
     /// `row`, an item the cloud has whose own placement says the folder cannot show it, as
     /// a line of what is not shown; `None` when a directory above it in the cloud cannot be
-    /// shown by itself, so that the item is no top of its part.
+    /// shown by itself, so that the item is no top of its part, and when a file is above it:
+    /// the file stands for its inside.
     fn describe_top_item_not_shown(&self, row: Item) -> Result<Option<ItemNotShown>, TreeError> {
         let Placement::Skipped(reason) = row.placement else { return Ok(None) };
         let rows_up = list_rows_up_in_cloud(self.conn(), row.local_item_id)?;
-        if rows_up.iter().skip(1).any(|above| above.placement != Placement::Placed) {
+        if rows_up.iter().skip(1).any(|above| above.placement != Placement::Placed || above.kind == ItemKind::File) {
             return Ok(None);
         }
         let cloud_path = rows_up.iter().rev().filter_map(|row| row.cloud.as_ref()?.place.as_ref()).map(|place| &place.name).collect();
@@ -316,7 +320,9 @@ impl ItemReader<'_> {
     /// sent: a file the cloud has, which the folder does not show, whose synced place is
     /// that one. `None` when there is none, or the row there is a directory's, or a
     /// listing said since that the cloud does not have the file any more: a file made there
-    /// is then a new item, and the two removals agree.
+    /// is then a new item, and the two removals agree. Nor is a web link such a file: no
+    /// content is sent into it, and a file made there is a new item, sent once the web link's
+    /// removal is.
     ///
     /// Called by the write operation that makes a file (mknod, create), under the tree
     /// lock, before it writes `LocalVersionChange::Made { replaced }`: the store checks
@@ -326,7 +332,7 @@ impl ItemReader<'_> {
     pub fn find_removed_file_at_synced_place(&self, directory: LocalItemId, name: &OsStr) -> Result<Option<Item>, TreeError> {
         let sql = format!(
             "SELECT {ITEM_COLUMNS} FROM items INDEXED BY items_synced_place
-             WHERE synced_parent_id = ?1 AND synced_name = ?2 AND local_parent_id IS NULL AND cloud_parent_id IS NOT NULL AND kind = '{}'
+             WHERE synced_parent_id = ?1 AND synced_name = ?2 AND local_parent_id IS NULL AND cloud_parent_id IS NOT NULL AND kind = '{}' AND cloud_web_link_extension IS NULL
              ORDER BY unsent_since DESC, local_item_id DESC LIMIT 1",
             ItemKind::File.as_str()
         );
@@ -340,9 +346,11 @@ impl ItemReader<'_> {
     /// unsent, and is none of these: the last `rmdir` of an `rm -r` finds none.
     /// `CannotBeShown` when one of them is an item the folder cannot show
     /// (`find_folder_visibility`), else `NotShownYet` when there is any, else `Nothing`.
-    /// By the cloud places, as `list_below_in_cloud`. Called by the mount's `rmdir`,
-    /// in the job that reads its case: a directory for which this is not `Nothing` is not
-    /// removed here (`ENOTEMPTY`).
+    /// What the cloud has below a file is none of these: the file stands for its inside, as in
+    /// the plan's decision of the directory's removal (`leave_out_inside_of_files`). By the
+    /// cloud places, as `list_below_in_cloud`. Called by the mount's `rmdir`, in the job that
+    /// reads its case: a directory for which this is not `Nothing` is not removed here
+    /// (`ENOTEMPTY`).
     ///
     /// An item an upload of this folder left there with other content than was sent, as
     /// the step memory says it now (`step_memory::find_mismatched_item` of the row's
@@ -352,7 +360,7 @@ impl ItemReader<'_> {
     /// answer `ENOTEMPTY`.
     pub fn find_cloud_items_never_shown_below(&self, directory: LocalItemId) -> Result<ItemsNeverShown, TreeError> {
         let mut never_shown = ItemsNeverShown::Nothing;
-        for row in item_row::list_below_in_cloud(self.conn(), directory)? {
+        for row in leave_out_inside_of_files(&item_row::list_below_in_cloud(self.conn(), directory)?) {
             // What the folder shows, and what the two sides agreed on (removed here, the removal unsent), was shown.
             if row.local.is_some() || row.synced_place.is_some() || row.synced_content.is_some() {
                 continue;
@@ -372,15 +380,19 @@ impl ItemReader<'_> {
         Ok(never_shown)
     }
 
-    /// The items the cloud has in `directory` under `name`, as the cloud compares names, that
-    /// the folder cannot show by their own placement (a OneNote notebook, the Personal
-    /// Vault…), by local item id. Such an item holds its name in the cloud though the folder
-    /// shows nothing there. Called by the mount's mkdir, mknod, create and rename, in the
-    /// job that reads their case: a name one of these holds is refused (`EEXIST`). One read
-    /// of the index `items_cloud_folded_place`.
+    /// The items that hold `name` in the cloud, as it compares names, in `directory`, though
+    /// the folder shows nothing there: those it cannot show by their own placement (the
+    /// Personal Vault…), and the web links it shows under that name and their extension (a
+    /// OneNote notebook `Notes`, shown as `Notes.onenote.html`:
+    /// [`item_row::list_web_links_by_name_in_cloud`]). Those not placed first, each part by
+    /// local item id. Called by the mount's mkdir, mknod, create and rename, in the job that
+    /// reads their case: a name one of these holds is refused (`EEXIST`). One read of the
+    /// index `items_cloud_folded_place` and one of `items_web_links`.
     pub fn list_items_not_shown_at(&self, directory: LocalItemId, name: &FoldedName) -> Result<Vec<Item>, TreeError> {
         let sql = format!("SELECT {ITEM_COLUMNS} FROM items INDEXED BY items_cloud_folded_place WHERE cloud_parent_id = ?1 AND cloud_folded_name = ?2 AND {NOT_PLACED} ORDER BY local_item_id");
-        self.list_items(&sql, params![directory.as_i64(), name_value(name.as_os_str())])
+        let mut holders = self.list_items(&sql, params![directory.as_i64(), name_value(name.as_os_str())])?;
+        holders.extend(item_row::list_web_links_by_name_in_cloud(self.conn(), directory, name)?);
+        Ok(holders)
     }
 
     /// The directories the folder shows, the root first, each with its path relative to
@@ -444,15 +456,30 @@ impl ItemReader<'_> {
     /// pins with the sizes of what they hold. Called after a listing's page is written and
     /// after a step's commit, for the folder's counts on the bus. Three counts, each over
     /// an index; `cannot_be_shown` walks the rows below each item whose own placement says
-    /// so, each item once, and `pinned_bytes` the rows below each pin.
+    /// so, each item once, and leaves out what is below a file, which stands for its inside:
+    /// the walk goes into no file, and begins at no row that has one above it. The rows above
+    /// the items are walked once for all of them, for the count runs after every step.
+    /// `pinned_bytes` walks the rows below each pin.
     pub fn count_items(&self) -> Result<ItemCounts, TreeError> {
         let count = |sql: &str| -> Result<u64, TreeError> { Ok(self.conn().prepare_cached(sql)?.query_row([], |row| row.get::<_, i64>(0))?.max(0) as u64) };
         let cannot_be_shown = format!(
-            "WITH RECURSIVE hidden(id) AS (
-                 SELECT local_item_id FROM items INDEXED BY items_not_placed WHERE {NOT_PLACED} AND cloud_parent_id IS NOT NULL
+            "WITH RECURSIVE above(id) AS (
+                 SELECT cloud_parent_id FROM items INDEXED BY items_not_placed WHERE {NOT_PLACED} AND cloud_parent_id IS NOT NULL
                  UNION
-                 SELECT child.local_item_id FROM hidden JOIN items child INDEXED BY items_cloud_place ON child.cloud_parent_id = hidden.id)
-             SELECT COUNT(*) FROM hidden"
+                 SELECT row.cloud_parent_id FROM above JOIN items row ON row.local_item_id = above.id WHERE row.cloud_parent_id IS NOT NULL),
+             inside(id) AS (
+                 SELECT child.local_item_id FROM above JOIN items file ON file.local_item_id = above.id AND file.kind = '{file}'
+                     JOIN items child INDEXED BY items_cloud_place ON child.cloud_parent_id = file.local_item_id
+                 UNION
+                 SELECT child.local_item_id FROM inside JOIN items child INDEXED BY items_cloud_place ON child.cloud_parent_id = inside.id),
+             hidden(id) AS (
+                 SELECT local_item_id FROM items INDEXED BY items_not_placed WHERE {NOT_PLACED} AND cloud_parent_id IS NOT NULL AND local_item_id NOT IN (SELECT id FROM inside)
+                 UNION
+                 SELECT child.local_item_id FROM hidden JOIN items directory ON directory.local_item_id = hidden.id AND directory.kind = '{directory}'
+                     JOIN items child INDEXED BY items_cloud_place ON child.cloud_parent_id = directory.local_item_id)
+             SELECT COUNT(*) FROM hidden",
+            file = ItemKind::File.as_str(),
+            directory = ItemKind::Directory.as_str()
         );
         Ok(ItemCounts {
             in_cloud: count("SELECT COUNT(*) FROM items INDEXED BY items_cloud_place WHERE cloud_parent_id IS NOT NULL")?,
@@ -468,7 +495,8 @@ impl ItemReader<'_> {
     /// Whether one of them is still on this computer, and what keeps it, is the plan's
     /// answer for the item, which the caller adds. An item is a top one when no directory
     /// above it in the cloud, as far as the rows go, cannot be shown by itself; its path is
-    /// as far as the rows go too, while a listing has not said the rest.
+    /// as far as the rows go too, while a listing has not said the rest. What is below a file is
+    /// no top: the file stands for its inside.
     pub fn list_items_not_shown(&self, after: Option<LocalItemId>, limit: usize) -> Result<Vec<ItemNotShown>, TreeError> {
         let sql = format!("SELECT {ITEM_COLUMNS} FROM items INDEXED BY items_not_placed WHERE {NOT_PLACED} AND cloud_parent_id IS NOT NULL AND local_item_id > ?1 ORDER BY local_item_id LIMIT ?2");
         let mut not_shown = Vec::new();

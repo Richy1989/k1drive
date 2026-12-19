@@ -274,7 +274,7 @@ pub(crate) fn settle_name_contests(
                     let candidate = items.fold(candidate);
                     !items.list_shown_with_name(directory, &candidate).is_empty() || !items.list_in_cloud_with_name(directory, &candidate).is_empty() || names_given.contains(&(directory, candidate))
                 };
-                let decision = match find_free_conflict_copy_name(&place.name, computer_name, is_taken) {
+                let decision = match find_free_conflict_copy_name(&place.name, item.cloud_web_link_extension.as_deref(), computer_name, is_taken) {
                     Some(name) => {
                         names_given.insert((directory, items.fold(&name)));
                         ItemDecision::Step(SyncStep::Folder(FolderStep::RenameToConflictCopy { item: ItemVersions::of(item), name }))

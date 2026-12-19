@@ -89,7 +89,7 @@ pub struct Menu {
     /// The path `WebUrl` is then called with; empty when `open_online` is `Hidden`.
     pub(crate) open_online_path: String,
     /// "Version History…", for one selected file the cloud has, of a service whose revisions
-    /// k1drive shows: `Revisions` is then called with that path.
+    /// k1drive shows, and no web link: `Revisions` is then called with that path.
     pub(crate) revision_history: Offer,
     /// The service of the account of the first path taken, or of the account's folder
     /// itself: what "Open in …" and the sentences of a refusal name. `None` when no path is
@@ -106,6 +106,9 @@ pub struct Taken {
     pub(crate) pinned: bool,
     /// A file that is downloaded.
     pub(crate) hydrated: bool,
+    /// A web link, a file made of a page of the cloud's: a OneNote notebook's has no
+    /// revisions.
+    pub(crate) is_web_link: bool,
 }
 
 /// One account's share of a selection.
@@ -143,6 +146,7 @@ impl FileCalls {
                 is_dir: status.kind == ItemKind::Directory,
                 pinned: status.is_pinned,
                 hydrated: status.find_state_attribute() == Some(State::Hydrated),
+                is_web_link: status.is_web_link,
             }));
         }
         part.free_up_refused = changed.then_some(FreeUpWhy::NotUploaded);
@@ -191,10 +195,11 @@ pub fn decide(paths: &[String], parts: &[(Vec<usize>, Part)], account_folder: Op
             menu.open_online = offer;
             menu.open_online_path = only.clone();
         }
-        // The cloud keeps revisions of files alone, once it has them; Google Drive's are not
-        // shown yet (`docs/design/google-drive.md` §14, decision 6).
+        // The cloud keeps revisions of files alone, once it has them, and none of a web link,
+        // which is no file of its own; Google Drive's are not shown yet
+        // (`docs/design/google-drive.md` §14, decision 6).
         menu.revision_history = match taken.as_slice() {
-            [(_, item)] if item.is_dir || menu.service != Some(CloudService::OneDrive) => Offer::Hidden,
+            [(_, item)] if item.is_dir || item.is_web_link || menu.service != Some(CloudService::OneDrive) => Offer::Hidden,
             [_] => Offer::Enabled,
             _ => Offer::Hidden,
         };

@@ -4,7 +4,7 @@
 //! ([`commit`]); after each that is written the rules of the rows are asked.
 
 use super::*;
-use crate::item_store::tests::listed_drive::{listed_directory, listed_file, listed_gone, not_placed, reference, store_with_listed_root, write_listing_of_changes};
+use crate::item_store::tests::listed_drive::{listed_directory, listed_file, listed_gone, listed_notebook, not_placed, reference, store_with_listed_root, write_listing_of_changes};
 use crate::item_store::tests::row_rules::find_broken_rule;
 use crate::item_store::{PlaceChangeRecord, PlaceChangeRecordId};
 use crate::model::{ItemKind, LocalVersionChange, Placement};
@@ -254,6 +254,29 @@ fn the_removal_of_a_file_sent_leaves_its_row_with_its_binding_alone_stamped() {
     assert_eq!((removed.confirmed_at_count, removed.unsent_since), (1, None));
 }
 
+/// What the cloud had below a file, its inside, goes with the file's removal. An item the
+/// folder still shows that the cloud moved there keeps what was agreed on: the cloud removed
+/// it, and the plan takes it off the folder.
+#[test]
+fn the_removal_of_a_notebook_sent_takes_its_inside_and_leaves_what_the_folder_shows_agreed_on() {
+    let mut store = store_with_listed_root();
+    let moved = show_file(&mut store, "A", "a.txt");
+    write_listing_of_changes(&mut store, &[listed_notebook("NB", "R", "Notes"), listed_directory("G", "NB", "Group", "e-G"), listed_file("S", "G", "Inside.one", (3, "h-S"), "e-S")]);
+    let notebook = show(&mut store, "NB");
+    write_listing_of_changes(&mut store, &[listed_file("A", "G", "a.txt", (3, "h-A"), "e-A-2")]);
+    let agreed = row(&mut store, moved).synced_place;
+    store.item_store().apply(&LocalVersionChange::Removed { item: notebook }).unwrap();
+    commit(&mut store, notebook, |items, planned_from| items.commit_send_file_removal(planned_from));
+    let removed = row(&mut store, notebook);
+    assert!(is_binding_alone(&removed), "{removed:?}");
+    for inside in ["G", "S"] {
+        let inside = bound(&mut store, inside);
+        assert!(is_binding_alone(&inside) && inside.confirmed_at_count == removed.confirmed_at_count, "{inside:?}");
+    }
+    let moved = row(&mut store, moved);
+    assert_eq!((moved.cloud, moved.synced_place, moved.local.is_some()), (None, agreed, true), "shown, agreed on, and gone from OneDrive");
+}
+
 #[test]
 fn the_removal_of_a_directory_sent_takes_all_that_was_removed_with_it() {
     let mut store = store_with_listed_root();
@@ -275,6 +298,25 @@ fn the_removal_of_a_directory_sent_takes_all_that_was_removed_with_it() {
     for removed in [directory, inner, file] {
         let removed = row(&mut store, removed);
         assert!(is_binding_alone(&removed) && removed.confirmed_at_count > 0, "{removed:?}");
+    }
+}
+
+/// With a OneNote notebook in the directory: the notebook is among what was removed with it, and
+/// its inside, which the folder never showed, goes though the step does not name it.
+#[test]
+fn the_removal_of_a_directory_sent_takes_the_inside_of_a_notebook_in_it() {
+    let mut store = store_with_listed_root();
+    let directory = show_directory(&mut store, "D", "R", "d");
+    write_listing_of_changes(&mut store, &[listed_notebook("NB", "D", "Notes"), listed_file("S", "NB", "Untitled Section.one", (3, "h-S"), "e-S")]);
+    let notebook = show(&mut store, "NB");
+    for item in [notebook, directory] {
+        store.item_store().apply(&LocalVersionChange::Removed { item }).unwrap();
+    }
+    let below = [versions(&mut store, notebook)];
+    commit(&mut store, directory, |items, planned_from| items.commit_send_directory_removal(planned_from, &below));
+    for removed in ["D", "NB", "S"] {
+        let removed = bound(&mut store, removed);
+        assert!(is_binding_alone(&removed), "{removed:?}");
     }
 }
 

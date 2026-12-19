@@ -50,14 +50,15 @@ fn an_item_of_onedrives_own_kinds_is_not_placed() {
     let cases = [
         (json!({"id": "2", "name": "Personal Vault", "folder": {}, "specialFolder": {"name": "vault"}, "parentReference": {"id": "R"}}), SkipReason::PersonalVault),
         (json!({"id": "3", "name": "shared", "folder": {}, "remoteItem": {"id": "x"}, "parentReference": {"id": "R"}}), SkipReason::Shared),
-        (json!({"id": "4", "name": "Notes", "package": {"type": "oneNote"}, "parentReference": {"id": "R"}}), SkipReason::OneNote),
+        (json!({"id": "4", "name": "Shared", "package": {"type": "oneNote"}, "remoteItem": {"id": "x"}, "parentReference": {"id": "R"}}), SkipReason::Shared),
+        (json!({"id": "5", "name": "Album", "package": {"type": "album"}, "folder": {}, "parentReference": {"id": "R"}}), SkipReason::Unsupported),
         (json!({"id": "6", "name": "odd", "parentReference": {"id": "R"}}), SkipReason::Unsupported),
     ];
     for (value, reason) in cases {
         assert_eq!(present(value.clone()).placement, Placement::Skipped(reason), "{value}");
     }
-    let notebook = present(json!({"id": "4", "name": "Notes", "package": {"type": "oneNote"}, "parentReference": {"id": "R"}}));
-    assert_eq!((notebook.kind, notebook.content), (CloudItemKind::Directory, None), "a notebook is no file");
+    let album = present(json!({"id": "5", "name": "Album", "package": {"type": "album"}, "parentReference": {"id": "R"}}));
+    assert_eq!((album.kind, album.content), (CloudItemKind::Directory, None), "a package of another type is no file");
     for name in ["..", ".k1drive-new-1", &"я".repeat(128)] {
         assert_eq!(present(json!({"id": "7", "name": name, "file": {}, "parentReference": {"id": "R"}})).placement, Placement::Placed, "the folder's own reasons are the listing's: {name}");
     }
@@ -89,4 +90,18 @@ fn an_item_whose_answer_names_no_parent_is_never_the_root() {
     assert_eq!(unplaced.parent.map(|parent| parent.item_id), Some(CloudItemId::new("")), "a parent of no id, which the store refuses");
     let root = to_item_state(&item(json!({"id": "R", "root": {}, "folder": {}})), Some(&own())).unwrap();
     assert_eq!(root.parent, None, "no parent is the root's alone");
+}
+
+#[test]
+fn a_notebook_is_one_change_a_file_that_opens_it() {
+    let notebook = present(json!({
+        "id": "N", "name": "Notes", "eTag": "e", "package": {"type": "oneNote"}, "folder": {"childCount": 2},
+        "parentReference": {"id": "R"}, "webUrl": "https://onedrive.live.com/personal/d0/_layouts/15/doc.aspx?resid=N&cid=d0"
+    }));
+    assert_eq!((notebook.item.item_id.as_str(), notebook.kind, notebook.placement), ("N", CloudItemKind::File, Placement::Placed));
+    assert_eq!((notebook.name.as_str(), notebook.web_link_extension.as_deref(), notebook.child_count), ("Notes", Some(".onenote.html"), None));
+
+    // What is in it says nothing of it: an ordinary file, in the notebook.
+    let section = present(json!({"id": "S", "name": "Untitled Section.one", "size": 5, "file": {"mimeType": "application/msonenote"}, "parentReference": {"id": "N"}}));
+    assert_eq!((section.kind, section.placement, section.parent.unwrap().item_id), (CloudItemKind::File, Placement::Placed, CloudItemId::new("N")));
 }

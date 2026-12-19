@@ -448,11 +448,16 @@ impl ItemFixture {
                     _ => (None, None),
                 };
                 let size = version.content.as_ref().map_or(0, ContentVersion::size);
+                // A web link of the rows is a OneNote notebook, which Graph names without the extension.
+                if item.is_web_link() {
+                    cloud.notebooks.insert(id.clone());
+                }
+                let name = k1drive_tree::name_in_cloud(item).unwrap_or_else(|| place.name.clone());
                 let content = self.content_source.find_served_bytes(&id).unwrap_or_else(|| vec![0; size as usize]);
                 cloud.add(FakeItem {
                     parent: cloud_id_of_row(place.parent_local_item_id),
-                    name: place.name.to_string_lossy().into_owned(),
-                    folder: item.kind == ItemKind::Directory,
+                    name: name.to_string_lossy().into_owned(),
+                    folder: item.kind == ItemKind::Directory || item.is_web_link(),
                     content,
                     hash,
                     size,
@@ -674,6 +679,23 @@ impl ItemFixture {
     pub(crate) fn list_cloud_file_not_placed(&self, path: &str, content: &[u8], reason: k1drive_tree::SkipReason) -> Item {
         self.write_listing(vec![CloudChange::Present(CloudItemState { placement: Placement::Skipped(reason), ..self.make_listed_state(path, CloudItemKind::File, Some(content)) })]);
         self.find_listed(path)
+    }
+
+    /// The cloud has the OneNote notebook `path`, by the name it has there (`docs/Notes`),
+    /// with a section in it: a listing says so, and the folder does not show it. Its row, a web
+    /// link at `docs/Notes.onenote.html`, which the folder cannot show when that is too long.
+    pub(crate) fn list_cloud_notebook(&self, path: &str) -> Item {
+        let notebook = CloudItemState { web_link_extension: Some(".onenote.html".to_owned()), ..self.make_listed_state(path, CloudItemKind::File, Some(b"its page")) };
+        let section = self.make_listed_state(&format!("{path}/Untitled Section.one"), CloudItemKind::File, Some(b"section"));
+        self.write_listing([notebook, section].map(|state| crate::listing::folder_placement::place_in_folder(CloudChange::Present(state))).to_vec());
+        self.find_listed(path)
+    }
+
+    /// Lists the notebook `path` ([`list_cloud_notebook`](Self::list_cloud_notebook)) and shows
+    /// it. Its row.
+    pub(crate) fn show_cloud_notebook(&self, path: &str) -> Item {
+        let listed = self.list_cloud_notebook(path);
+        self.show_listed_item(&listed)
     }
 
     /// As [`list_cloud_file`](Self::list_cloud_file) for a directory.

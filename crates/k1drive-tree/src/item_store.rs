@@ -29,9 +29,10 @@
 //!   folder the cloud confirmed, with a row made for an item of the cloud, to the root where
 //!   the store learns the drive's root, and from one item to another by its three
 //!   operations.
-//! - *An item is a file or a directory all its life.* The schema: `kind` is on every row,
-//!   also one the folder does not show, and no operation writes it after the row is made.
-//!   A binding moves only between items of one kind ([`bindings`]).
+//! - *An item is a file or a directory all its life in the folder.* The schema: `kind` is on
+//!   every row, also one the folder does not show. Only a listing writes it after the row is
+//!   made, of an item the folder does not show and nothing was agreed on of
+//!   ([`cloud_versions`]). A binding moves only between items of one kind ([`bindings`]).
 //! - *A name is the name of a directory entry.* The code, where a row is written
 //!   ([`item_row`]): not empty, not `.` or `..`, with no `/` and no NUL.
 //! - *The root is item 1, a directory with no place, and stays.* The schema's checks, and
@@ -54,13 +55,15 @@
 //!
 //! The cloud version of a row is written by a listing and by a confirmation of the cloud
 //! to a step ([`cloud_versions`]), moved with the binding ([`bindings`]), and written by
-//! nothing else here. Of that side the schema holds what it holds of the others, per row:
-//! a parent is a directory's row, and no row is its own parent. It does not hold "one item
+//! nothing else here. Of that side the schema holds, per row: a parent is a row, and no row
+//! is its own parent. **What the cloud has below a file is the file's inside** (a OneNote
+//! notebook's sections, which a listing names as any items): the folder never shows it, at any
+//! depth, no step is made of it, and it goes with the file. The schema does not hold "one item
 //! per name" there, nor "no item is above itself", nor that a parent has a cloud version
 //! itself: a listing says its changes in any order and over several pages, and the rows say
-//! what it said so far. A synced place and a cloud place name their directory by local
-//! item id; the schema keeps each pointing at a directory's row, and the operations on
-//! bindings at the row that has that directory's binding.
+//! what it said so far. A synced place and a cloud place name their parent by local item id;
+//! the schema keeps each pointing at a row, and the operations on bindings at the row that has
+//! that parent's binding.
 
 use std::ffi::OsStr;
 use std::path::PathBuf;
@@ -108,13 +111,14 @@ mod step_record;
 mod thumbnail_marks;
 
 pub(crate) use bindings::bind_root_once_known;
-pub(crate) use item_row::find_item;
+pub(crate) use item_row::{find_item, list_web_links_by_name_in_cloud};
 pub(crate) use item_row::find_bound_item as find_item_bound_to;
 pub(crate) use cloud_versions::confirm_cloud_version_of_item;
 pub use cloud_versions::name_in_store_of;
 pub use counts_below::{CountsBelow, CountsBelowWatcher};
 pub(crate) use counts_below::{count_anew as count_below_anew, schema as counts_below_schema, COLUMNS as COUNTS_BELOW_COLUMNS, TRIGGERS as COUNTS_BELOW_TRIGGERS};
 pub use step_commit::{ConfirmedItem, StepCommitOutcome};
+pub(crate) use full_listing_request::ask_full_listing;
 pub use full_listing_request::FullListingCause;
 pub use item_pins::PinChange;
 pub use own_upload_content::OwnUploadContent;
@@ -256,10 +260,10 @@ impl ItemStore<'_> {
     /// Whether the folder can show `item` as the cloud has it, a case each
     /// ([`FolderVisibility`]): it can when its own placement says so and that of every
     /// directory above it in the cloud, up to the root, and the root always; it cannot when
-    /// one of them says no; it is not known yet when a directory above it was never listed
-    /// or the rows above it do not end at the root within the bound of every walk, as rows
-    /// of a listing that has not ended may; and the cloud may not have the item at all.
-    /// Refused for an id with no row.
+    /// one of them says no, or is a file; it is not known yet when a directory above it was
+    /// never listed or the rows above it do not end at the root within the bound of every
+    /// walk, as rows of a listing that has not ended may; and the cloud may not have the
+    /// item at all. Refused for an id with no row.
     pub fn find_folder_visibility(&self, item: LocalItemId) -> Result<FolderVisibility, TreeError> {
         find_folder_visibility(&self.store.conn, item)
     }
@@ -350,7 +354,8 @@ fn list_rows_up_in_cloud(conn: &Connection, id: LocalItemId) -> Result<Vec<Item>
 /// ([`list_rows_up_in_cloud`]). The first that holds, from the item up: the root can be
 /// shown, and so can what reached it; a row with no cloud version is an item the cloud
 /// does not have, or a directory that was never listed; a placement that says no says it of
-/// all below. Rows that do not end at the root say nothing yet.
+/// all below, and so does a file, whose inside is never shown. Rows that do not end at the
+/// root say nothing yet.
 fn decide_folder_visibility(rows: &[Item]) -> FolderVisibility {
     for (above, row) in rows.iter().enumerate() {
         if row.local_item_id == LocalItemId::ROOT {
@@ -359,7 +364,7 @@ fn decide_folder_visibility(rows: &[Item]) -> FolderVisibility {
         if row.cloud.is_none() {
             return if above == 0 { FolderVisibility::NotInCloud } else { FolderVisibility::NotKnownYet };
         }
-        if row.placement != Placement::Placed {
+        if row.placement != Placement::Placed || (above > 0 && row.kind == ItemKind::File) {
             return FolderVisibility::CannotBeShown;
         }
     }
@@ -519,6 +524,7 @@ fn check_replaced_by_made_file(conn: &Connection, kind: ItemKind, replaced: Loca
         Item { local: Some(_), .. } => Err(refuse(format!("the folder still shows item {replaced}: a made file does not replace it"))),
         Item { cloud_item: None, .. } => Err(refuse(format!("item {replaced} has no binding for a made file to take over"))),
         Item { kind: ItemKind::Directory, .. } => Err(refuse(format!("item {replaced} is a directory: a made file does not replace it"))),
+        Item { cloud_web_link_extension: Some(_), .. } => Err(refuse(format!("item {replaced} is a web link, whose content is its page's: a made file does not replace it"))),
         Item { synced_place: None, .. } => Err(refuse(format!("the two sides agreed on no place of item {replaced}: it was not removed here, and a made file does not replace it"))),
         Item { kind: ItemKind::File, .. } => Ok(()),
     }

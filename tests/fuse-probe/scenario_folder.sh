@@ -85,8 +85,9 @@ expected() {
 }
 
 # seed_file <id> <parent id> <name> <text>, seed_folder <id> <parent id> <name>,
-# seed_notebook <id> <parent id> <name> (a OneNote notebook, which the folder cannot show): what
-# OneDrive holds before the folder is registered, or gets while it runs.
+# seed_notebook <id> <parent id> <name> (a OneNote notebook, which the folder shows as the file
+# <name>.onenote.html, and nothing of what is in it): what OneDrive holds before the folder is
+# registered, or gets while it runs.
 seed_file() {
     printf '%s' "$4" > "$SRC/seed-$1"
     onedrive file "$1" "$2" "$3" "$SRC/seed-$1" > /dev/null

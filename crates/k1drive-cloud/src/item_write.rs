@@ -135,6 +135,8 @@ pub enum UploadPartAnswer {
 /// What a move changes of an item: any of a new name, a new directory, a new time.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ItemMove {
+    /// The name the service is to store: a web link's without the extension the folder shows it
+    /// with.
     pub name: Option<String>,
     pub parent: Option<CloudItemId>,
     /// The content's time to set, Unix seconds.

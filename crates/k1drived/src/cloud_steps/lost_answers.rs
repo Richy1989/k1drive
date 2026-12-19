@@ -50,6 +50,7 @@
 // test: an_item_that_went_through_and_cannot_be_read_as_one_is_the_failure
 // test: a_failed_read_is_certain_when_the_cloud_answered_so
 // test: the_request_of_a_record_is_the_request_that_was_sent
+// test: the_settled_removal_of_a_directory_with_a_notebook_in_it_takes_the_notebooks_inside
 
 use std::ffi::{OsStr, OsString};
 use std::sync::Arc;
@@ -183,8 +184,9 @@ fn decide_failed_read(error: CloudError) -> FailedRead {
 /// request made an empty directory, and one with something in it is another client's of
 /// the same name that no listing brought yet, whose content no row knows — adopted, an
 /// unguarded removal would take it. Such a directory is `NameHeld`, and the plan merges
-/// the two rows once a listing brought it with what is in it. A move went through when the item is in `parent` under `name` as
-/// the cloud spells both; a content when the item holds `sent_hash`
+/// the two rows once a listing brought it with what is in it. A move went through when the
+/// item is in `parent` under `name` as the cloud spells both, a web link's name with the
+/// extension the folder shows it under; a content when the item holds `sent_hash`
 /// (`confirmed_item::holds_content`). Whether the item is as planned, and the hash of an
 /// empty content, are the drive's to say (`CloudDrive::meets_precondition`,
 /// `CloudDrive::content_hasher`), which is not asked over the network. An answer that
@@ -219,7 +221,7 @@ pub(crate) fn decide_lost_answer_fate(request: &SentRequest<'_>, item: &ItemVers
             false => Ok(name_held(found, name)),
         },
         SentRequest::SendContent { sent_hash } if has_sent_content(found, sent_hash) => went_through(found),
-        SentRequest::SendMove { parent, name } if found.parent.as_ref().is_some_and(|at| at.item_id.as_str().eq_ignore_ascii_case(parent.item_id.as_str())) && OsStr::new(&found.name) == *name => {
+        SentRequest::SendMove { parent, name } if found.parent.as_ref().is_some_and(|at| at.item_id.as_str().eq_ignore_ascii_case(parent.item_id.as_str())) && k1drive_tree::name_in_store_of(found) == *name => {
             went_through(found)
         }
         SentRequest::SendContent { .. } | SentRequest::SendMove { .. } | SentRequest::SendRemoval => {
@@ -259,8 +261,9 @@ fn commit_settled_request(store: &mut TreeStore, record: &RequestRecord, version
         (RecordedRequest::SendMove { parent, name }, Some(moved)) => store.item_store().commit_send_move(versions, parent, name, moved),
         (RecordedRequest::SendFileRemoval, None) => store.item_store().commit_send_file_removal(versions),
         (RecordedRequest::SendDirectoryRemoval, None) => {
-            // All the rows say the cloud has below the directory, as they are now: the commit asks that it is what was removed here.
-            let below: Vec<ItemVersions> = store.item_store().list_below_in_cloud(versions.local_item_id)?.iter().map(ItemVersions::of).collect();
+            // Of all the rows say the cloud has below the directory, as they are now, what the two sides agreed on: the commit asks that it is what was removed here, and that there is nothing else.
+            let below = store.item_store().list_below_in_cloud(versions.local_item_id)?;
+            let below: Vec<ItemVersions> = below.iter().filter(|row| row.synced_place.is_some() || row.synced_content.is_some()).map(ItemVersions::of).collect();
             store.item_store().commit_send_directory_removal(versions, &below)
         }
         // A fate that does not fit its request writes nothing.

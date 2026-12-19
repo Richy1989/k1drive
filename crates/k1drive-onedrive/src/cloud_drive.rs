@@ -11,7 +11,8 @@
 //! (`crate::drive`), the state it makes of an answer (`item_state`), its error
 //! (`answer_error`), and the notification socket (`notification_channel`). An expired
 //! download address is asked again once, by each read; a thumbnail Graph will not make at
-//! 512 pixels is asked at its own size `large`.
+//! 512 pixels is asked at its own size `large`. A OneNote notebook is a file whose content is a
+//! web link to its page, made here (`web_link`): Graph is asked for no content of it.
 //!
 //! **Tested without the rest**, against wiremock, an operation each:
 // test: the_drive_and_who_signed_in_are_read_from_graph
@@ -26,12 +27,14 @@
 // test: a_thumbnail_refused_at_512_pixels_is_asked_at_graphs_large_size
 // test: a_files_revisions_are_listed_and_one_is_restored_guarded
 // test: an_items_page_and_the_roots_are_each_one_request
+// test: a_notebook_is_read_as_the_file_that_opens_it_and_moved_and_removed_as_any_item
 // test: the_kind_of_account_is_its_own_drives_type
 // test: a_drive_by_its_id_is_asked_under_its_own_address
 
 mod answer_error;
 mod item_state;
 mod notification_channel;
+mod web_link;
 
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -116,18 +119,37 @@ impl OneDrive {
         to_item_state(&found, own.as_ref()).map_err(CloudError::Failed)
     }
 
-    /// The file `id`, read afresh: what its content is, and where it is downloaded from.
-    async fn read_file(&self, id: &str) -> Result<(DriveItem, String), CloudError> {
+    /// The file `id`, read afresh: what its content is, and where that is served from.
+    async fn read_file(&self, id: &str) -> Result<(DriveItem, ContentSource), CloudError> {
         let found = self.client.item(id).await.map_err(content_error)?;
-        if found.deleted.is_some() || found.file.is_none() {
+        if found.deleted.is_some() {
+            return Err(CloudError::NotFound);
+        }
+        if let Some(page) = web_link::page_of(&found).map(str::to_owned) {
+            return Ok((found, ContentSource::WebLink { page }));
+        }
+        if found.file.is_none() {
             return Err(CloudError::NotFound);
         }
         let address = match &found.download_url {
             Some(url) => url.clone(),
             None => self.client.content_url(id).await.map_err(content_error)?,
         };
-        Ok((found, address))
+        Ok((found, ContentSource::Download { address }))
     }
+}
+
+/// Where the content of a file is served from.
+enum ContentSource {
+    /// Graph, from this address, which works for about an hour.
+    Download { address: String },
+    /// Nowhere: the file is a OneNote notebook, and its content a web link to `page`.
+    WebLink { page: String },
+}
+
+/// The bytes in `range` of the web link to `page` that the notebook `found` is.
+fn read_web_link(found: &DriveItem, page: &str, range: ByteRange) -> ContentRead {
+    k1drive_cloud::web_link::read(page, range, found.mtime(), &mut QuickXor::new())
 }
 
 #[async_trait]
@@ -211,7 +233,11 @@ impl CloudDrive for OneDrive {
     async fn read_content(&self, item: &CloudItemId, range: ByteRange) -> Result<ContentRead, CloudError> {
         let mut is_fresh_address = false;
         loop {
-            let (found, address) = self.read_file(item.as_str()).await?;
+            let (found, source) = self.read_file(item.as_str()).await?;
+            let address = match source {
+                ContentSource::Download { address } => address,
+                ContentSource::WebLink { page } => return Ok(read_web_link(&found, &page, range)),
+            };
             match self.client.download(&address, range.from, range.end).await {
                 Ok(download) => {
                     return Ok(ContentRead {
@@ -238,7 +264,11 @@ impl CloudDrive for OneDrive {
             let (address, is_fresh) = match address {
                 Some(address) => (address, false),
                 None => {
-                    let (_, address) = self.read_file(id).await?;
+                    let (found, source) = self.read_file(id).await?;
+                    let address = match source {
+                        ContentSource::Download { address } => address,
+                        ContentSource::WebLink { page } => return Ok(read_web_link(&found, &page, range)),
+                    };
                     crate::lock(&self.addresses).insert(id.to_owned(), (address.clone(), Instant::now()));
                     (address, true)
                 }

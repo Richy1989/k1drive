@@ -8,7 +8,7 @@ use super::*;
 use crate::sync_parts::running_steps::{RunningStep, StepClass};
 use crate::mount::item_fixture::{cloud_id_of, ItemFixture};
 use crate::mount::item_write_operations::tests::{bind, list_names_told_taken, make_row, operations_with_activity, OperationPoint, OperationsFixture};
-use crate::mount::item_write_operations::NameMatch;
+use crate::mount::item_write_operations::{NameMatch, NotShownReason};
 
 /// A make of `kind` in a directory the folder shows, at a name nothing has.
 fn case(kind: MadeKind) -> MakeCase {
@@ -41,7 +41,7 @@ fn each_case_of_a_make_is_decided() {
         assert_eq!(decide_make(&MakeCase { directory: None, is_hidden_name: true, holder: Some(make_row(5, ItemKind::File)), ..case(kind) }), Err(Errno::ENOENT));
         assert_eq!(decide_make(&MakeCase { is_hidden_name: true, holder: Some(make_row(5, ItemKind::File)), ..case(kind) }), Err(Errno::EPERM));
         // A name the cloud holds with an item the folder cannot show; an ignored name, which is never sent, only by the very name.
-        let not_shown = |name_match| Some(HolderNotShown { item: LocalItemId::new(7), reason: k1drive_tree::SkipReason::OneNote, name_match });
+        let not_shown = |name_match| Some(HolderNotShown { item: LocalItemId::new(7), reason: NotShownReason::ShownAsWebLink, name_match });
         assert_eq!(decide_make(&MakeCase { holder_not_shown: not_shown(NameMatch::Same), ..case(kind) }), Err(Errno::EEXIST), "{kind:?}: held in OneDrive");
         assert_eq!(decide_make(&MakeCase { holder_not_shown: not_shown(NameMatch::Folded), ..case(kind) }), Err(Errno::EEXIST), "{kind:?}: as OneDrive compares names");
         assert_eq!(decide_make(&MakeCase { holder_not_shown: not_shown(NameMatch::Same), is_name_ignored: true, ..case(kind) }), Err(Errno::EEXIST), "{kind:?}");
@@ -214,7 +214,7 @@ fn a_name_cloud_holds_with_an_item_not_shown_is_refused_and_told_once() {
     let fixture = &operations.fixture;
     let mut announced = activity.subscribe();
     fixture.show_cloud_directory("Documents");
-    fixture.list_cloud_file_not_placed("Documents/IT", b"a notebook", k1drive_tree::SkipReason::OneNote);
+    fixture.list_cloud_file_not_placed("Documents/IT", b"shared with me", k1drive_tree::SkipReason::Shared);
     let reached = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let seen = std::sync::Arc::clone(&reached);
     operations.run_at(OperationPoint::RecordWritten, move || seen.store(true, std::sync::atomic::Ordering::SeqCst));
@@ -227,17 +227,41 @@ fn a_name_cloud_holds_with_an_item_not_shown_is_refused_and_told_once() {
         assert_eq!(fixture.find_item_at(name), None, "{name}");
         assert!(!fixture.disk_path(name).exists(), "{name}");
     }
-    // Told once, of the first name asked: the notebook holds them all.
+    // Told once, of the first name asked: the one item holds them all.
     let told = fixture.folder().join("Documents/IT").display().to_string();
-    assert_eq!(list_names_told_taken(&activity), [(told.clone(), "onenote".to_owned())]);
+    assert_eq!(list_names_told_taken(&activity), [(told.clone(), "shared".to_owned())]);
     assert_eq!(announced.try_recv().map(|event| (event.kind, event.path)).ok(), Some((k1drive_tree::ActivityKind::NameTakenInCloud, told)), "announced as it is recorded");
     assert!(announced.try_recv().is_err());
 
     // Another name is free; and a name the upload rules ignore, which is never sent, is not taken by one that only folds to it.
     assert!(operations.make("Documents/IT notes", MadeKind::Directory).is_ok());
-    fixture.list_cloud_file_not_placed("Documents/Draft.tmp", b"a notebook", k1drive_tree::SkipReason::OneNote);
+    fixture.list_cloud_file_not_placed("Documents/Draft.tmp", b"shared with me", k1drive_tree::SkipReason::Shared);
     assert!(operations.make("Documents/draft.tmp", MadeKind::File).is_ok_and(|made| made.item.is_name_ignored));
     assert_eq!(list_names_told_taken(&activity).len(), 1);
+}
+
+/// A OneNote notebook holds its own name in OneDrive, though the folder shows it as
+/// `Notes.onenote.html`: shown or not yet, and moved here, until OneDrive has the move.
+#[test]
+fn the_name_a_notebook_has_in_the_cloud_is_refused_and_told_once() {
+    let (operations, activity) = operations_with_activity();
+    let fixture = &operations.fixture;
+    fixture.show_cloud_directory("Documents");
+    let listed = fixture.list_cloud_notebook("Documents/Notes");
+    for (name, kind) in [("Documents/Notes", MadeKind::Directory), ("Documents/notes", MadeKind::File)] {
+        assert_eq!(operations.make(name, kind).map(|made| made.fh), Err(Errno::EEXIST), "{name}: not shown yet");
+    }
+    let notebook = fixture.show_listed_item(&listed);
+    assert_eq!(operations.make("Documents/Notes", MadeKind::Directory).map(|made| made.fh), Err(Errno::EEXIST), "shown");
+    fixture.move_here(notebook.local_item_id, "Documents/Plans.onenote.html");
+    assert_eq!(operations.make("Documents/Notes", MadeKind::Directory).map(|made| made.fh), Err(Errno::EEXIST), "renamed here, and not yet in OneDrive");
+    let told = fixture.folder().join("Documents/Notes").display().to_string();
+    assert_eq!(list_names_told_taken(&activity), [(told, "onenote".to_owned())]);
+
+    assert!(operations.make("Documents/Notes.onenote.html", MadeKind::File).is_ok(), "the name it was shown under is free here");
+    assert!(operations.make("Documents/Plans", MadeKind::Directory).is_ok(), "and the one it is to get is not OneDrive's yet");
+    fixture.list_cloud_removal("Documents/Notes");
+    assert!(operations.make("Documents/Notes", MadeKind::Directory).is_ok(), "gone from OneDrive");
 }
 
 #[test]

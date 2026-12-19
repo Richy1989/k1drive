@@ -3,11 +3,12 @@
 //! say it. The decision is made here from what the listing says and from the rows it is
 //! about, which the entry finds first; nothing here reads or writes the store.
 
-use crate::model::{ItemTag};
 use std::ffi::OsString;
 
+use k1drive_cloud::web_link::strip_extension;
+
 use super::listing_under_way::LeftToReadAgain;
-use crate::model::{ContentVersion, Item, ItemKind, LocalItemId, Placement};
+use crate::model::{ContentVersion, Item, ItemKind, ItemTag, LocalItemId, Placement, SkipReason};
 
 /// What became of one change of a listing given to the store
 /// ([`ItemStore::write_listed_changes`](crate::ItemStore::write_listed_changes)).
@@ -36,9 +37,8 @@ pub enum ListedChangeRefusal {
     NoParent,
     /// The item is placed in itself.
     PlacedInItself,
-    /// The item's parent is a file, by its row.
-    ParentIsFile,
-    /// The item is of another kind than its row: the kind of a bound item never changes.
+    /// The item is of another kind than its row, which the folder shows or something was
+    /// agreed on of: the kind of such an item never changes.
     KindChanged,
     /// The root of the drive is listed as an item with a place.
     RootGivenPlace,
@@ -95,14 +95,37 @@ pub(super) fn is_listed_parent_outdated(parent: &Item, fetch_began_at_count: u64
     parent.confirmed_at_count > fetch_began_at_count && parent.cloud.is_none()
 }
 
+/// Whether the kind a listing says is the kind of `row` from then on: while the folder does not
+/// show the item and nothing was agreed on of it or in it (`is_parent_here_or_agreed`: a row
+/// has it as its local or its synced parent). A row made at the first mention of a parent is a
+/// directory by a guess, and a OneNote notebook may be listed after a section in it.
+fn takes_listed_kind(row: &Item, is_parent_here_or_agreed: bool) -> bool {
+    row.local.is_none() && row.synced_place.is_none() && row.synced_content.is_none() && !is_parent_here_or_agreed
+}
+
+/// `listed` as it can be written into `row`, the row that has its item id when there is one. A
+/// web link listed of a directory that keeps its kind ([`takes_listed_kind`]) — the cloud made
+/// a OneNote notebook of a directory the folder shows — is a directory the folder cannot show:
+/// the plan takes it off the folder, and a listing that names it after that makes it the file.
+/// Refused, it would be what a full listing did not see, with what is in it seen, and the plan
+/// would ask for the next full listing without end. Any other is as it was listed. Pure.
+pub(super) fn fit_to_kind_of_row(listed: ListedItem, row: Option<&Item>, is_parent_here_or_agreed: bool) -> ListedItem {
+    let Some(extension) = listed.web_link_extension.as_deref() else { return listed };
+    if !row.is_some_and(|row| row.kind == ItemKind::Directory && row.local_item_id != LocalItemId::ROOT && !takes_listed_kind(row, is_parent_here_or_agreed)) {
+        return listed;
+    }
+    let name = listed.name.to_str().map_or_else(|| listed.name.clone(), |name| strip_extension(name, extension).into());
+    ListedItem { kind: ItemKind::Directory, name, content: None, mime: None, web_link_extension: None, placement: Placement::Skipped(SkipReason::Unsupported), ..listed }
+}
+
 /// What becomes of a listing's statement that the cloud has `listed`, given the row that has
 /// its item id and the row that has its parent's, each when there is one. The first that
-/// holds: an item with no id, with no parent, or in itself; the root given a place; a
-/// parent that is a file; a kind that is not the row's; a statement that may be older than
-/// what was confirmed, of the item or of the directory it is said to be in
-/// ([`is_listed_parent_outdated`]). `Written` otherwise: the rows it needs are then made
-/// and written.
-pub(super) fn decide_listed_item(listed: &ListedItem, row: Option<&Item>, parent_row: Option<&Item>, fetch_began_at_count: u64) -> ListedChangeOutcome {
+/// holds: an item with no id, with no parent, or in itself; the root given a place; a kind
+/// that is not the row's, where the row does not take it ([`takes_listed_kind`]); a statement
+/// that may be older than what was confirmed, of the item or of the directory it is said to be
+/// in ([`is_listed_parent_outdated`]). `Written` otherwise: the rows it needs are then made
+/// and written. What a file's row is named the parent of is the file's inside.
+pub(super) fn decide_listed_item(listed: &ListedItem, row: Option<&Item>, parent_row: Option<&Item>, is_parent_here_or_agreed: bool, fetch_began_at_count: u64) -> ListedChangeOutcome {
     use ListedChangeOutcome::{Outdated, Refused, Written};
     if listed.item_id.is_empty() {
         return Refused(ListedChangeRefusal::NoItemId);
@@ -116,10 +139,7 @@ pub(super) fn decide_listed_item(listed: &ListedItem, row: Option<&Item>, parent
     if row.is_some_and(|row| row.local_item_id == LocalItemId::ROOT) {
         return Refused(ListedChangeRefusal::RootGivenPlace);
     }
-    if parent_row.is_some_and(|parent| parent.kind != ItemKind::Directory) {
-        return Refused(ListedChangeRefusal::ParentIsFile);
-    }
-    if row.is_some_and(|row| row.kind != listed.kind) {
+    if row.is_some_and(|row| row.kind != listed.kind && !takes_listed_kind(row, is_parent_here_or_agreed)) {
         return Refused(ListedChangeRefusal::KindChanged);
     }
     if row.is_some_and(|row| is_listed_version_outdated(row, fetch_began_at_count, listed.item_tag.as_ref())) {

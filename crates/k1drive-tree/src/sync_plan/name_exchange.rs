@@ -14,7 +14,7 @@ use super::plan_items::PlanItems;
 use super::side_change::{PlaceChange, SideChange};
 use super::sync_step::{FolderStep, ItemVersions, CloudStep, RowStep, SyncStep};
 use super::WaitReason;
-use crate::model::{ItemPlace, LocalItemId};
+use crate::model::{Item, ItemPlace, LocalItemId};
 
 /// How many temporary names are tried for one item.
 const TEMPORARY_NAME_TRIES: u32 = 100;
@@ -37,23 +37,29 @@ pub fn make_temporary_name(item: LocalItemId, attempt: u32) -> OsString {
 }
 
 /// The temporary names of `item`, in the order they are tried: every attempt of
-/// [`make_temporary_name`], [`TEMPORARY_NAME_TRIES`] of them.
+/// [`make_temporary_name`], [`TEMPORARY_NAME_TRIES`] of them, a web link's with the extension
+/// it is shown with, as every name the cloud has it under comes back.
 ///
 /// The plan's reading asks it too: the rows of what has such a name in a directory of an
 /// item, on either side, are given with the item, up to the first that is free
 /// ([`SyncPlanInput`](super::SyncPlanInput), `sync_plan_reading`).
-pub(crate) fn list_temporary_names(item: LocalItemId) -> impl Iterator<Item = OsString> {
-    (1..=TEMPORARY_NAME_TRIES).map(move |attempt| make_temporary_name(item, attempt))
+pub(crate) fn list_temporary_names(item: &Item) -> impl Iterator<Item = OsString> {
+    let (item, extension) = (item.local_item_id, item.cloud_web_link_extension.clone().unwrap_or_default());
+    (1..=TEMPORARY_NAME_TRIES).map(move |attempt| {
+        let mut name = make_temporary_name(item, attempt);
+        name.push(&extension);
+        name
+    })
 }
 
 /// Whether `name` is a temporary name of `item`.
-fn is_temporary_name_of(item: LocalItemId, name: &OsStr) -> bool {
+fn is_temporary_name_of(item: &Item, name: &OsStr) -> bool {
     list_temporary_names(item).any(|temporary_name| temporary_name == name)
 }
 
 /// The first temporary name of `item` that neither side has in `directory`, as the cloud
 /// compares names.
-fn find_free_temporary_name(items: &PlanItems<'_>, item: LocalItemId, directory: LocalItemId) -> Option<OsString> {
+fn find_free_temporary_name(items: &PlanItems<'_>, item: &Item, directory: LocalItemId) -> Option<OsString> {
     list_temporary_names(item).find(|name| {
         let folded = items.fold(name);
         items.list_shown_with_name(directory, &folded).is_empty() && items.list_in_cloud_with_name(directory, &folded).is_empty()
@@ -95,14 +101,14 @@ fn find_circle_of_waits(decisions: &OverruledAnswers<'_>, item: LocalItemId) -> 
 fn go_through_temporary_name(case: &ItemCase<'_>, items: &PlanItems<'_>, sending: Option<&CloudStep>, decision: Option<&ItemDecision>, circle: &[(&ItemCase<'_>, Option<&ItemDecision>)]) -> Option<SyncStep> {
     let id = case.item.local_item_id;
     let directory_here = case.item.local.as_ref().and_then(|local| local.place.as_ref()).map(|place| place.parent_local_item_id)?;
-    let is_under_temporary_name_in = |place: Option<&ItemPlace>, directory: LocalItemId| place.is_some_and(|place| place.parent_local_item_id == directory && is_temporary_name_of(id, &place.name));
+    let is_under_temporary_name_in = |place: Option<&ItemPlace>, directory: LocalItemId| place.is_some_and(|place| place.parent_local_item_id == directory && is_temporary_name_of(case.item, &place.name));
     let place_in_cloud = case.item.cloud.as_ref().and_then(|cloud| cloud.place.as_ref());
     let place_here = case.item.local.as_ref().and_then(|local| local.place.as_ref());
     if let Some(sending) = sending {
         if is_under_temporary_name_in(place_in_cloud, directory_here) {
             return None;
         }
-        let name = find_free_temporary_name(items, id, directory_here)?;
+        let name = find_free_temporary_name(items, case.item, directory_here)?;
         return Some(SyncStep::Cloud(match sending.clone() {
             CloudStep::MakeDirectory { item, parent, .. } => CloudStep::MakeDirectory { item, parent, name },
             CloudStep::SendNewFile { item, parent, .. } => CloudStep::SendNewFile { item, parent, name },
@@ -129,7 +135,7 @@ fn go_through_temporary_name(case: &ItemCase<'_>, items: &PlanItems<'_>, sending
     if is_under_temporary_name_in(place_here, directory) {
         return None;
     }
-    let name = find_free_temporary_name(items, id, directory)?;
+    let name = find_free_temporary_name(items, case.item, directory)?;
     Some(SyncStep::Folder(FolderStep::MoveToTemporaryName { item: ItemVersions::of(case.item), place: ItemPlace { parent_local_item_id: directory, name } }))
 }
 

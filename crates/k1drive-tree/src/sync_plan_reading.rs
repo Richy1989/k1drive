@@ -430,9 +430,9 @@ fn close_given_items(items: &ItemReader<'_>, given: &mut GivenItems, computer_na
                 given.give(items.list_children_with_folded_name(directory, &folded)?);
                 given.give(items.list_children_in_cloud_with_folded_name(directory, &folded)?);
             }
-            given.give_holders_until_free(items, directory, list_temporary_names(item))?;
+            given.give_holders_until_free(items, directory, list_temporary_names(&row))?;
             for name in &own_names {
-                given.give_holders_until_free(items, directory, list_conflict_copy_names(name, computer_name))?;
+                given.give_holders_until_free(items, directory, list_conflict_copy_names(name, row.cloud_web_link_extension.as_deref(), computer_name))?;
             }
         }
         if is_directory_removed_here(&row) {

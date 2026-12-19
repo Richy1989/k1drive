@@ -460,13 +460,17 @@ open for writing goes up once the program closes it.
   folder. Run backups as yourself. [F301](limitations/F301.md)
 - **Moving a file to another account's folder is slow.** It downloads, goes to the first
   account's recycle bin, and uploads to the other as a new file. [F124](limitations/F124.md)
-- **Something in OneDrive is not in the folder**: the Personal Vault, OneNote notebooks, folders
-  shared with you, very long names. Issues lists them. Use OneDrive on the web.
+- **Something in OneDrive is not in the folder**: the Personal Vault, folders shared with you,
+  very long names. Issues lists them. Use OneDrive on the web. [P7](limitations/P7.md)
+- **A OneNote notebook is a file, `Notes.onenote.html`, that opens in the browser, and refuses
+  changes.** It is a link to the notebook in OneNote for the web: its sections stay in OneDrive.
+  Edit it there; rename, move or delete it here as any file, and the notebook follows.
   [P7](limitations/P7.md)
 - **A folder that looks empty will not delete: "Directory not empty".** It holds something the
   folder cannot show. Delete it on the web. [F299](limitations/F299.md)
 - **"File exists" for a name you do not see.** OneDrive holds the name, in any letter case, with
-  an item the folder cannot show. Use another name. [F304](limitations/F304.md)
+  an item the folder cannot show, or with a OneNote notebook: `Notes.onenote.html` is `Notes`
+  there. Use another name. [F304](limitations/F304.md)
 - **A Git checkout or a build fails in the folder.** It takes no links, device files, pipes,
   sockets or extended attributes. Work outside it. [F300](limitations/F300.md)
 - **`chmod` does nothing.** OneDrive keeps no permissions. Only the executable bit is kept, on

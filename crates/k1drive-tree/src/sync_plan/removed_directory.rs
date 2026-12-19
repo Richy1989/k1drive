@@ -15,6 +15,12 @@
 //! function is asked by the plan, by the step before its request leaves and by the step's commit
 //! ([`ItemStore::can_directory_removal_be_sent`](crate::ItemStore::can_directory_removal_be_sent)).
 //!
+//! What the cloud has below a file is the file's inside, which the folder never shows (a OneNote
+//! notebook's sections), and is not asked of: the file stands for it
+//! ([`leave_out_inside_of_files`]). An `rm -r` of a directory that holds a notebook removes the
+//! directory in the cloud, and the notebook's inside with it; and the mount's `rmdir` asks the
+//! same of what was never shown.
+//!
 //! While the removal of a directory is still to be sent, nothing the cloud has below it,
 //! and the folder does not show, has a removal or any other step of its own: it waits for
 //! the directory, the outermost of those removed in one another.
@@ -23,6 +29,7 @@
 //! holds is the user's own, it stays, gives up its binding and is sent again. A directory
 //! that has a binding and that no listing told of gives its binding up in the same order.
 
+use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 
 use super::item_decision::{find_hold, ItemAnswers, ItemCase, ItemDecision, LocalPlaceAvailability, CloudContentOrigin, Overruling};
@@ -108,6 +115,32 @@ impl ItemBelowRemovedDirectory {
     }
 }
 
+/// The rows of `below`, all the rows say the cloud has below a directory, but for the inside of
+/// its files: what the cloud has below a file, at any depth, and the folder never showed
+/// (`docs/design/cloud-services.md` §6.4.1). The file is among `below` and stands for it: shown,
+/// removed here or never shown, as the file is; a removal of the directory takes it with the
+/// file. An item the folder showed that the cloud moved there is asked of as any. In the order
+/// given.
+pub(crate) fn leave_out_inside_of_files<R: Borrow<Item>>(below: &[R]) -> Vec<&Item> {
+    let rows = || below.iter().map(Borrow::borrow);
+    let files: HashSet<LocalItemId> = rows().filter(|row| row.kind == ItemKind::File).map(|row| row.local_item_id).collect();
+    let parent_of = |row: &Item| row.cloud.as_ref().and_then(|cloud| cloud.place.as_ref()).map(|place| place.parent_local_item_id);
+    let mut inside: HashSet<LocalItemId> = HashSet::new();
+    // A level of what is in the files a round; no more rounds than rows.
+    for _ in 0..below.len() {
+        let found: Vec<LocalItemId> = rows()
+            .filter(|row| !inside.contains(&row.local_item_id) && parent_of(row).is_some_and(|parent| files.contains(&parent) || inside.contains(&parent)))
+            .map(|row| row.local_item_id)
+            .collect();
+        if found.is_empty() {
+            break;
+        }
+        inside.extend(found);
+    }
+    let was_shown = |row: &Item| row.local.is_some() || row.synced_place.is_some() || row.synced_content.is_some();
+    rows().filter(|row| !inside.contains(&row.local_item_id) || was_shown(row)).collect()
+}
+
 /// What becomes of the removal of a directory that was removed here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DirectoryRemovalOutcome {
@@ -167,11 +200,17 @@ pub(crate) fn list_below_removed_directories(cases: &[ItemCase<'_>], items: &Pla
     let held: HashSet<LocalItemId> = cases.iter().filter(|case| find_hold(case).is_some()).map(|case| case.item.local_item_id).collect();
     let left_by_uploads: HashSet<LocalItemId> = cases.iter().filter(|case| case.is_left_by_upload).map(|case| case.item.local_item_id).collect();
     let own_upload_contents: HashSet<LocalItemId> = cases.iter().filter(|case| case.cloud_content_origin == CloudContentOrigin::OwnUpload).map(|case| case.item.local_item_id).collect();
-    let describe = |below: LocalItemId| Some(ItemBelowRemovedDirectory::of(items.find(below)?, held.contains(&below), left_by_uploads.contains(&below), own_upload_contents.contains(&below)));
+    let describe = |row: &Item| {
+        let below = row.local_item_id;
+        ItemBelowRemovedDirectory::of(row, held.contains(&below), left_by_uploads.contains(&below), own_upload_contents.contains(&below))
+    };
     cases
         .iter()
         .filter(|case| is_directory_removed_here(case.item))
-        .map(|case| (case.item.local_item_id, items.list_below_in_cloud(case.item.local_item_id).into_iter().filter_map(describe).collect()))
+        .map(|case| {
+            let rows: Vec<&Item> = items.list_below_in_cloud(case.item.local_item_id).into_iter().filter_map(|below| items.find(below)).collect();
+            (case.item.local_item_id, leave_out_inside_of_files(&rows).into_iter().map(describe).collect())
+        })
         .collect()
 }
 

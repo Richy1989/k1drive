@@ -110,8 +110,9 @@ pub struct Cloud {
     /// OneDrive's recycle bin.
     pub bin: BTreeMap<String, FakeItem>,
     /// The items that are OneNote notebooks ([`add_notebook`](Self::add_notebook)): listed
-    /// with a `package` facet and neither a folder's nor a file's, as Graph lists one.
-    notebooks: BTreeSet<String>,
+    /// with a `package` facet beside a folder's, and the page that opens them, as Graph
+    /// lists one.
+    pub(crate) notebooks: BTreeSet<String>,
     sessions: HashMap<String, Session>,
     /// The empty file an open session of a new file holds its name with, by
     /// session: `child` finds it, and a new file of that name is refused
@@ -406,11 +407,35 @@ impl Cloud {
         json!({ "value": value, "@odata.deltaLink": self.delta_link() })
     }
 
-    /// A OneNote notebook `name` in `parent`, as another device made it: a folder can
-    /// show it as nothing, and it holds its name all the same.
+    /// A OneNote notebook `name` in `parent`, as another device made it, with what Graph
+    /// lists in one: a section, a section group with a section, and the notebook's recycle
+    /// bin with a section deleted, each an item whose id is the notebook's and a letter. A
+    /// folder shows the notebook alone, as the web link `<name>.onenote.html`.
     pub fn add_notebook(&mut self, id: &str, parent: &str, name: &str) {
         self.notebooks.insert(id.to_owned());
-        self.add(FakeItem { id: id.into(), parent: Some(parent.into()), name: name.into(), folder: false, content: Vec::new(), hash: None, size: 0, item_tag: format!("e-{id}"), content_tag: format!("c-{id}"), mtime: 0 });
+        let item = |id: &str, parent: &str, name: &str, folder: bool| FakeItem {
+            id: id.into(),
+            parent: Some(parent.into()),
+            name: name.into(),
+            folder,
+            content: Vec::new(),
+            hash: None,
+            size: 0,
+            item_tag: format!("e-{id}"),
+            content_tag: format!("c-{id}"),
+            mtime: 0,
+        };
+        self.add(item(id, parent, name, true));
+        self.add(item(&format!("{id}S"), id, "Untitled Section.one", false));
+        self.add(item(&format!("{id}G"), id, "Group", true));
+        self.add(item(&format!("{id}GS"), &format!("{id}G"), "Inside.one", false));
+        self.add(item(&format!("{id}B"), id, "OneNote_RecycleBin", true));
+        self.add(item(&format!("{id}BS"), &format!("{id}B"), "Deleted.one", false));
+    }
+
+    /// The page of the notebook `id`: what its web link opens.
+    pub fn notebook_page(&self, id: &str) -> String {
+        format!("{}/onenote/{id}", self.base)
     }
 
     fn json(&self, item: &FakeItem) -> Value {
@@ -431,7 +456,7 @@ impl Cloud {
         }
         if self.notebooks.contains(&item.id) {
             value["package"] = json!({ "type": "oneNote" });
-            return value;
+            value["webUrl"] = json!(self.notebook_page(&item.id));
         }
         if item.folder {
             let children = self.items.values().filter(|i| i.parent.as_deref() == Some(item.id.as_str())).count();

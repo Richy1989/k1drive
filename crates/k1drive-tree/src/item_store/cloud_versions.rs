@@ -23,10 +23,11 @@
 //!    from them (`listed_change`); and only for a change that is written a row is made
 //!    for the parent when it has none (its first mention, with the binding alone) and for
 //!    the item when it has none, and one statement writes the cloud columns of the
-//!    item's row. The parent has a row and is a directory when that statement runs, which
-//!    is all the schema asks of it. No index asks for one item per name in the cloud, so
-//!    two rows may say one place between two statements and between two pages, and a
-//!    directory may be below what is below it.
+//!    item's row. The parent has a row when that statement runs, which is all the schema
+//!    asks of it; a file's is the parent of the file's inside, and a row nothing here knows
+//!    of takes the kind the page says (`listed_change`). No index asks for one item per
+//!    name in the cloud, so two rows may say one place between two statements and between
+//!    two pages, and a directory may be below what is below it.
 //! 4. Every item the page says is gone, after all of the above: its row has no cloud
 //!    version from then on, and neither has what the rows say the cloud has below it, which
 //!    a listing does not always name. What the same page moved out of a directory is not
@@ -105,7 +106,7 @@ use std::ffi::OsString;
 use rusqlite::Transaction;
 
 use super::bindings::{bind_root, make_cloud_item};
-use super::item_row::{clear_cloud_version, clear_cloud_versions_below, clear_cloud_versions_unseen, delete_rows_of_binding_alone, find_bound_item, list_left_below_in_cloud, set_cloud_item_tag, set_cloud_version, shown_cloud_version, CloudVersionFacts};
+use super::item_row::{clear_cloud_version, clear_cloud_versions_below, clear_cloud_versions_unseen, delete_rows_of_binding_alone, find_bound_item, is_parent_here_or_agreed, list_left_below_in_cloud, set_cloud_item_tag, set_cloud_version, shown_cloud_version, CloudVersionFacts};
 use super::{refuse, ItemStore};
 use crate::model::{ChangePageEnd, CloudChange, CloudItemId, CloudItemKind, CloudItemReference, CloudItemState, ContentVersion, DriveId, Item, ItemKind, ItemPlace, ItemVersion, LocalItemId};
 use crate::{meta, TreeError};
@@ -125,7 +126,7 @@ use duplicate_numbers::give_duplicate_numbers;
 pub(crate) use confirmed_cloud_version::confirm_cloud_version as confirm_cloud_version_of_item;
 pub(super) use confirmed_cloud_version::{confirm_cloud_version, read_confirmation_count};
 pub use listed_change::{ListedChangeOutcome, ListedChangeRefusal};
-use listed_change::{decide_listed_item, decide_listed_removal, decide_listed_root, is_listed_parent_outdated, ListedItem};
+use listed_change::{decide_listed_item, decide_listed_removal, decide_listed_root, fit_to_kind_of_row, is_listed_parent_outdated, ListedItem};
 pub use listing_under_way::{ListingId, ListingKind, ListingUnderWay};
 use listing_under_way::{decide_page_end, LeftToReadAgain, PageEnd, PageProgress};
 
@@ -229,7 +230,8 @@ fn listed_item_of(state: &CloudItemState) -> ListedItem {
 /// The row of `item` says the cloud has what `listed` says: a change that was decided to be
 /// written. `row` and `parent_row` are the rows that have the item's id and its parent's;
 /// one that is not there is made here, with the binding and the kind alone, the parent's
-/// first, so that a parent has its row before its child whichever the page names first.
+/// first, so that a parent has its row before its child whichever the page names first. The
+/// kind of a parent no page named yet is a directory's by a guess.
 /// `seen_in_full_listing`: the id of the full listing under way, when one is.
 fn write_listed_item(tx: &Transaction<'_>, listed: &ListedItem, row: Option<&Item>, parent_row: Option<&Item>, drive_id: &DriveId, seen_in_full_listing: Option<u64>) -> Result<(), TreeError> {
     let reference = |item_id: &str| CloudItemReference { drive_id: drive_id.clone(), item_id: CloudItemId::new(item_id) };
@@ -261,7 +263,7 @@ fn write_listed_item(tx: &Transaction<'_>, listed: &ListedItem, row: Option<&Ite
     };
     forget_mismatched_item_listed_changed(tx, &reference(&listed.item_id), content_tag, listed.item_tag.as_ref())?;
     let facts = CloudVersionFacts { item_tag: listed.item_tag.as_ref(), mime: listed.mime.as_deref(), duplicate_number, web_link_extension: listed.web_link_extension.as_deref() };
-    set_cloud_version(tx, item, &cloud, facts, listed.placement, seen_in_full_listing)
+    set_cloud_version(tx, item, listed.kind, &cloud, facts, listed.placement, seen_in_full_listing)
 }
 
 /// [`ItemStore::write_listed_changes`], inside the caller's transaction, which is dropped
@@ -310,7 +312,13 @@ pub(crate) fn write_listed_changes(tx: &Transaction<'_>, listing: ListingId, cha
         let CloudChange::Present(listed_state) = change else { continue };
         let listed = listed_item_of(listed_state);
         let (row, parent_row) = (find_row(&listed.item_id)?, find_row(&listed.parent_id)?);
-        outcomes[at] = decide_listed_item(&listed, row.as_ref(), parent_row.as_ref(), fetch_began_at_count);
+        // Asked only of an item listed as another kind than its row.
+        let is_parent_here_or_agreed = match &row {
+            Some(row) if row.kind != listed.kind => is_parent_here_or_agreed(tx, row.local_item_id)?,
+            _ => false,
+        };
+        let listed = fit_to_kind_of_row(listed, row.as_ref(), is_parent_here_or_agreed);
+        outcomes[at] = decide_listed_item(&listed, row.as_ref(), parent_row.as_ref(), is_parent_here_or_agreed, fetch_began_at_count);
         match outcomes[at] {
             ListedChangeOutcome::Written => write_listed_item(tx, &listed, row.as_ref(), parent_row.as_ref(), &drive_id, full_listing)?,
             ListedChangeOutcome::Outdated => {

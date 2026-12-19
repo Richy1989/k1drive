@@ -26,7 +26,7 @@ pub use old_store::{decide_old_store, find_stored_version, OldStoreDecision, Sto
 /// A change of what a table holds, a column, an index, a trigger or a
 /// stored word is a new version and a new step: nothing is added to a store
 /// outside one.
-pub const SCHEMA_VERSION: &str = "35";
+pub const SCHEMA_VERSION: &str = "36";
 
 /// The columns version 35 added, each with its table, as the table is made with it and as
 /// a store of a version before is given it (`old_store`): of `items`, the duplicate number
@@ -111,12 +111,12 @@ pub(crate) fn columns_of_35(table: &str) -> String {
 ///   `items_counts_below_update`, `items_counts_below_delete`), run after a row is made, after a
 ///   statement writes what it counts for or its local place, and after it goes, so that a folder's
 ///   emblem is read from one row ([`crate::item_store`]'s `counts_below`). A row is made with, and
-///   moved to, only a local, a cloud and a synced parent that is the row of a directory (the
-///   triggers `items_parent_directory_insert` and `items_parent_directory_update`, asked per row,
-///   at one read by the key for each side: a directory's row is written before what is in it). A
-///   row is not deleted while another names it as its local, its cloud or its synced parent, and
-///   row 1 never (the trigger `items_parent_kept`, asked per row: what is in a directory is deleted
-///   before the directory).
+///   moved to, only a local and a synced parent that is the row of a directory, and a cloud parent
+///   that is a row: what the cloud has below a file is the file's inside (the triggers
+///   [`PARENT_TRIGGERS`], asked per row, at one read by the key for each side: a directory's row is
+///   written before what is in it). A row is not deleted while another names it as its local, its
+///   cloud or its synced parent, and row 1 never (the trigger `items_parent_kept`, asked per row:
+///   what is in a directory is deleted before the directory).
 /// - `step_memory`, `upload_session_openings`, `upload_session_cancellations`,
 ///   `mismatched_item_removals`, `request_records`: what the steps remember beyond the versions, and the
 ///   trigger `step_memory_item_gone` that takes it with an item's row
@@ -139,13 +139,6 @@ pub(crate) fn columns_of_35(table: &str) -> String {
 /// - `meta` keeps, beside what is named above, `full_listing_requested` while a full
 ///   listing was asked for and has not begun.
 fn schema() -> String {
-    // Whether a row being written names, on that side, a parent that is no directory's row.
-    let no_parent_directory = |side: &str| {
-        format!(
-            "(NEW.{side}_parent_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM items WHERE local_item_id = NEW.{side}_parent_id AND kind = '{}'))",
-            ItemKind::Directory.as_str()
-        )
-    };
     // The next stamp of the store's one counter, given to the row a trigger is run for.
     let give_unsent_since = format!(
         "UPDATE meta SET value = CAST(value AS INTEGER) + 1 WHERE key = '{key}';
@@ -194,6 +187,7 @@ fn schema() -> String {
          CREATE INDEX items_synced_place ON items(synced_parent_id, synced_name) WHERE synced_parent_id IS NOT NULL;
          CREATE INDEX items_local_folded_place ON items(local_parent_id, local_folded_name) WHERE local_parent_id IS NOT NULL;
          {cloud_indexes}
+         {web_links_index}
          CREATE INDEX items_binding_alone ON items(confirmed_at_count) WHERE {binding_alone};
          CREATE INDEX items_shown_against_placement ON items(local_item_id) WHERE {shown_against_placement};
          CREATE INDEX items_seen_in_full_listing ON items(seen_in_full_listing) WHERE cloud_parent_id IS NOT NULL;
@@ -206,12 +200,7 @@ fn schema() -> String {
                OR EXISTS (SELECT 1 FROM items WHERE cloud_parent_id = OLD.local_item_id)
                OR EXISTS (SELECT 1 FROM items WHERE synced_parent_id = OLD.local_item_id)
              BEGIN SELECT RAISE(ABORT, 'items: the root''s row and a row that is another row''s parent are not deleted'); END;
-         CREATE TRIGGER items_parent_directory_insert BEFORE INSERT ON items
-             WHEN {no_local_parent_directory} OR {no_cloud_parent_directory} OR {no_synced_parent_directory}
-             BEGIN SELECT RAISE(ABORT, 'items: a row''s parent is the row of a directory'); END;
-         CREATE TRIGGER items_parent_directory_update BEFORE UPDATE OF local_parent_id, cloud_parent_id, synced_parent_id ON items
-             WHEN {no_local_parent_directory} OR {no_cloud_parent_directory} OR {no_synced_parent_directory}
-             BEGIN SELECT RAISE(ABORT, 'items: a row''s parent is the row of a directory'); END;
+         {parent_triggers}
          {counts_below}
          INSERT INTO items (local_item_id, kind) VALUES ({root}, '{directory}');
          {step_memory}
@@ -242,9 +231,8 @@ fn schema() -> String {
         thumbnail_marks = thumbnail_marks_schema(),
         not_placed = NOT_PLACED,
         has_thumbnail_type = HAS_THUMBNAIL_TYPE,
-        no_local_parent_directory = no_parent_directory("local"),
-        no_cloud_parent_directory = no_parent_directory("cloud"),
-        no_synced_parent_directory = no_parent_directory("synced"),
+        parent_triggers = parent_triggers(),
+        web_links_index = web_links_index(),
         local_content = content("local"),
         cloud_content = content("cloud"),
         placed = PLACED,
@@ -275,6 +263,34 @@ fn cloud_indexes() -> String {
          CREATE INDEX items_cloud_place ON items(cloud_parent_id, cloud_name) WHERE cloud_parent_id IS NOT NULL;
          CREATE INDEX items_cloud_folded_place ON items(cloud_parent_id, cloud_folded_name) WHERE cloud_parent_id IS NOT NULL;
          CREATE INDEX items_changed_in_cloud ON items(local_item_id) WHERE {CHANGED_IN_CLOUD};"
+    )
+}
+
+/// The index of the web links of a directory of the cloud, which are found by the name the cloud
+/// itself has them under ([`crate::item_store`]'s `list_web_links_by_name_in_cloud`): made with
+/// the schema, and by the migration to version 36 (`old_store`).
+fn web_links_index() -> &'static str {
+    "CREATE INDEX items_web_links ON items(cloud_parent_id) WHERE cloud_web_link_extension IS NOT NULL;"
+}
+
+/// The triggers that ask of a written row's parents what [`parent_triggers`] says.
+const PARENT_TRIGGERS: [&str; 2] = ["items_parent_directory_insert", "items_parent_directory_update"];
+
+/// The two triggers that refuse a row whose local or synced parent is no directory's row, or
+/// whose cloud parent has no row: made with the schema, and anew by the migration to version 36
+/// (`old_store`), before which a cloud parent was a directory too.
+fn parent_triggers() -> String {
+    let no_parent = |side: &str, of: &str| format!("(NEW.{side}_parent_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM items WHERE local_item_id = NEW.{side}_parent_id{of}))");
+    let of_a_directory = format!(" AND kind = '{}'", ItemKind::Directory.as_str());
+    let refused = [no_parent("local", &of_a_directory), no_parent("cloud", ""), no_parent("synced", &of_a_directory)].join(" OR ");
+    let [insert, update] = PARENT_TRIGGERS;
+    format!(
+        "CREATE TRIGGER {insert} BEFORE INSERT ON items
+             WHEN {refused}
+             BEGIN SELECT RAISE(ABORT, 'items: a row''s parent is a row, and here and as agreed on a directory''s'); END;
+         CREATE TRIGGER {update} BEFORE UPDATE OF local_parent_id, cloud_parent_id, synced_parent_id ON items
+             WHEN {refused}
+             BEGIN SELECT RAISE(ABORT, 'items: a row''s parent is a row, and here and as agreed on a directory''s'); END;"
     )
 }
 

@@ -275,7 +275,7 @@ async fn a_content_is_read_with_its_hash_and_a_web_links_is_made_here() {
     let read = drive.read_content(&id("F"), ByteRange { from: 1, end: None }).await.unwrap();
     assert_eq!((read.served_from, read.size, read.content_tag.clone(), read.hash.clone()), (1, Some(3), Some(ContentTag::new("R1")), Some(ContentHash::new("900150983cd24fb0d6963f7d28e17f72"))));
     assert_eq!(read_all(read).await, b"bc");
-    let page = web_link::bytes_of("https://docs.google.com/spreadsheets/d/S/edit");
+    let page = k1drive_cloud::web_link::bytes_of("https://docs.google.com/spreadsheets/d/S/edit");
     let link = drive.read_content(&id("S"), ByteRange { from: 0, end: None }).await.unwrap();
     assert_eq!((link.size, link.hash.clone()), (Some(page.len() as u64), Some(Md5Hasher::of(&page))));
     assert_eq!(read_all(link).await, page);
@@ -328,18 +328,18 @@ async fn a_write_is_refused_when_the_item_is_no_longer_what_the_step_planned_fro
 }
 
 #[tokio::test]
-async fn a_move_sends_a_web_links_name_without_its_extension() {
+async fn a_web_links_move_sends_the_name_as_given_and_answers_the_web_link() {
     let server = MockServer::start().await;
     mount_root(&server).await;
     mount_file(&server, "S", sheet("S")).await;
-    Mock::given(method("PATCH")).and(path("/drive/v3/files/S")).and(query_param("addParents", "P")).and(query_param("removeParents", "ROOT")).and(body_json(json!({ "name": "Budget 2026" })))
-        .respond_with(ok(json!({ "id": "S", "name": "Budget 2026", "mimeType": SHEET, "parents": ["P"], "webViewLink": "https://docs.google.com/spreadsheets/d/S/edit" })))
+    Mock::given(method("PATCH")).and(path("/drive/v3/files/S")).and(query_param("addParents", "P")).and(query_param("removeParents", "ROOT")).and(body_json(json!({ "name": "Budget.gsheet.html" })))
+        .respond_with(ok(json!({ "id": "S", "name": "Budget.gsheet.html", "mimeType": SHEET, "parents": ["P"], "webViewLink": "https://docs.google.com/spreadsheets/d/S/edit" })))
         .mount(&server).await;
     let moved = drive(&server)
-        .move_item(&id("S"), &ItemMove { name: Some("Budget 2026.gsheet.html".into()), parent: Some(id("P")), mtime: None }, &precondition(&sheet("S"), None))
+        .move_item(&id("S"), &ItemMove { name: Some("Budget.gsheet.html".into()), parent: Some(id("P")), mtime: None }, &precondition(&sheet("S"), None))
         .await
         .unwrap();
-    assert_eq!((moved.name.as_str(), moved.web_link_extension.as_deref(), moved.placement), ("Budget 2026", Some(".gsheet.html"), Placement::Placed));
+    assert_eq!((moved.name.as_str(), moved.web_link_extension.as_deref(), moved.placement), ("Budget.gsheet.html", Some(".gsheet.html"), Placement::Placed), "the caller took the extension off, once");
 }
 
 /// An upload into `F` of 6 bytes, opened while `F` is at revision `R1` and its first 3 bytes

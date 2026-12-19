@@ -17,7 +17,6 @@ pub enum SkipReason {
     NameTooLong,
     PersonalVault,
     Shared,
-    OneNote,
     ReservedName,
     Unsupported,
 }
@@ -28,14 +27,13 @@ impl SkipReason {
             SkipReason::NameTooLong => "name-too-long",
             SkipReason::PersonalVault => "personal-vault",
             SkipReason::Shared => "shared",
-            SkipReason::OneNote => "onenote",
             SkipReason::ReservedName => "reserved-name",
             SkipReason::Unsupported => "unsupported",
         }
     }
 
     pub fn parse(value: &str) -> Option<Self> {
-        [Self::NameTooLong, Self::PersonalVault, Self::Shared, Self::OneNote, Self::ReservedName, Self::Unsupported]
+        [Self::NameTooLong, Self::PersonalVault, Self::Shared, Self::ReservedName, Self::Unsupported]
             .into_iter()
             .find(|reason| reason.as_str() == value)
     }

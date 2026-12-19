@@ -14,7 +14,7 @@
 // test: an_id_that_cannot_be_a_file_name_is_not_placed
 // test: a_web_links_name_is_too_long_with_its_extension
 // test: the_root_and_a_removal_are_left_as_the_service_said_them
-// test: a_notebook_the_fake_onedrive_lists_is_not_placed_as_a_onenote_notebook
+// test: a_notebook_the_fake_onedrive_lists_is_one_file_with_what_is_in_it_below
 // test: the_rows_of_items_say_what_the_fake_onedrive_has_after_a_full_listing_and_after_its_changes
 
 

@@ -41,7 +41,8 @@ this computer or frees its space.
 ## Not supported
 
 - Folders other people shared with you, even when added to your files. They are not shown.
-- The Personal Vault and OneNote notebooks. They are not shown.
+- The Personal Vault. It is not shown. A OneNote notebook is a file that opens it in OneNote for
+  the web.
 - Google Drive's shared drives. Google Docs, Sheets and Slides are links that open them in the
   browser.
 - Choosing which folders to sync. Everything is in the folder, and only what you open downloads.

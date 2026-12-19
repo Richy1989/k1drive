@@ -30,7 +30,7 @@ use url::Url;
 
 pub use drive_address::DriveAddress;
 pub use error::{Detail, DriveError, Status};
-pub use item::DriveItem;
+pub use item::{DriveItem, PackageFacet};
 pub use revisions::FileRevision;
 pub use send::RetryPolicy;
 pub use upload::{FragmentOutcome, FRAGMENT_SIZE, FRAGMENT_UNIT};

@@ -106,6 +106,9 @@
 // test: a_record_whose_request_never_left_goes_and_the_step_is_sent_again
 // test: a_directory_of_the_name_that_no_row_is_bound_to_is_adopted_only_when_it_is_empty
 // test: a_move_whose_name_is_taken_answers_the_holder_as_cloud_spells_it
+// test: a_notebooks_move_sends_its_name_without_the_extension
+// test: a_notebooks_move_to_a_taken_name_answers_the_holder_of_the_name_the_cloud_stores
+// test: a_numbered_notebooks_move_into_a_directory_that_holds_its_name_answers_the_holder
 // test: a_move_to_where_the_rows_say_cloud_has_the_item_sends_nothing
 // test: a_step_that_names_an_item_of_another_drive_sends_nothing
 // test: a_step_about_a_drive_the_folder_opened_goes_to_it_and_nothing_moves_across_drives
@@ -123,7 +126,7 @@ use std::sync::Arc;
 
 use k1drive_cloud::transfer_pool::{Class, TransferPool};
 use k1drive_cloud::{CloudDrive, CloudError, CloudItemId, ItemMove, WriteKind, WritePrecondition};
-use k1drive_tree::{ActivityKind, ConfirmedItem, ItemPlace, ItemVersions, LocalItemId, CloudItemReference, CloudStep, RecordedRequest, RequestRecord, RowRefusal, RowRefusalReason, StepCommitOutcome, Store, TemporaryName, TreeError, TreeStore};
+use k1drive_tree::{ActivityKind, ConfirmedItem, Item, ItemPlace, ItemVersions, LocalItemId, CloudItemReference, CloudStep, RecordedRequest, RequestRecord, RowRefusal, RowRefusalReason, StepCommitOutcome, Store, TemporaryName, TreeError, TreeStore};
 
 use crate::cloud_drives::CloudDrives;
 use crate::mount::{ItemContentFiles, LocalContentFile};
@@ -233,6 +236,13 @@ fn describe_written(kind: ActivityKind, path: Option<PathBuf>, former_path: Opti
 fn find_sent_place(item: &ItemVersions, name: &OsStr) -> Option<ItemPlace> {
     let local_place = item.local.as_ref()?.place.as_ref()?;
     Some(ItemPlace { parent_local_item_id: local_place.parent_local_item_id, name: name.to_owned() })
+}
+
+/// The name the cloud is to store for the item of `row` that is named `name` here: a web link's
+/// without the extension the folder shows it with. Pure.
+fn to_stored_name<'a>(row: Option<&Item>, name: &'a str) -> &'a str {
+    let extension = row.and_then(|row| row.cloud_web_link_extension.as_deref());
+    extension.map_or(name, |extension| k1drive_cloud::web_link::strip_extension(name, extension))
 }
 
 /// The refusal for a name another item holds at the place `item` was sent to.
@@ -676,13 +686,15 @@ impl CloudSteps {
     ///
     /// Step memory before the request: the record of the request, and, when `name` is a temporary
     /// name, `remember_temporary_name`. Request: `move_item` with only what differs from where the
-    /// row says the cloud has the item (`item.cloud`'s place): the name when it is not `name`, the
+    /// row says the cloud has the item (`item.cloud`'s place): the name the cloud is to store
+    /// (`to_stored_name`) when that place's is not `name`, the
     /// directory when the row bound to `parent` (`ItemReader::find_bound_item`, in the read before
     /// the request) is not that place's directory. When neither differs nothing is sent — the item
     /// is there already, an answer lost and the rows merged since —: the item is read (`read_item`)
     /// and committed as it is. An item with no guard is `StepFailure::AnswerUnreadable`. Answer:
     /// the item's state as a `ConfirmedItem`: the name the cloud stored. `NameTaken`: `NameTaken`
-    /// with the holder's name as the cloud spells it (`NameHolders::find_holder_name`) and the
+    /// with the holder's name as the cloud spells it (`NameHolders::find_holder_name`, of the
+    /// name sent, or of the one the cloud keeps where none is, `name_in_cloud`) and the
     /// place the step memory names (the directory of the place of `item.local`, under `name`);
     /// `Transient` when nothing holds the name by now. `ItemChanged`: the item is read once
     /// (`LostAnswers::read_request_outcome` with `SentRequest::SendMove`): there already under the
@@ -704,17 +716,19 @@ impl CloudSteps {
         if parent.drive_id != cloud_item.drive_id {
             return StepOutcome::Failed(StepFailure::AnswerUnreadable { detail: format!("item {} is moved into a directory of another drive", item.local_item_id) });
         }
-        let cloud_name = match to_sent_name(name) {
-            Ok(cloud_name) => cloud_name,
+        let name_here = match to_sent_name(name) {
+            Ok(name_here) => name_here,
             Err(refusal) => return StepOutcome::Refused(refusal),
         };
-        let bound = parent.clone();
-        let parent_row = match self.cloud.store.read_items(move |items| Ok(items.find_bound_item(&bound)?.map(|row| row.local_item_id))).await {
-            Ok(parent_row) => parent_row,
+        let (bound, moved_item) = (parent.clone(), item.local_item_id);
+        let read = self.cloud.store.read_items(move |items| Ok((items.find_bound_item(&bound)?.map(|row| row.local_item_id), items.find_item(moved_item)?)));
+        let (parent_row, row) = match read.await {
+            Ok(read) => read,
             Err(error) => return fail_store(error),
         };
         let cloud_place = item.cloud.as_ref().and_then(|cloud| cloud.place.as_ref());
         let is_name_other = cloud_place.is_none_or(|place| place.name != name);
+        let sent_name = is_name_other.then(|| to_stored_name(row.as_ref(), name_here).to_owned());
         let is_directory_other = match (cloud_place, parent_row) {
             (Some(place), Some(parent_row)) => place.parent_local_item_id != parent_row,
             _ => true,
@@ -739,7 +753,7 @@ impl CloudSteps {
                 return outcome;
             }
             let request = SentRequest::SendMove { parent, name };
-            let change = ItemMove { name: is_name_other.then(|| cloud_name.to_owned()), parent: is_directory_other.then(|| parent.item_id.clone()), mtime: None };
+            let change = ItemMove { name: sent_name.clone(), parent: is_directory_other.then(|| parent.item_id.clone()), mtime: None };
             let answered = {
                 let _slot = self.cloud.pool.acquire(Class::Metadata).await;
                 self.cloud.drive_of(&cloud_item).move_item(&cloud_item.item_id, &change, &precondition).await
@@ -751,7 +765,9 @@ impl CloudSteps {
                 },
                 Err(error) => match decide_refusal(&error) {
                     RefusedRequest::NameExists => {
-                        let outcome = match self.name_holders.find_holder_name(parent, name).await {
+                        // A move that sends no name keeps the one the cloud has.
+                        let stored_name = sent_name.map(std::ffi::OsString::from).or_else(|| row.as_ref().and_then(k1drive_tree::name_in_cloud)).unwrap_or_else(|| name.to_owned());
+                        let outcome = match self.name_holders.find_holder_name(parent, &stored_name).await {
                             Ok(Some(holder_name)) => describe_name_taken(item, name, holder_name),
                             Ok(None) => StepOutcome::Refused(StepRefusal::Transient { detail: "nothing holds the name the item is moved to in the cloud any more".to_owned() }),
                             Err(outcome) => outcome,
@@ -769,8 +785,8 @@ impl CloudSteps {
             Ok(None) => return self.refuse_for_certain(item, StepOutcome::Refused(StepRefusal::ItemGone)).await,
             Err(outcome) => return outcome,
         };
-        let (planned, sent_parent, sent_name) = (item.clone(), parent.clone(), name.to_owned());
-        let committed = match self.commit_step(item, move |store| store.item_store().commit_send_move(&planned, &sent_parent, &sent_name, &moved)).await {
+        let (planned, sent_parent, sent_under) = (item.clone(), parent.clone(), name.to_owned());
+        let committed = match self.commit_step(item, move |store| store.item_store().commit_send_move(&planned, &sent_parent, &sent_under, &moved)).await {
             Ok(committed) => committed,
             Err(outcome) => return outcome,
         };

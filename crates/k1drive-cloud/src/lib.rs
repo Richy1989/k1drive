@@ -16,6 +16,7 @@
 //! - [`drive_account`]: who a drive is, and its quota.
 //! - [`item_extras`]: thumbnails, revisions, the channel that says the drive changed.
 //! - [`name_refusal`], [`cloud_error`], [`cloud_capabilities`].
+//! - [`web_link`]: an item with no bytes of its own, shown as an HTML file that opens its page.
 //! - [`cloud_service`]: the services built in, and what a sign-in to each needs.
 //! - [`transfer_pool`]: how many requests an account has in flight.
 //! - [`reachability`]: whether the service answers the account's requests.
@@ -39,6 +40,7 @@ pub mod reachability;
 pub mod timestamps;
 pub mod transfer_pool;
 pub mod upload_part;
+pub mod web_link;
 
 pub use change_feed::{ChangeCursor, ChangeFeedFrom, ChangePage, ChangePageEnd, CloudChange};
 pub use cloud_capabilities::{ByteRanges, CaseOnlyRename, CloudCapabilities, HashKind, NameFold, NameRule, PushChannelOffer, UnfinishedUpload};

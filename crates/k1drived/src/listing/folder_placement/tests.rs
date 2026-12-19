@@ -24,7 +24,7 @@ fn the_folders_reasons_are_added_to_the_services_own() {
         (state("3", "..", Placement::Placed), Placement::Skipped(SkipReason::Unsupported)),
         (state("4", "a.txt", Placement::Placed), Placement::Placed),
         (state("5", "a.txt", Placement::Skipped(SkipReason::Shared)), Placement::Skipped(SkipReason::Shared)),
-        (state("6", ".k1drive-new-1", Placement::Skipped(SkipReason::OneNote)), Placement::Skipped(SkipReason::OneNote)),
+        (state("6", ".k1drive-new-1", Placement::Skipped(SkipReason::PersonalVault)), Placement::Skipped(SkipReason::PersonalVault)),
     ];
     for (state, placement) in cases {
         let id = state.item.item_id.clone();
@@ -67,7 +67,7 @@ mod listed_into_items {
 
     use k1drive_cloud::{ChangeCursor, ChangeFeedFrom, ChangePageEnd, CloudDrive};
     use k1drive_onedrive::OneDrive;
-    use k1drive_tree::{CloudChange, ContentVersion, FolderVisibility, ItemKind, ListedChangeOutcome, ListingUnderWay, Placement, SkipReason, TreeStore};
+    use k1drive_tree::{CloudChange, CloudItemKind, CloudItemState, ContentVersion, FolderVisibility, ItemKind, ListedChangeOutcome, ListingUnderWay, Placement, TreeStore};
 
     use super::{place_in_folder, reference};
     use crate::fake_onedrive::{FakeGraph, FakeItem, ROOT};
@@ -125,15 +125,25 @@ mod listed_into_items {
     }
 
     #[test]
-    fn a_notebook_the_fake_onedrive_lists_is_not_placed_as_a_onenote_notebook() {
+    fn a_notebook_the_fake_onedrive_lists_is_one_file_with_what_is_in_it_below() {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         runtime.block_on(async {
             let graph = FakeGraph::start().await;
             graph.with(|cloud| cloud.add_notebook("N", ROOT, "IT"));
             let page = drive(&graph).read_changes(&ChangeFeedFrom::Beginning).await.unwrap();
-            let notebook = page.changes.into_iter().map(place_in_folder).find(|change| change.item_id().as_str() == "N").unwrap();
-            let CloudChange::Present(state) = notebook else { panic!("not an item the drive has") };
-            assert_eq!((state.name.as_str(), state.parent.map(|parent| parent.item_id), state.placement), ("IT", Some(reference(ROOT).item_id), Placement::Skipped(SkipReason::OneNote)));
+            let changes: Vec<CloudChange> = page.changes.into_iter().map(place_in_folder).collect();
+            let said_of = |id: &str| -> Vec<CloudItemState> {
+                changes.iter().filter(|change| change.item_id().as_str() == id).map(|change| match change {
+                    CloudChange::Present(state) => state.clone(),
+                    other => panic!("{id}: {other:?}"),
+                }).collect()
+            };
+            let [notebook] = &said_of("N")[..] else { panic!("{changes:?}") };
+            assert_eq!((k1drive_tree::name_in_store_of(notebook).to_str(), notebook.kind, notebook.placement), (Some("IT.onenote.html"), CloudItemKind::File, Placement::Placed));
+            for (inside, parent) in [("NS", "N"), ("NG", "N"), ("NGS", "NG"), ("NB", "N"), ("NBS", "NB")] {
+                let [item] = &said_of(inside)[..] else { panic!("{inside}: {changes:?}") };
+                assert_eq!(item.parent.as_ref().map(|at| at.item_id.as_str()), Some(parent), "{inside}");
+            }
         });
     }
 

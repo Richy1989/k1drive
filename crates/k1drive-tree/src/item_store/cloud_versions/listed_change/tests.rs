@@ -1,7 +1,7 @@
-use super::{decide_listed_item, decide_listed_removal, decide_listed_root, is_listed_removal_outdated, is_listed_version_outdated, ListedChangeOutcome, ListedChangeRefusal, ListedItem};
+use super::{decide_listed_item, decide_listed_removal, decide_listed_root, fit_to_kind_of_row, is_listed_removal_outdated, is_listed_version_outdated, ListedChangeOutcome, ListedChangeRefusal, ListedItem};
 use crate::item_store::cloud_versions::listing_under_way::LeftToReadAgain;
 use crate::item_store::tests::{place, reference};
-use crate::model::{ContentPresence, ContentVersion, Item, ItemKind, ItemTag, ItemVersion, LocalItemId, Placement};
+use crate::model::{ContentPresence, ContentVersion, Item, ItemKind, ItemTag, ItemVersion, LocalItemId, Placement, SkipReason};
 
 const ROOT: LocalItemId = LocalItemId::ROOT;
 
@@ -45,6 +45,12 @@ fn removed_directory_row(confirmed_at_count: u64) -> Item {
 /// The row of the root, bound to `R`.
 fn root_row() -> Item {
     Item { local_item_id: ROOT, cloud_item: Some(reference("R")), kind: ItemKind::Directory, local: Some(ItemVersion { place: None, content: None }), cloud: Some(ItemVersion { place: None, content: None }), ..stamped(0, Some("e-R")) }
+}
+
+/// `row`, shown by the folder as the cloud has it.
+fn shown(row: Item) -> Item {
+    let cloud = row.cloud.clone().unwrap();
+    Item { local: Some(cloud.clone()), synced_place: cloud.place, synced_content: cloud.content, ..row }
 }
 
 /// What a listing says of the file `A`: in `parent_id`, under the item tag `item_tag`.
@@ -101,8 +107,9 @@ fn a_listed_removal_is_outdated_for_a_row_stamped_later_that_cloud_has() {
 #[test]
 fn a_listed_item_is_written_outdated_or_refused_by_what_it_says_and_the_rows_it_is_about() {
     use ListedChangeOutcome::{Outdated, Refused, Written};
-    use ListedChangeRefusal::{KindChanged, NoItemId, NoParent, ParentIsFile, PlacedInItself, RootGivenPlace};
-    let (file, directory, root) = (stamped(0, Some("e-1")), directory_row(), root_row());
+    use ListedChangeRefusal::{KindChanged, NoItemId, NoParent, PlacedInItself, RootGivenPlace};
+    let (never_shown, directory, root) = (stamped(0, Some("e-1")), directory_row(), root_row());
+    let file = shown(never_shown.clone());
     let a_directory = ListedItem { kind: ItemKind::Directory, content: None, ..listed_file("A", Some("D"), "e-2") };
     for (what, listed, row, parent_row, outcome) in [
         ("an item the store does not know, in a directory it does not know", listed_file("A", Some("D"), "e-2"), None, None, Written),
@@ -113,22 +120,54 @@ fn a_listed_item_is_written_outdated_or_refused_by_what_it_says_and_the_rows_it_
         ("no parent", listed_file("A", None, "e-2"), Some(&file), None, Refused(NoParent)),
         ("in itself", ListedItem { item_id: "D".to_owned(), ..a_directory.clone() }, Some(&directory), Some(&directory), Refused(PlacedInItself)),
         ("the root given a place", ListedItem { item_id: "R".to_owned(), ..a_directory.clone() }, Some(&root), Some(&directory), Refused(RootGivenPlace)),
-        ("a parent that is a file", listed_file("B", Some("A"), "e-2"), None, Some(&file), Refused(ParentIsFile)),
+        ("in a file: the file's inside", listed_file("B", Some("A"), "e-2"), None, Some(&file), Written),
         ("a file listed as a directory", a_directory.clone(), Some(&file), Some(&directory), Refused(KindChanged)),
-        ("a directory listed as a file", listed_file("D", Some("R"), "e-2"), Some(&directory), Some(&root), Refused(KindChanged)),
+        ("a directory listed as a file", listed_file("D", Some("R"), "e-2"), Some(&shown(directory.clone())), Some(&root), Refused(KindChanged)),
+        ("a file the folder never showed, listed as a directory", a_directory.clone(), Some(&never_shown), Some(&directory), Written),
+        ("a directory the folder never showed, listed as a file", listed_file("D", Some("R"), "e-2"), Some(&directory), Some(&root), Written),
         ("stamped after the fetch began, and another version listed", listed_file("A", Some("D"), "e-0"), Some(&stamped(6, Some("e-1"))), Some(&directory), Outdated),
         ("stamped after the fetch began, and what was confirmed listed", listed_file("A", Some("D"), "e-1"), Some(&stamped(6, Some("e-1"))), Some(&directory), Written),
         ("stamped when the fetch began", listed_file("A", Some("D"), "e-0"), Some(&stamped(5, Some("e-1"))), Some(&directory), Written),
         ("stamped later as removed, and listed", listed_file("A", Some("D"), "e-0"), Some(&stamped(6, None)), Some(&directory), Outdated),
-        ("of another kind and stamped later: the refusal comes first", a_directory, Some(&stamped(6, Some("e-1"))), Some(&directory), Refused(KindChanged)),
+        ("of another kind and stamped later: the refusal comes first", a_directory, Some(&shown(stamped(6, Some("e-1")))), Some(&directory), Refused(KindChanged)),
         ("in a directory whose removal was confirmed after the fetch began", listed_file("A", Some("D"), "e-2"), None, Some(&removed_directory_row(6)), Outdated),
         ("moved into such a directory", listed_file("A", Some("D"), "e-2"), Some(&file), Some(&removed_directory_row(6)), Outdated),
         ("in a directory whose removal was confirmed when the fetch began", listed_file("A", Some("D"), "e-2"), None, Some(&removed_directory_row(5)), Written),
         ("in a directory that was first mentioned, and never stamped", listed_file("A", Some("D"), "e-2"), None, Some(&removed_directory_row(0)), Written),
         ("in a directory stamped later that OneDrive has", listed_file("A", Some("D"), "e-2"), None, Some(&Item { confirmed_at_count: 6, ..directory_row() }), Written),
     ] {
-        assert_eq!(decide_listed_item(&listed, row, parent_row, 5), outcome, "{what}");
+        assert_eq!(decide_listed_item(&listed, row, parent_row, false, 5), outcome, "{what}");
     }
+    let in_it = decide_listed_item(&listed_file("D", Some("R"), "e-2"), Some(&directory), Some(&root), true, 5);
+    assert_eq!(in_it, Refused(KindChanged), "a directory the folder never showed in which something is here or was agreed on");
+}
+
+/// A web link listed of a directory's row is a file where the row takes the listed kind, and
+/// otherwise a directory the folder cannot show, under the name without the extension: a case
+/// each. What is no web link, and what is listed of no row, is as it was listed.
+#[test]
+fn a_web_link_listed_of_a_directory_the_folder_has_is_a_directory_it_cannot_show() {
+    let web_link = |item_id: &str| ListedItem { name: "Notes.onenote.html".into(), web_link_extension: Some(".onenote.html".to_owned()), ..listed_file(item_id, Some("R"), "e-2") };
+    let synced_not_here = Item { local: None, ..shown(directory_row()) };
+    for (what, row, is_parent_here_or_agreed) in [
+        ("shown", shown(directory_row()), false),
+        ("removed here, its removal unsent", synced_not_here, false),
+        ("never shown, with something of the folder's in it", directory_row(), true),
+    ] {
+        let fitted = fit_to_kind_of_row(web_link("D"), Some(&row), is_parent_here_or_agreed);
+        assert_eq!((fitted.kind, fitted.name.to_str(), fitted.placement), (ItemKind::Directory, Some("Notes"), Placement::Skipped(SkipReason::Unsupported)), "{what}");
+        assert_eq!((fitted.content, fitted.mime, fitted.web_link_extension), (None, None, None), "{what}");
+        assert_eq!(fitted.item_tag, Some("e-2".into()), "{what}: the version listed, so that it is not asked for again");
+    }
+    let as_listed = |listed: ListedItem, row: Option<Item>| {
+        let (kind, name, placement) = (listed.kind, listed.name.clone(), listed.placement);
+        let fitted = fit_to_kind_of_row(listed, row.as_ref(), false);
+        (fitted.kind, fitted.name, fitted.placement) == (kind, name, placement)
+    };
+    assert!(as_listed(web_link("D"), Some(directory_row())), "the row takes the kind");
+    assert!(as_listed(web_link("N"), None));
+    assert!(as_listed(web_link("A"), Some(shown(stamped(0, Some("e-1"))))), "a file's row");
+    assert!(as_listed(listed_file("D", Some("R"), "e-2"), Some(shown(directory_row()))), "no web link: refused as before");
 }
 
 /// What becomes of a listing's statement that an item is gone, a case each.

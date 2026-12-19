@@ -4,7 +4,7 @@
 
 use super::unsent_change::{show, store_with_docs};
 use super::*;
-use crate::item_store::tests::listed_drive::{listed_file, listed_gone, reference, write_listing_of_changes};
+use crate::item_store::tests::listed_drive::{listed_file, listed_gone, listed_notebook, reference, write_listing_of_changes};
 use crate::sync_plan::tests::convergence::plan_input::{plan_next_steps, CallerFacts};
 
 /// The steps the plan made now has for `item`, each by its direction and its kind, when
@@ -95,6 +95,36 @@ fn a_taken_name_is_void_once_a_listing_ends_with_no_item_under_the_name() {
     write_listing_of_changes(&mut store, &[listed_file("O", "D", "other", (1, "h-O"), "e-O")]);
     assert_eq!((taken_names(&mut store, docs), kept(&store, file).taken_name), (vec![], None));
     assert_eq!(planned_steps(&mut store, &[], file), ["Cloud(SendNewFile"]);
+}
+
+/// A OneNote notebook holds its own name in the cloud, which no row says, as the folder shows
+/// it under another: the name is taken while the notebook has it, and free once it is renamed.
+#[test]
+fn a_name_taken_by_a_notebook_stays_taken_while_the_notebook_has_it() {
+    let (mut store, docs) = store_with_docs();
+    write_listing_of_changes(&mut store, &[listed_notebook("NB", "D", "Report")]);
+    show(&mut store, "NB");
+    let file = make_file(&mut store, docs, "report");
+    assert_eq!(remember_taken(&mut store, file, &TakenName { place: place(docs, "report"), holder_name: "Report".into() }), StillSaid);
+    write_listing_of_changes(&mut store, &[listed_file("O", "D", "other", (1, "h-O"), "e-O")]);
+    assert_eq!(taken_names(&mut store, docs), [file]);
+    assert_eq!(planned_steps(&mut store, &[], file), ["Folder(RenameToConflictCopy"], "the file steps aside, and is not sent again");
+
+    write_listing_of_changes(&mut store, &[listed_notebook("NB", "D", "Minutes")]);
+    assert_eq!((taken_names(&mut store, docs), kept(&store, file).taken_name), (vec![], None));
+    assert_eq!(planned_steps(&mut store, &[], file), ["Cloud(SendNewFile"]);
+}
+
+/// The name a notebook is shown under is no name of the cloud's: a name an item that no listing
+/// ever named held is free at the listing's end, though a notebook is shown under it.
+#[test]
+fn a_name_a_notebook_is_only_shown_under_is_not_kept_as_taken() {
+    let (mut store, docs) = store_with_docs();
+    write_listing_of_changes(&mut store, &[listed_notebook("NB", "D", "Report")]);
+    let file = make_file(&mut store, docs, "Report.onenote.html");
+    assert_eq!(remember_taken(&mut store, file, &TakenName { place: place(docs, "Report.onenote.html"), holder_name: "Report.onenote.html".into() }), StillSaid);
+    write_listing_of_changes(&mut store, &[listed_file("O", "D", "other", (1, "h-O"), "e-O")]);
+    assert_eq!((taken_names(&mut store, docs), kept(&store, file).taken_name), (vec![], None));
 }
 
 fn left(item_id: &str) -> MismatchedItem {

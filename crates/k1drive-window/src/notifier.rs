@@ -133,7 +133,7 @@ pub fn of_event(event: &Event, service: CloudService) -> Option<Notice> {
             "notInFolder",
             &format!("Name taken in {cloud}"),
             format!(
-                "{name} can't be used here: {cloud} has an item of this name that can't be shown in the folder. {} Rename it in {cloud} to use the name.",
+                "{name} can't be used here: {cloud} has an item of this name, not shown under it in the folder. {} Rename it in {cloud} to use the name.",
                 skip_reason::text(detail)
             ),
             "",

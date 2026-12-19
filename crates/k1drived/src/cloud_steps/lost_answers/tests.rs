@@ -140,6 +140,11 @@ fn a_request_about_an_item_is_told_by_what_the_item_is_now() {
     for (request, item, found, expected) in cases {
         assert_eq!(fate(&request, item, found.as_ref()), expected, "{request:?} {found:?}");
     }
+    // A web link is named by the cloud without the extension the folder shows it under.
+    let link_moved = SentRequest::SendMove { parent: &parent, name: OsStr::new("Plans.onenote.html") };
+    let mut link = file(Some("old"), 5, "e-new", "c", "P2", "Plans");
+    link.web_link_extension = Some(".onenote.html".to_owned());
+    assert_eq!(fate(&link_moved, &planned, Some(&found(link, true, false))), "went through", "a web link");
 }
 
 #[test]
@@ -260,4 +265,29 @@ async fn an_empty_file_found_where_a_session_or_an_opening_is_kept_is_not_the_st
     let (other, place) = (other.local_item_id, ItemPlace { parent_local_item_id: LocalItemId::ROOT, name: "a.txt".into() });
     folder.fixture.write_rows(move |store| store.step_memory().remember_upload_session_opening(other, &place, 1));
     assert_eq!(folder.lost_answers.read_request_outcome(&versions, request).await, Ok(LostAnswerFate::NameHeld { holder_name: "a.txt".into() }));
+}
+
+/// The answer of a directory's removal was lost, and the directory held a OneNote notebook: what
+/// is in the notebook, which the folder never showed, does not keep the removal from being
+/// confirmed, and goes with it.
+#[tokio::test]
+async fn the_settled_removal_of_a_directory_with_a_notebook_in_it_takes_the_notebooks_inside() {
+    let fixture = ItemFixture::new();
+    let docs = fixture.show_cloud_directory("docs").local_item_id;
+    let notebook = fixture.show_cloud_notebook("docs/Notes").local_item_id;
+    for item in [notebook, docs] {
+        fixture.remove_here(item);
+    }
+    let folder = StepsFolder::start(fixture).await;
+    folder.graph.with(|cloud| cloud.trash("docs"));
+    let record = RequestRecord { item: docs, cloud_item: Some(ItemFixture::cloud_reference_of("docs")), request: RecordedRequest::SendDirectoryRemoval, sent_at: 5 };
+    let written = record.clone();
+    folder.fixture.write_rows(move |store| store.step_memory().remember_request_record(&written));
+    assert_eq!(folder.lost_answers.settle_lost_answer(&record).await, Ok(SettledRecord::Settled));
+    assert_eq!(folder.records(), []);
+    for path in ["docs", "docs/Notes", "docs/Notes/Untitled Section.one"] {
+        let item = ItemFixture::cloud_reference_of(path);
+        let row = folder.fixture.read_rows(move |reader| reader.find_bound_item(&item));
+        assert!(row.as_ref().is_none_or(|row| row.cloud.is_none() && row.synced_place.is_none()), "{path}: {row:?}");
+    }
 }

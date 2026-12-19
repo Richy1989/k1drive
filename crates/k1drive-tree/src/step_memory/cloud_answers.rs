@@ -8,14 +8,15 @@
 //! **State owned:** none of its own: the rows of `step_memory` and of
 //! `mismatched_item_removals`, through their modules.
 
-use crate::model::{ContentTag, ItemTag};
 use rusqlite::Connection;
 
 use super::memory_row::{self, read_memory};
 use super::mismatched_item_removals::{find_removal, list_files_of};
 use super::{change_kept_memory, forget_mismatched_item};
-use crate::model::{ItemPlace, LocalItemId, CloudItemReference};
-use crate::TreeError;
+use crate::item_store::list_web_links_by_name_in_cloud;
+use crate::model::{CloudItemReference, ContentTag, ItemPlace, ItemTag, LocalItemId};
+use crate::path_column::path_from;
+use crate::{FoldedName, TreeError};
 
 /// The two triggers that hold "a name found taken is void once the cloud answered again
 /// about that name", whoever writes the row — a listing's page, a full listing's sweep, a
@@ -57,14 +58,25 @@ pub(super) fn taken_name_triggers() -> String {
 /// the cloud has an item under the holder's name, as the cloud compares names, in that
 /// directory: the listing is the cloud's answer about the directory, and the item that held
 /// the name was never listed there, or left before any listing named it. While a listing
-/// is under way nothing is asked: its later pages may still name the holder.
+/// is under way nothing is asked: its later pages may still name the holder. A web link holds
+/// the name the cloud itself has it under, which is not the one its row says
+/// (`list_web_links_by_name_in_cloud`).
 pub(crate) fn forget_taken_names_cloud_lacks(conn: &Connection) -> Result<(), TreeError> {
-    let sql = format!(
-        "UPDATE step_memory SET {} WHERE taken_parent_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM items
-          WHERE cloud_parent_id = step_memory.taken_parent_id AND cloud_folded_name = step_memory.taken_holder_folded_name AND items.local_item_id != step_memory.local_item_id)",
-        memory_row::TAKEN_NAME_CLEARED
-    );
-    conn.prepare_cached(&sql)?.execute([])?;
+    // The items whose taken name no row but a web link's says, with that name: the web links are asked below.
+    let with_no_holder = "SELECT local_item_id, taken_parent_id, taken_holder_name FROM step_memory WHERE taken_parent_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM items
+          WHERE cloud_parent_id = step_memory.taken_parent_id AND cloud_folded_name = step_memory.taken_holder_folded_name AND cloud_web_link_extension IS NULL AND items.local_item_id != step_memory.local_item_id)";
+    let found = {
+        let mut statement = conn.prepare_cached(with_no_holder)?;
+        let found = statement.query_map([], |row| Ok((LocalItemId::new(row.get(0)?), LocalItemId::new(row.get(1)?), path_from(row.get_ref(2)?).into_os_string())))?.collect::<Result<Vec<_>, _>>()?;
+        found
+    };
+    let rule = crate::meta::name_rule(conn)?;
+    for (item, directory, holder_name) in found {
+        let web_links = list_web_links_by_name_in_cloud(conn, directory, &FoldedName::of(&holder_name, rule))?;
+        if web_links.iter().all(|web_link| web_link.local_item_id == item) {
+            conn.prepare_cached(&format!("UPDATE step_memory SET {} WHERE local_item_id = ?1", memory_row::TAKEN_NAME_CLEARED))?.execute([item.as_i64()])?;
+        }
+    }
     Ok(())
 }
 

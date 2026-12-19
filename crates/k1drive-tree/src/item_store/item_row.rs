@@ -18,7 +18,7 @@ use super::item_pins::forget_pins_of_rows;
 use super::refuse;
 use crate::model::{ContentPresence, ContentVersion, DriveId, Item, ItemKind, ItemPlace, ItemVersion, LocalItemId, CloudItemId, CloudItemReference, Placement, PLACED};
 use crate::path_column::{path_from, path_value};
-use crate::duplicate_number::{keep_number, show_with_number};
+use crate::duplicate_number::{keep_number, name_in_cloud, show_with_number};
 use crate::sync_plan::is_same_content_but_for_time;
 use crate::FoldedName;
 use crate::{meta, TreeError};
@@ -475,16 +475,19 @@ fn cloud_columns() -> Vec<String> {
 }
 
 /// What the cloud has of `item` is `cloud` from now on, as the folder shows it
-/// ([`shown_cloud_version`]), with what `facts` says beside it and this placement, and
-/// nothing else of the row is written. `seen_in_full_listing`: the id of the full listing
+/// ([`shown_cloud_version`]), with what `facts` says beside it, this kind and this placement,
+/// and nothing else of the row is written: the kind with the version, as the schema's checks
+/// hold one to the other. `seen_in_full_listing`: the id of the full listing
 /// that says so, when one does; the row keeps what it has otherwise. A name is kept as the
 /// cloud gave it and is not asked to be the name of a directory entry: whether the folder
 /// can show the item is its placement.
-pub(super) fn set_cloud_version(conn: &Connection, item: LocalItemId, cloud: &ItemVersion, facts: CloudVersionFacts<'_>, placement: Placement, seen_in_full_listing: Option<u64>) -> Result<(), TreeError> {
+pub(super) fn set_cloud_version(conn: &Connection, item: LocalItemId, kind: ItemKind, cloud: &ItemVersion, facts: CloudVersionFacts<'_>, placement: Placement, seen_in_full_listing: Option<u64>) -> Result<(), TreeError> {
     let mut values = cloud_values(Some(cloud), facts, meta::name_rule(conn)?);
     let mut sets: Vec<String> = cloud_columns().iter().enumerate().map(|(n, column)| format!("{column} = ?{}", n + 1)).collect();
     values.push(crate::model::encode_placement(placement).into());
     sets.push(format!("placement = ?{}", values.len()));
+    values.push(kind.as_str().to_owned().into());
+    sets.push(format!("kind = ?{}", values.len()));
     values.push(seen_in_full_listing.map(|count| count as i64).into());
     sets.push(format!("seen_in_full_listing = COALESCE(?{}, seen_in_full_listing)", values.len()));
     values.push(item.as_i64().into());
@@ -557,6 +560,29 @@ pub(super) fn list_unsent(conn: &Connection, after: Option<u64>, limit: usize) -
     Ok(items)
 }
 
+/// The web links the cloud has in `directory` under `name`, as it compares names, by local item
+/// id: by the name the cloud itself has each under ([`name_in_cloud`]), which is not the one
+/// the folder shows it under. None where names are not unique in the cloud: nothing holds a
+/// name there. One read of the index `items_web_links`.
+pub(crate) fn list_web_links_by_name_in_cloud(conn: &Connection, directory: LocalItemId, name: &FoldedName) -> Result<Vec<Item>, TreeError> {
+    let rule = meta::name_rule(conn)?;
+    if rule == NameRule::NotUnique {
+        return Ok(Vec::new());
+    }
+    let sql = format!("SELECT {ITEM_COLUMNS} FROM items INDEXED BY items_web_links WHERE cloud_parent_id = ?1 AND cloud_web_link_extension IS NOT NULL ORDER BY local_item_id");
+    let mut statement = conn.prepare_cached(&sql)?;
+    let mut web_links = statement.query_map([directory.as_i64()], item_from)?.collect::<Result<Vec<_>, _>>()?;
+    web_links.retain(|row| name_in_cloud(row).is_some_and(|held| FoldedName::of(&held, rule) == *name));
+    Ok(web_links)
+}
+
+/// Whether a row has `item` as its local or its synced parent: the folder shows something in it,
+/// or something was agreed to be in it. Two reads by the indexes of those places.
+pub(super) fn is_parent_here_or_agreed(conn: &Connection, item: LocalItemId) -> Result<bool, TreeError> {
+    let is_parent = "SELECT 1 FROM items INDEXED BY items_local_place WHERE local_parent_id = ?1 UNION ALL SELECT 1 FROM items INDEXED BY items_synced_place WHERE synced_parent_id = ?1 LIMIT 1";
+    Ok(conn.prepare_cached(is_parent)?.exists([item.as_i64()])?)
+}
+
 /// Every item the cloud has in `directory` and below it, as the rows say ([`BELOW_IN_CLOUD`]).
 pub(super) fn list_below_in_cloud(conn: &Connection, directory: LocalItemId) -> Result<Vec<Item>, TreeError> {
     let sql = format!("SELECT {ITEM_COLUMNS} FROM items WHERE local_item_id IN ({BELOW_IN_CLOUD})");
@@ -616,12 +642,14 @@ pub(super) fn clear_cloud_versions_below(conn: &Connection, directory: LocalItem
     Ok(())
 }
 
-/// The cloud confirmed the removal of `directory` to a step, as the confirmation of the count
-/// `count`: all the rows say the cloud has in it and below it has no cloud version and
-/// nothing agreed on from now on, and the stamp `count`, so that a page fetched before the
-/// removal does not bring any of it back. One statement, whatever is below.
+/// The cloud confirmed the removal of `directory`, or of a file, to a step, as the confirmation
+/// of the count `count`: all the rows say the cloud has in it and below it has no cloud version
+/// and nothing agreed on from now on, and the stamp `count`, so that a page fetched before the
+/// removal does not bring any of it back. One statement, whatever is below. An item the folder
+/// shows all the same — the cloud moved it into a file's inside, and it has not left the folder
+/// yet — keeps what was agreed on: it is one the cloud removed, which the plan decides.
 pub(super) fn confirm_removal_below(conn: &Connection, directory: LocalItemId, count: u64) -> Result<(), TreeError> {
-    let synced = ["parent_id", "name", "size", "mtime", "mtime_nsec", "hash", "content_tag", "change_count"].map(|column| format!("synced_{column} = NULL")).join(", ");
+    let synced = ["parent_id", "name", "size", "mtime", "mtime_nsec", "hash", "content_tag", "change_count"].map(|column| format!("synced_{column} = CASE WHEN local_parent_id IS NULL THEN NULL ELSE synced_{column} END")).join(", ");
     let sql = format!("{}, {synced}, confirmed_at_count = ?2 WHERE local_item_id IN ({BELOW_IN_CLOUD})", clear_cloud_version_sql(""));
     forget_pins_of_rows(conn, &format!("WHERE local_item_id IN ({BELOW_IN_CLOUD})"), [directory.as_i64()])?;
     conn.prepare_cached(&sql)?.execute([directory.as_i64(), count as i64])?;

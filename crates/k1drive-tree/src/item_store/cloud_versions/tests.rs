@@ -3,7 +3,8 @@ use std::collections::BTreeMap;
 use super::{ListedChangeOutcome, ListedChangeRefusal, ListedPageOutcome, ListingId, ListingKind, ListingUnderWay};
 use crate::item_store::item_row::write_item;
 use crate::item_store::tests::{is_refused, is_refused_by_schema, item, make_directory, make_file, place, reference, synced};
-use crate::item_store::tests::listed_drive::{listed_directory, listed_gone, listed_root, listed_state};
+use crate::item_store::tests::listed_drive::{listed_directory, listed_gone, listed_notebook, listed_root, listed_state};
+use crate::item_store::tests::shown_items::show;
 use crate::model::{ChangeCursor, ChangePageEnd, CloudChange, CloudContent, CloudItemId, CloudItemState, ContentPresence, ContentVersion, FolderVisibility, Item, ItemKind, ItemVersion, LocalItemId, LocalVersionChange, Placement, SkipReason};
 use crate::{ConfirmedCloudVersion, TreeStore};
 
@@ -203,11 +204,11 @@ fn the_schema_refuses_an_cloud_version_that_contradicts_its_row() {
     }
 }
 
-/// An item's parent exists and is a directory on the cloud side too: the schema refuses
-/// a row made with, or moved to, a parent there that has no row or is a file, and refuses
-/// to delete a row another names as its parent there.
+/// An item's parent has a row on the cloud side too, a directory's or a file's, whose inside
+/// the item then is: the schema refuses a row made with, or moved to, a parent there that has
+/// no row, and refuses to delete a row another names as its parent there.
 #[test]
-fn the_schema_refuses_an_cloud_parent_that_has_no_row_or_is_a_file_and_keeps_one_that_is_named() {
+fn the_schema_refuses_an_cloud_parent_that_has_no_row_and_keeps_one_that_is_named() {
     let store = TreeStore::in_memory().unwrap();
     store
         .bench_sql(
@@ -215,16 +216,16 @@ fn the_schema_refuses_an_cloud_parent_that_has_no_row_or_is_a_file_and_keeps_one
              INSERT INTO items (local_item_id, kind, cloud_drive_id, cloud_item_id, cloud_parent_id, cloud_name, cloud_folded_name, cloud_size) VALUES (6, 'file', 'd1', 'F', 5, 'file', 'file', 3);",
         )
         .unwrap();
+    store.bench_sql("INSERT INTO items (local_item_id, kind, cloud_drive_id, cloud_item_id, cloud_parent_id, cloud_name, cloud_folded_name) VALUES (7, 'directory', 'd1', 'B', 6, 'x', 'x');").unwrap();
     for (what, sql) in [
         ("made in a directory that has no row", "INSERT INTO items (kind, cloud_drive_id, cloud_item_id, cloud_parent_id, cloud_name, cloud_folded_name) VALUES ('directory', 'd1', 'B', 99, 'x', 'x')"),
-        ("made in a file", "INSERT INTO items (kind, cloud_drive_id, cloud_item_id, cloud_parent_id, cloud_name, cloud_folded_name) VALUES ('directory', 'd1', 'B', 6, 'x', 'x')"),
         ("moved into a directory that has no row", "UPDATE items SET cloud_parent_id = 99 WHERE local_item_id = 6"),
-        ("moved into a file", "UPDATE items SET cloud_parent_id = 6 WHERE local_item_id = 5"),
-        ("a parent deleted from over its child", "DELETE FROM items WHERE local_item_id = 5"),
+        ("a directory deleted from over its child", "DELETE FROM items WHERE local_item_id = 5"),
+        ("a file deleted from over its inside", "DELETE FROM items WHERE local_item_id = 6"),
     ] {
         assert!(is_refused_by_schema(store.bench_sql(sql)), "{what}");
     }
-    store.bench_sql("DELETE FROM items WHERE local_item_id = 6; DELETE FROM items WHERE local_item_id = 5;").unwrap();
+    store.bench_sql("DELETE FROM items WHERE local_item_id = 7; DELETE FROM items WHERE local_item_id = 6; DELETE FROM items WHERE local_item_id = 5;").unwrap();
 }
 
 /// The root's item is row 1: the root a listing gives is bound to it, has no place and has
@@ -375,6 +376,77 @@ fn a_parent_named_before_it_arrives_gets_its_row_at_its_first_mention() {
     assert_eq!((cloud_place(&mut store, "C"), cloud_place(&mut store, "N"), cloud_place(&mut store, "M")), (Some(place(n, "c")), Some(place(m, "N")), Some(place(ROOT, "M"))));
 }
 
+/// What a page says is in a OneNote notebook, at any depth, has the notebook's row above it,
+/// whichever is named first, in one page or in two: a file, also when its row was made at the
+/// first mention of a parent. The folder shows the file and none of its inside, and all of it
+/// is gone with the notebook, also when the listing names the notebook alone.
+#[test]
+fn what_a_listing_says_is_in_a_notebook_is_below_its_file_whichever_is_named_first() {
+    let [notebook, section, group, inner] = [listed_notebook("NB", "R", "Notes"), file("S", "NB", "Untitled Section.one", "1"), directory("G", "NB", "Group"), file("GS", "G", "Inside.one", "1")];
+    let whole = [notebook.clone(), section.clone(), group.clone(), inner.clone()];
+    let mut turned = whole.clone();
+    turned.reverse();
+    let mut said = Vec::new();
+    for pages in [vec![whole.to_vec()], vec![turned.to_vec()], vec![vec![inner, section], vec![group, notebook]]] {
+        let mut store = listed_store();
+        for page in &pages {
+            let fetch_began_at_count = count(&mut store);
+            let outcome = write_page(&mut store, page, fetch_began_at_count, &next_link("next"));
+            assert!(outcome.changes.iter().all(|change| *change == ListedChangeOutcome::Written), "{outcome:?}");
+        }
+        let (notebook, group) = (listed(&mut store, "NB"), listed(&mut store, "G").local_item_id);
+        assert_eq!((notebook.kind, notebook.cloud_web_link_extension.as_deref(), notebook.placement), (ItemKind::File, Some(".onenote.html"), Placement::Placed));
+        assert_eq!(notebook.cloud.unwrap().place, Some(place(ROOT, "Notes.onenote.html")));
+        assert_eq!((cloud_place(&mut store, "S"), cloud_place(&mut store, "GS")), (Some(place(notebook.local_item_id, "Untitled Section.one")), Some(place(group, "Inside.one"))));
+        let visibility = |store: &mut TreeStore, id: &str| {
+            let item = listed(store, id).local_item_id;
+            store.item_store().find_folder_visibility(item).unwrap()
+        };
+        assert_eq!(visibility(&mut store, "NB"), FolderVisibility::CanBeShown);
+        for inside in ["S", "G", "GS"] {
+            assert_eq!(visibility(&mut store, inside), FolderVisibility::CannotBeShown, "{inside}");
+        }
+        said.push(cloud_side(&mut store));
+
+        write(&mut store, &[gone("NB")]);
+        for id in ["NB", "S", "G", "GS"] {
+            assert_eq!(bound(&mut store, id), None, "{id}");
+        }
+    }
+    assert!(said.iter().all(|one| *one == said[0]), "{said:?}");
+}
+
+/// An item of which the folder has nothing takes the kind a listing says: the cloud made a
+/// notebook of a directory, or a directory of a notebook. One the folder shows keeps it: a
+/// directory listed as a notebook is one the folder cannot show from then on, and a full
+/// listing ends with it seen, so that it is not asked for again without end; a notebook
+/// listed as a directory is refused.
+#[test]
+fn an_item_the_folder_has_nothing_of_takes_the_kind_a_listing_says() {
+    let mut store = listed_store();
+    write(&mut store, &[directory("D", "R", "Notes"), file("S", "D", "s.one", "1"), listed_notebook("N", "R", "Plans")]);
+    let before = ["D", "N"].map(|id| listed(&mut store, id).local_item_id);
+    write(&mut store, &[listed_notebook("D", "R", "Notes"), directory("N", "R", "Plans")]);
+    let (was_directory, was_notebook) = (listed(&mut store, "D"), listed(&mut store, "N"));
+    assert_eq!([was_directory.local_item_id, was_notebook.local_item_id], before, "each keeps its row");
+    assert_eq!((was_directory.kind, was_directory.cloud.unwrap().place), (ItemKind::File, Some(place(ROOT, "Notes.onenote.html"))));
+    assert_eq!((was_notebook.kind, was_notebook.cloud, was_notebook.cloud_web_link_extension), (ItemKind::Directory, version(ROOT, "Plans", None), None));
+
+    let mut store = listed_store();
+    write(&mut store, &[directory("D", "R", "Notes"), file("S", "D", "s.one", "1"), listed_notebook("N", "R", "Plans")]);
+    for id in ["D", "S", "N"] {
+        show(&mut store, id);
+    }
+    write_fetched_at(&mut store, &[], 0, &up_to_date("link"));
+    let shown = listed(&mut store, "D").local_item_id;
+    let fetch_began_at_count = begin_full_listing(&mut store);
+    let outcome = write_page(&mut store, &[root(), listed_notebook("D", "R", "Notes"), file("S", "D", "s.one", "1"), directory("N", "R", "Plans")], fetch_began_at_count, &up_to_date("link-2"));
+    assert_eq!(outcome.changes, [ListedChangeOutcome::Written, ListedChangeOutcome::Written, ListedChangeOutcome::Written, ListedChangeOutcome::Refused(ListedChangeRefusal::KindChanged)]);
+    let kept = listed(&mut store, "D");
+    assert_eq!((kept.kind, kept.placement, kept.cloud, kept.cloud_web_link_extension), (ItemKind::Directory, Placement::Skipped(SkipReason::Unsupported), version(ROOT, "Notes", None), None));
+    assert_eq!(store.item_store().find_folder_visibility(shown).unwrap(), FolderVisibility::CannotBeShown, "the plan takes it off the folder");
+}
+
 /// Nothing of a row is touched but what is the cloud's: the local version, the synced place
 /// and content, whether the content is on disk and what it was before a write stay as they
 /// were through a listed change and a listed removal.
@@ -488,9 +560,9 @@ fn the_last_change_of_an_item_in_a_page_counts() {
 }
 
 /// What becomes of each change is answered, in the order they were given: written, or
-/// refused with its reason, and the rest of the page is written. The kind of a bound item
-/// never changes: a listing that says otherwise is refused for that item; so is an item
-/// whose parent is a file, is itself or is not said, one with no id, and the root given a
+/// refused with its reason, and the rest of the page is written. The kind of an item the
+/// folder shows never changes: a listing that says otherwise is refused for that item; so is
+/// an item whose parent is itself or is not said, one with no id, and the root given a
 /// place or listed gone. Of several changes of one item the last counts, and each has its
 /// outcome. No row is made for an item that is refused, nor for its parent.
 #[test]
@@ -498,6 +570,8 @@ fn each_change_is_answered_written_or_refused_with_its_reason_and_a_refused_one_
     use ListedChangeOutcome::{Refused, Written};
     let mut store = listed_store();
     write(&mut store, &[directory("D", "R", "D"), file("A", "R", "a", "1")]);
+    show(&mut store, "D");
+    show(&mut store, "A");
     let mut expected = cloud_side(&mut store);
     let rows_made_so_far = every_row(&mut store).last().unwrap().local_item_id.as_i64();
     let CloudChange::Present(orphan) = file("N", "R", "no-parent", "1") else { unreachable!() };
@@ -507,7 +581,6 @@ fn each_change_is_answered_written_or_refused_with_its_reason_and_a_refused_one_
         &[
             file("D", "R", "D", "1"),
             directory("A", "R", "a"),
-            file("X", "A", "in-a-file", "1"),
             CloudChange::Present(CloudItemState { parent: None, ..orphan.clone() }),
             CloudChange::Present(CloudItemState { parent: Some(crate::item_store::tests::listed_drive::reference("")), ..orphan }),
             file("S", "S", "in-itself", "1"),
@@ -527,7 +600,6 @@ fn each_change_is_answered_written_or_refused_with_its_reason_and_a_refused_one_
         [
             Refused(ListedChangeRefusal::KindChanged),
             Refused(ListedChangeRefusal::KindChanged),
-            Refused(ListedChangeRefusal::ParentIsFile),
             Refused(ListedChangeRefusal::NoParent),
             Refused(ListedChangeRefusal::NoParent),
             Refused(ListedChangeRefusal::PlacedInItself),

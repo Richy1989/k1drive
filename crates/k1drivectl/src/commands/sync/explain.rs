@@ -138,11 +138,9 @@ pub(super) async fn fail_if_holders_unhealthy(folders: &Folders, paths: &[String
     Ok(())
 }
 
-/// `path` as the daemon takes it: absolute. The directory the name is in is resolved; the
-/// name itself is not, so that a symbolic link given as the last component reaches the
-/// daemon as the link. The daemon opens every path it is handed with `O_NOFOLLOW` and
-/// refuses a link as a folder to register; resolved here, `sync register <link>` would
-/// register the link's target instead.
+/// `path` as the daemon takes it: absolute, and there. The directory the name is in is
+/// resolved; the name itself is not, so that a symbolic link given as the last component
+/// reaches the daemon as the link, which the daemon opens with `O_NOFOLLOW`.
 pub(super) fn absolute_str(path: &str) -> anyhow::Result<String> {
     let given = std::path::Path::new(path);
     std::fs::symlink_metadata(given).with_context(|| no_such_path_text(path))?;
@@ -153,6 +151,30 @@ pub(super) fn absolute_str(path: &str) -> anyhow::Result<String> {
         }
         // `/`, `.`, `..` and the like: no last name to keep.
         _ => std::fs::canonicalize(given).with_context(|| no_such_path_text(path))?,
+    };
+    absolute.to_str().map(str::to_owned).context(NOT_UTF8_PATH)
+}
+
+/// `path` as `sync register` hands it to the daemon: absolute, and nothing looked at of the
+/// folder itself, since whether it can be the account's folder, there at all included, is
+/// the daemon's to say (`docs/design/accounts.md` §7.1). The directory the name is in is
+/// resolved when it is there, as [`absolute_str`] resolves it: a symbolic link given as the
+/// last component reaches the daemon as the link, which it refuses as a folder; resolved
+/// here, `sync register <link>` would register the link's target instead. With no such
+/// directory, the path is made absolute against the working directory by its letters.
+pub(super) fn folder_path_str(path: &str) -> anyhow::Result<String> {
+    let given = std::path::Path::new(path);
+    let resolved = match (given.parent(), given.file_name()) {
+        (Some(parent), Some(name)) => {
+            let parent = if parent.as_os_str().is_empty() { std::path::Path::new(".") } else { parent };
+            std::fs::canonicalize(parent).ok().map(|parent| parent.join(name))
+        }
+        // `/`, `.`, `..` and the like: no last name to keep.
+        _ => std::fs::canonicalize(given).ok(),
+    };
+    let absolute = match resolved {
+        Some(resolved) => resolved,
+        None => std::path::absolute(given).with_context(|| no_such_path_text(path))?,
     };
     absolute.to_str().map(str::to_owned).context(NOT_UTF8_PATH)
 }

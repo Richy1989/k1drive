@@ -70,6 +70,21 @@ async fn binary_register_of_a_non_empty_folder_says_to_choose_an_empty_one() {
     assert!(!told.contains("another OneDrive account"), "{told}");
 }
 
+/// A folder forgotten with files in it is the user's plain files: it carries one of our root
+/// ids (`user.k1drive.root`), and a registration takes it only empty, as any other folder.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn binary_register_of_a_forgotten_folder_with_files_says_to_choose_an_empty_one() {
+    // Refused before anything is mounted.
+    let (f, _graph) = harness_onedrive().await;
+    let root = f.dir.path().join("Forgotten");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(root.join("downloaded.txt"), b"x").unwrap();
+    xattr::set(&root, "user.k1drive.root", b"1c2e4f5a-0b3c-4d5e-8f60-71829a3b4c5d").unwrap();
+
+    let told = refused(f._bus.address(), &["sync", "register", root.to_str().unwrap()]);
+    assert!(told.contains(root.to_str().unwrap()) && told.contains("choose an empty folder"), "{told}");
+}
+
 /// A folder with files in it that carries another drive (`user.k1drive.drive`) is
 /// refused `ForeignFolder`, and said to be another account's, with the way back for this
 /// account's own earlier folder: signing in first.

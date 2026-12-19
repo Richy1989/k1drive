@@ -94,7 +94,8 @@ pub enum SyncError {
     /// is that cause alone; the clients put their own sentence in front of it.
     #[error("{0}")]
     Unreachable(String),
-    /// An argument no value of which makes sense (`SetIgnorePatterns`).
+    /// An argument no value of which makes sense (`SetIgnorePatterns`, a folder to register
+    /// whose path does not start at `/`).
     #[error("{0}")]
     InvalidArgs(String),
     /// `config.toml` could not be read or written.
@@ -134,7 +135,7 @@ pub enum SyncError {
 impl From<RegisterError> for SyncError {
     fn from(e: RegisterError) -> Self {
         match e {
-            RegisterError::NotADirectory => SyncError::Unsupported { path: None, why: e.to_string() },
+            RegisterError::NotADirectory | RegisterError::Missing => SyncError::Unsupported { path: None, why: e.to_string() },
             RegisterError::NotEmpty => SyncError::NotEmpty,
             // One name on the bus for both, as before the two were told apart.
             RegisterError::Unsupported { path, why } => SyncError::Unsupported { path: Some(path.display().to_string()), why },

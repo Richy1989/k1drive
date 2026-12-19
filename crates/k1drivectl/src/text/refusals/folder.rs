@@ -192,11 +192,10 @@ fn shared(told: &Told<'_>, refusal: &Refusal) -> String {
              account list` shows the accounts there are"
             .to_owned(),
         // `docs/design/accounts.md` §6.3: the folders of two accounts never nest. The daemon's
-        // message names the other account.
+        // message names the other account. "Used by another account", as the window says it.
         Refusal::Overlaps => format!(
-            "{path} cannot be this account's folder: {detail}. The folders of two accounts cannot \
-             be one inside the other: choose a folder outside every other account's folder \
-             (`k1drivectl account list` shows them)"
+            "{path} is used by another account: {detail}. Choose a folder outside every other \
+             account's folder (`k1drivectl account list` shows them)"
         ),
         Refusal::NoConflict => format!(
             "{path} is not in the list of conflicts, so there was nothing to dismiss. `{prefix} \

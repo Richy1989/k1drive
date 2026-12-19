@@ -107,7 +107,8 @@ pub enum Refusal {
     Paused,
     /// OneDrive asked the account to wait; the message says how long.
     Throttled,
-    /// The bus's `InvalidArgs`: a label, a client ID, a tenant, a mode or a choice that is not one.
+    /// The bus's `InvalidArgs`: a label, a client ID, a tenant, a mode or a choice that is not one,
+    /// or a folder's path that is not a full one.
     InvalidArgs,
     /// The bus's `Failed`: what the accounts and `config.toml` refuse with no name of
     /// their own.

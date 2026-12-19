@@ -9,7 +9,7 @@ use crate::account_record::{
     WAITING_FOR_SECRET_SERVICE,
 };
 use crate::account_status::plural;
-use crate::app_registration::{self, own_registration_hint};
+use crate::app_registration;
 use crate::{folder_text, AccountSettingsData, AppSettingsData, SignInData};
 
 /// The whole app's own settings, kept by the window.
@@ -56,10 +56,9 @@ pub fn account_settings(list: &AccountList, record: Option<&AccountRecord>, home
     } else {
         format!("What you add, change, rename, move or delete in the folder is uploaded to {cloud} and shows on your other devices.")
     };
-    let mode_line = if !(toward_two_way || toward_read_only) {
+    // While a switch to two-way waits in the browser, the card over the window says so.
+    let mode_line = if !(toward_two_way || toward_read_only) || record.mode_sign_in_pending() {
         String::new()
-    } else if record.mode_sign_in_pending() {
-        "Waiting for you to allow K1Drive to change your files in your browser…".to_owned()
     } else if toward_two_way {
         "Starting the sign-in…".to_owned()
     } else if account.read_only_wanted {
@@ -107,15 +106,10 @@ pub fn account_settings(list: &AccountList, record: Option<&AccountRecord>, home
         }
         .into(),
         allow_all_files_enabled: !changing_registration && !toward_two_way && !toward_read_only,
-        all_files_sign_in_pending: record.all_files_sign_in_pending(),
-        registration_sign_in_pending: record.registration_sign_in_pending(),
-        registration_hint: if record.changing_to_own_registration() { own_registration_hint(account.service) } else { String::new() }.into(),
         two_way: shown,
         two_way_description: two_way_description.into(),
         two_way_enabled: signed_in && !toward_two_way && !toward_read_only && !changing_registration,
         mode_line: mode_line.into(),
-        mode_sign_in_pending: record.mode_sign_in_pending(),
-        copy_link_enabled: !record.sign_in_url.is_empty(),
         read_only_pending: account.read_only_wanted,
         read_only_buttons_enabled: record.switching_to.is_empty() && !changing_registration,
         folder_text: folder_text::text(&folder.path, home).into(),
@@ -162,17 +156,10 @@ pub fn app_settings(list: &AccountList, desktop: &DesktopSettings) -> AppSetting
 
 /// The page that adds an account.
 pub fn sign_in(list: &AccountList) -> SignInData {
-    let no_browser = "If no browser opened, copy the link and open it in one.";
     SignInData {
         intro: list.records().is_empty() && list.adding.is_none(),
         add_error: list.failed_sign_in.as_ref().map(|failed| failed.why.as_str()).unwrap_or_default().into(),
         adding: list.adding.is_some(),
-        wait_description: match &list.adding {
-            Some(wait) if wait.own_application() => format!("{no_browser} {}", own_registration_hint(wait.request.service)),
-            _ => no_browser.to_owned(),
-        }
-        .into(),
-        copy_link_enabled: list.adding.as_ref().is_some_and(|wait| !wait.url.is_empty()),
     }
 }
 

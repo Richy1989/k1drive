@@ -90,7 +90,11 @@ async fn a_folder_served_through_fuse_is_driven_from_the_command_line() {
     assert_eq!(std::fs::write(root.join("new.txt"), b"x").unwrap_err().raw_os_error(), Some(libc::EROFS));
 
     // Forgotten: the mount goes, and the folder holds what was downloaded, which is nothing.
-    let forgotten = run(addr, &["sync", "forget"]);
+    // Asked while the folder is here, also with nothing unsent: with no terminal to ask on,
+    // only `--yes` goes on.
+    let asked = run(addr, &["sync", "forget"]);
+    assert!(!asked.status.success() && String::from_utf8_lossy(&asked.stderr).contains("--yes"), "{asked:?}");
+    let forgotten = run(addr, &["sync", "forget", "--yes"]);
     assert!(forgotten.status.success(), "{forgotten:?}");
     let mounts = std::fs::read_to_string("/proc/self/mounts").unwrap();
     assert!(!mounts.contains(root.to_str().unwrap()), "{mounts}");

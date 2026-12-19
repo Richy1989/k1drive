@@ -12,7 +12,7 @@ import { PageHeader } from "page_header.slint";
 import { StatusPage } from "status.slint";
 import { IssuesPage } from "issues.slint";
 import { AccountSettingsPage, SettingsPage, SignInPage } from "settings.slint";
-import { AppRegistrationDialog, FolderDialogSmoke, GoogleRegistrationDialog, ModeChoiceDialog, PromptDialog, RenameDialog, ServiceLogDialog, TypedFolderDialog } from "dialogs.slint";
+import { AppRegistrationDialog, FolderDialogSmoke, GoogleRegistrationDialog, ModeChoiceDialog, PromptDialog, RenameDialog, ServiceLogDialog, SignInWaitDialog, TypedFolderDialog } from "dialogs.slint";
 
 export { K, Icons, Store, AccountSummary, QuotaLevel, WindowData, CardData, HistoryRow, ServiceData, StatusData, ReasonRow, FileRow, PerFileRow, ConflictRow, IssuesData, AccountSettingsData, AppSettingsData, SignInData, RegistrationCheck }
 
@@ -285,4 +285,5 @@ export component MainWindow inherits Window {
             Store.close-dialog();
         }
     }
+    if Store.window.dialog == "signInWait": SignInWaitDialog { }
 }

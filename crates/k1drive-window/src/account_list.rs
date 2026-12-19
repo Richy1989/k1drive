@@ -448,12 +448,6 @@ impl AccountList {
         self.step(step)
     }
 
-    pub fn clear_failed_sign_in(&mut self) {
-        if self.adding.is_none() {
-            self.failed_sign_in = None;
-        }
-    }
-
     /// Disconnects the account at `path`: one removal at a time.
     pub fn remove(&mut self, path: &OwnedObjectPath) -> ListEffects {
         if self.removing.is_some() {

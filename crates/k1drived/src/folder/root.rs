@@ -39,10 +39,25 @@ pub(crate) struct SyncRoot {
     pub(crate) root_id: String,
 }
 
+/// How a folder is taken as a sync root: as an account's new folder, or as the folder
+/// `config.toml` records (`docs/design/accounts.md` §7.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RootCheck {
+    /// `Folder.Register`: an empty directory, probed, whatever root id it carries. A folder
+    /// forgotten with files in it is not taken back.
+    New,
+    /// A bring-up of the folder `config.toml` records: one that carries one of our root ids
+    /// is taken as it is, full of its files, and not probed again.
+    Recorded,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum RegisterError {
     #[error("not a directory")]
     NotADirectory,
+    /// Nothing is at the path.
+    #[error("no such folder")]
+    Missing,
     #[error("the folder must be empty")]
     NotEmpty,
     /// The folder at `path` cannot be a sync root: its filesystem lacks something a sync
@@ -88,6 +103,7 @@ fn not_a_directory(path: &Path) -> RegisterError {
             path: path.to_path_buf(),
             why: "a sync root must be a real directory, not a symbolic link".to_owned(),
         },
+        Err(e) if e.kind() == io::ErrorKind::NotFound => RegisterError::Missing,
         _ => RegisterError::NotADirectory,
     }
 }
@@ -97,9 +113,9 @@ fn not_a_directory(path: &Path) -> RegisterError {
 /// The write probe (`probe_dir`, `k1drive_fs::probe`) runs *here* and
 /// nowhere else.
 #[cfg(test)]
-pub(crate) fn check_root_candidate(path: &Path) -> Result<(), RegisterError> {
+pub(crate) fn check_root_candidate(path: &Path, check: RootCheck) -> Result<(), RegisterError> {
     let dir = open_root_dir(path)?;
-    check_root_dir(&dir, path)
+    check_root_dir(&dir, path, check)
 }
 
 /// The same checks, on a directory that is already open. The probe's own
@@ -107,19 +123,18 @@ pub(crate) fn check_root_candidate(path: &Path) -> Result<(), RegisterError> {
 /// person who typed a folder name, so the message is rebuilt around the path
 /// they actually gave.
 ///
-/// # Empty is required only for *first* registration
+/// # Empty is required of a registration, never of a bring-up
 ///
-/// A folder that already carries a valid `user.k1drive.root` is not a
-/// candidate being registered for the first time — it is a root the daemon
-/// (this run or a previous one) already claimed, and re-registering it is
-/// what a start does. Such a folder is *expected* to be full: downloaded
-/// files, the user's own, subdirectories. Refusing
-/// it as `NotEmpty` — the same refusal a stranger's populated folder gets —
-/// would make every restart unregister every root the moment anything had
-/// been written into it, which is always, immediately after the first
-/// registration. The empty check below therefore only runs when the folder
-/// has no root id of its own yet; a folder that already names itself as a
-/// root skips it.
+/// `Folder.Register` ([`RootCheck::New`]) takes only an empty folder, whatever root id it
+/// carries: a folder forgotten with files in it is the user's plain files, and is not taken
+/// back (`docs/design/accounts.md` §7.1). The folder `config.toml` records
+/// ([`RootCheck::Recorded`]) is brought up as it is: when it carries a valid
+/// `user.k1drive.root` it is a root the daemon (this run or a previous one) already claimed,
+/// and it is *expected* to be full: downloaded files, the user's own, subdirectories.
+/// Refusing it as `NotEmpty` would make every restart unregister every root the moment
+/// anything had been written into it, which is always, immediately after the first
+/// registration. The empty check therefore runs for a bring-up only when the folder has
+/// no root id of its own.
 ///
 /// # The probe runs first
 ///
@@ -133,17 +148,18 @@ pub(crate) fn check_root_candidate(path: &Path) -> Result<(), RegisterError> {
 /// The probe is also the more fundamental refusal: a folder whose filesystem
 /// lacks what a sync root needs cannot be one whether it is empty or not.
 ///
-/// # A folder that already carries one of our root ids is not probed again
+/// # The recorded folder that carries one of our root ids is not probed again
 ///
-/// It was probed when it was first registered, and a folder that shows
+/// It was probed when it was registered, and a folder that shows
 /// the cloud is locked read-only since, the folder itself included, so
 /// the probe's write is refused there: no such folder came back after a
 /// restart — "cannot bring up the sync folder: Permission denied". The id is
 /// still only *looked
 /// for* first, and a folder where looking fails is probed, whose answer is
-/// what is reported.
-fn check_root_dir(dir: &File, path: &Path) -> Result<(), RegisterError> {
-    if matches!(read_root_id(dir), Ok(Some(_))) {
+/// what is reported. A registration probes every folder: a forgotten one has its write
+/// bits back.
+fn check_root_dir(dir: &File, path: &Path, check: RootCheck) -> Result<(), RegisterError> {
+    if check == RootCheck::Recorded && matches!(read_root_id(dir), Ok(Some(_))) {
         return Ok(());
     }
     let through_fd = proc_path(dir);
@@ -153,7 +169,7 @@ fn check_root_dir(dir: &File, path: &Path) -> Result<(), RegisterError> {
         }
         ProbeError::Unusable { why, .. } => RegisterError::Unsupported { path: path.to_path_buf(), why },
     })?;
-    if read_root_id(dir)?.is_none() {
+    if check == RootCheck::New || read_root_id(dir)?.is_none() {
         let mut entries = std::fs::read_dir(&through_fd)
             .map_err(|e| RegisterError::Io { path: Some(path.to_path_buf()), why: e.to_string() })?;
         if entries.next().is_some() {
@@ -163,17 +179,17 @@ fn check_root_dir(dir: &File, path: &Path) -> Result<(), RegisterError> {
     Ok(())
 }
 
-/// Makes `path` a sync root: the folder checked — a directory, empty unless it carries a
-/// root id already, on a filesystem that keeps the attributes a downloaded copy carries —
+/// Makes `path` a sync root: the folder checked as `check` says — a directory, empty for a
+/// registration, on a filesystem that keeps the attributes a downloaded copy carries —
 /// and its root id read, or minted and written. Nothing is mounted here: the folder's first
 /// sync does that.
 ///
 /// A root id the folder carries is used again, so that a registration made again after a
-/// failure, a Forget or a restart names the same folder.
-pub async fn register_root(path: &Path) -> Result<SyncRoot, RegisterError> {
+/// failure or a Forget, or a bring-up after a restart, names the same folder.
+pub async fn register_root(path: &Path, check: RootCheck) -> Result<SyncRoot, RegisterError> {
     // Opening, listing, probing and stamping a directory are all blocking syscalls.
     let requested = path.to_path_buf();
-    crate::task_start::blocking(move || prepare_root(&requested))
+    crate::task_start::blocking(move || prepare_root(&requested, check))
         .await
         .map_err(|e| RegisterError::Io { path: None, why: format!("the registration task failed: {e}") })?
         .map(|(_dir, root)| root)
@@ -294,9 +310,9 @@ pub(crate) fn mark_drive(root: &SyncRoot, drive: &str) -> io::Result<bool> {
 }
 
 /// [`register_root`]'s work, with the directory the checks ran on.
-fn prepare_root(path: &Path) -> Result<(File, SyncRoot), RegisterError> {
+fn prepare_root(path: &Path, check: RootCheck) -> Result<(File, SyncRoot), RegisterError> {
     let dir = open_root_dir(path)?;
-    check_root_dir(&dir, path)?;
+    check_root_dir(&dir, path, check)?;
     let resolved = resolved_path(&dir, path)?;
     let root_id = root_id_of(&dir)?;
     Ok((dir, SyncRoot { path: resolved, root_id }))

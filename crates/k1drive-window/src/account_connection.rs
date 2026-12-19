@@ -86,7 +86,8 @@ pub enum AccountCall {
     /// `Files.Unpin` of the folder.
     UnpinAll(String),
     /// `Files.SpaceBreakdown` of a directory of the folder, for the Space page.
-    SpaceBreakdown(String),
+    /// `read` is the page's number of the reading.
+    SpaceBreakdown { read: u64, path: String },
     /// `Files.FreeUp` of the item at this path.
     FreeUp(String),
 }
@@ -138,8 +139,8 @@ pub enum AccountEvent {
     NotUploadedSummary(Result<Vec<KeptBackReason>, String>),
     NotUploadedFiles(String, Result<KeptBackFiles, String>),
     WebUrl(Result<String, String>),
-    /// `Files.SpaceBreakdown` answered for the directory `path`.
-    SpaceRead { path: String, answer: Result<SpaceBreakdown, String> },
+    /// `Files.SpaceBreakdown` answered the reading of this number.
+    SpaceRead { read: u64, answer: Result<SpaceBreakdown, String> },
     /// `Files.FreeUp` answered for the item at `path`.
     ItemFreedUp { path: String, answer: Result<Freed, String> },
 }
@@ -267,9 +268,9 @@ impl AccountCall {
             Self::UnpinAll(root) => {
                 AccountEvent::SyncCallDone(text(async { files(limited).await?.unpin(&[root.as_str()]).await.map(|_| ()) }.await))
             }
-            Self::SpaceBreakdown(path) => {
+            Self::SpaceBreakdown { read, path } => {
                 let answer = text(async { files(limited).await?.space_breakdown(&path, RINGS, smallest_share()).await }.await);
-                AccountEvent::SpaceRead { path, answer }
+                AccountEvent::SpaceRead { read, answer }
             }
             Self::FreeUp(path) => {
                 let answer = text(async { files(unlimited).await?.free_up(&[path.as_str()]).await }.await);

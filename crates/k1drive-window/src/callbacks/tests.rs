@@ -1142,7 +1142,7 @@ fn space_read() -> App {
     let usage = |cloud_bytes| SpaceUsage { cloud_bytes, device_bytes: 0, cloud_files: 1, device_files: 0 };
     let entry = |name: &str, kind: &str, bytes| SpaceEntry { parent: 0, name: name.into(), kind: kind.into(), items: 0, usage: usage(bytes) };
     let answer = Ok(SpaceBreakdown { usage: usage(1000), entries: vec![entry("Photos", SPACE_DIRECTORY, 900), entry("notes.txt", SPACE_FILE, 100)] });
-    app.list.record_mut(PATH).unwrap().apply(crate::account_connection::AccountEvent::SpaceRead { path: "/home/u/OneDrive".into(), answer });
+    app.list.record_mut(PATH).unwrap().apply(crate::account_connection::AccountEvent::SpaceRead { read: 1, answer });
     app
 }
 
@@ -1173,8 +1173,8 @@ fn the_space_page_is_used_from_the_keyboard() {
         press(&window, Key::DownArrow);
         if live.app.borrow().list.record(PATH).unwrap().space.picked.is_some() {
             press(&window, Key::Return);
-            let opened = account_call(crate::account_connection::AccountCall::SpaceBreakdown("/home/u/OneDrive/Photos".into()));
-            assert_eq!(live.calls(), [opened]);
+            let opened = crate::account_connection::AccountCall::SpaceBreakdown { read: 2, path: "/home/u/OneDrive/Photos".into() };
+            assert_eq!(live.calls(), [account_call(opened)]);
             return;
         }
     }
@@ -1202,4 +1202,20 @@ fn the_space_table_fits_the_window_at_its_usual_size() {
         assert!(open.2 <= width && open.3 <= 800.0, "at {width} the button ends at {}, {}", open.2, open.3);
         assert_eq!(open.0 >= head.2, width == 1440.0, "the panel is beside the table in a wide window alone");
     }
+}
+
+/// A folder with a long name, opened: the choices beside its path stay in the window.
+#[test]
+fn a_long_path_leaves_the_choices_of_the_space_page_in_the_window() {
+    let mut app = space_read();
+    let record = app.list.record_mut(PATH).unwrap();
+    record.space.wanted = vec!["long name ".repeat(20), "another ".repeat(20)];
+    let crate::account_connection::AccountCall::SpaceBreakdown { read, .. } = record.space.read("/home/u/OneDrive") else { panic!("a reading") };
+    record.apply(crate::account_connection::AccountEvent::SpaceRead { read, answer: Ok(Default::default()) });
+    let (window, live) = live(app);
+    window.window().set_size(slint::LogicalSize::new(1024.0, 800.0));
+    live.show();
+    let table = labelled(&window, "Table").into_iter().find(|element| element.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Tab)).expect("the choice Table");
+    let end = table.absolute_position().x + table.size().width;
+    assert!(end <= 1024.0, "Table ends at {end}");
 }

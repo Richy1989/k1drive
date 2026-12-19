@@ -752,6 +752,10 @@ impl App {
                     commands.push(if is_directory { Command::OpenFolder(path) } else { Command::ShowItems(vec![path]) });
                 }
             }
+            // The whole folder: the question Status asks first, and the pins stay.
+            Action::Space(SpaceAction::FreeUp) if self.current().is_some_and(|record| record.space.acts_on_whole_folder()) => {
+                self.open_dialog("freeUp".to_owned(), &mut commands);
+            }
             Action::Space(action) => self.on_current(&mut commands, |record| record.act_on_space(action)),
             Action::ShowBoth(original, copy) => commands.push(Command::ShowItems(vec![original, copy])),
             Action::DismissConflict(copy) => self.on_current(&mut commands, |record| record.dismiss_conflict(&copy)),

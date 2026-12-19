@@ -529,13 +529,13 @@ fn space_reads_the_folder_when_shown_again_for_another_account_and_not_on_the_cl
     let mut app = app(&[FIRST, SECOND]);
     let start = Instant::now();
     let commands = app.action(Action::ShowPage("space".into()), start);
-    assert_eq!(calls(&commands), vec![AccountCall::SpaceBreakdown("/home/u/aaaa".into())]);
+    assert_eq!(calls(&commands), vec![AccountCall::SpaceBreakdown { read: 1, path: "/home/u/aaaa".into() }]);
     assert!(calls(&app.tick(start + Duration::from_secs(5))).is_empty(), "the clock reads nothing");
     let commands = app.action(Action::SelectAccount(1), start);
-    assert_eq!(calls(&commands), vec![AccountCall::SpaceBreakdown("/home/u/bbbb".into())]);
+    assert_eq!(calls(&commands), vec![AccountCall::SpaceBreakdown { read: 1, path: "/home/u/bbbb".into() }]);
     app.action(Action::ShowPage("status".into()), start);
     let commands = app.action(Action::ShowPage("space".into()), start);
-    assert_eq!(calls(&commands), vec![AccountCall::SpaceBreakdown("/home/u/bbbb".into())], "each showing reads anew");
+    assert_eq!(calls(&commands), vec![AccountCall::SpaceBreakdown { read: 2, path: "/home/u/bbbb".into() }], "each showing reads anew");
 }
 
 /// The quota may be told after the folder was read: the parts of it beside the files come then.
@@ -548,7 +548,7 @@ fn space_reads_the_folder_again_when_the_quota_is_told() {
         let properties = Ok(of([("QuotaInRecycleBin", Value::from(300_u64))]));
         Message::Bus(Event::Account(path(FIRST), AccountEvent::AccountFetched { then_mode_call: None, properties }))
     };
-    assert_eq!(calls(&app.message(told(), start)), vec![AccountCall::SpaceBreakdown("/home/u/aaaa".into())]);
+    assert_eq!(calls(&app.message(told(), start)), vec![AccountCall::SpaceBreakdown { read: 2, path: "/home/u/aaaa".into() }]);
     assert!(calls(&app.message(told(), start)).is_empty(), "the same quota reads nothing");
 }
 
@@ -797,4 +797,23 @@ fn a_notice_opens_its_account_at_its_section() {
     // An account gone in the meantime: the one shown stays, at the notice's place.
     app.show_account(Some(&path("/io/github/kartas39/K1Drive/Accounts/cccccccccccc")), "status", now);
     assert_eq!((app.page, app.current_path()), (STATUS, Some(path(FIRST))));
+}
+
+/// Free Up Space of the whole folder on Space asks first, as on Status, and leaves the pins; what
+/// it did is said on Space, which reads the folder again.
+#[test]
+fn space_frees_up_the_whole_folder_as_status_does() {
+    use k1drive_dbus::rows::{FreedSpace, SpaceBreakdown, SpaceUsage};
+    let mut app = app(&[FIRST]);
+    let start = Instant::now();
+    app.action(Action::ShowPage("space".into()), start);
+    let account = |event| Message::Bus(Event::Account(path(FIRST), event));
+    let usage = SpaceUsage { cloud_bytes: 10, device_bytes: 10, cloud_files: 1, device_files: 1 };
+    app.message(account(AccountEvent::SpaceRead { read: 1, answer: Ok(SpaceBreakdown { usage, entries: Vec::new() }) }), start);
+    assert!(calls(&app.action(Action::Space(SpaceAction::FreeUp), start)).is_empty(), "asked first");
+    assert_eq!(app.dialog.as_ref().map(|dialog| dialog.kind.as_str()), Some("freeUp"));
+    assert_eq!(calls(&app.action(Action::AcceptDialog, start)), vec![AccountCall::FreeUpSpace]);
+    let commands = app.message(account(AccountEvent::FreedUp(Ok(FreedSpace { files: 1, bytes: 10 }))), start);
+    assert_eq!(calls(&commands), vec![AccountCall::SpaceBreakdown { read: 2, path: "/home/u/aaaa".into() }]);
+    assert_eq!(app.current().unwrap().space.note, "aaaa: freed 1 file (10 bytes).");
 }

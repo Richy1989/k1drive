@@ -1,7 +1,7 @@
 use super::*;
 
 fn reading(used: u64, in_recycle_bin: u64, in_other_services: u64) -> QuotaReading {
-    QuotaReading { used, in_recycle_bin, in_other_services }
+    QuotaReading { used, total: 0, in_recycle_bin, in_other_services }
 }
 
 #[test]

@@ -74,6 +74,9 @@ pub struct SpacePage {
     pub wanted: Vec<String>,
     /// A reading of `wanted` is under way.
     pub reading: bool,
+    /// How many readings were asked: the number of the last one, the only one whose answer is
+    /// taken.
+    reads: u64,
     /// What the last reading could not do; empty when it did.
     pub failure: String,
     pub display: SpaceDisplay,
@@ -149,13 +152,14 @@ impl SpacePage {
     /// The account's folder is another one, or none: what was read of the one before is gone,
     /// and how the page shows stays.
     pub fn forget_folder(&mut self) {
-        *self = Self { display: self.display, basis: self.basis, order: self.order, ..Self::default() };
+        *self = Self { display: self.display, basis: self.basis, order: self.order, reads: self.reads + 1, ..Self::default() };
     }
 
     /// Reads the directory wanted of `folder` anew.
     pub fn read(&mut self, folder: &str) -> AccountCall {
         self.reading = true;
-        AccountCall::SpaceBreakdown(path_below(folder, &self.wanted))
+        self.reads += 1;
+        AccountCall::SpaceBreakdown { read: self.reads, path: path_below(folder, &self.wanted) }
     }
 
     /// Opens the directory `names` below the folder.
@@ -166,11 +170,12 @@ impl SpacePage {
         self.read(folder)
     }
 
-    /// Takes the answer for `path`: a tree of the directory wanted, whose items at the folder
-    /// itself have what else of `quota` is used beside them. An answer for another directory is
-    /// dropped. When the directory could not be read, the one shown is wanted again.
-    pub fn answered(&mut self, path: &str, answer: Result<rows::SpaceBreakdown, String>, folder: &str, quota: QuotaReading, service: CloudService) {
-        if path != path_below(folder, &self.wanted) {
+    /// Takes the answer of the reading `read`: a tree of the directory wanted, whose items at the folder
+    /// itself have what else of `quota` is used beside them. An answer of
+    /// another reading than the last is dropped: it is of another directory, of a folder the
+    /// account had before, or older than the one to come. When the directory could not be read, the one shown is wanted again.
+    pub fn answered(&mut self, read: u64, answer: Result<rows::SpaceBreakdown, String>, folder: &str, quota: QuotaReading, service: CloudService) {
+        if read != self.reads {
             return;
         }
         self.reading = false;
@@ -337,8 +342,18 @@ impl SpacePage {
         Some((path_below(folder, &tree.names_of(item)), kind == SpaceItemKind::Directory))
     }
 
-    /// Frees up the space the item acted on takes on this device.
+    /// Whether the panel acts on the account's folder itself.
+    pub fn acts_on_whole_folder(&self) -> bool {
+        self.acted_on().is_some_and(|(item, tree)| item == SHOWN && tree.directory.is_empty())
+    }
+
+    /// Frees up the space the item acted on takes on this device. Never the whole folder's:
+    /// `Files.FreeUp` takes every pin off below it, and `Folder.FreeUpSpace`, asked about first,
+    /// leaves them.
     fn free_up(&mut self, folder: &str) -> Option<AccountCall> {
+        if self.acts_on_whole_folder() {
+            return None;
+        }
         let (path, _) = self.acted_on_path(folder)?;
         self.note.clear();
         Some(AccountCall::FreeUp(path))

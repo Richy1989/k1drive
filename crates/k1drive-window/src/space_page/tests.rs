@@ -26,12 +26,20 @@ fn breakdown() -> SpaceBreakdown {
 }
 
 fn quota() -> QuotaReading {
-    QuotaReading { used: 1200, in_recycle_bin: 50, in_other_services: 0 }
+    QuotaReading { used: 1200, total: 5000, in_recycle_bin: 50, in_other_services: 0 }
 }
 
-/// A page that asked for `path` and has its answer.
-fn answer(page: &mut SpacePage, path: &str) {
-    page.answered(path, Ok(breakdown()), FOLDER, quota(), CloudService::OneDrive);
+/// Answers the last reading `page` asked.
+fn answer(page: &mut SpacePage) {
+    page.answered(page.reads, Ok(breakdown()), FOLDER, quota(), CloudService::OneDrive);
+}
+
+/// The directory `call` reads.
+fn directory_read(call: Option<AccountCall>) -> Option<String> {
+    match call {
+        Some(AccountCall::SpaceBreakdown { path, .. }) => Some(path),
+        _ => None,
+    }
 }
 
 /// The point of the chart in the middle of the first sector of `item`.
@@ -48,13 +56,15 @@ fn item_named(page: &SpacePage, name: &str) -> usize {
 }
 
 #[test]
-fn the_folder_itself_is_read_first_and_an_answer_for_another_directory_is_dropped() {
+fn the_folder_itself_is_read_first_and_an_answer_older_than_the_last_reading_is_dropped() {
     let mut page = SpacePage::default();
-    assert_eq!(page.read(FOLDER), AccountCall::SpaceBreakdown(FOLDER.to_owned()));
+    let Some(first) = directory_read(Some(page.read(FOLDER))) else { panic!("a reading") };
+    assert_eq!(first, FOLDER);
     assert!(page.reading);
-    answer(&mut page, "/home/me/OneDrive/Photos");
-    assert!(page.layout.is_none() && page.reading, "not the directory wanted");
-    answer(&mut page, FOLDER);
+    page.read(FOLDER);
+    page.answered(1, Ok(breakdown()), FOLDER, quota(), CloudService::OneDrive);
+    assert!(page.layout.is_none() && page.reading, "another was asked since");
+    answer(&mut page);
     assert!(!page.reading);
     let tree = &page.layout.as_ref().unwrap().tree;
     assert_eq!(tree.items[SHOWN].name, "OneDrive");
@@ -65,13 +75,13 @@ fn the_folder_itself_is_read_first_and_an_answer_for_another_directory_is_droppe
 fn a_directory_clicked_opens_and_the_centre_goes_up_but_not_above_the_folder() {
     let mut page = SpacePage::default();
     page.read(FOLDER);
-    answer(&mut page, FOLDER);
+    answer(&mut page);
     let (x, y) = point_on(&page, item_named(&page, "Photos"));
     let call = page.act(SpaceAction::ClickChart { x, y }, FOLDER);
-    assert_eq!(call, Some(AccountCall::SpaceBreakdown("/home/me/OneDrive/Photos".to_owned())));
+    assert_eq!(directory_read(call).as_deref(), Some("/home/me/OneDrive/Photos"));
     assert_eq!(page.wanted, ["Photos"]);
 
-    assert_eq!(page.act(SpaceAction::ClickChart { x: 500, y: 500 }, FOLDER), Some(AccountCall::SpaceBreakdown(FOLDER.to_owned())));
+    assert_eq!(directory_read(page.act(SpaceAction::ClickChart { x: 500, y: 500 }, FOLDER)).as_deref(), Some(FOLDER));
     assert!(page.wanted.is_empty());
     assert_eq!(page.act(SpaceAction::GoUp, FOLDER), None, "the folder is the top");
     assert_eq!(page.sector_at(500, 500), AT_CENTRE);
@@ -82,7 +92,7 @@ fn a_directory_clicked_opens_and_the_centre_goes_up_but_not_above_the_folder() {
 fn a_file_clicked_is_picked_and_stays_picked_when_its_directory_is_read_again() {
     let mut page = SpacePage::default();
     page.read(FOLDER);
-    answer(&mut page, FOLDER);
+    answer(&mut page);
     let notes = item_named(&page, "notes.txt");
     let (x, y) = point_on(&page, notes);
     assert_eq!(page.act(SpaceAction::ClickChart { x, y }, FOLDER), None);
@@ -92,9 +102,9 @@ fn a_file_clicked_is_picked_and_stays_picked_when_its_directory_is_read_again() 
     let call = page.act(SpaceAction::FreeUp, FOLDER);
     assert_eq!(call, Some(AccountCall::FreeUp("/home/me/OneDrive/notes.txt".to_owned())));
     let read = page.freed_up("/home/me/OneDrive/notes.txt", Ok(Freed { files: 1, bytes: 100, pinned: 0 }), FOLDER);
-    assert_eq!(read, Some(AccountCall::SpaceBreakdown(FOLDER.to_owned())));
+    assert_eq!(directory_read(read).as_deref(), Some(FOLDER));
     assert_eq!(page.note, "notes.txt: freed 1 file (100 bytes).");
-    answer(&mut page, FOLDER);
+    answer(&mut page);
     assert_eq!(page.picked.map(|item| page.layout.as_ref().unwrap().tree.items[item].name.clone()), Some("notes.txt".to_owned()));
 }
 
@@ -102,7 +112,7 @@ fn a_file_clicked_is_picked_and_stays_picked_when_its_directory_is_read_again() 
 fn a_part_of_the_quota_is_picked_but_has_no_path_to_open_or_free_up() {
     let mut page = SpacePage::default();
     page.read(FOLDER);
-    answer(&mut page, FOLDER);
+    answer(&mut page);
     let bin = item_named(&page, "Recycle bin");
     page.act(SpaceAction::Pick(bin), FOLDER);
     assert_eq!(page.picked, Some(bin));
@@ -115,7 +125,7 @@ fn a_part_of_the_quota_is_picked_but_has_no_path_to_open_or_free_up() {
 fn another_basis_or_order_lays_the_tree_out_anew() {
     let mut page = SpacePage::default();
     page.read(FOLDER);
-    answer(&mut page, FOLDER);
+    answer(&mut page);
     let first = page.layout.as_ref().unwrap().generation;
     page.act(SpaceAction::ShowBasis(SizeBasis::Device), FOLDER);
     let layout = page.layout.as_ref().unwrap();
@@ -131,9 +141,9 @@ fn another_basis_or_order_lays_the_tree_out_anew() {
 fn a_reading_that_failed_says_why_and_keeps_what_was_shown() {
     let mut page = SpacePage::default();
     page.read(FOLDER);
-    answer(&mut page, FOLDER);
+    answer(&mut page);
     page.read(FOLDER);
-    page.answered(FOLDER, Err("No such method".to_owned()), FOLDER, quota(), CloudService::OneDrive);
+    page.answered(page.reads, Err("No such method".to_owned()), FOLDER, quota(), CloudService::OneDrive);
     assert_eq!(page.failure, "No such method");
     assert!(page.layout.is_some());
 }
@@ -148,9 +158,14 @@ fn what_free_up_space_left_on_this_device_is_said() {
 fn a_directory_that_could_not_be_read_leaves_the_one_shown_wanted() {
     let mut page = SpacePage::default();
     page.read(FOLDER);
-    answer(&mut page, FOLDER);
+    answer(&mut page);
     page.act(SpaceAction::OpenItem(item_named(&page, "Photos")), FOLDER);
-    page.answered("/home/me/OneDrive/Photos", Err("Timed out".to_owned()), FOLDER, quota(), CloudService::OneDrive);
+    let first = page.reads;
+    page.read(FOLDER);
+    let timed_out = || Err("Timed out".to_owned());
+    page.answered(first, timed_out(), FOLDER, quota(), CloudService::OneDrive);
+    assert_eq!(page.wanted, ["Photos"], "it was asked again since");
+    page.answered(page.reads, timed_out(), FOLDER, quota(), CloudService::OneDrive);
     assert!(page.wanted.is_empty(), "the folder itself is still shown");
     assert_eq!(page.act(SpaceAction::GoUp, FOLDER), None);
 }
@@ -160,9 +175,12 @@ fn another_folder_of_the_account_forgets_what_was_read_and_keeps_how_it_is_shown
     let mut page = SpacePage::default();
     page.act(SpaceAction::ShowDisplay(SpaceDisplay::Table), FOLDER);
     page.read(FOLDER);
-    answer(&mut page, FOLDER);
+    answer(&mut page);
     page.act(SpaceAction::Pick(item_named(&page, "notes.txt")), FOLDER);
+    page.read(FOLDER);
+    let late = page.reads;
     page.forget_folder();
+    page.answered(late, Ok(breakdown()), FOLDER, quota(), CloudService::OneDrive);
     assert_eq!(page.act(SpaceAction::FreeUp, "/home/me/Other"), None, "nothing picked in the folder before is freed in this one");
     assert!(page.layout.is_none() && page.folder_reading.is_none());
     assert_eq!(page.display, SpaceDisplay::Table);
@@ -175,7 +193,7 @@ fn the_arrows_go_through_the_rows_in_the_table_s_order_and_stop_at_its_ends() {
     let mut page = SpacePage::default();
     page.act(SpaceAction::SortBy(SortColumn::Name), FOLDER);
     page.read(FOLDER);
-    answer(&mut page, FOLDER);
+    answer(&mut page);
     let names = |page: &SpacePage| page.picked.map(|item| page.layout.as_ref().unwrap().tree.items[item].name.clone()).unwrap_or_default();
     let mut seen = Vec::new();
     for _ in 0..5 {
@@ -186,5 +204,17 @@ fn the_arrows_go_through_the_rows_in_the_table_s_order_and_stop_at_its_ends() {
     page.act(SpaceAction::PickPreviousRow, FOLDER);
     page.act(SpaceAction::PickPreviousRow, FOLDER);
     assert_eq!((names(&page), page.picked_row()), ("Photos".to_owned(), Some(1)));
-    assert_eq!(page.act(SpaceAction::OpenPicked, FOLDER), Some(AccountCall::SpaceBreakdown("/home/me/OneDrive/Photos".to_owned())));
+    assert_eq!(directory_read(page.act(SpaceAction::OpenPicked, FOLDER)).as_deref(), Some("/home/me/OneDrive/Photos"));
+}
+
+#[test]
+fn the_whole_folder_is_never_freed_up_as_an_item() {
+    let mut page = SpacePage::default();
+    page.read(FOLDER);
+    answer(&mut page);
+    assert!(page.acts_on_whole_folder());
+    assert_eq!(page.act(SpaceAction::FreeUp, FOLDER), None, "it would take every pin off");
+    page.act(SpaceAction::Pick(item_named(&page, "Photos")), FOLDER);
+    assert!(!page.acts_on_whole_folder());
+    assert_eq!(page.act(SpaceAction::FreeUp, FOLDER), Some(AccountCall::FreeUp("/home/me/OneDrive/Photos".to_owned())));
 }

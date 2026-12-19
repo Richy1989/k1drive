@@ -307,8 +307,8 @@ warn when changes are unsent.
 - **What it reads.** The page shown, a directory opened, the centre or the path above the chart
   clicked, a Free Up Space done and a new reading of the account's quota each read the directory
   with `Files.SpaceBreakdown` (§2.3), four levels and the share below which no ring draws
-  (`ring_chart::smallest_share`). An answer for another directory than the one wanted is dropped.
-  A reading that fails says why over the page, and the directory shown stays the one wanted.
+  (`ring_chart::smallest_share`). Each reading has a number, and only the last one's answer is
+  taken. A reading that fails says why over the page, and the directory shown stays the one wanted.
 - **The quota beside the files.** At the folder itself the tree has, beside its files, what else
   of `Account.QuotaUsed` is used: `QuotaInRecycleBin` (OneDrive's `quota.deleted`, Google Drive's
   `usageInDriveTrash`), `QuotaInOtherServices` (Google Drive's only: its `usage` less
@@ -317,7 +317,7 @@ warn when changes are unsent.
   and those two, and none when the files take more than that: a file another person shared counts
   in the folder and not in this account's quota, and a quota read before the last uploads is
   behind. Each part is shown only when it is more than nothing. The bar over the page has the
-  same parts and what is free, the files and the quota of one moment (`FolderReading`).
+  same parts and what is free, all of one moment (`FolderReading`).
 - **The ring chart** (`ring_chart`) puts the directory's items on the first ring and theirs
   outward: at most four rings, never more than the tree is deep, each sector's angle its share of
   the directory. A sector whose arc at its ring's inner edge is shorter than 14 of the chart's
@@ -331,11 +331,13 @@ warn when changes are unsent.
 - **The table** lists the directory's first level whole, with the size and the files in the
   cloud and on this device, sorted by a click on a column's head. Tab reaches its rows: the arrows
   pick one, Return opens a folder, Backspace goes up.
-- **The panel** shows the item picked, or the directory: where it is, what it is, the four
-  figures, Open in File Manager (`FileManager1`) and Free Up Space (`Files.FreeUp`, as Dolphin's
-  menu has it), with what it did, after the item's name. Where the window has no room for it
-  beside the table, as at its usual size, it is a strip under the table, and the table has no bars
-  of share; narrower yet, the table scrolls sideways, and the chart too has the strip.
+- **The panel** shows the item picked, or the directory: where it is, what it is, the four figures,
+  Open in File Manager (`FileManager1`) and Free Up Space (`Files.FreeUp`, as Dolphin's menu has
+  it), with what it did, after the item's name. For the account's folder itself Free Up Space is
+  Status's: it asks first, and `Folder.FreeUpSpace` leaves what is pinned, where `Files.FreeUp`
+  would take every pin off. Where the window has no room for it beside the table, as at its usual
+  size, it is a strip under the table, and the table has no bars of share; narrower yet, the table
+  scrolls sideways, and the chart too has the strip.
 
 The page is a view and has no command of its own (§3): Free Up Space is `k1drivectl sync free`.
 

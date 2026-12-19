@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use k1drive_dbus::overall::{Reason, State};
-use k1drive_dbus::rows::{Conflict, Event, KeptBackFiles, KeptBackReason, Transfer};
+use k1drive_dbus::rows::{Conflict, Event, Freed, KeptBackFiles, KeptBackReason, Transfer};
 use k1drive_reason::Group;
 use k1drive_text::CloudService;
 use zbus::zvariant::OwnedObjectPath;
@@ -89,7 +89,7 @@ pub struct AccountProperties {
 impl AccountProperties {
     /// The quota as last told.
     pub fn quota_reading(&self) -> QuotaReading {
-        QuotaReading { used: self.quota_used, in_recycle_bin: self.quota_in_recycle_bin, in_other_services: self.quota_in_other_services }
+        QuotaReading { used: self.quota_used, total: self.quota_total, in_recycle_bin: self.quota_in_recycle_bin, in_other_services: self.quota_in_other_services }
     }
 }
 
@@ -725,13 +725,18 @@ impl AccountRecord {
             }
             AccountEvent::FreedUp(answer) => {
                 self.freeing_up = false;
-                self.free_up_result = match answer {
+                self.free_up_result = match &answer {
                     Err(error) => format!("Could not free up space: {error}"),
                     Ok(freed) if freed.files == 0 => "Nothing was freed up.".to_owned(),
                     Ok(freed) if freed.files == 1 => format!("Freed 1 file ({}).", data_size::text(freed.bytes)),
                     Ok(freed) => format!("Freed {} files ({}).", freed.files, data_size::text(freed.bytes)),
                 };
-                Effects::none()
+                // The Space page, once it read something, says it too and reads it again.
+                if self.space.layout.is_none() {
+                    return Effects::none();
+                }
+                let answer = answer.map(|freed| Freed { files: freed.files, bytes: freed.bytes, pinned: 0 });
+                self.space.freed_up(&self.folder.path.clone(), answer, &self.folder.path).map_or_else(Effects::none, Effects::call)
             }
             AccountEvent::NotUploadedSummary(answer) => {
                 // Refused for a folder not connected to OneDrive: nothing is shown as kept back.
@@ -754,8 +759,8 @@ impl AccountRecord {
                 }
                 Effects::none()
             }
-            AccountEvent::SpaceRead { path, answer } => {
-                self.space.answered(&path, answer, &self.folder.path, self.account.quota_reading(), self.account.service);
+            AccountEvent::SpaceRead { read, answer } => {
+                self.space.answered(read, answer, &self.folder.path, self.account.quota_reading(), self.account.service);
                 Effects::none()
             }
             AccountEvent::ItemFreedUp { path, answer } => {

@@ -8,6 +8,8 @@
 pub struct QuotaReading {
     /// `QuotaUsed`: 0 until read.
     pub used: u64,
+    /// `QuotaTotal`: 0 while not known, and for an account with no limit.
+    pub total: u64,
     pub in_recycle_bin: u64,
     pub in_other_services: u64,
 }

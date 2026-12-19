@@ -368,6 +368,8 @@ export struct SpaceFacts {
     line: string,
     can-open: bool,
     can-free-up: bool,
+    // It is the account's folder itself: freeing it up asks first.
+    whole-folder: bool,
 }
 
 // The Space page of the account shown: how it shows the folder, what it read, and the quota bar.

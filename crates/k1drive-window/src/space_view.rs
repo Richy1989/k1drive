@@ -9,7 +9,7 @@ use slint::Color;
 use crate::account_record::AccountRecord;
 use crate::quota_parts::parts_of;
 use crate::ring_chart::{SectorItem, SizeBasis};
-use crate::space_page::{path_below, FolderReading, SpaceDisplay, SpaceLayout, SpacePage};
+use crate::space_page::{path_below, FolderReading, SpaceDisplay, SpaceLayout};
 use crate::space_tree::{SpaceItemKind, SpaceTree, SHOWN};
 use crate::{data_size, SpaceCrumb, SpaceData, SpaceFacts, SpaceLabel, SpaceRow, SpaceSector};
 
@@ -177,10 +177,12 @@ fn figures_line(kind: SpaceItemKind, usage: &rows::SpaceUsage) -> String {
     format!("{cloud} · {device} on this device · files: {} in the cloud, {} here", count_text(usage.cloud_files), count_text(usage.device_files))
 }
 
-fn facts(page: &SpacePage, folder_name: &str, service: CloudService) -> SpaceFacts {
+fn facts(record: &AccountRecord, folder_name: &str) -> SpaceFacts {
+    let (page, service) = (&record.space, record.account.service);
     let Some((item, tree)) = page.acted_on() else { return SpaceFacts::default() };
     let it = &tree.items[item];
     let quota_part = it.kind.is_quota_part();
+    let whole_folder = page.acts_on_whole_folder();
     let dash = || "—".into();
     SpaceFacts {
         icon: icon_of(it.kind).into(),
@@ -193,7 +195,8 @@ fn facts(page: &SpacePage, folder_name: &str, service: CloudService) -> SpaceFac
         device_files: if quota_part { dash() } else { count_text(it.usage.device_files).into() },
         line: figures_line(it.kind, &it.usage).into(),
         can_open: !quota_part,
-        can_free_up: !quota_part && it.usage.device_bytes > 0,
+        can_free_up: !quota_part && it.usage.device_bytes > 0 && !(whole_folder && record.freeing_up),
+        whole_folder,
     }
 }
 
@@ -206,7 +209,6 @@ pub fn folder_name(record: &AccountRecord) -> String {
 pub fn data(record: &AccountRecord) -> SpaceData {
     let page = &record.space;
     let folder_name = folder_name(record);
-    let service = record.account.service;
     let mut data = SpaceData {
         table: page.display == SpaceDisplay::Table,
         device: page.basis == SizeBasis::Device,
@@ -216,7 +218,7 @@ pub fn data(record: &AccountRecord) -> SpaceData {
         sort_descending: page.order.descending,
         picked: page.picked.map_or(-1, |item| item as i32),
         picked_row: page.picked_row().map_or(-1, |row| row as i32),
-        facts: facts(page, &folder_name, service),
+        facts: facts(record, &folder_name),
         note: page.note.clone().into(),
         ..SpaceData::default()
     };
@@ -240,9 +242,8 @@ pub fn data(record: &AccountRecord) -> SpaceData {
 /// what is free, all of the last reading of the folder itself. None before it, nor while the
 /// quota is not known.
 fn quota_bar(record: &AccountRecord, data: &mut SpaceData) {
-    let account = &record.account;
     let Some(FolderReading { files, quota }) = record.space.folder_reading else { return };
-    let whole = account.quota_total.max(quota.used);
+    let whole = quota.total.max(quota.used);
     if whole == 0 {
         return;
     }
@@ -250,8 +251,8 @@ fn quota_bar(record: &AccountRecord, data: &mut SpaceData) {
     let whole = whole as f32;
     let share = |bytes: u64| bytes as f32 / whole;
     data.has_quota = true;
-    data.quota_text = if account.quota_total > 0 {
-        format!("{} of {} used", data_size::text(quota.used), data_size::text(account.quota_total)).into()
+    data.quota_text = if quota.total > 0 {
+        format!("{} of {} used", data_size::text(quota.used), data_size::text(quota.total)).into()
     } else {
         format!("{} used", data_size::text(quota.used)).into()
     };
@@ -263,13 +264,13 @@ fn quota_bar(record: &AccountRecord, data: &mut SpaceData) {
     data.versions_part = share(parts.versions_and_other);
     data.files_text = data_size::text(files).into();
     data.recycle_bin_text = if parts.recycle_bin > 0 { data_size::text(parts.recycle_bin).into() } else { Default::default() };
-    data.recycle_bin_name = match account.service {
+    data.recycle_bin_name = match record.account.service {
         CloudService::OneDrive => "Recycle bin".into(),
         CloudService::GoogleDrive => "Trash".into(),
     };
     data.other_services_text = if parts.other_services > 0 { data_size::text(parts.other_services).into() } else { Default::default() };
     data.versions_text = if parts.versions_and_other > 0 { data_size::text(parts.versions_and_other).into() } else { Default::default() };
-    data.free_text = if account.quota_total > 0 { data_size::text(account.quota_total.saturating_sub(quota.used)).into() } else { Default::default() };
+    data.free_text = if quota.total > 0 { data_size::text(quota.total.saturating_sub(quota.used)).into() } else { Default::default() };
 }
 
 #[cfg(test)]

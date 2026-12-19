@@ -3,12 +3,20 @@ use k1drive_text::CloudService;
 use zbus::zvariant::OwnedObjectPath;
 
 use super::*;
+use crate::account_connection::AccountCall;
 use crate::quota_parts::QuotaReading;
 
 const FOLDER: &str = "/home/me/OneDrive";
 
 fn usage(cloud_bytes: u64, device_bytes: u64) -> SpaceUsage {
     SpaceUsage { cloud_bytes, device_bytes, cloud_files: 1, device_files: u64::from(device_bytes > 0) }
+}
+
+fn read_number(call: AccountCall) -> u64 {
+    match call {
+        AccountCall::SpaceBreakdown { read, .. } => read,
+        _ => panic!("{call:?} is no reading"),
+    }
 }
 
 /// An account whose quota used is 2000, 300 of it in the recycle bin, and whose Space page read
@@ -24,11 +32,10 @@ fn record(wanted: &[&str]) -> AccountRecord {
         usage: usage(1000, 100),
         entries: vec![entry("Photos", SPACE_DIRECTORY, usage(900, 0)), entry("notes.txt", SPACE_FILE, usage(100, 100))],
     };
-    let quota = QuotaReading { used: 2000, in_recycle_bin: 300, in_other_services: 0 };
+    let quota = QuotaReading { used: 2000, total: 10_000, in_recycle_bin: 300, in_other_services: 0 };
     record.space.wanted = wanted.iter().map(|name| (*name).to_owned()).collect();
-    let path = path_below(FOLDER, &record.space.wanted);
-    record.space.read(FOLDER);
-    record.space.answered(&path, Ok(breakdown), FOLDER, quota, CloudService::OneDrive);
+    let read = read_number(record.space.read(FOLDER));
+    record.space.answered(read, Ok(breakdown), FOLDER, quota, CloudService::OneDrive);
     record
 }
 
@@ -78,8 +85,8 @@ fn the_quota_bar_has_the_folder_s_files_the_recycle_bin_the_rest_and_what_is_fre
 #[test]
 fn a_reading_that_failed_is_said() {
     let mut record = record(&[]);
-    record.space.read(FOLDER);
-    record.space.answered(FOLDER, Err("Unknown method SpaceBreakdown".to_owned()), FOLDER, QuotaReading::default(), CloudService::OneDrive);
+    let read = read_number(record.space.read(FOLDER));
+    record.space.answered(read, Err("Unknown method SpaceBreakdown".to_owned()), FOLDER, QuotaReading::default(), CloudService::OneDrive);
     assert_eq!(data(&record).failure, "Could not read the space: Unknown method SpaceBreakdown");
 }
 
@@ -92,10 +99,28 @@ fn counts_have_a_thin_space_between_thousands() {
 #[test]
 fn the_quota_bar_of_an_empty_drive_says_what_is_free() {
     let mut record = record(&[]);
-    record.space.folder_reading = Some(FolderReading { files: 0, quota: Default::default() });
+    record.space.folder_reading = Some(FolderReading { files: 0, quota: QuotaReading { total: 10_000, ..Default::default() } });
     let empty = data(&record);
     assert!(empty.has_quota);
     assert_eq!((empty.quota_text.as_str(), empty.free_text.as_str()), ("0 bytes of 9.77 KiB used", "9.77 KiB"));
-    record.account.quota_total = 0;
+    record.space.folder_reading = Some(FolderReading { files: 0, quota: QuotaReading::default() });
     assert!(!data(&record).has_quota, "neither the space nor what is used is known");
+}
+
+/// The quota told while a folder below is shown does not mix with the last reading of the whole.
+#[test]
+fn the_quota_bar_keeps_one_reading() {
+    let mut record = record(&[]);
+    record.account.quota_used = 8000;
+    record.account.quota_total = 20_000;
+    assert_eq!(data(&record).quota_text, "1.95 KiB of 9.77 KiB used");
+}
+
+#[test]
+fn freeing_up_the_whole_folder_waits_for_the_one_under_way() {
+    let mut record = record(&[]);
+    let facts = data(&record).facts;
+    assert!(facts.whole_folder && facts.can_free_up);
+    record.freeing_up = true;
+    assert!(!data(&record).facts.can_free_up);
 }

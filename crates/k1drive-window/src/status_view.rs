@@ -154,7 +154,6 @@ pub fn data(input: &StatusInput<'_>) -> StatusData {
         _ => "",
     }
     .into();
-    data.copy_link_enabled = !record.sign_in_url.is_empty();
 
     let folder_text = folder_text::text(&folder.path, input.home);
     data.stopped_trouble = folder.trouble.as_str().into();
@@ -164,13 +163,9 @@ pub fn data(input: &StatusInput<'_>) -> StatusData {
     )
     .into();
     let unsent = record.unsent.get(&UnsentPurpose::StoppedFolder).copied().unwrap_or(0);
-    if unsent > 0 {
-        data.stopped_unsent_line = plural(
-            unsent,
-            "1 change made here is not uploaded yet: it stays in the old folder only, as a plain file.",
-            "%1 changes made here are not uploaded yet: they stay in the old folder only, as plain files.",
-        )
-        .into();
+    let service = record.account.service.name();
+    if let Some(line) = crate::window_view::waiting_to_be_sent(unsent, service, "If you choose another folder") {
+        data.stopped_unsent_line = line.into();
     }
     data.folder_tooltip = format!("Open {folder_text}").into();
 

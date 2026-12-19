@@ -46,8 +46,8 @@ impl FolderLifecycle {
     /// asks for it accepts that the unsent files stay only here, as plain local files —
     /// also a change the cloud refused for good. The warning is the caller's, BEFORE it
     /// calls: the window and `k1drivectl` read how many changes are unsent
-    /// ([`UnsyncedItems::count_unsent`](crate::account_folder::UnsyncedItems::count_unsent)) and show "N changes were not sent to
-    /// the cloud and will stay only on this computer".
+    /// ([`UnsyncedItems::count_unsent`](crate::account_folder::UnsyncedItems::count_unsent)) and show "N items are waiting
+    /// to be sent to OneDrive: … If you go on, they are not sent."
     #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub async fn unregister_root(&self) -> Result<(), SyncError> {
         self.forget(false).await.map(drop)

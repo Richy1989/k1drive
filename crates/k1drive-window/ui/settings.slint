@@ -255,28 +255,9 @@ export component AccountSettingsPage inherits Rectangle {
                         }
                     }
                 }
-                if Store.account-settings.registration-sign-in-pending: FormTextRow {
-                    text: "Waiting for you to sign in with the new app registration in your browser…";
-                    description: Store.account-settings.registration-hint;
-                    icon: "arrow_sync";
-                }
-                if Store.account-settings.registration-sign-in-pending: FormButtonRow {
-                    text: "Copy Sign-In Link";
-                    icon: "copy";
-                    enabled: Store.account-settings.copy-link-enabled;
-                    clicked => {
-                        Store.copy-sign-in-link();
-                    }
-                }
-                if Store.account-settings.registration-sign-in-pending: FormButtonRow {
-                    text: "Cancel";
-                    icon: "dismiss";
-                    clicked => {
-                        Store.cancel-registration-change();
-                    }
-                }
                 // The files shared with the account and its organization's libraries: Microsoft's
-                // consent to reach them, of an organization's account alone.
+                // consent to reach them, of an organization's account alone. Its sign-in waits
+                // under the window's card.
                 if Store.account-settings.all-files-shown: FormSeparator { }
                 if Store.account-settings.all-files-shown: FormTextRow {
                     text: "Files shared with you";
@@ -295,28 +276,10 @@ export component AccountSettingsPage inherits Rectangle {
                         }
                     }
                 }
-                if Store.account-settings.all-files-sign-in-pending: FormTextRow {
-                    text: "Waiting for you to allow access in your browser…";
-                    icon: "arrow_sync";
-                }
-                if Store.account-settings.all-files-sign-in-pending: FormButtonRow {
-                    text: "Copy Sign-In Link";
-                    icon: "copy";
-                    enabled: Store.account-settings.copy-link-enabled;
-                    clicked => {
-                        Store.copy-sign-in-link();
-                    }
-                }
-                if Store.account-settings.all-files-sign-in-pending: FormButtonRow {
-                    text: "Cancel";
-                    icon: "dismiss";
-                    clicked => {
-                        Store.cancel-all-files-consent();
-                    }
-                }
             }
             // How the folder syncs: the account's mode. While a switch is under way the switch
-            // shows the mode asked for, and what it waits for is below it with its ways out.
+            // shows the mode asked for, and what it waits for is below it with its ways out; a
+            // switch to two-way that waits in the browser, on the card over the window.
             if Store.account-settings.has-folder: FormHeader {
                 title: "Sync";
             }
@@ -333,21 +296,6 @@ export component AccountSettingsPage inherits Rectangle {
                 if Store.account-settings.mode-line != "": FormTextRow {
                     text: Store.account-settings.mode-line;
                     icon: "arrow_sync";
-                }
-                if Store.account-settings.mode-sign-in-pending: FormButtonRow {
-                    text: "Copy Sign-In Link";
-                    icon: "copy";
-                    enabled: Store.account-settings.copy-link-enabled;
-                    clicked => {
-                        Store.copy-sign-in-link();
-                    }
-                }
-                if Store.account-settings.mode-sign-in-pending: FormButtonRow {
-                    text: "Cancel";
-                    icon: "dismiss";
-                    clicked => {
-                        Store.cancel-mode-switch();
-                    }
                 }
                 if Store.account-settings.read-only-pending: FormButtonRow {
                     text: "Switch Now";
@@ -711,26 +659,6 @@ export component SignInPage inherits Rectangle {
                     icon: "arrow_right";
                     clicked => {
                         Store.add-google-drive();
-                    }
-                }
-                if Store.sign-in.adding: FormTextRow {
-                    text: "Waiting for you to sign in in your browser…";
-                    description: Store.sign-in.wait-description;
-                    icon: "arrow_sync";
-                }
-                if Store.sign-in.adding: FormButtonRow {
-                    text: "Copy Sign-In Link";
-                    icon: "copy";
-                    enabled: Store.sign-in.copy-link-enabled;
-                    clicked => {
-                        Store.copy-add-link();
-                    }
-                }
-                if Store.sign-in.adding: FormButtonRow {
-                    text: "Cancel";
-                    icon: "dismiss";
-                    clicked => {
-                        Store.cancel-add();
                     }
                 }
             }

@@ -97,7 +97,7 @@ async fn a_call_is_answered_or_refused_and_the_change_comes_after() {
         AccountEvent::ModeSet {
             call: 4,
             mode: "read-write".into(),
-            answer: Err(CallError { name: "io.github.kartas39.K1Drive.Error.NotUploaded".into(), message: "3 changes are not uploaded yet.".into() })
+            answer: Err(CallError { name: "io.github.kartas39.K1Drive.Error.NotUploaded".into(), message: "3 changes are not uploaded yet.".into(), values: Default::default() })
         }
     );
     let forced = AccountCall::SetMode { mode: "read-write".into(), force: true, call: 5 }.run(&connections, &path).await;

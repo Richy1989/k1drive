@@ -44,7 +44,7 @@ async fn an_empty_folder_with_a_root_attribute_that_is_not_text_gets_a_fresh_id(
     let dir = tempfile::tempdir().unwrap();
     File::open(dir.path()).unwrap().set_xattr(XATTR_ROOT, &[0xff, 0xfe, 0x00]).unwrap();
 
-    let root = register_root(dir.path()).await.unwrap();
+    let root = register_root(dir.path(), RootCheck::New).await.unwrap();
 
     assert!(looks_like_a_root_id(&root.root_id), "{}", root.root_id);
     assert_eq!(xattr::get(dir.path(), XATTR_ROOT).unwrap().as_deref(), Some(root.root_id.as_bytes()));
@@ -55,41 +55,38 @@ async fn an_empty_folder_with_a_root_attribute_that_is_not_text_gets_a_fresh_id(
 async fn refuses_a_non_empty_directory() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("stray.txt"), b"x").unwrap();
-    let error = check_root_candidate(dir.path()).unwrap_err();
+    let error = check_root_candidate(dir.path(), RootCheck::New).unwrap_err();
     assert!(matches!(error, RegisterError::NotEmpty), "{error:?}");
 }
 
 #[tokio::test]
 async fn accepts_an_empty_directory_on_a_supported_filesystem() {
     let dir = tempfile::tempdir().unwrap();
-    check_root_candidate(dir.path()).unwrap();
+    check_root_candidate(dir.path(), RootCheck::New).unwrap();
 }
 
 /// A file, a missing path and a symlink are all "not a folder you can
 /// register", and each has to say so as itself rather than as whatever
-/// the next syscall along happens to complain about.
+/// the next syscall along happens to complain about: a missing path is "no such folder",
+/// not "not a directory".
 #[tokio::test]
 async fn refuses_anything_that_is_not_a_real_directory() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("a-file");
     std::fs::write(&file, b"x").unwrap();
     assert!(
-        matches!(check_root_candidate(&file).unwrap_err(), RegisterError::NotADirectory),
+        matches!(check_root_candidate(&file, RootCheck::New).unwrap_err(), RegisterError::NotADirectory),
         "a plain file must be refused as not a directory"
     );
-    assert!(
-        matches!(
-            check_root_candidate(&dir.path().join("nope")).unwrap_err(),
-            RegisterError::NotADirectory
-        ),
-        "a path that does not exist must be refused as not a directory"
-    );
+    let missing = check_root_candidate(&dir.path().join("nope"), RootCheck::New).unwrap_err();
+    assert!(matches!(missing, RegisterError::Missing), "{missing:?}");
+    assert_eq!(missing.to_string(), "no such folder");
 
     let target = dir.path().join("target");
     std::fs::create_dir(&target).unwrap();
     let link = dir.path().join("link");
     std::os::unix::fs::symlink(&target, &link).unwrap();
-    let error = check_root_candidate(&link).unwrap_err();
+    let error = check_root_candidate(&link, RootCheck::New).unwrap_err();
     assert!(
         matches!(&error, RegisterError::Unsupported { path, why } if *path == link && why.contains("symbolic link")),
         "{error:?}"
@@ -110,7 +107,7 @@ async fn refuses_a_directory_the_probe_cannot_use() {
     std::fs::create_dir(&readonly).unwrap();
     std::fs::set_permissions(&readonly, std::fs::Permissions::from_mode(0o500)).unwrap();
 
-    let error = check_root_candidate(&readonly).unwrap_err();
+    let error = check_root_candidate(&readonly, RootCheck::New).unwrap_err();
 
     std::fs::set_permissions(&readonly, std::fs::Permissions::from_mode(0o700)).unwrap();
     assert!(
@@ -119,14 +116,13 @@ async fn refuses_a_directory_the_probe_cannot_use() {
     );
 }
 
-/// The empty requirement belongs to *first* registration
-/// only. A folder that already carries a valid `user.k1drive.root`
-/// is a root being re-registered, and re-registration is expected to
-/// find it full of exactly the downloaded copies and files this
+/// The empty requirement is waived for a bring-up only. The recorded folder that carries a
+/// valid `user.k1drive.root` is a root being brought up, expected to be
+/// full of exactly the downloaded copies and files this
 /// daemon itself put there — refusing it as though it were some other,
 /// foreign non-empty folder would make every restart unregister every
 /// root.
-/// H78 waives the empty check for a folder that "already
+/// H78 waives the empty check for a recorded folder that "already
 /// carries a root id", and nothing ever removes that xattr again — so if
 /// any string counts, one `setfattr -n user.k1drive.root -v x` makes a
 /// folder full of somebody's existing documents registerable, for good.
@@ -148,7 +144,7 @@ async fn a_value_that_is_not_one_of_our_root_ids_does_not_waive_the_empty_check(
         "1c2e4f5a0b3c4d5e8f6071829a3b4c5d6e7f", // 36 characters, no dashes
     ] {
         handle.set_xattr(XATTR_ROOT, bogus.as_bytes()).unwrap();
-        let error = check_root_candidate(dir.path()).unwrap_err();
+        let error = check_root_candidate(dir.path(), RootCheck::Recorded).unwrap_err();
         assert!(
             matches!(error, RegisterError::NotEmpty),
             "{bogus:?} waived the empty check: {error:?}"
@@ -156,7 +152,26 @@ async fn a_value_that_is_not_one_of_our_root_ids_does_not_waive_the_empty_check(
     }
 
     handle.set_xattr(XATTR_ROOT, uuid_v4().as_bytes()).unwrap();
-    check_root_candidate(dir.path()).expect("a real root id must still waive it");
+    check_root_candidate(dir.path(), RootCheck::Recorded).expect("a real root id must still waive it for a bring-up");
+}
+
+/// A registration takes only an empty folder, whatever root id it carries: a folder
+/// forgotten with files in it is the user's plain files (`docs/design/accounts.md` §7.1).
+/// Emptied, it is taken, and keeps its id.
+#[tokio::test]
+async fn a_registration_takes_a_forgotten_folder_only_once_it_is_empty() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = register_root(dir.path(), RootCheck::New).await.unwrap();
+    std::fs::write(dir.path().join("downloaded.txt"), b"x").unwrap();
+
+    let error = register_root(dir.path(), RootCheck::New).await.unwrap_err();
+    assert!(matches!(error, RegisterError::NotEmpty), "{error:?}");
+    let brought_up = register_root(dir.path(), RootCheck::Recorded).await.expect("a bring-up takes it as it is");
+    assert_eq!(brought_up.root_id, first.root_id);
+
+    std::fs::remove_file(dir.path().join("downloaded.txt")).unwrap();
+    let again = register_root(dir.path(), RootCheck::New).await.expect("emptied, it is taken");
+    assert_eq!(again.root_id, first.root_id);
 }
 
 /// The other half of H90: a value that is not an id of ours names no
@@ -167,7 +182,7 @@ async fn a_bogus_root_id_is_replaced_by_a_real_one() {
     let dir = tempfile::tempdir().unwrap();
     File::open(dir.path()).unwrap().set_xattr(XATTR_ROOT, b"x").unwrap();
 
-    let (_dir, root) = prepare_root(dir.path()).unwrap();
+    let (_dir, root) = prepare_root(dir.path(), RootCheck::New).unwrap();
 
     // Spelled out rather than asked of `looks_like_a_root_id`, which is
     // the function under test: it would agree with itself.
@@ -199,7 +214,7 @@ async fn an_unusable_directory_is_reported_as_unusable_even_when_it_is_not_empty
     std::fs::write(readonly.join("stray.txt"), b"x").unwrap();
     std::fs::set_permissions(&readonly, std::fs::Permissions::from_mode(0o500)).unwrap();
 
-    let error = check_root_candidate(&readonly).unwrap_err();
+    let error = check_root_candidate(&readonly, RootCheck::New).unwrap_err();
 
     std::fs::set_permissions(&readonly, std::fs::Permissions::from_mode(0o700)).unwrap();
     assert!(
@@ -229,8 +244,8 @@ fn uuid_v4_mints_a_fresh_identifier_every_time() {
 #[tokio::test]
 async fn register_root_reuses_the_id_already_on_the_folder() {
     let dir = tempfile::tempdir().unwrap();
-    let first = register_root(dir.path()).await.unwrap();
-    let again = register_root(dir.path()).await.unwrap();
+    let first = register_root(dir.path(), RootCheck::New).await.unwrap();
+    let again = register_root(dir.path(), RootCheck::New).await.unwrap();
     assert_eq!(again.root_id, first.root_id);
     let carried = File::open(dir.path()).unwrap().get_xattr(XATTR_ROOT).unwrap().unwrap();
     assert_eq!(carried, first.root_id.as_bytes());

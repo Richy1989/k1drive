@@ -101,7 +101,10 @@ async fn accounts_are_added_chosen_renamed_and_removed() {
     assert_eq!(status, 2, "{told}");
     assert!(told.contains("leave out --account"), "{told}");
 
-    let removed = succeeded(&bus, &["account", "remove", "home"], &[]);
+    // Always asked, also with nothing unsent: with no terminal to ask on, only `--yes` goes on.
+    let (_, told) = failed(&bus, &["account", "remove", "home"], &[]);
+    assert!(told.contains("there is no terminal to ask on") && told.contains("--yes"), "{told}");
+    let removed = succeeded(&bus, &["account", "remove", "home", "--yes"], &[]);
     assert!(removed.starts_with("Removed the account Home:") && removed.contains("It had no folder."), "{removed}");
     let list = succeeded(&bus, &["account", "list"], &[]);
     assert!(!list.contains("Home") && list.contains("Personal"), "{list}");

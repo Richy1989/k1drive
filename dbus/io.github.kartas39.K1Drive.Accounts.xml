@@ -219,8 +219,8 @@
     <property name="SecretStore" type="s" access="read"/>
     <!-- A release newer than the running daemon: its version (X.Y.Z) and
          its page on GitHub; both empty when there is none. The daemon asks
-         GitHub's latest release of K1Drive once a day, and an hour later
-         when it did not answer, through the proxy set. -->
+         the package site's latest.json once a day, and an hour later when
+         it did not answer, through the proxy set. -->
     <property name="NewerRelease" type="(ss)" access="read"/>
     <!-- Trouble that belongs to no account: config.toml cannot be read, or
          was written by a newer version, or a migration step failed, or an

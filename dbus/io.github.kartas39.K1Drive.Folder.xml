@@ -11,18 +11,20 @@
        (io.github.kartas39.K1Drive.LocalScan) and the events
        (io.github.kartas39.K1Drive.ActivityLog). -->
   <interface name="io.github.kartas39.K1Drive.Folder">
-    <!-- Registers the directory at the path as the account's folder: it
-         shows the account's OneDrive through a mount of the daemon's own
-         from then on. Refused Overlaps when the folder is, is inside, or
-         contains another account's folder (the message names that
-         account), ForeignFolder when it is not empty and carries
-         user.k1drive.drive naming another drive than this account's,
-         NotEmpty when it is not empty otherwise, and Unsupported for what
-         is no directory or is on a filesystem that cannot hold a folder
-         (`why` among its values says which). Refused
-         AlreadyRegistered while the account has a folder, up or not: one
-         config.toml records counts from the daemon's start. A registration
-         that fails is undone in config.toml. -->
+    <!-- Registers the empty directory at the path as the account's folder:
+         it shows the account's OneDrive through a mount of the daemon's own
+         from then on. The path starts at /: one that does not is refused
+         org.freedesktop.DBus.Error.InvalidArgs. Refused Overlaps when the
+         folder is, is inside, or contains another account's folder (the
+         message names that account), ForeignFolder when it is not empty and
+         carries user.k1drive.drive naming another drive than this
+         account's, NotEmpty when it is not empty otherwise, whatever it
+         carries (an account's forgotten folder too), and Unsupported for a
+         path where nothing is, what is no directory, or a folder on a
+         filesystem that cannot hold one (`why` among its values says
+         which). Refused AlreadyRegistered while the account has a folder,
+         up or not: one config.toml records counts from the daemon's start.
+         A registration that fails is undone in config.toml. -->
     <method name="Register">
       <arg name="path" type="s" direction="in"/>
     </method>
@@ -31,8 +33,9 @@
          plain local files.
          Never refused because changes made here are not uploaded: whoever
          asks accepts that those files stay only on this computer, as plain
-         local files. A client warns before it calls, with the count of
-         what is unsent. -->
+         local files. A client asks before it calls, with the count of
+         what is unsent. The folder is registered again only once it is
+         empty. -->
     <method name="Unregister"/>
     <!-- Asks OneDrive for changes now rather than within the minute, and
          tries the changes waiting to be uploaded that are in backoff now,

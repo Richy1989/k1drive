@@ -1,7 +1,8 @@
 //! Adding an account while its sign-in waits in the browser: [`SignInWait`], from
 //! `Accounts.SignIn` (`SignInToService` for a service whose app registration has a secret) to the
 //! `SignInFinished` of its number, and how it ended ([`SignInEnd`]); and one that added nothing
-//! ([`FailedSignIn`]), with what it asked, to ask it again.
+//! ([`FailedSignIn`]), with what it asked, to ask it again. What any sign-in the window asked
+//! for is, while it waits in the browser: [`BrowserSignIn`].
 
 use std::collections::HashMap;
 
@@ -24,6 +25,22 @@ pub struct SignInRequest {
 pub struct FailedSignIn {
     pub why: String,
     pub request: SignInRequest,
+}
+
+/// What a sign-in the window asked for, waiting for the user in the browser, is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BrowserSignIn {
+    /// An account being added.
+    Adding,
+    /// Sign In Again of an account signed out.
+    Again,
+    /// A switch to two-way sync: the user allows K1Drive to change the files.
+    TwoWay,
+    /// A change of app registration.
+    Registration,
+    /// The consent to reach all files: the files shared with the account and its organization's
+    /// libraries.
+    AllFiles,
 }
 
 /// Whether the service on the bus is this window's build.

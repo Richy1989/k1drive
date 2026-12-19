@@ -238,7 +238,7 @@ fn a_switch_needing_no_sign_in_ends_once_read_again() {
 fn a_refused_switch_says_why() {
     let mut record = available();
     record.set_mode(READ_WRITE, false);
-    let error = CallError { name: "io.github.kartas39.K1Drive.Error.NotSignedIn".into(), message: "no".into() };
+    let error = CallError { name: "io.github.kartas39.K1Drive.Error.NotSignedIn".into(), message: "no".into(), values: Default::default() };
     record.apply(AccountEvent::ModeSet { call: 1, mode: READ_WRITE.into(), answer: Err(error) });
     assert!(record.switching_to.is_empty());
     assert!(record.account_error.starts_with("This account is not signed in."));
@@ -274,14 +274,49 @@ fn the_service_gone_ends_a_switch() {
     record.set_mode(READ_WRITE, false);
     record.service_gone();
     assert!(record.switching_to.is_empty());
+    assert_eq!(record.account_error, "The switch to two-way sync stopped: the K1Drive service stopped. Turn it on again.");
+}
+
+/// Sign In Again, asked or waiting in the browser, ends with the service, and says so; the
+/// page of a service that has left is dropped, opens nothing and shows no card, and Sign In
+/// Again can be asked again.
+#[test]
+fn the_service_gone_ends_a_sign_in_and_says_so() {
+    let said = "The sign-in stopped: the K1Drive service stopped. Sign in again.";
+    let mut record = available();
+    record.sign_in();
+    record.apply(AccountEvent::SignInUrl(Ok("https://login".into())));
+    assert_eq!(record.browser_sign_in(), Some(BrowserSignIn::Again));
+    record.service_gone();
+    assert_eq!((record.browser_sign_in(), record.account_error.as_str()), (None, said));
+
+    let mut record = available();
+    record.sign_in();
+    record.service_gone();
+    assert_eq!(record.account_error, said);
+    assert_eq!(record.apply(AccountEvent::SignInUrl(Ok("https://login".into()))), Effects::default());
+    assert_eq!((record.browser_sign_in(), record.account_error.as_str()), (None, said));
+    record.account_available = true;
+    assert_eq!(record.sign_in().calls, vec![AccountCall::BeginSignIn]);
+
+    // The consent to reach all files, and nothing asked: nothing said.
+    let mut record = available();
+    ask_all_files(&mut record, Ok("https://all"));
+    record.service_gone();
+    assert!(!record.asking_all_files() && record.sign_in_url.is_empty());
+    assert_eq!(record.account_error, "Access to files shared with you was not allowed: the K1Drive service stopped. Allow it again.");
+
+    let mut record = available();
+    record.service_gone();
+    assert_eq!(record.account_error, "");
 }
 
 #[test]
 fn modes_refused_otherwise_name_the_mode_and_the_message() {
-    let error = CallError { name: "io.github.kartas39.K1Drive.Error.Failed".into(), message: "no drive".into() };
+    let error = CallError { name: "io.github.kartas39.K1Drive.Error.Failed".into(), message: "no drive".into(), values: Default::default() };
     assert_eq!(mode_refusal_text(READ_WRITE, &error, CloudService::OneDrive), "Two-way sync was not turned on: no drive");
     assert_eq!(mode_refusal_text(READ_ONLY, &error, CloudService::OneDrive), "Read-only was not turned on: no drive");
-    let error = CallError { name: "io.github.kartas39.K1Drive.Error.ModeNotGranted".into(), message: String::new() };
+    let error = CallError { name: "io.github.kartas39.K1Drive.Error.ModeNotGranted".into(), message: String::new(), values: Default::default() };
     assert!(mode_refusal_text(READ_WRITE, &error, CloudService::OneDrive).starts_with("This account's sign-in does not allow"));
 }
 
@@ -451,8 +486,25 @@ fn the_unsent_count_is_zero_until_read() {
     record.unsent.insert(UnsentPurpose::Prompt, 5);
     assert_eq!(record.read_unsent(UnsentPurpose::Prompt).calls, vec![AccountCall::UnsentCount(UnsentPurpose::Prompt)]);
     assert_eq!(record.unsent[&UnsentPurpose::Prompt], 0);
-    record.apply(AccountEvent::UnsentCount(UnsentPurpose::Prompt, 3));
+    record.apply(AccountEvent::UnsentCount(UnsentPurpose::Prompt, Some(3)));
     assert_eq!(record.unsent[&UnsentPurpose::Prompt], 3);
+}
+
+/// Read again while the queue moves: one read at a time, and one more once it answers, so the
+/// last answer is the newest; a count that could not be read leaves what was said.
+#[test]
+fn the_unsent_count_is_read_one_at_a_time_and_kept_when_not_read() {
+    let mut record = available();
+    let call = vec![AccountCall::UnsentCount(UnsentPurpose::Prompt)];
+    assert_eq!(record.read_unsent(UnsentPurpose::Prompt).calls, call);
+    assert!(record.read_unsent_again(UnsentPurpose::Prompt).calls.is_empty());
+    assert!(record.read_unsent_again(UnsentPurpose::Prompt).calls.is_empty());
+    assert_eq!(record.apply(AccountEvent::UnsentCount(UnsentPurpose::Prompt, Some(3))).calls, call);
+    assert!(record.apply(AccountEvent::UnsentCount(UnsentPurpose::Prompt, None)).calls.is_empty());
+    assert_eq!(record.unsent[&UnsentPurpose::Prompt], 3);
+    assert_eq!(record.read_unsent_again(UnsentPurpose::Prompt).calls, call);
+    record.apply(AccountEvent::UnsentCount(UnsentPurpose::Prompt, Some(0)));
+    assert_eq!(record.unsent[&UnsentPurpose::Prompt], 0);
 }
 
 #[test]
@@ -694,4 +746,5 @@ fn the_service_gone_ends_a_change_of_app_registration() {
     record.service_gone();
     assert!(!record.changing_registration());
     assert!(record.sign_in_url.is_empty());
+    assert_eq!(record.account_error, "The app registration was not changed: the K1Drive service stopped. Change it again.");
 }

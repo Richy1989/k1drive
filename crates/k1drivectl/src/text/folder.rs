@@ -32,22 +32,61 @@ pub fn needs_attention_text(root: &str, detail: &str) -> String {
     }
 }
 
-/// What `sync forget` and `account remove` say before they go on of the changes made here
-/// that were not uploaded to the account's `service`: `count` of them, or why the count cannot
-/// be read. `None` for none: nothing is said, and nothing is asked.
+/// What `sync forget` and `account remove` say first, before what they leave, of the items of
+/// this computer that wait to be sent to the account's `service` (`UploadQueue.UnsentCount`):
+/// `count` of them, or why the count cannot be read. `None` for none. Not "uploaded": a
+/// deletion or a rename is sent, not uploaded.
 pub fn unsent_warning_text(count: Result<u64, &str>, service: CloudService) -> Option<String> {
     let name = service.name();
+    let kinds = "new or changed files and folders, renames, deletions";
     match count {
         Ok(0) => None,
-        Ok(1) => Some(format!("1 change was not uploaded to {name} and will stay only on this computer.")),
-        Ok(count) => Some(format!("{count} changes were not uploaded to {name} and will stay only on this computer.")),
-        Err(why) => Some(format!("Could not read how many changes were not uploaded to {name} ({why}); any that were not will stay only on this computer.")),
+        Ok(1) => Some(format!("1 item is waiting to be sent to {name}: {kinds}. If you go on, it is not sent.")),
+        Ok(count) => Some(format!("{count} items are waiting to be sent to {name}: {kinds}. If you go on, they are not sent.")),
+        Err(why) => Some(format!("Could not read how many items are waiting to be sent to {name} ({why}); if you go on, any that are waiting are not sent.")),
     }
 }
 
-/// What follows the warning of unsent changes.
+/// Whether `sync forget` asks before it goes on: only where something of the folder may be on
+/// this computer. `folder` is `Folder.Path` as read, `None` when it could not be read;
+/// `is_gone` says nothing is at that path. No folder recorded, or none left at its path, is
+/// forgotten unasked; a path that could not be read is asked about. Pure.
+pub fn is_forget_asked(folder: Option<&str>, is_gone: bool) -> bool {
+    match folder {
+        Some("") => false,
+        Some(_) => !is_gone,
+        None => true,
+    }
+}
+
+/// What `sync forget` says before its question, as the window's question before Use Another
+/// Folder: what the folder at `folder` is left as. A forgotten folder is taken again only
+/// empty (`docs/design/accounts.md` §7.1).
+pub fn forget_question_text(folder: &str, service: CloudService) -> String {
+    let name = service.name();
+    format!(
+        "K1Drive stops syncing {folder}. The files downloaded so far, and your own, stay there as local files; the rest \
+         are only in {name}. To sync again, register an empty folder."
+    )
+}
+
+/// What `account remove` says before its question, as the window's question before
+/// Disconnect: the account `label` signed out, and what its folder at `folder` is left as;
+/// `folder` is empty for an account with none.
+pub fn remove_question_text(label: &str, folder: &str, service: CloudService) -> String {
+    let name = service.name();
+    match folder {
+        "" => format!("K1Drive signs out of {label} and forgets it on this computer. Nothing in {name} is deleted."),
+        folder => format!(
+            "K1Drive stops syncing {folder} and signs out of {label}. The files downloaded so far, and your own, stay \
+             there as local files; the rest are only in {name}. Nothing in {name} is deleted."
+        ),
+    }
+}
+
+/// What follows what a command says before it goes on: the question, or none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UnsentQuestion {
+pub enum GoOnQuestion {
     /// The command was given `--yes`: it goes on unasked.
     Skipped,
     /// The question is asked on the terminal.
@@ -59,17 +98,17 @@ pub enum UnsentQuestion {
 
 /// What follows the warning: `--yes` skips the question, whatever the input is; without
 /// it the question is asked of a terminal alone. Pure.
-pub fn decide_unsent_question(is_asking_skipped: bool, is_input_terminal: bool) -> UnsentQuestion {
+pub fn decide_go_on_question(is_asking_skipped: bool, is_input_terminal: bool) -> GoOnQuestion {
     match (is_asking_skipped, is_input_terminal) {
-        (true, _) => UnsentQuestion::Skipped,
-        (false, true) => UnsentQuestion::Asked,
-        (false, false) => UnsentQuestion::NoTerminal,
+        (true, _) => GoOnQuestion::Skipped,
+        (false, true) => GoOnQuestion::Asked,
+        (false, false) => GoOnQuestion::NoTerminal,
     }
 }
 
 /// What was answered to the question whether to go on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UnsentAnswer {
+pub enum GoOnAnswer {
     /// "y" or "yes", in any case: the command goes on.
     GoOn,
     /// Anything else, the empty line among it: nothing is changed.
@@ -80,15 +119,15 @@ pub enum UnsentAnswer {
 
 /// What `line` answers, the line read after the question; `None` when the input ended
 /// before one. Pure.
-pub fn decide_unsent_answer(line: Option<&str>) -> UnsentAnswer {
+pub fn decide_go_on_answer(line: Option<&str>) -> GoOnAnswer {
     match line.map(|line| line.trim().to_ascii_lowercase()).as_deref() {
-        None => UnsentAnswer::NotAnswered,
-        Some("y" | "yes") => UnsentAnswer::GoOn,
-        Some(_) => UnsentAnswer::Declined,
+        None => GoOnAnswer::NotAnswered,
+        Some("y" | "yes") => GoOnAnswer::GoOn,
+        Some(_) => GoOnAnswer::Declined,
     }
 }
 
-/// The question after the warning of unsent changes.
+/// The question of `sync forget` and `account remove`, after what they leave.
 pub const GO_ON_QUESTION: &str = "Go on? [y/N] ";
 
 /// The question was declined.

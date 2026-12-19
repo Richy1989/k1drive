@@ -80,8 +80,8 @@ pub(super) async fn path_command(daemon: &Daemon, command: PathCmd) -> anyhow::R
 /// meanwhile is refused, and nothing is restored.
 async fn restore_revision(daemon: &Daemon, path: &str, revision: &str, yes: bool) -> anyhow::Result<()> {
     use std::io::{IsTerminal as _, Write as _};
-    let question = said::decide_unsent_question(yes, std::io::stdin().is_terminal());
-    if question == said::UnsentQuestion::NoTerminal {
+    let question = said::decide_go_on_question(yes, std::io::stdin().is_terminal());
+    if question == said::GoOnQuestion::NoTerminal {
         bail!("{}", said::NO_TERMINAL_TO_ASK);
     }
     let absolute = absolute_str(path)?;
@@ -92,15 +92,15 @@ async fn restore_revision(daemon: &Daemon, path: &str, revision: &str, yes: bool
     if let Some(why) = revision_choice_text(decide_revision_choice(&revisions, revision), &absolute, revision) {
         return Err(crate::Usage(why).into());
     }
-    if question == said::UnsentQuestion::Asked {
+    if question == said::GoOnQuestion::Asked {
         eprint!("{}", restore_question(&absolute, revision));
         std::io::stderr().flush().context("cannot write the question")?;
         let mut line = String::new();
         let is_line_read = std::io::stdin().read_line(&mut line).context("cannot read the answer")? > 0;
-        match said::decide_unsent_answer(is_line_read.then_some(line.as_str())) {
-            said::UnsentAnswer::GoOn => {}
-            said::UnsentAnswer::NotAnswered => bail!("{}", said::QUESTION_NOT_ANSWERED),
-            said::UnsentAnswer::Declined => return Err(crate::Declined(said::NOTHING_CHANGED).into()),
+        match said::decide_go_on_answer(is_line_read.then_some(line.as_str())) {
+            said::GoOnAnswer::GoOn => {}
+            said::GoOnAnswer::NotAnswered => bail!("{}", said::QUESTION_NOT_ANSWERED),
+            said::GoOnAnswer::Declined => return Err(crate::Declined(said::NOTHING_CHANGED).into()),
         }
     }
     // Answered once OneDrive answered the restore, however long that takes.

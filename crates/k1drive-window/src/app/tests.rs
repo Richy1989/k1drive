@@ -770,3 +770,23 @@ fn a_notice_opens_its_account_at_its_section() {
     app.show_account(Some(&path("/io/github/kartas39/K1Drive/Accounts/cccccccccccc")), "status", now);
     assert_eq!((app.page, app.current_path()), (STATUS, Some(path(FIRST))));
 }
+
+/// A shared folder's removals that stand are asked about in a notification; its button answers
+/// for the folder in its own account, whichever is shown.
+#[test]
+fn a_notice_asks_about_removals_and_its_button_answers() {
+    let mut app = app(&[FIRST, SECOND]);
+    let start = Instant::now();
+    let trips = "/home/u/OneDrive/Trips";
+    app.list.record_mut(SECOND).unwrap().queue.removals_to_confirm = vec![k1drive_dbus::rows::RemovalsToConfirm { path: trips.into(), count: 2 }];
+    let changes = |commands: &[Command]| commands.iter().filter(|command| matches!(command, Command::ChangeNotice(_))).count();
+    assert_eq!(changes(&app.tick(start)), 0);
+    assert_eq!(changes(&app.tick(start + Duration::from_secs(2))), 1);
+    assert_eq!(app.current_path(), Some(path(FIRST)));
+    let commands = app.answer_removals(&path(SECOND), trips, RemovalsAnswer::Restore);
+    assert_eq!(calls(&commands), vec![AccountCall::AnswerRemovals { shared_folder: trips.into(), answer: RemovalsAnswer::Restore }]);
+
+    // Its own click leads to the list on Issues.
+    app.show_account(Some(&path(SECOND)), "removedFromShared", start);
+    assert_eq!((app.page, app.section.as_str()), (ISSUES, "removedFromShared"));
+}

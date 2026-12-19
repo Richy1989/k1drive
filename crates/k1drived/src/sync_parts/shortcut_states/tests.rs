@@ -52,15 +52,6 @@ fn a_refused_folder_is_not_granted_while_the_account_has_not_given_its_consent()
 }
 
 #[test]
-fn removals_wait_two_seconds_after_the_folders_last_removal() {
-    assert_eq!(decide_removals_quiet(Some(NOW), NOW), Some(NOW + REMOVALS_QUIET_SECONDS));
-    assert_eq!(decide_removals_quiet(Some(NOW - 1), NOW), Some(NOW + 1));
-    assert_eq!(decide_removals_quiet(Some(NOW - REMOVALS_QUIET_SECONDS), NOW), None);
-    assert_eq!(decide_removals_quiet(Some(NOW - 60), NOW), None);
-    assert_eq!(decide_removals_quiet(None, NOW), None);
-}
-
-#[test]
 fn a_folder_to_view_only_and_one_whose_changes_are_not_listed_take_no_change() {
     assert!(is_shortcut_writable(&read(ItemAccess::Write)));
     assert!(is_shortcut_writable(&read(ItemAccess::Unknown)));
@@ -81,14 +72,8 @@ fn the_access_is_read_at_the_first_listing_when_asked_again_and_hourly() {
 #[test]
 fn the_states_hold_each_shortcut_and_forget_one_whose_row_went() {
     let (viewed, edited, gone) = (LocalItemId::new(1), LocalItemId::new(2), LocalItemId::new(3));
-    let clock = Arc::new(std::sync::atomic::AtomicI64::new(NOW - 5));
-    let states = ShortcutStates::new({
-        let clock = Arc::clone(&clock);
-        Arc::new(move || clock.load(std::sync::atomic::Ordering::SeqCst))
-    });
+    let states = ShortcutStates::new(Arc::new(|| NOW));
     assert!(states.is_access_due(edited));
-    states.note_removal();
-    clock.store(NOW, std::sync::atomic::Ordering::SeqCst);
     states.set_access(viewed, ItemShare { access: ItemAccess::Read, owner: None });
     states.set_access(edited, ItemShare { access: ItemAccess::Write, owner: None });
     assert!(!states.is_access_due(edited));
@@ -98,10 +83,8 @@ fn the_states_hold_each_shortcut_and_forget_one_whose_row_went() {
     states.set_trouble(gone, Some(ShortcutTrouble::TargetRefused));
     assert!(!states.set_consent(AllFilesConsent::NotKnown));
     assert!(states.set_consent(AllFilesConsent::NotGiven));
-    states.note_removal();
 
     assert_eq!(states.list_holds(), BTreeMap::from([(viewed, ShortcutHold::ReadOnly), (gone, ShortcutHold::NotGranted)]));
-    assert_eq!(states.find_removals_quiet(NOW), Some(NOW + REMOVALS_QUIET_SECONDS));
     assert_eq!(states.list_unwritable(), BTreeSet::from([viewed]));
 
     states.ask_access_again();
@@ -114,7 +97,6 @@ fn the_states_hold_each_shortcut_and_forget_one_whose_row_went() {
     states.keep_only(&BTreeSet::from([viewed, edited]));
     assert_eq!(states.find(gone), ShortcutState::default());
     assert_eq!(states.list_holds(), BTreeMap::from([(viewed, ShortcutHold::ReadOnly)]));
-    assert_eq!(states.find_removals_quiet(NOW + 2), None);
 }
 
 #[test]

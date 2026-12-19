@@ -277,6 +277,8 @@ properties! {
     PENDING_BYTES: u64 = QUEUE, "PendingBytes", |s| s.snapshot.upload_queue.pending_bytes;
     /// Changes that need the user to go up.
     BLOCKED_COUNT: u32 = QUEUE, "BlockedCount", |s| s.snapshot.upload_queue.blocked_count;
+    /// The shared folders with removals made here that wait for the person's answer.
+    REMOVALS_TO_CONFIRM: Vec<rows::RemovalsToConfirm> = QUEUE, "RemovalsToConfirm", |s| s.snapshot.upload_queue.removals_to_confirm.clone();
     QUOTA_WAITING_COUNT: u32 = QUEUE, "QuotaWaitingCount", |s| s.snapshot.upload_queue.space_waiting_count;
     QUOTA_WAITING_BYTES: u64 = QUEUE, "QuotaWaitingBytes", |s| s.snapshot.upload_queue.space_waiting_bytes;
     TOO_BIG_COUNT: u32 = QUEUE, "TooBigCount", |s| s.snapshot.upload_queue.too_big_count;

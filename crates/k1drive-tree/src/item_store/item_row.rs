@@ -6,6 +6,7 @@
 //! nothing outside `item_store` can.
 
 use crate::model::{ContentHash, ContentTag, ItemTag};
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::path::Path;
 
@@ -584,6 +585,16 @@ pub(super) fn list_below_in_cloud(conn: &Connection, directory: LocalItemId) -> 
     let mut statement = conn.prepare_cached(&sql)?;
     let items = statement.query_map([directory.as_i64()], item_from)?.collect::<Result<Vec<_>, _>>()?;
     Ok(items)
+}
+
+/// Of `items`, the items the cloud has below a shortcut that is one of them: what is in a
+/// folder of another drive, which its owner keeps whatever is done to the shortcut.
+pub(super) fn list_in_shared_folders(conn: &Connection, items: &[Item]) -> Result<HashSet<LocalItemId>, TreeError> {
+    let mut below = HashSet::new();
+    for shortcut in items.iter().filter(|item| item.shortcut_target.is_some()) {
+        below.extend(list_below_in_cloud(conn, shortcut.local_item_id)?.into_iter().map(|row| row.local_item_id));
+    }
+    Ok(below)
 }
 
 /// SQL that takes the cloud version from the rows it is run for: no version, no item tag,

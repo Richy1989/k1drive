@@ -27,7 +27,7 @@ use std::fmt;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Group {
     /// One action fixes every file of the reason: OneDrive full, a sign-in
-    /// that does not allow writes.
+    /// that does not allow writes, removals in a shared folder that wait for an answer.
     OneAction,
     /// Each file needs the user: a name OneDrive refuses, a file too large,
     /// refused by OneDrive with a message.
@@ -146,6 +146,9 @@ pub enum Reason {
     /// The drive of the owner of a folder shared with the account is full: a failed try,
     /// tried again (`docs/design/shared-folders.md` §3.5).
     OwnerFull,
+    /// Removed here in a folder shared with the account: the owner's item, removed in the
+    /// owner's drive once the person says so (`docs/design/shared-folders.md` §3.11).
+    RemovalNotConfirmed,
     /// A string no variant spells: kept and written back as it is.
     Other(String),
 }
@@ -157,7 +160,7 @@ const TOO_BIG_KEY: &str = "too-big";
 
 impl Reason {
     /// Every variant but [`Reason::Other`], those with a detail without it.
-    pub const ALL: [Reason; 33] = [
+    pub const ALL: [Reason; 34] = [
         Self::OpenForWriting,
         Self::NameCharacters,
         Self::NameSpaces,
@@ -191,6 +194,7 @@ impl Reason {
         Self::SharedReadOnly,
         Self::NotGranted,
         Self::OwnerFull,
+        Self::RemovalNotConfirmed,
     ];
 
     /// The stored spelling of the reason without its detail: what it is
@@ -231,6 +235,7 @@ impl Reason {
             Self::SharedReadOnly => "shared-read-only",
             Self::NotGranted => "not-granted",
             Self::OwnerFull => "owner-full",
+            Self::RemovalNotConfirmed => "removal-not-confirmed",
             Self::Other(stored) => key_of(stored),
         }
     }
@@ -287,7 +292,7 @@ impl Reason {
     /// `upload_queue::decide_group`). `None` for a string in no table.
     pub fn group(&self) -> Option<Group> {
         Some(match self {
-            Self::Quota | Self::WaitingForSpace | Self::TooBig(_) | Self::Forbidden | Self::NotGranted => Group::OneAction,
+            Self::Quota | Self::WaitingForSpace | Self::TooBig(_) | Self::Forbidden | Self::NotGranted | Self::RemovalNotConfirmed => Group::OneAction,
             Self::NameCharacters | Self::NameSpaces | Self::NameReserved | Self::NameNotUtf8 | Self::TooLarge | Self::Refused(_) => {
                 Group::PerFile
             }

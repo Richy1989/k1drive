@@ -63,7 +63,7 @@ fn a_variants_key_is_the_key_of_its_stored_string() {
 #[test]
 fn every_key_has_the_group_it_had() {
     let table: [(Option<Group>, &[&str]); 4] = [
-        (Some(Group::OneAction), &["quota-exceeded", "waiting-for-space", "too-big", "forbidden", "not-granted"]),
+        (Some(Group::OneAction), &["quota-exceeded", "waiting-for-space", "too-big", "forbidden", "not-granted", "removal-not-confirmed"]),
         (
             Some(Group::PerFile),
             &[

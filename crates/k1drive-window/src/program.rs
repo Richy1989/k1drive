@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use slint::winit_030::winit::event_loop::AsyncRequestSerial;
 use slint::{ComponentHandle, Timer, TimerMode};
 
+use crate::account_connection::RemovalsAnswer;
 use crate::account_list::AccountList;
 use crate::app::{Action, App, Command, Message};
 use crate::app_registration::{self, AppRegistration};
@@ -376,6 +377,16 @@ impl Program {
             });
             return;
         }
+        let answer = match action.as_str() {
+            desktop_notifications::DELETE_REMOVED => Some(RemovalsAnswer::Delete),
+            desktop_notifications::RESTORE_REMOVED => Some(RemovalsAnswer::Restore),
+            _ => None,
+        };
+        if let (Some(answer), Some(account)) = (answer, notice.account.as_ref()) {
+            let commands = self.app.borrow_mut().answer_removals(account, &notice.shared_folder, answer);
+            self.update(commands);
+            return;
+        }
         // The account first: another one shown makes its pages anew.
         let commands = self.app.borrow_mut().show_account(notice.account.as_ref(), notice.section, Instant::now());
         self.update(commands);
@@ -452,6 +463,11 @@ impl Program {
                 }
                 Command::Save(desktop) => self.save(&desktop),
                 Command::Notify(notice) => self.notify(notice),
+                Command::ChangeNotice(change) => {
+                    if let Some(notifications) = self.notifications.borrow().as_ref() {
+                        notifications.change(change);
+                    }
+                }
                 Command::Job(job) => {
                     if let Some(view) = self.job_view.borrow().as_ref() {
                         view.send(job);

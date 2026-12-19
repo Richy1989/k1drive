@@ -379,6 +379,7 @@ impl Folder {
             items: rows.clone(),
             name_rule: k1drive_cloud::NameRule::Unique(k1drive_cloud::NameFold::LowerCaseComposed),
             shortcut_holds: Default::default(),
+            confirmed_removals: Default::default(),
         };
         make_sync_plan(&input)
     }

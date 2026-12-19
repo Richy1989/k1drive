@@ -187,6 +187,9 @@ pub struct UploadQueueStatus {
     pub pending_count: u32,
     pub(crate) pending_bytes: u64,
     pub blocked_count: u32,
+    /// `RemovalsToConfirm`: by shared folder, the removals made here that wait for the person's
+    /// answer; counted in `blocked_count` too.
+    pub removals_to_confirm: Vec<k1drive_dbus::rows::RemovalsToConfirm>,
     /// `Transfers.Uploads`: the rows as the bus sends them, each the upload of a running
     /// step under that step's id (`RunningStep::id`).
     pub(crate) uploads: Vec<k1drive_dbus::rows::Transfer>,

@@ -62,7 +62,8 @@ fn sync_status_prints_every_line_of_a_folder_that_shows_onedrive() {
         download_left: Some((3, 3 << 20)),
         scan: Some(super::LocalScan { state: "idle".into(), finished: now - 300, took: 40, ..Default::default() }),
         pending: Some((2, 2048)),
-        blocked: 1,
+        blocked: 14,
+        removals_to_confirm: vec![super::RemovalsToConfirm { path: "/home/u/OneDrive/Trips".into(), count: 12 }, super::RemovalsToConfirm { path: "/home/u/OneDrive/Team".into(), count: 1 }],
         quota_full: true,
         quota_waiting: 4,
         quota_waiting_bytes: 1 << 30,
@@ -92,6 +93,8 @@ fn sync_status_prints_every_line_of_a_folder_that_shows_onedrive() {
          Local scan:             last finished 5 min ago (took 40 s)\n\
          Waiting to upload:      {waiting}\n\
          Blocked:                1 (see `{p} sync not-uploaded`)\n\
+         Removed here:           12 items of /home/u/OneDrive/Trips are still in the owner's OneDrive (`{p} sync delete-removed <path>` deletes there too, `{p} sync restore-removed <path>` brings back)\n\
+         Removed here:           1 item of /home/u/OneDrive/Team is still in the owner's OneDrive (`{p} sync delete-removed <path>` deletes there too, `{p} sync restore-removed <path>` brings back)\n\
          Waiting for space:      {space}\n\
          Too big for the space:  1 (see `{p} sync upload-queue`)\n\
          Paused until:           resumed (`{p} sync resume`)\n\
@@ -229,7 +232,7 @@ fn the_overall_line_says_the_state_in_words_by_the_reason() {
     assert_eq!(text(Reason::Listing, ""), "syncing — listing your OneDrive");
     assert_eq!(text(Reason::Paused, ""), "paused — you paused syncing");
     assert_eq!(text(Reason::HeldBack, ""), "paused — the account holds back by itself");
-    assert_eq!(text(Reason::Blocked, ""), "warning — changes cannot be uploaded");
+    assert_eq!(text(Reason::Blocked, ""), "warning — changes made here wait for you");
 
     let unreachable = "cannot reach OneDrive (timed out); trying again";
     assert_eq!(text(Reason::Unreachable, unreachable), format!("offline — {unreachable}"));

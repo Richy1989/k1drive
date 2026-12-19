@@ -72,7 +72,23 @@ fn everything() -> ItemMemory {
         space_refusal: Some(SpaceRefusal { content: content(1), free_space: 5 }),
         refusal: Some(Refusal { reason: Reason::Forbidden, version: RefusedVersion::Shown(version("report", 1)) }),
         taken_name: Some(TakenName { place: place("report"), holder_name: "REPORT".into() }),
+        is_removal_confirmed: false,
     }
+}
+
+/// The person's answer is of the removal it was given for: said by that removal, and by no row
+/// that is shown again, nor by a removal made later.
+#[test]
+fn a_confirmation_is_said_of_the_removal_it_was_given_for() {
+    let confirmed = || ItemMemory { unsent_since: Some(LEARNT_UNDER), is_removal_confirmed: true, ..ItemMemory::default() };
+    assert_eq!(said(confirmed(), &removed(LEARNT_UNDER)), confirmed());
+    for (what, row) in [("removed again later", removed(LEARNT_UNDER + 1)), ("shown again", shown("report", 1))] {
+        let parts = confirmed().split_by_standing(&row);
+        assert_eq!((parts.said, parts.gone), (ItemMemory::default(), confirmed()), "{what}");
+    }
+    let mut moved = confirmed();
+    moved.drop_facts_of_binding();
+    assert_eq!(moved, ItemMemory::default(), "another item of the cloud was not answered for");
 }
 
 /// What is of the cloud in [`everything`]: under no stamp, said of any row.

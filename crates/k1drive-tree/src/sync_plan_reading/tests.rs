@@ -4,6 +4,7 @@
 use super::*;
 use crate::item_store::tests::listed_drive::{listed_file, listed_shortcut, store_with_listed_root, write_listing_of_changes};
 use crate::item_store::tests::shown_items::{bound, show_listed_file};
+use crate::item_store::tests::shared_folder::SharedFolder;
 use crate::item_store::tests::{make_file, place};
 use crate::model::{ChangePageEnd, LocalVersionChange};
 use crate::sync_plan::make_temporary_name;
@@ -38,7 +39,6 @@ fn facts() -> CallerFacts {
         items_read_at_once: 100,
         is_pinned_files_reader_asked: true,
         shortcut_holds: Default::default(),
-        removals_quiet_until: None,
     }
 }
 
@@ -154,12 +154,10 @@ fn the_holders_of_every_temporary_name_the_plan_tries_until_a_free_one_are_given
     }
 }
 
-/// The quiet time of removals is the whole folder's: while it is given, it holds every shortcut
-/// the rows have, one the caller knows nothing of (a start, before the shortcut's own listing
-/// ran) as well; a hold the caller knows comes first, then a first listing that has not ended;
-/// with no quiet time, a shortcut listed holds nothing (`docs/design/shared-folders.md` §3.5).
+/// A hold the caller knows comes first, then a first listing that has not ended; a shortcut
+/// listed holds nothing (`docs/design/shared-folders.md` §3.5).
 #[test]
-fn removals_wait_below_every_shortcut_the_rows_have_and_a_caller_hold_comes_first() {
+fn a_shortcut_whose_first_listing_has_not_ended_is_held_unless_the_caller_holds_it() {
     let mut store = store_with_listed_root();
     write_listing_of_changes(&mut store, &[listed_shortcut("S", "R", "listed", "T"), listed_shortcut("V", "R", "viewed", "U"), listed_shortcut("N", "R", "new", "W")]);
     let [listed, viewed, new] = ["S", "V", "N"].map(|id| bound(&mut store, id).local_item_id);
@@ -168,11 +166,24 @@ fn removals_wait_below_every_shortcut_the_rows_have_and_a_caller_hold_comes_firs
         let outcome = store.item_store().write_listed_changes(listing.id, &[], listing.began_at_count, &ChangePageEnd::UpToDate("folder-link".into())).unwrap();
         assert!(outcome.is_cursor_written());
     }
-    let holds = |store: &mut TreeStore, quiet: Option<i64>| {
-        let facts = CallerFacts { shortcut_holds: BTreeMap::from([(viewed, ShortcutHold::ReadOnly)]), removals_quiet_until: quiet, ..facts() };
+    let holds = |store: &mut TreeStore, caller: &[LocalItemId]| {
+        let facts = CallerFacts { shortcut_holds: caller.iter().map(|shortcut| (*shortcut, ShortcutHold::ReadOnly)).collect(), ..facts() };
         store.read_items(|items| describe_shortcut_holds(items, &facts)).unwrap()
     };
-    let quiet = ShortcutHold::RemovalsQuiet { until: 10_002 };
-    assert_eq!(holds(&mut store, Some(10_002)), BTreeMap::from([(listed, quiet), (viewed, ShortcutHold::ReadOnly), (new, ShortcutHold::FirstListingNotEnded)]));
-    assert_eq!(holds(&mut store, None), BTreeMap::from([(viewed, ShortcutHold::ReadOnly), (new, ShortcutHold::FirstListingNotEnded)]));
+    assert_eq!(holds(&mut store, &[viewed]), BTreeMap::from([(viewed, ShortcutHold::ReadOnly), (new, ShortcutHold::FirstListingNotEnded)]));
+    assert_eq!(holds(&mut store, &[new]), BTreeMap::from([(new, ShortcutHold::ReadOnly)]));
+}
+
+/// The person's answer reaches the plan from what the steps remember: the removal of the
+/// owner's item waits, and is sent once it is confirmed.
+#[test]
+fn the_removals_the_person_confirmed_are_given_to_the_plan() {
+    let mut shared = SharedFolder::listed();
+    let file = shared.show_file("F", "T", "f");
+    shared.remove(file);
+    assert_eq!(step_of(&plan(&mut shared.store, &facts()), file), None);
+    let wait = plan(&mut shared.store, &facts()).plan.waits.into_iter().find(|wait| wait.item == file).map(|wait| wait.reason);
+    assert_eq!(wait, Some(WaitReason::User(Reason::RemovalNotConfirmed)));
+    assert_eq!(shared.store.item_store().confirm_removals(shared.shortcut).unwrap(), 1);
+    assert!(matches!(step_of(&plan(&mut shared.store, &facts()), file), Some(SyncStep::Cloud(CloudStep::SendFileRemoval { .. }))));
 }

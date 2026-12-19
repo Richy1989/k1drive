@@ -92,7 +92,7 @@ export struct WindowData {
     registration-client-id: string,
     registration-tenant: string,
     // A part of the page to bring to the top, each time `section-request` changes: history,
-    // cantUpload, keptBothVersions or notInFolder.
+    // removedFromShared, cantUpload, keptBothVersions or notInFolder.
     section: string,
     section-request: int,
 }
@@ -196,6 +196,15 @@ export struct SharedRow {
 }
 
 // A reason one action fixes, on Issues.
+// What was removed here in a folder shared with the account, and waits for the person's answer.
+export struct RemovedRow {
+    path: string,
+    name: string,
+    text: string,
+    // The first of the items, a line each, and how many more there are.
+    items: string,
+}
+
 export struct ReasonRow {
     text: string,
     size: string,
@@ -338,6 +347,7 @@ export global Store {
     in property <[HistoryRow]> history;
 
     in property <IssuesData> issues;
+    in property <[RemovedRow]> removed-from-shared;
     in property <[ReasonRow]> one-action;
     in property <[PerFileRow]> per-file;
     in property <[ConflictRow]> conflicts;
@@ -409,6 +419,8 @@ export global Store {
     callback open-on-web();
     callback show-both(string, string);
     callback dismiss-conflict(string);
+    callback delete-removed(string);
+    callback restore-removed(string);
 
     // Account Settings.
     callback refresh-account-info();

@@ -84,7 +84,7 @@ decides it (`crates/k1drived/src/status/overall.rs`), and the first row that hol
 | `warning` | `conflicts` | Conflict copies are listed |
 | `warning` | `quota-full` | OneDrive is full |
 | `warning` | `too-big` | Files are too big for the space left |
-| `warning` | `blocked` | Changes cannot be uploaded |
+| `warning` | `blocked` | Changes made here wait for the person: they cannot be uploaded, or were removed in a shared folder and wait for an answer |
 | `paused` | `paused` | The user paused the account |
 | `paused` | `held-back` | The account holds back by itself |
 | `paused` | `throttled` | OneDrive asked to wait |
@@ -108,6 +108,11 @@ while the folder does not run (the six rows before `conflicts`). The same rules 
 path, owner, access (`write`, `read`, `unknown`) and state (`syncing`, `unreachable`,
 `not-granted`, `changes-not-listed`). A shared folder's trouble is its own, not the account's:
 `Overall` does not count it ([shared-folders.md](shared-folders.md) §4).
+
+`UploadQueue.RemovalsToConfirm` lists what was removed here in shared folders and waits for the
+person's answer, by shared folder: its path and how many items. `DeleteRemoved(path)` and
+`RestoreRemoved(path)` answer for all that waits in one then
+([shared-folders.md](shared-folders.md) §3.11).
 
 ### 2.3 `Files`
 
@@ -372,12 +377,15 @@ the hint `desktop-entry=io.github.kartas39.K1Drive`, so the desktop's settings c
 | `conflict` | A conflict copy was made |
 | `notRemovedHere`, `nameTaken` | OneDrive holds what the folder cannot show (F299, F304) |
 | `throttled` | A file was refused during OneDrive's wait |
+| `removalsWait` | What was removed in a shared folder waits for an answer, which its buttons give |
 | `newerRelease` | A newer release is out |
 
-An event is chosen by its kind and its code, never its wording: `diskFull` is a `failed` event
-whose code is `no-disk-space`. The first is sent at once, and the rest within
-10 s become one summary. With several accounts, the title names the account. A click opens the
-window where the event is dealt with (`Notice.section`). With the app quit, nothing notifies, and
+An event is chosen by its kind and its code, never its wording: `diskFull` is a `failed` event whose
+code is `no-disk-space`. The first is sent at once, and the rest within 10 s become one summary.
+With several accounts, the title names the account. A click opens the window where the event is
+dealt with (`Notice.section`). `removalsWait` is a question, not an event (`removals_notice`): one
+notice for each shared folder, which stands until it is answered, follows the count and closes by
+itself ([shared-folders.md](shared-folders.md) §3.11). With the app quit, nothing notifies, and
 nothing is told later.
 
 ## 7. Download and upload progress in Plasma

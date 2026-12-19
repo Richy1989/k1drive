@@ -486,6 +486,10 @@ pub trait UploadQueue {
     /// The files kept back for `reason` (as the summary names it), at most
     /// `limit` (0 for all), each with its reason as stored; and how many there are.
     fn not_uploaded_files(&self, reason: &str, limit: u32) -> zbus::Result<KeptBackFiles>;
+    /// What was removed here in the shared folder at `path` and waits for an answer is removed
+    /// in its owner's drive too, or shown here again: how many items.
+    fn delete_removed(&self, path: &str) -> zbus::Result<u32>;
+    fn restore_removed(&self, path: &str) -> zbus::Result<u32>;
 
     /// Changes waiting to be uploaded, and the size of what they send.
     #[zbus(property)]
@@ -495,6 +499,9 @@ pub trait UploadQueue {
     /// Changes that need the user before they can go up.
     #[zbus(property)]
     fn blocked_count(&self) -> zbus::Result<u32>;
+    /// The shared folders with removals made here that wait for the person's answer.
+    #[zbus(property)]
+    fn removals_to_confirm(&self) -> zbus::Result<Vec<crate::rows::RemovalsToConfirm>>;
     /// OneDrive is full: no content goes up until a quota read finds space.
     #[zbus(property)]
     fn quota_full(&self) -> zbus::Result<bool>;

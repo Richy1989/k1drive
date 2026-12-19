@@ -1335,3 +1335,5 @@ mod row_refusals;
 pub(crate) mod row_rules;
 /// A store with items of the cloud the folder shows.
 pub(crate) mod shown_items;
+/// A store with a folder shared with the account.
+pub(crate) mod shared_folder;

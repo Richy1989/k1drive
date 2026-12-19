@@ -11,7 +11,7 @@ use crate::status_view::{self, StatusInput};
 use crate::window_view::{self, Presence};
 use crate::{
     account_summary, app_registration, issues_view, AccountSettingsData, AccountSummary, AppSettingsData, ConflictRow, FileRow,
-    HistoryRow, IssuesData, MainWindow, PerFileRow, ReasonRow, ServiceData, SharedRow, SignInData, StatusData, Store, WindowData,
+    HistoryRow, IssuesData, MainWindow, PerFileRow, ReasonRow, RemovedRow, ServiceData, SharedRow, SignInData, StatusData, Store, WindowData,
 };
 
 /// K1Drive's releases.
@@ -28,6 +28,7 @@ pub struct View {
     pub shared_folders: Vec<SharedRow>,
     pub history: Vec<HistoryRow>,
     pub issues: IssuesData,
+    pub removed_from_shared: Vec<RemovedRow>,
     pub one_action: Vec<ReasonRow>,
     pub per_file: Vec<PerFileRow>,
     pub conflicts: Vec<ConflictRow>,
@@ -116,6 +117,7 @@ impl View {
             shared_folders: status_view::shared_rows(record),
             history: status_view::history_rows(record, app.history_shown && working, &app.search, now),
             issues: issues_view::data(record),
+            removed_from_shared: issues_view::removed_from_shared(record),
             one_action: issues_view::one_action(record),
             per_file: issues_view::per_file(record),
             conflicts: issues_view::conflicts(record, now),
@@ -155,6 +157,7 @@ pub struct Shown {
     waiting_lines: Rc<VecModel<SharedString>>,
     shared_folders: Rc<VecModel<SharedRow>>,
     history: Rc<VecModel<HistoryRow>>,
+    removed_from_shared: Rc<VecModel<RemovedRow>>,
     one_action: Rc<VecModel<ReasonRow>>,
     per_file: Rc<VecModel<PerFileRow>>,
     conflicts: Rc<VecModel<ConflictRow>>,
@@ -173,6 +176,7 @@ impl Shown {
             waiting_lines: Rc::default(),
             shared_folders: Rc::default(),
             history: Rc::default(),
+            removed_from_shared: Rc::default(),
             one_action: Rc::default(),
             per_file: Rc::default(),
             conflicts: Rc::default(),
@@ -186,6 +190,7 @@ impl Shown {
         store.set_waiting_lines(ModelRc::from(shown.waiting_lines.clone()));
         store.set_shared_folders(ModelRc::from(shown.shared_folders.clone()));
         store.set_history(ModelRc::from(shown.history.clone()));
+        store.set_removed_from_shared(ModelRc::from(shown.removed_from_shared.clone()));
         store.set_one_action(ModelRc::from(shown.one_action.clone()));
         store.set_per_file(ModelRc::from(shown.per_file.clone()));
         store.set_conflicts(ModelRc::from(shown.conflicts.clone()));
@@ -223,6 +228,7 @@ impl Shown {
         sync_rows(&self.waiting_lines, view.waiting_lines);
         sync_rows(&self.shared_folders, view.shared_folders);
         sync_rows(&self.history, view.history);
+        sync_rows(&self.removed_from_shared, view.removed_from_shared);
         sync_rows(&self.one_action, view.one_action);
         sync_rows(&self.conflicts, view.conflicts);
         sync_rows(&self.skipped, view.skipped);

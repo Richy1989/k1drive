@@ -54,7 +54,7 @@
 // test: every_operation_wakes_the_plan_after_its_row_and_never_before
 // test: a_read_only_folder_refuses_every_operation_before_anything_is_read
 // test: a_folder_shared_to_view_only_refuses_every_change_in_it_and_its_shortcut_is_renamed
-// test: a_rename_between_two_listing_roots_is_exdev_and_a_removal_is_noted
+// test: a_rename_between_two_listing_roots_is_exdev_and_of_a_shortcut_eperm
 // test: a_reader_that_opens_by_path_during_an_operation_gets_the_file_of_its_row
 
 use std::ffi::OsStr;
@@ -76,7 +76,7 @@ use super::mount_take_down::MountTakeDown;
 use super::place_changes::{PlaceChanges, PlaceRefusal};
 use super::read_connections::ReadConnections;
 use super::recorded_place_changes::{CommitRefusal, DiskChange, RecordedPlaceChange, RecordedPlaceChanges, RowsCommit};
-use super::shortcut_writability::{decide_item_writability, is_rename_across_roots};
+use super::shortcut_writability::{decide_item_writability, decide_rename_across, RenameAcross};
 use super::upload_rules::UploadRules;
 use crate::status::report::Report;
 use crate::sync_parts::running_steps::RunningSteps;
@@ -342,19 +342,22 @@ impl ItemWriteOperations {
         self.check_root_writable(|| self.run_store_job("the folder a change is made in could not be read", move |store| store.item_store().reader().find_listing_root(item)))
     }
 
-    /// A rename from `directory` into `new_directory`: `EXDEV` across two listing roots
-    /// (`is_rename_across_roots`), `EROFS` in a shortcut that takes no change. Both roots are
-    /// read in one job, through the writer.
-    fn check_rename_roots(&self, directory: LocalItemId, new_directory: LocalItemId) -> Result<(), Errno> {
-        let (source, target) = self.run_store_job("the folders of a rename could not be read", move |store| {
+    /// A rename of `name` from `directory` into `new_directory`: across two listing roots
+    /// `EXDEV`, and `EPERM` for a shortcut's own directory (`decide_rename_across`); `EROFS` in
+    /// a shortcut that takes no change. All is read in one job, through the writer.
+    fn check_rename_roots(&self, directory: LocalItemId, name: &OsStr, new_directory: LocalItemId) -> Result<(), Errno> {
+        let name = name.to_owned();
+        let (is_shortcut, source, target) = self.run_store_job("the folders of a rename could not be read", move |store| {
             let items = store.item_store();
             let reader = items.reader();
-            Ok((reader.find_listing_root_within(directory)?, reader.find_listing_root_within(new_directory)?))
+            let is_shortcut = reader.find_item_at(directory, &name)?.is_some_and(|moved| moved.shortcut_target.is_some());
+            Ok((is_shortcut, reader.find_listing_root_within(directory)?, reader.find_listing_root_within(new_directory)?))
         })?;
-        if is_rename_across_roots(source, target) {
-            return Err(Errno::EXDEV);
+        match decide_rename_across(is_shortcut, source, target) {
+            RenameAcross::Within => self.check_root_writable(|| Ok(source)),
+            RenameAcross::CopiedByProgram => Err(Errno::EXDEV),
+            RenameAcross::Refused => Err(Errno::EPERM),
         }
-        self.check_root_writable(|| Ok(source))
     }
 
     /// The plan is made again: a local version was written.

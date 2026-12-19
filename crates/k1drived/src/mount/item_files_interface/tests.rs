@@ -1,6 +1,6 @@
 use std::fs;
 
-use k1drive_tree::Item;
+use k1drive_tree::{Item, LocalVersionChange};
 
 use super::*;
 use crate::mount::item_download_landing::ItemDownloadLanding;
@@ -184,6 +184,32 @@ fn a_pin_is_set_by_the_stores_job_and_the_plan_woken() {
     run.block_on(files.set_pin(&fixture.disk_path("docs"), false)).expect("the pin is taken off");
     assert_eq!(run.block_on(files.count_pins()), PinnedTotal::default());
     assert!(!run.block_on(files.find_path_status(&fixture.disk_path("docs/report.txt"))).expect("the status").is_pinned);
+}
+
+#[test]
+fn the_removals_of_a_shared_folder_are_answered_by_its_path_and_the_plan_woken() {
+    let fixture = ItemFixture::new();
+    let shared = fixture.show_cloud_directory("trips").local_item_id;
+    let files_below = ["trips/a.txt", "trips/b.txt", "trips/c.txt"].map(|path| fixture.show_cloud_file(path, b"content").local_item_id);
+    fixture.write_rows(move |store| store.bench_sql(&format!("UPDATE items SET target_drive_id = 'd2', target_item_id = 'T' WHERE local_item_id = {shared}")));
+    fixture.write_rows(move |store| store.bench_sql(&format!("UPDATE items SET cloud_drive_id = 'd2' WHERE local_parent_id = {shared}")));
+    let remove = |item| fixture.write_rows(move |store| store.item_store().apply(&LocalVersionChange::Removed { item }).map(drop));
+    let files = make_files_interface(&fixture);
+    let run = fixture.runtime();
+    let answer = |path: &str, answer| run.block_on(files.answer_removals(&fixture.disk_path(path), answer));
+    let [first, second, third] = files_below;
+
+    remove(first);
+    remove(second);
+    assert_eq!(answer("trips", RemovalsAnswer::Restore).expect("the answer"), 2);
+    assert_eq!(run.block_on(fixture.sync_plan_wake.wait()), [WakeCause::UserAnswered].into(), "the plan is woken: it shows them");
+    remove(third);
+    assert_eq!(answer("trips", RemovalsAnswer::Delete).expect("the answer"), 1);
+    assert_eq!(answer("trips", RemovalsAnswer::Delete).expect("the answer"), 0, "nothing waits any more");
+
+    fixture.show_cloud_directory("own");
+    assert!(matches!(answer("own", RemovalsAnswer::Delete), Err(FilesRefusal::NotSharedFolder(_))), "a folder of the account's own");
+    assert!(matches!(answer("nowhere", RemovalsAnswer::Delete), Err(FilesRefusal::NotInCloud)));
 }
 
 #[test]

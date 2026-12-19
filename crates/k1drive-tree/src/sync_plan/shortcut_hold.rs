@@ -8,11 +8,10 @@
 //!
 //! **Tested without the rest:**
 // test: a_hold_of_the_folder_holds_everything_sent_into_it
-// test: a_removal_made_a_moment_ago_holds_the_removals_alone_until_its_time
 
 use k1drive_reason::Reason;
 
-use super::sending_obstacle::{SendingObstacle, SentPart};
+use super::sending_obstacle::SendingObstacle;
 
 /// What holds back what is sent of the items of one shared folder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -28,21 +27,16 @@ pub enum ShortcutHold {
     /// The folder's first listing has not ended: what it holds is not known yet, and a name
     /// sent into it may be taken there. Said by the store: the shortcut has no change cursor.
     FirstListingNotEnded,
-    /// A removal was made in the folder a moment ago: a removal in it waits until `until`, in
-    /// Unix seconds, so that the removal of the whole folder reaches the shortcut first.
-    RemovalsQuiet { until: i64 },
 }
 
-/// What `hold` keeps of sending `sent_part` at `now`; `None` when it keeps nothing.
-pub(crate) fn find_shortcut_obstacle(hold: ShortcutHold, sent_part: SentPart, now: i64) -> Option<SendingObstacle> {
+/// What `hold` answers for whatever is sent into the folder.
+pub(crate) fn decide_shortcut_obstacle(hold: ShortcutHold) -> SendingObstacle {
     match hold {
-        ShortcutHold::ReadOnly => Some(SendingObstacle::ShortcutHeld(Reason::SharedReadOnly)),
-        ShortcutHold::NotGranted => Some(SendingObstacle::ShortcutHeld(Reason::NotGranted)),
+        ShortcutHold::ReadOnly => SendingObstacle::ShortcutHeld(Reason::SharedReadOnly),
+        ShortcutHold::NotGranted => SendingObstacle::ShortcutHeld(Reason::NotGranted),
         // What the folder holds cannot be read: as a folder that is not in the cloud.
-        ShortcutHold::Unreachable | ShortcutHold::ChangesNotListed => Some(SendingObstacle::ShortcutHeld(Reason::Parent)),
-        ShortcutHold::FirstListingNotEnded => Some(SendingObstacle::ShortcutNotListed),
-        ShortcutHold::RemovalsQuiet { until } if sent_part == SentPart::Removal && until > now => Some(SendingObstacle::QuietTime { until }),
-        ShortcutHold::RemovalsQuiet { .. } => None,
+        ShortcutHold::Unreachable | ShortcutHold::ChangesNotListed => SendingObstacle::ShortcutHeld(Reason::Parent),
+        ShortcutHold::FirstListingNotEnded => SendingObstacle::ShortcutNotListed,
     }
 }
 

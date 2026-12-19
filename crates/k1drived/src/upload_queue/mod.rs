@@ -95,12 +95,13 @@
 // test: the_properties_are_written_by_the_one_writer_and_emptied_at_a_stop
 // test: the_note_is_that_of_a_throttle_or_of_an_account_that_may_not_write
 // test: the_queues_status_is_published_from_the_rows_the_answers_and_the_running_uploads
+// test: the_removals_that_wait_for_an_answer_are_published_by_shared_folder
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use k1drive_dbus::rows::{Change, KeptBack, KeptBackFiles, KeptBackReason, NotInFolder, Transfer};
+use k1drive_dbus::rows::{Change, KeptBack, KeptBackFiles, KeptBackReason, NotInFolder, RemovalsToConfirm, Transfer};
 use k1drive_tree::{ContentVersion, Group, Item, ItemKind, ItemMemory, ItemNotShown, ItemReader, LocalItemId, Reason, Store, TreeError, UnsentTotal, WaitReason, WaitsFor, READ_ONLY_FOLDER};
 
 use crate::sync_parts::published_plan::{decide_is_shown_blocked, ItemAnswer, PublishedPlan};
@@ -801,6 +802,25 @@ pub(crate) fn read_items_not_shown(items: &ItemReader<'_>, answers: &BTreeMap<Lo
     Ok(rows)
 }
 
+/// `RemovalsToConfirm`: how many removals wait for the person's answer in each shared folder
+/// (`ItemReader::list_removals_to_confirm`), at its shortcut's full path, by path. Read from
+/// the rows and not from the answers, so that the first status after a start, and one while a
+/// listing runs, says them. Called inside `Store::read_items`.
+fn read_removals_to_confirm(items: &ItemReader<'_>, folder: &Path) -> Result<Vec<RemovalsToConfirm>, TreeError> {
+    let mut counts: BTreeMap<LocalItemId, u64> = BTreeMap::new();
+    for removal in items.list_removals_to_confirm()? {
+        *counts.entry(removal.shortcut).or_default() += 1;
+    }
+    let mut waiting = Vec::new();
+    for (shortcut, count) in counts {
+        if let Some(path) = items.find_path(shortcut)? {
+            waiting.push(RemovalsToConfirm { path: describe_full_path(folder, &path), count: saturate(count) });
+        }
+    }
+    waiting.sort_by(|one, other| one.path.cmp(&other.path));
+    Ok(waiting)
+}
+
 /// The parts of a folder's sync that the queue's status is read from and written into,
 /// borrowed for one publish ([`publish_queue_status`]): the plan's task gives its own.
 pub(crate) struct UploadQueueParts<'a> {
@@ -818,8 +838,8 @@ pub(crate) struct UploadQueueParts<'a> {
 }
 
 /// Publishes what the properties of the bus say of the queue, from ONE `Store::read_items`
-/// ([`read_queue_totals`], [`count_queue`], [`read_running_upload_paths`],
-/// [`describe_running_uploads`]) with the published answers, the running steps and
+/// ([`read_queue_totals`], [`count_queue`], [`read_removals_to_confirm`],
+/// [`read_running_upload_paths`], [`describe_running_uploads`]) with the published answers, the running steps and
 /// [`read_queue_conditions`] taken before it; the uploads published are noted in
 /// `listed_uploads`, whose ends the plan's task tells. With `is_counts_read` false only
 /// the bytes of the running uploads are published, with the counts as they were last
@@ -835,9 +855,9 @@ pub(crate) async fn publish_queue_status(parts: &UploadQueueParts<'_>, listed_up
     let answers = parts.published_plan.list_answers();
     let running = parts.running_steps.list_steps();
     let read = {
-        let running = running.clone();
+        let (running, folder) = (running.clone(), parts.folder.to_owned());
         move |items: &ItemReader<'_>| {
-            let totals = if is_counts_read { Some(read_queue_totals(items, &answers, &running)?) } else { None };
+            let totals = if is_counts_read { Some((read_queue_totals(items, &answers, &running)?, read_removals_to_confirm(items, &folder)?)) } else { None };
             Ok((totals, read_running_upload_paths(items, &running)?))
         }
     };
@@ -848,7 +868,7 @@ pub(crate) async fn publish_queue_status(parts: &UploadQueueParts<'_>, listed_up
             return;
         }
     };
-    let counts = totals.map(|totals| count_queue(&totals, &conditions));
+    let counts = totals.map(|(totals, removals)| (count_queue(&totals, &conditions), removals));
     // The bytes are those the steps said before the read: a step that began since is published with the next round.
     let uploads = describe_running_uploads(&running, &upload_paths, parts.folder);
     crate::panic::lock(listed_uploads).note(&uploads, &running);
@@ -857,16 +877,17 @@ pub(crate) async fn publish_queue_status(parts: &UploadQueueParts<'_>, listed_up
 
 /// Writes what the properties of the bus are read from, when it changed
 /// (`SyncStateHandle::update_if_changed`): `counts` into `SyncSnapshot::upload_queue`'s seven
-/// counts — `None` leaves them as they were last written —, `uploads` into its `uploads`
+/// counts and the removals that wait for an answer — `None` leaves them as they were last written —, `uploads` into its `uploads`
 /// (path, done, total) and `is_cloud_full` into its `quota_full`. The note there is the
 /// plan's task's and is left as it is. The one writer of these fields but the stop: the
 /// properties' change signals, the folder's overall state (`status::overall`) and what is
 /// left to upload (`status::totals`) follow from it. Called by
 /// [`publish_queue_status`] alone.
-fn write_queue_status(state: &SyncStateHandle, counts: Option<QueueCounts>, uploads: Vec<Transfer>, is_cloud_full: bool) {
+fn write_queue_status(state: &SyncStateHandle, counts: Option<(QueueCounts, Vec<RemovalsToConfirm>)>, uploads: Vec<Transfer>, is_cloud_full: bool) {
     state.update_if_changed(|snapshot| {
         let upload_queue = &mut snapshot.upload_queue;
-        if let Some(counts) = counts {
+        if let Some((counts, removals_to_confirm)) = counts {
+            upload_queue.removals_to_confirm = removals_to_confirm;
             upload_queue.pending_count = counts.pending;
             upload_queue.pending_bytes = counts.pending_bytes;
             upload_queue.blocked_count = counts.blocked;
@@ -892,6 +913,7 @@ pub fn publish_stopped_queue(state: &SyncStateHandle) {
         upload_queue.pending_count = 0;
         upload_queue.pending_bytes = 0;
         upload_queue.blocked_count = 0;
+        upload_queue.removals_to_confirm.clear();
         upload_queue.space_waiting_count = 0;
         upload_queue.space_waiting_bytes = 0;
         upload_queue.too_big_count = 0;

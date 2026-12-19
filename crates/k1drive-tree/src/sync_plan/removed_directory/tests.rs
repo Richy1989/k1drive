@@ -6,7 +6,7 @@ fn removed_with_the_directory(number: i64) -> ItemVersions {
 }
 
 use DirectoryRemovalOutcome::{IsOfFolderAlone, IsSent, WaitsFor, WaitsForListing};
-use ItemBelowRemovedDirectory::{ContentChangedInCloud, IsHeldBack, LeftByUpload, NeverShownHere, RemovedHere, ShownHere};
+use ItemBelowRemovedDirectory::{ContentChangedInCloud, InSharedFolder, IsHeldBack, LeftByUpload, NeverShownHere, RemovedHere, ShownHere};
 
 /// A directory removed here with everything below it removed here too is one removal
 /// (`docs/design/sync.md` §6.4): the positive condition. An empty directory is the same.
@@ -84,7 +84,7 @@ fn an_item_below_a_removed_directory_is_told_by_its_row_and_by_whether_it_is_hel
         ("never shown", &never_shown, false, NeverShownHere(id(3))),
         ("never shown, and held back", &never_shown, true, IsHeldBack(id(3))),
     ] {
-        assert_eq!(ItemBelowRemovedDirectory::of(row, is_held_back, false, false), is, "{what}");
+        assert_eq!(ItemBelowRemovedDirectory::of(row, BelowRemovedDirectoryFacts { is_held_back, ..Default::default() }), is, "{what}");
     }
 }
 
@@ -119,6 +119,26 @@ fn an_item_below_a_removed_directory_is_told_by_what_an_upload_left() {
         ("removed here, its content the own upload, and held back", &changed, true, false, true, IsHeldBack(id(3))),
         ("never shown: the own upload is of a file the folder had", &never_shown, false, false, true, NeverShownHere(id(3))),
     ] {
-        assert_eq!(ItemBelowRemovedDirectory::of(row, is_held_back, is_left_by_upload, is_content_own_upload), is, "{what}");
+        let facts = BelowRemovedDirectoryFacts { is_held_back, is_left_by_upload, is_content_own_upload, is_in_shared_folder: false };
+        assert_eq!(ItemBelowRemovedDirectory::of(row, facts), is, "{what}");
     }
+}
+
+/// What is in a shared folder whose shortcut is below the directory: the owner's, of which the
+/// removal takes nothing. What is never shown of it, or changed by the owner, keeps no removal
+/// from being sent; what the folder shows or holds back does, as everywhere.
+#[test]
+fn what_is_in_a_shared_folder_below_the_directory_is_not_taken_and_keeps_nothing_back() {
+    let (shown, removed, never_shown) = (synced_file(3, id(2), "a"), removed_here(synced_file(3, id(2), "a")), listed(3, ItemKind::File, id(2), "a"));
+    let changed = with_content_in_cloud(removed.clone(), hashed("theirs"));
+    for (what, row, is_held_back, is) in [
+        ("never shown", &never_shown, false, InSharedFolder(id(3))),
+        ("never shown, and held back", &never_shown, true, IsHeldBack(id(3))),
+        ("removed here, its content changed by the owner", &changed, false, RemovedHere(ItemVersions::of(&changed))),
+        ("shown", &shown, false, ShownHere(id(3))),
+    ] {
+        assert_eq!(ItemBelowRemovedDirectory::of(row, BelowRemovedDirectoryFacts { is_held_back, is_in_shared_folder: true, ..Default::default() }), is, "{what}");
+    }
+    assert_eq!(decide_directory_removal(false, &[RemovedHere(removed_with_the_directory(3)), InSharedFolder(id(4))]), IsSent { removed_with_it: vec![removed_with_the_directory(3)] });
+    assert_eq!(decide_directory_removal(false, &[InSharedFolder(id(4)), NeverShownHere(id(5))]), IsOfFolderAlone);
 }

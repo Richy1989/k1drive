@@ -72,6 +72,19 @@ fn an_upload_queue_command_is_told_to_register_only_when_there_is_no_folder() {
     assert!(bare.starts_with("the sync folder (/home/u/OneDrive) is not up, so nothing was done."), "{bare}");
 }
 
+/// The answer for what was removed in a shared folder, at a path that is none.
+#[test]
+fn an_answer_at_a_path_that_is_no_shared_folder_says_where_to_look() {
+    let context = Context { root: "/home/u/OneDrive", prefix: "k1drivectl", ..Context::default() };
+    for name in ["org.freedesktop.DBus.Error.InvalidArgs", "io.github.kartas39.K1Drive.Error.OutsideRoot", "io.github.kartas39.K1Drive.Error.NotManaged"] {
+        assert_eq!(
+            refusal_text_with(SyncAction::AnswerRemovals("/home/u/OneDrive/own"), Some(name), "the daemon's words", &RefusalValues::default(), context),
+            "/home/u/OneDrive/own is not a folder shared with you (/home/u/OneDrive). `k1drivectl sync status` names those in which something removed waits for your answer",
+            "{name}"
+        );
+    }
+}
+
 /// Being signed out gets its own sentence, distinct from a locked secret store
 /// or a network error, which keep the daemon's own message: the fix for
 /// each is different, so folding them into one generic sentence would

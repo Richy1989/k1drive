@@ -1,6 +1,7 @@
 //! A shortcut's directory and what is below it (`docs/design/shared-folders.md` §3.5, §3.6): what
 //! is sent into it goes into the shared folder it points to, what is below a held shortcut
-//! waits, a move across drives is a fault, and the removal of the shortcut removes it alone.
+//! waits, a move across drives is a fault, the removal of the shortcut removes it alone, and a
+//! removal of the owner's items waits for the person's answer (§3.11).
 
 use k1drive_reason::Reason;
 
@@ -30,6 +31,15 @@ fn held(mut given: SyncPlanInput, hold: ShortcutHold) -> SyncPlanInput {
     given
 }
 
+/// `given`, with the removals of `items` confirmed by the person.
+fn confirmed(mut given: SyncPlanInput, items: &[i64]) -> SyncPlanInput {
+    given.confirmed_removals.extend(items.iter().map(|number| id(*number)));
+    given
+}
+
+/// A removal of the owner's item that waits for the person's answer.
+const NOT_CONFIRMED: Answer = Answer::Wait(WaitReason::User(Reason::RemovalNotConfirmed));
+
 #[test]
 fn what_is_made_in_a_shortcut_is_sent_into_the_folder_it_points_to() {
     let given = input(vec![shortcut(), made_file(3, id(2), "new.txt"), made_directory(4, id(2), "new")]);
@@ -52,22 +62,78 @@ fn what_is_below_a_held_shortcut_waits_and_the_shortcut_itself_does_not() {
     ];
     for (hold, waits) in cases {
         let given = held(input(items()), hold);
+        assert_eq!((answer(&given, 3), answer(&given, 4)), (waits.clone(), NOT_CONFIRMED), "{hold:?}: until it is confirmed the removal waits for the answer");
+        let given = confirmed(given, &[4]);
         assert_eq!((answer(&given, 3), answer(&given, 4)), (waits.clone(), waits), "{hold:?}");
         assert_eq!(answer(&given, 2), cloud_step(CloudStep::SendMove { item: versions(&given, 2), parent: reference("root"), name: "renamed".into() }), "{hold:?}: the shortcut is the account's");
     }
     // The first listing under way is waited for.
-    let mut given = held(input(items()), ShortcutHold::FirstListingNotEnded);
+    let mut given = held(confirmed(input(items()), &[4]), ShortcutHold::FirstListingNotEnded);
     given.listings_under_way.insert(ListingRoot::Shortcut(id(2)));
     assert_eq!((answer(&given, 3), answer(&given, 4)), (Answer::Wait(WaitReason::Listing), Answer::Wait(WaitReason::Listing)));
 }
 
 #[test]
-fn a_removal_in_a_shortcut_waits_for_its_quiet_time_and_nothing_else_does() {
-    let given = held(input(vec![shortcut(), made_file(3, id(2), "new.txt"), removed_here(of_owner(synced_file(4, id(2), "f")))]), ShortcutHold::RemovalsQuiet { until: 502 });
-    assert_eq!(answer(&given, 4), Answer::Wait(WaitReason::Time { until: 502, reason: Reason::QuietTime }));
+fn a_removal_in_a_shared_folder_waits_for_the_answer_and_nothing_else_does() {
+    let items = || vec![shortcut(), made_file(3, id(2), "new.txt"), removed_here(of_owner(synced_file(4, id(2), "f"))), removed_here(synced_file(5, ROOT, "own"))];
+    let given = input(items());
+    assert_eq!(answer(&given, 4), NOT_CONFIRMED);
     assert_eq!(answer(&given, 3), cloud_step(CloudStep::SendNewFile { item: versions(&given, 3), parent: owners("T"), name: "new.txt".into() }));
-    let given = SyncPlanInput { now: 502, ..given };
+    assert_eq!(answer(&given, 5), cloud_step(CloudStep::SendFileRemoval { item: versions(&given, 5) }), "a file of the account's own");
+    let given = confirmed(given, &[4]);
     assert_eq!(answer(&given, 4), cloud_step(CloudStep::SendFileRemoval { item: versions(&given, 4) }));
+}
+
+#[test]
+fn everything_removed_with_a_directory_of_a_shared_folder_waits_by_itself() {
+    let items = vec![shortcut(), removed_here(of_owner(synced_directory(3, id(2), "d"))), removed_here(of_owner(synced_file(4, id(3), "f"))), removed_here(of_owner(synced_file(5, id(3), "g")))];
+    let given = input(items);
+    for number in [3, 4, 5] {
+        assert_eq!(answer(&given, number), NOT_CONFIRMED, "item {number}");
+    }
+    // What is confirmed goes; the directory waits for what is not, though it is confirmed itself:
+    // its removal would take the file.
+    let given = confirmed(given, &[3, 4]);
+    assert_eq!(answer(&given, 3), NOT_CONFIRMED);
+    assert_eq!(answer(&given, 4), cloud_step(CloudStep::SendFileRemoval { item: versions(&given, 4) }));
+    assert_eq!(answer(&given, 5), NOT_CONFIRMED);
+    // All confirmed, the directory's removal takes everything, as in the account's own files.
+    let given = confirmed(given, &[5]);
+    assert_eq!(answer(&given, 3), cloud_step(CloudStep::SendDirectoryRemoval { item: versions(&given, 3), below: vec![versions(&given, 4), versions(&given, 5)] }));
+    assert_eq!(answer(&given, 4), Answer::Wait(WaitReason::AnotherItem(id(3))));
+}
+
+#[test]
+fn a_file_moved_over_the_owners_file_removes_it_without_asking() {
+    let items = vec![shortcut(), moved_here(of_owner(synced_file(3, id(2), "a.txt")), id(2), "B.txt"), removed_here(of_owner(synced_file(4, id(2), "b.txt")))];
+    let given = input(items);
+    assert_eq!(answer(&given, 4), cloud_step(CloudStep::SendFileRemoval { item: versions(&given, 4) }));
+    assert_eq!(answer(&given, 3), Answer::Wait(WaitReason::AnotherItem(id(4))), "the name is free once the other is gone");
+}
+
+#[test]
+fn a_file_the_owner_changed_after_it_was_removed_here_comes_back_unasked() {
+    let given = input(vec![shortcut(), with_content_in_cloud(removed_here(of_owner(synced_file(3, id(2), "f"))), hashed("theirs"))]);
+    assert_eq!(answer(&given, 3), folder_step(FolderStep::ShowItem { item: versions(&given, 3) }));
+}
+
+#[test]
+fn a_directory_removed_with_a_shortcut_in_it_takes_the_shortcut_alone() {
+    let mut inner = removed_here(synced_directory(4, id(3), "shared"));
+    inner.shortcut_target = Some(owners("T"));
+    let items = vec![
+        removed_here(synced_directory(3, ROOT, "own")),
+        inner,
+        removed_here(of_owner(synced_file(5, id(4), "f"))),
+        with_content_in_cloud(removed_here(of_owner(synced_file(6, id(4), "changed"))), hashed("theirs")),
+        of_owner(listed(7, ItemKind::File, id(4), "never-shown")),
+    ];
+    let given = input(items);
+    let below = [4, 5, 6].map(|number| versions(&given, number)).to_vec();
+    assert_eq!(answer(&given, 3), cloud_step(CloudStep::SendDirectoryRemoval { item: versions(&given, 3), below }), "what the owner has that was never shown here keeps nothing back");
+    for number in [4, 5, 6, 7] {
+        assert_eq!(answer(&given, number), Answer::Wait(WaitReason::AnotherItem(id(3))), "item {number}");
+    }
 }
 
 #[test]

@@ -40,6 +40,7 @@
 // test: the_unsent_total_leaves_out_what_is_left_here_and_sums_the_local_content
 // test: the_path_of_an_item_the_folder_does_not_show_is_that_of_its_synced_place
 // test: what_cloud_has_below_a_directory_that_was_never_shown_is_told_from_what_was_removed_here
+// test: what_a_shared_folder_has_that_was_never_shown_keeps_no_directory_above_it
 // test: an_item_an_upload_left_below_a_directory_is_none_the_folder_never_showed
 // test: an_item_not_shown_is_found_at_its_name_as_cloud_compares_names
 // test: the_shown_directories_are_read_the_root_first_bounded_and_past_rows_with_no_path
@@ -385,9 +386,21 @@ impl ItemReader<'_> {
     /// the directory, as the removal's own check has it
     /// (`step_commit::is_directory_removal_as_planned`), so it does not make `rmdir`
     /// answer `ENOTEMPTY`.
+    ///
+    /// Nor is an item of a shared folder, when the directory is its shortcut's or has the
+    /// shortcut below it: the removal takes the shortcut alone, and what the owner has that was
+    /// never shown stays the owner's.
     pub fn find_cloud_items_never_shown_below(&self, directory: LocalItemId) -> Result<ItemsNeverShown, TreeError> {
+        if item_row::find_item(self.conn(), directory)?.is_some_and(|row| row.shortcut_target.is_some()) {
+            return Ok(ItemsNeverShown::Nothing);
+        }
         let mut never_shown = ItemsNeverShown::Nothing;
-        for row in item_row::list_below_in_cloud(self.conn(), directory)? {
+        let below = item_row::list_below_in_cloud(self.conn(), directory)?;
+        let in_shared_folders = item_row::list_in_shared_folders(self.conn(), &below)?;
+        for row in below {
+            if in_shared_folders.contains(&row.local_item_id) {
+                continue;
+            }
             // What the folder shows, and what the two sides agreed on (removed here, the removal unsent), was shown.
             if row.local.is_some() || row.synced_place.is_some() || row.synced_content.is_some() {
                 continue;

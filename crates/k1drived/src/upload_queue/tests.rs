@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use k1drive_tree::{ContentPresence, ContentVersion, ExclusionReason, FactStanding, FailedTries, FailedTryStanding, ItemPlace, ItemVersion, Placement, PlanFault, Refusal, RefusedVersion, SkipReason, SpaceRefusal};
+use k1drive_tree::{ContentPresence, ContentVersion, ExclusionReason, FactStanding, FailedTries, FailedTryStanding, ItemPlace, ItemVersion, LocalVersionChange, Placement, PlanFault, Refusal, RefusedVersion, SkipReason, SpaceRefusal};
 
 use super::*;
 use crate::mount::item_fixture::{ItemFixture, START_TIME};
@@ -779,12 +779,42 @@ fn the_queues_status_is_published_from_the_rows_the_answers_and_the_running_uplo
     assert!(publish(false).quota_full);
 }
 
+/// The removals in a shared folder that wait for an answer are published at the shared
+/// folder's path, with no plan made yet, and are no more once they are answered for or the
+/// shortcut itself was removed.
+#[test]
+fn the_removals_that_wait_for_an_answer_are_published_by_shared_folder() {
+    let fixture = ItemFixture::new();
+    let shared = fixture.show_cloud_directory("trips").local_item_id;
+    let (first, second) = (fixture.show_cloud_file("trips/a.txt", b"a").local_item_id, fixture.show_cloud_file("trips/b.txt", b"b").local_item_id);
+    let own = fixture.show_cloud_file("own.txt", b"own").local_item_id;
+    // The items below the shortcut are in the owner's drive.
+    fixture.write_rows(move |store| store.bench_sql(&format!("UPDATE items SET target_drive_id = 'd2', target_item_id = 'T' WHERE local_item_id = {shared}")));
+    fixture.write_rows(move |store| store.bench_sql(&format!("UPDATE items SET cloud_drive_id = 'd2' WHERE local_item_id IN ({first}, {second})")));
+    let (state, listed_uploads, folder) = (SyncStateHandle::new(SyncSnapshot::default()), Mutex::new(ListedUploads::default()), fixture.folder());
+    let publish = || {
+        let parts = UploadQueueParts { store: &fixture.store, state: &state, sending_holds: &fixture.sending_holds, cloud_space: &fixture.cloud_space, published_plan: &fixture.published_plan, running_steps: &fixture.running_steps, folder: &folder, now: (fixture.clock())() };
+        fixture.runtime().block_on(publish_queue_status(&parts, &listed_uploads, true));
+        state.get().upload_queue.removals_to_confirm
+    };
+    let remove = |item| fixture.write_rows(move |store| store.item_store().apply(&LocalVersionChange::Removed { item }).map(drop));
+    assert_eq!(publish(), []);
+    for item in [first, second, own] {
+        remove(item);
+    }
+    let waiting = |count| vec![RemovalsToConfirm { path: fixture.disk_path("trips").display().to_string(), count }];
+    assert_eq!(publish(), waiting(2));
+    fixture.write_rows(move |store| store.item_store().confirm_removals(shared).map(drop));
+    assert_eq!(publish(), [], "answered Delete");
+}
+
 #[test]
 fn the_properties_are_written_by_the_one_writer_and_emptied_at_a_stop() {
     let state = SyncStateHandle::new(SyncSnapshot::default());
     state.update(|snapshot| snapshot.upload_queue.note = Some(UploadQueueNote::Throttled(77)));
     let counts = QueueCounts { pending: 9, pending_bytes: 900, blocked: 2, space_waiting: 3, space_waiting_bytes: 30, too_big: 4, too_big_bytes: 40 };
-    write_queue_status(&state, Some(counts), vec![Transfer { id: 7, path: "/folder/a".into(), done: 1, total: 2 }], true);
+    let removals = vec![RemovalsToConfirm { path: "/folder/shared".into(), count: 2 }];
+    write_queue_status(&state, Some((counts, removals.clone())), vec![Transfer { id: 7, path: "/folder/a".into(), done: 1, total: 2 }], true);
     let upload_queue = state.get().upload_queue;
     assert_eq!((upload_queue.pending_count, upload_queue.pending_bytes, upload_queue.blocked_count), (9, 900, 2));
     assert_eq!((upload_queue.space_waiting_count, upload_queue.space_waiting_bytes, upload_queue.too_big_count, upload_queue.too_big_bytes), (3, 30, 4, 40));
@@ -795,6 +825,7 @@ fn the_properties_are_written_by_the_one_writer_and_emptied_at_a_stop() {
     write_queue_status(&state, None, vec![], false);
     let upload_queue = state.get().upload_queue;
     assert_eq!((upload_queue.pending_count, upload_queue.too_big_bytes, upload_queue.uploads, upload_queue.quota_full), (9, 40, vec![], false));
+    assert_eq!(upload_queue.removals_to_confirm, removals);
 
     publish_stopped_queue(&state);
     assert_eq!(state.get().upload_queue, SyncSnapshot::default().upload_queue, "every count 0, no upload, not full, no note");

@@ -92,8 +92,6 @@ pub(crate) struct DaemonFacts {
     /// What holds the items below each shortcut (`ShortcutStates::list_holds`): the plan's
     /// `shortcut_holds`, with the first listing that has not ended added by its reading.
     pub(crate) shortcut_holds: BTreeMap<LocalItemId, ShortcutHold>,
-    /// Until when the removals below every shortcut wait (`ShortcutStates::find_removals_quiet`).
-    pub(crate) removals_quiet_until: Option<i64>,
     pub(crate) settings: PlanSettings,
 }
 
@@ -175,7 +173,6 @@ fn gather_caller_facts(items: &ItemReader<'_>, facts: &DaemonFacts, local_step_t
         items_read_at_once: facts.settings.items_read_at_once,
         is_pinned_files_reader_asked: facts.is_pinned_files_reader_asked,
         shortcut_holds: facts.shortcut_holds.clone(),
-        removals_quiet_until: facts.removals_quiet_until,
     })
 }
 

@@ -323,12 +323,12 @@ included, is folded by it.
 
 ### 6.6 What is not sent
 
-Before a step towards OneDrive, `sync_plan/sending_obstacle.rs` checks what holds the item back:
-an ignored name, a name OneDrive refuses, a kept refusal, the quiet time, a retry not due, a full
-OneDrive, or a hold of the shared folder the item is in (view only, unreachable, the consent not
-given, its changes not listed, a removal in it a moment ago:
-[shared-folders.md](shared-folders.md) §3.5, §3.6). The list and its order are in [writes.md](writes.md) §3. A refusal for good is kept
-until the item changes.
+Before a step towards OneDrive, `sync_plan/sending_obstacle.rs` checks what holds the item back: an
+ignored name, a name OneDrive refuses, a kept refusal, the quiet time, a retry not due, a full
+OneDrive, a hold of the shared folder the item is in (view only, unreachable, the consent not given,
+its changes not listed: [shared-folders.md](shared-folders.md) §3.6), or, for a removal in one, the
+person's answer not given yet (§3.11 there). The list and its order are in [writes.md](writes.md)
+§3. A refusal for good is kept until the item changes.
 
 ### 6.7 The access mode's part
 
@@ -337,9 +337,10 @@ The plan knows no access mode. A read-only folder is a hold on all sending
 
 ### 6.8 What a removal takes
 
-There is no mass-removal guard ([F302](../limitations/F302.md)). The plan only bounds what a
-removal takes: a directory's removal takes only what the user saw and removed; a file missing at
-start removes nothing ([F298](../limitations/F298.md)); an ignored name removes nothing.
+There is no mass-removal guard ([F302](../limitations/F302.md)); a removal in a folder shared with
+the account waits for the person's answer ([F315](../limitations/F315.md)). The plan only bounds
+what a removal takes: a directory's removal takes only what the user saw and removed; a file missing
+at start removes nothing ([F298](../limitations/F298.md)); an ignored name removes nothing.
 
 ## 7. A step
 
@@ -542,7 +543,8 @@ and restarts it from scratch after a growing pause, so the start-up check runs
 From [`../limitations/`](../limitations/README.md):
 
 - Some OneDrive items are never shown ([P7](../limitations/P7.md)).
-- A removal is sent with no confirmation ([F302](../limitations/F302.md)).
+- A removal is sent with no confirmation ([F302](../limitations/F302.md)), but one in a folder
+  shared with the account waits for it ([F315](../limitations/F315.md)).
 - A directory holding what the folder cannot show cannot be removed here
   ([F299](../limitations/F299.md)), and that item's name cannot be used here
   ([F304](../limitations/F304.md)).

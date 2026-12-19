@@ -131,6 +131,8 @@ k1drivectl account mode read-write            # turn uploading on (signs in agai
 k1drivectl account mode read-only [--force]   # turn it off
 k1drivectl sync upload-queue [--all]          # what waits to be uploaded, and why
 k1drivectl sync not-uploaded [--all]          # what stays on this computer, and why
+k1drivectl sync delete-removed <shared folder>    # delete what you removed in it for everyone
+k1drivectl sync restore-removed <shared folder>   # bring it back here
 k1drivectl sync ignore [list | add <pattern> | remove <pattern>]
 ```
 
@@ -143,7 +145,12 @@ k1drivectl sync ignore [list | add <pattern> | remove <pattern>]
   each reason. `--all` shows every one.
 - `sync ignore` patterns are shell globs matched against a name, such as `*.bak`.
 
-No command confirms or takes back a large delete. What was deleted is in OneDrive's recycle bin.
+- What you remove in a folder shared with you stays in the owner's OneDrive until you answer.
+  `sync status` names each such folder and how many items wait, and `sync upload-queue --all` lists
+  them. `sync delete-removed` and `sync restore-removed` answer for all that waits in one folder.
+
+No other command confirms or takes back a delete. What was deleted is in OneDrive's recycle bin,
+the owner's for a folder shared with you.
 
 ## Pausing
 

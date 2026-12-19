@@ -6,12 +6,12 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use k1drive_dbus::overall::{Reason, State};
-use k1drive_dbus::rows::{Conflict, Event, KeptBackFiles, KeptBackReason, SharedFolder, Transfer};
-use k1drive_reason::Group;
+use k1drive_dbus::rows::{Conflict, Event, KeptBackFiles, KeptBackReason, RemovalsToConfirm, SharedFolder, Transfer};
+use k1drive_reason::{Group, Reason as UploadReason};
 use k1drive_text::CloudService;
 use zbus::zvariant::OwnedObjectPath;
 
-use crate::account_connection::{AccountCall, AccountEvent, CallError, UnsentPurpose, ACTIVITY_ROWS, SYNC_INTERFACES};
+use crate::account_connection::{AccountCall, AccountEvent, CallError, RemovalsAnswer, UnsentPurpose, ACTIVITY_ROWS, SYNC_INTERFACES};
 use crate::app_registration::{self, AppRegistration};
 use crate::data_size;
 use crate::properties::{get, has, take, Properties};
@@ -196,10 +196,24 @@ pub struct UploadQueueProperties {
     pub pending_count: u32,
     pub pending_bytes: u64,
     pub blocked_count: u32,
+    /// Of those, by shared folder, the removals that wait for the person's answer.
+    pub removals_to_confirm: Vec<RemovalsToConfirm>,
     pub quota_full: bool,
     pub space_waiting_count: u32,
     pub space_waiting_bytes: u64,
     pub too_big_count: u32,
+}
+
+impl UploadQueueProperties {
+    /// The removals that wait for the person's answer, in every shared folder.
+    pub fn removal_count(&self) -> u32 {
+        self.removals_to_confirm.iter().fold(0, |sum, removals| sum.saturating_add(removals.count))
+    }
+
+    /// The changes that can't upload until the user does something else than answer.
+    pub fn cant_upload_count(&self) -> u32 {
+        self.blocked_count.saturating_sub(self.removal_count())
+    }
 }
 
 /// `io.github.kartas39.K1Drive.LocalScan`'s properties.
@@ -232,7 +246,7 @@ pub struct NotUploaded {
     /// The bytes of what can't upload: the reasons one action fixes, and those each file needs
     /// something for.
     pub blocked_bytes: u64,
-    /// The files of each reason opened, at most [`PER_FILE_CAP`](crate::account_connection::PER_FILE_CAP).
+    /// The files of each reason opened, and of the removals that wait for an answer, at most [`PER_FILE_CAP`](crate::account_connection::PER_FILE_CAP).
     pub files: HashMap<String, KeptBackFiles>,
     /// The reasons whose files are shown.
     pub shown: HashSet<String>,
@@ -366,6 +380,13 @@ impl AccountRecord {
     /// pages, the tray and the places name it.
     pub fn title(&self) -> String {
         format!("{} — {}", self.account.service.name(), self.label())
+    }
+
+    /// The drive a shared folder's items are in, at its `path` here: "Ann's OneDrive", or "the
+    /// owner's OneDrive" until the owner's name is read.
+    pub fn owners_drive(&self, path: &str) -> String {
+        let owner = self.folder.shared_folders.iter().find(|shared| shared.path == path).map_or("", |shared| shared.owner.as_str());
+        format!("{}'s {}", if owner.is_empty() { "the owner" } else { owner }, self.account.service.name())
     }
 
     /// Both the account and its folder answered.
@@ -884,6 +905,7 @@ impl AccountRecord {
                 take(properties, "PendingCount", &mut queue.pending_count);
                 take(properties, "PendingBytes", &mut queue.pending_bytes);
                 take(properties, "BlockedCount", &mut queue.blocked_count);
+                take(properties, "RemovalsToConfirm", &mut queue.removals_to_confirm);
                 take(properties, "QuotaFull", &mut queue.quota_full);
                 take(properties, "QuotaWaitingCount", &mut queue.space_waiting_count);
                 take(properties, "QuotaWaitingBytes", &mut queue.space_waiting_bytes);
@@ -1117,6 +1139,11 @@ impl AccountRecord {
         self.sync_call(AccountCall::Dismiss(copy.to_owned()))
     }
 
+    /// Answers for what was removed here in the shared folder at `shared_folder`.
+    pub fn answer_removals(&mut self, shared_folder: &str, answer: RemovalsAnswer) -> Effects {
+        self.sync_call(AccountCall::AnswerRemovals { shared_folder: shared_folder.to_owned(), answer })
+    }
+
     pub fn free_up_space(&mut self) -> Effects {
         if self.freeing_up {
             return Effects::none();
@@ -1181,6 +1208,10 @@ impl AccountRecord {
         }
         self.not_uploaded.last = Some(now);
         let mut calls = vec![AccountCall::NotUploadedSummary];
+        // What was removed in a shared folder is always listed: the answer is about it.
+        if !self.queue.removals_to_confirm.is_empty() {
+            calls.push(AccountCall::NotUploadedFiles(UploadReason::RemovalNotConfirmed.key().to_owned()));
+        }
         let mut shown: Vec<&String> = self.not_uploaded.shown.iter().collect();
         shown.sort();
         calls.extend(shown.into_iter().map(|reason| AccountCall::NotUploadedFiles(reason.clone())));

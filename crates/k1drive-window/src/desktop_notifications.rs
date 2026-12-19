@@ -1,16 +1,18 @@
 //! Notifications through `org.freedesktop.Notifications`, the desktop's own server
 //! ([`DesktopNotifications`]): each notice with "Show in Folder" or "Open Release Page" when it
 //! has one, filed under the app. A click comes back as a [`NoticeClick`], with the token the
-//! server gave for it.
+//! server gave for it. A notice that asks about a shared folder's removals stands until it is
+//! answered or closed, one at a time for each folder ([`NoticeChange`]).
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use futures_util::StreamExt;
 use tokio::sync::{Mutex, OnceCell};
-use zbus::zvariant::Value;
+use zbus::zvariant::{OwnedObjectPath, Value};
 
 use crate::notifier::Notice;
+use crate::removals_notice::NoticeChange;
 
 const SERVER: &str = "org.freedesktop.Notifications";
 const SERVER_PATH: &str = "/org/freedesktop/Notifications";
@@ -19,6 +21,10 @@ const SERVER_PATH: &str = "/org/freedesktop/Notifications";
 pub const DEFAULT: &str = "default";
 /// "Show in Folder".
 pub const SHOW: &str = "show";
+/// "Delete for Everyone", of what was removed in a shared folder.
+pub const DELETE_REMOVED: &str = "delete-removed";
+/// "Restore", of the same.
+pub const RESTORE_REMOVED: &str = "restore-removed";
 
 /// A click on a notice, or on one of its buttons.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,6 +39,9 @@ pub fn actions(notice: &Notice) -> Vec<&'static str> {
     let mut actions = Vec::new();
     if !notice.show_path.is_empty() {
         actions.extend([SHOW, "Show in Folder"]);
+    }
+    if !notice.shared_folder.is_empty() {
+        actions.extend([DELETE_REMOVED, "Delete for Everyone", RESTORE_REMOVED, "Restore"]);
     }
     if notice.link.is_empty() {
         actions.extend([DEFAULT, "Open K1Drive"]);
@@ -51,6 +60,13 @@ pub fn escape(text: &str) -> String {
 struct Sent {
     notices: HashMap<u32, Notice>,
     tokens: HashMap<u32, String>,
+}
+
+impl Sent {
+    /// The id of the notice shown now of the removals in `shared_folder` of `account`.
+    fn id_of(&self, account: Option<&OwnedObjectPath>, shared_folder: &str) -> Option<u32> {
+        self.notices.iter().find(|(_, notice)| notice.account.as_ref() == account && notice.shared_folder == shared_folder).map(|(&id, _)| id)
+    }
 }
 
 /// The notices sent, and the clicks on them.
@@ -129,19 +145,50 @@ impl DesktopNotifications {
     /// Shows `notice`.
     pub fn send(&self, notice: Notice) {
         let this = self.clone();
+        self.runtime.spawn(async move { this.show(notice, 0).await });
+    }
+
+    /// Makes `change` of the notice of a shared folder's removals.
+    pub fn change(&self, change: NoticeChange) {
+        let this = self.clone();
         self.runtime.spawn(async move {
-            let body = if this.markup().await { escape(&notice.text) } else { notice.text.clone() };
-            let mut hints: HashMap<&str, Value<'_>> = HashMap::new();
-            hints.insert("desktop-entry", Value::from("io.github.kartas39.K1Drive"));
-            let arguments = ("K1Drive", 0u32, "io.github.kartas39.K1Drive", notice.title.as_str(), body.as_str(), actions(&notice), hints, -1i32);
-            let answer = this.connection.call_method(Some(SERVER), SERVER_PATH, Some(SERVER), "Notify", &arguments).await;
-            match answer.and_then(|reply| reply.body().deserialize::<u32>()) {
-                Ok(id) => {
-                    this.sent.lock().await.notices.insert(id, notice);
-                }
-                Err(error) => tracing::warn!("could not notify: {error}"),
+            let (account, shared_folder) = match &change {
+                NoticeChange::Show(notice) | NoticeChange::Update(notice) => (notice.account.as_ref(), &notice.shared_folder),
+                NoticeChange::Close { account, shared_folder } => (Some(account), shared_folder),
+            };
+            let shown = this.sent.lock().await.id_of(account, shared_folder);
+            match (change, shown) {
+                (NoticeChange::Show(notice), shown) => this.show(notice, shown.unwrap_or(0)).await,
+                (NoticeChange::Update(notice), Some(shown)) => this.show(notice, shown).await,
+                (NoticeChange::Close { .. }, Some(shown)) => this.close(shown).await,
+                // Closed meanwhile, by the person or by its button.
+                (NoticeChange::Update(_) | NoticeChange::Close { .. }, None) => {}
             }
         });
+    }
+
+    /// Shows `notice`, in the place of the one with the id `replaced` unless that is 0.
+    async fn show(&self, notice: Notice, replaced: u32) {
+        let body = if self.markup().await { escape(&notice.text) } else { notice.text.clone() };
+        let mut hints: HashMap<&str, Value<'_>> = HashMap::new();
+        hints.insert("desktop-entry", Value::from("io.github.kartas39.K1Drive"));
+        // A question stands until it is answered: Plasma takes the buttons off a notice whose
+        // time is over. Any other for as long as the server shows one.
+        let shown_for = if notice.shared_folder.is_empty() { -1i32 } else { 0 };
+        let arguments = ("K1Drive", replaced, "io.github.kartas39.K1Drive", notice.title.as_str(), body.as_str(), actions(&notice), hints, shown_for);
+        let answer = self.connection.call_method(Some(SERVER), SERVER_PATH, Some(SERVER), "Notify", &arguments).await;
+        match answer.and_then(|reply| reply.body().deserialize::<u32>()) {
+            Ok(id) => {
+                self.sent.lock().await.notices.insert(id, notice);
+            }
+            Err(error) => tracing::warn!("could not notify: {error}"),
+        }
+    }
+
+    async fn close(&self, id: u32) {
+        if let Err(error) = self.connection.call_method(Some(SERVER), SERVER_PATH, Some(SERVER), "CloseNotification", &id).await {
+            tracing::warn!("could not close a notification: {error}");
+        }
     }
 }
 

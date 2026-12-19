@@ -187,6 +187,7 @@ fn remember_everything_of_a_shown_file(store: &mut TreeStore, file: LocalItemId)
         space_refusal: Some(space_refusal(store, file, 5)),
         refusal: Some(refusal_of(store, file, Reason::Forbidden)),
         taken_name: Some(taken_at(store, file, "REPORT")),
+        is_removal_confirmed: false,
     };
     assert_eq!(remember_session(store, file, expected.upload_session.as_ref().unwrap()), Continued);
     assert_eq!(store.step_memory().remember_mismatched_item(file, expected.mismatched_item.as_ref().unwrap()).unwrap(), LeftToRemove);

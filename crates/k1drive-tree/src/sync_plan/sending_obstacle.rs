@@ -4,7 +4,7 @@
 
 use k1drive_reason::Reason;
 
-use super::shortcut_hold::{find_shortcut_obstacle, ShortcutHold};
+use super::shortcut_hold::{decide_shortcut_obstacle, ShortcutHold};
 use super::NextTry;
 
 /// What a step towards the cloud sends of an item.
@@ -85,8 +85,8 @@ pub(crate) enum SendingObstacle {
 /// that holds, what never ends by itself before what does:
 ///
 /// - an ignored item is never sent, whatever is sent of it;
-/// - what holds the shared folder the item is in back ([`find_shortcut_obstacle`]): what
-///   the folder is said first, before what the item is;
+/// - what holds the shared folder the item is in back ([`decide_shortcut_obstacle`]):
+///   what the folder is said first, before what the item is;
 /// - a name the cloud cannot hold, where the name is sent;
 /// - what the cloud refused of the item, as the steps remember it, whatever is sent;
 /// - the cloud being full, and the quiet time, where content is sent;
@@ -98,8 +98,8 @@ pub(crate) fn find_sending_obstacle(sent_part: SentPart, conditions: &SendingCon
     if conditions.is_ignored {
         return Some(SendingObstacle::Ignored);
     }
-    if let Some(obstacle) = conditions.shortcut_hold.and_then(|hold| find_shortcut_obstacle(hold, sent_part, conditions.now)) {
-        return Some(obstacle);
+    if let Some(hold) = conditions.shortcut_hold {
+        return Some(decide_shortcut_obstacle(hold));
     }
     if sent_part.has_name() {
         if let Some(reason) = &conditions.name_refusal {

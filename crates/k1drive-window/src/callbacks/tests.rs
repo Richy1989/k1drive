@@ -1122,3 +1122,18 @@ fn a_failed_sign_in_offers_to_try_again() {
     assert_eq!(live.calls(), [again]);
     assert!(!labelled(&window, "Waiting for you to sign in in your browser…").is_empty());
 }
+
+/// Issues lists what was removed in a shared folder, and its two buttons answer for the folder.
+#[test]
+fn the_buttons_of_a_shared_folders_removals_answer_for_it() {
+    let mut app = one_account();
+    app.show_page("issues");
+    app.list.record_mut(PATH).unwrap().queue.removals_to_confirm = vec![k1drive_dbus::rows::RemovalsToConfirm { path: "/home/u/OneDrive/Trips".into(), count: 2 }];
+    let (window, recorder) = show(&app);
+    window.window().set_size(slint::LogicalSize::new(900.0, 3000.0));
+    assert!(!labelled(&window, "2 items removed here are still in the owner's OneDrive").is_empty());
+    click(&window, "Delete for Everyone");
+    click(&window, "Restore");
+    let answered = |answer| Action::AnswerRemovals("/home/u/OneDrive/Trips".into(), answer);
+    assert_eq!(*recorder.actions.borrow(), [answered(RemovalsAnswer::Delete), answered(RemovalsAnswer::Restore)]);
+}

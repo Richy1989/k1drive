@@ -7,7 +7,8 @@
 //!
 //! - what each side did to it, from its row ([`side_change`]);
 //! - what that means for it: the three tables ([`item_decision`]);
-//! - what is not sent, and why ([`sending_obstacle`]).
+//! - what is not sent, and why ([`sending_obstacle`]);
+//! - whether a removal in a shared folder waits for the person's answer ([`shared_removal`]).
 //!
 //! Between items. Each of these decisions reads the rows, what the caller said of the
 //! items and what was answered for every item so far, and answers what it overrules; none
@@ -64,6 +65,8 @@ mod plan_items;
 mod item_decision;
 /// What is not sent to the cloud, and why.
 mod sending_obstacle;
+/// Whether a removal in a shared folder is sent, or waits for the person's answer.
+mod shared_removal;
 /// What holds back what is sent into a shared folder.
 mod shortcut_hold;
 /// What one side did to one item since the two sides last agreed.
@@ -76,7 +79,8 @@ mod tried_step;
 pub(crate) use conflict_copy_name::list_conflict_copy_names;
 pub use name_exchange::{make_temporary_name, TEMPORARY_NAME_PREFIX};
 pub(crate) use name_exchange::list_temporary_names;
-pub(crate) use removed_directory::{decide_directory_removal, is_directory_removed_here, DirectoryRemovalOutcome, ItemBelowRemovedDirectory};
+pub(crate) use removed_directory::{decide_directory_removal, is_directory_removed_here, BelowRemovedDirectoryFacts, DirectoryRemovalOutcome, ItemBelowRemovedDirectory};
+pub(crate) use shared_removal::{decide_shared_removal, is_file_replaced, is_removed_here, SharedRemoval, SharedRemovalCase};
 pub(crate) use side_change::is_same_content_but_for_time;
 pub(crate) use side_change::{compare_local_content, ContentChange};
 pub use shortcut_hold::ShortcutHold;
@@ -290,6 +294,11 @@ pub struct SyncPlanInput {
     /// enforced*: a hold not given sends what it would have held, which the cloud refuses
     /// or a later listing answers.
     pub shortcut_holds: BTreeMap<LocalItemId, ShortcutHold>,
+    /// The items whose removal here the person said is sent to the owner of the shared folder
+    /// they are in ([`ItemMemory::is_removal_confirmed`](crate::ItemMemory)). A removal in a
+    /// shared folder not named here waits for the person
+    /// (`docs/design/shared-folders.md` §3.11).
+    pub confirmed_removals: BTreeSet<LocalItemId>,
 }
 
 /// The next try of a step of an item, after a try that failed: of what is sent of it, as
@@ -543,10 +552,11 @@ fn is_left_by_start_up_check(input: &SyncPlanInput, items: &PlanItems<'_>, item:
             }))
 }
 
-/// The root `item` is listed by, as far as the plan needs it: the drive's while no listing is
-/// under way and no shared folder is held, which is all the plan asks a root for.
+/// The root `item` is listed by, as far as the plan needs it: the drive's for an item that was
+/// not removed here while no listing is under way and no shared folder is held, which is all the
+/// plan asks a root for.
 fn find_root_of_item(input: &SyncPlanInput, items: &PlanItems<'_>, item: &Item) -> ListingRoot {
-    if input.listings_under_way.is_empty() && input.shortcut_holds.is_empty() {
+    if input.listings_under_way.is_empty() && input.shortcut_holds.is_empty() && !is_removed_here(item) {
         return ListingRoot::Drive;
     }
     find_listing_root(item, |id| items.find(id))
@@ -560,14 +570,32 @@ fn find_shortcut_hold(input: &SyncPlanInput, root: ListingRoot) -> Option<Shortc
     }
 }
 
+/// What says whether the removal of `item`, listed by `root`, is sent to the owner of a shared
+/// folder; but what is below a directory ([`describe_items`]).
+fn describe_removal(input: &SyncPlanInput, items: &PlanItems<'_>, item: &Item, root: ListingRoot) -> SharedRemovalCase {
+    let is_in_shared_folder = matches!(root, ListingRoot::Shortcut(_));
+    if !is_in_shared_folder || !is_removed_here(item) {
+        return SharedRemovalCase::default();
+    }
+    let shown_with_its_name = item.synced_place.as_ref().map(|place| items.list_shown_with_name(place.parent_local_item_id, &items.fold(&place.name))).unwrap_or_default();
+    SharedRemovalCase {
+        is_in_shared_folder,
+        is_confirmed: input.confirmed_removals.contains(&item.local_item_id),
+        is_replaced: is_file_replaced(item, shown_with_its_name.into_iter().filter_map(|shown| items.find(shown))),
+        has_unconfirmed_below: false,
+    }
+}
+
 /// Every item of `input` as the plan decides on it ([`describe_item`]), and with a
 /// directory that was removed here, what the rows and the caller say of all the cloud has
-/// below it.
+/// below it, and whether the removal of any of it waits for the person's answer.
 fn describe_items<'a>(input: &'a SyncPlanInput, items: &PlanItems<'_>) -> Vec<ItemCase<'a>> {
     let mut cases: Vec<ItemCase<'_>> = input.items.iter().map(|item| describe_item(input, items, item)).collect();
     let mut below = removed_directory::list_below_removed_directories(&cases, items);
+    let not_confirmed: BTreeSet<LocalItemId> = cases.iter().filter(|case| decide_shared_removal(case.removal) == SharedRemoval::WaitsForAnswer).map(|case| case.item.local_item_id).collect();
     for case in &mut cases {
         case.below_in_cloud = below.remove(&case.item.local_item_id).unwrap_or_default();
+        case.removal.has_unconfirmed_below = case.below_in_cloud.iter().any(|below| matches!(below, ItemBelowRemovedDirectory::RemovedHere(item) if not_confirmed.contains(&item.local_item_id)));
     }
     cases
 }
@@ -600,6 +628,7 @@ fn describe_item<'a>(input: &SyncPlanInput, items: &PlanItems<'_>, item: &'a Ite
             [shown.synced_place.as_ref(), shown.cloud.as_ref().and_then(|cloud| cloud.place.as_ref())].into_iter().flatten().any(|place| place.parent_local_item_id == id)
         }),
         below_in_cloud: Vec::new(),
+        removal: describe_removal(input, items, item, root),
         sending: SendingConditions {
             is_ignored: input.ignored_items.contains(&id),
             name_refusal: input.name_refusals.get(&id).cloned(),

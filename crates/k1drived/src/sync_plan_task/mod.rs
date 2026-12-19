@@ -742,7 +742,6 @@ impl SyncPlanTask {
             local_step_tries: crate::panic::lock(&self.local_step_tries).clone(),
             is_pinned_files_reader_asked: self.missing_pinned_files.is_reader_asked(),
             shortcut_holds: parts.shortcut_states.list_holds(),
-            removals_quiet_until: parts.shortcut_states.find_removals_quiet(now),
             settings: parts.settings.clone(),
         }
     }

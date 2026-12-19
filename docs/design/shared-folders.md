@@ -328,7 +328,7 @@ OneDrive; items 1 and 4 on a work account wait for such a pair.
 | `ListingRoot`, `listing_root` | `k1drive-tree` | `Drive`, or `Shortcut(LocalItemId)`, the shortcut's row; `Shortcut { shortcut, target }` is a shortcut with its target, as the store lists them | — | — |
 | `ShortcutListings`, `item_store/shortcut_listings` | `k1drive-tree` | each shortcut's listing under way and change cursor (table `shortcut_listings`) | the listing cycle of that shortcut | the store's tests |
 | `Item::shortcut_target`, two columns of `items` | `k1drive-tree` | the target of a shortcut's row | the account's listing, with the cloud version | the store's tests |
-| `ShortcutStates`, `sync_parts/shortcut_states` | `k1drived` | in memory, per shortcut: the access and the owner's name as last read (`ItemShare`), and when; the trouble its last listing met (`TargetRefused`, `ChangesNotListed`); for the whole folder: when its last removal was made (§9 question 2's answer B), the account's consent to reach all files, and the shortcuts whose access changed since the plan's task announced them | the shortcut's listing, the mount's removals, the account's watcher, a refresh and a step refused `Forbidden` (`ask_access_again`) | pure decisions per case |
+| `ShortcutStates`, `sync_parts/shortcut_states` | `k1drived` | in memory, per shortcut: the access and the owner's name as last read (`ItemShare`), and when; the trouble its last listing met (`TargetRefused`, `ChangesNotListed`); for the whole folder: the account's consent to reach all files, and the shortcuts whose access changed since the plan's task announced them | the shortcut's listing, the account's watcher, a refresh and a step refused `Forbidden` (`ask_access_again`) | pure decisions per case |
 | `ShortcutHold`, `sync_plan/shortcut_hold` | `k1drive-tree` | — (what holds the items below a shortcut, given to the plan with the daemon's facts) | — | the plan's tests |
 | `ShortcutTimers`, `listing_poller/shortcut_timers` | `k1drived` | per shortcut: its target, when its next listing is due, its failures in a row | the poller's task | per case |
 | `shortcut_writability` | `k1drived` | none: the mount's decisions of a change in a shared folder | — | per case |
@@ -338,11 +338,10 @@ The decisions, each a function of typed cases with a test per case:
 - `decide_shortcut_hold(state, consent) -> Option<ShortcutHold>`: `ReadOnly`, `Unreachable`,
   `NotGranted`, `ChangesNotListed`; what holds an item below the shortcut (§3.6, §3.9).
   `FirstListingNotEnded` is the store's: the shortcut has no change cursor yet.
-- `decide_removals_quiet(last removal, now) -> Option<until>`: the whole folder's quiet time of
-  removals (§3.5). The plan's reading holds every shortcut the rows have by it
-  (`RemovalsQuiet { until }`), after a stronger hold: so does one that no listing of this run told
-  of yet, as after a start.
-- `is_rename_across_roots(source, target) -> bool`: a rename the mount answers `EXDEV` (§3.5).
+- `decide_shared_removal(case) -> SharedRemoval` in the plan: whether a removal made in a shared
+  folder is sent or waits for the person's answer (§3.11).
+- `decide_rename_across(is_shortcut, source, target) -> RenameAcross`: a rename the mount answers
+  `EXDEV`, or `EPERM` for a shortcut (§3.5).
 - `decide_item_writability(folder's mode, listing root, unwritable shortcuts) -> AccessMode` for
   `EROFS` (§3.6), with `is_shortcut_writable(state)`.
 - `decide_shortcut_wait(schedule, end)` in `listing_poller/poll_wait.rs`: when a shortcut's next
@@ -467,21 +466,17 @@ wait for the shortcuts'. The plan's reading gives each row the shortcut it is be
   name rule and request records are OneDrive's, unchanged.
 - **Moves across drives.** Graph moves nothing into a shared folder [R1]. The mount answers a
   rename whose item and new directory are below different listing roots with `EXDEV`
-  (`is_rename_across_roots`), so `mv` and file managers copy and remove, as between two accounts.
+  (`decide_rename_across`), so `mv` and file managers copy and remove, as between two accounts.
   The shortcut's own row is in its directory's root: renaming it and moving it within the account's
-  files is a move of the shortcut (§1.8, item 7). The plan never plans a move across drives; a step
-  that would is a plan fault, with a test.
-- **A removal inside** goes to the owner's recycle bin [R8]. It is sent once 2 s pass with no
-  removal anywhere in the folder, not at once as other removals ([F302](../limitations/F302.md)):
-  one time for the whole folder, since an `rm -r` above the shortcut removes in it too.
-  Nothing more is said at the time; the user guide says where it goes and that only the owner can
-  restore it.
+  files is a move of the shortcut (§1.8, item 7). Into another shared folder it is refused `EPERM`,
+  not `EXDEV`: a program would copy all of the owner's items and then remove them. The plan never
+  plans a move across drives; a step that would is a plan fault, with a test.
+- **A removal inside** goes to the owner's recycle bin [R8], and not by itself, as other removals do
+  ([F302](../limitations/F302.md)): it waits for the person's answer (§3.11).
 - **The removal of the shared folder itself removes the shortcut alone** (§9, question 2): the
   shortcut's row removed here is sent as one unguarded `DELETE` of the shortcut, whatever the cloud
   has below it, since that removal takes nothing of the owner's; what was removed below waits for
-  it and is forgotten with it. A removal below a shortcut waits for 2 s with no removal in the
-  folder (`ShortcutHold::RemovalsQuiet`, given for every shortcut the rows have), so an `rm -r` of the whole shared
-  folder reaches its root first ([F315](../limitations/F315.md)).
+  it and is forgotten with it, unanswered ([F315](../limitations/F315.md)).
 - **The owner's drive is full.** A `NoSpace` from another drive is no case of `CloudSpace`, which
   owns "the account's OneDrive is full": the step is refused `OwnerFull`
   (`CloudAccess::refuse_for_space`), a failed try of that file with the reason `owner-full`, tried
@@ -562,6 +557,99 @@ all files (`k1drivectl account consent`, or Allow Access… on the Account card)
 - The window's "Shared With You" group says the same while a shortcut is `not-granted` and points to
   the Account card's Allow Access… (#422); it adds no button of its own.
 
+### 3.11 Removals of the owner's items wait for an answer (decided, 2026-12-19)
+
+In place of the 2 s with no removal that §9, question 2 first had. Why: a file manager moves a
+folder out file by file, each copied and then removed (KIO's `CopyJob`, a `file_move` per file); a
+copy that takes longer than 2 s let the removals made before it go to the owner's drive.
+
+**The rule.** A removal here of an item the owner's drive has is not sent by itself. It waits,
+with no time limit, for one of two events:
+
+- **The shortcut's own directory is removed here.** Only the shortcut's removal is sent; what
+  waited below it is dropped and its rows forgotten, as today (`decide_shortcut_removal`). So ends
+  a move out by `mv` (copy all, then `rm`) and by a file manager: a copy outside, the shortcut
+  gone, the owner's items where they were.
+- **The person answers** for the whole shared folder: Delete sends every removal that waits then
+  to the owner's drive; Restore shows the items here again, as files in the cloud only.
+
+Not asked: an item not uploaded yet, which the owner's drive does not have; and a file another file
+replaced at its place, as `mv a.txt b.txt` does to `b.txt` (**decided**, 2026-12-19: the person
+replaced it, and the new `b.txt` could not reach the owner before an answer). In a folder shared to
+view only nothing is removed (`EROFS`), and the account's own drive is as before
+([F302](../limitations/F302.md)).
+
+**The state.** The list is not kept twice: a row with no local version that the cloud has and
+something was agreed on of is a removal not sent, and it stands in the store across restarts. New is
+one fact, that the person answered Delete.
+
+| State | Where | Who changes it |
+|---|---|---|
+| A removal that waits | the item's row (`items`), as any unsent removal | the mount's removal; a listing that says the owner changed or removed the item; Restore |
+| The answer Delete | `step_memory`, `is_removal_confirmed`, under the stamp of the unsent change (`ItemMemory`): void by itself once the row is another change | `ItemStore::confirm_removals(shortcut)`, from the bus alone |
+| The answer Restore | none is kept: what was agreed on is forgotten in one transaction, as `RowStep::ForgetSyncedVersion` does for one item, and the plan shows the items | `ItemStore::restore_removed(shortcut)`, from the bus alone |
+| The counts shown | `UploadQueue.RemovalsToConfirm`, read from the rows | the plan's task (`publish_queue_status`), after each plan |
+| The notification shown | the window's `RemovalsNotices`, in memory, and the desktop's server | a change of that property, the person closing it |
+
+**The decisions**, each a pure function with a test per case:
+
+- `decide_shared_removal(case) -> SharedRemoval { IsSent, WaitsForAnswer }`, in
+  `k1drive-tree`, `sync_plan/shared_removal.rs`; asked before any hold of the shortcut, so that
+  Restore is there also while the folder is view only or not reachable:
+  1. listed by the account's own drive, a shortcut's own row among it: sent;
+  2. a file, confirmed: sent;
+  3. a file another file replaced at its place: sent;
+  4. any other file: waits;
+  5. a directory, it and all that was removed with it confirmed: sent;
+  6. a directory with anything not confirmed: waits. An item the owner moved into it after the
+     answer is never removed by that answer.
+- A directory that waits holds nothing below it (`wait_for_removals_of_directories`): each item
+  below waits for the answer itself, so each is in the queue with the reason and the count is right.
+  Below a shortcut that was removed, everything waits for the shortcut, and nothing is asked.
+- `decide_rename_across(is_shortcut, source, target) -> RenameAcross { Within, CopiedByProgram,
+  Refused }` in `shortcut_writability`: one root, it goes on; a file or an ordinary directory across
+  roots, `EXDEV` (F312); a shortcut's own directory across roots, `EPERM`. `mv` and Dolphin then say
+  so and copy nothing.
+- `decide_remove`: the directory of a shortcut is removed also when the shared folder holds what
+  the folder cannot show (F299 is for directories whose removal takes that with it; a shortcut's
+  takes nothing). Without it, such a folder could never be moved out.
+- `decide_removals_notice(shown, waiting, now) -> RemovalsNotice { Nothing, Show, Update, Close }`
+  in the window: the first is shown once the removals have stood 2 s, so that an `rm -r` of the
+  folder flashes nothing (this delays the notice, never a removal); a new count replaces it; none
+  left closes it; closed by the person, it is shown again only when the count grows, or at the
+  window's next start. It stands until then, with no end of its own: Plasma takes the buttons off
+  a notification whose time is over.
+
+**Where the person sees it.**
+
+- A notification per shared folder, by the window's program, as every other: "Trips: 12 items
+  removed here", "They are still in Ann's OneDrive. …", with the buttons Delete for Everyone and
+  Restore.
+- Issues, "Removed From Shared Folders": a row per folder with the count, the same two buttons and
+  the files. These are not listed under Can't Upload as well.
+- `k1drivectl sync status`: the same line and the commands. `sync upload-queue`: each item with
+  "the owner's, waiting for your answer" (`Reason::RemovalNotConfirmed`, `removal-not-confirmed`;
+  the group `one-action`, so it counts as needing the person).
+- The answer: `k1drivectl sync delete-removed <shared folder>` and `sync restore-removed <shared
+  folder>`; on the bus `UploadQueue.DeleteRemoved(path)` and `RestoreRemoved(path)`, each answering
+  how many items it was for. The window calls the same two.
+
+**What follows.**
+
+- A file made again at a removed file's name takes that file over: a change of content, and nothing
+  waits any more (as today). A directory made again at a removed directory's name waits for the
+  answer; after Restore the two are one directory.
+- A removed file whose content the owner changes comes back by itself; one the owner removes leaves
+  the list.
+- Delete answered with no network is kept and sent later; if the shortcut is removed before that,
+  nothing of the owner's is.
+- A lost store brings the items back, as Restore does.
+- A file moved from a shared folder into the account's own files is a copy and a removal (F312), so
+  it asks as well; until the answer it is in both.
+
+F302 stays, for the account's own files. The column `is_removal_confirmed` goes into the step to
+schema 36, which no release has.
+
 ## 4. On the bus, in `k1drivectl`, the window and Dolphin
 
 - **The bus**:
@@ -575,15 +663,20 @@ all files (`k1drivectl account consent`, or Allow Access… on the Account card)
   - `Folder.Skipped`'s `shared` now means a shortcut to a file, or to a folder of the account's own
     drive; its text changes. A new kind, `library`, is a shortcut into a SharePoint library
     (§3.6).
-  - New reasons (`k1drive-reason`): `shared-read-only`, `owner-full`, `not-granted`.
+  - `UploadQueue.RemovalsToConfirm`, a property `a(su)`: each shared folder with removals that wait
+    for an answer, and how many; `DeleteRemoved(path)` and `RestoreRemoved(path)` answer (§3.11).
+  - New reasons (`k1drive-reason`): `shared-read-only`, `owner-full`, `not-granted`,
+    `removal-not-confirmed`.
 - **`k1drivectl`** manages and does not show (`desktop.md` §1), so the list of shared folders has no
   command of its own: `sync state <path>` says the owner, access and state of one, and for a work
   or school account `account consent`, #422's, allows access (§3.10). Removing a shared folder is
-  `rm -r` of its directory (§3.5).
+  `rm -r` of its directory (§3.5); `sync delete-removed` and `sync restore-removed` answer for what
+  was removed inside one (§3.11).
 - **The window**: the Status page gains "Shared With You": each folder's name, owner, "Can edit" or
   "Can view", and a line when it cannot sync; for `not-granted` the line points to the Account
   card's Allow Access… (§3.10). Issues lists a shared folder that cannot be read, with
-  what to do (sign in again, ask the owner). Nothing is removed from the window.
+  what to do (sign in again, ask the owner), and first of all what was removed in shared folders
+  and waits for an answer (§3.11). Nothing is removed from the window.
 - **Dolphin**: the overlay plugin shows `emblem-shared` on a shortcut's directory, from a new
   attribute `user.k1drive.shared` the mount answers there (`write`, `read`, `unknown` until it is
   read), and `emblem-readonly` with `read`. When an access read differs from the one before, the
@@ -633,8 +726,12 @@ all files (`k1drivectl account consent`, or Allow Access… on the Account card)
   left (`drive <d> free`). A view-only folder's `403` is the mount's to spare: nothing is sent.
 - **The VM suite**: a group `shared_folders.sh`, against the fake: the folder appears, reads, is
   pinned and freed up; every change in a folder shared to edit (a file, a folder, an edit, a
-  rename, a move in it and out of it, a removal, an upload whose last answer is lost or that a kill
-  cuts) is made in the owner's drive once; offline, the changes wait and go once; what the owner
+  rename, a move in it and out of it, a removal answered Delete, an upload whose last answer is
+  lost or that a kill cuts) is made in the owner's drive once; the folder moved out by `mv`, and
+  file by file as a file manager does, with pauses, leaves all of it with the owner; a move out that
+  stops half-way waits across a restart, and is answered Delete, then Restore; a file replaced by
+  another is not asked about; a shortcut moved into another shared folder is refused `EPERM` and
+  nothing is copied; offline, the changes wait and go once; what the owner
   does arrives, and a change made on both sides keeps both; a change waits while the folder is view
   only, not reachable or its owner's drive full; a view-only folder refuses with `EROFS` and its
   shortcut is renamed; the shortcut removed here or on the web goes alone, an unsent change kept
@@ -716,7 +813,9 @@ is merged in before the VM run.
      inside (`rm -r Shared/*`) still deletes it for everyone. Needs no new action.
    - A: as Windows' Delete: the folder and its content are deleted for everyone, and removing only
      the shortcut is a new action.
-   **Decided** (2026-12-18): B, "we remove the shortcut, not the files".
+   **Decided** (2026-12-18): B, "we remove the shortcut, not the files". **Changed** (2026-12-19):
+   a file manager's move out takes longer than 2 s between two removals, so no time is waited for:
+   a removal inside waits for the person's answer or the shortcut's own removal (§3.11).
 3. **A drive that refuses delta of a folder** (older work drives, §1.2).
    - A: its shared folders stay empty, read-only, with the state `changes-not-listed`, said in
      `sync state`, Issues and Status, and a limitation entry (§3.4).

@@ -33,6 +33,16 @@ pub struct SharedFolder {
     pub state: String,
 }
 
+/// What was removed here in a folder shared with the account and waits for the person's answer
+/// (`UploadQueue.RemovalsToConfirm`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, Value, OwnedValue)]
+pub struct RemovalsToConfirm {
+    /// The shared folder's full path here, as `Folder.SharedFolders` names it.
+    pub path: String,
+    /// How many files and folders of it wait.
+    pub count: u32,
+}
+
 /// A change waiting to be uploaded (`UploadQueue.Changes`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct Change {

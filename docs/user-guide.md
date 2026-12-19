@@ -312,11 +312,16 @@ with. A work or school account needs **Allow Access…** first (see
 - **Rename it, or move it** within your files: only your shortcut changes. **Delete it** to take it
   out of your files: only the shortcut goes, and the owner and the others keep everything. A
   folder you can only view is taken out on the web, with **Remove shortcut**, since its files
-  cannot be deleted. [F315](limitations/F315.md)
+  cannot be deleted. Moving it out of the K1Drive folder copies it, and does the same.
+- **What you delete inside it** is the owner's, so K1Drive asks first. A notification and Issues,
+  under **Removed From Shared Folders**, say what is gone here and still in the owner's OneDrive.
+  **Delete for Everyone** deletes it there too, into the owner's recycle bin. **Restore** brings it
+  back here. It waits for as long as you like. [F315](limitations/F315.md)
 - **Changes made by others** come within five minutes. **Sync Now** on Status brings them at once.
   [F313](limitations/F313.md)
 - **Moving a file into or out of a shared folder** copies it to the other OneDrive and deletes the
-  original, as between two accounts. [F312](limitations/F312.md)
+  original, as between two accounts. A file moved out stays with the owner until you answer, as one
+  you delete. [F312](limitations/F312.md)
 - **A folder that cannot sync** is listed on Issues under **Shared Folders That Can't Sync**, with
   what to do: the owner stopped sharing it or deleted it, or your organization has not allowed
   K1Drive to reach it. `k1drivectl sync state <path>` says it of any file in it.
@@ -425,7 +430,8 @@ the folder happens in OneDrive too.
 **Deleting.** What you delete here is deleted in OneDrive too, and goes to its recycle bin. There
 is no trash on this computer for the folder, and no question before a large delete. **Move to
 Trash** in Dolphin asks whether to delete instead. For older KDE versions, see
-[Known problems](#known-problems). [F302](limitations/F302.md)
+[Known problems](#known-problems). [F302](limitations/F302.md) In a folder shared with you, K1Drive
+asks first ([Folders shared with you](#folders-shared-with-you)).
 
 **Turning two-way sync off.** Turn off **Two-way sync** on Account Settings. Changes still
 waiting go up first, then the account switches by itself. **Switch Now** there switches at once.
@@ -493,6 +499,8 @@ open for writing goes up once the program closes it.
   on Status brings it at once. [F313](limitations/F313.md)
 - **Moving a file into or out of a folder shared with you is slow.** It is copied to the other
   OneDrive and deleted from the first. [F312](limitations/F312.md)
+- **A file you deleted in a folder shared with you is still in the owner's OneDrive.** It waits for
+  your answer on Issues: **Delete for Everyone** or **Restore**. [F315](limitations/F315.md)
 - **`rm -r` of a folder shared with you to view only fails with "Read-only file system".** Take it
   out of your files on the web, with **Remove shortcut**. [F315](limitations/F315.md)
 - **A folder shared with you stays empty, and Issues says its changes are not listed.** Its

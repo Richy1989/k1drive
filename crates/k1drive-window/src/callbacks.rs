@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use slint::ComponentHandle;
 
+use crate::account_connection::RemovalsAnswer;
 use crate::app::Action;
 use crate::daemon_connection::ManualProxy;
 use crate::app_registration::{self, AppRegistration};
@@ -81,6 +82,8 @@ pub fn connect(window: &MainWindow, handler: Rc<dyn Handler>) {
     store.on_toggle_reason({ let h = handler.clone(); move |reason| h.act(Action::ToggleReason(reason.into())) });
     store.on_open_on_web({ let h = handler.clone(); move || h.act(Action::OpenOnWeb) });
     store.on_show_both({ let h = handler.clone(); move |original, copy| h.act(Action::ShowBoth(original.into(), copy.into())) });
+    store.on_delete_removed({ let h = handler.clone(); move |path| h.act(Action::AnswerRemovals(path.into(), RemovalsAnswer::Delete)) });
+    store.on_restore_removed({ let h = handler.clone(); move |path| h.act(Action::AnswerRemovals(path.into(), RemovalsAnswer::Restore)) });
     store.on_dismiss_conflict({ let h = handler.clone(); move |id| h.act(Action::DismissConflict(id.into())) });
 
     store.on_refresh_account_info({ let h = handler.clone(); move || h.act(Action::RefreshAccountInfo) });

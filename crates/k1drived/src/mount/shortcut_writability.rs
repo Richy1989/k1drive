@@ -1,15 +1,17 @@
 //! Which change below a shortcut, a folder shared with the account, the mount takes
 //! (`docs/design/shared-folders.md` §3.5, §3.6): none in a folder shared to view only or in one
 //! whose changes are not listed (`EROFS`, and no write bits), and no rename from one listing root
-//! into another (`EXDEV`): the service moves nothing across drives, so a program copies and
-//! removes, as between two folders of two accounts.
+//! into another: the service moves nothing across drives. A file or a directory is answered
+//! `EXDEV`, so that a program copies and removes, as between two folders of two accounts; a
+//! shortcut's own directory `EPERM`, since a copy of it would put the files of one owner into
+//! the folder of another and then remove them where they are.
 //!
 //! **State owned:** none: which shortcuts take no change is `ShortcutStates`', the root an item
 //! is in the rows'.
 //!
 //! **Tested without the rest**, a test per case:
 // test: an_item_below_a_shortcut_that_takes_no_change_is_read_only_and_any_other_as_its_folder
-// test: a_rename_between_two_roots_is_across_them
+// test: a_rename_between_two_roots_is_copied_by_the_program_and_of_a_shortcut_refused
 
 use std::collections::BTreeSet;
 
@@ -27,10 +29,25 @@ pub(super) fn decide_item_writability(folder: AccessMode, root: ListingRoot, unw
     }
 }
 
-/// Whether a rename from a directory whose content is in `source` into one whose content is in
-/// `target` goes across two listing roots: `EXDEV`. Pure.
-pub(super) fn is_rename_across_roots(source: ListingRoot, target: ListingRoot) -> bool {
-    source != target
+/// What a rename is between the listing roots it goes from and to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RenameAcross {
+    /// Within one root.
+    Within,
+    /// Across two, of a file or a directory: `EXDEV`.
+    CopiedByProgram,
+    /// Across two, of a shortcut's own directory: `EPERM`.
+    Refused,
+}
+
+/// What a rename of an item, a shortcut's own directory when `is_shortcut`, from a directory
+/// whose content is in `source` into one whose content is in `target` is. Pure.
+pub(super) fn decide_rename_across(is_shortcut: bool, source: ListingRoot, target: ListingRoot) -> RenameAcross {
+    match (source == target, is_shortcut) {
+        (true, _) => RenameAcross::Within,
+        (false, true) => RenameAcross::Refused,
+        (false, false) => RenameAcross::CopiedByProgram,
+    }
 }
 
 /// The root a change of the item `id` of `kind` is made in: of a directory, the root of what is

@@ -152,7 +152,10 @@
            warning  conflicts           changed files were moved out of the way
            warning  quota-full          OneDrive is full, files wait for space
            warning  too-big             files are too big for the space left
-           warning  blocked             changes cannot be uploaded
+           warning  blocked             changes made here wait for the person:
+                                        they cannot be uploaded, or were
+                                        removed in a shared folder and wait for
+                                        an answer
            paused   paused              the user paused the account
            paused   held-back           the account holds back by itself
            paused   throttled           OneDrive asked the account to wait (429

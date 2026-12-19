@@ -27,7 +27,9 @@
 //! unsent is the account's own (`AccountService`), which this program has none of.
 //!
 //! What is unsent: `upload-queue` (its entries), `upload-queue-status` (its counts), `not-uploaded`,
-//! `conflicts`, `pause`, `resume`.
+//! `conflicts`, `pause`, `resume`. What was removed in shared folders and waits for an answer:
+//! `removals` (each shared folder's full path and the count), `delete-removed <path>`,
+//! `restore-removed <path>`.
 
 use std::path::{Path, PathBuf};
 
@@ -179,6 +181,9 @@ async fn serve() {
                 let upload_queue = service.state().get().upload_queue;
                 format!("pending {}, blocked {}, note {:?}", upload_queue.pending_count, upload_queue.blocked_count, upload_queue.note)
             }
+            ["removals"] => service.state().get().upload_queue.removals_to_confirm.iter().map(|removals| format!("{} {}", removals.path, removals.count)).collect::<Vec<_>>().join(" | "),
+            ["delete-removed", p] => said(service.file_calls().delete_removed(&path(p)).await.map(|n| format!("{n} deleted")).map_err(|e| e.to_string())),
+            ["restore-removed", p] => said(service.file_calls().restore_removed(&path(p)).await.map(|n| format!("{n} restored")).map_err(|e| e.to_string())),
             ["not-uploaded"] => said(
                 service.unsynced_items().not_uploaded().await.map(|kept| kept.iter().map(|k| format!("{} {}", k.path, k.reason)).collect::<Vec<_>>().join(" | ")).map_err(|e| e.to_string()),
             ),

@@ -1,32 +1,28 @@
 //! The states of the folder's shortcuts, the folders shared with the account and added to its
 //! files (`docs/design/shared-folders.md` §3.2): per shortcut's row, the person's access to the
-//! shared folder as last read and the trouble its last listing met; the time of the folder's last
-//! removal; the account's consent to reach all files; and the shortcuts whose access changed
-//! since the plan's task last announced them.
+//! shared folder as last read and the trouble its last listing met; the account's consent to
+//! reach all files; and the shortcuts whose access changed since the plan's task last announced
+//! them.
 //!
 //! **State owned:** those, in memory: a start of the sync reads every access again, and each
-//! listing says its trouble again. Times are of the account's clock, which it is made with. Changed by the listing of each shortcut (`set_access`,
-//! `set_trouble`, `keep_only` for the shortcuts the rows still have), by the mount's removals
-//! (`note_removal`), by the account's watcher and the folder's start (`set_consent`), and by a
-//! refresh or a step refused `Forbidden` (`ask_access_again`). The plan's task takes the
+//! listing says its trouble again. Times are of the account's clock, which it is made with.
+//! Changed by the listing of each shortcut (`set_access`, `set_trouble`, `keep_only` for the
+//! shortcuts the rows still have), by the account's watcher and the folder's start
+//! (`set_consent`), and by a refresh or a step refused `Forbidden` (`ask_access_again`). The plan's task takes the
 //! shortcuts whose access changed (`take_access_changes`) and announces their marks: Dolphin
 //! reads `user.k1drive.shared` again.
 //!
-//! **Answers for:** what holds the items below a shortcut ([`decide_shortcut_hold`]), until when
-//! the removals below every shortcut wait ([`decide_removals_quiet`]), what a
+//! **Answers for:** what holds the items below a shortcut ([`decide_shortcut_hold`]), what a
 //! refused read of a shared folder says of it ([`decide_shortcut_trouble`]), whether the items
 //! below it take changes ([`is_shortcut_writable`]), when its access is read again
-//! ([`is_access_due`]), and what the bus says of it ([`decide_shared_folder_state`]). The first listing that has not ended is no state of here: the store
-//! says it (a shortcut with no change cursor), and the plan's reading adds its hold. Nor are the
-//! shortcuts the quiet time of removals holds: the folder's, it is given once, and the plan's
-//! reading holds every shortcut the rows have by it, a shortcut no listing of this run told of
-//! as well.
+//! ([`is_access_due`]), and what the bus says of it ([`decide_shared_folder_state`]). The first
+//! listing that has not ended is no state of here: the store says it (a shortcut with no change
+//! cursor), and the plan's reading adds its hold.
 //!
 //! **Tested without the rest**, a test per case of each decision:
 // test: a_refused_read_of_a_shared_folder_is_its_trouble_and_any_other_failure_none
 // test: a_trouble_holds_before_the_access
 // test: a_refused_folder_is_not_granted_while_the_account_has_not_given_its_consent
-// test: removals_wait_two_seconds_after_the_folders_last_removal
 // test: a_folder_to_view_only_and_one_whose_changes_are_not_listed_take_no_change
 // test: the_access_is_read_at_the_first_listing_when_asked_again_and_hourly
 // test: the_states_hold_each_shortcut_and_forget_one_whose_row_went
@@ -39,11 +35,6 @@ use k1drive_cloud::{CloudError, ItemAccess, ItemShare};
 use k1drive_tree::{LocalItemId, ShortcutHold};
 
 use crate::account::all_files_consent::AllFilesConsent;
-
-/// How long a removal in a shared folder waits after the folder's last removal: an `rm -r` of
-/// the shared folder itself reaches its root first, which removes the shortcut alone
-/// (`docs/design/shared-folders.md` §3.5).
-pub(crate) const REMOVALS_QUIET_SECONDS: i64 = 2;
 
 /// How long an access read is taken as it is.
 pub(crate) const ACCESS_READ_EVERY_SECONDS: i64 = 3600;
@@ -137,13 +128,6 @@ pub(crate) fn decide_shortcut_hold(state: &ShortcutState, consent: AllFilesConse
     }
 }
 
-/// Until when the removals below every shortcut wait at `now` (Unix seconds), the folder's last
-/// removal made at `last_removal_at`: [`REMOVALS_QUIET_SECONDS`] after it; `None` once that
-/// passed, or with no removal. Pure.
-pub(crate) fn decide_removals_quiet(last_removal_at: Option<i64>, now: i64) -> Option<i64> {
-    last_removal_at.map(|at| at + REMOVALS_QUIET_SECONDS).filter(|&until| until > now)
-}
-
 /// Whether the items below a shortcut in `state` take changes: not in a folder shared to view
 /// only, nor in one whose changes are not listed, where a file written would meet names it
 /// cannot see. An access not known is taken as `Write`: the cloud's `403` then answers. Pure.
@@ -171,7 +155,6 @@ pub(crate) struct ShortcutStates {
 #[derive(Debug, Default)]
 struct Inner {
     shortcuts: BTreeMap<LocalItemId, ShortcutState>,
-    last_removal_at: Option<i64>,
     consent: AllFilesConsent,
     /// The shortcuts whose access, as the mount answers it, changed since the last
     /// `take_access_changes`.
@@ -234,13 +217,6 @@ impl ShortcutStates {
         crate::panic::lock(&self.inner).shortcuts.retain(|shortcut, _| shortcuts.contains(shortcut));
     }
 
-    /// A removal is made in the folder now: by the mount, before its row wakes the plan.
-    pub(crate) fn note_removal(&self) {
-        let at = (self.clock)();
-        let mut inner = crate::panic::lock(&self.inner);
-        inner.last_removal_at = Some(inner.last_removal_at.map_or(at, |last| last.max(at)));
-    }
-
     /// The account's consent to reach all files is `consent`; answers whether it changed.
     pub(crate) fn set_consent(&self, consent: AllFilesConsent) -> bool {
         let mut inner = crate::panic::lock(&self.inner);
@@ -252,12 +228,6 @@ impl ShortcutStates {
     pub(crate) fn list_holds(&self) -> BTreeMap<LocalItemId, ShortcutHold> {
         let inner = crate::panic::lock(&self.inner);
         inner.shortcuts.iter().filter_map(|(&shortcut, state)| Some((shortcut, decide_shortcut_hold(state, inner.consent)?))).collect()
-    }
-
-    /// Until when the removals below every shortcut wait at `now` ([`decide_removals_quiet`]):
-    /// the plan's `CallerFacts::removals_quiet_until`.
-    pub(crate) fn find_removals_quiet(&self, now: i64) -> Option<i64> {
-        decide_removals_quiet(crate::panic::lock(&self.inner).last_removal_at, now)
     }
 
     /// What the bus says of the shared folder of `shortcut`: its owner's name, the access and

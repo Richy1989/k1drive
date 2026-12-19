@@ -355,6 +355,20 @@ pub(crate) enum FolderCmd {
         #[arg(long)]
         all: bool,
     },
+    /// Delete in the owner's cloud too what you removed here in a folder shared with you
+    ///
+    /// What you remove in such a folder stays in the owner's cloud until you say so; `sync
+    /// status` names the folders where something waits for your answer. It is deleted for
+    /// everyone the folder is shared with.
+    DeleteRemoved {
+        /// The shared folder's path on this computer
+        path: String,
+    },
+    /// Show here again what you removed in a folder shared with you, its files as online-only
+    RestoreRemoved {
+        /// The shared folder's path on this computer
+        path: String,
+    },
     /// List your changed versions that were kept when the file changed or was
     /// removed in the cloud: moved out of the way, or kept as a copy beside it
     Conflicts,

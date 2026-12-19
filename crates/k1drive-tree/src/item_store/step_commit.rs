@@ -76,7 +76,7 @@ use rusqlite::{Connection, Transaction};
 
 use super::bindings::{bind_item, give_up_binding, merge_items};
 use super::local_content::with_modified_time;
-use super::item_row::{confirm_removal_below, find_bound_item, find_item, list_below_in_cloud, list_shortcuts, write_item};
+use super::item_row::{confirm_removal_below, find_bound_item, find_item, list_below_in_cloud, list_in_shared_folders, list_shortcuts, write_item};
 use super::cloud_versions::{confirm_cloud_version, ListingUnderWay};
 use super::own_upload_content::find_own_upload_content;
 use super::place_change_records::{forget_place_change_record_when_written, PlaceChangeRecordId};
@@ -85,7 +85,7 @@ use crate::step_memory::{
 };
 use super::{check_can_hold, check_directory, check_empty, find_item_at, refuse, ItemStore};
 use crate::model::{ContentPresence, ContentVersion, Item, ItemKind, ItemPlace, ItemVersion, LocalItemId, CloudItemReference};
-use crate::sync_plan::{compare_local_content, decide_directory_removal, ContentChange, DirectoryRemovalOutcome, ItemBelowRemovedDirectory, ItemVersions};
+use crate::sync_plan::{compare_local_content, decide_directory_removal, BelowRemovedDirectoryFacts, ContentChange, DirectoryRemovalOutcome, ItemBelowRemovedDirectory, ItemVersions};
 use crate::{ConfirmedCloudVersion, FoldedName, TreeError};
 
 /// What became of a step's commit.
@@ -401,15 +401,17 @@ fn is_directory_removal_as_planned(conn: &Connection, item: &ItemVersions, below
         return Ok(false);
     }
     let mut rows_below = Vec::new();
-    for row in list_below_in_cloud(conn, item.local_item_id)? {
+    let below_in_cloud = list_below_in_cloud(conn, item.local_item_id)?;
+    let in_shared_folders = list_in_shared_folders(conn, &below_in_cloud)?;
+    for row in below_in_cloud {
         let is_left_by_upload = match row.cloud_item.as_ref().filter(|_| row.local.is_none() && row.synced_place.is_none() && row.synced_content.is_none()) {
             Some(cloud_item) => find_mismatched_item(conn, cloud_item)?.is_some(),
             None => false,
         };
         // The fact is asked only of a file that reads as changed in the cloud without it.
-        let is_held_back = is_held_back(row.local_item_id);
-        let is_content_own_upload = matches!(ItemBelowRemovedDirectory::of(&row, is_held_back, is_left_by_upload, false), ItemBelowRemovedDirectory::ContentChangedInCloud(_)) && find_own_upload_content(conn, row.local_item_id)?.is_some();
-        rows_below.push(ItemBelowRemovedDirectory::of(&row, is_held_back, is_left_by_upload, is_content_own_upload));
+        let facts = BelowRemovedDirectoryFacts { is_held_back: is_held_back(row.local_item_id), is_left_by_upload, is_content_own_upload: false, is_in_shared_folder: in_shared_folders.contains(&row.local_item_id) };
+        let is_content_own_upload = matches!(ItemBelowRemovedDirectory::of(&row, facts), ItemBelowRemovedDirectory::ContentChangedInCloud(_)) && find_own_upload_content(conn, row.local_item_id)?.is_some();
+        rows_below.push(ItemBelowRemovedDirectory::of(&row, BelowRemovedDirectoryFacts { is_content_own_upload, ..facts }));
     }
     let by_id = |versions: &[ItemVersions]| {
         let mut versions: Vec<ItemVersions> = versions.to_vec();

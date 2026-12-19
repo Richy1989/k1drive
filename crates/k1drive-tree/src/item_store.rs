@@ -108,6 +108,8 @@ mod step_record;
 mod thumbnail_marks;
 /// What the store keeps of each shortcut's listing.
 mod shortcut_listings;
+/// The removals in the shared folders that wait for the person's answer.
+mod removals_to_confirm;
 
 pub(crate) use bindings::bind_root_once_known;
 pub(crate) use item_row::find_item;
@@ -126,6 +128,7 @@ pub use item_reader::{ItemCounts, ItemNotShown, ItemReader, ItemsNeverShown, Pin
 pub(crate) use item_reader::NOT_PLACED;
 pub(crate) use own_upload_content::schema as own_upload_contents_schema;
 pub(crate) use thumbnail_marks::{schema as thumbnail_marks_schema, HAS_THUMBNAIL_TYPE};
+pub use removals_to_confirm::RemovalToConfirm;
 pub(crate) use shortcut_listings::schema as shortcut_listings_schema;
 pub use thumbnail_marks::{ThumbnailCandidate, ThumbnailMark};
 pub use cloud_versions::{ConfirmedCloudVersion, ListedChangeOutcome, ListedChangeRefusal, ListedPageOutcome, ListingId, ListingKind, ListingUnderWay};

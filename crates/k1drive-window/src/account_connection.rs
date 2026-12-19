@@ -41,6 +41,15 @@ pub enum UnsentPurpose {
     StoppedFolder,
 }
 
+/// The person's answer for what was removed here in a shared folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemovalsAnswer {
+    /// Deleted in the owner's drive too, for everyone the folder is shared with.
+    Delete,
+    /// Shown here again.
+    Restore,
+}
+
 /// A call to one account's objects.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AccountCall {
@@ -80,6 +89,8 @@ pub enum AccountCall {
     FreeUpSpace,
     NotUploadedSummary,
     NotUploadedFiles(String),
+    /// `DeleteRemoved` or `RestoreRemoved` of the shared folder at this path.
+    AnswerRemovals { shared_folder: String, answer: RemovalsAnswer },
     /// `Files.WebUrl` of the folder, to open it.
     WebUrl(String),
     /// `Files.Unpin` of the folder.
@@ -253,6 +264,16 @@ impl AccountCall {
             Self::NotUploadedFiles(reason) => {
                 let answer = text(async { queue(limited, path).await?.not_uploaded_files(&reason, PER_FILE_CAP).await }.await);
                 AccountEvent::NotUploadedFiles(reason, answer)
+            }
+            Self::AnswerRemovals { shared_folder, answer } => {
+                let answered = async {
+                    let queue = queue(limited, path).await?;
+                    match answer {
+                        RemovalsAnswer::Delete => queue.delete_removed(&shared_folder).await,
+                        RemovalsAnswer::Restore => queue.restore_removed(&shared_folder).await,
+                    }
+                };
+                AccountEvent::SyncCallDone(text(answered.await.map(|_| ())))
             }
             Self::WebUrl(root) => AccountEvent::WebUrl(text(async { files(limited).await?.web_url(&root).await }.await)),
             Self::UnpinAll(root) => {

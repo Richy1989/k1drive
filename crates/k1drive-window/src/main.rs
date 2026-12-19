@@ -25,6 +25,7 @@ mod places_entries;
 mod plasma_job_view;
 mod program;
 mod properties;
+mod removals_notice;
 mod self_restart;
 mod service_unit;
 mod settings_view;

@@ -5,7 +5,8 @@
 //! ONE reader (`ItemReader::find_item_by_path`), here and nowhere else in `mount`.
 //!
 //! **Answers for:** `io.github.kartas39.K1Drive.Files` (`docs/design/desktop.md` §2.3) and `Folder.FreeUpSpace`,
-//! `PinnedCount`, `PinnedBytes`: download now, free up, pin and unpin, the status of a path.
+//! `PinnedCount`, `PinnedBytes`: download now, free up, pin and unpin, the status of a path; and
+//! the answers of `UploadQueue` for what was removed in a folder shared with the account.
 //!
 //! **Tested without the rest**, over a store in memory and a temporary backing directory:
 // test: a_path_outside_the_folder_and_a_path_the_folder_does_not_show_are_refused
@@ -14,6 +15,7 @@
 // test: a_directory_is_freed_file_by_file_each_by_its_own_decision
 // test: a_pin_is_set_by_the_stores_job_and_the_plan_woken
 // test: the_status_of_a_path_is_the_rows_sync_state_its_pin_and_what_runs_for_it
+// test: the_removals_of_a_shared_folder_are_answered_by_its_path_and_the_plan_woken
 // test: a_directory_is_downloaded_file_by_file_and_a_failure_is_said_after_the_rest
 // test: a_free_up_after_the_thread_stopped_is_refused
 // test: a_download_asked_by_path_while_cloud_asks_to_wait_is_refused_with_the_time_left
@@ -64,6 +66,16 @@ impl ItemPathStatus {
     pub(crate) fn find_state_attribute(&self) -> Option<k1drive_fs::placeholder::State> {
         super::item_lookup::decide_state_attribute(self.sync_state, self.is_downloading)
     }
+}
+
+/// The person's answer for the removals in a folder shared with the account that wait for one
+/// (`docs/design/shared-folders.md` §3.11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RemovalsAnswer {
+    /// They are sent to the owner's drive.
+    Delete,
+    /// The items are shown here again.
+    Restore,
 }
 
 /// What a free-up counts for one file it asked about: freed, kept back, or neither — a
@@ -272,6 +284,25 @@ impl ItemFilesInterface {
         }
     }
 
+    /// `UploadQueue.DeleteRemoved` / `RestoreRemoved`: `answer` for every removal that waits for
+    /// one in the shared folder whose shortcut the folder shows at `path`
+    /// (`ItemStore::confirm_removals`, `restore_removed`, one job of the store), then the plan
+    /// woken, which sends them or shows the items. How many they were.
+    pub(crate) async fn answer_removals(&self, path: &Path, answer: RemovalsAnswer) -> Result<u32, FilesRefusal> {
+        let (item, _) = self.find_cloud_item(path).await?;
+        if item.shortcut_target.is_none() {
+            return Err(FilesRefusal::NotSharedFolder(path.to_owned()));
+        }
+        let shortcut = item.local_item_id;
+        let answered = self.store.call(move |store| match answer {
+            RemovalsAnswer::Delete => store.item_store().confirm_removals(shortcut),
+            RemovalsAnswer::Restore => store.item_store().restore_removed(shortcut),
+        });
+        let answered = answered.await.map_err(to_refusal)?;
+        self.sync_plan_wake.wake(WakeCause::UserAnswered);
+        Ok(u32::try_from(answered).unwrap_or(u32::MAX))
+    }
+
     /// What a free-up of the item at `path` would decide now
     /// (`item_free_up::decide_item_free_up`, with the row, its pin, what runs for it and
     /// whether it is open for writing, read as a free-up reads them) — and, with
@@ -361,6 +392,9 @@ pub(crate) enum FilesRefusal {
     /// downloaded until the wait, of which this many seconds are left, is over.
     #[error("the cloud asked to wait: {seconds_left} s left, and nothing is downloaded until then")]
     ThrottleWait { seconds_left: u32 },
+    /// An answer for the removals of a shared folder, at a path that is none.
+    #[error("{} is not a folder shared with you", .0.display())]
+    NotSharedFolder(PathBuf),
 }
 
 #[cfg(test)]

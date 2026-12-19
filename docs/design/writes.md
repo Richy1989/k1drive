@@ -13,7 +13,8 @@ How the mount takes a program's change is in [mount.md](mount.md) §4.
   file goes up once no program writes it and it has been quiet briefly (§3).
 - A file changed on both sides is kept twice, as on Windows (§5).
 - A name OneDrive refuses stays here and is listed under Issues, "Can't Upload" (§3).
-- A removal is sent at once into OneDrive's recycle bin ([F302](../limitations/F302.md)). A move
+- A removal is sent at once into OneDrive's recycle bin ([F302](../limitations/F302.md)), and one
+  in a folder shared with the account once the person says so (§3). A move
   out of the folder is a copy and a removal ([F124](../limitations/F124.md)).
 - Pause stops uploads, while opening a file still downloads it (§6.3). Going back to read-only
   never drops a change (§2.3).
@@ -97,6 +98,7 @@ holds an unsent item back. The first rule that holds wins:
 | Rule | Owner | Result |
 |---|---|---|
 | no binding, and the name is ignored | `UploadRules`, `local/ignore.rs` | never sent, not listed |
+| a removal of an owner's item in a shared folder | the step memory's answer ([shared-folders.md](shared-folders.md) §3.11) | blocked until the person answers |
 | a name the cloud cannot hold | `CloudDrive::refuse_name` | blocked until renamed |
 | a kept refusal | the step memory ([sync.md](sync.md) §7.5) | waits for a change or for space |
 | OneDrive is full | `CloudSpace` (§4.7) | no content; moves and removals go on |
@@ -423,12 +425,11 @@ held.
 A folder shared with the account has holds of its own, on the items below its shortcut alone
 (`ShortcutHold`, from `ShortcutStates`): `ReadOnly` while it is shared to view only (the entry is
 `waiting`, with the reason `shared-read-only`, and goes once the owner gives Edit back),
-`Unreachable`, `NotGranted` (the reason `not-granted`), `ChangesNotListed`, and
-`RemovalsQuiet` for 2 s after a removal in the folder, which holds the removals below every
-shortcut the rows have ([shared-folders.md](shared-folders.md) §3.5, §3.6). The queue's `Hold` property names the first hold in this order. Only two holds change an
-entry's own state: `FolderReadOnly` makes it `waiting`, and `Paused` makes it `paused`. Under any
-other hold, `Unreachable` for one, an entry keeps its own state (`ready`, for example), and the
-folder's state says the hold (`upload_queue/mod.rs`).
+`Unreachable`, `NotGranted` (the reason `not-granted`) and `ChangesNotListed`
+([shared-folders.md](shared-folders.md) §3.6). The queue's `Hold` property names the first hold in
+this order. Only two holds change an entry's own state: `FolderReadOnly` makes it `waiting`, and
+`Paused` makes it `paused`. Under any other hold, `Unreachable` for one, an entry keeps its own
+state (`ready`, for example), and the folder's state says the hold (`upload_queue/mod.rs`).
 
 ### 6.2 Throttling
 
@@ -560,7 +561,8 @@ From [`../limitations/`](../limitations/README.md):
 - Consent to write stays with Microsoft ([F66](../limitations/F66.md)).
 - A session request carries no size ([F39](../limitations/F39.md)).
 - An open session holds its name ([F172](../limitations/F172.md)).
-- No local trash, and no confirmation of a removal ([F302](../limitations/F302.md)).
+- No local trash, and no confirmation of a removal ([F302](../limitations/F302.md)) but in a folder
+  shared with the account ([F315](../limitations/F315.md)).
 - A restore of a revision is guarded by the eTag read just before it ([F305](../limitations/F305.md)).
 - A directory holding what the folder cannot show cannot be removed here
   ([F299](../limitations/F299.md)), nor that item's name used ([F304](../limitations/F304.md)).
@@ -569,7 +571,7 @@ From [`../limitations/`](../limitations/README.md):
 - A file never uploaded keeps a directory OneDrive removed ([F255](../limitations/F255.md)).
 - A move between accounts is a copy and a removal ([F124](../limitations/F124.md)), and so is one
   between the account's files and a folder shared with it ([F312](../limitations/F312.md)).
-- Removing a shared folder removes its shortcut alone ([F315](../limitations/F315.md)).
+- Removing a shared folder itself removes its shortcut alone ([F315](../limitations/F315.md)).
 - No links or special files ([F300](../limitations/F300.md)); the executable bit stays here
   ([F303](../limitations/F303.md)).
 - Move to Trash downloads the file before KDE Frameworks 6.21 ([K34](../limitations/K34.md)).

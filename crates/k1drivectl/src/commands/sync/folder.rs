@@ -9,7 +9,7 @@ use k1drivectl::text::folder as said;
 use k1drivectl::text::formats::{parse_duration, NOT_ABSOLUTE, NOT_UTF8_PATH};
 use k1drivectl::text::refusals::SyncAction;
 use k1drivectl::text::transfers::{transfers_text, uploading_line};
-use k1drivectl::text::uploads::{not_uploaded_text, upload_queue_text, quota_text, PER_FILE_SHOWN};
+use k1drivectl::text::uploads::{not_uploaded_text, quota_text, removals_deleted_text, removals_restored_text, upload_queue_text, PER_FILE_SHOWN};
 
 use super::explain::{absolute_str, explained, fail_if_folder_unhealthy, folder_trouble};
 use crate::cli::{FolderCmd, IgnoreCmd};
@@ -135,6 +135,16 @@ pub(super) async fn folder_command(
                 files.push((row.reason.clone(), explained(chosen, proxy, action, result).await?));
             }
             print!("{}", not_uploaded_text(&summary, &files, &prefix, service));
+        }
+        FolderCmd::DeleteRemoved { path } => {
+            let path = absolute_str(&path)?;
+            let count = explained(chosen, proxy, SyncAction::AnswerRemovals(&path), proxy.queue.delete_removed(&path).await).await?;
+            println!("{tag}{}", removals_deleted_text(count, &path, service));
+        }
+        FolderCmd::RestoreRemoved { path } => {
+            let path = absolute_str(&path)?;
+            let count = explained(chosen, proxy, SyncAction::AnswerRemovals(&path), proxy.queue.restore_removed(&path).await).await?;
+            println!("{tag}{}", removals_restored_text(count, &path, service));
         }
         FolderCmd::Conflicts => {
             let conflicts = explained(chosen, proxy, SyncAction::Conflicts, proxy.conflicts.list().await).await?;

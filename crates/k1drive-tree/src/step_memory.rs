@@ -809,6 +809,13 @@ pub(crate) fn remember_refusal(conn: &Connection, item: LocalItemId, unsent_sinc
     write_fact(conn, item, |row, memory| Ok(learn_of_unsent_change(row, memory, unsent_since, |memory| memory.refusal = Some(refusal.clone()))))
 }
 
+/// The person said that the removal of `item` made here is sent to the owner of the shared
+/// folder it is in: kept under the stamp the removal has, inside the caller's transaction.
+/// Nothing for a row that is no removal.
+pub(crate) fn confirm_removal(conn: &Connection, item: LocalItemId) -> Result<FactStanding, TreeError> {
+    write_fact(conn, item, |row, memory| Ok(learn_of_unsent_change(row, memory, row.unsent_since, |memory| memory.is_removal_confirmed = true)))
+}
+
 /// [`StepMemory::forget_refusals_for`], inside the caller's transaction.
 pub(crate) fn forget_refusals_for(conn: &Connection, reason: &Reason) -> Result<usize, TreeError> {
     let mut forgotten = 0;

@@ -39,13 +39,16 @@ pub(crate) const COLUMNS_OF_35: [(&str, &str); 3] = [
     ("request_records", "requested_item_id TEXT"),
 ];
 
-/// The columns version 36 added to `items`, as the table is made with them and as a store of
-/// a version before is given them (`old_store`): the target of a shortcut's row, the folder of
-/// another drive it points to (`docs/design/shared-folders.md` §3.3). Both or neither, neither
-/// the empty text, and only on the row of a directory the cloud has.
-pub(crate) const COLUMNS_OF_36: [(&str, &str); 2] = [
+/// The columns version 36 added, each with its table, as the table is made with them and as a
+/// store of a version before is given them (`old_store`): the target of a shortcut's row, the
+/// folder of another drive it points to (`docs/design/shared-folders.md` §3.3) — both or
+/// neither, neither the empty text, and only on the row of a directory the cloud has —, and
+/// that a removal in a shared folder was confirmed (§3.11), under a stamp as every fact of an
+/// unsent change.
+pub(crate) const COLUMNS_OF_36: [(&str, &str); 3] = [
     ("items", "target_drive_id TEXT CHECK (target_drive_id IS NULL OR (target_drive_id != '' AND kind = 'directory' AND cloud_parent_id IS NOT NULL))"),
     ("items", "target_item_id TEXT CHECK ((target_item_id IS NULL) = (target_drive_id IS NULL) AND target_item_id IS NOT '')"),
+    ("step_memory", "is_removal_confirmed INTEGER CHECK (is_removal_confirmed IS NULL OR (is_removal_confirmed = 1 AND unsent_since IS NOT NULL))"),
 ];
 
 /// The columns of `added` of `table`, as they stand in its `CREATE TABLE`: after its last

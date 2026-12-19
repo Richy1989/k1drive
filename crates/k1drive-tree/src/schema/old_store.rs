@@ -23,7 +23,7 @@
 //! **The migration steps**, in one transaction:
 //!
 //! - version 36 adds, for the folders shared with the account (`docs/design/shared-folders.md`
-//!   §3.3), the columns [`COLUMNS_OF_36`] of `items` and their index, the table
+//!   §3.3), the columns [`COLUMNS_OF_36`] of `items` and `step_memory` and their index, the table
 //!   `shortcut_listings`, and the drive of every pin: `pins` is made anew, each pin with the
 //!   drive of its binding's row, as a store before 36 has one drive; a pin of no row was of
 //!   nothing and goes. And a OneDrive store asks for a full listing: its change cursor was
@@ -192,7 +192,7 @@ fn add_columns(tx: &Connection, columns: &[(&str, &str)]) -> Result<(), TreeErro
 }
 
 /// Version 36's step in the store behind `tx`: the columns of a shortcut's target and their
-/// index, the table of the shortcuts' listings, the pins by the drive of their binding's row,
+/// index, that of a confirmed removal, the table of the shortcuts' listings, the pins by the drive of their binding's row,
 /// and, in a OneDrive store, the rows of the items skipped as shared that the folder does not
 /// show deleted, which the full listing then asked for writes anew.
 fn add_shortcuts_for_36(tx: &Connection) -> Result<(), TreeError> {

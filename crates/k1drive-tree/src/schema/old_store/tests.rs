@@ -102,11 +102,13 @@ fn name_as_before_34(conn: &Connection) {
 }
 
 /// Gives the store behind `conn`, made at this build's version, the shape of version 35: no
-/// target of a shortcut, no table of the shortcuts' listings, the pins by the item id alone.
+/// target of a shortcut, no table of the shortcuts' listings, no confirmation of a removal, the
+/// pins by the item id alone.
 fn shape_as_before_36(conn: &Connection) {
     conn.execute_batch(
         "DROP TRIGGER shortcut_listings_target_changed; DROP TRIGGER shortcut_listings_item_gone; DROP TABLE shortcut_listings;
          DROP INDEX items_shortcut; ALTER TABLE items DROP COLUMN target_item_id; ALTER TABLE items DROP COLUMN target_drive_id;
+         ALTER TABLE step_memory DROP COLUMN is_removal_confirmed;
          CREATE TABLE pins_of_35 (id TEXT PRIMARY KEY, is_kept INTEGER NOT NULL DEFAULT 1);
          INSERT INTO pins_of_35 (id, is_kept) SELECT id, is_kept FROM pins; DROP TABLE pins; ALTER TABLE pins_of_35 RENAME TO pins;",
     )
@@ -114,7 +116,7 @@ fn shape_as_before_36(conn: &Connection) {
 }
 
 /// Every row of every table but `items`, `meta` and `pins`, as SQLite holds its values,
-/// whatever the columns are named.
+/// whatever the columns are named; but the null a column version 36 added has in every row.
 fn rows_of_tables(conn: &Connection) -> Vec<(String, Vec<String>)> {
     let tables: Vec<String> = conn
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT IN ('items', 'meta', 'pins', 'shortcut_listings') ORDER BY name")
@@ -127,7 +129,7 @@ fn rows_of_tables(conn: &Connection) -> Vec<(String, Vec<String>)> {
         .into_iter()
         .map(|table| {
             let mut statement = conn.prepare(&format!("SELECT * FROM {table}")).unwrap();
-            let width = statement.column_count();
+            let width = statement.column_names().iter().filter(|column| **column != "is_removal_confirmed").count();
             let mut rows: Vec<String> = statement
                 .query_map([], |row| (0..width).map(|at| row.get::<_, rusqlite::types::Value>(at)).collect::<Result<Vec<_>, _>>().map(|values| format!("{values:?}")))
                 .unwrap()
@@ -224,6 +226,9 @@ fn a_store_of_a_version_before_is_migrated_in_place_and_keeps_what_it_held() {
         store.item_store().set_content_presence(file, ContentPresence::OnDisk).unwrap();
         assert_counts_below_hold(&mut store);
         assert_eq!(store.item_store().reader().find_counts_below(LocalItemId::ROOT).unwrap().online_only_files, 0, "and kept by the triggers from then on");
+
+        let confirmed: i64 = store.conn.query_row("SELECT COUNT(*) FROM step_memory WHERE is_removal_confirmed IS NOT NULL", [], |row| row.get(0)).unwrap();
+        assert_eq!(confirmed, 0, "version {version}: no removal of an older store was answered for");
 
         // The columns and the triggers are those of a store made at this version.
         let made = TreeStore::in_memory().unwrap();

@@ -4,8 +4,10 @@
 # change made in one that can be edited, offline and through a killed upload too; a folder
 # shared to view only, which takes no change while its shortcut is renamed; what the owner
 # changes, beside a change made here; a change that waits while its folder is view only, not
-# reachable or its owner's drive full; and a shortcut removed here or on the web, which removes
-# the shortcut and nothing that is shared, and one into a SharePoint library, which is not synced.
+# reachable or its owner's drive full; what is removed in one, which waits for the person's answer
+# or for the folder itself to go, as it does when it is moved out; a shortcut moved, within the
+# account's files alone; and a shortcut removed here or on the web, which removes the shortcut and
+# nothing that is shared, and one into a SharePoint library, which is not synced.
 # Sourced by guest.sh; each scenario has a folder of its own (scenario_folder.sh).
 #
 # No id a scenario gives what it seeds is `N<n>`: the fake gives those to what is made in it.
@@ -39,6 +41,7 @@ shared_drive_lacks() { [ "$(onedrive drive d2 id "$1")" = absent ]; }
 folder_shows() { [ "$(user "cat '$1'" 2>&1)" = "$2" ]; }
 shared_folders_say() { case "$(daemon shared-folders)" in *"$1"*) return 0 ;; esac; return 1; }
 upload_queue_says() { case "$(daemon upload-queue)" in *"$1"*) return 0 ;; esac; return 1; }
+removals_waiting_are() { [ "$(daemon removals)" = "$1" ]; }
 shared_is() { [ "$(shared_of "$1")" = "$2" ]; }
 listing_is() { [ "$(listing)" = "$1" ]; }
 
@@ -168,8 +171,8 @@ shared_folder_is_shown_downloaded_pinned_and_freed_up() {
 }
 
 # Each kind of change a person makes in a folder shared to edit: it is made in Ann's drive, under
-# the item it was, and nowhere in the account's; a removal goes to her bin, and an upload whose
-# last answer is lost is not sent twice.
+# the item it was, and nowhere in the account's; a removal goes to her bin once it is answered so,
+# and an upload whose last answer is lost is not sent twice.
 every_change_in_a_shared_folder_goes_to_its_owners_drive() {
     begin_folder
     seed_file A R a.txt 'mine'
@@ -200,13 +203,17 @@ every_change_in_a_shared_folder_goes_to_its_owners_drive() {
 
     user "mv Trips/one.txt one.txt"
     check_onedrive_holds one.txt one
-    check_within 30 "a file moved out of it leaves Ann's drive" shared_drive_lacks Trips/one.txt
-    check_holds "to her bin" "$(onedrive drive d2 bin)" "$one"
     user "rm Trips/x.txt"
-    check_within 30 "a file removed in it leaves Ann's drive" shared_drive_lacks Trips/x.txt
     user "rm -r Trips/plans"
-    check_within 30 "and a folder with what is in it" shared_drive_lacks Trips/plans
+    check_within 30 "what was removed and moved out waits for an answer" removals_waiting_are "$F/Trips 4"
+    check "and Ann's drive holds it" "$(onedrive drive d2 bin)" ""
+    check "answered to delete" "$(daemon delete-removed "$F/Trips")" "4 deleted"
+    check_within 30 "the file moved out leaves Ann's drive" shared_drive_lacks Trips/one.txt
+    check_holds "to her bin" "$(onedrive drive d2 bin)" "$one"
+    check_within 30 "the file removed leaves it" shared_drive_lacks Trips/x.txt
+    check_within 30 "and the folder with what is in it" shared_drive_lacks Trips/plans
     check_holds "to her bin too" "$(onedrive drive d2 bin)" X
+    check "nothing waits for an answer any more" "$(daemon removals)" ""
     check "the shortcut stays" "$(onedrive id Trips)" S
     check_sent
     check "Ann's drive holds what the folder holds" "$(onedrive drive d2 paths)" "Trips Trips/large.bin"
@@ -272,6 +279,8 @@ changes_made_in_a_shared_folder_offline_go_once_the_network_is_back() {
     user "mv Trips/n1.txt Trips/moved.txt"
     user "rm Trips/n2.txt"
     check_within 20 "the changes wait" upload_queue_has_rows
+    check_within 10 "the removal for an answer" removals_waiting_are "$F/Trips 1"
+    check "which is given offline too" "$(daemon delete-removed "$F/Trips")" "1 deleted"
     check "and are shown here" "$(listing)" "Trips Trips/made.txt Trips/moved.txt Trips/x.txt"
     printf 'of Ann offline' > "$SRC/ann"
     onedrive drive d2 file M T ann.txt "$SRC/ann" > /dev/null
@@ -380,6 +389,134 @@ upload_into_a_shared_folder_cut_by_a_kill_goes_on_where_it_stood() {
     check_state Trips/x.txt hydrated
 }
 
+# Ann's folder with a folder in it, all read once: five items below the shortcut, which a move out
+# takes one after another.
+seed_folder_to_move_out() {
+    seed_shared_folder write
+    onedrive drive d2 folder U T sub > /dev/null
+    for n in 1 2 3; do
+        printf 'file %s' "$n" > "$SRC/seed-F$n"
+        onedrive drive d2 file F$n U n$n.txt "$SRC/seed-F$n" > /dev/null
+    done
+    $U mkdir "$SRC/out"
+}
+
+# check_moved_out: the folder is gone from here, whole in `out`, its shortcut from the account's
+# files, and nothing of it from Ann's drive.
+check_moved_out() {
+    check_within 30 "the shortcut goes from the account's files" onedrive_lacks Trips
+    check "all of it is where it was moved" "$(cd "$SRC/out/Trips" && find . -type f | sort | xargs cat)" 'file 1file 2file 3in the shared folder'
+    check "the folder shows it no more" "$(listing)" ""
+    check_within 10 "nothing waits for an answer" removals_waiting_are ""
+    check_sent
+    check "Ann's drive holds all of it" "$(onedrive drive d2 paths)" "Trips Trips/sub Trips/sub/n1.txt Trips/sub/n2.txt Trips/sub/n3.txt Trips/x.txt"
+    check "nothing was removed in it" "$(onedrive count DELETE drives/d2) $(onedrive drive d2 bin)" "0 "
+}
+
+# `mv` of a shared folder out of the account's: it copies all of it, then removes all of it and
+# the shortcut's directory last.
+shared_folder_moved_out_by_mv_is_copied_and_stays_in_its_owners_drive() {
+    begin_folder
+    seed_folder_to_move_out
+    register_folder
+    wait_for 20 folder_has Trips/sub/n3.txt
+    user "mv Trips '$SRC/out/'"
+    check_moved_out
+}
+
+# The same by a file manager: each file copied and removed before the next, the directories last;
+# and slowly, so that each removal stands for seconds before the shortcut's comes.
+shared_folder_moved_out_file_by_file_is_copied_and_stays_in_its_owners_drive() {
+    begin_folder
+    seed_folder_to_move_out
+    register_folder
+    wait_for 20 folder_has Trips/sub/n3.txt
+    user "mkdir -p '$SRC/out/Trips/sub'"
+    for file in x.txt sub/n1.txt sub/n2.txt sub/n3.txt; do
+        user "cp 'Trips/$file' '$SRC/out/Trips/$file' && rm 'Trips/$file'"
+        sleep 4
+    done
+    check "what was removed so far waits for an answer" "$(daemon removals)" "$F/Trips 4"
+    check_holds "each file says why" "$(daemon upload-queue)" "Trips/sub/n1.txt blocked removal-not-confirmed"
+    check "nothing of it was removed in Ann's drive" "$(onedrive count DELETE drives/d2)" 0
+    user "rmdir Trips/sub"
+    sleep 4
+    user "rmdir Trips"
+    check_moved_out
+}
+
+# A move out that stops half-way, across a restart of the service: what it removed waits still.
+# Answered to delete, it goes to Ann's bin, and the rest stays; what is removed after that waits
+# for an answer of its own, and answered to restore it is here again, under the item it is.
+removals_in_a_shared_folder_wait_across_a_restart_for_their_answer() {
+    begin_folder
+    seed_folder_to_move_out
+    register_folder
+    wait_for 20 folder_has Trips/sub/n3.txt
+    user "mkdir -p '$SRC/out/Trips/sub'"
+    for file in x.txt sub/n1.txt; do
+        user "cp 'Trips/$file' '$SRC/out/Trips/$file' && rm 'Trips/$file'"
+    done
+    check_within 10 "what was removed waits for an answer" removals_waiting_are "$F/Trips 2"
+    kill_service
+    restart_service
+    check_within 20 "started again, it waits still" removals_waiting_are "$F/Trips 2"
+    check "an answer for a folder of no such kind is refused" "$(daemon delete-removed "$F/Trips/sub" | cut -d: -f1)" refused
+    daemon refresh > /dev/null
+    sleep 3
+    check "a refresh neither sends it nor brings it back" "$(onedrive count DELETE drives/d2) $(listing)" "0 Trips Trips/sub Trips/sub/n2.txt Trips/sub/n3.txt"
+
+    check "answered to delete" "$(daemon delete-removed "$F/Trips")" "2 deleted"
+    check_within 30 "the first file goes from Ann's drive" shared_drive_lacks Trips/x.txt
+    check_within 30 "and the second" shared_drive_lacks Trips/sub/n1.txt
+    check "nothing else of hers does" "$(onedrive drive d2 paths)" "Trips Trips/sub Trips/sub/n2.txt Trips/sub/n3.txt"
+    check_sent
+
+    user "rm -r Trips/sub"
+    check_within 10 "a folder removed later waits with its files" removals_waiting_are "$F/Trips 3"
+    sleep 3
+    check "it is in Ann's drive" "$(onedrive drive d2 id Trips/sub/n2.txt)" F2
+    check "answered to restore" "$(daemon restore-removed "$F/Trips")" "3 restored"
+    check_within 20 "all of it is here again" listing_is "Trips Trips/sub Trips/sub/n2.txt Trips/sub/n3.txt"
+    check_state Trips/sub/n2.txt online-only
+    check_folder_holds Trips/sub/n2.txt 'file 2'
+    check_within 10 "nothing waits for an answer" removals_waiting_are ""
+    check_sent
+    check "nothing more was removed in Ann's drive" "$(onedrive count DELETE drives/d2)" 2
+    check "the shortcut stays" "$(onedrive id Trips)" S
+}
+
+# A file put in the place of another removes that one with no question asked: the person replaced
+# it. The shortcut moves within the account's own files, and into another shared folder not at
+# all: `mv` says so and copies nothing.
+file_replaced_in_a_shared_folder_goes_unasked_and_a_shortcut_stays_in_the_accounts_files() {
+    begin_folder
+    seed_folder D R docs
+    seed_shared_folder write
+    printf 'second' > "$SRC/seed-Y"
+    onedrive drive d2 file Y T y.txt "$SRC/seed-Y" > /dev/null
+    onedrive drive d2 folder P R Plans > /dev/null
+    onedrive access d2 P write > /dev/null
+    onedrive shortcut S2 R Plans d2 P > /dev/null
+    register_folder
+    wait_for 20 folder_has Trips/y.txt
+    wait_for 20 folder_has Plans
+    user "mv Trips/x.txt Trips/y.txt"
+    check_within 30 "Ann's drive holds the file at its new name" shared_drive_holds Trips/y.txt "$SRC/seed-X"
+    check_within 30 "and not at the old" shared_drive_lacks Trips/x.txt
+    check_sent
+    check "nothing waits for an answer" "$(daemon removals)" ""
+
+    check "a shortcut moved into another shared folder is refused" "$(errno_of "os.rename('Trips', 'Plans/Trips')")" EPERM
+    check "mv says so" "$(user "mv Trips Plans/ 2>&1" | grep -c 'Operation not permitted')" 1
+    check "and copies nothing" "$(listing)" "Plans Trips Trips/y.txt docs"
+    user "mv Trips docs/"
+    check_within 30 "into a folder of the account's own it moves" onedrive_has docs/Trips
+    check "the same shortcut" "$(onedrive id docs/Trips)" S
+    check_folder_holds docs/Trips/y.txt 'in the shared folder'
+    check_sent
+}
+
 # A shortcut into a SharePoint library: the folder shows nothing of it, and nothing is asked of
 # the library's drive.
 shortcut_into_a_library_is_not_synced() {
@@ -407,6 +544,10 @@ shared_folders() {
         changes_the_owner_makes_arrive_and_one_made_on_both_sides_keeps_both \
         changes_made_in_a_shared_folder_offline_go_once_the_network_is_back \
         change_waits_while_its_shared_folder_is_view_only_unreachable_or_full \
+        shared_folder_moved_out_by_mv_is_copied_and_stays_in_its_owners_drive \
+        shared_folder_moved_out_file_by_file_is_copied_and_stays_in_its_owners_drive \
+        removals_in_a_shared_folder_wait_across_a_restart_for_their_answer \
+        file_replaced_in_a_shared_folder_goes_unasked_and_a_shortcut_stays_in_the_accounts_files \
         shortcut_removed_in_the_folder_goes_and_what_is_shared_stays \
         shortcut_removed_on_the_web_takes_the_folder_and_keeps_an_unsent_change \
         upload_into_a_shared_folder_cut_by_a_kill_goes_on_where_it_stood \

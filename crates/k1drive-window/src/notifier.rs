@@ -40,6 +40,8 @@ pub struct Notice {
     pub account: Option<OwnedObjectPath>,
     /// The page "Open Release Page" opens; none when empty.
     pub link: String,
+    /// The shared folder "Delete for Everyone" and "Restore" answer for; none when empty.
+    pub shared_folder: String,
 }
 
 impl Notice {

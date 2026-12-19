@@ -13,6 +13,7 @@ use k1drive_reason::Reason;
 
 use super::removed_directory::{decide_directory_removal, decide_shortcut_removal, is_directory_removed_here, DirectoryRemovalOutcome, ItemBelowRemovedDirectory};
 use super::sending_obstacle::{find_sending_obstacle, SentPart, SendingConditions, SendingObstacle};
+use super::shared_removal::{decide_shared_removal, SharedRemoval, SharedRemovalCase};
 use super::side_change::{compare_local_content, is_same_content_but_for_time, ContentChange, PlaceChange, SideChange};
 use super::sync_step::{FolderStep, ItemVersions, CloudStep, RowStep, SyncStep};
 use super::{ExclusionReason, PlanFault, WaitReason};
@@ -256,6 +257,9 @@ pub(crate) struct ItemCase<'a> {
     /// For a directory that was removed here: what the rows and the caller say of each item
     /// the cloud has below it, at any depth. What its removal is decided from.
     pub(crate) below_in_cloud: Vec<ItemBelowRemovedDirectory>,
+    /// For an item that was removed here: what says whether its removal is sent to the owner
+    /// of the folder it is in ([`shared_removal`](super::shared_removal)).
+    pub(crate) removal: SharedRemovalCase,
     pub(crate) sending: SendingConditions,
 }
 
@@ -289,6 +293,12 @@ impl ItemCase<'_> {
     /// alone: nothing is sent for it, and nothing below it waits for a removal.
     pub(crate) fn is_removal_of_folder_alone(&self) -> bool {
         self.find_directory_removal_outcome() == Some(DirectoryRemovalOutcome::IsOfFolderAlone)
+    }
+
+    /// Whether the item is a directory that was removed here in a shared folder and that could
+    /// be sent, but waits for the person's answer: so does each item below it, by itself.
+    pub(crate) fn waits_for_answer(&self) -> bool {
+        matches!(self.find_directory_removal_outcome(), Some(DirectoryRemovalOutcome::IsSent { .. })) && decide_shared_removal(self.removal) == SharedRemoval::WaitsForAnswer
     }
 }
 
@@ -487,6 +497,16 @@ fn find_decision_not_to_send(case: &ItemCase<'_>, sent_part: SentPart) -> Option
     })
 }
 
+/// What keeps the removal of the item from being sent, as the plan answers it; `None` when it
+/// is sent. Of an item of a shared folder the person's answer is waited for first, whatever
+/// holds the folder: until then the item can be brought back.
+fn find_decision_not_to_remove(case: &ItemCase<'_>) -> Option<ItemDecision> {
+    match decide_shared_removal(case.removal) {
+        SharedRemoval::WaitsForAnswer => Some(ItemDecision::Wait(WaitReason::User(Reason::RemovalNotConfirmed))),
+        SharedRemoval::IsSent => find_decision_not_to_send(case, SentPart::Removal),
+    }
+}
+
 /// A step towards the cloud that sends the item into the directory the folder shows it in,
 /// under its name here: made by `step` from that directory's binding and the name. Waits
 /// for the directory while the cloud does not have it or its row was not given, and for a
@@ -531,6 +551,8 @@ fn decide_new_here(case: &ItemCase<'_>) -> ItemDecision {
 ///   it is a file whose content the cloud changed since, waits while something of it is
 ///   shown or held back or a listing is under way, and is otherwise of the folder alone —
 ///   what was agreed on of the directory is forgotten ([`decide_directory_removal`]).
+/// - A removal that is to be sent to the owner of a shared folder waits for the person's answer
+///   first ([`find_decision_not_to_remove`]).
 ///
 /// No removal is planned for an item given without the directories above it in the cloud:
 /// one of them may be removed here too, and then the removal is that one's.
@@ -544,16 +566,16 @@ fn decide_removed_here(case: &ItemCase<'_>, cloud_content: ContentChange) -> Ite
             comes_back => comes_back,
         },
         (ItemKind::File, ContentChange::Same, _) | (ItemKind::File, _, CloudContentOrigin::OwnUpload) => {
-            find_decision_not_to_send(case, SentPart::Removal).unwrap_or_else(|| cloud_step(CloudStep::SendFileRemoval { item: case.versions() }))
+            find_decision_not_to_remove(case).unwrap_or_else(|| cloud_step(CloudStep::SendFileRemoval { item: case.versions() }))
         }
         (ItemKind::Directory, _, _) => match case.decide_directory_removal() {
             DirectoryRemovalOutcome::WaitsForListing => ItemDecision::Wait(WaitReason::Listing),
             DirectoryRemovalOutcome::WaitsFor(kept) => ItemDecision::Wait(WaitReason::AnotherItem(kept)),
             DirectoryRemovalOutcome::IsOfFolderAlone => row_step(RowStep::ForgetSyncedVersion { item: case.versions() }),
             DirectoryRemovalOutcome::IsSent { removed_with_it } => {
-                find_decision_not_to_send(case, SentPart::Removal).unwrap_or_else(|| cloud_step(CloudStep::SendDirectoryRemoval { item: case.versions(), below: removed_with_it }))
+                find_decision_not_to_remove(case).unwrap_or_else(|| cloud_step(CloudStep::SendDirectoryRemoval { item: case.versions(), below: removed_with_it }))
             }
-            DirectoryRemovalOutcome::IsShortcutRemoval => find_decision_not_to_send(case, SentPart::Removal).unwrap_or_else(|| cloud_step(CloudStep::SendShortcutRemoval { item: case.versions() })),
+            DirectoryRemovalOutcome::IsShortcutRemoval => find_decision_not_to_remove(case).unwrap_or_else(|| cloud_step(CloudStep::SendShortcutRemoval { item: case.versions() })),
         },
     }
 }

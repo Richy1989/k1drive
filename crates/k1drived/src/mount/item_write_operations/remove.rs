@@ -164,10 +164,7 @@ impl ItemWriteOperations {
     /// what no row says and stays on disk, and then the record taken by itself); the change
     /// ended; `PlaceChanges::discard`. A writer that still holds
     /// the file keeps its descriptor; its last close finds no shown row and writes
-    /// nothing. What the download states keep of the item is forgotten. A removal decided is
-    /// noted (`ShortcutStates::note_removal`) before its row wakes the plan: a removal in a
-    /// folder shared with the account waits for the quiet time after it, so that an `rm -r` of
-    /// the shared folder reaches the shortcut first.
+    /// nothing. What the download states keep of the item is forgotten.
     ///
     /// A `rmdir` refused because the cloud has in the directory what the folder cannot
     /// show (`ItemsNeverShown::CannotBeShown`) tells the user why before it answers `ENOTEMPTY`
@@ -185,7 +182,6 @@ impl ItemWriteOperations {
             self.tell_directory_not_removable(directory.local_item_id);
         }
         let decision = decision?;
-        self.shortcut_states.note_removal();
         let removed = match decision {
             RemoveDecision::RowAlone { item } => {
                 self.run_store_job("a removal could not be written", move |store| store.item_store().apply(&LocalVersionChange::Removed { item }))?;

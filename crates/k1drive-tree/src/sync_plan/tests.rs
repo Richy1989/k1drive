@@ -214,6 +214,7 @@ pub(crate) fn input(items: Vec<Item>) -> SyncPlanInput {
         shown_item_count_in,
         name_rule: crate::folded_name::ONEDRIVES,
         shortcut_holds: BTreeMap::new(),
+        confirmed_removals: BTreeSet::new(),
     }
 }
 

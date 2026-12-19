@@ -130,6 +130,7 @@ pub(crate) async fn folder_status(daemon: &Daemon, path: &OwnedObjectPath) -> zb
         scan,
         pending: both(queue.pending_count(), queue.pending_bytes()).await?,
         blocked: said(queue.blocked_count()).await?,
+        removals_to_confirm: said(queue.removals_to_confirm()).await?,
         quota_full: said(queue.quota_full()).await?,
         quota_waiting: said(queue.quota_waiting_count()).await?,
         quota_waiting_bytes: said(queue.quota_waiting_bytes()).await?,

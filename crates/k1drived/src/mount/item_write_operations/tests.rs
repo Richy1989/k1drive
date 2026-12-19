@@ -402,10 +402,10 @@ fn a_folder_shared_to_view_only_refuses_every_change_in_it_and_its_shortcut_is_r
 }
 
 /// A rename out of a shared folder into the account's own items, or into it, is `EXDEV`: a
-/// program copies and removes instead. Within it, it is a rename; a removal in it is noted,
-/// and the folder's removals wait the quiet time after it.
+/// program copies and removes instead. Within it, it is a rename. The shortcut's own directory
+/// is refused `EPERM` into another shared folder, and moves among the account's own items.
 #[test]
-fn a_rename_between_two_listing_roots_is_exdev_and_a_removal_is_noted() {
+fn a_rename_between_two_listing_roots_is_exdev_and_of_a_shortcut_eperm() {
     let operations = OperationsFixture::new();
     show_shared_folder(&operations, k1drive_cloud::ItemAccess::Write);
     operations.fixture.make_own_file("mine.txt", b"mine");
@@ -413,12 +413,14 @@ fn a_rename_between_two_listing_roots_is_exdev_and_a_removal_is_noted() {
     assert_eq!(operations.rename("mine.txt", "shared/mine.txt"), Err(Errno::EXDEV));
     assert_eq!(operations.rename("shared/inner.txt", "inner.txt"), Err(Errno::EXDEV));
     operations.rename("shared/inner.txt", "shared/renamed.txt").expect("a rename within the shared folder");
-    let quiet = || operations.fixture.shortcut_states.find_removals_quiet((operations.fixture.clock())());
-    assert_eq!(quiet(), None);
 
-    operations.remove("shared/renamed.txt", ItemKind::File).expect("a removal in the shared folder");
+    let second = operations.fixture.show_cloud_directory("second").local_item_id;
+    operations.fixture.write_rows(move |store| store.bench_sql(&format!("UPDATE items SET target_drive_id = 'd3', target_item_id = 'T3' WHERE local_item_id = {second}")));
+    assert_eq!(operations.rename("second", "shared/second"), Err(Errno::EPERM));
+    assert!(operations.fixture.find_item_at("second").is_some(), "nothing moved");
+    operations.fixture.make_own_directory("mine");
+    operations.rename("second", "mine/second").expect("a shortcut moves among the account's own items");
 
-    assert!(quiet().is_some(), "the folder's removals wait");
     assert_eq!(operations.list_records(), []);
     operations.fixture.assert_rows_and_disk_agree();
 }

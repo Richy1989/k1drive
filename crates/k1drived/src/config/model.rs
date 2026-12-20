@@ -566,9 +566,11 @@ impl Config {
     /// Whether `TokenExport.ReadWrite` may hand out a token for `drive` (`docs/design/desktop.md`
     /// §2.5): only for a drive listed in `write_test_drive_ids`, and for none while the list
     /// is empty, as it is by default. It is asked for nothing else: the list does not decide
-    /// an account's mode.
+    /// an account's mode. Never for an account that signs in with a password: that is no token of
+    /// an hour, and opens the whole account.
     pub fn read_write_export_allowed(&self, drive: &DriveId) -> bool {
-        self.write_test_drive_ids.contains(drive)
+        let is_of_password = self.accounts.iter().any(|account| account.drive_id.as_ref() == Some(drive) && account.service.signs_in_with_password());
+        self.write_test_drive_ids.contains(drive) && !is_of_password
     }
 
     /// The validation at load (`docs/design/accounts.md` §4.2): one entry per account, in file order, `Some`

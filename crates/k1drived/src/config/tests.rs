@@ -624,3 +624,16 @@ fn keys_this_version_no_longer_has_go_at_the_next_write() {
         assert!(!text.contains(key), "{text}");
     }
 }
+
+#[test]
+fn the_password_of_an_account_is_exported_for_no_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(&Paths::in_dir(dir.path()));
+    let account = store.add_account("Cloud").unwrap().id;
+    store.record_drive(&account, &drive("cloud.example/ann")).unwrap();
+    let mut config = store.snapshot();
+    config.write_test_drive_ids = vec![drive("cloud.example/ann")];
+    assert!(config.read_write_export_allowed(&drive("cloud.example/ann")));
+    config.accounts[0].service = CloudService::Nextcloud;
+    assert!(!config.read_write_export_allowed(&drive("cloud.example/ann")));
+}

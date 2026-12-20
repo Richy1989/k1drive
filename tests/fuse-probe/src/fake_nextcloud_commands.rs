@@ -1,7 +1,8 @@
 //! The fake Nextcloud and the commands the suite gives it, a line each. Items are named by their
 //! paths, with no space in them: the commands are words.
 //!
-//! What it is made to hold: `file <path> <from>` (a new file, or another content of one), `folder
+//! What it is made to hold: `fill <a> <b> <c>` (`a` folders with `b` folders each, with `c` files each:
+//! `a0/b0/f0.txt`), `file <path> <from>` (a new file, or another content of one), `folder
 //! <path>`, `rename <from> <to>`, `remove <path>`: as another client does it.
 //!
 //! What it holds: `paths`, `id <path>`, `compare <path> <file>` (its content at a path against a
@@ -38,6 +39,17 @@ impl FakeNextcloudCommands {
         let done = |(): ()| String::new();
         Some(self.0.change(|files| match words {
             ["file", path, from] => done(files.file_of(path, std::fs::read(from).unwrap())),
+            ["fill", tops, folders, each] => {
+                let number = |text: &str| text.parse::<usize>().unwrap();
+                let (tops, folders, each) = (number(tops), number(folders), number(each));
+                done(files.fill((0..tops).flat_map(|a| {
+                    let inside = (0..folders).flat_map(move |b| {
+                        let file = move |c| (format!("a{a}/b{b}/f{c}.txt"), Some(format!("{a} {b} {c}").into_bytes()));
+                        [(format!("a{a}/b{b}"), None)].into_iter().chain((0..each).map(file))
+                    });
+                    [(format!("a{a}"), None)].into_iter().chain(inside)
+                })))
+            }
             ["folder", path] => done(files.folder(path)),
             ["rename", from, to] => done(files.rename(from, to)),
             ["remove", path] => done(files.remove(path)),

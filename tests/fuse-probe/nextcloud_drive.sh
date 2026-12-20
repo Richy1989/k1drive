@@ -281,6 +281,98 @@ a_server_restored_from_a_backup_takes_nothing_away_and_a_new_folder_goes_on() {
     check "the folder goes on" "$(listing)" "deleted-since.txt docs docs/changed.txt docs/lost.txt same.txt unsent.txt"
 }
 
+# what_differs: how many paths the folder and Nextcloud do not both have.
+what_differs() {
+    user "find . -mindepth 1 | sed 's|^\./||'" | LC_ALL=C sort > "$SRC/here"
+    nextcloud paths | tr ' ' '\n' | LC_ALL=C sort > "$SRC/there-now"
+    LC_ALL=C comm -3 "$SRC/here" "$SRC/there-now" | wc -l
+}
+is_as_nextcloud() { [ "$(what_differs)" = 0 ]; }
+
+# Kills the service. One killed while it tells the kernel of a change through its own mount
+# (`item_inotify_bridge`) waits for itself and never ends: its connection is then cut, as
+# `umount -f` does, and it counts in $NEVER_ENDED.
+kill_for_good() {
+    local connection
+    connection=$(awk -v at="$F" '$5 == at { split($3, number, ":"); print number[2] }' /proc/self/mountinfo | tail -1)
+    kill -KILL "$SERVICE_PID"
+    is_gone() { ! grep -q '^State:.*[^Z] (' "/proc/$SERVICE_PID/status" 2> /dev/null && [ "$(ls "/proc/$SERVICE_PID/task" 2> /dev/null | wc -l)" -le 1 ]; }
+    if ! wait_for 3 is_gone 2> /dev/null; then
+        NEVER_ENDED=$((NEVER_ENDED + 1))
+        mountpoint -q /sys/fs/fuse/connections || mount -t fusectl none /sys/fs/fuse/connections
+        echo 1 > "/sys/fs/fuse/connections/$connection/abort"
+    fi
+    wait "$SERVICE_PID" 2> /dev/null
+    exec 8>&-
+}
+
+# kill_often <name> <seconds…>: the service started and killed after each of the times, a file made
+# here in each life; what happens in Nextcloud between two lives is <name>_<number>, if there is one.
+# How many lives ended before their reading did is in $CUT_SHORT.
+kill_often() {
+    local name=$1 number=0 seconds
+    shift
+    CUT_SHORT=0
+    for seconds in "$@"; do
+        number=$((number + 1))
+        start_service
+        wait_for 20 mounted "$F"
+        user "printf '$name $number' > $name-$number.txt" 2> /dev/null && MADE_HERE="$MADE_HERE $name-$number.txt"
+        sleep "$seconds"
+        first_cycle_is_over || CUT_SHORT=$((CUT_SHORT + 1))
+        kill_for_good
+        ! declare -F "${name}_$number" > /dev/null || "${name}_$number"
+    done
+}
+
+# A drive of 3,060 folders and 30,000 files, and a service killed over and over: in the first
+# reading, and while a thousand folders that changed are read. What is there is here, what is made
+# here is there, and nothing else went on either side.
+a_large_drive_is_whole_after_a_service_killed_over_and_over() {
+    begin_folder nextcloud
+    nextcloud fill 60 50 10 > /dev/null
+    MADE_HERE= NEVER_ENDED=0
+    start_service --read-write
+    daemon register "$F" > /dev/null
+    sleep 0.5
+    kill_for_good
+    first_2() { nextcloud remove a1/b1 > /dev/null; nextcloud rename a2/b2 a50/moved > /dev/null; }
+    first_4() { nextcloud rename a51 a0/moved > /dev/null; nextcloud remove a3/b3/f3.txt > /dev/null; }
+    kill_often first 0.2 0.4 0.3 0.6 0.2 0.5
+    local listed
+    listed=$(nextcloud listed)
+    echo "    $CUT_SHORT of 6 lives were cut short, after $listed listings"
+    check "lives were cut short in the first reading" "$([ "$CUT_SHORT" -ge 3 ] && echo yes)" yes
+    restart_service
+    check_within 90 "the folder has what Nextcloud has" is_as_nextcloud
+    check_sent 60
+    check "nothing was removed there" "$(nextcloud trashed)" ""
+    echo "    $(($(nextcloud listed) - listed)) listings more for the rest of 3,060 folders"
+
+    kill_for_good
+    local n
+    for n in $(seq 0 19); do nextcloud rename a$((n + 10))/b7 a$((n + 30))/from-$n > /dev/null; done
+    nextcloud fill 20 50 12 > /dev/null
+    later_1() { nextcloud remove a5 > /dev/null; }
+    later_3() { nextcloud remove a6/b6/f6.txt > /dev/null; nextcloud rename a7/b7 a8/b8/deep > /dev/null; }
+    kill_often later 0.2 0.3 0.2 0.4
+    listed=$(nextcloud listed)
+    restart_service
+    check_within 90 "the folder has what Nextcloud has again" is_as_nextcloud
+    echo "    $(($(nextcloud listed) - listed)) listings after the last of 4 lives; $NEVER_ENDED kills in all had to be helped to their end"
+    check_sent 60
+    check "nothing was removed there" "$(nextcloud trashed)" ""
+    local file lost=
+    for file in $MADE_HERE; do
+        nextcloud_holds "$file" "$(expected "$(echo "${file%.txt}" | tr - ' ')")" || lost="$lost $file"
+    done
+    echo "    made here:$MADE_HERE"
+    check "every file made here is there" "$lost" ""
+    check "and nothing else was sent" "$(nextcloud count PUT)" "$(echo $MADE_HERE | wc -w)"
+    check "there is no conflict" "$(daemon conflicts)" ""
+    check_folder_holds a4/b4/f4.txt '4 4 4'
+}
+
 nextcloud_drive() {
     echo "==== Nextcloud's own cases ===="
     ip link set lo up
@@ -295,7 +387,8 @@ nextcloud_drive() {
         a_folder_nextcloud_refuses_to_list_keeps_what_is_in_it \
         a_server_in_maintenance_takes_nothing_away \
         a_daemon_started_again_lists_only_what_changed \
-        a_server_restored_from_a_backup_takes_nothing_away_and_a_new_folder_goes_on; do
+        a_server_restored_from_a_backup_takes_nothing_away_and_a_new_folder_goes_on \
+        a_large_drive_is_whole_after_a_service_killed_over_and_over; do
         folder_scenario $name
     done
 }

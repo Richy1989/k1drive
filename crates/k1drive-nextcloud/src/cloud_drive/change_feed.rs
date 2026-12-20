@@ -64,6 +64,7 @@
 // test: an_item_the_server_still_has_is_not_gone_because_its_folder_lacks_it
 // test: an_item_shared_twice_stays_while_one_place_has_it
 // test: a_folder_moved_with_its_old_tag_is_listed_where_it_is
+// test: a_folder_moved_before_it_was_listed_is_listed_where_it_is_found_later
 // test: many_items_gone_at_once_are_each_looked_for
 // test: a_root_of_another_id_fails_the_read
 // test: a_request_that_fails_loses_no_answer_beside_it
@@ -273,8 +274,13 @@ impl Reading {
         for (folder, known, _) in listed {
             let missing: BTreeSet<CloudItemId> = known.into_keys().filter(|id| !places.contains_key(id)).collect();
             if !missing.is_empty() {
-                // The folder above says that they are not there: nothing is left to look for.
-                self.not_there.retain(|id, _| !missing.contains(id));
+                // The folder above says that they are not there: nothing is left to look for. One
+                // that was asked for there is asked for once more where a later page finds it.
+                for id in &missing {
+                    if self.not_there.remove(id).is_some() {
+                        Arc::make_mut(&mut self.asked).remove(id);
+                    }
+                }
                 tags.insert(folder.clone(), None);
                 self.missing.insert(folder, missing);
             }

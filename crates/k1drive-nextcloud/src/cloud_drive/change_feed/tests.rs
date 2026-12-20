@@ -498,6 +498,37 @@ async fn a_folder_moved_with_its_old_tag_is_listed_where_it_is() {
     assert_eq!(reader.paths().await, ["a", "b", "b/deep", "b/deep/new", "b/deep/one", "b/two", "three"]);
 }
 
+/// The folder is asked for at its old path on the page that finds it missing from its old parent,
+/// and found where it is only on a later page: it is listed there in the same read.
+#[tokio::test]
+async fn a_folder_moved_before_it_was_listed_is_listed_where_it_is_found_later() {
+    let fake = FakeNextcloud::start().await;
+    fake.change(|files| {
+        files.folder("a");
+        files.folder("a/sub");
+        files.file("a/sub/g", "g");
+        files.folder("b");
+        files.folder("b/deep");
+        files.refuse_to_list(Some("b"));
+    });
+    let mut reader = Reader::new(&fake).await;
+    // A first read that ends, as with a restart, once `a` and the refused `b` were asked for:
+    // `a/sub` is known and not listed, `b/deep` is not known.
+    let (listing, mut from) = reader.begin().await;
+    while !reader.paths().await.contains(&"a/sub".to_owned()) {
+        let ChangePageEnd::NextPage(next) = reader.read_page(listing, &from).await.unwrap().end else { panic!("it ended before `a` was listed") };
+        from = ChangeFeedFrom::Cursor(next);
+    }
+    assert_eq!(reader.paths().await, ["a", "a/sub", "b"]);
+    fake.change(|files| {
+        files.refuse_to_list(None);
+        files.rename("a/sub", "b/deep/sub");
+    });
+    reader.start_again();
+    reader.read().await.unwrap();
+    assert_eq!(reader.paths().await, ["a", "b", "b/deep", "b/deep/sub", "b/deep/sub/g"]);
+}
+
 #[tokio::test]
 async fn many_items_gone_at_once_are_each_looked_for() {
     const MANY: usize = 2 * IDS_PER_SEARCH + 10;

@@ -9,7 +9,7 @@ default-members = ["crates/k1drive-dbus", "crates/k1drived", "crates/k1drivectl"
 # The version, and the only place it is kept (docs/releasing.md, "The version"): X.Y.99 on main
 # between releases, the release's (the next minor, X.(Y+1).0) set by the release's pull request.
 # Every build carries it as it is, with no suffix.
-version = "0.4.99"
+version = "0.5.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 

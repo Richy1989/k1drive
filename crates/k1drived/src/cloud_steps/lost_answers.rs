@@ -58,7 +58,7 @@ use std::sync::Arc;
 
 use k1drive_cloud::transfer_pool::Class;
 use k1drive_cloud::{CloudDrive, CloudError, CloudItemId, CloudItemKind, CloudItemState, WriteKind};
-use k1drive_tree::{ConfirmedItem, ContentHash, DriveId, ItemKind, ItemPlace, ItemVersions, CloudItemReference, RecordedRequest, RequestRecord, StepCommitOutcome, TreeError, TreeStore};
+use k1drive_tree::{ConfirmedItem, ContentHash, ContentVersion, DriveId, ItemKind, ItemPlace, ItemVersions, CloudItemReference, RecordedRequest, RequestRecord, StepCommitOutcome, TreeError, TreeStore};
 
 use super::confirmed_item::{confirm_sent_content, decide_precondition, holds_content, to_confirmed_item, to_sent_name};
 use super::cloud_refusal::decide_read_refusal;
@@ -275,6 +275,24 @@ fn commit_settled_request(store: &mut TreeStore, record: &RequestRecord, version
     }
 }
 
+/// `versions`, as the row is now, as the commit of `request` is given them: the commit takes
+/// the local content of the versions for the one that was sent, and a program may have
+/// written the file since. A content sent is known by its hash (`sent_hash`), and a local
+/// content that is not known to be that one is left out: what was confirmed is then what
+/// the two sides agreed on, and the local content stays to be sent.
+fn as_sent(mut versions: ItemVersions, request: &RecordedRequest, empty_hash: &ContentHash) -> ItemVersions {
+    let (RecordedRequest::SendNewFile { sent_hash, .. } | RecordedRequest::SendContent { sent_hash }) = request else { return versions };
+    let is_sent = |content: &ContentVersion| match content {
+        ContentVersion::Hashed { hash: Some(hash), .. } => hash == sent_hash,
+        // Empty is empty, whatever else the version says.
+        _ => content.size() == 0 && sent_hash == empty_hash,
+    };
+    if let Some(local) = versions.local.as_mut().filter(|local| !local.content.as_ref().is_some_and(is_sent)) {
+        local.content = None;
+    }
+    versions
+}
+
 /// What reads the cloud for what became of a step's request.
 #[derive(Clone)]
 pub(crate) struct LostAnswers {
@@ -424,6 +442,8 @@ impl LostAnswers {
             Err(FailedRead::NothingCertain(outcome)) => return Err(StepRefusal::Transient { detail: format!("{outcome:?}") }),
         };
         let LostAnswerFate::WentThrough(confirmed) = fate else { return forget(SettledRecord::Settled).await };
+        let empty_hash = self.asked_drive(&versions, &SentRequest::of_record(&record.request)).content_hasher().finish();
+        let versions = as_sent(versions, &record.request, &empty_hash);
         // A file and a directory are told apart by the request; a kind that is not the row's writes nothing.
         let is_of_kind = match &record.request {
             RecordedRequest::MakeDirectory { .. } | RecordedRequest::SendDirectoryRemoval | RecordedRequest::SendShortcutRemoval => row.kind == ItemKind::Directory,

@@ -332,3 +332,50 @@ async fn a_content_that_arrived_damaged_is_not_the_one_sent_whatever_hash_the_se
         }
     }
 }
+
+/// The answer of an empty content was lost, and a program wrote the file again before the
+/// record was settled: the cloud holding the empty file says nothing of the later content,
+/// which stays to be sent and is not taken for the empty one.
+#[tokio::test]
+async fn a_content_written_after_a_lost_empty_upload_is_not_taken_for_the_sent_one() {
+    let fixture = ItemFixture::new();
+    let item = fixture.show_cloud_file("a.txt", b"old").local_item_id;
+    fixture.land_copy(item, b"old");
+    fixture.change_file_here(item, b"");
+    let folder = StepsFolder::start(fixture).await;
+    let empty_hash = ContentHash::new(qx(b""));
+    let record = RequestRecord { item, cloud_item: Some(ItemFixture::cloud_reference_of("a.txt")), request: RecordedRequest::SendContent { sent_hash: empty_hash }, sent_at: 5 };
+    let written = record.clone();
+    folder.fixture.write_rows(move |store| store.step_memory().remember_request_record(&written));
+    // The empty content went through; then a program wrote the only copy of a later one.
+    folder.graph.with(|cloud| cloud.edit("a.txt", b""));
+    let later = folder.fixture.change_file_here(item, b"only copy").local.unwrap().content.unwrap();
+
+    assert_eq!(folder.lost_answers.settle_lost_answer(&record).await, Ok(SettledRecord::Settled));
+    let row = folder.fixture.find_item(item).unwrap();
+    assert_eq!(row.local.as_ref().unwrap().content.as_ref(), Some(&later));
+    assert_eq!(row.synced_content.as_ref().map(ContentVersion::size), Some(0));
+    assert_eq!(row.file_sync_state(), Some(k1drive_tree::FileSyncState::ModifiedHere));
+}
+
+/// As for a content, so for a new file: what was written after its empty file was sent is not
+/// taken for the empty one.
+#[tokio::test]
+async fn a_new_file_written_after_its_lost_empty_upload_is_not_taken_for_the_sent_one() {
+    let fixture = ItemFixture::new();
+    let item = fixture.make_own_file("n.txt", b"").local_item_id;
+    let folder = StepsFolder::start(fixture).await;
+    let empty_hash = ContentHash::new(qx(b""));
+    let request = RecordedRequest::SendNewFile { parent: StepsFolder::root(), name: "n.txt".into(), sent_hash: empty_hash, requested_id: None };
+    let record = RequestRecord { item, cloud_item: None, request, sent_at: 5 };
+    let written = record.clone();
+    folder.fixture.write_rows(move |store| store.step_memory().remember_request_record(&written));
+    folder.graph.with(|cloud| cloud.add_file("n.txt", "R", "n.txt", b""));
+    let later = folder.fixture.change_file_here(item, b"only copy").local.unwrap().content.unwrap();
+
+    assert_eq!(folder.lost_answers.settle_lost_answer(&record).await, Ok(SettledRecord::Settled));
+    let row = folder.fixture.find_item(item).unwrap();
+    assert!(row.cloud_item.is_some(), "{row:?}");
+    assert_eq!(row.local.as_ref().unwrap().content.as_ref(), Some(&later));
+    assert_eq!(row.file_sync_state(), Some(k1drive_tree::FileSyncState::ModifiedHere));
+}

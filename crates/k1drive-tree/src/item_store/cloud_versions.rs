@@ -384,9 +384,15 @@ pub(crate) fn write_listed_changes(tx: &Transaction<'_>, listing: ListingId, cha
     // Which directories the rows hold as they were listed. An item left to be read again is not as
     // its directory was listed, and which directory's it is the page does not say: if the daemon
     // stops before it is read, a tag kept here would hide it, so none of the page's is kept.
+    // Nor is the tag of a directory kept that an item was listed in and not written: the rows lack it.
+    let refused_in: HashSet<&str> = counted()
+        .filter(|(at, _)| matches!(outcomes[*at], ListedChangeOutcome::Refused(_)))
+        .filter_map(|(_, change)| if let CloudChange::Present(state) = change { state.parent.as_ref() } else { None })
+        .map(|parent| parent.item_id.as_str())
+        .collect();
     for change in changes {
         let (folder, tag) = match change {
-            CloudChange::Listed { folder, tag } => (folder, tag.as_ref().filter(|_| outdated_items.is_empty())),
+            CloudChange::Listed { folder, tag } => (folder, tag.as_ref().filter(|_| outdated_items.is_empty() && !refused_in.contains(folder.as_str()))),
             CloudChange::Unread(folder) => (folder, None),
             CloudChange::Root(_) | CloudChange::Present(_) | CloudChange::Removed(_) => continue,
         };

@@ -194,3 +194,19 @@ async fn what_is_in_a_folder_is_told_as_the_cloud_has_it() {
     assert_eq!((child.item_id.as_str(), child.item_tag.clone(), child.placement, child.listed_tag.clone()), ("E", Some("e-E".into()), Placement::Placed, Some("3".into())));
     assert!(rows.list_children(&CloudItemId::new("none")).await.unwrap().is_empty());
 }
+
+#[test]
+fn a_folder_is_not_kept_as_listed_while_an_item_in_it_is_refused() {
+    let mut store = store_with_listed_folders();
+    // The folder shows `F` as a file: it never becomes a directory.
+    for id in ["D", "E", "F"] {
+        crate::item_store::tests::shown_items::show(&mut store, id);
+    }
+    let listing = store.item_store().begin_delta_listing().unwrap();
+    let changes = [directory("F", "E"), file("G", "D"), listed("D", "4"), listed("E", "5")];
+    let outcome = store.item_store().write_listed_changes(listing.id, &changes, listing.began_at_count, &ChangePageEnd::UpToDate("link".into())).unwrap();
+    assert!(matches!(outcome.changes[0], crate::ListedChangeOutcome::Refused(_)) && outcome.is_cursor_written());
+    assert_eq!(kept(&store), ["D@4", "R@1"], "what the rows lack is listed again");
+    write_listing_of_changes(&mut store, &[file("F", "E"), listed("E", "6")]);
+    assert_eq!(kept(&store), ["D@4", "E@6", "R@1"]);
+}

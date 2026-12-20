@@ -19,6 +19,7 @@ use rusqlite::{Connection, Transaction};
 
 use super::confirmed_cloud_version::read_confirmation_count;
 use crate::item_store::full_listing_request::forget_full_listing_request;
+use crate::item_store::listed_folders::forget_listed_folders;
 use crate::item_store::{refuse, ItemStore};
 use crate::{meta, TreeError};
 
@@ -161,7 +162,8 @@ impl ListingUnderWay {
 
     /// A listing of `kind` begins, at the count of confirmations the store has reached,
     /// with the next id; the one that was under way is given up. A full listing forgets
-    /// the change cursor, and takes away the request for one (`full_listing_request`).
+    /// the change cursor and which directories were listed (`listed_folders`), and takes away
+    /// the request for one (`full_listing_request`).
     /// Refused, with nothing written, for a listing of changes in a store that has no
     /// change cursor.
     pub(super) fn begin(tx: &Transaction<'_>, kind: ListingKind) -> Result<Self, TreeError> {
@@ -170,6 +172,7 @@ impl ListingUnderWay {
                 meta::set(tx, meta::CHANGE_CURSOR, None)?;
                 // What was asked for begins.
                 forget_full_listing_request(tx)?;
+                forget_listed_folders(tx)?;
             }
             ListingKind::Delta if meta::get(tx, meta::CHANGE_CURSOR)?.is_none() => {
                 return Err(refuse("the store has no change cursor to ask a listing of changes from: a full listing is begun".to_owned()));

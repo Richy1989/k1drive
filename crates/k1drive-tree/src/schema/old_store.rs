@@ -23,6 +23,8 @@
 //!
 //! **The migration steps**, in one transaction:
 //!
+//! - version 36.nextcloud.1, this fork's, adds the table `listed_folders` with its triggers, empty:
+//!   every directory is to be listed, which is so of a store that was never told of one;
 //! - version 36 makes the index of web links and the triggers of a row's parents anew: the cloud
 //!   may have items below a file. A OneNote notebook is a file from then on, a web link, which a
 //!   listing of changes says only with the notebook's next change. A store that holds one as a
@@ -50,6 +52,7 @@
 // test: a_store_of_todays_version_is_used
 // test: a_store_of_an_older_version_is_rebuilt_and_never_migrated
 // test: a_store_of_a_version_before_is_migrated_in_place_and_keeps_what_it_held
+// test: a_store_being_migrated_when_the_daemon_dies_is_as_it_was
 // test: a_store_before_36_that_holds_a_notebook_as_a_directory_has_it_as_a_file_after_one_full_listing
 // test: a_column_of_a_store_before_34_is_named_as_the_clouds_and_any_other_keeps_its_name
 // test: a_store_of_an_unknown_version_is_rebuilt
@@ -64,12 +67,12 @@ use std::path::Path;
 use rusqlite::{Connection, OptionalExtension};
 
 use super::{at_version, cloud_indexes, parent_triggers, web_links_index, COLUMNS_OF_35, PARENT_TRIGGERS, SCHEMA_VERSION};
-use crate::item_store::{ask_full_listing, count_below_anew, counts_below_schema, FullListingCause, COUNTS_BELOW_COLUMNS, COUNTS_BELOW_TRIGGERS, NOT_PLACED};
+use crate::item_store::{ask_full_listing, count_below_anew, counts_below_schema, listed_folders_schema, FullListingCause, COUNTS_BELOW_COLUMNS, COUNTS_BELOW_TRIGGERS, NOT_PLACED};
 use crate::model::{encode_placement, Placement, SkipReason};
 use crate::{meta, TreeError};
 
 /// The versions before this build's: those a store is brought from in place ([`migrate`]).
-const MIGRATED_VERSIONS: [&str; 4] = ["31", "33", "34", "35"];
+const MIGRATED_VERSIONS: [&str; 5] = ["31", "33", "34", "35", "36"];
 
 /// The indexes of `items` whose names said `onedrive` before version 34, dropped by
 /// [`migrate`] and made anew under today's names (`schema::cloud_indexes`).
@@ -154,14 +157,16 @@ pub fn decide_old_store(stored: &StoredVersion) -> OldStoreDecision {
 /// this build's version: before 34, version 34's renames ([`rename_for_34`]) and the counts
 /// below each directory ([`count_below_for_33`]); before 35, version 35's columns
 /// ([`COLUMNS_OF_35`]); then version 36's step
-/// ([`let_files_hold_items_for_36`]). One transaction with the version's number: a crash or an
+/// ([`let_files_hold_items_for_36`]); then this fork's table (`listed_folders`). One transaction with the version's number: a crash or an
 /// error leaves the store at the version it had.
 fn migrate(conn: &Connection, stored: &StoredVersion) -> Result<(), TreeError> {
     let version = match stored {
         StoredVersion::Version(version) => version.as_str(),
         _ => "",
     };
-    let (is_before_34, is_before_35) = (!matches!(version, "34" | "35"), version != "35");
+    let is_before_36 = version != "36";
+    let is_before_35 = is_before_36 && version != "35";
+    let is_before_34 = is_before_35 && version != "34";
     at_version(conn, SCHEMA_VERSION, |tx| {
         if is_before_34 {
             rename_for_34(tx)?;
@@ -171,7 +176,10 @@ fn migrate(conn: &Connection, stored: &StoredVersion) -> Result<(), TreeError> {
             let columns: String = COLUMNS_OF_35.iter().map(|(table, column)| format!("ALTER TABLE {table} ADD COLUMN {column};")).collect();
             tx.execute_batch(&columns)?;
         }
-        let_files_hold_items_for_36(tx)
+        if is_before_36 {
+            let_files_hold_items_for_36(tx)?;
+        }
+        Ok(tx.execute_batch(&listed_folders_schema())?)
     })
 }
 

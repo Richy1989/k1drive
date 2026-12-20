@@ -90,7 +90,7 @@ fn names(page: &ChangePage) -> Vec<String> {
         .map(|change| match change {
             CloudChange::Root(_) => "root".to_owned(),
             CloudChange::Present(state) => state.name.clone(),
-            CloudChange::Removed(item) | CloudChange::Unread(item) => format!("-{}", item.as_str()),
+            CloudChange::Removed(item) | CloudChange::Unread(item) | CloudChange::Listed { folder: item, .. } => format!("-{}", item.as_str()),
         })
         .collect()
 }

@@ -22,6 +22,9 @@ const UNDO_36: &str = "DROP INDEX items_web_links; DROP TRIGGER items_parent_dir
         WHEN NEW.cloud_parent_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM items WHERE local_item_id = NEW.cloud_parent_id AND kind = 'directory')
         BEGIN SELECT RAISE(ABORT, 'items: a row''s parent is the row of a directory'); END;";
 
+/// What makes a store of this build one of version 36.
+const UNDO_36_NEXTCLOUD_1: &str = "DROP TRIGGER listed_folders_item_gone; DROP TRIGGER listed_folders_cloud_gone; DROP TABLE listed_folders;";
+
 /// The store at `path` says it is of `version` from now on.
 fn set_stored_version(path: &Path, version: &str) {
     Connection::open(path).unwrap().execute("UPDATE meta SET value = ?1 WHERE key = 'schema_version'", [version]).unwrap();
@@ -111,11 +114,11 @@ fn name_as_before_34(conn: &Connection) {
     conn.execute_batch(&batch).unwrap();
 }
 
-/// Every row of every table but `items` and `meta`, as SQLite holds its values, whatever the
+/// Every row of every table but `items`, `meta` and the one this version adds, as SQLite holds its values, whatever the
 /// columns are named.
 fn rows_of_tables(conn: &Connection) -> Vec<(String, Vec<String>)> {
     let tables: Vec<String> =
-        conn.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT IN ('items', 'meta') ORDER BY name").unwrap().query_map([], |row| row.get(0)).unwrap().collect::<Result<_, _>>().unwrap();
+        conn.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT IN ('items', 'meta', 'listed_folders') ORDER BY name").unwrap().query_map([], |row| row.get(0)).unwrap().collect::<Result<_, _>>().unwrap();
     tables
         .into_iter()
         .map(|table| {
@@ -157,7 +160,8 @@ fn a_column_of_a_store_before_34_is_named_as_the_clouds_and_any_other_keeps_its_
 
 #[test]
 fn a_store_of_a_version_before_is_migrated_in_place_and_keeps_what_it_held() {
-    // Each is this build's with what version 36 made undone ([`UNDO_36`]), but for 35 without
+    // Each is this build's without what this fork adds ([`UNDO_36_NEXTCLOUD_1`]), but for 36 with
+    // what version 36 made undone ([`UNDO_36`]), but for 35 without
     // the columns of version 35, and but for 34 and 35 under the names before version 34. Version 31: without the
     // columns of what a directory counts below it and without the triggers that keep them.
     // Version 33: with all of them.
@@ -166,6 +170,7 @@ fn a_store_of_a_version_before_is_migrated_in_place_and_keeps_what_it_held() {
         ("33", ""),
         ("34", ""),
         ("35", ""),
+        ("36", ""),
     ];
     for (version, shape) in older_shapes {
         assert_eq!(decide_old_store(&StoredVersion::Version(version.to_owned())), OldStoreDecision::Migrate, "version {version}");
@@ -185,13 +190,16 @@ fn a_store_of_a_version_before_is_migrated_in_place_and_keeps_what_it_held() {
         assert_eq!(store.step_memory().remember_mismatched_item(file, &left).unwrap(), crate::step_memory::MismatchedItemStanding::LeftToRemove);
         drop(store);
         let conn = Connection::open(&path).unwrap();
-        let is_before_34 = !matches!(version, "34" | "35");
+        conn.execute_batch(UNDO_36_NEXTCLOUD_1).unwrap();
+        let is_before_34 = !matches!(version, "34" | "35" | "36");
         if is_before_34 {
             conn.execute_batch("DROP TRIGGER items_counts_below_insert; DROP TRIGGER items_counts_below_update; DROP TRIGGER items_counts_below_delete;").unwrap();
         }
-        conn.execute_batch(UNDO_36).unwrap();
+        if version != "36" {
+            conn.execute_batch(UNDO_36).unwrap();
+        }
         conn.execute_batch(shape).unwrap();
-        for (table, column) in COLUMNS_OF_35.iter().filter(|_| version != "35") {
+        for (table, column) in COLUMNS_OF_35.iter().filter(|_| !matches!(version, "35" | "36")) {
             let name = column.split_whitespace().next().unwrap();
             conn.execute_batch(&format!("ALTER TABLE {table} DROP COLUMN {name};")).unwrap();
         }
@@ -212,6 +220,9 @@ fn a_store_of_a_version_before_is_migrated_in_place_and_keeps_what_it_held() {
         assert_eq!(rows_of_tables(&store.conn), held, "version {version}: the pins, the activity, the conflicts and the step memory are as they were");
         let counts = store.item_store().reader().find_counts_below(directory).unwrap();
         assert_eq!((counts.files, counts.online_only_files, counts.unsent_items), (1, 1, 1), "version {version}: counted from the rows");
+        let unsent: Vec<_> = store.item_store().list_unsent(None, 10).unwrap().iter().map(|item| item.local_item_id).collect();
+        assert_eq!(unsent, [made], "version {version}: what was not sent is still to be sent");
+        assert_eq!(store.conn.query_row("SELECT count(*) FROM listed_folders", [], |row| row.get::<_, i64>(0)).unwrap(), 0, "version {version}: every folder is to be listed");
         assert_counts_below_hold(&mut store);
         store.item_store().set_content_presence(file, ContentPresence::OnDisk).unwrap();
         assert_counts_below_hold(&mut store);
@@ -254,6 +265,7 @@ fn a_store_before_36_that_holds_a_notebook_as_a_directory_has_it_as_a_file_after
         write_listing_of_changes(&mut store, &[not_placed(listed_directory("NB", "D", "Notes", "e-NB")), section.clone()]);
         drop(store);
         let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(UNDO_36_NEXTCLOUD_1).unwrap();
         conn.execute_batch(UNDO_36).unwrap();
         conn.execute("UPDATE items SET placement = 'skipped:onenote' WHERE cloud_item_id = 'NB'", []).unwrap();
         for (table, column) in COLUMNS_OF_35.iter().filter(|_| version == "34") {
@@ -381,4 +393,35 @@ fn a_stores_file_that_cannot_be_opened_is_an_error_and_no_version() {
     let path = dir.path().join("tree.sqlite");
     std::fs::create_dir(&path).unwrap();
     assert!(find_stored_version(&path).is_err());
+}
+
+/// A step of the migration that cannot be done stands for a death in the middle of it: nothing of
+/// the migration is in the file, and what was not sent is there. The next start migrates it.
+#[test]
+fn a_store_being_migrated_when_the_daemon_dies_is_as_it_was() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = store_path(&dir);
+    let mut store = store_in_file_with_listed_root(&path);
+    let place = ItemPlace { parent_local_item_id: LocalItemId::ROOT, name: "new".into() };
+    let content = Some(ContentVersion::ChangedHere { size: 0, mtime: 1, mtime_nsec: 0, change_count: 1 });
+    let made = store.item_store().apply(&LocalVersionChange::Made { kind: ItemKind::File, place, content, is_name_ignored: false, replaced: None }).unwrap();
+    drop(store);
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(UNDO_36_NEXTCLOUD_1).unwrap();
+    // The table can be made, and the second trigger after it cannot.
+    conn.execute_batch("CREATE TRIGGER listed_folders_cloud_gone AFTER DELETE ON meta BEGIN SELECT 1; END;").unwrap();
+    let before = whole_schema(&conn);
+    drop(conn);
+    set_stored_version(&path, "36");
+
+    assert!(TreeStore::open_with_origin(&path).is_err(), "it is not used, and no other is made in its place");
+    assert_eq!(stored_version(&path), StoredVersion::Version("36".to_owned()));
+    let conn = Connection::open(&path).unwrap();
+    assert_eq!(whole_schema(&conn), before);
+    conn.execute_batch("DROP TRIGGER listed_folders_cloud_gone;").unwrap();
+    drop(conn);
+
+    let (mut store, origin) = TreeStore::open_with_origin(&path).unwrap();
+    assert_eq!(origin, StoreOrigin::Kept);
+    assert_eq!(store.item_store().list_unsent(None, 10).unwrap().iter().map(|item| item.local_item_id).collect::<Vec<_>>(), [made]);
 }

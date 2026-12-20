@@ -41,7 +41,7 @@ fn names(changes: &[CloudChange]) -> Vec<String> {
         .filter_map(|change| match change {
             CloudChange::Root(_) => None,
             CloudChange::Present(state) => Some(state.name.clone()),
-            CloudChange::Removed(item) | CloudChange::Unread(item) => Some(format!("-{}", item.as_str())),
+            CloudChange::Removed(item) | CloudChange::Unread(item) | CloudChange::Listed { folder: item, .. } => Some(format!("-{}", item.as_str())),
         })
         .collect();
     names.sort();

@@ -8,7 +8,7 @@ use std::path::Path;
 use rusqlite::Connection;
 
 use crate::step_memory::schema as step_memory_schema;
-use crate::item_store::{counts_below_schema, own_upload_contents_schema, place_change_records_schema, thumbnail_marks_schema, left_here, COUNTS_BELOW_COLUMNS, unsent, unsent_columns, BINDING_ALONE, CHANGED_IN_CLOUD, HAS_THUMBNAIL_TYPE, NOT_PLACED, SHOWN_AGAINST_PLACEMENT};
+use crate::item_store::{counts_below_schema, listed_folders_schema, own_upload_contents_schema, place_change_records_schema, thumbnail_marks_schema, left_here, COUNTS_BELOW_COLUMNS, unsent, unsent_columns, BINDING_ALONE, CHANGED_IN_CLOUD, HAS_THUMBNAIL_TYPE, NOT_PLACED, SHOWN_AGAINST_PLACEMENT};
 use crate::model::{ItemKind, LocalItemId, NOT_ON_DISK, ON_DISK, PLACED};
 use crate::{meta, TreeError, TreeStore};
 
@@ -26,7 +26,10 @@ pub use old_store::{decide_old_store, find_stored_version, OldStoreDecision, Sto
 /// A change of what a table holds, a column, an index, a trigger or a
 /// stored word is a new version and a new step: nothing is added to a store
 /// outside one.
-pub const SCHEMA_VERSION: &str = "36";
+///
+/// This is a fork's: its versions are the original's it is made from and a count of its own,
+/// `36.nextcloud.1`, so that neither takes a store of the other for its own.
+pub const SCHEMA_VERSION: &str = "36.nextcloud.1";
 
 /// The columns version 35 added, each with its table, as the table is made with it and as
 /// a store of a version before is given it (`old_store`): of `items`, the duplicate number
@@ -133,6 +136,10 @@ pub(crate) fn columns_of_35(table: &str) -> String {
 ///   for, and whether one was written, by local item id, and the trigger
 ///   `thumbnail_marks_item_gone` that takes it with the item's row ([`crate::item_store`]'s
 ///   `thumbnail_marks`, which has its schema).
+/// - `listed_folders`: the directories of the cloud the rows hold as they were listed, with the tag
+///   each had then, by local item id, and the triggers `listed_folders_item_gone` and
+///   `listed_folders_cloud_gone` that take a row of it ([`crate::item_store`]'s `listed_folders`,
+///   which has its schema).
 /// - `pins`: the items that carry a mark of their own, by the cloud item id
 ///   ([`crate::item_store`]'s `item_pins`): a pin (`is_kept` 1), or an exception from the
 ///   pin of a directory above (`is_kept` 0).
@@ -207,6 +214,7 @@ fn schema() -> String {
          {place_change_records}
          {own_upload_contents}
          {thumbnail_marks}
+         {listed_folders}
          CREATE TABLE pins (id TEXT PRIMARY KEY, is_kept INTEGER NOT NULL DEFAULT 1);
          CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
          INSERT INTO meta (key, value) VALUES ('{last_unsent_since}', '0');
@@ -229,6 +237,7 @@ fn schema() -> String {
         place_change_records = place_change_records_schema(),
         own_upload_contents = own_upload_contents_schema(),
         thumbnail_marks = thumbnail_marks_schema(),
+        listed_folders = listed_folders_schema(),
         not_placed = NOT_PLACED,
         has_thumbnail_type = HAS_THUMBNAIL_TYPE,
         parent_triggers = parent_triggers(),

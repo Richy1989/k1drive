@@ -107,6 +107,7 @@ use rusqlite::Transaction;
 
 use super::bindings::{bind_root, make_cloud_item};
 use super::item_row::{clear_cloud_version, clear_cloud_versions_below, clear_cloud_versions_unseen, delete_rows_of_binding_alone, find_bound_item, is_parent_here_or_agreed, list_left_below_in_cloud, mark_seen_below, set_cloud_item_tag, set_cloud_version, shown_cloud_version, CloudVersionFacts};
+use super::listed_folders::set_listed_tag;
 use super::{refuse, ItemStore};
 use crate::model::{ChangePageEnd, CloudChange, CloudItemId, CloudItemKind, CloudItemReference, CloudItemState, ContentVersion, DriveId, Item, ItemKind, ItemPlace, ItemVersion, LocalItemId};
 use crate::{meta, TreeError};
@@ -290,7 +291,7 @@ pub(crate) fn write_listed_changes(tx: &Transaction<'_>, listing: ListingId, cha
     let mut last_change_of = HashMap::new();
     for (at, change) in changes.iter().enumerate() {
         // What is said of a directory's inside is no change of the directory.
-        if !matches!(change, CloudChange::Unread(_)) {
+        if !matches!(change, CloudChange::Unread(_) | CloudChange::Listed { .. }) {
             last_change_of.insert(change.item_id().as_str(), at);
         }
     }
@@ -377,6 +378,20 @@ pub(crate) fn write_listed_changes(tx: &Transaction<'_>, listing: ListingId, cha
             if let Some(row) = find_row(item_id.as_str())? {
                 mark_seen_below(tx, row.local_item_id, full_listing)?;
             }
+        }
+    }
+
+    // Which directories the rows hold as they were listed. An item left to be read again is not as
+    // its directory was listed, and which directory's it is the page does not say: if the daemon
+    // stops before it is read, a tag kept here would hide it, so none of the page's is kept.
+    for change in changes {
+        let (folder, tag) = match change {
+            CloudChange::Listed { folder, tag } => (folder, tag.as_ref().filter(|_| outdated_items.is_empty())),
+            CloudChange::Unread(folder) => (folder, None),
+            CloudChange::Root(_) | CloudChange::Present(_) | CloudChange::Removed(_) => continue,
+        };
+        if let Some(row) = find_row(folder.as_str())? {
+            set_listed_tag(tx, &row, tag)?;
         }
     }
 

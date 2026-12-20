@@ -103,6 +103,8 @@ mod item_reader;
 mod own_upload_content;
 /// The readers a plan is made from, over the reader.
 mod plan_readers;
+/// The directories of the cloud the rows hold as they were listed, with their tags.
+mod listed_folders;
 /// A file's local content written by the mount apart from a change of its local version.
 mod local_content;
 /// The conflict copy a step made, on record with its commit.
@@ -127,6 +129,7 @@ pub(crate) use place_change_records::schema as place_change_records_schema;
 pub use item_reader::{ItemCounts, ItemNotShown, ItemReader, ItemsNeverShown, PinnedDownloadTotal, PinnedTotal, UnsentTotal};
 pub(crate) use item_reader::NOT_PLACED;
 pub(crate) use own_upload_content::schema as own_upload_contents_schema;
+pub(crate) use listed_folders::schema as listed_folders_schema;
 pub(crate) use thumbnail_marks::{schema as thumbnail_marks_schema, HAS_THUMBNAIL_TYPE};
 pub use thumbnail_marks::{ThumbnailCandidate, ThumbnailMark};
 pub use cloud_versions::{ConfirmedCloudVersion, ListedChangeOutcome, ListedChangeRefusal, ListedPageOutcome, ListingId, ListingKind, ListingUnderWay};

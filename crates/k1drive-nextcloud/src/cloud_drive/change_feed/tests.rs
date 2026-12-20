@@ -44,6 +44,7 @@ impl Reader {
                     CloudChange::Removed(_) => {
                         self.items.remove(&id);
                     }
+                    CloudChange::Listed { .. } => {}
                     CloudChange::Unread(_) => {
                         let mut below = vec![id];
                         while let Some(folder) = below.pop() {
@@ -109,6 +110,7 @@ async fn a_full_listing_tells_every_item_after_its_folder() {
         match change {
             CloudChange::Present(state) => assert!(told.contains(state.parent.as_ref().unwrap().item_id.as_str()), "{}", state.name),
             CloudChange::Root(state) => assert!(state.parent.is_none()),
+            CloudChange::Listed { .. } => continue,
             CloudChange::Removed(id) | CloudChange::Unread(id) => panic!("{id:?} is said to be gone or unread"),
         }
         told.insert(change.item_id().as_str().to_owned());

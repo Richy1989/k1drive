@@ -6,7 +6,7 @@
 //!
 //! **Tested without the rest:** nothing to test: no function decides here.
 
-use crate::cloud_item::{CloudItemId, CloudItemState};
+use crate::cloud_item::{CloudItemId, CloudItemState, ItemTag};
 
 /// One entry of the feed: an item as it is now, or one that is gone. An implementation whose
 /// service gives events rather than states reads each item's state itself
@@ -22,6 +22,11 @@ pub enum CloudChange {
     /// A directory of the drive whose inside a full listing could not read: what was known to be
     /// in it and below it is not said to be gone.
     Unread(CloudItemId),
+    /// A directory of the drive whose inside was read, and told whole by this page and those
+    /// before it: the tag it had then. With no tag it is to be read again, for something that was
+    /// in it is missing and not said to be gone. From a service whose changes are found by the tags
+    /// of its directories alone.
+    Listed { folder: CloudItemId, tag: Option<ItemTag> },
 }
 
 impl CloudChange {
@@ -29,7 +34,7 @@ impl CloudChange {
     pub fn item_id(&self) -> &CloudItemId {
         match self {
             CloudChange::Root(state) | CloudChange::Present(state) => &state.item.item_id,
-            CloudChange::Removed(item) | CloudChange::Unread(item) => item,
+            CloudChange::Removed(item) | CloudChange::Unread(item) | CloudChange::Listed { folder: item, .. } => item,
         }
     }
 }

@@ -219,6 +219,7 @@ schema in `crates/k1drive-tree/src/schema.rs`.
 | `own_upload_contents` | Content an upload left in the cloud in place of what it sent |
 | `place_change_records` | Backing-directory name changes, from before the disk is touched |
 | `thumbnail_marks` | Which content and path a thumbnail was last made for |
+| `listed_folders` | The cloud folders whose inside the rows hold as listed, with the tag each had then (Nextcloud) |
 | `pins` | Pins and exceptions from a folder's pin, by cloud item id |
 | `activity` | The activity log |
 | `conflicts` | Conflict copies and the files they came from |

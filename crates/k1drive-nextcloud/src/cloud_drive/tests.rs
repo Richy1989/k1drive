@@ -197,3 +197,23 @@ async fn an_item_is_not_read_from_a_server_put_back_from_a_backup() {
     fake.change(|files| files.say_restored("after the backup"));
     assert!(matches!(drive.read_item(&one).await, Err(CloudError::ServerRestored)));
 }
+
+#[tokio::test]
+async fn a_failed_search_is_no_evidence_of_deletion() {
+    let (fake, drive) = filled().await;
+    let one = id(&fake, "a/one");
+    for status in [404, 409] {
+        fake.on_request(move |files, method, _| files.fail_with((method == "SEARCH").then(|| ResponseTemplate::new(status))));
+        assert!(matches!(drive.read_item(&one).await, Err(CloudError::Transient(_))));
+    }
+}
+
+#[tokio::test]
+async fn an_outdated_item_missing_by_id_waits_for_a_folder_listing() {
+    let (fake, drive) = filled().await;
+    let mut rows = Rows::of(&drive).await;
+    let one = id(&fake, "a/one");
+    fake.change(|files| files.remove("a/one"));
+    assert!(matches!(drive.reread_listed_item(&one).await, Err(CloudError::Transient(_))));
+    assert!(rows.list(&drive).await.iter().any(|change| matches!(change, CloudChange::Removed(id) if *id == one)));
+}

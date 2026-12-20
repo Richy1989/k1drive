@@ -32,6 +32,8 @@
 // test: the_folders_to_be_listed_are_told_with_their_paths
 // test: a_folder_is_known_whole_only_with_every_folder_below_it_and_no_listing_under_way
 // test: what_is_in_a_folder_is_told_as_the_cloud_has_it
+// test: a_folder_is_not_kept_as_listed_while_an_item_in_it_is_refused
+// test: a_full_listing_preserves_a_refused_item_and_its_children
 
 use std::collections::HashMap;
 
@@ -205,9 +207,9 @@ impl RowsOfStore {
 
 #[async_trait]
 impl KnownFolders for RowsOfStore {
-    async fn compare_server_state(&self, mark: Option<&str>) -> Result<ServerState, CloudError> {
+    async fn compare_server_state(&self, mark: Option<&str>, starts_listing: bool) -> Result<ServerState, CloudError> {
         let mark = mark.map(str::to_owned);
-        self.0.call(move |store| compare_server_state(&store.conn, mark.as_deref())).await.map_err(|error| CloudError::Failed(error.to_string()))
+        self.0.call(move |store| compare_server_state(&store.conn, mark.as_deref(), starts_listing)).await.map_err(|error| CloudError::Failed(error.to_string()))
     }
 
     async fn find_root(&self) -> Result<Option<KnownRoot>, CloudError> {

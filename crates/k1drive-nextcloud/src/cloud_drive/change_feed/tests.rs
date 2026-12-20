@@ -763,3 +763,55 @@ async fn an_item_found_by_its_id_and_not_read_stays_in_a_full_listing() {
     reader.read().await.unwrap();
     assert!(!reader.paths().await.contains(&"b/two".to_owned()));
 }
+
+#[tokio::test]
+async fn finding_a_folder_by_id_preserves_its_unlisted_children() {
+    let fake = filled().await;
+    let mut reader = Reader::of(&fake).await;
+    let before = reader.paths().await;
+    fake.change(|files| files.hide(Some("a")));
+    reader.cursor = None;
+    reader.read().await.unwrap();
+    assert_eq!(reader.paths().await, before);
+    fake.change(|files| {
+        files.hide(None);
+        files.remove("a/deep/one");
+    });
+    reader.read().await.unwrap();
+    assert!(!reader.paths().await.contains(&"a/deep/one".to_owned()));
+}
+
+#[tokio::test]
+async fn an_old_folder_answer_cannot_lift_the_restore_hold() {
+    let fake = filled().await;
+    let mut reader = Reader::of(&fake).await;
+    let delayed = reader.client.read_entry("a").await.unwrap();
+    fake.change(|files| files.say_restored("another"));
+    let restored = reader.client.read_entry("b").await.unwrap();
+    assert_eq!(check_state_of(&reader.client, &*reader.known, &restored).await, Err(CloudError::ServerRestored));
+    assert_eq!(check_state_of(&reader.client, &*reader.known, &delayed).await, Err(CloudError::ServerRestored));
+    reader.start_again();
+    assert_eq!(reader.read().await.unwrap_err(), CloudError::ServerRestored);
+    fake.change(|files| files.say_restored(""));
+    reader.read().await.unwrap();
+    check_state_of(&reader.client, &*reader.known, &delayed).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_root_that_changed_during_search_requires_another_pass_before_removal() {
+    let fake = filled().await;
+    let mut reader = Reader::of(&fake).await;
+    fake.change(|files| files.remove("three"));
+    fake.on_request(|files, method, _| {
+        if method == "SEARCH" {
+            files.file("concurrent", "new");
+        }
+    });
+    assert!(matches!(reader.read().await, Err(CloudError::Transient(_))));
+    assert!(reader.paths().await.contains(&"three".to_owned()));
+    fake.on_request(|_, _, _| {});
+    reader.start_again();
+    reader.read().await.unwrap();
+    let paths = reader.paths().await;
+    assert!(!paths.contains(&"three".to_owned()) && paths.contains(&"concurrent".to_owned()));
+}

@@ -306,12 +306,13 @@ fn a_copy_is_freed_in_the_row_only_while_its_content_is_the_synced_one() {
 fn no_copy_is_freed_while_the_server_is_at_another_state() {
     let (mut store, file) = store_with_shown_file(ContentPresence::OnDisk);
     let before = row(&mut store, file);
-    let compare = |store: &TreeStore, mark| super::super::server_state::compare_server_state(&store.conn, Some(mark)).unwrap();
+    let compare = |store: &TreeStore, mark| super::super::server_state::compare_server_state(&store.conn, Some(mark), false).unwrap();
     compare(&store, "");
     compare(&store, "after the backup");
+    compare(&store, ""); // A delayed folder response from before the restore.
     assert_eq!(store.item_store().commit_freed_content(file, &listed_content("h1")).unwrap(), StepCommitOutcome::RowsChanged);
     assert_eq!(row(&mut store, file), before);
-    compare(&store, "");
+    super::super::server_state::compare_server_state(&store.conn, Some(""), true).unwrap();
     assert_eq!(store.item_store().commit_freed_content(file, &listed_content("h1")).unwrap(), StepCommitOutcome::Written);
 }
 

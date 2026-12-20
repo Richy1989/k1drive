@@ -3,7 +3,7 @@
 //! there nobody changed.
 //!
 //! **State owned:** two keys of `meta`: the mark of the server the rows were listed from, and
-//! whether the server last said another one.
+//! whether another one was seen since the last fresh listing began.
 //!
 //! **Answers for:** the mark is kept before the first row is written, by whoever lists, so no rows
 //! are without the mark of their server; an empty mark is one too. While the server says another, no
@@ -14,6 +14,7 @@
 //! **Tested without the rest:**
 // test: the_first_mark_is_kept_and_another_is_told_until_the_first_is_back
 // test: an_empty_mark_is_one_and_a_mark_not_said_is_told
+// test: a_restore_hold_survives_a_restart_and_late_folder_answers
 
 use k1drive_cloud::ServerState;
 use rusqlite::Connection;
@@ -21,7 +22,7 @@ use rusqlite::Connection;
 use crate::{meta, TreeError};
 
 /// Compares `mark`, as the server says it now, with the one the rows are of, and keeps the first.
-pub(super) fn compare_server_state(conn: &Connection, mark: Option<&str>) -> Result<ServerState, TreeError> {
+pub(super) fn compare_server_state(conn: &Connection, mark: Option<&str>, starts_listing: bool) -> Result<ServerState, TreeError> {
     let state = match (meta::get(conn, meta::SERVER_MARK)?, mark) {
         (None, None) => ServerState::Same,
         (None, Some(mark)) => {
@@ -33,7 +34,13 @@ pub(super) fn compare_server_state(conn: &Connection, mark: Option<&str>) -> Res
         (Some(_), None) => return Ok(ServerState::NotSaid),
     };
     let is_restored = state == ServerState::Another;
-    if is_server_restored(conn)? != is_restored {
+    // A folder or item requested before the restore can answer afterwards. Only
+    // the serialized root request starting a fresh listing can lift the hold.
+    let held = is_server_restored(conn)?;
+    if held && !starts_listing {
+        return Ok(ServerState::Another);
+    }
+    if held != is_restored {
         meta::set(conn, meta::SERVER_RESTORED, is_restored.then_some("1"))?;
     }
     Ok(state)

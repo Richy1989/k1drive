@@ -74,6 +74,9 @@
 // test: nothing_older_is_told_of_a_server_put_back_while_it_is_read
 // test: an_answer_that_does_not_say_where_an_item_is_makes_nothing_gone
 // test: an_item_found_by_its_id_and_not_read_stays_in_a_full_listing
+// test: finding_a_folder_by_id_preserves_its_unlisted_children
+// test: an_old_folder_answer_cannot_lift_the_restore_hold
+// test: a_root_that_changed_during_search_requires_another_pass_before_removal
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -321,15 +324,19 @@ fn no_folder() -> CloudError {
 
 /// The root as it is now, of a server in the state the rows are of: one that was put back from a
 /// backup fails the read.
-async fn read_root(client: &WebDavClient, known: &dyn KnownFolders) -> Result<DavEntry, CloudError> {
+async fn read_root(client: &WebDavClient, known: &dyn KnownFolders, starts_listing: bool) -> Result<DavEntry, CloudError> {
     client.check_wait()?;
     let root = client.read_entry("").await.map_err(root_not_read)?;
-    compare_state(known, root.data_fingerprint.as_deref()).await?;
+    // Check the identity before allowing a matching mark to clear a restore hold.
+    if !matches!(root.kind, crate::webdav::multistatus::DavKind::Folder { .. }) || known.find_root().await?.is_some_and(|known| known.item_id.as_str() != root.id) {
+        return Err(CloudError::Failed("the root of the Nextcloud drive is another folder than it was: nothing is compared with it".into()));
+    }
+    compare_state(known, root.data_fingerprint.as_deref(), starts_listing).await?;
     Ok(root)
 }
 
-async fn compare_state(known: &dyn KnownFolders, fingerprint: Option<&str>) -> Result<(), CloudError> {
-    match known.compare_server_state(fingerprint).await? {
+async fn compare_state(known: &dyn KnownFolders, fingerprint: Option<&str>, starts_listing: bool) -> Result<(), CloudError> {
+    match known.compare_server_state(fingerprint, starts_listing).await? {
         ServerState::Same => Ok(()),
         ServerState::Another => Err(CloudError::ServerRestored),
         ServerState::NotSaid => Err(CloudError::Transient("Nextcloud does not say any more whether it was restored from a backup".into())),
@@ -340,8 +347,8 @@ async fn compare_state(known: &dyn KnownFolders, fingerprint: Option<&str>) -> R
 /// say it is held to the root.
 async fn check_state_of(client: &WebDavClient, known: &dyn KnownFolders, entry: &DavEntry) -> Result<(), CloudError> {
     match &entry.data_fingerprint {
-        Some(fingerprint) => compare_state(known, Some(fingerprint)).await,
-        None => read_root(client, known).await.map(drop),
+        Some(fingerprint) => compare_state(known, Some(fingerprint), false).await,
+        None => read_root(client, known, false).await.map(drop),
     }
 }
 
@@ -357,10 +364,7 @@ impl Reader<'_> {
     async fn read_page(&self, reading: &mut Reading) -> Result<Found, CloudError> {
         if reading.root_tag.is_none() {
             let root = self.known.find_root().await?.ok_or(CloudError::ChangeFeedExpired)?;
-            let entry = read_root(self.client, &*self.known).await?;
-            if entry.id != root.item_id.as_str() {
-                return Err(CloudError::Failed("the root of the Nextcloud drive is another folder than it was: nothing is compared with it".into()));
-            }
+            let entry = read_root(self.client, &*self.known, reading.pass == 1).await?;
             reading.is_root_fresh = true;
             if root.listed_tag.as_ref().map(ItemTag::as_str) != Some(entry.etag.as_str()) {
                 let folder = KnownFolder { item_id: root.item_id, above: Vec::new(), path: Vec::new() };
@@ -409,7 +413,7 @@ impl Reader<'_> {
             if let Some((_, wait)) = failed.iter().find(|(_, error)| matches!(error, CloudError::Throttled { .. })) {
                 return Err(wait.clone());
             }
-            read_root(self.client, &*self.known).await?;
+            read_root(self.client, &*self.known, false).await?;
         }
         for (folder, error) in failed {
             if matches!(error, CloudError::Throttled { .. }) {
@@ -465,7 +469,7 @@ impl Reader<'_> {
     /// After a pass, the root read again: the read's end, or another pass.
     async fn end_pass(&self, reading: &mut Reading) -> Result<Found, CloudError> {
         let is_at_rest = reading.is_root_fresh || {
-            let root = read_root(self.client, &*self.known).await?;
+            let root = read_root(self.client, &*self.known, false).await?;
             reading.root_tag.as_ref() == Some(&root.etag)
         };
         // One below a folder that is not listed or is missing is not looked for.
@@ -514,7 +518,14 @@ impl Reader<'_> {
                     Some(path) => {
                         tracing::info!("the item {id} is in no folder that was listed, and Nextcloud has it: it is not gone");
                         match self.read_at(path, id).await? {
-                            Some(state) => changes.push(CloudChange::Present(state)),
+                            Some(state) => {
+                                // A depth-zero lookup found the directory, but left_out
+                                // excluded its whole subtree from this pass.
+                                if reading.is_full && state.kind == CloudItemKind::Directory {
+                                    unread.insert(state.item.item_id.clone());
+                                }
+                                changes.push(CloudChange::Present(state));
+                            }
                             // It stays where it was known to be, for the next read to say.
                             None if reading.is_full => {
                                 unread.insert((*folder).clone());
@@ -526,7 +537,10 @@ impl Reader<'_> {
             }
         }
         if !missing.is_empty() {
-            read_root(self.client, &*self.known).await?;
+            let root = read_root(self.client, &*self.known, false).await?;
+            if reading.root_tag.as_deref() != Some(root.etag.as_str()) {
+                return Err(CloudError::Transient("the drive changed while missing items were being checked".into()));
+            }
         }
         // The end of a full listing takes what it did not see for gone.
         changes.extend(unread.into_iter().map(CloudChange::Unread));
@@ -538,7 +552,11 @@ impl Reader<'_> {
         let Some((folder, name)) = path.rsplit_once('/').or((!path.is_empty()).then_some(("", path))) else { return Ok(None) };
         let read = async { Ok((self.client.read_entry(path).await?, self.client.read_entry(folder).await?)) };
         match read.await {
-            Ok((entry, folder)) if entry.id == id => Ok(Some(to_item_state(&entry, self.drive, Some(&folder.id), name))),
+            Ok((entry, folder)) if entry.id == id => {
+                check_state_of(self.client, &*self.known, &entry).await?;
+                check_state_of(self.client, &*self.known, &folder).await?;
+                Ok(Some(to_item_state(&entry, self.drive, Some(&folder.id), name)))
+            }
             Ok(_) | Err(CloudError::NotFound) => Ok(None),
             Err(error) => Err(error),
         }
@@ -563,7 +581,7 @@ impl ChangeFeed {
         let (mut reading, found) = match from {
             ChangeFeedFrom::Beginning => {
                 let known = self.known().ok_or_else(no_folder)?;
-                let root = to_item_state(&read_root(client, &*known).await?, drive, None, "");
+                let root = to_item_state(&read_root(client, &*known, true).await?, drive, None, "");
                 (Reading::begin(true), Found { changes: vec![CloudChange::Root(root)], is_end: false })
             }
             ChangeFeedFrom::Cursor(cursor) => {
@@ -590,9 +608,11 @@ impl ChangeFeed {
     /// Refuses a server that was put back from a backup since the rows were listed, as `entry`, just
     /// read, says it, or as the root does.
     pub(crate) async fn check_server_state(&self, client: &WebDavClient, entry: Option<&DavEntry>) -> Result<(), CloudError> {
+        // Serialize comparisons with the fresh root request that can lift a restore hold.
+        let _reading = self.reading.lock().await;
         match (self.known(), entry) {
             (Some(known), Some(entry)) => check_state_of(client, &*known, entry).await,
-            (Some(known), None) => read_root(client, &*known).await.map(drop),
+            (Some(known), None) => read_root(client, &*known, false).await.map(drop),
             (None, _) => Ok(()),
         }
     }

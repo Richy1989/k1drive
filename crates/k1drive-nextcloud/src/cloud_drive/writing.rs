@@ -20,9 +20,8 @@
 //! **Not covered:** what another client puts into a folder between that check and the removal goes with
 //! it: the server has no condition for a folder. It goes to the server's trash, where that is on.
 //!
-//! A listing tells the hash as the server keeps it. A content damaged on its way, whose
-//! answer was lost because the daemon was killed just then, is taken for the one here when the next
-//! listing comes before the step asks.
+//! Listing hashes are never used as evidence of content equality. Recovery checks the
+//! server's bytes independently, including when a listing reached the store first.
 //!
 //! **State owned:** none.
 //!
@@ -46,6 +45,9 @@
 // test: a_hash_is_not_kept_for_a_content_that_came_as_the_item_moved
 // test: a_write_done_in_part_is_not_done
 // test: a_hash_the_server_was_told_is_taken_of_its_bytes_where_that_counts
+// test: a_missing_upload_hash_requires_proof_of_the_bytes
+// test: the_stored_digest_checks_downloads_without_proving_uploads
+// test: a_lost_assembly_answer_is_checked_against_the_stored_bytes
 
 use k1drive_cloud::{CloudError, CloudItemId, CloudItemKind, CloudItemState, ContentHash, ItemMove, UploadPart, UploadPartAnswer, UploadProgress, UploadSession, UploadTarget, WriteKind, WritePrecondition};
 
@@ -180,11 +182,11 @@ impl NextcloudDrive {
         Ok(state)
     }
 
-    /// `found` with the hash the server takes of its content now; with none where it takes none. No
-    /// bytes have one hash only.
+    /// Verify the version just observed. Empty content has a known hash.
     pub(super) async fn with_own_hash(&self, mut found: CloudItemState) -> Result<CloudItemState, CloudError> {
         let Some(content) = &mut found.content else { return Ok(found) };
-        let is_empty = content.size == 0;
+        let size = content.size;
+        let is_empty = size == 0;
         content.hash = is_empty.then(|| Sha1Hasher::new().finish());
         if is_empty {
             return Ok(found);
@@ -195,12 +197,18 @@ impl NextcloudDrive {
         if tag != Some(at.entry.etag.as_str()) {
             return Err(changed());
         }
-        let sha1 = self.client.take_sha1(&at.path, &at.entry.etag).await.map_err(|error| match error {
+        let verify = async {
+            match self.client.take_sha1(&at.path, &at.entry.etag).await? {
+                Some(hash) => Ok(hash),
+                None => self.client.hash_download(&at.path, &at.entry.etag, size).await,
+            }
+        };
+        let sha1 = verify.await.map_err(|error| match error {
             CloudError::ItemChanged | CloudError::NotFound => changed(),
             error => error,
         })?;
         if let Some(content) = &mut found.content {
-            content.hash = sha1.map(ContentHash::new);
+            content.hash = Some(ContentHash::new(sha1));
         }
         Ok(found)
     }
@@ -315,21 +323,13 @@ impl NextcloudDrive {
                 new_mtime = Some(mtime);
             }
         }
-        let found_tag = found.entry.etag.clone();
-        let mut state = self.written_state(path).await?;
+        let state = self.written_state(path).await?;
         if state.item != before.item {
             return Err(CloudError::Transient("another item took the place of the one that was moved".into()));
         }
-        // The server forgets the hash with a new time. The content is still the one held to its tag
-        // above while it has that tag, or, with the new one the new time gave it, that time.
-        if let (Some(content), Some(known)) = (&mut state.content, &before.content) {
-            let is_same = match new_mtime {
-                Some(mtime) => content.mtime == mtime && content.size == known.size,
-                None => content.content_tag.as_ref().map(|tag| tag.as_str()) == Some(found_tag.as_str()),
-            };
-            if content.hash.is_none() && is_same {
-                content.hash = known.hash.clone();
-            }
+        // A second writer can choose the same size and timestamp after PROPPATCH.
+        if new_mtime.is_some() && state.content.as_ref().is_some_and(|content| Some(content.mtime) == new_mtime) {
+            return self.with_own_hash(state).await;
         }
         Ok(state)
     }

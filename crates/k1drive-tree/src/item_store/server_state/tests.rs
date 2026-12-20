@@ -4,7 +4,7 @@ use crate::TreeStore;
 #[test]
 fn the_first_mark_is_kept_and_another_is_told_until_the_first_is_back() {
     let store = TreeStore::in_memory().unwrap();
-    let compare = |mark| (compare_server_state(&store.conn, Some(mark)).unwrap(), is_server_restored(&store.conn).unwrap());
+    let compare = |mark| (compare_server_state(&store.conn, Some(mark), true).unwrap(), is_server_restored(&store.conn).unwrap());
     assert_eq!(compare("a"), (ServerState::Same, false));
     assert_eq!(compare("a"), (ServerState::Same, false));
     assert_eq!(compare("b"), (ServerState::Another, true));
@@ -15,7 +15,7 @@ fn the_first_mark_is_kept_and_another_is_told_until_the_first_is_back() {
 #[test]
 fn an_empty_mark_is_one_and_a_mark_not_said_is_told() {
     let store = TreeStore::in_memory().unwrap();
-    let compare = |mark| compare_server_state(&store.conn, mark).unwrap();
+    let compare = |mark| compare_server_state(&store.conn, mark, false).unwrap();
     assert_eq!(compare(None), ServerState::Same, "a server that has none");
     assert_eq!(compare(Some("")), ServerState::Same);
     assert_eq!(compare(None), ServerState::NotSaid);
@@ -23,4 +23,20 @@ fn an_empty_mark_is_one_and_a_mark_not_said_is_told() {
     assert_eq!(compare(Some("a")), ServerState::Another);
     assert_eq!(compare(None), ServerState::NotSaid);
     assert!(is_server_restored(&store.conn).unwrap(), "an answer that says nothing ends nothing");
+}
+
+#[test]
+fn a_restore_hold_survives_a_restart_and_late_folder_answers() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tree.db");
+    {
+        let store = TreeStore::open(&path).unwrap();
+        assert_eq!(compare_server_state(&store.conn, Some("A"), true).unwrap(), ServerState::Same);
+        assert_eq!(compare_server_state(&store.conn, Some("B"), false).unwrap(), ServerState::Another);
+    }
+    let store = TreeStore::open(&path).unwrap();
+    assert_eq!(compare_server_state(&store.conn, Some("A"), false).unwrap(), ServerState::Another);
+    assert!(is_server_restored(&store.conn).unwrap());
+    assert_eq!(compare_server_state(&store.conn, Some("A"), true).unwrap(), ServerState::Same);
+    assert!(!is_server_restored(&store.conn).unwrap());
 }

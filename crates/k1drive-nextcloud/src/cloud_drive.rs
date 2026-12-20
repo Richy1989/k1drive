@@ -22,6 +22,8 @@
 // test: a_small_picture_is_read_where_the_server_makes_one
 // test: an_item_that_moves_as_it_is_read_is_not_gone
 // test: an_item_is_not_read_from_a_server_put_back_from_a_backup
+// test: a_failed_search_is_no_evidence_of_deletion
+// test: an_outdated_item_missing_by_id_waits_for_a_folder_listing
 
 mod change_feed;
 mod item_state;
@@ -40,7 +42,7 @@ use k1drive_cloud::{
 use url::Url;
 
 use crate::sha1_hasher::Sha1Hasher;
-use crate::webdav::multistatus::DavEntry;
+use crate::webdav::multistatus::{DavEntry, DavKind};
 use crate::webdav::WebDavClient;
 use change_feed::ChangeFeed;
 use item_state::to_item_state;
@@ -224,6 +226,15 @@ impl CloudDrive for NextcloudDrive {
         }
     }
 
+    async fn reread_listed_item(&self, item: &CloudItemId) -> Result<CloudItemState, CloudError> {
+        // An outdated page has already invalidated its folder tags. Let the next
+        // pass list those folders and check missing ids together before removing.
+        match self.read_item(item).await {
+            Err(CloudError::NotFound) => Err(moving()),
+            answer => answer,
+        }
+    }
+
     /// The server keeps the hash a client told it, and checks nothing.
     async fn confirm_content(&self, found: CloudItemState) -> Result<CloudItemState, CloudError> {
         self.with_own_hash(found).await
@@ -255,11 +266,14 @@ impl CloudDrive for NextcloudDrive {
 
     async fn read_content(&self, item: &CloudItemId, range: ByteRange) -> Result<ContentRead, CloudError> {
         let found = self.locate(item).await?;
-        let Some(content) = to_item_state(&found.entry, &self.drive_id().await?, None, "").content else {
+        let DavKind::File { size, sha1, .. } = &found.entry.kind else {
             return Err(CloudError::NotFound);
         };
+        // A stored digest can reject a damaged download because the downloader
+        // hashes the actual bytes. It never proves that an upload arrived.
+        let hash = sha1.as_deref().map(k1drive_cloud::ContentHash::from);
         match self.download(&found.path, &found.entry.etag, range).await? {
-            Some(read) => Ok(ContentRead { size: Some(content.size), mtime: content.mtime, hash: content.hash, ..read }),
+            Some(read) => Ok(ContentRead { size: Some(*size), mtime: found.entry.mtime, hash, ..read }),
             None => Err(CloudError::Transient("the file changed at the server while it was being read".into())),
         }
     }

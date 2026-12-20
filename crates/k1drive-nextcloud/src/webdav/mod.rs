@@ -19,6 +19,8 @@
 // test: a_content_is_read_whole_and_in_part
 // test: a_content_is_not_waited_for_as_long_as_a_listing
 // test: a_server_on_this_computer_is_asked_through_no_proxy
+// test: a_reflected_value_is_not_in_a_profile_error
+// test: verifying_an_upload_requires_exactly_the_advertised_bytes
 
 pub mod multistatus;
 pub(crate) mod writes;
@@ -59,9 +61,6 @@ const STALL_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// How long to wait where the server asks to and does not say how long.
 const WAIT_NOT_SAID: Duration = Duration::from_secs(30);
-
-/// The longest an error answer is read: enough for the server's own sentence.
-const MAX_ERROR_BYTES: usize = 64 * 1024;
 
 /// The largest preview taken.
 const MAX_PREVIEW_BYTES: u64 = 4 * 1024 * 1024;
@@ -148,7 +147,7 @@ impl WebDavClient {
         let mut url = self.server.under(["ocs", "v2.php", "cloud", "user"]);
         url.set_query(Some("format=json"));
         let response = self.send(&url, |client| client.get(url.clone()).header("OCS-APIRequest", "true")).await?;
-        let answer: OcsAnswer = serde_json::from_slice(&self.read_body(response).await?).map_err(|e| CloudError::Transient(format!("unreadable answer of Nextcloud: {e}")))?;
+        let answer = decode_user(&self.read_body(response).await?)?;
         let data = answer.ocs.data;
         if data.id.is_empty() {
             return Err(CloudError::Failed("Nextcloud did not say who is signed in".into()));
@@ -230,7 +229,11 @@ impl WebDavClient {
             r#"<?xml version="1.0"?><d:searchrequest {NAMESPACES}><d:basicsearch><d:select>{PROPERTIES}</d:select><d:from><d:scope><d:href>/files/{}</d:href><d:depth>infinity</d:depth></d:scope></d:from><d:where>{condition}</d:where><d:orderby/></d:basicsearch></d:searchrequest>"#,
             escape_xml(escaped_user),
         );
-        let entries = self.read_entries(ANSWER_TIMEOUT, &url, method("SEARCH"), None, body).await?;
+        // An HTTP failure concerns the SEARCH endpoint. Only an answer can omit an id.
+        let entries = self.read_entries(ANSWER_TIMEOUT, &url, method("SEARCH"), None, body).await.map_err(|error| match error {
+            CloudError::NotFound => CloudError::Transient("Nextcloud could not search for the requested items".into()),
+            error => error,
+        })?;
         let asked: HashSet<&str> = ids.iter().copied().collect();
         let mut paths = HashMap::new();
         for entry in entries {
@@ -326,7 +329,8 @@ impl WebDavClient {
             return check_done(response.status());
         }
         let answer = self.read_body(response).await?;
-        match is_all_done(&String::from_utf8_lossy(&answer)) {
+        let answer = std::str::from_utf8(&answer).map_err(|_| CloudError::Transient("unreadable write answer from Nextcloud".into()))?;
+        match is_all_done(answer) {
             Ok(true) => Ok(()),
             Ok(false) => Err(CloudError::Transient("Nextcloud did not do all that was asked".into())),
             Err(e) => Err(CloudError::Transient(format!("unreadable answer of Nextcloud: {e}"))),
@@ -374,16 +378,15 @@ impl WebDavClient {
             self.credentials.reject(&secret).await;
             return Err(CloudError::SignedOut);
         }
-        Err(self.refusal(response, credentials.password()).await)
+        Err(self.refusal(response))
     }
 
-    /// What an answer that is no success says. A sentence with the sign-in in it, as a server or a
-    /// proxy may send the request back, is not repeated: an error is shown and logged.
-    async fn refusal(&self, response: Response, password: &str) -> CloudError {
+    /// The status and retry interval suffice. A body can repeat credentials in any encoding.
+    fn refusal(&self, response: Response) -> CloudError {
         let status = response.status().as_u16();
         let retry_after = response.headers().get(header::RETRY_AFTER).and_then(|value| value.to_str().ok()).and_then(|value| read_retry_after(value, SystemTime::now()));
-        let message = read_message(response).await.filter(|message| !tells_sign_in(message, password)).unwrap_or_else(|| format!("status {status}"));
-        let said = format!("Nextcloud answered {status}: {message}");
+        let message = format!("status {status}");
+        let said = format!("Nextcloud answered with {message}");
         match status {
             300..=399 => CloudError::Failed("the server sends requests on to another address: use that address for the account".into()),
             429 => {
@@ -430,26 +433,6 @@ fn stalling(response: Response) -> impl futures_util::Stream<Item = std::io::Res
     })
 }
 
-/// Whether `message` has the password in it, or the header that carries it.
-fn tells_sign_in(message: &str, password: &str) -> bool {
-    let lower = message.to_ascii_lowercase();
-    message.contains(password) || lower.contains("authorization") || lower.contains("basic ")
-}
-
-/// The server's own sentence in an error answer (`s:message`), where it has one.
-async fn read_message(mut response: Response) -> Option<String> {
-    let mut body = Vec::new();
-    while let Ok(Ok(Some(chunk))) = tokio::time::timeout(STALL_TIMEOUT, response.chunk()).await {
-        body.extend_from_slice(&chunk);
-        if body.len() > MAX_ERROR_BYTES {
-            return None;
-        }
-    }
-    let document = roxmltree::Document::parse(std::str::from_utf8(&body).ok()?).ok()?;
-    let message = document.descendants().find(|node| node.tag_name().name() == "message")?.text()?.trim().to_owned();
-    (!message.is_empty()).then_some(message)
-}
-
 /// The first byte a `Content-Range: bytes <first>-<last>/<size>` says the body starts at.
 fn content_range_start(response: &Response) -> Option<u64> {
     let value = response.headers().get(header::CONTENT_RANGE)?.to_str().ok()?;
@@ -471,6 +454,11 @@ fn method(name: &'static str) -> Method {
 
 fn escape_xml(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+/// Decoder diagnostics can include the rejected value verbatim.
+fn decode_user(body: &[u8]) -> Result<OcsAnswer, CloudError> {
+    serde_json::from_slice(body).map_err(|_| CloudError::Transient("unreadable account information from Nextcloud".into()))
 }
 
 #[derive(Deserialize)]

@@ -90,7 +90,7 @@ pub(crate) fn holds_content(found: &CloudItemState, hash: &ContentHash, empty_ha
 /// hold it is asked for the hash the cloud takes of the bytes it has
 /// (`CloudDrive::confirm_content`), since the copy here may be freed once the content counts as sent.
 pub(crate) async fn confirm_sent_content(drive: &dyn CloudDrive, found: CloudItemState, hash: &ContentHash) -> Result<CloudItemState, CloudError> {
-    match found.content.as_ref().and_then(|content| content.hash.as_ref()) == Some(hash) {
+    match found.content.as_ref().is_some_and(|content| content.hash.as_ref().is_none_or(|reported| reported == hash)) {
         true => drive.confirm_content(found).await,
         false => Ok(found),
     }

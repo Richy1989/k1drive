@@ -57,7 +57,7 @@ async fn each_answer_of_the_server_is_its_cloud_error() {
     let said = r#"<?xml version="1.0"?><d:error xmlns:d="DAV:" xmlns:s="http://sabredav.org/ns"><s:message>Not like this</s:message></d:error>"#;
     type Is = fn(&CloudError) -> bool;
     let cases: [(u16, Is); 10] = [
-        (400, |e| matches!(e, CloudError::Refused(message) if message == "Not like this")),
+        (400, |e| matches!(e, CloudError::Refused(message) if message == "status 400")),
         (403, |e| matches!(e, CloudError::Forbidden)),
         (404, |e| matches!(e, CloudError::NotFound)),
         (412, |e| matches!(e, CloudError::ItemChanged)),
@@ -144,11 +144,26 @@ async fn a_server_on_this_computer_is_asked_through_no_proxy() {
 async fn a_sign_in_the_server_sends_back_is_in_no_error() {
     let fake = FakeNextcloud::start().await;
     let client = fake.client();
-    for (status, told) in [(400, PASSWORD), (500, PASSWORD), (405, PASSWORD), (400, "Authorization: Basic bWU6eA=="), (500, "not taken: basic bWU6eA==")] {
+    for (status, told) in [(400, "bWU6eA=="), (400, PASSWORD), (500, PASSWORD), (405, PASSWORD), (400, "Authorization: Basic bWU6eA=="), (500, "not taken: basic bWU6eA==")] {
         let said = format!(r#"<?xml version="1.0"?><d:error xmlns:d="DAV:" xmlns:s="http://sabredav.org/ns"><s:message>Got {told}</s:message></d:error>"#);
         fake.change(|files| files.fail_with(Some(ResponseTemplate::new(status).set_body_string(said))));
         let error = client.read_entry("").await.unwrap_err();
         let shown = format!("{error:?} {error}");
         assert!(!shown.contains(told) && shown.contains(&format!("status {status}")), "{shown}");
     }
+}
+
+#[test]
+fn a_reflected_value_is_not_in_a_profile_error() {
+    let body = br#"{"ocs":{"data":{"id":"me","quota":{"used":"reflected-value"}}}}"#;
+    let error = decode_user(body).err().unwrap();
+    assert!(!format!("{error:?} {error}").contains("reflected-value"));
+}
+
+#[tokio::test]
+async fn verifying_an_upload_requires_exactly_the_advertised_bytes() {
+    for size in [2, 4] {
+        assert!(matches!(writes::hash_exact(&b"abc"[..], size).await, Err(CloudError::Transient(_))));
+    }
+    assert_eq!(writes::hash_exact(&b"abc"[..], 3).await.unwrap(), "a9993e364706816aba3e25717850c26c9cd0d89d");
 }

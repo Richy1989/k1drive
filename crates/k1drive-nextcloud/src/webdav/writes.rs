@@ -137,10 +137,25 @@ impl WebDavClient {
             .send_within(ASSEMBLY_TIMEOUT, &url, |client| client.request(method("PATCH"), url.clone()).header(header::IF_MATCH, quoted(etag)).header("X-Recalculate-Hash", "sha1"))
             .await;
         match answer {
-            Ok(response) => Ok(response.headers().get("oc-checksum").and_then(|value| value.to_str().ok()).and_then(read_sha1)),
+            Ok(response) => {
+                check_done(response.status())?;
+                Ok(response.headers().get("oc-checksum").and_then(|value| value.to_str().ok()).and_then(read_sha1))
+            }
             Err(CloudError::Forbidden | CloudError::Refused(_) | CloudError::Failed(_)) => Ok(None),
             Err(error) => Err(error),
         }
+    }
+
+    /// Verify the actual bytes if the server cannot recalculate the hash. Never hash
+    /// a partial response, a replacement version or an error page as the uploaded file.
+    pub(crate) async fn hash_download(&self, path: &str, etag: &str, size: u64) -> Result<String, CloudError> {
+        let url = self.file_url(path).await?;
+        let response = self.send_within(UPLOAD_TIMEOUT, &url, |client| client.get(url.clone()).header(header::IF_MATCH, quoted(etag))).await?;
+        let tag = response.headers().get(header::ETAG).and_then(|value| value.to_str().ok()).and_then(read_etag);
+        if response.status() != StatusCode::OK || tag.as_deref() != Some(etag) {
+            return Err(CloudError::Transient("Nextcloud did not return the version being verified".into()));
+        }
+        hash_exact(self.body(response), size).await
     }
 
     /// The file at `path`, while its tag is `etag`, goes to the trash. A folder goes with all that
@@ -244,7 +259,26 @@ fn taken(answer: Result<Response, CloudError>, place: Place<'_>) -> Result<Taken
     };
     check_done(response.status())?;
     let text = |name: &str| response.headers().get(name).and_then(|value| value.to_str().ok());
-    Ok(TakenContent { etag: text("oc-etag").or(text("etag")).and_then(read_etag), sha1: text("x-hash-sha1").map(str::to_ascii_lowercase) })
+    Ok(TakenContent { etag: text("oc-etag").or(text("etag")).and_then(read_etag), sha1: text("x-hash-sha1").filter(|hash| hash.len() == 40 && hash.bytes().all(|b| b.is_ascii_hexdigit())).map(str::to_ascii_lowercase) })
+}
+
+/// There must be exactly the advertised number of bytes, including an actual EOF.
+pub(super) async fn hash_exact(mut body: impl tokio::io::AsyncRead + Unpin, size: u64) -> Result<String, CloudError> {
+    use tokio::io::AsyncReadExt;
+    let mut hash = Sha1Hasher::new();
+    let mut left = size;
+    let mut buffer = vec![0; 64 * 1024];
+    loop {
+        let count = body.read(&mut buffer).await.map_err(|e| CloudError::Transient(e.to_string()))?;
+        if count == 0 && left == 0 {
+            return Ok(hash.finish().as_str().to_owned());
+        }
+        if count == 0 || count as u64 > left {
+            return Err(CloudError::Transient("the size of the file being verified changed".into()));
+        }
+        hash.update(&buffer[..count]);
+        left -= count as u64;
+    }
 }
 
 fn quoted(etag: &str) -> String {

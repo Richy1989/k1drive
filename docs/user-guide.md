@@ -580,6 +580,12 @@ K1Drive knows of the restore only when whoever runs the server ran Nextcloud's o
 `occ maintenance:data-fingerprint`. Without it, K1Drive takes the missing files for deleted, and
 removes them here too.
 
+K1Drive needs a fingerprint from before the restore to detect a change. When you first use
+an existing folder after upgrading from a version that saved no fingerprint, the first one
+K1Drive reads becomes its reference. If the server was already restored, even a new fingerprint
+cannot warn you. Keep a separate copy of the old folder and verify the server state before
+resuming sync. If uncertain, start with a new empty folder.
+
 To go on:
 
 1. Ask whoever runs the server whether the restore is finished.

@@ -15,6 +15,8 @@
 // test: an_answer_to_a_write_says_whether_all_of_it_was_done
 // test: an_empty_fingerprint_is_told_from_none
 // test: a_tag_is_read_without_its_quotes_and_marks
+// test: one_completed_write_does_not_cover_another_missing_status
+// test: a_result_hidden_in_another_response_is_not_an_absent_item
 
 use k1drive_cloud::timestamps::parse_http_date;
 use percent_encoding::percent_decode_str;
@@ -86,7 +88,7 @@ pub enum UnreadableAnswer {
 
 /// The entries of `answer`, whose addresses are relative to `base`.
 pub(crate) fn read_multistatus(answer: &str, base: &Url) -> Result<Vec<DavEntry>, UnreadableAnswer> {
-    let document = Document::parse(answer).map_err(|e| UnreadableAnswer::NotXml(e.to_string()))?;
+    let document = Document::parse(answer).map_err(|e| UnreadableAnswer::NotXml(e.pos().to_string()))?;
     let root = document.root_element();
     if !root.has_tag_name((DAV, "multistatus")) {
         return Err(UnreadableAnswer::NotMultiStatus);
@@ -95,28 +97,87 @@ pub(crate) fn read_multistatus(answer: &str, base: &Url) -> Result<Vec<DavEntry>
     for node in root.children() {
         if node.has_tag_name((DAV, "response")) {
             entries.push(read_entry(node, base)?);
-        } else if node.is_element() && !node.has_tag_name((DAV, "responsedescription")) || node.is_text() && !node.text().unwrap_or_default().trim().is_empty() {
+        } else if node.is_element() || node.is_text() && !node.text().unwrap_or_default().trim().is_empty() {
             return Err(UnreadableAnswer::Unexpected);
         }
+    }
+    // A share may give one id several paths. A path must still identify just one entry.
+    let mut paths = std::collections::HashSet::new();
+    if entries.iter().any(|entry| !paths.insert(&entry.path)) {
+        return Err(UnreadableAnswer::Unexpected);
     }
     Ok(entries)
 }
 
 /// Whether `answer` to a write says that all of it was done: one that says nothing does not.
 pub(crate) fn is_all_done(answer: &str) -> Result<bool, UnreadableAnswer> {
-    let document = Document::parse(answer).map_err(|e| UnreadableAnswer::NotXml(e.to_string()))?;
+    let document = Document::parse(answer).map_err(|e| UnreadableAnswer::NotXml(e.pos().to_string()))?;
     let root = document.root_element();
     if !root.has_tag_name((DAV, "multistatus")) {
         return Err(UnreadableAnswer::NotMultiStatus);
     }
-    let mut statuses = root.descendants().filter(|node| node.has_tag_name((DAV, "status"))).peekable();
-    let is_any = statuses.peek().is_some();
-    Ok(is_any && statuses.all(|status| status.text().and_then(|text| text.split_whitespace().nth(1)).is_some_and(|code| code.len() == 3 && code.starts_with('2'))))
+    let mut any = false;
+    for response in root.children().filter(significant) {
+        if !response.has_tag_name((DAV, "response")) || !write_completed(response) {
+            return Ok(false);
+        }
+        any = true;
+    }
+    Ok(any)
+}
+
+fn significant(node: &Node<'_, '_>) -> bool {
+    node.is_element() || node.is_text() && !node.text().unwrap_or_default().trim().is_empty()
+}
+
+/// Each response needs its own status or a status for each group of properties.
+fn write_completed(response: Node<'_, '_>) -> bool {
+    let (mut href, mut status, mut properties) = (false, false, false);
+    for node in response.children().filter(significant) {
+        if node.has_tag_name((DAV, "href")) && !href && node.text().is_some_and(|s| !s.trim().is_empty()) && !node.children().any(|c| c.is_element()) {
+            href = true;
+        } else if node.has_tag_name((DAV, "status")) && !status && completed_status(node) {
+            status = true;
+        } else if node.has_tag_name((DAV, "propstat")) {
+            let (mut prop, mut done) = (false, false);
+            for field in node.children().filter(significant) {
+                if field.has_tag_name((DAV, "prop")) && !prop {
+                    prop = true;
+                } else if field.has_tag_name((DAV, "status")) && !done && completed_status(field) {
+                    done = true;
+                } else {
+                    return false;
+                }
+            }
+            if !prop || !done {
+                return false;
+            }
+            properties = true;
+        } else {
+            return false;
+        }
+    }
+    href && status != properties
+}
+
+fn completed_status(status: Node<'_, '_>) -> bool {
+    matches!(status_code(status), Some("200" | "201" | "204"))
+}
+
+fn status_code<'a>(status: Node<'a, '_>) -> Option<&'a str> {
+    if status.children().count() != 1 || !status.first_child()?.is_text() {
+        return None;
+    }
+    let mut words = status.text()?.split_whitespace();
+    match words.next()? {
+        "HTTP/1.0" | "HTTP/1.1" | "HTTP/2" => words.next(),
+        _ => None,
+    }
 }
 
 /// The last name of each address of `answer` that has a size, with the size.
 pub(crate) fn read_sizes(answer: &str) -> Result<Vec<(String, u64)>, UnreadableAnswer> {
-    let document = Document::parse(answer).map_err(|e| UnreadableAnswer::NotXml(e.to_string()))?;
+    let document = Document::parse(answer).map_err(|e| UnreadableAnswer::NotXml(e.pos().to_string()))?;
     if !document.root_element().has_tag_name((DAV, "multistatus")) {
         return Err(UnreadableAnswer::NotMultiStatus);
     }
@@ -131,15 +192,48 @@ pub(crate) fn read_sizes(answer: &str) -> Result<Vec<(String, u64)>, UnreadableA
 }
 
 fn read_entry(response: Node<'_, '_>, base: &Url) -> Result<DavEntry, UnreadableAnswer> {
-    let href = child(response, DAV, "href").and_then(|node| node.text()).ok_or(UnreadableAnswer::NoAddress)?;
-    let path = decoded_path(&base.join(href.trim()).map_err(|_| UnreadableAnswer::NoAddress)?).ok_or(UnreadableAnswer::NoAddress)?;
-    // Of the groups of properties, the one of those the server has.
-    let found = response
-        .children()
-        .filter(|node| node.has_tag_name((DAV, "propstat")))
-        .find(|group| child(*group, DAV, "status").and_then(|status| status.text()).is_some_and(|status| status.split_whitespace().nth(1) == Some("200")))
-        .and_then(|group| child(group, DAV, "prop"))
-        .ok_or(UnreadableAnswer::Lacks("properties"))?;
+    // A missing optional property has a separate 404 group. Anything else
+    // incomplete or ambiguous invalidates the answer, including for other ids.
+    let mut href = None;
+    let mut properties = None;
+    for node in response.children().filter(significant) {
+        if node.has_tag_name((DAV, "href")) && href.is_none() && node.children().count() == 1 {
+            href = Some(node.text().map(str::trim).filter(|text| !text.is_empty()).ok_or(UnreadableAnswer::NoAddress)?);
+        } else if node.has_tag_name((DAV, "propstat")) {
+            let (mut prop, mut status) = (None, None);
+            for field in node.children().filter(significant) {
+                if field.has_tag_name((DAV, "prop")) && prop.is_none() {
+                    prop = Some(field);
+                } else if field.has_tag_name((DAV, "status")) && status.is_none() {
+                    status = Some(status_code(field).ok_or(UnreadableAnswer::Unexpected)?);
+                } else {
+                    return Err(UnreadableAnswer::Unexpected);
+                }
+            }
+            match (status, prop) {
+                (Some("200"), Some(group)) if properties.is_none() => properties = Some(group),
+                (Some("404"), Some(_)) => {}
+                _ => return Err(UnreadableAnswer::Unexpected),
+            }
+        } else {
+            return Err(UnreadableAnswer::Unexpected);
+        }
+    }
+    if response.descendants().skip(1).any(|node| node.has_tag_name((DAV, "response")) || node.has_tag_name((DAV, "error"))) {
+        return Err(UnreadableAnswer::Unexpected);
+    }
+    let address = base.join(href.ok_or(UnreadableAnswer::NoAddress)?).map_err(|_| UnreadableAnswer::NoAddress)?;
+    if address.origin() != base.origin() || address.query().is_some() || address.fragment().is_some() {
+        return Err(UnreadableAnswer::NoAddress);
+    }
+    let path = decoded_path(&address).ok_or(UnreadableAnswer::NoAddress)?;
+    let found = properties.ok_or(UnreadableAnswer::Lacks("properties"))?;
+    for (namespace, name) in [(OWNCLOUD, "fileid"), (OWNCLOUD, "data-fingerprint"), (DAV, "getetag"), (DAV, "getcontentlength")] {
+        let mut fields = found.children().filter(|node| node.has_tag_name((namespace, name)));
+        if fields.next().is_some_and(|field| field.children().any(|child| child.is_element())) || fields.next().is_some() {
+            return Err(UnreadableAnswer::Unexpected);
+        }
+    }
     let text = |namespace, name| child(found, namespace, name).and_then(|node| node.text()).map(str::trim).filter(|text| !text.is_empty());
 
     let is_folder = child(found, DAV, "resourcetype").is_some_and(|kind| child(kind, DAV, "collection").is_some());

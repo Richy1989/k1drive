@@ -57,6 +57,11 @@ pub trait CloudDrive: Send + Sync {
     fn compare_with(&self, _known: Weak<dyn KnownFolders>) {}
     async fn read_changes(&self, from: &ChangeFeedFrom) -> Result<ChangePage, CloudError>;
     async fn read_item(&self, item: &CloudItemId) -> Result<CloudItemState, CloudError>;
+    /// Recheck an outdated listing entry. Only services whose individual lookup can
+    /// establish a deletion may return NotFound here.
+    async fn reread_listed_item(&self, item: &CloudItemId) -> Result<CloudItemState, CloudError> {
+        self.read_item(item).await
+    }
     /// `found`, as just read, with a hash that is the service's own, of the bytes it has: asked
     /// before the hash is taken for proof that a content whose answer was lost arrived. For a
     /// service that keeps the hash a client told it, which may be of other bytes; the hash of the

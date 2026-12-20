@@ -210,3 +210,23 @@ fn a_folder_is_not_kept_as_listed_while_an_item_in_it_is_refused() {
     write_listing_of_changes(&mut store, &[file("F", "E"), listed("E", "6")]);
     assert_eq!(kept(&store), ["D@4", "E@6", "R@1"]);
 }
+
+#[test]
+fn a_full_listing_preserves_a_refused_item_and_its_children() {
+    let mut store = store_with_listed_folders();
+    for id in ["D", "E", "F"] {
+        crate::item_store::tests::shown_items::show(&mut store, id);
+    }
+    let file_id = bound(&mut store, "F").local_item_id;
+    store.item_store().set_item_pin(file_id, true).unwrap();
+    let listing = store.item_store().begin_full_listing().unwrap();
+    let changes = [listed_root(), directory("D", "R"), file("E", "D"), listed("D", "4")];
+    let outcome = store.item_store().write_listed_changes(listing.id, &changes, listing.began_at_count, &ChangePageEnd::NextPage("more".into())).unwrap();
+    assert!(matches!(outcome.changes[2], crate::ListedChangeOutcome::Refused(_)));
+    store.item_store().write_listed_changes(listing.id, &[], listing.began_at_count, &ChangePageEnd::UpToDate("end".into())).unwrap();
+    for id in ["E", "F"] {
+        assert!(bound(&mut store, id).cloud.is_some(), "{id}");
+    }
+    assert!(store.item_store().is_pinned(file_id).unwrap());
+    assert!(kept(&store).is_empty());
+}

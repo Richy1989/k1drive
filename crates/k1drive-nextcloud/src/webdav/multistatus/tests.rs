@@ -79,7 +79,8 @@ fn an_empty_fingerprint_is_told_from_none() {
 fn an_answer_with_something_unknown_in_it_is_refused_whole() {
     let read = |inside: &str| read_multistatus(&format!("<d:multistatus {NAMESPACES}>{inside}</d:multistatus>"), &base());
     assert_eq!(read(""), Ok(Vec::new()));
-    assert_eq!(read(" <d:responsedescription>fine</d:responsedescription> "), Ok(Vec::new()));
+    assert!(read("<d:responsedescription>incomplete</d:responsedescription>").is_err());
+    assert!(read("<d:responsedescription><d:error/></d:responsedescription>").is_err());
     for unknown in ["<d:error/>", "<response/>", "<oc:response/>", "Maintenance"] {
         assert_eq!(read(unknown), Err(UnreadableAnswer::Unexpected), "{unknown}");
     }
@@ -95,8 +96,31 @@ fn an_answer_to_a_write_says_whether_all_of_it_was_done() {
         is_all_done(&format!(r#"<d:multistatus xmlns:d="DAV:"><d:response><d:href>/x</d:href>{groups}</d:response></d:multistatus>"#))
     };
     assert_eq!(read(&["200 OK"]), Ok(true));
-    for statuses in [&[][..], &["403 Forbidden"], &["200 OK", "424 Failed Dependency"], &["2"], &[""]] {
+    for statuses in [&[][..], &["403 Forbidden"], &["200 OK", "424 Failed Dependency"], &["2"], &["2xx"], &["202 Accepted"], &[""]] {
         assert_eq!(read(statuses), Ok(false), "{statuses:?}");
     }
     assert_eq!(is_all_done("<html/>"), Err(UnreadableAnswer::NotMultiStatus));
+}
+
+#[test]
+fn one_completed_write_does_not_cover_another_missing_status() {
+    let answer = r#"<d:multistatus xmlns:d="DAV:"><d:response><d:href>/a</d:href><d:status>HTTP/1.1 200 OK</d:status></d:response><d:response><d:href>/b</d:href></d:response></d:multistatus>"#;
+    assert!(!matches!(is_all_done(answer), Ok(true)));
+}
+
+#[test]
+fn a_result_hidden_in_another_response_is_not_an_absent_item() {
+    for extra in ["<d:response/>", "<d:error/>", "<d:href>/another</d:href>", "<d:propstat/>"] {
+        let answer = ANSWER.replacen("</d:response>", &format!("{extra}</d:response>"), 1);
+        assert!(read_multistatus(&answer, &base()).is_err(), "{extra}");
+    }
+    for replacement in ["HTTP/1.1 503 Busy", "incorrect 200 OK"] {
+        assert!(read_multistatus(&ANSWER.replace("HTTP/1.1 404 Not Found", replacement), &base()).is_err());
+    }
+}
+
+#[test]
+fn two_items_at_one_decoded_path_make_the_listing_unusable() {
+    let answer = ANSWER.replace("My%20Files/%C3%BC%20100%25.txt", "My%20%46iles");
+    assert!(read_multistatus(&answer, &base()).is_err());
 }

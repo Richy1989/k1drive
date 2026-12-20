@@ -69,7 +69,8 @@ pub enum ServerState {
 pub trait KnownFolders: Send + Sync {
     /// Compares the mark the server gives its state with the one the rows are of; the first is kept.
     /// Asked before anything is compared with the rows or told of the drive.
-    async fn compare_server_state(&self, mark: Option<&str>) -> Result<ServerState, CloudError>;
+    /// Only a fresh root request starting a listing may clear a previously detected restore.
+    async fn compare_server_state(&self, mark: Option<&str>, starts_listing: bool) -> Result<ServerState, CloudError>;
     /// The root; `None` before a listing named it.
     async fn find_root(&self) -> Result<Option<KnownRoot>, CloudError>;
     /// At most `limit` of the folders to be listed, but for the root and those `left_out`.

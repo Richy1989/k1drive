@@ -333,7 +333,15 @@ pub(crate) fn write_listed_changes(tx: &Transaction<'_>, listing: ListingId, cha
                     outdated_items.push(CloudItemId::new(&listed.parent_id));
                 }
             }
-            ListedChangeOutcome::Refused(refusal) => tracing::warn!("what the listing says of the item {:?} is not written: {refusal:?}", listed.item_id),
+            ListedChangeOutcome::Refused(refusal) => {
+                tracing::warn!("what the listing says of the item {:?} is not written: {refusal:?}", listed.item_id);
+                // Seen, even though its new version cannot be saved. A later page may
+                // finish the sweep after a restart, so preserve the subtree here.
+                if let (Some(full), Some(row)) = (full_listing, row.as_ref()) {
+                    super::item_row::set_seen_in_full_listing(tx, row.local_item_id, full)?;
+                    mark_seen_below(tx, row.local_item_id, full)?;
+                }
+            }
         }
     }
 

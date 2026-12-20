@@ -10,7 +10,7 @@ fn folder(etag: &str, is_encrypted: bool) -> DavEntry {
 
 #[test]
 fn a_files_state_holds_its_content_and_its_tags() {
-    let entry = DavEntry { path: "/x/a".into(), id: "9".into(), etag: "e".into(), mtime: 12, kind: DavKind::File { size: 3, mime: None, sha1: None }, data_fingerprint: None };
+    let entry = DavEntry { path: "/x/a".into(), id: "9".into(), etag: "e".into(), mtime: 12, kind: DavKind::File { size: 3, mime: None, sha1: Some("client supplied".into()) }, data_fingerprint: None };
     let state = to_item_state(&entry, &drive(), Some("5"), "a");
     assert_eq!((state.item.item_id.as_str(), state.parent.as_ref().unwrap().item_id.as_str(), state.name.as_str()), ("9", "5", "a"));
     let content = state.content.clone().unwrap();

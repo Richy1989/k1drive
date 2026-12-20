@@ -83,8 +83,8 @@ async fn a_new_file_is_sent_with_its_time_and_hash() {
         assert_eq!((state.name.as_str(), state.parent.as_ref().unwrap().item_id.clone()), (name.as_str(), id(&fake, "a")));
         let sent = state.content.clone().unwrap();
         assert_eq!((sent.size, sent.mtime, sent.hash), (content.len() as u64, 1_700_000_000, Some(sha1(content.as_bytes()))));
-        // What is read later is the same: a lost answer is settled by it.
-        assert_eq!(drive.read_item(&state.item.item_id).await.unwrap(), state);
+        // A lost answer is settled after checking the stored bytes.
+        assert_eq!(drive.confirm_content(drive.read_item(&state.item.item_id).await.unwrap()).await.unwrap(), state);
     }
 }
 
@@ -132,7 +132,7 @@ async fn a_large_file_goes_in_chunks_and_takes_its_place_at_once() {
     let state = send(&drive, &new_file(&fake, "b", "big"), &content).await.unwrap();
     let sent = state.content.clone().unwrap();
     assert_eq!((sent.size, sent.mtime, sent.hash), (content.len() as u64, 1_700_000_000, Some(sha1(&content))));
-    assert_eq!(drive.read_item(&state.item.item_id).await.unwrap(), state);
+    assert_eq!(drive.confirm_content(drive.read_item(&state.item.item_id).await.unwrap()).await.unwrap(), state);
     assert!(fake.change(|files| files.uploads.is_empty()));
     fake.on_request(|_, _, _| {});
     let target = existing(&fake, &drive, "b/big").await;
@@ -388,7 +388,7 @@ async fn an_item_written_here_is_told_by_the_next_listing() {
 
 #[tokio::test]
 async fn a_hash_is_not_kept_for_a_content_that_came_as_the_item_moved() {
-    for mtime in [None, Some(1_600_000_000)] {
+    for mtime in [None, Some(1_600_000_000), Some(784_111_777)] {
         let (fake, drive) = filled().await;
         let sent = send(&drive, &new_file(&fake, "a", "mine"), &Bytes::from("mine")).await.unwrap();
         let before = known(&fake, &drive, "a/mine").await;
@@ -403,7 +403,7 @@ async fn a_hash_is_not_kept_for_a_content_that_came_as_the_item_moved() {
         });
         let to = ItemMove { name: Some("moved".into()), parent: Some(id(&fake, "b")), mtime };
         let moved = drive.move_item(&sent.item.item_id, &to, &before).await.unwrap();
-        assert_eq!(moved.content.unwrap().hash, None, "{mtime:?}");
+        assert_eq!(moved.content.unwrap().hash, (mtime == Some(784_111_777)).then(|| sha1(b"ours")), "{mtime:?}");
     }
 }
 
@@ -435,11 +435,64 @@ async fn a_hash_the_server_was_told_is_taken_of_its_bytes_where_that_counts() {
     fake.change(|files| files.damages = true);
     send(&drive, &target, &content).await.unwrap();
     let told = drive.read_item(&id(&fake, "b/f")).await.unwrap();
-    assert_eq!(told.content.as_ref().unwrap().hash, Some(sha1(&content)));
+    assert_eq!(told.content.as_ref().unwrap().hash, None);
     let damaged = fake.change(|files| files.content("b/f").unwrap().to_vec());
     let confirmed = drive.confirm_content(told.clone()).await.unwrap();
     assert_eq!(confirmed.content.unwrap().hash, Some(sha1(&damaged)));
     // It is another content by now.
     fake.change(|files| files.file("b/f", "ours"));
     assert!(matches!(drive.confirm_content(told).await, Err(CloudError::Transient(_))));
+}
+
+#[tokio::test]
+async fn a_missing_upload_hash_requires_proof_of_the_bytes() {
+    let (fake, drive) = filled().await;
+    let sent = send(&drive, &new_file(&fake, "a", "mine"), &Bytes::from("mine")).await.unwrap();
+    let tag = sent.content.unwrap().content_tag.unwrap();
+    let result = || drive.sent_state("a/mine".into(), TakenContent { etag: Some(tag.as_str().into()), sha1: None });
+    for status in [202, 207] {
+        fake.on_request(move |files, method, _| {
+            let response = ResponseTemplate::new(status).insert_header("oc-checksum", "SHA1:0000000000000000000000000000000000000000");
+            files.fail_with((method == "PATCH").then_some(response));
+        });
+        assert!(matches!(result().await, Err(CloudError::Transient(_))));
+    }
+    fake.on_request(|files, method, _| files.fail_with((method == "PATCH").then(|| ResponseTemplate::new(405))));
+    assert_eq!(result().await.unwrap().content.unwrap().hash, Some(sha1(b"mine")));
+    fake.on_request(|files, method, _| files.fail_with(match method {
+        "PATCH" => Some(ResponseTemplate::new(204)),
+        "GET" => Some(ResponseTemplate::new(200).insert_header("etag", "\"stale\"").set_body_string("mine")),
+        _ => None,
+    }));
+    assert!(matches!(result().await, Err(CloudError::Transient(_))));
+}
+
+#[tokio::test]
+async fn the_stored_digest_checks_downloads_without_proving_uploads() {
+    let (fake, drive) = filled().await;
+    fake.change(|files| files.damages = true);
+    let sent = send(&drive, &new_file(&fake, "b", "damaged"), &Bytes::from("mine")).await.unwrap();
+    let item = &sent.item.item_id;
+    assert_eq!(drive.read_item(item).await.unwrap().content.unwrap().hash, None);
+    let read = drive.read_content(item, k1drive_cloud::ByteRange::WHOLE).await.unwrap();
+    assert_eq!(read.hash, Some(sha1(b"mine")));
+    assert_ne!(sent.content.unwrap().hash, read.hash);
+}
+
+#[tokio::test]
+async fn a_lost_assembly_answer_is_checked_against_the_stored_bytes() {
+    let (fake, drive) = filled().await;
+    let content = large();
+    fake.change(|files| {
+        files.damages = true;
+        files.lose_answers("MOVE", 1);
+    });
+    let target = new_file(&fake, "b", "big");
+    assert!(matches!(send(&drive, &target, &content).await, Err(CloudError::Transient(_))));
+    let found = drive.read_item(&id(&fake, "b/big")).await.unwrap();
+    assert!(found.content.as_ref().unwrap().hash.is_none());
+    let verified = drive.confirm_content(found).await.unwrap().content.unwrap();
+    assert_eq!(verified.size, content.len() as u64);
+    assert_eq!(verified.hash, Some(fake.change(|files| sha1(files.content("b/big").unwrap()))));
+    assert_ne!(verified.hash, Some(sha1(&content)));
 }

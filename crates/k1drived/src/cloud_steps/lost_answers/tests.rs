@@ -300,9 +300,15 @@ async fn a_content_that_arrived_damaged_is_not_the_one_sent_whatever_hash_the_se
     let fake = k1drive_nextcloud::fake_nextcloud::FakeNextcloud::start().await;
     let nextcloud = Arc::new(k1drive_nextcloud::NextcloudDrive::new(fake.client()));
     let root = CloudItemReference { drive_id: nextcloud.read_drive_id().await.unwrap(), item_id: CloudItemId::new(fake.id("")) };
-    let folder = StepsFolder::start(ItemFixture::new()).await;
-    let cloud = CloudAccess { drives: crate::cloud_drives::CloudDrives::new(Arc::clone(&nextcloud) as Arc<dyn CloudDrive>), drive_id: root.drive_id.clone(), ..folder.fixture.cloud_access(&folder.graph) };
-    let lost_answers = LostAnswers::new(cloud, Arc::clone(&folder.fixture.tree_lock));
+    let fixture = ItemFixture::new();
+    let cloud = CloudAccess {
+        drives: crate::cloud_drives::CloudDrives::new(Arc::clone(&nextcloud) as Arc<dyn CloudDrive>),
+        drive_id: root.drive_id.clone(),
+        pool: k1drive_cloud::transfer_pool::TransferPool::new(4),
+        store: fixture.store.clone(),
+        clock: fixture.clock(),
+    };
+    let lost_answers = LostAnswers::new(cloud, Arc::clone(&fixture.tree_lock));
     let content = bytes::Bytes::from("the only copy");
     let mut hasher = nextcloud.content_hasher();
     hasher.update(&content);

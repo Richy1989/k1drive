@@ -124,3 +124,14 @@ fn two_items_at_one_decoded_path_make_the_listing_unusable() {
     let answer = ANSWER.replace("My%20Files/%C3%BC%20100%25.txt", "My%20%46iles");
     assert!(read_multistatus(&answer, &base()).is_err());
 }
+
+#[test]
+fn a_list_of_tags_and_a_value_in_pieces_are_refused() {
+    for text in ["\"a\", \"b\"", "\"a\" \"b\"", "W/\"a\", W/\"b\"", "a\"b"] {
+        assert_eq!(read_etag(text), None, "{text}");
+    }
+    for (whole, pieces) in [("<oc:fileid>8</oc:fileid>", "<oc:fileid>8<!-- -->9</oc:fileid>"), ("<d:getcontentlength>3</d:getcontentlength>", "<d:getcontentlength>3<!-- -->0</d:getcontentlength>"), ("&quot;e2&quot;", "&quot;e2<!-- -->3&quot;")] {
+        assert!(ANSWER.contains(whole));
+        assert!(read_multistatus(&ANSWER.replacen(whole, pieces, 1), &base()).is_err(), "{pieces}");
+    }
+}

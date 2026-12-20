@@ -17,6 +17,7 @@
 // test: a_tag_is_read_without_its_quotes_and_marks
 // test: one_completed_write_does_not_cover_another_missing_status
 // test: a_result_hidden_in_another_response_is_not_an_absent_item
+// test: a_list_of_tags_and_a_value_in_pieces_are_refused
 
 use k1drive_cloud::timestamps::parse_http_date;
 use percent_encoding::percent_decode_str;
@@ -228,9 +229,10 @@ fn read_entry(response: Node<'_, '_>, base: &Url) -> Result<DavEntry, Unreadable
     }
     let path = decoded_path(&address).ok_or(UnreadableAnswer::NoAddress)?;
     let found = properties.ok_or(UnreadableAnswer::Lacks("properties"))?;
+    // Each is said once, as one text: the first piece of a text that is cut up is another value.
     for (namespace, name) in [(OWNCLOUD, "fileid"), (OWNCLOUD, "data-fingerprint"), (DAV, "getetag"), (DAV, "getcontentlength")] {
         let mut fields = found.children().filter(|node| node.has_tag_name((namespace, name)));
-        if fields.next().is_some_and(|field| field.children().any(|child| child.is_element())) || fields.next().is_some() {
+        if fields.next().is_some_and(|field| field.children().count() > 1 || field.children().any(|child| !child.is_text())) || fields.next().is_some() {
             return Err(UnreadableAnswer::Unexpected);
         }
     }
@@ -268,12 +270,13 @@ pub(crate) fn decoded_path(url: &Url) -> Option<String> {
 }
 
 /// The tag `text` writes: with no quotes, no mark of a weak tag, and none of the endings a web
-/// server adds to the tag of an answer it compressed.
+/// server adds to the tag of an answer it compressed. `None` where it is not one tag: a write sent
+/// with a list of tags is held to any of them.
 pub(crate) fn read_etag(text: &str) -> Option<String> {
     let text = text.trim();
     let text = text.strip_prefix("W/").unwrap_or(text).trim_matches('"');
     let text = text.strip_suffix("-gzip").or_else(|| text.strip_suffix("-br")).unwrap_or(text);
-    (!text.is_empty()).then(|| text.to_owned())
+    (!text.is_empty() && !text.contains('"')).then(|| text.to_owned())
 }
 
 /// The SHA-1 among checksums as clients write them: `SHA1:… MD5:… ADLER32:…`, in either case.

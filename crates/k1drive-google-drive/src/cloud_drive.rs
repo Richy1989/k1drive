@@ -361,7 +361,7 @@ impl CloudDrive for GoogleDrive {
         let download = self.client.download(item.as_str(), range.from, range.end).await.map_err(to_cloud_error)?;
         Ok(ContentRead {
             served_from: download.served_from,
-            size: Some(content.size),
+            size: content.size,
             mtime: content.mtime,
             content_tag: found.head_revision_id.clone().map(ContentTag::new),
             hash: content.hash.clone(),

@@ -29,10 +29,12 @@
 //!
 //! **A size that was not told** (`Fetched::size` is `None`) disagrees with nothing: the
 //! answer is held against the asked content by its version alone, and with no version
-//! either it states no other content. The download then refuses it, having no size to go
-//! by (`guards::check_answer`): a failure of that one asking. A size of 0 that was told
-//! is a size: against a content that has bytes it is another content, with or without a
-//! version — the file was emptied in the cloud.
+//! either it states no other content. With the asked content's own content tag it is handed
+//! on with the size of the asked content (`ContentVersion::find_size_of`), which the folder
+//! shows the file by: OneDrive gives some files no valid size (#412). Any other the download
+//! refuses, having no size to go by (`guards::check_answer`): a failure of that one asking. A
+//! size of 0 that was told is a size: against a content that has bytes it is another content,
+//! with or without a version — the file was emptied in the cloud.
 //!
 //! **The mark is taken back to 0** the moment the download does not trust what is on
 //! disk any more — a hash that does not match, a version that changed between two
@@ -207,6 +209,10 @@ impl ContentSource for DownloadSource<'_> {
                 fetched.stream = Box::new(CountedStream { inner: fetched.stream, written_up_to: Arc::clone(&self.written_up_to) });
             }
             AnswerUse::NotCounted => {}
+        }
+        // By the size the folder shows this very content by; the hash is checked as ever.
+        if fetched.size.is_none() {
+            fetched.size = fetched.version.as_ref().and_then(|version| self.asked.find_size_of(Some(&version.content_tag)));
         }
         crate::panic::lock(&self.refusals).remove(&end);
         // The cloud has answered, with the asked content: what its answer to the download

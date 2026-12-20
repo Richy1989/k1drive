@@ -27,7 +27,7 @@ fn a_file_becomes_a_placed_file_with_its_md5_and_head_revision() {
     assert_eq!((state.kind, state.placement, state.name.as_str()), (CloudItemKind::File, Placement::Placed, "F.txt"));
     assert_eq!(state.parent.unwrap().item_id, CloudItemId::new("ROOT"));
     let content = state.content.unwrap();
-    assert_eq!((content.size, content.mtime), (3, 1_797_328_800));
+    assert_eq!((content.size, content.mtime), (Some(3), 1_797_328_800));
     assert_eq!(content.hash, Some(ContentHash::new("900150983cd24fb0d6963f7d28e17f72")));
     assert_eq!(content.content_tag, Some(ContentTag::new("R1")));
     assert_eq!((state.created_at, state.web_link_extension), (Some(1_797_242_400), None));
@@ -44,7 +44,7 @@ fn a_google_document_becomes_a_web_link_whose_content_is_its_page() {
     assert_eq!((state.name.as_str(), state.web_link_extension.as_deref(), state.placement), ("Budget", Some(".gsheet.html"), Placement::Placed));
     let bytes = k1drive_cloud::web_link::bytes_of("https://drive.google.com/file/d/S/view");
     let content = state.content.unwrap();
-    assert_eq!((content.size, content.hash, content.content_tag, content.mime.as_deref()), (bytes.len() as u64, Some(Md5Hasher::of(&bytes)), None, Some("text/html")));
+    assert_eq!((content.size, content.hash, content.content_tag, content.mime.as_deref()), (Some(bytes.len() as u64), Some(Md5Hasher::of(&bytes)), None, Some("text/html")));
     let pageless = to_item_state(&FileResource { web_view_link: None, ..sheet }, &drive(), "ROOT");
     assert_eq!(pageless.placement, Placement::Skipped(SkipReason::Unsupported), "nothing to open");
 }

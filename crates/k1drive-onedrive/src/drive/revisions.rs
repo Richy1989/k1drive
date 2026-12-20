@@ -20,6 +20,7 @@ use reqwest::header;
 use serde::Deserialize;
 
 use k1drive_cloud::timestamps::parse_rfc3339;
+use super::item::valid_size;
 use super::send::{Auth, Bound, Throttle};
 use super::write::{done, WriteError};
 use super::{DriveClient, DriveError, API_TIMEOUT};
@@ -34,7 +35,7 @@ pub struct FileRevision {
     pub modified_at: Option<i64>,
     /// Who saved it: the user's, else the application's, else the device's display name.
     pub modified_by: Option<String>,
-    /// Its size in bytes.
+    /// Its size in bytes; `None` when Graph gave none, or one below 0.
     pub size: Option<u64>,
 }
 
@@ -45,7 +46,7 @@ struct GraphRevision {
     id: String,
     last_modified_date_time: Option<String>,
     last_modified_by: Option<IdentitySet>,
-    size: Option<u64>,
+    size: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -71,7 +72,7 @@ impl From<GraphRevision> for FileRevision {
                 .find(|name| !name.is_empty())
         });
         let modified_at = revision.last_modified_date_time.as_deref().and_then(parse_rfc3339);
-        FileRevision { id: revision.id, modified_at, modified_by, size: revision.size }
+        FileRevision { id: revision.id, modified_at, modified_by, size: valid_size(revision.size) }
     }
 }
 

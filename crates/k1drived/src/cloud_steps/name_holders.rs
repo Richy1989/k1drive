@@ -34,7 +34,7 @@ use k1drive_cloud::transfer_pool::Class;
 use k1drive_cloud::{CloudError, CloudItemKind, CloudItemState, UnfinishedUpload};
 use k1drive_tree::{ConfirmedItem, ContentHash, EmptyFileSession, ItemPlace, ItemVersions, LocalItemId, CloudItemReference, OpeningWindow, UploadSessionAddress};
 
-use super::confirmed_item::{holds_content, to_confirmed_item, to_precondition_of_answer, to_sent_name};
+use super::confirmed_item::{holds_content, is_empty_file, to_confirmed_item, to_precondition_of_answer, to_sent_name, KnownContent};
 use super::cloud_refusal::{decide_read_refusal, decide_refusal, RefusedRequest};
 use super::session_cancellations::SessionCancellations;
 use super::CloudAccess;
@@ -59,7 +59,7 @@ pub(crate) struct NameHolderFacts {
     /// no empty file of one holds a name.
     pub(crate) unfinished_upload: UnfinishedUpload,
     /// The holder as a commit takes it, when it can be read as one
-    /// (`confirmed_item::to_confirmed_item`).
+    /// ([`to_holder_item`]).
     pub(crate) holder_item: Option<ConfirmedItem>,
     /// Whether a row is bound to the holder: a listing told of it already.
     pub(crate) is_holder_bound: bool,
@@ -141,7 +141,7 @@ pub(crate) fn decide_name_holder(facts: &NameHolderFacts, item: &ItemVersions, n
     // A holder that cannot be read as an item is nobody's to adopt or to remove.
     let Some(holder_item) = &facts.holder_item else { return holder_name() };
     let is_unlisted_file = holder.kind == CloudItemKind::File && !facts.is_holder_bound;
-    let is_empty = holder.content.as_ref().is_some_and(|content| content.size == 0);
+    let is_empty = is_empty_file(holder, &facts.empty_hash);
     let is_made_within_window = holder
         .created_at
         .is_some_and(|made_at| facts.opening_windows.iter().any(|window| window.first_at - CLOCK_SLACK <= made_at && made_at <= window.last_unknown_at + CLOCK_SLACK));
@@ -156,6 +156,19 @@ pub(crate) fn decide_name_holder(facts: &NameHolderFacts, item: &ItemVersions, n
         return NameHolder::UnknownEmptyFile;
     }
     holder_name()
+}
+
+/// `holder` as a commit takes it, `None` when it cannot be read as an item
+/// (`confirmed_item::to_confirmed_item`). One the cloud gives no valid size has the size its hash
+/// tells: none for the hash of no bytes (`empty_hash`), and that of the content this step sends
+/// (`sent`: its hash and its size). Any other cannot be read. Pure.
+fn to_holder_item(holder: &CloudItemState, drive_id: &k1drive_tree::DriveId, sent: Option<(&ContentHash, u64)>, empty_hash: &ContentHash) -> Option<ConfirmedItem> {
+    let known = match sent {
+        _ if is_empty_file(holder, empty_hash) => KnownContent::Sent { size: 0, hash: empty_hash },
+        Some((hash, size)) => KnownContent::Sent { size, hash },
+        None => KnownContent::Nothing,
+    };
+    to_confirmed_item(holder, drive_id, known).ok()
 }
 
 /// The session that holds the name, of the cases before the holder is looked at:
@@ -238,15 +251,15 @@ impl NameHolders {
     /// removal the cloud does not carry out answers `Err` with
     /// `StepRefusal::NameHeldByUploadSession` too; a read that fails, its refusal.
     /// `sent_hash` is the hash of the whole file (`LocalContentFile::hash`), which the
-    /// runner reads for this call.
-    pub(crate) async fn find_name_holder(&self, item: &ItemVersions, parent: &CloudItemReference, name: &OsStr, sent_hash: Option<&ContentHash>) -> Result<NameHolder, StepOutcome> {
+    /// runner reads for this call, and `sent_size` its length: that of an own earlier upload, which
+    /// is known by the hash, where the cloud gives it no valid size.
+    pub(crate) async fn find_name_holder(&self, item: &ItemVersions, parent: &CloudItemReference, name: &OsStr, sent_hash: Option<&ContentHash>, sent_size: u64) -> Result<NameHolder, StepOutcome> {
         let store_failure = |error: k1drive_tree::TreeError| StepOutcome::Failed(StepFailure::Store { detail: error.to_string() });
         let Some(local_place) = item.local.as_ref().and_then(|local| local.place.as_ref()) else {
             return Err(StepOutcome::Failed(StepFailure::Store { detail: format!("item {} was planned to be sent with no local place", item.local_item_id) }));
         };
         let place = ItemPlace { parent_local_item_id: local_place.parent_local_item_id, name: name.to_owned() };
         let holder = self.read_holder(parent, name).await?;
-        let holder_item = holder.as_ref().and_then(|holder| to_confirmed_item(holder, &self.cloud.drive_id).ok());
         // In the directory's drive, as that drive's id is spelt in the store.
         let holder_reference = holder.as_ref().map(|holder| CloudItemReference { drive_id: parent.drive_id.clone(), item_id: holder.item.item_id.clone() });
         let read_place = place.clone();
@@ -266,6 +279,7 @@ impl NameHolders {
         let sessions_first_seen = self.note_sessions_seen(&empty_file_sessions, now);
         let drive = self.cloud.drive_of(parent);
         let empty_hash = drive.content_hasher().finish();
+        let holder_item = holder.as_ref().and_then(|holder| to_holder_item(holder, &self.cloud.drive_id, sent_hash.map(|hash| (hash, sent_size)), &empty_hash));
         let unfinished_upload = drive.capabilities().unfinished_upload;
         let facts = NameHolderFacts { holder, unfinished_upload, holder_item, is_holder_bound, sent_hash: sent_hash.cloned(), empty_hash, empty_file_sessions, opening_windows, sessions_first_seen };
         let name_holder = decide_name_holder(&facts, item, now);

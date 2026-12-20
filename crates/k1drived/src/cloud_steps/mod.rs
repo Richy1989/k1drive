@@ -110,6 +110,8 @@
 // test: a_notebooks_move_to_a_taken_name_answers_the_holder_of_the_name_the_cloud_stores
 // test: a_numbered_notebooks_move_into_a_directory_that_holds_its_name_answers_the_holder
 // test: a_move_to_where_the_rows_say_cloud_has_the_item_sends_nothing
+// test: each_case_answered_with_no_valid_size_is_committed_with_the_size_the_step_knows
+// test: a_move_of_a_file_changed_in_cloud_that_has_no_valid_size_is_left_to_a_listing
 // test: a_step_that_names_an_item_of_another_drive_sends_nothing
 // test: a_step_about_a_drive_the_folder_opened_goes_to_it_and_nothing_moves_across_drives
 // test: a_full_drive_of_a_folder_shared_with_the_account_is_the_owners_and_not_the_accounts
@@ -153,7 +155,7 @@ pub(crate) mod session_cancellations;
 /// The local file whose content an upload sends, as its parts read it.
 pub(crate) mod upload_content_file;
 
-use confirmed_item::{decide_precondition, to_confirmed_item, to_sent_name};
+use confirmed_item::{decide_precondition, to_confirmed_item, to_sent_name, KnownContent};
 use content_upload::{hash_content, ContentTarget, ContentUpload, NewFilePlace, SendContentError, SentContent};
 use cloud_refusal::{decide_plain_refusal, decide_read_refusal, decide_refusal, RefusedRequest};
 use lost_answers::{FailedRead, LostAnswerFate, LostAnswers, SentRequest};
@@ -497,7 +499,7 @@ impl CloudSteps {
             drive.make_directory(&parent.item_id, cloud_name, requested_id.as_ref()).await
         };
         let made = match answered {
-            Ok(answer) => match to_confirmed_item(&answer, &self.cloud.drive_id) {
+            Ok(answer) => match to_confirmed_item(&answer, &self.cloud.drive_id, KnownContent::Nothing) {
                 Ok(made) => Ok(Some(made)),
                 Err(failure) => self.follow_lost_answer(item, request, Some(name), format!("{failure:?}")).await,
             },
@@ -620,7 +622,7 @@ impl CloudSteps {
                         Ok(sent_hash) => sent_hash,
                         Err(outcome) => return outcome,
                     };
-                    match self.name_holders.find_name_holder(item, parent, name, Some(&sent_hash)).await {
+                    match self.name_holders.find_name_holder(item, parent, name, Some(&sent_hash), file.size()).await {
                         Err(outcome) => return outcome,
                         Ok(NameHolder::Nobody | NameHolder::OwnSession | NameHolder::AnotherItemsEndedSession { .. } | NameHolder::AbandonedSession(_) | NameHolder::OwnEmptyFile(_)) => is_sent_once_more = true,
                         Ok(NameHolder::AnotherItemsSession | NameHolder::UnknownEmptyFile) => return StepOutcome::Refused(StepRefusal::NameHeldByUploadSession),
@@ -700,7 +702,8 @@ impl CloudSteps {
     /// directory when the row bound to `parent` (`ItemReader::find_bound_item`, in the read before
     /// the request) is not that place's directory. When neither differs nothing is sent — the item
     /// is there already, an answer lost and the rows merged since —: the item is read (`read_item`)
-    /// and committed as it is. An item with no guard is `StepFailure::AnswerUnreadable`. Answer:
+    /// and committed as it is; one that cannot be read as an item is `ItemChanged`, for a listing to
+    /// bring. An item with no guard is `StepFailure::AnswerUnreadable`. Answer:
     /// the item's state as a `ConfirmedItem`: the name the cloud stored. `NameTaken`: `NameTaken`
     /// with the holder's name as the cloud spells it (`NameHolders::find_holder_name`, of the
     /// name sent, or of the one the cloud keeps where none is, `name_in_cloud`) and the
@@ -752,7 +755,11 @@ impl CloudSteps {
                 self.cloud.drive_of(&cloud_item).read_item(&cloud_item.item_id).await
             };
             match read {
-                Ok(answer) => to_confirmed_item(&answer, &self.cloud.drive_id).map(Some).map_err(StepOutcome::Failed),
+                Ok(answer) => to_confirmed_item(&answer, &self.cloud.drive_id, KnownContent::of_moved(item)).map(Some).map_err(|failure| {
+                    // Read again it answers the same, as after a lost answer ([`follow_lost_answer`](Self::follow_lost_answer)).
+                    tracing::warn!("where the cloud has item {} cannot be read ({failure:?}): a listing is what is left", item.local_item_id);
+                    StepOutcome::Refused(StepRefusal::ItemChanged)
+                }),
                 Err(CloudError::NotFound) => Err(StepOutcome::Refused(StepRefusal::ItemGone)),
                 Err(error) => Err(StepOutcome::Refused(decide_read_refusal(error))),
             }
@@ -768,7 +775,7 @@ impl CloudSteps {
                 self.cloud.drive_of(&cloud_item).move_item(&cloud_item.item_id, &change, &precondition).await
             };
             match answered {
-                Ok(answer) => match to_confirmed_item(&answer, &self.cloud.drive_id) {
+                Ok(answer) => match to_confirmed_item(&answer, &self.cloud.drive_id, KnownContent::of_moved(item)) {
                     Ok(moved) => Ok(Some(moved)),
                     Err(failure) => self.follow_lost_answer(item, request, None, format!("{failure:?}")).await,
                 },

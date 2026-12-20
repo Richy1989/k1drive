@@ -247,6 +247,26 @@ async fn a_store_with_no_change_cursor_begins_a_full_listing() {
     assert!(last_checked.is_some_and(|at| at > 0) && published.last_checked > 0);
 }
 
+/// OneDrive gives a work account's folder, or a file of a OneNote notebook, a size below 0 now and
+/// then (#412): the listing ends, with the folder and every other item in it; the file is not shown.
+#[tokio::test]
+async fn a_listing_with_sizes_below_0_ends_and_only_the_file_without_a_size_is_not_shown() {
+    let folder = ListedFolder::start().await;
+    let mut page = folder.graph.with(|cloud| cloud.delta_body());
+    for item in page["value"].as_array_mut().expect("items") {
+        match item["id"].as_str() {
+            Some("docs") => item["size"] = json!(-13572),
+            Some("b.txt") => item["size"] = json!(-4783),
+            _ => {}
+        }
+    }
+    folder.graph.with(|cloud| cloud.script("GET", "root/delta", ResponseTemplate::new(200).set_body_json(page), 1));
+    folder.run().await.expect("the cycle ends");
+    assert_eq!(folder.listing_under_way(), None);
+    let placements = ["a.txt", "b.txt", "docs", "docs!c.txt"].map(|id| folder.item(id).unwrap_or_else(|| panic!("no row of {id}")).placement);
+    assert_eq!(placements, [Placement::Placed, Placement::Skipped(SkipReason::NoValidSize), Placement::Placed, Placement::Placed]);
+}
+
 #[tokio::test]
 async fn a_store_with_a_change_cursor_lists_the_changes_since_it() {
     let folder = ListedFolder::start_listed().await;

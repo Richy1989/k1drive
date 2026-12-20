@@ -70,7 +70,7 @@ fn a_new_item_made_with_a_requested_id_is_told_by_that_id() {
     let (parent, item, asked) = (reference("P"), versions(None, None), CloudItemId::new("D"));
     let sent_hash = ContentHash::new("h");
     let made = SentRequest::MakeDirectory { requested_id: Some(&asked), parent: &parent, name: OsStr::new("new") };
-    let sent = SentRequest::SendNewFile { requested_id: Some(&asked), parent: &parent, name: OsStr::new("a.txt"), sent_hash: &sent_hash };
+    let sent = SentRequest::SendNewFile { requested_id: Some(&asked), parent: &parent, name: OsStr::new("a.txt"), sent_hash: &sent_hash, sent_size: 5 };
     let cases = [
         (made, None, "did not go through"),
         (made, Some(found(directory(Some(2)), true, false)), "went through"),
@@ -87,8 +87,8 @@ fn a_new_item_made_with_a_requested_id_is_told_by_that_id() {
 fn a_file_of_the_name_is_the_steps_own_only_with_the_hash_sent_unbound_and_no_sessions_empty_file() {
     let (parent, item) = (reference("P"), versions(None, None));
     let (sent_hash, empty_hash) = (ContentHash::new("h"), ContentHash::new(qx(b"")));
-    let request = SentRequest::SendNewFile { requested_id: None, parent: &parent, name: OsStr::new("a.txt"), sent_hash: &sent_hash };
-    let empty_request = SentRequest::SendNewFile { requested_id: None, parent: &parent, name: OsStr::new("a.txt"), sent_hash: &empty_hash };
+    let request = SentRequest::SendNewFile { requested_id: None, parent: &parent, name: OsStr::new("a.txt"), sent_hash: &sent_hash, sent_size: 5 };
+    let empty_request = SentRequest::SendNewFile { requested_id: None, parent: &parent, name: OsStr::new("a.txt"), sent_hash: &empty_hash, sent_size: 0 };
     let cases = [
         (request, None, "did not go through"),
         (request, Some(found(file(Some("h"), 5, "e", "c", "P", "a.txt"), false, false)), "went through"),
@@ -114,7 +114,7 @@ fn a_request_about_an_item_is_told_by_what_the_item_is_now() {
     let by_content_tag = versions(None, Some(ContentVersion::Hashed { size: 1, mtime: 1, mtime_nsec: 0, hash: None, content_tag: Some("c-planned".into()) }));
     let unguarded = versions(None, None);
     let sent_hash = ContentHash::new("h");
-    let content = SentRequest::SendContent { sent_hash: &sent_hash };
+    let content = SentRequest::SendContent { sent_hash: &sent_hash, sent_size: 5 };
     let moved = SentRequest::SendMove { parent: &parent, name: OsStr::new("b.txt") };
     let at = |hash: &str, item_tag: &str, content_tag: &str, parent: &str, name: &str| Some(found(file(Some(hash), 5, item_tag, content_tag, parent, name), true, false));
     let cases = [
@@ -147,13 +147,38 @@ fn a_request_about_an_item_is_told_by_what_the_item_is_now() {
     assert_eq!(fate(&link_moved, &planned, Some(&found(link, true, false))), "went through", "a web link");
 }
 
+/// A request that went through is told so though the cloud gives the file no valid size, with the size
+/// its step knows: the one sent, or, for a move, the row's, of the content the row knows.
+#[test]
+fn a_request_that_went_through_is_confirmed_though_the_file_has_no_valid_size() {
+    let (parent, sent_hash) = (reference("P2"), ContentHash::new("h"));
+    let in_cloud = |content_tag: &str| Some(k1drive_tree::ItemVersion { place: None, content: Some(ContentVersion::Hashed { size: 34, mtime: 1, mtime_nsec: 0, hash: None, content_tag: Some(content_tag.into()) }) });
+    let item = ItemVersions { cloud: in_cloud("c"), ..versions(Some("e-planned"), None) };
+    let sizeless = |is_bound: bool| {
+        let file = file(Some("h"), 5, "e-new", "c", "P2", "b.txt");
+        let content = file.content.clone().map(|content| CloudContent { size: None, ..content });
+        found(CloudItemState { content, ..file }, is_bound, false)
+    };
+    let confirmed_size = |request: SentRequest<'_>, item: &ItemVersions, is_bound: bool| match decide_lost_answer_fate(&request, item, Some(&sizeless(is_bound)), &drive(), unreached_drive().as_ref()) {
+        Ok(LostAnswerFate::WentThrough(Some(confirmed))) => confirmed.content.map(|content| content.size()),
+        _ => None,
+    };
+    let moved = SentRequest::SendMove { parent: &parent, name: OsStr::new("b.txt") };
+    let new_file = SentRequest::SendNewFile { requested_id: None, parent: &parent, name: OsStr::new("b.txt"), sent_hash: &sent_hash, sent_size: 5 };
+    assert_eq!(confirmed_size(SentRequest::SendContent { sent_hash: &sent_hash, sent_size: 5 }, &item, true), Some(5));
+    assert_eq!(confirmed_size(new_file, &versions(None, None), false), Some(5));
+    assert_eq!(confirmed_size(moved, &item, true), Some(34));
+    let of_another_content = ItemVersions { cloud: in_cloud("c-before"), ..item };
+    assert_eq!(confirmed_size(moved, &of_another_content, true), None, "changed by another client since: its size is not known");
+}
+
 #[test]
 fn an_item_that_went_through_and_cannot_be_read_as_one_is_the_failure() {
     let item = versions(Some("e"), None);
     let content = CloudContent { hash: Some("h".into()), ..answered_content(5, None, None) };
     let untagged = found(answered_item("F", Some("P"), "a.txt", Some(content), None), true, false);
     let sent_hash = ContentHash::new("h");
-    assert_eq!(fate(&SentRequest::SendContent { sent_hash: &sent_hash }, &item, Some(&untagged)), "unreadable");
+    assert_eq!(fate(&SentRequest::SendContent { sent_hash: &sent_hash, sent_size: 5 }, &item, Some(&untagged)), "unreadable");
 }
 
 /// A read that failed is certain only where the cloud answered and refused: a refusal for
@@ -174,8 +199,8 @@ fn the_request_of_a_record_is_the_request_that_was_sent() {
     let (parent, name, sent_hash) = (reference("P"), std::ffi::OsString::from("n"), ContentHash::new("h"));
     let cases = [
         (RecordedRequest::MakeDirectory { requested_id: None, parent: parent.clone(), name: name.clone() }, SentRequest::MakeDirectory { requested_id: None, parent: &parent, name: &name }),
-        (RecordedRequest::SendNewFile { requested_id: None, parent: parent.clone(), name: name.clone(), sent_hash: "h".into() }, SentRequest::SendNewFile { requested_id: None, parent: &parent, name: &name, sent_hash: &sent_hash }),
-        (RecordedRequest::SendContent { sent_hash: "h".into() }, SentRequest::SendContent { sent_hash: &sent_hash }),
+        (RecordedRequest::SendNewFile { requested_id: None, parent: parent.clone(), name: name.clone(), sent_hash: "h".into() }, SentRequest::SendNewFile { requested_id: None, parent: &parent, name: &name, sent_hash: &sent_hash, sent_size: 0 }),
+        (RecordedRequest::SendContent { sent_hash: "h".into() }, SentRequest::SendContent { sent_hash: &sent_hash, sent_size: 0 }),
         (RecordedRequest::SendMove { parent: parent.clone(), name: name.clone() }, SentRequest::SendMove { parent: &parent, name: &name }),
         (RecordedRequest::SendFileRemoval, SentRequest::SendRemoval),
         (RecordedRequest::SendDirectoryRemoval, SentRequest::SendRemoval),
@@ -256,7 +281,7 @@ async fn an_empty_file_found_where_a_session_or_an_opening_is_kept_is_not_the_st
     let folder = StepsFolder::start(fixture).await;
     folder.graph.with(|cloud| cloud.open_elsewhere("R", "a.txt", 0));
     let (root, empty_hash) = (StepsFolder::root(), ContentHash::new(qx(b"")));
-    let request = SentRequest::SendNewFile { requested_id: None, parent: &root, name: OsStr::new("a.txt"), sent_hash: &empty_hash };
+    let request = SentRequest::SendNewFile { requested_id: None, parent: &root, name: OsStr::new("a.txt"), sent_hash: &empty_hash, sent_size: 0 };
 
     // Nothing of this folder explains the empty file: it holds the content sent.
     let unexplained = folder.lost_answers.read_request_outcome(&versions, request).await;

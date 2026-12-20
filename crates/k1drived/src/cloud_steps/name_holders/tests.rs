@@ -21,15 +21,21 @@ fn holder(size: u64, hash: Option<&str>, made_at: Option<i64>) -> CloudItemState
     CloudItemState { created_at: made_at, ..answered_item("H", Some("R"), "Report.txt", Some(answered_content(size, hash, Some("c-h"))), Some("e-h")) }
 }
 
+fn with_no_valid_size(file: CloudItemState) -> CloudItemState {
+    let content = file.content.clone().map(|content| k1drive_cloud::CloudContent { size: None, ..content });
+    CloudItemState { content, ..file }
+}
+
 fn facts(holder: Option<CloudItemState>) -> NameHolderFacts {
-    let holder_item = holder.as_ref().and_then(|holder| to_confirmed_item(holder, &k1drive_tree::DriveId::new("d1").expect("a drive id")).ok());
+    let empty_hash: ContentHash = qx(b"").into();
+    let holder_item = holder.as_ref().and_then(|holder| to_holder_item(holder, &k1drive_tree::DriveId::new("d1").expect("a drive id"), Some((&"sent".into(), 4)), &empty_hash));
     NameHolderFacts {
         holder,
         unfinished_upload: UnfinishedUpload::HoldsItsName,
         holder_item,
         is_holder_bound: false,
         sent_hash: Some("sent".into()),
-        empty_hash: qx(b"").into(),
+        empty_hash,
         empty_file_sessions: Vec::new(),
         opening_windows: Vec::new(),
         sessions_first_seen: Vec::new(),
@@ -99,6 +105,13 @@ fn a_holder_with_no_session_of_this_folder_is_told_by_what_it_is() {
         (NameHolderFacts { opening_windows: window(NOW, NOW), ..facts(Some(holder(0, None, Some(NOW + slack + 1)))) }, NameHolder::UnknownEmptyFile),
         (NameHolderFacts { opening_windows: window(NOW, NOW), ..facts(Some(holder(0, None, None))) }, NameHolder::UnknownEmptyFile),
         (facts(Some(holder(0, None, Some(NOW)))), NameHolder::UnknownEmptyFile),
+        // One the cloud gives no valid size of is not known to be empty: never removed.
+        (NameHolderFacts { opening_windows: window(NOW, NOW), ..facts(Some(with_no_valid_size(holder(0, None, Some(NOW))))) }, another()),
+        // Told by its hash: the one sent is this step's own earlier upload, of the size sent; the empty content's is an empty file.
+        (facts(Some(with_no_valid_size(holder(4, Some("sent"), None)))), NameHolder::OwnEarlierUpload(facts(Some(holder(4, Some("sent"), None))).holder_item.expect("readable"))),
+        (NameHolderFacts { opening_windows: window(NOW, NOW), sent_hash: empty_sent.clone(), ..facts(Some(with_no_valid_size(holder(0, Some(&qx(b"")), Some(NOW))))) }, own_empty_file()),
+        (NameHolderFacts { opening_windows: window(NOW, NOW), ..facts(Some(with_no_valid_size(holder(0, Some(&qx(b"")), Some(NOW))))) }, own_empty_file()),
+        (facts(Some(with_no_valid_size(holder(4, Some("other"), None)))), another()),
         // A step that sends an empty file adopts an empty file nobody explains, and never one an opening explains.
         (NameHolderFacts { sent_hash: empty_sent.clone(), ..facts(Some(holder(0, None, Some(NOW)))) }, NameHolder::OwnEarlierUpload(facts(Some(holder(0, None, Some(NOW)))).holder_item.expect("readable"))),
         (NameHolderFacts { sent_hash: empty_sent.clone(), opening_windows: window(NOW, NOW), ..facts(Some(holder(0, None, Some(NOW)))) }, own_empty_file()),
@@ -160,7 +173,7 @@ fn opening_count(folder: &StepsFolder) -> usize {
 }
 
 async fn find(folder: &StepsFolder, item: &k1drive_tree::ItemVersions, sent: &[u8]) -> Result<NameHolder, StepOutcome> {
-    folder.name_holders.find_name_holder(item, &StepsFolder::root(), OsStr::new("a.txt"), Some(&qx(sent).into())).await
+    folder.name_holders.find_name_holder(item, &StepsFolder::root(), OsStr::new("a.txt"), Some(&qx(sent).into()), sent.len() as u64).await
 }
 
 #[tokio::test]

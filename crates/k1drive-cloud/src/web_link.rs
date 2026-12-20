@@ -31,7 +31,7 @@ pub fn bytes_of(page: &str) -> Vec<u8> {
 pub fn content_of(page: &str, mtime: i64, hasher: &mut dyn ContentHasher) -> CloudContent {
     let bytes = bytes_of(page);
     hasher.update(&bytes);
-    CloudContent { size: bytes.len() as u64, mtime, hash: Some(hasher.finish()), content_tag: None, mime: Some(MIME_TYPE.into()) }
+    CloudContent { size: Some(bytes.len() as u64), mtime, hash: Some(hasher.finish()), content_tag: None, mime: Some(MIME_TYPE.into()) }
 }
 
 /// The bytes of a web link to `page` in `range`, as a read of a content at `mtime`: the size and

@@ -36,6 +36,7 @@ use k1drive_cloud::transfer_pool::TransferPool;
 use k1drive_cloud::ContentNotRead;
 use k1drive_oauth::token::{AuthError, TokenSource};
 use k1drive_proxy::http_client::HttpClient;
+use k1drive_proxy::json_answer;
 use reqwest::header;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -324,7 +325,7 @@ impl DriveApiClient {
 
     /// The answer of a metadata request, read as a `T`.
     pub(crate) async fn read_json<T: DeserializeOwned>(response: reqwest::Response) -> Result<T, ApiError> {
-        response.json::<T>().await.map_err(|e| ApiError::Transient(format!("unreadable answer of Google Drive: {}", e.without_url())))
+        json_answer::read_json(response).await.map_err(|e| ApiError::Transient(format!("unreadable answer of Google Drive: {e}")))
     }
 
     /// A `GET` of `url` with the account's token, its answer read as a `T`.

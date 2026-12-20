@@ -18,6 +18,7 @@
 //! **Tested without the rest** (`refuse_for_space` over wiremock directly; no fixture):
 // test: a_quota_that_says_exceeded_or_less_than_a_mebibyte_left_is_full
 // test: a_quota_that_says_nothing_of_the_space_changes_nothing
+// test: a_drive_whose_quota_is_all_below_0_is_not_full_unless_its_state_says_so
 // test: a_507_with_space_left_is_the_files_own_refusal_and_not_a_full_cloud
 // test: a_507_with_no_space_left_makes_cloud_full
 // test: a_quota_read_with_space_again_ends_full_and_says_how_much_is_free

@@ -25,6 +25,10 @@ pub enum SkipReason {
     /// A folder inside a shared folder that has a shortcut of its own in the account's files: the
     /// folder shows it there (`docs/design/shared-folders.md` §3.3). The store's reason.
     ShownAtShortcut,
+    /// A file the service gives no valid size of ([`CloudContent::size`]): shown, it would look
+    /// empty, and a save would put that emptiness in place of its content. It is shown once a
+    /// listing names it with a size, which is after its next change there. The store's reason.
+    NoValidSize,
     Unsupported,
 }
 
@@ -37,12 +41,13 @@ impl SkipReason {
             SkipReason::Library => "library",
             SkipReason::ReservedName => "reserved-name",
             SkipReason::ShownAtShortcut => "shown-at-shortcut",
+            SkipReason::NoValidSize => "no-valid-size",
             SkipReason::Unsupported => "unsupported",
         }
     }
 
     pub fn parse(value: &str) -> Option<Self> {
-        [Self::NameTooLong, Self::PersonalVault, Self::Shared, Self::Library, Self::ReservedName, Self::ShownAtShortcut, Self::Unsupported]
+        [Self::NameTooLong, Self::PersonalVault, Self::Shared, Self::Library, Self::ReservedName, Self::ShownAtShortcut, Self::NoValidSize, Self::Unsupported]
             .into_iter()
             .find(|reason| reason.as_str() == value)
     }
@@ -266,7 +271,11 @@ impl ContentHash {
 /// A file's content as the service describes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CloudContent {
-    pub size: u64,
+    /// `None` where the service says none, or one no content has: Graph gives files of work accounts
+    /// sizes below 0 now and then. Never taken for 0, which is an empty file: the folder does not
+    /// show such a file ([`SkipReason::NoValidSize`]), unless its row knows the size of this very
+    /// content, by the content tag.
+    pub size: Option<u64>,
     /// When the content was last modified, as the service keeps it: Unix seconds.
     pub mtime: i64,
     /// `None` where the service gives no hash of this content (OneDrive's for an empty file).

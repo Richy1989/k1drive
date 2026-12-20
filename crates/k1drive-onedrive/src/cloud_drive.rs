@@ -52,6 +52,7 @@ use k1drive_cloud::{
 };
 use url::Url;
 
+use crate::drive::item::valid_size;
 use crate::drive::{self, if_match, DeltaFrom, DeltaNext, DeltaPage, DriveAddress, DriveClient, DriveError, DriveItem, FragmentOutcome, ItemChange, Permission, Status, FRAGMENT_SIZE};
 use crate::quickxor::QuickXor;
 use answer_error::{folder_read_error, read_error, write_error};
@@ -276,7 +277,7 @@ impl CloudDrive for OneDrive {
                 Ok(download) => {
                     return Ok(ContentRead {
                         served_from: download.served_from,
-                        size: found.size,
+                        size: valid_size(found.size),
                         mtime: found.mtime(),
                         content_tag: found.c_tag.clone().map(ContentTag::new),
                         hash: item_state::content_hash_of(&found),

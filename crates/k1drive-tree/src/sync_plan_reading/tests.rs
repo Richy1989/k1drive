@@ -95,6 +95,36 @@ fn the_pinned_to_download_are_read_while_the_reader_is_asked_and_not_otherwise()
     assert_eq!(not_asked.plan.steps, Vec::new(), "the file agrees on everything, and nothing else gives it to a plan");
 }
 
+/// OneDrive gives a file's size below 0 in one listing and not in another (#412). While its content
+/// tag is the same the file stays, downloaded or not, pinned or not, and nothing is planned of it but
+/// the download a pin still waits for; with another content it goes.
+#[test]
+fn a_file_whose_size_is_lost_with_its_content_unchanged_stays_as_it_is_and_with_another_goes() {
+    let sizeless = |item_id: &str, hash: &str| match listed_file(item_id, "R", &format!("{item_id}.txt"), (3, hash), "e-later") {
+        k1drive_cloud::CloudChange::Present(state) => k1drive_cloud::CloudChange::Present(k1drive_cloud::CloudItemState { content: state.content.clone().map(|content| k1drive_cloud::CloudContent { size: None, ..content }), ..state }),
+        other => panic!("{other:?}"),
+    };
+    for (is_on_disk, is_pinned) in [(false, false), (false, true), (true, false), (true, true)] {
+        let what = format!("on disk {is_on_disk}, pinned {is_pinned}");
+        let mut store = store_with_listed_root();
+        let file = show_listed_file(&mut store, "A", "R", "A.txt", "h");
+        if is_on_disk {
+            store.item_store().set_content_presence(file, crate::ContentPresence::OnDisk).unwrap();
+        }
+        store.set_pin(&crate::item_store::tests::listed_drive::reference("A"), is_pinned).unwrap();
+        let (row, steps) = (bound(&mut store, "A"), plan(&mut store, &facts()).plan.steps);
+        assert_eq!(steps.len(), usize::from(is_pinned && !is_on_disk), "{what}");
+
+        write_listing_of_changes(&mut store, &[sizeless("A", "h")]);
+        assert_eq!(bound(&mut store, "A"), crate::Item { cloud_item_tag: Some("e-later".into()), ..row }, "{what}");
+        let planned = |steps: &[SyncStep]| steps.iter().map(|step| matches!(step, SyncStep::Folder(FolderStep::DownloadContent { .. }))).collect::<Vec<_>>();
+        assert_eq!(planned(&plan(&mut store, &facts()).plan.steps), planned(&steps), "{what}");
+
+        write_listing_of_changes(&mut store, &[sizeless("A", "h-other")]);
+        assert!(matches!(step_of(&plan(&mut store, &facts()), file), Some(SyncStep::Folder(FolderStep::RemoveItem { .. }))), "{what}");
+    }
+}
+
 /// A file made here under the name of one the folder shows, as the cloud compares names,
 /// steps aside; the first two names of its conflict copy are held by files the folder
 /// shows, which agree on everything and so are read for nothing else. The plan takes the

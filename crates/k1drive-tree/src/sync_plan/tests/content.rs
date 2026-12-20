@@ -118,6 +118,35 @@ fn open_an_item_the_folder_cannot_show_goes_here_once_its_content_was_sent() {
     assert_eq!(answer(&given, 2), folder_step(FolderStep::RemoveItem { item: versions(&given, 2) }));
 }
 
+/// A file the cloud gives no valid size of any more (`SkipReason::NoValidSize`), whose row says 0
+/// for it: what was changed here is kept as another content, and an empty content here is never
+/// agreed on with that 0. With nothing changed here, the file goes.
+#[test]
+fn content_changed_here_of_a_file_that_lost_its_valid_size_is_kept() {
+    let given = |content_here: Option<ContentVersion>, hash: Option<&str>| {
+        let no_size = ContentVersion::Hashed { size: 0, mtime: 100, mtime_nsec: 0, hash: hash.map(Into::into), content_tag: Some("c-h2".into()) };
+        let file = on_disk(with_content_in_cloud(synced_file(2, ROOT, "a.txt"), no_size));
+        let mut given = input(vec![content_here.into_iter().fold(file, with_content_here)]);
+        given.folder_visibility.insert(id(2), FolderVisibility::CannotBeShown);
+        given
+    };
+    let emptied_here = || ContentVersion::ChangedHere { size: 0, mtime: 200, mtime_nsec: 0, change_count: 1 };
+    let hashed_as_empty = || ContentVersion::Hashed { size: 0, mtime: 200, mtime_nsec: 0, hash: Some("empty".into()), content_tag: None };
+    let gives_up = |given: &SyncPlanInput| row_step(RowStep::GiveUpBinding { item: versions(given, 2) });
+    for hash in [Some("h2"), None] {
+        for content in [written_here(), hashed_here("mine"), hashed_as_empty()] {
+            let given = given(Some(content.clone()), hash);
+            assert_eq!(answer(&given, 2), gives_up(&given), "{content:?}, in the cloud {hash:?}");
+        }
+        let untouched = given(None, hash);
+        assert_eq!(answer(&untouched, 2), folder_step(FolderStep::RemoveItem { item: versions(&untouched, 2) }));
+    }
+    let with_hash = given(Some(emptied_here()), Some("h2"));
+    assert_eq!(answer(&with_hash, 2), row_step(RowStep::HashLocalContent { item: versions(&with_hash, 2) }), "and then it is another content, as above");
+    let without_hash = given(Some(emptied_here()), None);
+    assert_eq!(answer(&without_hash, 2), gives_up(&without_hash));
+}
+
 // -- changed on both sides
 
 /// Changed on both sides to one content: the hash is in the row, and nothing is sent.

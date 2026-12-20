@@ -617,6 +617,60 @@ async fn a_step_replayed_after_a_death_between_its_request_and_its_commit_adopts
     assert_eq!(folder.records(), []);
 }
 
+/// OneDrive gives work accounts files with a size below 0: a request that went through is committed
+/// all the same, whether its answer came or was read, and nothing is sent again (#412).
+#[tokio::test]
+async fn each_case_answered_with_no_valid_size_is_committed_with_the_size_the_step_knows() {
+    for staged in StagedStep::ALL {
+        for is_answer_lost in [false, true] {
+            let (folder, step) = stage(staged).await;
+            folder.graph.with(|cloud| {
+                cloud.gives_sizes_below_0 = true;
+                if is_answer_lost {
+                    cloud.lose_answers(staged.request().0, staged.request().1, 1);
+                }
+            });
+            let outcome = folder.run(step.clone()).await;
+            let what = format!("{staged:?}, its answer lost: {is_answer_lost}");
+            assert!(matches!(outcome, StepOutcome::Written { .. }), "{what}: {outcome:?}");
+            assert!(is_committed(&folder, staged, &step) && folder.records().is_empty(), "{what}");
+            assert_eq!(folder.count(staged.request().0, staged.request().1), 1, "{what}: nothing is sent twice");
+            let size = folder.fixture.find_item(step.item().local_item_id).and_then(|row| row.cloud).and_then(|cloud| cloud.content).map(|content| content.size());
+            let known_size = match staged {
+                StagedStep::SendEmptyNewFile | StagedStep::SendEmptyContent => Some(0),
+                StagedStep::SendMove => Some(b"old".len() as u64),
+                StagedStep::MakeDirectory | StagedStep::SendFileRemoval | StagedStep::SendDirectoryRemoval => None,
+            };
+            assert_eq!(size, known_size, "{what}");
+        }
+    }
+}
+
+/// The size of a content the row does not know is nobody's to say: nothing is committed, and the step
+/// ends so that a listing brings what the cloud has, as after any answer that cannot be read.
+#[tokio::test]
+async fn a_move_of_a_file_changed_in_cloud_that_has_no_valid_size_is_left_to_a_listing() {
+    for is_changed in [false, true] {
+        let fixture = ItemFixture::new();
+        let shown = fixture.show_cloud_file("a.txt", b"old");
+        let versions = fixture.versions_of(shown.local_item_id);
+        let folder = StepsFolder::start(fixture).await;
+        folder.graph.with(|cloud| {
+            cloud.gives_sizes_below_0 = true;
+            if is_changed {
+                cloud.edit("a.txt", b"another client's");
+            }
+        });
+        let outcome = folder.run(CloudStep::SendMove { item: versions, parent: StepsFolder::root(), name: "a.txt".into() }).await;
+        match is_changed {
+            false => assert!(matches!(outcome, StepOutcome::Written { .. }), "{outcome:?}"),
+            true => assert_eq!(outcome, StepOutcome::Refused(StepRefusal::ItemChanged)),
+        }
+        let content = folder.fixture.find_item(shown.local_item_id).and_then(|row| row.cloud).and_then(|cloud| cloud.content);
+        assert_eq!(content.map(|content| content.size()), Some(3), "what the row knows stays");
+    }
+}
+
 /// A move with nothing to send — the item is there already, as the rows say — is read and
 /// committed as it is.
 #[tokio::test]

@@ -130,6 +130,21 @@ fn a_file_not_on_disk_and_not_empty_is_downloaded_before_it_is_opened_for_writin
     assert!(open(&operations, id).is_ok());
 }
 
+/// A file changed in OneDrive, which gives it no valid size, is in the folder until the plan takes it off.
+/// A program that opens it meanwhile gets its content, not an empty file to save over it.
+#[test]
+fn a_shown_file_that_lost_its_valid_size_is_downloaded_before_it_is_opened_for_writing() {
+    let operations = OperationsFixture::new();
+    let id = operations.fixture.show_cloud_file("remote.txt", b"in OneDrive").local_item_id;
+    let kept = operations.fixture.list_cloud_file_with_no_valid_size("remote.txt", b"in OneDrive");
+    assert_eq!(kept.placement, k1drive_tree::Placement::Placed, "the content it had: its size is known");
+    let row = operations.fixture.list_cloud_file_with_no_valid_size("remote.txt", b"changed in OneDrive");
+    assert_eq!(row.placement, k1drive_tree::Placement::Skipped(k1drive_tree::SkipReason::NoValidSize));
+    let on_mount_thread = Arc::clone(&operations.operations);
+    let fill = operations.fixture.run_on_mount_like_thread(move || on_mount_thread.find_file_to_fill(id, None));
+    assert_eq!(fill, Ok(FileToFill::Download(ItemToDownload { item: id, cloud_item: ItemFixture::cloud_reference_of("remote.txt"), content: ItemFixture::cloud_content_of(b"in OneDrive") })));
+}
+
 #[test]
 fn an_empty_file_not_on_disk_is_opened_and_said_on_disk_in_one_transaction() {
     let operations = OperationsFixture::new();

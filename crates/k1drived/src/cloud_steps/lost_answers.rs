@@ -47,6 +47,7 @@
 // test: a_file_of_the_name_is_the_steps_own_only_with_the_hash_sent_unbound_and_no_sessions_empty_file
 // test: a_new_item_made_with_a_requested_id_is_told_by_that_id
 // test: a_request_about_an_item_is_told_by_what_the_item_is_now
+// test: a_request_that_went_through_is_confirmed_though_the_file_has_no_valid_size
 // test: an_item_that_went_through_and_cannot_be_read_as_one_is_the_failure
 // test: a_failed_read_is_certain_when_the_cloud_answered_so
 // test: the_request_of_a_record_is_the_request_that_was_sent
@@ -59,7 +60,7 @@ use k1drive_cloud::transfer_pool::Class;
 use k1drive_cloud::{CloudDrive, CloudError, CloudItemId, CloudItemKind, CloudItemState, WriteKind};
 use k1drive_tree::{ConfirmedItem, ContentHash, DriveId, ItemKind, ItemPlace, ItemVersions, CloudItemReference, RecordedRequest, RequestRecord, StepCommitOutcome, TreeError, TreeStore};
 
-use super::confirmed_item::{decide_precondition, holds_content, to_confirmed_item, to_sent_name};
+use super::confirmed_item::{decide_precondition, holds_content, is_empty_file, to_confirmed_item, to_sent_name, KnownContent};
 use super::cloud_refusal::decide_read_refusal;
 use super::CloudAccess;
 use crate::sync_parts::step_outcome::{StepFailure, StepOutcome, StepRefusal};
@@ -73,9 +74,9 @@ pub(crate) enum SentRequest<'a> {
     MakeDirectory { parent: &'a CloudItemReference, name: &'a OsStr, requested_id: Option<&'a CloudItemId> },
     /// A file with the content of `sent_hash` made in `parent` under `name`, with the id
     /// `requested_id` where one was asked for. Read: as a directory made.
-    SendNewFile { parent: &'a CloudItemReference, name: &'a OsStr, sent_hash: &'a ContentHash, requested_id: Option<&'a CloudItemId> },
+    SendNewFile { parent: &'a CloudItemReference, name: &'a OsStr, sent_hash: &'a ContentHash, sent_size: u64, requested_id: Option<&'a CloudItemId> },
     /// The content of `sent_hash` sent into the item. Read: `read_item`.
-    SendContent { sent_hash: &'a ContentHash },
+    SendContent { sent_hash: &'a ContentHash, sent_size: u64 },
     /// The item sent into `parent` under `name`. Read: `read_item`.
     SendMove { parent: &'a CloudItemReference, name: &'a OsStr },
     /// The removal of the item, a file or a directory. Read: `read_item`.
@@ -92,12 +93,22 @@ impl<'a> SentRequest<'a> {
         }
     }
 
-    /// The request `recorded` says was sent.
+    /// What the step that sent the request, of `item`, knows of the content it is answered with.
+    fn known_content(&self, item: &'a ItemVersions) -> KnownContent<'a> {
+        match *self {
+            SentRequest::SendNewFile { sent_hash, sent_size, .. } | SentRequest::SendContent { sent_hash, sent_size } => KnownContent::Sent { size: sent_size, hash: sent_hash },
+            SentRequest::SendMove { .. } => KnownContent::of_moved(item),
+            SentRequest::MakeDirectory { .. } | SentRequest::SendRemoval => KnownContent::Nothing,
+        }
+    }
+
+    /// The request `recorded` says was sent. A content on record is an empty one: any other is sent
+    /// through an upload session, which is its record (`content_upload`).
     pub(crate) fn of_record(recorded: &'a RecordedRequest) -> Self {
         match recorded {
             RecordedRequest::MakeDirectory { parent, name, requested_id } => SentRequest::MakeDirectory { parent, name, requested_id: requested_id.as_ref() },
-            RecordedRequest::SendNewFile { parent, name, sent_hash, requested_id } => SentRequest::SendNewFile { parent, name, sent_hash, requested_id: requested_id.as_ref() },
-            RecordedRequest::SendContent { sent_hash } => SentRequest::SendContent { sent_hash },
+            RecordedRequest::SendNewFile { parent, name, sent_hash, requested_id } => SentRequest::SendNewFile { parent, name, sent_hash, sent_size: 0, requested_id: requested_id.as_ref() },
+            RecordedRequest::SendContent { sent_hash } => SentRequest::SendContent { sent_hash, sent_size: 0 },
             RecordedRequest::SendMove { parent, name } => SentRequest::SendMove { parent, name },
             RecordedRequest::SendFileRemoval | RecordedRequest::SendDirectoryRemoval | RecordedRequest::SendShortcutRemoval => SentRequest::SendRemoval,
         }
@@ -193,7 +204,7 @@ fn decide_failed_read(error: CloudError) -> FailedRead {
 /// cannot be read as an item (`confirmed_item::to_confirmed_item`) is the failure.
 pub(crate) fn decide_lost_answer_fate(request: &SentRequest<'_>, item: &ItemVersions, found: Option<&FoundItem>, drive_id: &DriveId, drive: &dyn CloudDrive) -> Result<LostAnswerFate, StepFailure> {
     let empty_hash = drive.content_hasher().finish();
-    let went_through = |found: &CloudItemState| Ok(LostAnswerFate::WentThrough(Some(to_confirmed_item(found, drive_id)?)));
+    let went_through = |found: &CloudItemState| Ok(LostAnswerFate::WentThrough(Some(to_confirmed_item(found, drive_id, request.known_content(item))?)));
     let name_held = |found: &CloudItemState, sent_name: &OsStr| LostAnswerFate::NameHeld { holder_name: if found.name.is_empty() { sent_name.to_owned() } else { OsString::from(&found.name) } };
     let has_sent_content = |found: &CloudItemState, sent_hash: &ContentHash| holds_content(found, sent_hash, &empty_hash);
     let Some(FoundItem { item: found, is_bound, is_held_by_upload_session }) = found else {
@@ -220,7 +231,7 @@ pub(crate) fn decide_lost_answer_fate(request: &SentRequest<'_>, item: &ItemVers
             true => went_through(found),
             false => Ok(name_held(found, name)),
         },
-        SentRequest::SendContent { sent_hash } if has_sent_content(found, sent_hash) => went_through(found),
+        SentRequest::SendContent { sent_hash, .. } if has_sent_content(found, sent_hash) => went_through(found),
         SentRequest::SendMove { parent, name } if found.parent.as_ref().is_some_and(|at| at.item_id.as_str().eq_ignore_ascii_case(parent.item_id.as_str())) && k1drive_tree::name_in_store_of(found) == *name => {
             went_through(found)
         }
@@ -326,8 +337,9 @@ impl LostAnswers {
         let drive_id = request.read_reference(item).map_or_else(|| self.cloud.drive_id.clone(), |reference| reference.drive_id.clone());
         let reference = CloudItemReference { drive_id, item_id: found.item.item_id.clone() };
         let local_directory = item.local.as_ref().and_then(|local| local.place.as_ref()).map(|place| place.parent_local_item_id);
+        let is_empty = is_empty_file(&found, &self.asked_drive(item, request).content_hasher().finish());
         let empty_file_place = match (request, local_directory) {
-            (SentRequest::SendNewFile { name, .. }, Some(parent_local_item_id)) if found.content.as_ref().is_some_and(|content| content.size == 0) => Some(ItemPlace { parent_local_item_id, name: (*name).to_owned() }),
+            (SentRequest::SendNewFile { name, .. }, Some(parent_local_item_id)) if is_empty => Some(ItemPlace { parent_local_item_id, name: (*name).to_owned() }),
             _ => None,
         };
         let (is_bound, is_held_by_upload_session) = self

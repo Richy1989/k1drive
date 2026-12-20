@@ -55,8 +55,8 @@
     <method name="Refresh"/>
     <!-- Everything OneDrive has that the folder cannot hold, as (full path
          in OneDrive, reason, what keeps it here, where it is here): name-too-long,
-         personal-vault, shared, library, shown-at-shortcut, reserved-name,
-         unsupported. What is inside a skipped folder is covered by the
+         personal-vault, shared, library, shown-at-shortcut, no-valid-size,
+         reserved-name, unsupported. What is inside a skipped folder is covered by the
          folder's own entry. A OneNote notebook is not among them: the folder
          shows it as a file.
          The third and the fourth field are empty for an item that is not on

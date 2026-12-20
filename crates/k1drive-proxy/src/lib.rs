@@ -1,5 +1,6 @@
-//! Which proxy each connection of K1Drive goes through, and the HTTP clients that follow it
-//! (`docs/design/accounts.md` §12). The service alone uses it: every connection is its own.
+//! Which proxy each connection of K1Drive goes through, the HTTP clients that follow it
+//! (`docs/design/accounts.md` §12), and the JSON of their answers. The service alone uses it: every
+//! connection is its own.
 //!
 //! What the crate offers, by module:
 //!
@@ -12,11 +13,13 @@
 //!   lately; it answers which proxy, if any, one URL goes through.
 //! - [`http_client::HttpClient`]: the HTTP client that sends each request through the proxy its
 //!   host goes through, and follows no redirect.
+//! - [`json_answer::read_json`]: the JSON of an answer, and what of one could not be read.
 //!
 //! A small HTTP proxy, a small SOCKS5 proxy and a portal's proxy resolver, for tests, are built
 //! with the feature `testing`, and in this crate's own tests.
 
 pub mod http_client;
+pub mod json_answer;
 pub mod portal;
 pub mod proxy_resolver;
 pub mod proxy_setting;

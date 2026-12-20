@@ -389,7 +389,20 @@ impl AccountService {
             return;
         }
         let drive = &self.drive;
-        let (identity, drive, quota) = match tokio::try_join!(drive.read_identity(), drive.read_drive_id(), drive.read_quota()) {
+        // The account is signed in and syncs whatever is said of its quota: one that cannot be
+        // read leaves the last one shown, and a later read brings it. A sign-out it met is the
+        // account's, as in the other two.
+        let quota = async {
+            match drive.read_quota().await {
+                Ok(quota) => Ok(Some(quota)),
+                Err(k1drive_cloud::CloudError::SignedOut) => Err(k1drive_cloud::CloudError::SignedOut),
+                Err(error) => {
+                    tracing::warn!("cannot read the account's quota: {error}");
+                    Ok(None)
+                }
+            }
+        };
+        let (identity, drive, quota) = match tokio::try_join!(drive.read_identity(), drive.read_drive_id(), quota) {
             Ok(read) => read,
             // The token was rejected and could not be renewed. A renewal that signed the account
             // out said why itself (`SESSION_EXPIRED`), and that stays; while it is still signed
@@ -449,6 +462,7 @@ impl AccountService {
         });
         // One quota for the account: this read is the one `QuotaRemaining` shows, and the one
         // the uploads' space check next uses when it may reuse a read.
+        let Some(quota) = quota else { return };
         if signed_in {
             self.quota.read(&quota);
         }

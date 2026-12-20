@@ -186,7 +186,7 @@ fn a_google_drive_accounts_reasons_are_googles() {
 /// not know the one for anything else (`unsupported`).
 #[test]
 fn each_reason_an_item_is_not_shown_has_its_sentence() {
-    let known = ["name-too-long", "personal-vault", "shared", "library", "onenote", "shown-at-shortcut", "reserved-name"];
+    let known = ["name-too-long", "personal-vault", "shared", "library", "onenote", "shown-at-shortcut", "no-valid-size", "reserved-name"];
     let sentences: BTreeSet<&str> = known.iter().map(|reason| skipped::text(reason)).collect();
     assert_eq!(sentences.len(), known.len(), "two reasons share a sentence");
     assert!(!sentences.contains(skipped::text("unsupported")));

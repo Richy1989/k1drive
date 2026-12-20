@@ -58,6 +58,7 @@
 //! **Tested without the rest**, against the fake OneDrive and the fixture's store
 //! (`mount/item_fixture.rs`), with no mount and nothing of the folder but its rows:
 // test: a_store_with_no_change_cursor_begins_a_full_listing
+// test: a_listing_with_sizes_below_0_ends_and_only_the_file_without_a_size_is_not_shown
 // test: a_store_with_a_change_cursor_lists_the_changes_since_it
 // test: a_full_listing_that_was_stopped_goes_on_from_the_cursor_the_store_kept
 // test: a_listing_of_changes_that_was_stopped_is_asked_again_from_the_change_cursor

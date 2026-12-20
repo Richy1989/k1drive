@@ -15,7 +15,7 @@ use k1drived::account::secret::RefreshTokenStore;
 use k1drived::account::state::SignInState;
 use k1drive_oauth::token::SESSION_EXPIRED;
 use k1drive_proxy::http_client::HttpClient;
-use wiremock::matchers::{body_string_contains, header, method, path};
+use wiremock::matchers::{body_string_contains, header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 #[tokio::test]
@@ -187,6 +187,28 @@ async fn profile_failure_does_not_undo_sign_in() {
     assert_eq!(s.state, SignInState::SignedIn);
     assert!(s.published_error().contains("account info"), "{}", s.published_error());
     assert_eq!(store.current().as_deref(), Some("RT1"));
+}
+
+/// The account is signed in whatever is said of its quota: with figures below 0, which work accounts
+/// are given now and then; with an answer that cannot be read; with none.
+#[tokio::test]
+async fn a_quota_that_cannot_be_read_does_not_fail_the_sign_in() {
+    for (quota, total) in [
+        (ResponseTemplate::new(200).set_body_json(serde_json::json!({"quota": {"used": 3, "total": 2, "remaining": -1}})), 2),
+        (ResponseTemplate::new(200).set_body_json(serde_json::json!({"quota": {"used": 1, "total": "unlimited"}})), 0),
+        (ResponseTemplate::new(500), 0),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("GET")).and(path("/me/drive")).and(query_param("$select", "quota")).respond_with(quota).mount(&server).await;
+        mock_microsoft(&server).await;
+        let dir = tempfile::tempdir().unwrap();
+        let svc = single_account(dir.path(), endpoints(&server), Arc::new(RefreshTokenMemoryStore::default()), Duration::from_secs(10)).await.unwrap();
+        let url = svc.begin_sign_in().await.unwrap();
+        simulate_browser(&url, "code=good-code").await;
+        let s = wait_for(svc.state(), |s| (!s.email.is_empty() && s.quota.total == total) || !s.published_error().is_empty()).await;
+        assert_eq!((s.state, s.email.as_str(), s.published_error(), s.quota.total, s.quota.remaining), (SignInState::SignedIn, "test@outlook.com", String::new(), total, 0));
+        assert_eq!(svc.config().account(svc.id()).unwrap().drive_id, DriveId::new("D1"), "the drive is recorded");
+    }
 }
 
 /// `startup`'s check of the secret store must not clobber a sign-in that is already under way, e.g. one

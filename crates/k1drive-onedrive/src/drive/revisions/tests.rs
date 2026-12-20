@@ -23,7 +23,7 @@ async fn revisions_follow_graph_pages_in_order_and_allow_missing_metadata() {
     let server = MockServer::start().await;
     let next = format!("{}{REVISIONS}?cursor=2", server.uri());
     Mock::given(method("GET")).and(path(REVISIONS)).and(header("authorization", "Bearer T")).and(query_param("cursor", "2"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"value": [{"id": "1.0"}]})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"value": [{"id": "1.0", "size": -20}]})))
         .with_priority(1).expect(1).mount(&server).await;
     Mock::given(method("GET")).and(path(REVISIONS)).and(header("authorization", "Bearer T"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({

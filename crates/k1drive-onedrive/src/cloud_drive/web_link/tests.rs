@@ -68,7 +68,7 @@ fn a_notebooks_state_is_a_file_that_opens_its_page() {
     let mut hasher = QuickXor::new();
     ContentHasher::update(&mut hasher, &bytes);
     let content = file.content.unwrap();
-    assert_eq!((content.size, content.mtime), (bytes.len() as u64, 1_797_610_508), "the page's bytes, not the notebook's 22522");
+    assert_eq!((content.size, content.mtime), (Some(bytes.len() as u64), 1_797_610_508), "the page's bytes, not the notebook's 22522");
     assert_eq!(content.hash, Some(ContentHasher::finish(&hasher)), "QuickXorHash, the drive's own kind");
     assert_eq!((content.content_tag, content.mime.as_deref()), (None, Some("text/html")));
 

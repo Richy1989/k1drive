@@ -57,7 +57,8 @@ pub(crate) struct Fetched {
     /// empty file: the cloud's metadata may leave the size out, and the answer to a range a
     /// program reads tells nothing of the item (`read_range`). Whoever reads it decides
     /// what an answer without a size is to them; a download refuses it
-    /// (`guards::check_answer`).
+    /// (`guards::check_answer`), but for one of the very content it asked for, whose size it
+    /// knows (`mount::item_downloader::download_source`).
     pub(crate) size: Option<u64>,
     pub(crate) mtime: SystemTime,
     /// `None` from a source that cannot say (`LocalDir`): nothing is then

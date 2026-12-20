@@ -11,7 +11,7 @@ fn found(item_tag: Option<&str>, content_tag: Option<&str>) -> CloudItemState {
         parent: None,
         name: "a".into(),
         kind: CloudItemKind::File,
-        content: Some(CloudContent { size: 1, mtime: 0, hash: None, content_tag: content_tag.map(ContentTag::new), mime: None }),
+        content: Some(CloudContent { size: Some(1), mtime: 0, hash: None, content_tag: content_tag.map(ContentTag::new), mime: None }),
         item_tag: item_tag.map(ItemTag::new),
         placement: Placement::Placed,
         child_count: None,

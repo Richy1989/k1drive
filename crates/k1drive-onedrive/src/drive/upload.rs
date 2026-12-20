@@ -30,6 +30,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use k1drive_cloud::{UploadPart, UploadProgress, UploadSession, UploadTarget, WriteKind};
+use k1drive_proxy::json_answer::read_json;
 use reqwest::header;
 use serde::Deserialize;
 use serde_json::json;
@@ -137,10 +138,8 @@ impl DriveClient {
         if !response.status().is_success() {
             return Err(error_from(response).await);
         }
-        let session: SessionBody = response
-            .json()
-            .await
-            .map_err(|e| WriteError::Transient(format!("an unreadable upload session from Graph: {}", e.without_url()).into()))?;
+        let session: SessionBody =
+            read_json(response).await.map_err(|e| WriteError::Transient(format!("an unreadable upload session from Graph: {e}").into()))?;
         Ok(UploadSession {
             address: session.upload_url,
             expires_at: session.expiration_date_time.as_deref().and_then(parse_rfc3339),
@@ -284,10 +283,7 @@ fn session_url_of(url: &str) -> Result<Url, WriteError> {
 }
 
 async fn progress_from(response: reqwest::Response) -> Result<ProgressBody, WriteError> {
-    response
-        .json()
-        .await
-        .map_err(|e| WriteError::Transient(format!("an unreadable upload status: {}", e.without_url()).into()))
+    read_json(response).await.map_err(|e| WriteError::Transient(format!("an unreadable upload status: {e}").into()))
 }
 
 #[cfg(test)]

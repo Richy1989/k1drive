@@ -140,7 +140,7 @@ pub enum AccountTrouble {
     Grant { request: GrantRequest, failure: GrantFailure },
     /// A change of app registration that did not go through.
     AppRegistration(AppRegistrationFailure),
-    /// The account's name and quota could not be read: why.
+    /// The account's name or its drive could not be read: why.
     ProfileNotRead { detail: String },
     /// The stored sign-in is gone.
     StoredSignInLost,

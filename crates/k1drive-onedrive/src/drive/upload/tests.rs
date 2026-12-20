@@ -129,7 +129,7 @@ async fn a_big_file_goes_in_fragments_and_the_last_answers_the_item() {
     let FragmentOutcome::Done(item) = drive.send_fragment(&session, &part_of(content.clone(), FRAGMENT_UNIT, 10)).await.unwrap() else {
         panic!("the last fragment answers the item")
     };
-    assert_eq!(item.size, Some(total));
+    assert_eq!(item.size, Some(total as i64));
     let sent = up.received_requests().await.unwrap();
     assert_eq!((sent[0].body.as_slice(), sent[1].body.as_slice()), (&content[..FRAGMENT_UNIT as usize], &content[FRAGMENT_UNIT as usize..]));
     let misaligned = drive.send_fragment(&session, &part_of(content, 0, 1000)).await.unwrap_err();

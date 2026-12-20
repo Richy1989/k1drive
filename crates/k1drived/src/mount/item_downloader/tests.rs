@@ -958,16 +958,51 @@ fn a_size_the_source_does_not_tell_is_no_other_content() {
     assert!(run(source.fetch(&crate::content_source::source::item_of_test_drive("id"), 0, None)).is_ok());
     assert!(matches!(run(source.fetch(&crate::content_source::source::item_of_test_drive("id"), 0, None)), Err(SourceError::AnotherContent(_))));
 
-    // A whole download: the answer that tells no size fails that one asking, and nothing
-    // is remembered of it.
+    // A whole download: the answer that tells no size, nor by its content tag that it is the content
+    // whose size the row knows, fails that one asking, and nothing is remembered of it.
     let fixture = ItemFixture::new();
     let shown = fixture.show_cloud_file("report.txt", b"the content");
     let inner = Arc::new(QueuedSource::default());
-    inner.queue(Ok(QueuedAnswer { size: None, version: Some(version_of(b"the content")), served_from: 0, bytes: b"the content".to_vec() }));
+    inner.queue(Ok(QueuedAnswer { size: None, version: None, served_from: 0, bytes: b"the content".to_vec() }));
+    let retagged = Version { content_tag: "c-other".into(), ..version_of(b"the content") };
+    inner.queue(Ok(QueuedAnswer { size: None, version: Some(retagged), served_from: 0, bytes: b"the content".to_vec() }));
     let (downloader, _) = make_downloader_from(&fixture, Arc::clone(&inner) as Arc<dyn ContentSource>);
-    assert_eq!(hear(ask(&downloader, &shown, DownloadAsker::Read)), Err(libc::EIO));
-    assert!(!fixture.download_states.is_another_content(&key_of(&shown)));
+    for what in ["no version", "the asked hash with another content tag"] {
+        assert_eq!(hear(ask(&downloader, &shown, DownloadAsker::Read)), Err(libc::EIO), "{what}");
+        assert!(!fixture.download_states.is_another_content(&key_of(&shown)), "{what}");
+        assert_eq!(fixture.read_disk_file("report.txt"), None, "{what}");
+    }
+}
+
+/// OneDrive gives a file no valid size, and the folder shows it, for its row knows the size of that
+/// very content (#412): it is downloaded by that size, and checked by its hash as any other.
+#[test]
+fn a_file_answered_with_no_size_is_downloaded_by_the_size_its_row_knows_of_the_same_content() {
+    for content in [&b"the content"[..], b""] {
+        let fixture = ItemFixture::new();
+        let shown = fixture.show_cloud_file("report.txt", content);
+        let inner = Arc::new(QueuedSource::default());
+        inner.queue(Ok(QueuedAnswer { size: None, version: Some(version_of(content)), served_from: 0, bytes: content.to_vec() }));
+        let (downloader, _) = make_downloader_from(&fixture, Arc::clone(&inner) as Arc<dyn ContentSource>);
+        assert_eq!(hear(ask(&downloader, &shown, DownloadAsker::Read)), Ok(()));
+        assert_eq!(fixture.read_disk_file("report.txt").as_deref(), Some(content));
+    }
+
+    // A stream that breaks is gone on with, and bytes that are not the content are refused.
+    let fixture = ItemFixture::new();
+    let shown = fixture.show_cloud_file("report.txt", b"the content");
+    let inner = Arc::new(QueuedSource::default());
+    let sizeless = |served_from: u64, bytes: &[u8]| Ok(QueuedAnswer { size: None, version: Some(version_of(b"the content")), served_from, bytes: bytes.to_vec() });
+    for _ in 0..2 {
+        inner.queue(sizeless(0, b"THE CONTENT"));
+    }
+    inner.queue(sizeless(0, b"the c"));
+    inner.queue(sizeless(5, b"ontent"));
+    let (downloader, _) = make_downloader_from(&fixture, Arc::clone(&inner) as Arc<dyn ContentSource>);
+    assert_eq!(hear(ask(&downloader, &shown, DownloadAsker::Read)), Err(libc::EIO), "not the content, twice");
     assert_eq!(fixture.read_disk_file("report.txt"), None);
+    assert_eq!(hear(ask(&downloader, &shown, DownloadAsker::Read)), Ok(()));
+    assert_eq!(fixture.read_disk_file("report.txt").as_deref(), Some(&b"the content"[..]));
 }
 
 #[test]

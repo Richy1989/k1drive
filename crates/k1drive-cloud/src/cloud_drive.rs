@@ -10,6 +10,7 @@
 //! **Tested without the rest:** nothing to test: no function decides here.
 
 use std::ffi::OsStr;
+use std::sync::Weak;
 
 use async_trait::async_trait;
 use url::Url;
@@ -22,6 +23,7 @@ use crate::content_read::{ByteRange, ContentHasher, ContentRead};
 use crate::drive_account::{CloudIdentity, Quota};
 use crate::item_extras::{FileRevision, PushChannel, RevisionId, Thumbnail, ThumbnailSize};
 use crate::item_write::{ItemMove, UploadPartAnswer, UploadSession, UploadTarget, WriteKind, WritePrecondition};
+use crate::known_folders::KnownFolders;
 use crate::name_refusal::NameRefusal;
 use crate::upload_part::UploadPart;
 
@@ -49,6 +51,10 @@ pub trait CloudDrive: Send + Sync {
     async fn read_quota(&self) -> Result<Quota, CloudError>;
 
     // The change feed, and single items.
+    /// Hands over what the folder knows of the drive, before its changes are read: for a service
+    /// that finds them by comparing. Held weakly, for the store closes when the folder stops. A
+    /// service with a feed of its own needs none.
+    fn compare_with(&self, _known: Weak<dyn KnownFolders>) {}
     async fn read_changes(&self, from: &ChangeFeedFrom) -> Result<ChangePage, CloudError>;
     async fn read_item(&self, item: &CloudItemId) -> Result<CloudItemState, CloudError>;
     /// The item under `name` in `parent`, `None` where there is none.

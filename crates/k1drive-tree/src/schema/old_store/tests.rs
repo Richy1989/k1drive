@@ -23,7 +23,8 @@ const UNDO_36: &str = "DROP INDEX items_web_links; DROP TRIGGER items_parent_dir
         BEGIN SELECT RAISE(ABORT, 'items: a row''s parent is the row of a directory'); END;";
 
 /// What makes a store of this build one of version 36.
-const UNDO_36_NEXTCLOUD_1: &str = "DROP TRIGGER listed_folders_item_gone; DROP TRIGGER listed_folders_cloud_gone; DROP TABLE listed_folders;";
+const UNDO_36_NEXTCLOUD_1: &str = "DROP TRIGGER listed_folders_item_gone; DROP TRIGGER listed_folders_cloud_gone;
+    DROP TRIGGER listed_folders_item_left; DROP TRIGGER listed_folders_item_confirmed; DROP INDEX items_cloud_directories; DROP TABLE listed_folders;";
 
 /// The store at `path` says it is of `version` from now on.
 fn set_stored_version(path: &Path, version: &str) {

@@ -130,6 +130,7 @@ pub use item_reader::{ItemCounts, ItemNotShown, ItemReader, ItemsNeverShown, Pin
 pub(crate) use item_reader::NOT_PLACED;
 pub(crate) use own_upload_content::schema as own_upload_contents_schema;
 pub(crate) use listed_folders::schema as listed_folders_schema;
+pub use listed_folders::RowsOfStore;
 pub(crate) use thumbnail_marks::{schema as thumbnail_marks_schema, HAS_THUMBNAIL_TYPE};
 pub use thumbnail_marks::{ThumbnailCandidate, ThumbnailMark};
 pub use cloud_versions::{ConfirmedCloudVersion, ListedChangeOutcome, ListedChangeRefusal, ListedPageOutcome, ListingId, ListingKind, ListingUnderWay};

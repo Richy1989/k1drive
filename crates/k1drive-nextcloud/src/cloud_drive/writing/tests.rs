@@ -1,9 +1,10 @@
 use std::sync::Arc;
 
 use bytes::Bytes;
-use k1drive_cloud::{ChangeFeedFrom, ChangePageEnd, CloudChange, CloudDrive, ContentTag, ItemTag, UploadContent};
+use k1drive_cloud::{CloudChange, CloudDrive, ContentTag, ItemTag, UploadContent};
 
 use super::*;
+use crate::cloud_drive::tests::Rows;
 use crate::fake_nextcloud::FakeNextcloud;
 
 async fn filled() -> (FakeNextcloud, NextcloudDrive) {
@@ -15,14 +16,6 @@ async fn filled() -> (FakeNextcloud, NextcloudDrive) {
     });
     let drive = NextcloudDrive::new(fake.client());
     (fake, drive)
-}
-
-/// Reads all that changed, as the folder does every minute.
-async fn list(drive: &NextcloudDrive) {
-    let mut from = ChangeFeedFrom::Beginning;
-    while let ChangePageEnd::NextPage(next) = drive.read_changes(&from).await.unwrap().end {
-        from = ChangeFeedFrom::Cursor(next);
-    }
 }
 
 fn id(fake: &FakeNextcloud, path: &str) -> CloudItemId {
@@ -347,7 +340,7 @@ async fn a_folder_is_removed_only_with_what_was_listed_in_it() {
     let a = id(&fake, "a");
     // Never listed, and not empty.
     assert!(matches!(drive.remove_directory(&a).await, Err(CloudError::ItemChanged)));
-    list(&drive).await;
+    let mut rows = Rows::of(&drive).await;
     fake.change(|files| {
         files.folder("a/deep");
         files.file("a/deep/new", "theirs");
@@ -360,7 +353,7 @@ async fn a_folder_is_removed_only_with_what_was_listed_in_it() {
         assert!(matches!(removed, Err(CloudError::ItemChanged)));
     }
     assert_eq!(fake.change(|files| files.text("a/deep/new")).unwrap(), "theirs");
-    list(&drive).await;
+    rows.list(&drive).await;
     drive.remove_directory(&a).await.unwrap();
     assert_eq!(fake.change(|files| files.text("a/one")), None);
     // One made just now was not listed, and is empty.
@@ -371,7 +364,7 @@ async fn a_folder_is_removed_only_with_what_was_listed_in_it() {
 #[tokio::test]
 async fn the_root_is_never_removed_or_moved() {
     let (fake, drive) = filled().await;
-    list(&drive).await;
+    let _rows = Rows::of(&drive).await;
     let root = id(&fake, "");
     let precondition = known(&fake, &drive, "").await;
     assert!(matches!(drive.remove_directory(&root).await, Err(CloudError::Failed(_))));
@@ -381,66 +374,13 @@ async fn the_root_is_never_removed_or_moved() {
     assert_eq!(fake.change(|files| files.text("a/one")).unwrap(), "known");
 }
 
-/// What a read of the changes from `from` tells, and where the next one goes on.
-async fn changes(drive: &NextcloudDrive, mut from: ChangeFeedFrom) -> (Vec<CloudChange>, ChangeFeedFrom) {
-    let mut told = Vec::new();
-    loop {
-        let page = drive.read_changes(&from).await.unwrap();
-        told.extend(page.changes);
-        match page.end {
-            ChangePageEnd::NextPage(next) => from = ChangeFeedFrom::Cursor(next),
-            ChangePageEnd::UpToDate(next) => return (told, ChangeFeedFrom::Cursor(next)),
-        }
-    }
-}
-
-#[tokio::test]
-async fn an_item_written_here_and_deleted_at_the_server_before_a_listing_is_gone() {
-    let (fake, drive) = filled().await;
-    let (_, from) = changes(&drive, ChangeFeedFrom::Beginning).await;
-    let file = send(&drive, &new_file(&fake, "a", "new"), &Bytes::from("new")).await.unwrap().item.item_id;
-    let empty = drive.send_empty_file(&new_file(&fake, "a", "empty"), 1_700_000_000).await.unwrap().item.item_id;
-    let folder = drive.make_directory(&id(&fake, "b"), "folder", None).await.unwrap().item.item_id;
-    let inside = send(&drive, &new_file(&fake, "b/folder", "inside"), &Bytes::from("in")).await.unwrap().item.item_id;
-    fake.change(|files| {
-        files.remove("a/new");
-        files.remove("a/empty");
-        files.remove("b/folder");
-    });
-    let (told, from) = changes(&drive, from).await;
-    for id in [file, empty, folder, inside] {
-        assert!(told.contains(&CloudChange::Removed(id.clone())), "{id:?} is not said to be gone: {told:?}");
-    }
-    assert_eq!(changes(&drive, from).await.0, []);
-}
-
-#[tokio::test]
-async fn an_item_read_alone_and_deleted_before_a_listing_is_gone() {
-    let (fake, drive) = filled().await;
-    let (_, from) = changes(&drive, ChangeFeedFrom::Beginning).await;
-    // As after an upload whose answer was lost.
-    fake.change(|files| files.file("a/new", "new"));
-    let new = drive.read_child(&id(&fake, "a"), "new").await.unwrap().unwrap().item.item_id;
-    fake.change(|files| files.file("b/other", "other"));
-    let other = drive.read_item(&id(&fake, "b/other")).await.unwrap().item.item_id;
-    fake.change(|files| {
-        files.remove("a/new");
-        files.remove("b/other");
-    });
-    let (told, _) = changes(&drive, from).await;
-    for id in [new, other] {
-        assert!(told.contains(&CloudChange::Removed(id.clone())), "{id:?} is not said to be gone: {told:?}");
-    }
-}
-
 #[tokio::test]
 async fn an_item_written_here_is_told_by_the_next_listing() {
     let (fake, drive) = filled().await;
-    let (_, from) = changes(&drive, ChangeFeedFrom::Beginning).await;
+    let mut rows = Rows::of(&drive).await;
     let state = send(&drive, &new_file(&fake, "a", "new"), &Bytes::from("new")).await.unwrap();
     // The step may have ended before the store had the answer.
-    let (told, from) = changes(&drive, from).await;
-    assert!(told.iter().any(|change| matches!(change, CloudChange::Present(told) if told.item == state.item)), "{told:?}");
-    assert!(!told.iter().any(|change| matches!(change, CloudChange::Removed(_))), "{told:?}");
-    assert_eq!(changes(&drive, from).await.0, []);
+    let told = rows.list(&drive).await;
+    assert!(matches!(&told[..], [CloudChange::Present(told)] if told.item == state.item), "{told:?}");
+    assert_eq!(rows.list(&drive).await, []);
 }

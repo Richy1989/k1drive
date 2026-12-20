@@ -1,4 +1,7 @@
-use k1drive_cloud::{ChangePageEnd, CloudItemKind};
+use std::sync::Arc;
+
+use k1drive_cloud::{ChangeCursor, ChangePageEnd, CloudChange, CloudItemKind};
+use k1drive_tree::{RowsOfStore, Store, TreeStore};
 use tokio::io::AsyncReadExt;
 
 use super::*;
@@ -15,11 +18,45 @@ async fn filled() -> (FakeNextcloud, NextcloudDrive) {
     (fake, drive)
 }
 
-/// Reads the whole drive, as the folder does before anything is asked of an item.
-async fn list(drive: &NextcloudDrive) {
-    let mut from = ChangeFeedFrom::Beginning;
-    while let ChangePageEnd::NextPage(next) = drive.read_changes(&from).await.unwrap().end {
-        from = ChangeFeedFrom::Cursor(next);
+/// The rows of a folder that shows a drive, and where its next listing goes on. What the drive is
+/// compared with goes with them.
+pub(super) struct Rows {
+    store: Store,
+    _known: Arc<dyn KnownFolders>,
+    cursor: Option<ChangeCursor>,
+}
+
+impl Rows {
+    /// The rows of a folder of `drive`, which was listed.
+    pub(super) async fn of(drive: &NextcloudDrive) -> Self {
+        let store = Store::new(TreeStore::in_memory().unwrap());
+        let id = drive.read_drive_id().await.unwrap();
+        store.call(move |store| store.set_drive_id(id.as_str())).await.unwrap();
+        let known: Arc<dyn KnownFolders> = Arc::new(RowsOfStore::new(store.clone()));
+        drive.compare_with(Arc::downgrade(&known));
+        let mut rows = Self { store, _known: known, cursor: None };
+        rows.list(drive).await;
+        rows
+    }
+
+    /// One listing, as the folder does every minute; what it told of items.
+    pub(super) async fn list(&mut self, drive: &NextcloudDrive) -> Vec<CloudChange> {
+        let (is_full, mut from) = (self.cursor.is_none(), self.cursor.clone().map_or(ChangeFeedFrom::Beginning, ChangeFeedFrom::Cursor));
+        let listing = self.store.call(move |store| if is_full { store.item_store().begin_full_listing() } else { store.item_store().begin_delta_listing() }).await.unwrap();
+        let mut told = Vec::new();
+        loop {
+            let page = drive.read_changes(&from).await.unwrap();
+            told.extend(page.changes.iter().filter(|change| !matches!(change, CloudChange::Listed { .. })).cloned());
+            let end = page.end.clone();
+            self.store.call(move |store| store.item_store().write_listed_changes(listing.id, &page.changes, listing.began_at_count, &page.end)).await.unwrap();
+            match end {
+                ChangePageEnd::NextPage(next) => from = ChangeFeedFrom::Cursor(next),
+                ChangePageEnd::UpToDate(next) => {
+                    self.cursor = Some(next);
+                    return told;
+                }
+            }
+        }
     }
 }
 
@@ -52,7 +89,7 @@ async fn an_item_is_found_by_its_id_wherever_it_moved() {
     let one = id(&fake, "a/one");
     // Before anything was listed, then where it was listed, then where it moved since.
     assert_eq!(drive.read_item(&one).await.unwrap().name, "one");
-    list(&drive).await;
+    let _rows = Rows::of(&drive).await;
     assert_eq!(drive.read_item(&one).await.unwrap().parent.unwrap().item_id, id(&fake, "a"));
     fake.change(|files| files.rename("a/one", "b/new name"));
     let moved = drive.read_item(&one).await.unwrap();
@@ -66,7 +103,7 @@ async fn an_item_is_found_by_its_id_wherever_it_moved() {
 #[tokio::test]
 async fn another_item_at_the_path_is_not_taken_for_the_one_asked_for() {
     let (fake, drive) = filled().await;
-    list(&drive).await;
+    let _rows = Rows::of(&drive).await;
     let one = id(&fake, "a/one");
     assert_eq!(text(drive.read_content_range(&one, ByteRange::WHOLE).await.unwrap()).await, "0123456789");
     fake.change(|files| {
@@ -114,7 +151,7 @@ async fn a_content_is_read_with_what_tells_it() {
 #[tokio::test]
 async fn pieces_of_a_file_are_read_from_where_it_is_now() {
     let (fake, drive) = filled().await;
-    list(&drive).await;
+    let _rows = Rows::of(&drive).await;
     let one = id(&fake, "a/one");
     let piece = |from, end| ByteRange { from, end: Some(end) };
     assert_eq!(text(drive.read_content_range(&one, piece(0, 2)).await.unwrap()).await, "01");

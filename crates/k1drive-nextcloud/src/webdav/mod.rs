@@ -20,6 +20,7 @@
 pub mod multistatus;
 pub(crate) mod writes;
 
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -187,22 +188,36 @@ impl WebDavClient {
 
     /// Where the item `id` is now; `None` where the person has none of that id.
     pub async fn find_path(&self, id: &str) -> Result<Option<String>, CloudError> {
+        Ok(self.find_paths(&[id]).await?.remove(id))
+    }
+
+    /// Where each of `ids` is now, in one request; one the person has none of is left out. Of an item
+    /// that is in two places, one.
+    pub async fn find_paths(&self, ids: &[&str]) -> Result<HashMap<String, String>, CloudError> {
         // An id is a number: anything else is none of the server's, and stays out of the request.
-        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
-            return Ok(None);
-        }
+        let is_number = |id: &&&str| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit());
+        let asked: Vec<String> = ids.iter().filter(is_number).map(|id| format!("<d:eq><d:prop><oc:fileid/></d:prop><d:literal>{id}</d:literal></d:eq>")).collect();
+        let condition = match &asked[..] {
+            [] => return Ok(HashMap::new()),
+            [one] => one.clone(),
+            several => format!("<d:or>{}</d:or>", several.concat()),
+        };
         let user = self.user_id().await?;
         let root = decoded_path(&self.file_url("").await?).unwrap_or_default();
         let url = self.server.under(["remote.php", "dav", ""]);
         let user_url = self.server.under([user.as_str()]);
         let escaped_user = user_url.path().rsplit('/').next().unwrap_or_default();
         let body = format!(
-            r#"<?xml version="1.0"?><d:searchrequest {NAMESPACES}><d:basicsearch><d:select>{PROPERTIES}</d:select><d:from><d:scope><d:href>/files/{}</d:href><d:depth>infinity</d:depth></d:scope></d:from><d:where><d:eq><d:prop><oc:fileid/></d:prop><d:literal>{id}</d:literal></d:eq></d:where><d:orderby/></d:basicsearch></d:searchrequest>"#,
+            r#"<?xml version="1.0"?><d:searchrequest {NAMESPACES}><d:basicsearch><d:select>{PROPERTIES}</d:select><d:from><d:scope><d:href>/files/{}</d:href><d:depth>infinity</d:depth></d:scope></d:from><d:where>{condition}</d:where><d:orderby/></d:basicsearch></d:searchrequest>"#,
             escape_xml(escaped_user),
         );
         let entries = self.read_entries(ANSWER_TIMEOUT, &url, method("SEARCH"), None, body).await?;
-        let found = entries.into_iter().find(|entry| entry.id == id);
-        Ok(found.and_then(|entry| entry.path.strip_prefix(&root).map(|path| path.trim_start_matches('/').to_owned())))
+        let asked: HashSet<&str> = ids.iter().copied().collect();
+        Ok(entries
+            .into_iter()
+            .filter(|entry| asked.contains(entry.id.as_str()))
+            .filter_map(|entry| Some((entry.id, entry.path.strip_prefix(&root)?.trim_start_matches('/').to_owned())))
+            .collect())
     }
 
     /// The bytes of the file at `path` from `from` up to `end` (not included), or to its end.

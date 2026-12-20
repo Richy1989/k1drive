@@ -137,8 +137,8 @@ pub(crate) fn columns_of_35(table: &str) -> String {
 ///   `thumbnail_marks_item_gone` that takes it with the item's row ([`crate::item_store`]'s
 ///   `thumbnail_marks`, which has its schema).
 /// - `listed_folders`: the directories of the cloud the rows hold as they were listed, with the tag
-///   each had then, by local item id, and the triggers `listed_folders_item_gone` and
-///   `listed_folders_cloud_gone` that take a row of it ([`crate::item_store`]'s `listed_folders`,
+///   each had then, by local item id, the triggers `listed_folders_…` that take a row of it, and the index
+///   `items_cloud_directories` ([`crate::item_store`]'s `listed_folders`,
 ///   which has its schema).
 /// - `pins`: the items that carry a mark of their own, by the cloud item id
 ///   ([`crate::item_store`]'s `item_pins`): a pin (`is_kept` 1), or an exception from the

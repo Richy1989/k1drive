@@ -119,7 +119,7 @@ impl PartialEq<String> for DriveId {
 }
 
 /// The id the service has for an item within its drive, as the service gave it.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct CloudItemId(String);
 
 impl CloudItemId {

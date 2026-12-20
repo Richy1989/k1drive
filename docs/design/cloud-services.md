@@ -145,6 +145,9 @@ pub trait CloudDrive: Send + Sync {
     async fn read_quota(&self) -> Result<Quota, CloudError>;
 
     // The change feed, and single items.
+    /// Hands over what the folder's rows know of the drive, for a service without a feed of
+    /// changes, which finds them by comparing (Nextcloud); held weakly. Nothing elsewhere.
+    fn compare_with(&self, known: Weak<dyn KnownFolders>) {}
     async fn read_changes(&self, from: &ChangeFeedFrom) -> Result<ChangePage, CloudError>;
     async fn read_item(&self, item: &CloudItemId) -> Result<CloudItemState, CloudError>;
     async fn read_child(&self, parent: &CloudItemId, name: &str) -> Result<Option<CloudItemState>, CloudError>;

@@ -391,7 +391,7 @@ pub(crate) fn write_listed_changes(tx: &Transaction<'_>, listing: ListingId, cha
             CloudChange::Root(_) | CloudChange::Present(_) | CloudChange::Removed(_) => continue,
         };
         if let Some(row) = find_row(folder.as_str())? {
-            set_listed_tag(tx, &row, tag)?;
+            set_listed_tag(tx, &row, tag, fetch_began_at_count)?;
         }
     }
 

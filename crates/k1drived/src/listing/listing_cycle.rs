@@ -74,8 +74,8 @@
 
 use std::sync::Arc;
 
-use k1drive_cloud::{ChangeFeedFrom, CloudDrive, CloudError};
-use k1drive_tree::{ChangePageEnd, CloudChange, CloudItemId, CloudItemState, ListedChangeOutcome, ListedPageOutcome, ListingId, ListingKind, ListingUnderWay, Store, TreeError};
+use k1drive_cloud::{ChangeFeedFrom, CloudDrive, CloudError, KnownFolders};
+use k1drive_tree::{ChangePageEnd, CloudChange, CloudItemId, CloudItemState, ListedChangeOutcome, ListedPageOutcome, ListingId, ListingKind, ListingUnderWay, RowsOfStore, Store, TreeError};
 use tokio_util::sync::CancellationToken;
 
 use crate::listing::folder_placement::place_in_folder;
@@ -198,6 +198,9 @@ pub(crate) struct ListingCycleReport {
 pub(crate) struct ListingCycle {
     drive: Arc<dyn CloudDrive>,
     store: Store,
+    /// What the rows know of the drive, for a service that finds its changes by comparing: the drive
+    /// holds it weakly, so that the store closes when the cycle has ended.
+    _known: Arc<dyn KnownFolders>,
     sync_plan_wake: Arc<SyncPlanWake>,
     state: SyncStateHandle,
     /// The account's drive as `config.toml` keeps it; `None` in tests.
@@ -228,7 +231,9 @@ impl ListingCycle {
     /// given to its poller (`listing_poller::ListingPoller::start`).
     pub fn new(setup: ListingCycleSetup) -> Arc<Self> {
         let ListingCycleSetup { drive, store, sync_plan_wake, state, drive_record, neighbours, report, after_listing } = setup;
-        Arc::new(ListingCycle { drive, store, sync_plan_wake, state, drive_record, neighbours, report, after_listing, turn: tokio::sync::Mutex::new(()) })
+        let known: Arc<dyn KnownFolders> = Arc::new(RowsOfStore::new(store.clone()));
+        drive.compare_with(Arc::downgrade(&known));
+        Arc::new(ListingCycle { drive, store, _known: known, sync_plan_wake, state, drive_record, neighbours, report, after_listing, turn: tokio::sync::Mutex::new(()) })
     }
 
     /// The account's drive, for the live task the poller starts beside the cycle.

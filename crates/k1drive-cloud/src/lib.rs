@@ -10,6 +10,7 @@
 //! - [`cloud_drive`]: the interface.
 //! - [`cloud_item`]: an item's identity, state, content, tags and placement.
 //! - [`change_feed`]: the drive's feed of changes.
+//! - [`known_folders`]: what the folder knows of the drive, for a service without such a feed.
 //! - [`content_read`]: a read of bytes, and the hash of a content.
 //! - [`item_write`]: what a write carries and answers.
 //! - [`upload_part`]: a part of an upload, read from its content while it is sent.
@@ -35,6 +36,7 @@ pub mod content_read;
 pub mod drive_account;
 pub mod item_extras;
 pub mod item_write;
+pub mod known_folders;
 pub mod name_refusal;
 pub mod reachability;
 pub mod timestamps;
@@ -52,6 +54,7 @@ pub use content_read::{ByteRange, ContentHasher, ContentRead};
 pub use drive_account::{AccountKind, CloudIdentity, Quota, QuotaState};
 pub use item_extras::{FileRevision, PushChannel, PushHeard, RevisionId, Thumbnail, ThumbnailSize};
 pub use item_write::{ItemMove, UploadPartAnswer, UploadProgress, UploadSession, UploadTarget, WriteGuard, WriteKind, WritePrecondition};
+pub use known_folders::{KnownChild, KnownFolder, KnownFolders, KnownRoot, LeftOut};
 pub use name_refusal::NameRefusal;
 pub use upload_part::{ContentNotRead, UploadContent, UploadPart};
 

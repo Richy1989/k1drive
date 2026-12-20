@@ -1,89 +1,104 @@
-use std::collections::BTreeMap;
-
-use k1drive_cloud::CloudItemState;
+use k1drive_tree::{Item, ListingId, RowsOfStore, Store, TreeStore};
 use wiremock::ResponseTemplate;
 
 use super::*;
 use crate::fake_nextcloud::FakeNextcloud;
 
-/// The feed's reader, with the items it was told of: what the store would hold.
+const DRIVE: &str = "d/me";
+
+/// The feed's reader, over the rows of a store as the folder has them.
 struct Reader {
     feed: ChangeFeed,
     client: WebDavClient,
-    items: BTreeMap<String, CloudItemState>,
+    store: Store,
+    known: Arc<dyn KnownFolders>,
     cursor: Option<ChangeCursor>,
 }
 
 impl Reader {
+    /// One that read nothing yet.
+    async fn new(fake: &FakeNextcloud) -> Self {
+        let store = Store::new(TreeStore::in_memory().unwrap());
+        store.call(|store| store.set_drive_id(DRIVE)).await.unwrap();
+        let known: Arc<dyn KnownFolders> = Arc::new(RowsOfStore::new(store.clone()));
+        let mut reader = Self { feed: ChangeFeed::default(), client: fake.client(), store, known, cursor: None };
+        reader.start_again();
+        reader
+    }
+
     async fn of(fake: &FakeNextcloud) -> Self {
-        let mut reader = Self { feed: ChangeFeed::default(), client: fake.client(), items: BTreeMap::new(), cursor: None };
+        let mut reader = Self::new(fake).await;
         reader.read().await.unwrap();
         reader
     }
 
-    async fn page(&self, from: &ChangeFeedFrom) -> Result<ChangePage, CloudError> {
-        self.feed.read(&self.client, &DriveId::new("d/me").unwrap(), from).await
+    /// As after a restart: nothing is kept but the store.
+    fn start_again(&mut self) {
+        self.feed = ChangeFeed::default();
+        self.feed.compare_with(Arc::downgrade(&self.known));
     }
 
-    /// One whole read, from the beginning or from the last cursor; the pages it took. As the
-    /// store does, a full read takes what it was not told of for gone, and the cursor is kept only
-    /// at the end.
+    async fn page(&self, from: &ChangeFeedFrom) -> Result<ChangePage, CloudError> {
+        self.feed.read(&self.client, &DriveId::new(DRIVE).unwrap(), from).await
+    }
+
+    async fn begin(&self) -> (ListingId, ChangeFeedFrom) {
+        let (is_full, from) = (self.cursor.is_none(), self.cursor.clone().map_or(ChangeFeedFrom::Beginning, ChangeFeedFrom::Cursor));
+        let listing = self.store.call(move |store| if is_full { store.item_store().begin_full_listing() } else { store.item_store().begin_delta_listing() }).await.unwrap();
+        (listing.id, from)
+    }
+
+    /// The next page from `from`, written as the listing cycle writes it.
+    async fn read_page(&self, listing: ListingId, from: &ChangeFeedFrom) -> Result<ChangePage, CloudError> {
+        let count = self.store.call(|store| store.item_store().confirmation_count()).await.unwrap();
+        let page = self.page(from).await?;
+        let written = page.clone();
+        let outcome = self.store.call(move |store| store.item_store().write_listed_changes(listing, &written.changes, count, &written.end)).await.unwrap();
+        assert_eq!(outcome.outdated_items, []);
+        Ok(page)
+    }
+
+    /// One whole read, from the beginning or from the last cursor; the pages it took.
     async fn read(&mut self) -> Result<Vec<ChangePage>, CloudError> {
-        let is_full = self.cursor.is_none();
-        let mut from = self.cursor.clone().map_or(ChangeFeedFrom::Beginning, ChangeFeedFrom::Cursor);
-        let (mut pages, mut seen) = (Vec::new(), BTreeSet::new());
+        let (listing, mut from) = self.begin().await;
+        let mut pages = Vec::new();
         loop {
-            let page = self.page(&from).await?;
-            for change in &page.changes {
-                let id = change.item_id().as_str().to_owned();
-                match change {
-                    CloudChange::Root(state) | CloudChange::Present(state) => {
-                        seen.insert(id.clone());
-                        self.items.insert(id, state.clone());
-                    }
-                    CloudChange::Removed(_) => {
-                        self.items.remove(&id);
-                    }
-                    CloudChange::Listed { .. } => {}
-                    CloudChange::Unread(_) => {
-                        let mut below = vec![id];
-                        while let Some(folder) = below.pop() {
-                            let inside = self.items.iter().filter(|(_, state)| state.parent.as_ref().is_some_and(|parent| parent.item_id.as_str() == folder)).map(|(id, _)| id.clone());
-                            below.extend(inside.filter(|id| seen.insert(id.clone())));
-                        }
-                    }
-                }
-            }
+            let page = self.read_page(listing, &from).await?;
             pages.push(page.clone());
             match page.end {
                 ChangePageEnd::NextPage(next) => from = ChangeFeedFrom::Cursor(next),
                 ChangePageEnd::UpToDate(next) => {
                     self.cursor = Some(next);
-                    if is_full {
-                        self.items.retain(|id, _| seen.contains(id));
-                    }
                     return Ok(pages);
                 }
             }
         }
     }
 
-    /// The path of every item told of but the root, by the parents and names it was told with.
-    fn paths(&self) -> Vec<String> {
-        let path = |state: &CloudItemState| {
-            let (mut path, mut at) = (state.name.clone(), state);
-            loop {
-                at = &self.items[at.parent.as_ref().unwrap().item_id.as_str()];
-                if at.parent.is_none() {
-                    return path;
-                }
-                path = format!("{}/{path}", at.name);
-            }
-        };
-        let mut paths: Vec<String> = self.items.values().filter(|state| state.parent.is_some()).map(path).collect();
+    /// What the rows say the cloud has, by the ids.
+    async fn items(&self) -> BTreeMap<String, Item> {
+        let items = self.store.call(|store| store.item_store().list_items()).await.unwrap();
+        items.into_iter().filter(|item| item.cloud.as_ref().is_some_and(|cloud| cloud.place.is_some())).map(|item| (item.cloud_item.as_ref().unwrap().item_id.as_str().to_owned(), item)).collect()
+    }
+
+    /// The path of every item the rows say the cloud has, but the root.
+    async fn paths(&self) -> Vec<String> {
+        let mut paths = Vec::new();
+        for id in self.items().await.keys() {
+            paths.push(self.known.find_path(&CloudItemId::new(id.as_str())).await.unwrap().unwrap().join("/"));
+        }
         paths.sort();
         paths
     }
+}
+
+/// What `pages` tell of items, without which folders are kept as listed.
+fn told(pages: &[ChangePage]) -> Vec<&CloudChange> {
+    pages.iter().flat_map(|page| &page.changes).filter(|change| !matches!(change, CloudChange::Listed { .. })).collect()
+}
+
+fn gone(pages: &[ChangePage]) -> Vec<&str> {
+    told(pages).into_iter().filter(|change| matches!(change, CloudChange::Removed(_))).map(|change| change.item_id().as_str()).collect()
 }
 
 async fn filled() -> FakeNextcloud {
@@ -102,18 +117,17 @@ async fn filled() -> FakeNextcloud {
 #[tokio::test]
 async fn a_full_listing_tells_every_item_after_its_folder() {
     let fake = filled().await;
-    let mut reader = Reader { feed: ChangeFeed::default(), client: fake.client(), items: BTreeMap::new(), cursor: None };
+    let mut reader = Reader::new(&fake).await;
     let pages = reader.read().await.unwrap();
-    assert_eq!(reader.paths(), ["a", "a/deep", "a/deep/one", "b", "b/two", "three"]);
-    let mut told = BTreeSet::new();
-    for change in pages.iter().flat_map(|page| &page.changes) {
+    assert_eq!(reader.paths().await, ["a", "a/deep", "a/deep/one", "b", "b/two", "three"]);
+    let mut named = BTreeSet::new();
+    for change in told(&pages) {
         match change {
-            CloudChange::Present(state) => assert!(told.contains(state.parent.as_ref().unwrap().item_id.as_str()), "{}", state.name),
+            CloudChange::Present(state) => assert!(named.contains(state.parent.as_ref().unwrap().item_id.as_str()), "{}", state.name),
             CloudChange::Root(state) => assert!(state.parent.is_none()),
-            CloudChange::Listed { .. } => continue,
-            CloudChange::Removed(id) | CloudChange::Unread(id) => panic!("{id:?} is said to be gone or unread"),
+            other => panic!("{other:?}"),
         }
-        told.insert(change.item_id().as_str().to_owned());
+        named.insert(change.item_id().as_str().to_owned());
     }
 }
 
@@ -134,10 +148,11 @@ async fn only_the_folders_that_changed_are_listed_again() {
     fake.change(|files| files.file("a/deep/one", "changed"));
     fake.requests().await;
     let pages = reader.read().await.unwrap();
-    let told: Vec<&str> = pages.iter().flat_map(|page| &page.changes).map(|change| change.item_id().as_str()).collect();
+    let told: Vec<&str> = told(&pages).into_iter().map(|change| change.item_id().as_str()).collect();
     assert_eq!(told, [fake.id("a/deep/one")]);
-    assert_eq!(reader.items[&fake.id("a/deep/one")].content.as_ref().unwrap().size, 7);
-    assert!(!fake.requests().await.contains(&"PROPFIND b".to_owned()));
+    assert_eq!(reader.items().await[&fake.id("a/deep/one")].cloud.as_ref().unwrap().content.as_ref().unwrap().size(), 7);
+    // The root alone, the three folders, and the root again.
+    assert_eq!(fake.requests().await, ["PROPFIND ", "PROPFIND ", "PROPFIND a", "PROPFIND a/deep", "PROPFIND "]);
 }
 
 #[tokio::test]
@@ -149,10 +164,10 @@ async fn an_item_moved_is_told_at_its_new_place_and_is_not_gone() {
         let id = fake.id(from);
         fake.change(|files| files.rename(from, to));
         let pages = reader.read().await.unwrap();
-        assert!(pages.iter().flat_map(|page| &page.changes).all(|change| !matches!(change, CloudChange::Removed(_))));
+        assert!(gone(&pages).is_empty());
         assert_eq!(fake.id(to), id);
-        assert!(reader.paths().contains(&format!("{to}/one")), "{:?}", reader.paths());
-        assert!(!reader.paths().contains(&from.to_owned()));
+        assert!(reader.paths().await.contains(&format!("{to}/one")), "{:?}", reader.paths().await);
+        assert!(!reader.paths().await.contains(&from.to_owned()));
     }
 }
 
@@ -169,7 +184,7 @@ async fn an_item_moved_while_the_drive_is_listed_is_not_missed() {
         }
     });
     let reader = Reader::of(&fake).await;
-    assert_eq!(reader.paths(), ["a", "a/two", "b", "b/deep", "b/deep/one", "three"]);
+    assert_eq!(reader.paths().await, ["a", "a/two", "b", "b/deep", "b/deep/one", "three"]);
 }
 
 /// While many files are uploaded the root's tag moves at every request. What is gone is told once
@@ -191,15 +206,15 @@ async fn a_drive_that_never_rests_tells_what_is_new_and_nothing_gone() {
     });
     for _ in 0..3 {
         let pages = reader.read().await.unwrap();
-        assert!(pages.iter().flat_map(|page| &page.changes).all(|change| !matches!(change, CloudChange::Removed(_))));
+        assert!(gone(&pages).is_empty());
     }
-    assert_eq!(reader.paths(), ["a", "a/deep", "a/deep/one", "a/new", "a/two", "b", "busy", "three"]);
-    let mut other = Reader { feed: ChangeFeed::default(), client: fake.client(), items: BTreeMap::new(), cursor: None };
+    assert_eq!(reader.paths().await, ["a", "a/deep", "a/deep/one", "a/new", "a/two", "b", "busy", "three"]);
+    let mut other = Reader::new(&fake).await;
     assert!(matches!(other.read().await, Err(CloudError::Transient(_))));
     fake.on_request(|_, _, _| {});
     reader.read().await.unwrap();
-    assert_eq!(reader.paths(), ["a", "a/deep", "a/deep/one", "a/new", "a/two", "b", "busy"]);
-    assert!(reader.items.contains_key(&moved));
+    assert_eq!(reader.paths().await, ["a", "a/deep", "a/deep/one", "a/new", "a/two", "b", "busy"]);
+    assert!(reader.items().await.contains_key(&moved));
 }
 
 #[tokio::test]
@@ -213,36 +228,35 @@ async fn a_folder_not_found_once_is_looked_for_again() {
         files.fail_with(refuses.then(|| ResponseTemplate::new(404)));
     });
     let reader = Reader::of(&fake).await;
-    assert_eq!(reader.paths(), ["a", "a/deep", "a/deep/one", "b", "b/two", "three"]);
+    assert_eq!(reader.paths().await, ["a", "a/deep", "a/deep/one", "b", "b/two", "three"]);
 }
 
 #[tokio::test]
 async fn an_item_deleted_is_gone_with_all_that_was_in_it() {
     let fake = filled().await;
     let mut reader = Reader::of(&fake).await;
-    let ids = [fake.id("a/deep/one"), fake.id("a/deep"), fake.id("a")];
+    let a = fake.id("a");
     fake.change(|files| files.remove("a"));
     let pages = reader.read().await.unwrap();
-    let gone: Vec<&str> = pages.iter().flat_map(|page| &page.changes).map(|change| change.item_id().as_str()).collect();
-    assert_eq!(gone, ids);
-    assert_eq!(reader.paths(), ["b", "b/two", "three"]);
+    assert_eq!(gone(&pages), [a], "the store takes what is below it");
+    assert_eq!(reader.paths().await, ["b", "b/two", "three"]);
 }
 
 #[tokio::test]
 async fn a_server_that_fails_makes_nothing_gone() {
     let fake = filled().await;
     let mut reader = Reader::of(&fake).await;
-    let before = reader.paths();
+    let before = reader.paths().await;
     fake.change(|files| files.file("b/new", "n"));
     let empty = r#"<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"/>"#;
     for failing in [ResponseTemplate::new(503), ResponseTemplate::new(404), ResponseTemplate::new(403), ResponseTemplate::new(200), ResponseTemplate::new(207).set_body_string(empty)] {
         fake.change(|files| files.fail_with(Some(failing)));
         assert!(reader.read().await.is_err());
-        assert_eq!(reader.paths(), before);
+        assert_eq!(reader.paths().await, before);
     }
     fake.change(|files| files.fail_with(None));
     reader.read().await.unwrap();
-    assert_eq!(reader.paths(), ["a", "a/deep", "a/deep/one", "b", "b/new", "b/two", "three"]);
+    assert_eq!(reader.paths().await, ["a", "a/deep", "a/deep/one", "b", "b/new", "b/two", "three"]);
 }
 
 /// The folder keeps what it had, changes elsewhere arrive, and the folder is asked for again though
@@ -259,13 +273,13 @@ async fn a_folder_the_server_refuses_to_list_stops_nothing_else() {
         files.remove("three");
     });
     reader.read().await.unwrap();
-    assert_eq!(reader.paths(), ["a", "a/deep", "a/deep/one", "b", "b/new", "b/two"]);
+    assert_eq!(reader.paths().await, ["a", "a/deep", "a/deep/one", "b", "b/new", "b/two"]);
     fake.change(|files| files.rename("b", "c"));
     reader.read().await.unwrap();
-    assert_eq!(reader.paths(), ["a", "a/deep", "a/deep/one", "c", "c/new", "c/two"]);
+    assert_eq!(reader.paths().await, ["a", "a/deep", "a/deep/one", "c", "c/new", "c/two"]);
     fake.change(|files| files.refuse_to_list(None));
     reader.read().await.unwrap();
-    assert_eq!(reader.paths(), ["a", "a/deep", "a/new", "c", "c/new", "c/two"]);
+    assert_eq!(reader.paths().await, ["a", "a/deep", "a/new", "c", "c/new", "c/two"]);
     // Refused, and then deleted.
     fake.change(|files| {
         files.refuse_to_list(Some("a"));
@@ -274,7 +288,7 @@ async fn a_folder_the_server_refuses_to_list_stops_nothing_else() {
     reader.read().await.unwrap();
     fake.change(|files| files.remove("a"));
     reader.read().await.unwrap();
-    assert_eq!(reader.paths(), ["c", "c/new", "c/two"]);
+    assert_eq!(reader.paths().await, ["c", "c/new", "c/two"]);
 }
 
 /// A drive whose root is refused is not one with nothing in it.
@@ -282,20 +296,20 @@ async fn a_folder_the_server_refuses_to_list_stops_nothing_else() {
 async fn a_refused_root_fails_the_read() {
     let fake = filled().await;
     let mut reader = Reader::of(&fake).await;
-    let before = reader.paths();
+    let before = reader.paths().await;
     fake.change(|files| {
         files.refuse_to_list(Some(""));
         files.file("new", "n");
     });
     assert!(matches!(reader.read().await, Err(CloudError::Forbidden)));
-    reader.feed = ChangeFeed::default();
+    reader.start_again();
     reader.cursor = None;
     assert!(matches!(reader.read().await, Err(CloudError::Forbidden)));
-    assert_eq!(reader.paths(), before);
+    assert_eq!(reader.paths().await, before);
 }
 
-/// After a restart nothing is known of what was in the folder: it is unread, not gone, and what
-/// went from it meanwhile is found when it can be listed.
+/// What is in the folder is unread, not gone, and what went from it meanwhile is found when it can
+/// be listed, over restarts too.
 #[tokio::test]
 async fn a_folder_refused_in_a_full_listing_is_unread_until_it_can_be_listed() {
     let fake = filled().await;
@@ -305,89 +319,219 @@ async fn a_folder_refused_in_a_full_listing_is_unread_until_it_can_be_listed() {
         files.remove("a/deep/one");
         files.remove("three");
     });
-    reader.feed = ChangeFeed::default();
-    assert!(matches!(reader.read().await, Err(CloudError::ChangeFeedExpired)));
     reader.cursor = None;
-    reader.read().await.unwrap();
-    assert_eq!(reader.paths(), ["a", "a/deep", "a/deep/one", "b", "b/two"]);
+    let pages = reader.read().await.unwrap();
+    assert!(told(&pages).contains(&&CloudChange::Unread(CloudItemId::new(fake.id("a")))));
+    assert_eq!(reader.paths().await, ["a", "a/deep", "a/deep/one", "b", "b/two"]);
+    reader.start_again();
     fake.change(|files| files.file("b/new", "n"));
     reader.read().await.unwrap();
-    assert_eq!(reader.paths(), ["a", "a/deep", "a/deep/one", "b", "b/new", "b/two"]);
+    assert_eq!(reader.paths().await, ["a", "a/deep", "a/deep/one", "b", "b/new", "b/two"]);
     fake.change(|files| files.refuse_to_list(None));
-    assert!(matches!(reader.read().await, Err(CloudError::ChangeFeedExpired)));
-    reader.cursor = None;
     reader.read().await.unwrap();
-    assert_eq!(reader.paths(), ["a", "a/deep", "b", "b/new", "b/two"]);
+    assert_eq!(reader.paths().await, ["a", "a/deep", "b", "b/new", "b/two"]);
 }
 
 /// A removal of a folder is held to this: it would take what nobody here has seen.
 #[tokio::test]
 async fn a_folder_is_not_known_whole_while_one_below_it_is_refused() {
+    async fn tag(reader: &Reader, id: &str) -> Option<ItemTag> {
+        reader.feed.listed_tag_of(&CloudItemId::new(id)).await.unwrap()
+    }
     let fake = filled().await;
     let mut reader = Reader::of(&fake).await;
     let (a, deep, b) = (fake.id("a"), fake.id("a/deep"), fake.id("b"));
-    assert!(reader.feed.listed_tag_of(&a).is_some());
+    assert!(tag(&reader, &a).await.is_some());
     fake.change(|files| {
         files.refuse_to_list(Some("a/deep"));
         files.file("a/deep/new", "n");
     });
     reader.read().await.unwrap();
-    assert_eq!((reader.feed.listed_tag_of(&a), reader.feed.listed_tag_of(&deep)), (None, None));
-    assert!(reader.feed.listed_tag_of(&b).is_some());
+    assert_eq!((tag(&reader, &a).await, tag(&reader, &deep).await), (None, None));
+    assert!(tag(&reader, &b).await.is_some());
 }
 
+/// However many pages were read and written, or read and lost, before a restart: the next read ends
+/// with what the drive has.
 #[tokio::test]
 async fn a_read_of_changes_cut_short_is_told_again_from_where_it_began() {
-    let fake = filled().await;
-    let reader = Reader::of(&fake).await;
-    let began = ChangeFeedFrom::Cursor(reader.cursor.clone().unwrap());
-    let (one, two) = (fake.id("a/deep/one"), fake.id("b/two"));
-    fake.change(|files| {
-        files.file("a/deep/one", "changed");
-        files.remove("b/two");
-        files.file("b/new", "n");
-    });
-    let new = fake.id("b/new");
-    // However many pages were read and never written, the read from the same place tells it all.
-    for pages_lost in 0..6 {
-        let mut from = began.clone();
-        for _ in 0..pages_lost {
-            match reader.page(&from).await.unwrap().end {
-                ChangePageEnd::NextPage(next) => from = ChangeFeedFrom::Cursor(next),
-                ChangePageEnd::UpToDate(_) => break,
+    for pages_written in 0..6 {
+        for is_next_lost in [false, true] {
+            let fake = filled().await;
+            let mut reader = Reader::of(&fake).await;
+            fake.change(|files| {
+                files.file("a/deep/one", "changed");
+                files.remove("b/two");
+                files.rename("three", "a/three");
+                files.file("b/new", "n");
+            });
+            let (listing, mut from) = reader.begin().await;
+            for _ in 0..pages_written {
+                match reader.read_page(listing, &from).await.unwrap().end {
+                    ChangePageEnd::NextPage(next) => from = ChangeFeedFrom::Cursor(next),
+                    ChangePageEnd::UpToDate(next) => {
+                        reader.cursor = Some(next.clone());
+                        from = ChangeFeedFrom::Cursor(next);
+                        break;
+                    }
+                }
             }
-        }
-        // What was told before may be old by now: it is read again.
-        let content = "x".repeat(pages_lost + 1);
-        fake.change(|files| files.file("a/deep/one", &content));
-        let (mut from, mut told) = (began.clone(), BTreeMap::new());
-        loop {
-            let page = reader.page(&from).await.unwrap();
-            told.extend(page.changes.into_iter().map(|change| (change.item_id().as_str().to_owned(), change)));
-            match page.end {
-                ChangePageEnd::NextPage(next) => from = ChangeFeedFrom::Cursor(next),
-                ChangePageEnd::UpToDate(_) => break,
+            if is_next_lost {
+                reader.page(&from).await.unwrap();
             }
+            reader.start_again();
+            fake.change(|files| files.file("a/deep/one", "changed again"));
+            reader.read().await.unwrap();
+            assert_eq!(reader.paths().await, ["a", "a/deep", "a/deep/one", "a/three", "b", "b/new"], "{pages_written}, {is_next_lost}");
+            assert_eq!(reader.items().await[&fake.id("a/deep/one")].cloud.as_ref().unwrap().content.as_ref().unwrap().size(), 13);
         }
-        assert!(matches!(&told[&one], CloudChange::Present(state) if state.content.as_ref().unwrap().size == content.len() as u64), "{pages_lost}");
-        assert!(matches!(told[&new], CloudChange::Present(_)), "{pages_lost}");
-        assert!(matches!(told[&two], CloudChange::Removed(_)), "{pages_lost}");
     }
 }
 
+/// Those of the build before held the tags in memory: the drive is listed whole once.
 #[tokio::test]
-async fn a_cursor_of_another_listing_is_expired() {
+async fn a_cursor_of_another_build_is_expired() {
     let fake = filled().await;
-    let (one, other) = (Reader::of(&fake).await, Reader::of(&fake).await);
-    let fresh = Reader { feed: ChangeFeed::default(), client: fake.client(), items: BTreeMap::new(), cursor: None };
-    let cursor = ChangeFeedFrom::Cursor(one.cursor.clone().unwrap());
-    for reader in [&other, &fresh] {
-        assert!(matches!(reader.page(&cursor).await, Err(CloudError::ChangeFeedExpired)));
+    let reader = Reader::of(&fake).await;
+    for text in ["", "x", ":1", "0123456789abcdef:12"] {
+        assert!(matches!(reader.page(&ChangeFeedFrom::Cursor(ChangeCursor::new(text))).await, Err(CloudError::ChangeFeedExpired)));
     }
-    for text in ["", "x", ":1"] {
-        assert!(matches!(one.page(&ChangeFeedFrom::Cursor(ChangeCursor::new(text))).await, Err(CloudError::ChangeFeedExpired)));
+    assert!(reader.page(&ChangeFeedFrom::Cursor(reader.cursor.clone().unwrap())).await.is_ok());
+}
+
+#[tokio::test]
+async fn a_read_after_a_restart_lists_only_what_changed() {
+    let fake = filled().await;
+    let mut reader = Reader::of(&fake).await;
+    reader.start_again();
+    fake.requests().await;
+    reader.read().await.unwrap();
+    assert_eq!(fake.requests().await, ["PROPFIND "]);
+    fake.change(|files| files.file("b/new", "n"));
+    reader.start_again();
+    reader.read().await.unwrap();
+    assert_eq!(fake.requests().await, ["PROPFIND ", "PROPFIND ", "PROPFIND b", "PROPFIND "]);
+    assert!(reader.paths().await.contains(&"b/new".to_owned()));
+}
+
+/// The page that missed it was written, and the tags it was found by are the server's again.
+#[tokio::test]
+async fn an_item_missing_from_a_folder_is_missed_again_after_a_restart() {
+    let fake = filled().await;
+    let mut reader = Reader::of(&fake).await;
+    let two = fake.id("b/two");
+    fake.change(|files| files.remove("b/two"));
+    let (listing, mut from) = reader.begin().await;
+    loop {
+        let page = reader.read_page(listing, &from).await.unwrap();
+        let has_missed = page.changes.iter().any(|change| matches!(change, CloudChange::Listed { folder, tag: None } if folder.as_str() == fake.id("b")));
+        let ChangePageEnd::NextPage(next) = page.end else { panic!("it ended without missing it") };
+        from = ChangeFeedFrom::Cursor(next);
+        // The root's page says so too, for the folder's tag moved: the folder's own comes after it.
+        if has_missed && page.changes.len() == 1 {
+            break;
+        }
     }
-    assert!(one.page(&cursor).await.is_ok());
+    assert!(reader.paths().await.contains(&"b/two".to_owned()), "missing is not gone");
+    reader.start_again();
+    assert_eq!(gone(&reader.read().await.unwrap()), [two]);
+    reader.read().await.unwrap();
+    fake.requests().await;
+    reader.read().await.unwrap();
+    assert_eq!(fake.requests().await, ["PROPFIND "], "and then nothing is left to list");
+}
+
+/// An answer that leaves something out, with a tag that says the folder is whole.
+#[tokio::test]
+async fn an_item_the_server_still_has_is_not_gone_because_its_folder_lacks_it() {
+    let fake = filled().await;
+    let mut reader = Reader::of(&fake).await;
+    fake.change(|files| {
+        files.hide(Some("b/two"));
+        files.file("b/new", "n");
+    });
+    for _ in 0..2 {
+        assert!(gone(&reader.read().await.unwrap()).is_empty());
+        assert_eq!(reader.paths().await, ["a", "a/deep", "a/deep/one", "b", "b/new", "b/two", "three"]);
+    }
+    fake.change(|files| {
+        files.hide(None);
+        files.remove("b/two");
+    });
+    reader.read().await.unwrap();
+    assert_eq!(reader.paths().await, ["a", "a/deep", "a/deep/one", "b", "b/new", "three"]);
+}
+
+/// One file under one id in two folders: a person is given a folder, and a file of it once more.
+#[tokio::test]
+async fn an_item_shared_twice_stays_while_one_place_has_it() {
+    for (leaves, stays) in [("a/deep/one", "b/same"), ("b/same", "a/deep/one")] {
+        let fake = filled().await;
+        fake.change(|files| files.link("a/deep/one", "b/same"));
+        let mut reader = Reader::of(&fake).await;
+        for _ in 0..3 {
+            assert!(gone(&reader.read().await.unwrap()).is_empty());
+        }
+        let has_it = |paths: &[String]| paths.iter().any(|path| path == "a/deep/one" || path == "b/same");
+        assert!(has_it(&reader.paths().await));
+        fake.change(|files| files.remove(leaves));
+        for _ in 0..3 {
+            assert!(gone(&reader.read().await.unwrap()).is_empty());
+            assert!(reader.paths().await.contains(&stays.to_owned()), "{:?}", reader.paths().await);
+        }
+        fake.change(|files| files.remove(stays));
+        reader.read().await.unwrap();
+        assert!(!has_it(&reader.paths().await));
+    }
+}
+
+/// The folder keeps its tag as it moves, and something in it changed before.
+#[tokio::test]
+async fn a_folder_moved_with_its_old_tag_is_listed_where_it_is() {
+    let fake = filled().await;
+    let mut reader = Reader::of(&fake).await;
+    fake.change(|files| {
+        files.file("a/deep/new", "n");
+        files.rename("a/deep", "b/deep");
+    });
+    reader.read().await.unwrap();
+    assert_eq!(reader.paths().await, ["a", "b", "b/deep", "b/deep/new", "b/deep/one", "b/two", "three"]);
+}
+
+#[tokio::test]
+async fn many_items_gone_at_once_are_each_looked_for() {
+    const MANY: usize = 2 * IDS_PER_SEARCH + 10;
+    let fake = filled().await;
+    fake.change(|files| files.fill((0..MANY).map(|at| (format!("b/many {at}"), Some(b"x".to_vec())))));
+    fake.change(|files| files.file("b/many 0", "touches b"));
+    let mut reader = Reader::of(&fake).await;
+    fake.change(|files| {
+        for at in 0..MANY {
+            files.remove(&format!("b/many {at}"));
+        }
+        files.hide(Some("b/two"));
+    });
+    fake.requests().await;
+    assert_eq!(gone(&reader.read().await.unwrap()).len(), MANY);
+    assert_eq!(fake.requests().await.iter().filter(|request| request.starts_with("SEARCH")).count(), 3);
+    assert_eq!(reader.paths().await, ["a", "a/deep", "a/deep/one", "b", "b/two", "three"]);
+}
+
+/// As with another person's files at the address, or a server made anew.
+#[tokio::test]
+async fn a_root_of_another_id_fails_the_read() {
+    let fake = filled().await;
+    let mut reader = Reader::of(&fake).await;
+    let before = reader.paths().await;
+    fake.change(|files| {
+        files.remove("");
+        for path in before.iter().filter(|path| files.has(path)).cloned().collect::<Vec<_>>() {
+            files.remove(&path);
+        }
+        files.folder("");
+    });
+    assert!(reader.read().await.is_err());
+    assert_eq!(reader.paths().await, before);
 }
 
 /// What the process holds in memory now, in MiB.
@@ -417,27 +561,19 @@ async fn a_large_drive_is_measured() {
         }));
         files.fill([("many".to_owned(), None)].into_iter().chain((0..20_000).map(|at| (format!("many/picture {at}.jpg"), Some(b"text".to_vec())))));
     });
-    let (feed, client, drive) = (ChangeFeed::default(), fake.client(), DriveId::new("d/me").unwrap());
+    let mut reader = Reader::new(&fake).await;
     let before = memory();
-    let mut from = ChangeFeedFrom::Beginning;
-    for what in ["the full reading", "nothing changed", "one file changed"] {
+    for what in ["the full reading", "nothing changed", "one file changed", "after a restart"] {
         if what == "one file changed" {
             fake.change(|files| files.file("area 3/project 4/folder 5/document 6.txt", "changed"));
         }
-        let (began, mut pages, mut changes, mut largest, mut slowest) = (std::time::Instant::now(), 0, 0, 0, std::time::Duration::ZERO);
-        loop {
-            let asked = std::time::Instant::now();
-            let page = feed.read(&client, &drive, &from).await.unwrap();
-            (pages, changes, largest, slowest) = (pages + 1, changes + page.changes.len(), largest.max(page.changes.len()), slowest.max(asked.elapsed()));
-            match page.end {
-                ChangePageEnd::NextPage(next) => from = ChangeFeedFrom::Cursor(next),
-                ChangePageEnd::UpToDate(next) => {
-                    from = ChangeFeedFrom::Cursor(next);
-                    break;
-                }
-            }
+        if what == "after a restart" {
+            reader.start_again();
         }
+        let began = std::time::Instant::now();
+        let read = reader.read().await.unwrap();
+        let (pages, changes, largest) = (read.len(), told(&read).len(), read.iter().map(|page| page.changes.len()).max().unwrap());
         let took = began.elapsed();
-        println!("{what}: {took:?}, {} requests, {pages} pages, {changes} changes, {largest} in the largest page, the slowest page {slowest:?}; memory {} MiB, {before} before", fake.requests().await.len(), memory());
+        println!("{what}: {took:?}, {} requests, {pages} pages, {changes} changes, {largest} in the largest page; memory {} MiB, {before} before", fake.requests().await.len(), memory());
     }
 }

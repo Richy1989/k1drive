@@ -2903,6 +2903,7 @@ dependencies = [
  "k1drive-cloud",
  "k1drive-oauth",
  "k1drive-proxy",
+ "k1drive-tree",
  "percent-encoding",
  "reqwest",
  "roxmltree",
@@ -2996,6 +2997,7 @@ dependencies = [
 name = "k1drive-tree"
 version = "0.4.99"
 dependencies = [
+ "async-trait",
  "icu_normalizer",
  "k1drive-cloud",
  "k1drive-fs",

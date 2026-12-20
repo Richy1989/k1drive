@@ -271,15 +271,26 @@ async fn a_daemon_killed_at_any_point_of_a_full_listing_asked_for_ends_with_what
 }
 
 /// An item a step sent is in the rows and in no listing. Deleted on the server before one had it,
-/// it is gone here all the same.
+/// it is gone here all the same: also when the step writes that it was sent only after a listing
+/// that had it no more, whose tags are the server's then.
 #[tokio::test]
 async fn an_item_sent_before_a_restart_and_deleted_there_before_a_listing_is_gone() {
+    for is_listed_before in [false, true] {
+        send_and_delete(is_listed_before).await;
+    }
+}
+
+async fn send_and_delete(is_listed_before: bool) {
     for at in 1.. {
         let dead = Dead::listed().await;
         dead.fake.change(|files| files.file("b/sent.txt", "sent"));
         let drive = DriveId::new(dead.write(|store| store.drive_id()).unwrap()).unwrap();
         let reference = |path: &str| CloudItemReference { drive_id: drive.clone(), item_id: CloudItemId::new(dead.fake.id(path)) };
         let (folder, sent) = (reference("b"), reference("b/sent.txt"));
+        if is_listed_before {
+            dead.fake.change(|files| files.remove("b/sent.txt"));
+            dead.live().await.unwrap();
+        }
         dead.write(|store| {
             let mut items = store.item_store();
             let shown = ItemVersions::of(&items.find_bound_item(&folder)?.unwrap());
@@ -295,10 +306,10 @@ async fn an_item_sent_before_a_restart_and_deleted_there_before_a_listing_is_gon
             Ok(())
         });
         assert!(dead.rows().contains_key(sent.item_id.as_str()));
-        dead.fake.change(|files| files.remove("b/sent.txt"));
+        dead.fake.change(|files| remove(files, "b/sent.txt"));
         let was_killed = dead.live_until_request(at).await;
         dead.live().await.unwrap();
-        assert_eq!(dead.rows(), dead.drive(), "killed at request {at}");
+        assert_eq!(dead.rows(), dead.drive(), "killed at request {at}, listed before: {is_listed_before}");
         if !was_killed {
             return;
         }
@@ -351,7 +362,6 @@ async fn a_server_put_back_from_a_backup_takes_nothing_away() {
 }
 
 #[tokio::test]
-#[ignore = "not built yet: the folders' tags are kept in memory"]
 async fn a_daemon_started_again_lists_only_what_changed() {
     let dead = Dead::listed().await;
     let before = dead.listed_count();
@@ -364,7 +374,6 @@ async fn a_daemon_started_again_lists_only_what_changed() {
 }
 
 #[tokio::test]
-#[ignore = "not built yet: the folders' tags are kept in memory"]
 async fn a_first_listing_that_was_killed_goes_on_where_it_stood() {
     const FOLDERS: usize = 200;
     let dead = Dead::over(|files| files.fill((0..FOLDERS).map(|number| (format!("d{number:03}"), None)))).await;

@@ -12,6 +12,7 @@ publish = false
 testing = []
 
 [dependencies]
+async-trait.workspace = true
 icu_normalizer.workspace = true
 k1drive-cloud = { path = "../k1drive-cloud" }
 k1drive-fs = { path = "../k1drive-fs" }

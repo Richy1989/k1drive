@@ -42,8 +42,10 @@ pub struct Files {
     items: BTreeMap<String, Item>,
     last_number: u64,
     failing: Option<ResponseTemplate>,
-    /// The folder that is not listed, by its path.
+    /// The folder that is not listed, nor any below it, by its path.
     refused: Option<String>,
+    /// The item its folder's listing lacks, by its path.
+    hidden: Option<String>,
     /// The chunks of each upload, by its name and their names.
     pub uploads: BTreeMap<String, BTreeMap<String, Vec<u8>>>,
     /// Whether the next content is damaged on its way.
@@ -158,6 +160,19 @@ impl Files {
 
     pub fn refuse_to_list(&mut self, folder: Option<&str>) {
         self.refused = folder.map(str::to_owned);
+    }
+
+    /// The folder of the item at `path` is listed without it.
+    pub fn hide(&mut self, path: Option<&str>) {
+        self.hidden = path.map(str::to_owned);
+    }
+
+    /// The file at `path` is at `to` too, under the same id, as one that is shared with the person twice.
+    pub fn link(&mut self, path: &str, to: &str) {
+        let item = &self.items[path];
+        let linked = Item { id: item.id, etag: item.etag, content: item.content.clone(), mtime: item.mtime, sha1: item.sha1.clone() };
+        self.items.insert(to.to_owned(), linked);
+        self.touch(to.rsplit_once('/').map_or("", |(folder, _)| folder));
     }
 
     pub fn text(&self, path: &str) -> Option<String> {
@@ -390,8 +405,8 @@ impl Files {
             "PROPFIND" if path.starts_with("/nc/remote.php/dav/uploads/") => self.write(request, path),
             "SEARCH" => {
                 let body = String::from_utf8_lossy(&request.body).into_owned();
-                let id = body.split("<d:literal>").nth(1).and_then(|rest| rest.split('<').next()).unwrap_or_default().to_owned();
-                self.multistatus(self.items.iter().filter(|(_, item)| item.id.to_string() == id).map(|(path, _)| path))
+                let ids: Vec<u64> = body.split("<d:literal>").skip(1).filter_map(|rest| rest.split('<').next()?.parse().ok()).collect();
+                self.multistatus(self.items.iter().filter(|(_, item)| ids.contains(&item.id)).map(|(path, _)| path))
             }
             "PROPFIND" | "GET" => {
                 let Some(path) = path.strip_prefix(ROOT).map(|path| path.trim_matches('/')) else { return ResponseTemplate::new(404) };
@@ -401,7 +416,7 @@ impl Files {
                     let is_child = |at: &str| at != path && at.strip_prefix(&below).is_some_and(|name| !name.contains('/'));
                     let at_path = self.items.range(path.to_owned()..).map(|(at, _)| at).take(1);
                     // All that is below a folder stands together.
-                    let inside = self.items.range(below.clone()..).map(|(at, _)| at).take_while(|at| at.starts_with(&below)).filter(|at| header("depth") == Some("1") && is_child(at));
+                    let inside = self.items.range(below.clone()..).map(|(at, _)| at).take_while(|at| at.starts_with(&below)).filter(|at| header("depth") == Some("1") && is_child(at) && self.hidden.as_deref() != Some(at.as_str()));
                     return self.multistatus(at_path.chain(inside));
                 }
                 let Some(content) = &item.content else { return ResponseTemplate::new(405) };
@@ -445,7 +460,8 @@ impl Respond for Answering {
         let is_listing = request.method.as_str() == "PROPFIND" && request.headers.get("depth").is_some_and(|depth| depth == "1");
         let method = if is_listing { "LIST" } else { request.method.as_str() };
         files.log.push((method.to_owned(), path.strip_prefix(ROOT).unwrap_or(&path).trim_matches('/').to_owned()));
-        if is_listing && files.refused.is_some() && path.strip_prefix(ROOT).map(|path| path.trim_matches('/')) == files.refused.as_deref() {
+        let is_refused = |path: &str| files.refused.as_deref().is_some_and(|refused| path == refused || path.strip_prefix(refused).is_some_and(|rest| rest.starts_with('/')));
+        if is_listing && path.strip_prefix(ROOT).is_some_and(|path| is_refused(path.trim_matches('/'))) {
             return ResponseTemplate::new(403);
         }
         let answer = files.answer(request, &path);

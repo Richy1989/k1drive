@@ -583,6 +583,14 @@ pub(super) fn is_parent_here_or_agreed(conn: &Connection, item: LocalItemId) -> 
     Ok(conn.prepare_cached(is_parent)?.exists([item.as_i64()])?)
 }
 
+/// Every item the cloud has in `directory` itself, as the rows say.
+pub(super) fn list_in_cloud(conn: &Connection, directory: LocalItemId) -> Result<Vec<Item>, TreeError> {
+    let sql = format!("SELECT {ITEM_COLUMNS} FROM items INDEXED BY items_cloud_place WHERE cloud_parent_id = ?1");
+    let mut statement = conn.prepare_cached(&sql)?;
+    let items = statement.query_map([directory.as_i64()], item_from)?.collect::<Result<Vec<_>, _>>()?;
+    Ok(items)
+}
+
 /// Every item the cloud has in `directory` and below it, as the rows say ([`BELOW_IN_CLOUD`]).
 pub(super) fn list_below_in_cloud(conn: &Connection, directory: LocalItemId) -> Result<Vec<Item>, TreeError> {
     let sql = format!("SELECT {ITEM_COLUMNS} FROM items WHERE local_item_id IN ({BELOW_IN_CLOUD})");

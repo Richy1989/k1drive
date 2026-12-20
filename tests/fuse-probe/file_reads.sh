@@ -200,6 +200,10 @@ many_files_read_at_once_all_get_their_content() {
     seed_folder M R many
     for n in $(seq -w 1 200); do seed_file M$n M f$n.txt "the content of file $n, which no other file has"; done
     register_folder read-only
+    # The first cycle is over before all it listed is placed.
+    all_shown() { [ "$(user 'ls many 2> /dev/null | wc -l')" = 200 ]; }
+    wait_for 20 all_shown
+    check "all 200 are shown" "$(user 'ls many | wc -l')" 200
     mkdir "$SRC/got"
     chown 1000:1000 "$SRC/got"
     user "ls many | xargs -P 64 -I{} sh -c 'cat many/{} > $SRC/got/{} 2> /dev/null || echo {} >> $SRC/refused'"

@@ -322,8 +322,8 @@ impl Folder {
             let (Some(reference), Some(cloud)) = (&row.cloud_item, &row.cloud) else { continue };
             let Some(place) = &cloud.place else { continue };
             let content = (row.kind == ItemKind::File).then(|| match &cloud.content {
-                Some(ContentVersion::Hashed { size, mtime, hash, content_tag, .. }) => CloudContent { size: *size, mtime: *mtime, hash: hash.clone(), content_tag: content_tag.clone(), mime: None },
-                _ => CloudContent { size: 0, mtime: 0, hash: None, content_tag: None, mime: None },
+                Some(ContentVersion::Hashed { size, mtime, hash, content_tag, .. }) => CloudContent { size: Some(*size), mtime: *mtime, hash: hash.clone(), content_tag: content_tag.clone(), mime: None },
+                _ => CloudContent { size: Some(0), mtime: 0, hash: None, content_tag: None, mime: None },
             });
             let parent = cloud_id(place.parent_local_item_id).expect("the cloud has the directory it is in");
             let listed_item = listed_state(reference.item_id.as_str(), Some(&parent), place.name.to_str().unwrap(), content, "");

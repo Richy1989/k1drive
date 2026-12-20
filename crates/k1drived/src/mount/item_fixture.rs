@@ -205,7 +205,7 @@ fn split_path(path: &str) -> (&str, &str) {
 /// `size` bytes last changed at [`CLOUD_MTIME`], with the content tag `content_tag` and the
 /// item tag `item_tag`, and no hash.
 pub(crate) fn listed_root_file(id: &str, name: &str, size: u64, content_tag: &str, item_tag: &str) -> CloudChange {
-    let content = CloudContent { size, mtime: CLOUD_MTIME, hash: None, content_tag: Some(content_tag.into()), mime: None };
+    let content = CloudContent { size: Some(size), mtime: CLOUD_MTIME, hash: None, content_tag: Some(content_tag.into()), mime: None };
     let reference = |id: &str| CloudItemReference { drive_id: DriveId::new(DRIVE_ID).expect("a drive id"), item_id: CloudItemId::new(id) };
     CloudChange::Present(CloudItemState {
         item: reference(id),
@@ -679,7 +679,7 @@ impl ItemFixture {
         let version = self.listed_version_count.fetch_add(1, Ordering::SeqCst) + 1;
         let content = (kind == CloudItemKind::File).then(|| {
             let hash = content.map(qx);
-            CloudContent { size: content.map_or(0, |content| content.len() as u64), mtime: CLOUD_MTIME, content_tag: hash.as_ref().map(|hash| format!("c-{hash}").into()), hash: hash.map(Into::into), mime: None }
+            CloudContent { size: Some(content.map_or(0, |content| content.len() as u64)), mtime: CLOUD_MTIME, content_tag: hash.as_ref().map(|hash| format!("c-{hash}").into()), hash: hash.map(Into::into), mime: None }
         });
         listed_state(path, kind, content, format!("e-{}-{version}", cloud_id_of(path)).into())
     }
@@ -703,6 +703,16 @@ impl ItemFixture {
     /// show, for `reason`: no step ever shows it.
     pub(crate) fn list_cloud_file_not_placed(&self, path: &str, content: &[u8], reason: k1drive_tree::SkipReason) -> Item {
         self.write_listing(vec![CloudChange::Present(CloudItemState { placement: Placement::Skipped(reason), ..self.make_listed_state(path, CloudItemKind::File, Some(content)) })]);
+        self.find_listed(path)
+    }
+
+    /// A listing says the file at `path` has the content `content`, with no valid size. Its row: of
+    /// the content it had, as it was; of another, not shown any more, though what the folder shows
+    /// stays until a step takes the file off.
+    pub(crate) fn list_cloud_file_with_no_valid_size(&self, path: &str, content: &[u8]) -> Item {
+        let listed = self.make_listed_state(path, CloudItemKind::File, Some(content));
+        let content = listed.content.clone().map(|content| CloudContent { size: None, ..content });
+        self.write_listing(vec![CloudChange::Present(CloudItemState { content, ..listed })]);
         self.find_listed(path)
     }
 
@@ -737,8 +747,8 @@ impl ItemFixture {
         let (parent, name) = split_path(to);
         let moved = self.make_listed_state(from, if listed.kind == ItemKind::Directory { CloudItemKind::Directory } else { CloudItemKind::File }, None);
         let content = moved.content.map(|content| match listed.cloud.as_ref().and_then(|cloud| cloud.content.as_ref()) {
-            Some(ContentVersion::Hashed { size, hash, content_tag, .. }) => CloudContent { size: *size, hash: hash.clone(), content_tag: content_tag.clone(), ..content },
-            _ => CloudContent { size: 0, hash: None, content_tag: None, ..content },
+            Some(ContentVersion::Hashed { size, hash, content_tag, .. }) => CloudContent { size: Some(*size), hash: hash.clone(), content_tag: content_tag.clone(), ..content },
+            _ => CloudContent { size: Some(0), hash: None, content_tag: None, ..content },
         });
         self.write_listing(vec![CloudChange::Present(CloudItemState { parent: Some(Self::cloud_reference_of(parent)), name: name.to_owned(), content, ..moved })]);
         self.find_listed(from)

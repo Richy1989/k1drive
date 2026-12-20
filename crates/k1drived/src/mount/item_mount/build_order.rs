@@ -125,6 +125,7 @@ fn build_over(backing_directory: Arc<BackingDirectory>, setup: ItemMountSetup, r
         Arc::clone(&directories_with_downloads),
         download_landing,
         Arc::clone(&running_steps),
+        Arc::clone(&sync_plan_wake),
         Arc::clone(&inotify_bridge),
         Arc::clone(&write_operation_thread),
         source,

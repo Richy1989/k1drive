@@ -106,6 +106,10 @@
 //! the download ended (`decide_download_outcome`, `decide_download_failure`:
 //! `Transfers.DownloadEnded`); the failure is also the detail of the `failed` event.
 //!
+//! **A pinned file that lands for a program** wakes the plan
+//! (`WakeCause::PinnedFileLanded`): no step of the plan ends with it, and what is left to
+//! download counts it until a plan finds it on the disk.
+//!
 //! **Tested without the rest**, with a content source the test holds, a temporary backing
 //! directory and a store in memory:
 // test: a_download_lands_at_the_place_the_row_has_when_it_ends
@@ -136,11 +140,13 @@
 // test: a_download_whose_landing_removed_what_it_named_starts_the_next_with_a_new_file
 // test: a_download_of_an_item_cloud_does_not_have_fails_and_keeps_its_unfinished_file
 // test: a_size_the_source_does_not_tell_is_no_other_content
+// test: a_file_answered_with_no_size_is_downloaded_by_the_size_its_row_knows_of_the_same_content
 // test: the_mark_is_taken_back_the_moment_the_download_does_not_trust_what_is_on_disk
 // test: what_was_remembered_of_a_key_is_void_at_the_first_answer_its_next_download_accepts
 // test: the_end_of_a_download_is_news_per_case
 // test: a_failure_that_stands_for_a_content_cloud_stated_another_one_for_is_told_once
 // test: a_download_is_shown_from_its_slot_to_its_landing
+// test: a_pinned_file_that_lands_for_a_program_wakes_the_plan
 // test: the_end_of_a_download_is_announced_once_its_states_say_it_runs_no_more
 // test: a_download_that_fails_is_shown_while_it_is_tried_and_leaves_no_entry
 // test: a_download_that_waits_for_its_slot_is_not_shown
@@ -174,6 +180,7 @@ use super::write_operation_thread::WriteOperationThread;
 use crate::content_source::source::{download_staged, ContentSource, Fetched, Share, SourceError, Split, Version};
 use crate::content_source::tracked::Tracked;
 use crate::sync_parts::running_steps::{RunningSteps, WithdrawalCause};
+use crate::sync_parts::sync_plan_wake::{SyncPlanWake, WakeCause};
 use crate::status::activity::{self, Kind as EventKind};
 use crate::status::report::Report;
 use crate::status::throttle_wait::{decide_content_request, ContentAsker, ContentRequest};
@@ -471,6 +478,8 @@ pub(crate) struct ItemDownloader {
     download_landing: Arc<ItemDownloadLanding>,
     /// Watched by the download of the plan's step: the plan withdraws it there.
     running_steps: Arc<RunningSteps>,
+    /// Woken when a pinned file lands for a program (`WakeCause::PinnedFileLanded`).
+    sync_plan_wake: Arc<SyncPlanWake>,
     inotify_bridge: Arc<ItemInotifyBridge>,
     write_operation_thread: Arc<WriteOperationThread>,
     source: Arc<dyn ContentSource>,
@@ -491,6 +500,7 @@ impl ItemDownloader {
         directories_with_downloads: Arc<DirectoriesWithDownloads>,
         download_landing: Arc<ItemDownloadLanding>,
         running_steps: Arc<RunningSteps>,
+        sync_plan_wake: Arc<SyncPlanWake>,
         inotify_bridge: Arc<ItemInotifyBridge>,
         write_operation_thread: Arc<WriteOperationThread>,
         source: Arc<dyn ContentSource>,
@@ -500,7 +510,7 @@ impl ItemDownloader {
         folder: PathBuf,
         runtime: tokio::runtime::Handle,
     ) -> Self {
-        Self { backing_directory, download_states, directories_with_downloads, download_landing, running_steps, inotify_bridge, write_operation_thread, source, pool, split_download_share, report, folder, runtime }
+        Self { backing_directory, download_states, directories_with_downloads, download_landing, running_steps, sync_plan_wake, inotify_bridge, write_operation_thread, source, pool, split_download_share, report, folder, runtime }
     }
 
     /// Downloads `file` for `asker` unless a download of the same item and content runs
@@ -572,9 +582,10 @@ impl ItemDownloader {
     /// it ends, however it ends (`DirectoriesWithDownloads::begin`), the content fetched
     /// and landed ([`fetch_and_land`](Self::fetch_and_land)), the activity told for a
     /// download that lands for a program (`ItemDownloadStates::is_landing_for_program`) —
-    /// one that lands as the plan's step is told by the plan's task —, and the space
-    /// counted again. Answers how it ended, and the change to announce at its end: the
-    /// task announces it once the download states say the download runs no more
+    /// one that lands as the plan's step is told by the plan's task —, the plan woken when
+    /// that file is pinned (`WakeCause::PinnedFileLanded`), and the space counted again.
+    /// Answers how it ended, and the change to announce at its end: the task announces it
+    /// once the download states say the download runs no more
     /// ([`start_or_join`](Self::start_or_join)).
     ///
     /// A download of a key remembered as another content
@@ -602,14 +613,24 @@ impl ItemDownloader {
         // A program was refused the file because of the cloud's wait: told as the wait's
         // refusal, once for the wait, and no failure of this file.
         let is_told_as_throttle_refusal = matches!(end, Err(DownloadRefusal::Throttled { .. })) && self.download_states.is_asked_beyond_plan(run) && self.report.throttle_wait.tell_refusal(&shown_path);
-        // Recorded here for a program; the plan's step records what came of its own.
-        if self.download_states.is_landing_for_program(run) && !is_told_as_throttle_refusal {
+        // Recorded here for a program; the plan's step records what came of its own. Asked
+        // before `run_download` returns: once the task ends the download, the states have
+        // it no more.
+        let is_landing_for_program = self.download_states.is_landing_for_program(run);
+        if is_landing_for_program && !is_told_as_throttle_refusal {
             let event = match (&end, decide_download_failure(&end)) {
                 (Ok(ItemLandingOutcome::Landed { path, .. }), _) => activity::event(EventKind::Downloaded, self.folder.join(path).display().to_string(), activity::human_size(file.content.size())),
                 (_, Some(failure)) => activity::event(EventKind::Failed, shown_path, failure.to_string()),
                 (_, None) => activity::event(EventKind::Downloaded, shown_path, activity::human_size(file.content.size())),
             };
             self.report.activity.record(vec![event]).await;
+        }
+        // Whether it landed alone, and not whether an entry of `Transfers` was ended above:
+        // an empty file takes no slot and has none, and is one of the pinned files missing
+        // all the same. The pin is read after the landing: one set before it is seen here,
+        // one set after it wakes the plan itself.
+        if is_landing_for_program && matches!(end, Ok(ItemLandingOutcome::Landed { .. })) && self.download_landing.is_pinned(file.item).await {
+            self.sync_plan_wake.wake(WakeCause::PinnedFileLanded);
         }
         self.report.space.kick();
         let place = match &end {
@@ -706,7 +727,7 @@ impl ItemDownloader {
         // Shown as a transfer for as long as the slot is held: this is ended where the
         // slot is let go, whatever ends the download. The size is the row's until the
         // source says one.
-        let fetched = FetchedIn { shown: self.report.transfers.start_as(shown_path.to_owned(), size, class == Class::Open), slot };
+        let fetched = FetchedIn { shown: self.report.transfers.start(file.item, shown_path.to_owned(), size, class == Class::Open), slot };
         // The file a download is built in has no name: it is in the backing directory's
         // filesystem and in no directory, so nothing lists a file that is not whole, and
         // one the daemon leaves behind goes by itself.

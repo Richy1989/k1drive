@@ -445,3 +445,56 @@ async fn a_fragment_whose_read_failed_leaves_the_service_reachable() {
     assert!(matches!(refused, WriteError::PartNotRead(k1drive_cloud::ContentNotRead::Failed { errno: 5 })), "{refused:?}");
     assert!(!reachability.is_unreachable(), "the disk's failure, not Microsoft's");
 }
+
+/// A work account's folder and the files of a OneNote notebook may have a size below 0
+/// (OneDrive/onedrive-api-docs #617, #1053): the page is read, and every other item of it.
+#[tokio::test]
+async fn a_delta_page_with_sizes_below_0_is_read_whole() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET")).and(path("/me/drive/root/delta"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "value": [
+                {"id": "A", "name": "a.txt", "size": 7, "file": {}, "parentReference": {"id": "R"}},
+                {"id": "D", "name": "Passionscape", "size": -13572, "folder": {"childCount": 1}, "parentReference": {"id": "R"}},
+                {"id": "N", "name": "Notes", "size": -1, "package": {"type": "oneNote"}, "folder": {"childCount": 1}, "parentReference": {"id": "R"}},
+                {"id": "T", "name": "Open Notebook.onetoc2", "size": -4783, "file": {}, "parentReference": {"id": "N"}},
+                {"id": "B", "name": "b.txt", "size": 8, "file": {}, "parentReference": {"id": "R"}}
+            ],
+            "@odata.deltaLink": format!("{}/me/drive/root/delta?token=d1", server.uri())
+        })))
+        .mount(&server).await;
+    let page = client(&server).delta(&DeltaFrom::Start).await.unwrap();
+    let sizes: Vec<_> = page.items.iter().map(|item| (item.id.as_str(), item::valid_size(item.size))).collect();
+    assert_eq!(sizes, [("A", Some(7)), ("D", None), ("N", None), ("T", None), ("B", Some(8))]);
+}
+
+/// An answer that cannot be read is told by the field that does not fit, and where: the log of
+/// whose account it is has nothing else to tell it by.
+#[tokio::test]
+async fn an_unreadable_delta_page_is_told_by_its_field() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET")).and(path("/me/drive/root/delta"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(r#"{"value": [{"id": "A"}, {"id": "B", "size": "many"}]}"#, "application/json"))
+        .mount(&server).await;
+    let error = client(&server).delta(&DeltaFrom::Start).await.unwrap_err();
+    assert!(matches!(error, DriveError::Transient(_)), "{error:?}");
+    assert_eq!(error.to_string(), "an unreadable answer from Graph: value[1].size: invalid type: string of 4 characters, expected i64 at line 1 column 50");
+}
+
+/// Work accounts have figures below 0, given as null, or no quota at all: each such figure is as
+/// not said, `remaining` too.
+#[tokio::test]
+async fn a_quota_with_figures_below_0_or_none_is_read() {
+    let not_said = || DriveQuota { total: 0, used: 0, remaining: None, state: String::new(), deleted: None };
+    for (said, read) in [
+        (json!({"quota": {"used": 120, "total": 100, "remaining": -20, "state": "exceeded", "deleted": -1}}), DriveQuota { total: 100, used: 120, remaining: None, state: "exceeded".into(), deleted: None }),
+        (json!({"quota": {"used": -1, "total": -1, "remaining": -1}}), not_said()),
+        (json!({"quota": {"used": null, "total": null, "remaining": null, "state": null, "deleted": null}}), not_said()),
+        (json!({"quota": null}), not_said()),
+        (json!({}), not_said()),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("GET")).and(path("/me/drive")).respond_with(ResponseTemplate::new(200).set_body_json(&said)).mount(&server).await;
+        assert_eq!(client(&server).quota().await.unwrap(), read, "{said}");
+    }
+}

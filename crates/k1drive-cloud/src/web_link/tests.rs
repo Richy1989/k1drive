@@ -43,7 +43,7 @@ fn a_web_links_content_is_its_bytes_hashed_by_the_drives_hasher() {
     let content = content_of(PAGE, 1_700_000_000, &mut hasher);
     let bytes = bytes_of(PAGE);
     assert_eq!(hasher.0, bytes, "the hasher took the bytes, whole");
-    assert_eq!(content.size, bytes.len() as u64);
+    assert_eq!(content.size, Some(bytes.len() as u64));
     assert_eq!(content.hash, Some(ContentHash::new(format!("{} bytes", bytes.len()))));
     assert_eq!(content.mtime, 1_700_000_000);
     assert_eq!(content.content_tag, None, "told by the hash alone");

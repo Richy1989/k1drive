@@ -22,7 +22,7 @@ fn directory(id: &str, parent: &str, name: &str) -> CloudChange {
 
 /// The file `id` as a listing gives it: in `parent` under `name`, with the content `version`.
 fn file(id: &str, parent: &str, name: &str, version: &str) -> CloudChange {
-    let content = CloudContent { size: version.len() as u64, mtime: 1000, hash: Some(format!("h-{version}").into()), content_tag: Some(format!("c-{version}").into()), mime: Some("text/plain".into()) };
+    let content = CloudContent { size: Some(version.len() as u64), mtime: 1000, hash: Some(format!("h-{version}").into()), content_tag: Some(format!("c-{version}").into()), mime: Some("text/plain".into()) };
     CloudChange::Present(listed_state(id, Some(parent), name, Some(content), &format!("e-{id}-{version}")))
 }
 
@@ -328,7 +328,7 @@ fn the_mime_type_of_a_files_content_is_written_with_its_version() {
     let CloudChange::Present(picture) = file("K", "R", "kept", "1") else { unreachable!() };
     // A directory's state has no content to say a MIME type in: one is given it all the same.
     let with_mime = |state: &CloudItemState, mime: Option<&str>| {
-        let content = state.content.clone().unwrap_or(CloudContent { size: 0, mtime: 0, hash: None, content_tag: None, mime: None });
+        let content = state.content.clone().unwrap_or(CloudContent { size: Some(0), mtime: 0, hash: None, content_tag: None, mime: None });
         CloudChange::Present(CloudItemState { content: Some(CloudContent { mime: mime.map(str::to_owned), ..content }), ..state.clone() })
     };
     write(&mut store, &[with_mime(&folder, Some("inode/directory")), with_mime(&picture, Some("image/jpeg")), file("A", "D", "a", "1")]);
@@ -1438,3 +1438,63 @@ mod outdated_row;
 mod shared_folder_pages;
 /// The duplicate numbers a listing that ends gives, under Google Drive's rule of names.
 mod duplicate_numbers;
+
+/// A file the cloud gives no valid size of is written, and not shown, whether it is new or was
+/// shown before; the rest of the page is as it was listed. A size that came right shows it.
+#[test]
+fn a_file_with_no_valid_size_is_not_shown_until_it_has_one() {
+    let sizeless = |change: CloudChange| match change {
+        CloudChange::Present(state) => CloudChange::Present(CloudItemState { content: state.content.clone().map(|content| CloudContent { size: None, ..content }), ..state }),
+        other => panic!("{other:?}"),
+    };
+    let mut store = listed_store();
+    let listing = store.item_store().begin_delta_listing(CloudFileSystemId::OWN).unwrap();
+    let page = [file("A", "R", "a.txt", "one"), file("B", "R", "b.txt", "two")];
+    let outcome = store.item_store().write_listed_changes(listing.id, &page, listing.began_at_count, &up_to_date("link-1")).unwrap();
+    assert_eq!(outcome.changes, [ListedChangeOutcome::Written; 2]);
+
+    let listing = store.item_store().begin_delta_listing(CloudFileSystemId::OWN).unwrap();
+    let page = [sizeless(file("A", "R", "a.txt", "one more")), sizeless(file("N", "R", "new.onetoc2", "new")), file("B", "R", "b.txt", "two more")];
+    let outcome = store.item_store().write_listed_changes(listing.id, &page, listing.began_at_count, &up_to_date("link-2")).unwrap();
+    assert_eq!((outcome.changes.as_slice(), outcome.is_cursor_written()), (&[ListedChangeOutcome::Written; 3][..], true));
+    let placement = |store: &mut TreeStore, id: &str| store.item_store().find_bound_item(&reference(id)).unwrap().unwrap().placement;
+    assert_eq!(["A", "N", "B"].map(|id| placement(&mut store, id)), [Placement::Skipped(SkipReason::NoValidSize), Placement::Skipped(SkipReason::NoValidSize), Placement::Placed]);
+    let not_shown = store.read_items(|items| items.list_items_not_shown(None, 10)).unwrap();
+    assert_eq!(not_shown.iter().map(|item| item.reason).collect::<Vec<_>>(), [SkipReason::NoValidSize; 2], "Issues lists both");
+
+    let listing = store.item_store().begin_delta_listing(CloudFileSystemId::OWN).unwrap();
+    store.item_store().write_listed_changes(listing.id, &[file("A", "R", "a.txt", "one more")], listing.began_at_count, &up_to_date("link-3")).unwrap();
+    assert_eq!(placement(&mut store, "A"), Placement::Placed);
+}
+
+/// A row of a file that is not shown has 0 where it has no size: the file comes into the folder with a
+/// size of the cloud's and never with that 0, whatever kept it out.
+#[test]
+fn the_0_of_a_row_with_no_valid_size_is_never_taken_for_the_size_of_a_shown_file() {
+    let mut store = listed_store();
+    let mut list = |change: CloudChange| {
+        let listing = store.item_store().begin_delta_listing(CloudFileSystemId::OWN).unwrap();
+        store.item_store().write_listed_changes(listing.id, &[change], listing.began_at_count, &up_to_date("link")).unwrap();
+        let row = store.item_store().find_bound_item(&reference("A")).unwrap().unwrap();
+        (row.placement, row.cloud.and_then(|cloud| cloud.content).map(|content| content.size()))
+    };
+    let CloudChange::Present(state) = file("A", "R", "a.txt", "one") else { panic!("a file") };
+    let sizeless = |placement: Placement| CloudChange::Present(CloudItemState { placement, content: state.content.clone().map(|content| CloudContent { size: None, ..content }), ..state.clone() });
+    let (too_long, no_valid_size) = (Placement::Skipped(SkipReason::NameTooLong), Placement::Skipped(SkipReason::NoValidSize));
+    assert_eq!(list(sizeless(too_long)), (too_long, Some(0)));
+    assert_eq!(list(sizeless(Placement::Placed)), (no_valid_size, Some(0)), "renamed in the cloud, its content as it was");
+    assert_eq!(list(sizeless(Placement::Placed)), (no_valid_size, Some(0)), "named again");
+    assert_eq!(list(file("A", "R", "a.txt", "one")), (Placement::Placed, Some(3)));
+    assert_eq!(list(sizeless(Placement::Placed)), (Placement::Placed, Some(3)), "its size is known by now");
+}
+
+/// The service's own reason stays: an item of it is not shown whatever its size.
+#[test]
+fn a_reason_the_cloud_gave_stays_for_a_file_with_no_valid_size() {
+    let mut store = listed_store();
+    let CloudChange::Present(state) = file("V", "R", "v", "v") else { panic!("a file") };
+    let vault = CloudItemState { placement: Placement::Skipped(SkipReason::PersonalVault), content: state.content.clone().map(|content| CloudContent { size: None, ..content }), ..state };
+    let listing = store.item_store().begin_delta_listing(CloudFileSystemId::OWN).unwrap();
+    store.item_store().write_listed_changes(listing.id, &[CloudChange::Present(vault)], listing.began_at_count, &up_to_date("link-1")).unwrap();
+    assert_eq!(store.item_store().find_bound_item(&reference("V")).unwrap().unwrap().placement, Placement::Skipped(SkipReason::PersonalVault));
+}

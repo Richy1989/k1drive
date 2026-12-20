@@ -1,4 +1,4 @@
-use super::{decide_file_system, decide_listed_item, decide_listed_removal, decide_listed_root, fit_to_kind_of_row, is_listed_removal_outdated, is_listed_version_outdated, ListedChangeOutcome, ListedChangeRefusal, ListedItem};
+use super::{decide_file_system, decide_listed_item, decide_listed_removal, decide_listed_root, fit_to_kind_of_row, is_listed_removal_outdated, is_listed_version_outdated, keep_known_size, ListedChangeOutcome, ListedChangeRefusal, ListedItem};
 use crate::item_store::cloud_versions::listing_under_way::LeftToReadAgain;
 use crate::item_store::tests::{place, reference};
 use crate::model::{ContentPresence, ContentVersion, Item, ItemKind, ItemTag, ItemVersion, LocalItemId, Placement, SkipReason};
@@ -209,6 +209,31 @@ fn a_listed_root_is_written_or_refused_by_the_row_that_has_its_id() {
         ("a directory the folder shows has the id", "D", Some(shown), Refused(ListedChangeRefusal::RootIdOfAnotherItem)),
     ] {
         assert_eq!(decide_listed_root(root_item_id, holder.as_ref()), outcome, "{what}");
+    }
+}
+
+/// A file listed with no valid size stays as the folder has it only where the row says the size of that
+/// very content, and that the cloud gave it.
+#[test]
+fn a_file_listed_with_no_valid_size_has_the_one_its_row_knows_of_the_same_content() {
+    let content = |size: u64, content_tag: Option<&str>| Some(ContentVersion::Hashed { size, mtime: 2000, mtime_nsec: 0, hash: Some("h".into()), content_tag: content_tag.map(Into::into) });
+    let no_valid_size = Placement::Skipped(SkipReason::NoValidSize);
+    let sizeless = |content_tag: Option<&str>| ListedItem { content: content(0, content_tag), placement: no_valid_size, ..listed_file("A", Some("D"), "e-2") };
+    let row = |size: u64, content_tag: Option<&str>, placement: Placement| Item { cloud: Some(ItemVersion { place: Some(place(ROOT, "a")), content: content(size, content_tag) }), placement, ..stamped(0, Some("e-1")) };
+    for (what, listed, row, size, placement) in [
+        ("the same content", sizeless(Some("c-1")), Some(row(7, Some("c-1"), Placement::Placed)), 7, Placement::Placed),
+        ("another content", sizeless(Some("c-2")), Some(row(7, Some("c-1"), Placement::Placed)), 0, no_valid_size),
+        ("no content tag on either", sizeless(None), Some(row(7, None, Placement::Placed)), 0, no_valid_size),
+        ("no row", sizeless(Some("c-1")), None, 0, no_valid_size),
+        ("a row with nothing in the cloud", sizeless(Some("c-1")), Some(Item { cloud: None, ..row(7, Some("c-1"), Placement::Placed) }), 0, no_valid_size),
+        ("a row whose size is none", sizeless(Some("c-1")), Some(row(0, Some("c-1"), no_valid_size)), 0, no_valid_size),
+        ("a row not shown for another reason, whose size may be none", sizeless(Some("c-1")), Some(row(0, Some("c-1"), Placement::Skipped(SkipReason::NameTooLong))), 0, no_valid_size),
+        ("a size the listing gives", ListedItem { content: content(9, Some("c-1")), ..listed_file("A", Some("D"), "e-2") }, Some(row(7, Some("c-1"), Placement::Placed)), 9, Placement::Placed),
+    ] {
+        let kept = keep_known_size(listed.clone(), row.as_ref());
+        assert_eq!((kept.content.as_ref().map(ContentVersion::size), kept.placement), (Some(size), placement), "{what}");
+        let but_for_the_size = ListedItem { content: listed.content.clone(), placement: listed.placement, ..kept.clone() };
+        assert_eq!((but_for_the_size, kept.content.map(|content| content.mtime())), (listed.clone(), listed.content.map(|content| content.mtime())), "{what}: the rest is as listed");
     }
 }
 

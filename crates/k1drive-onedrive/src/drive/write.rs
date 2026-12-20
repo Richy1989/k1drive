@@ -16,6 +16,7 @@ use std::time::{Duration, SystemTime};
 
 use k1drive_cloud::timestamps::{format_rfc3339, read_retry_after};
 use k1drive_cloud::ContentNotRead;
+use k1drive_proxy::json_answer::read_json;
 use reqwest::header;
 use serde_json::{json, Map, Value};
 
@@ -182,10 +183,7 @@ pub(super) async fn item_from(response: reqwest::Response) -> Result<DriveItem, 
     if !response.status().is_success() {
         return Err(error_from(response).await);
     }
-    response
-        .json()
-        .await
-        .map_err(|e| WriteError::Transient(format!("an unreadable answer from Graph: {}", e.without_url()).into()))
+    read_json(response).await.map_err(|e| WriteError::Transient(format!("an unreadable answer from Graph: {e}").into()))
 }
 
 /// What an unsuccessful answer means (`docs/design/writes.md` §4.6). Graph's error code decides where

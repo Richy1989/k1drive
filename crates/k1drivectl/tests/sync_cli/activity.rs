@@ -18,9 +18,11 @@ async fn binary_transfers_lists_the_downloads_under_way() {
     let idle = "Downloading:  0 now, 0 B/s\nUploading:    0 now, 0 B/s\nThumbnails:   0 now\nPool: 0 of 16 · large files: 0 (0 of 4 streams)\nNothing is downloading or uploading.";
     assert_eq!(out_text(&out).trim(), idle);
 
-    // A directory of twelve files was pinned: all of them are left, and one downloads now.
-    f.service.state().update(|s| s.transfers.pinned_download = k1drive_tree::PinnedDownloadTotal { count: 12, bytes: 40 << 20 });
-    let entry = f.service.report().transfers.start("/home/u/OneDrive/big.bin".into(), 4 << 20);
+    // A directory of twelve files was pinned: all of them are left, and a program opened one,
+    // which downloads now in an open's slot and is not counted again.
+    let twelve = (1..=12).map(k1drive_tree::LocalItemId::new).collect();
+    f.service.state().update(|s| s.transfers.pinned_files_to_download = k1drive_tree::PinnedFilesToDownload { items: std::sync::Arc::new(twelve), bytes: 40 << 20 });
+    let entry = f.service.report().transfers.start(k1drive_tree::LocalItemId::new(1), "/home/u/OneDrive/big.bin".into(), 4 << 20, true);
     entry.progress(1 << 20, 4 << 20);
     // The totals are counted at most once a second.
     wait_for(|| f.service.state().get().transfers.queue.down.left_bytes == 39 << 20).await;
@@ -32,7 +34,7 @@ async fn binary_transfers_lists_the_downloads_under_way() {
     let list = text.lines().nth(4).unwrap_or_default();
     assert!(list.starts_with("down ") && list.contains("/home/u/OneDrive/big.bin") && list.contains("25%") && list.contains("4.0 MiB"), "{text}");
     drop(entry);
-    f.service.state().update(|s| s.transfers.pinned_download = k1drive_tree::PinnedDownloadTotal::default());
+    f.service.state().update(|s| s.transfers.pinned_files_to_download = k1drive_tree::PinnedFilesToDownload::default());
     wait_for(|| f.service.state().get().transfers.queue.down.left_count == 0).await;
     assert_eq!(out_text(&run(addr, &["sync", "transfers"])).trim(), idle);
 }

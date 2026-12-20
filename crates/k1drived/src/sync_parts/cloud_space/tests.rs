@@ -83,6 +83,18 @@ fn a_quota_read_with_space_again_ends_full_and_says_how_much_is_free() {
     assert_eq!(space.find_next_read(), None);
 }
 
+/// Graph gives work accounts quotas below 0: such a figure says nothing of the space, and read as
+/// none left it would hold every upload of the account (#412).
+#[tokio::test]
+async fn a_drive_whose_quota_is_all_below_0_is_not_full_unless_its_state_says_so() {
+    for (state, change, is_full) in [(None, SpaceChange::NotKnown, false), (Some("normal"), SpaceChange::HasSpace { free_space: 0 }, false), (Some("exceeded"), SpaceChange::Full, true)] {
+        let (_server, drive) = drive(200, serde_json::json!({ "total": -1, "used": -1, "remaining": -1, "state": state }), 1).await;
+        let space = space();
+        assert_eq!(space.apply_quota(&drive.read_quota().await.unwrap(), NOW), change, "{state:?}");
+        assert_eq!(space.is_full(), is_full, "{state:?}");
+    }
+}
+
 #[tokio::test]
 async fn a_507_with_space_left_is_the_files_own_refusal_and_not_a_full_cloud() {
     let (_server, drive) = drive(200, serde_json::json!({ "total": 10 * GIBIBYTE, "used": 7 * GIBIBYTE, "remaining": 3 * GIBIBYTE, "state": "normal" }), 1).await;

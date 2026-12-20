@@ -242,11 +242,10 @@ impl NextcloudDrive {
         let by = if by == HashBy::Server && !may_change() { HashBy::Download } else { by };
         let Some(content) = &mut found.content else { return Ok(found) };
         let size = content.size;
-        let is_empty = size == 0;
+        let is_empty = size == Some(0);
         content.hash = is_empty.then(|| Sha1Hasher::new().finish());
-        if is_empty {
-            return Ok(found);
-        }
+        // With no size there is nothing to hold a download to: no hash, and nothing is proven.
+        let Some(size) = size.filter(|_| !is_empty) else { return Ok(found) };
         let changed = || CloudError::Transient("the file changed at the server while its hash was asked for".into());
         // The server is asked to change the hash it keeps: a write.
         let at = match by {

@@ -276,7 +276,7 @@ impl Run {
         let content = self.content(100 * 1024);
         let hash = quickxor(&content);
         let item = step!("the upload", self.put("small.bin", content.clone(), T0 + 3600).await);
-        if item.size != Some(content.len() as u64) || item.quick_xor_hash() != Some(hash.as_str()) {
+        if item.size != Some(content.len() as i64) || item.quick_xor_hash() != Some(hash.as_str()) {
             return Fail(format!("OneDrive has {:?} bytes with hash {:?}; {} were sent, hash {hash}", item.size, item.quick_xor_hash(), content.len()));
         }
         if item.mtime() != T0 + 3600 {
@@ -370,7 +370,7 @@ impl Run {
             }
         };
         self.note(&item);
-        if item.size != Some(total) || item.quick_xor_hash() != Some(hash.as_str()) {
+        if item.size != Some(total as i64) || item.quick_xor_hash() != Some(hash.as_str()) {
             return Fail(format!("OneDrive has {:?} bytes with hash {:?}; {total} were sent, hash {hash}", item.size, item.quick_xor_hash()));
         }
         Pass(format!(

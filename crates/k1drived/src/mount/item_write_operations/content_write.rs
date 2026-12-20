@@ -49,6 +49,7 @@
 // test: the_first_writers_open_raises_the_change_count_before_the_file_is_opened
 // test: a_second_writers_open_writes_no_row
 // test: a_file_not_on_disk_and_not_empty_is_downloaded_before_it_is_opened_for_writing
+// test: a_shown_file_that_lost_its_valid_size_is_downloaded_before_it_is_opened_for_writing
 // test: an_empty_file_not_on_disk_is_opened_and_said_on_disk_in_one_transaction
 // test: a_reader_between_the_row_that_says_on_disk_and_the_file_being_made_waits_and_gets_the_file
 // test: a_file_opened_to_be_overwritten_is_not_downloaded

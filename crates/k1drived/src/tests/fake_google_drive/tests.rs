@@ -84,7 +84,7 @@ async fn a_full_listing_walks_my_drive_and_the_feed_then_brings_each_change() {
         CloudChange::Present(state) if state.name == "a.txt" => state.content.clone(),
         _ => None,
     });
-    assert_eq!(edited.map(|content| (content.size, content.hash)), Some((8, Some(Md5Hasher::of(b"one more")))));
+    assert_eq!(edited.map(|content| (content.size, content.hash)), Some((Some(8), Some(Md5Hasher::of(b"one more")))));
 
     fake.with(|drive| {
         drive.set_trashed("D", true);
@@ -111,7 +111,7 @@ async fn a_new_item_is_made_with_a_requested_id_and_a_create_again_with_it_answe
     let file_id = drive.request_item_id().await.unwrap().unwrap();
     let target = UploadTarget::NewFile { parent: asked.clone(), name: "empty.txt".into(), requested_id: Some(file_id.clone()) };
     let sent = drive.send_empty_file(&target, 1_700_000_500).await.expect("the empty file is made");
-    assert_eq!((sent.item.item_id.clone(), sent.content.as_ref().map(|content| content.size)), (file_id, Some(0)));
+    assert_eq!((sent.item.item_id.clone(), sent.content.as_ref().map(|content| content.size)), (file_id, Some(Some(0))));
     assert_eq!(sent.content.and_then(|content| content.hash), Some(Md5Hasher::of(b"")), "an empty file has the hash of no bytes");
     let refused = drive.make_directory(&id(ROOT), "x", Some(&id("never-asked"))).await;
     assert!(matches!(refused, Err(CloudError::Refused(_))), "an id Google did not give: {refused:?}");

@@ -2866,7 +2866,7 @@ dependencies = [
 
 [[package]]
 name = "k1drive-cloud"
-version = "0.5.0"
+version = "0.5.99"
 dependencies = [
  "async-trait",
  "bytes",
@@ -2880,7 +2880,7 @@ dependencies = [
 
 [[package]]
 name = "k1drive-dbus"
-version = "0.5.0"
+version = "0.5.99"
 dependencies = [
  "k1drive-dbus",
  "serde",
@@ -2891,7 +2891,7 @@ dependencies = [
 
 [[package]]
 name = "k1drive-fs"
-version = "0.5.0"
+version = "0.5.99"
 dependencies = [
  "libc",
  "nix 0.32.0",
@@ -2902,7 +2902,7 @@ dependencies = [
 
 [[package]]
 name = "k1drive-google-drive"
-version = "0.5.0"
+version = "0.5.99"
 dependencies = [
  "async-trait",
  "bytes",
@@ -2924,7 +2924,7 @@ dependencies = [
 
 [[package]]
 name = "k1drive-logging"
-version = "0.5.0"
+version = "0.5.99"
 dependencies = [
  "log",
  "tracing",
@@ -2934,7 +2934,7 @@ dependencies = [
 
 [[package]]
 name = "k1drive-nextcloud"
-version = "0.5.0"
+version = "0.5.99"
 dependencies = [
  "async-trait",
  "bytes",
@@ -2960,7 +2960,7 @@ dependencies = [
 
 [[package]]
 name = "k1drive-oauth"
-version = "0.5.0"
+version = "0.5.99"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -2980,7 +2980,7 @@ dependencies = [
 
 [[package]]
 name = "k1drive-onedrive"
-version = "0.5.0"
+version = "0.5.99"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -3004,7 +3004,7 @@ dependencies = [
 
 [[package]]
 name = "k1drive-proxy"
-version = "0.5.0"
+version = "0.5.99"
 dependencies = [
  "base64 0.23.1",
  "http",
@@ -3013,6 +3013,9 @@ dependencies = [
  "k1drive-proxy",
  "percent-encoding",
  "reqwest",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
  "tokio",
  "tracing",
  "url",
@@ -3022,11 +3025,11 @@ dependencies = [
 
 [[package]]
 name = "k1drive-reason"
-version = "0.5.0"
+version = "0.5.99"
 
 [[package]]
 name = "k1drive-text"
-version = "0.5.0"
+version = "0.5.99"
 dependencies = [
  "k1drive-cloud",
  "k1drive-dbus",
@@ -3035,7 +3038,7 @@ dependencies = [
 
 [[package]]
 name = "k1drive-tree"
-version = "0.5.0"
+version = "0.5.99"
 dependencies = [
  "async-trait",
  "icu_normalizer",
@@ -3053,7 +3056,7 @@ dependencies = [
 
 [[package]]
 name = "k1drive-window"
-version = "0.5.0"
+version = "0.5.99"
 dependencies = [
  "ashpd",
  "futures-util",
@@ -3078,7 +3081,7 @@ dependencies = [
 
 [[package]]
 name = "k1drive-write-test"
-version = "0.5.0"
+version = "0.5.99"
 dependencies = [
  "bytes",
  "clap",
@@ -3104,7 +3107,7 @@ dependencies = [
 
 [[package]]
 name = "k1drivectl"
-version = "0.5.0"
+version = "0.5.99"
 dependencies = [
  "anyhow",
  "clap",
@@ -3130,7 +3133,7 @@ dependencies = [
 
 [[package]]
 name = "k1drived"
-version = "0.5.0"
+version = "0.5.99"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5224,6 +5227,17 @@ dependencies = [
  "serde",
  "serde_core",
  "zmij",
+]
+
+[[package]]
+name = "serde_path_to_error"
+version = "0.1.20"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "10a9ff822e371bb5403e391ecd83e182e0e77ba7f6fe0160b795797109d1b457"
+dependencies = [
+ "itoa",
+ "serde",
+ "serde_core",
 ]
 
 [[package]]

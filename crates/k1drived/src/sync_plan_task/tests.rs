@@ -4,7 +4,7 @@
 
 use std::sync::Mutex;
 
-use k1drive_tree::{ActivityKind, ActivityRow, ConflictRow, PinnedDownloadTotal};
+use k1drive_tree::{ActivityKind, ActivityRow, ConflictRow, LocalItemId, PinnedFilesToDownload};
 
 use super::*;
 use crate::mount::item_fixture::ItemFixture;
@@ -278,31 +278,36 @@ fn the_status_is_published_after_a_plan_and_after_a_settled_round_and_the_marks_
 fn the_pinned_files_to_download_are_published_with_the_plan_that_counted_them() {
     let task_fixture = TaskFixture::new();
     let (fixture, task) = (&task_fixture.fixture, &task_fixture.task);
-    let pinned_download = || task_fixture.state.get().transfers.pinned_download;
-    let plan_and_publish = || {
+    let published = || task_fixture.state.get().transfers.pinned_files_to_download;
+    let files = |items: &[LocalItemId], bytes: u64| PinnedFilesToDownload { items: Arc::new(items.iter().copied().collect()), bytes };
+    // As a round does with the causes it was woken by: noted, then the plan made and published.
+    let plan_and_publish_for = |causes: &[WakeCause]| {
+        task.missing_pinned_files.note_wake_causes(&causes.iter().copied().collect());
         fixture.runtime().block_on(async {
             let round = task.make_plan(task.gather_daemon_facts()).await.expect("the store is read");
             task.publish_round(&round, None).await;
         })
     };
+    let plan_and_publish = || plan_and_publish_for(&[]);
     let directory = fixture.show_cloud_directory("kept");
     let first = fixture.show_cloud_file("kept/a.txt", b"theirs").local_item_id;
     let second = fixture.show_cloud_file("kept/b.txt", b"theirs too").local_item_id;
     plan_and_publish();
-    assert_eq!(pinned_download(), PinnedDownloadTotal::default(), "nothing is pinned");
+    assert_eq!(published(), PinnedFilesToDownload::default(), "nothing is pinned");
 
     let cloud_item = directory.cloud_item.clone().expect("bound");
     fixture.write_rows(move |store| store.set_pin(&cloud_item, true));
-    task.missing_pinned_files.note_wake_causes(&[WakeCause::UserAnswered].into());
-    plan_and_publish();
-    assert_eq!(pinned_download(), PinnedDownloadTotal { count: 2, bytes: 16 }, "both, though no step ran");
+    plan_and_publish_for(&[WakeCause::UserAnswered]);
+    assert_eq!(published(), files(&[first, second], 16), "both, though no step ran");
 
+    // During a pause a program read the first, and it landed: the plan it woke finds it on the disk.
+    fixture.sending_holds.set_paused(Some(None));
     fixture.write_rows(move |store| store.item_store().set_content_presence(first, k1drive_tree::ContentPresence::OnDisk));
-    plan_and_publish();
-    assert_eq!(pinned_download(), PinnedDownloadTotal { count: 1, bytes: 10 }, "one landed");
+    plan_and_publish_for(&[WakeCause::PinnedFileLanded]);
+    assert_eq!(published(), files(&[second], 10), "one landed");
     fixture.write_rows(move |store| store.item_store().set_content_presence(second, k1drive_tree::ContentPresence::OnDisk));
-    plan_and_publish();
-    assert_eq!(pinned_download(), PinnedDownloadTotal::default());
+    plan_and_publish_for(&[WakeCause::PinnedFileLanded]);
+    assert_eq!(published(), PinnedFilesToDownload::default());
     assert!(!task.missing_pinned_files.is_reader_asked(), "and the reader is asked no more");
 }
 
@@ -385,6 +390,7 @@ fn a_refresh_forgets_what_was_not_allowed_and_another_wake_keeps_it() {
         WakeCause::SendingHoldChanged,
         WakeCause::RequestRecordSettled,
         WakeCause::NextCleaningTryChanged,
+        WakeCause::PinnedFileLanded,
     ];
     fixture.runtime().block_on(async {
         // What the next plan has of the file: whether its step is planned, and what it waits for.

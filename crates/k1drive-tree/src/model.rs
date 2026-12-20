@@ -167,6 +167,16 @@ impl ContentVersion {
         }
     }
 
+    /// The size of a content of the cloud that has `content_tag`, as this one says it: this one's,
+    /// when both have the same tag, for the tag changes with every change of the content. What a
+    /// size is known by where the cloud gives a file no valid one (#412).
+    pub fn find_size_of(&self, content_tag: Option<&ContentTag>) -> Option<u64> {
+        match self {
+            ContentVersion::Hashed { size, content_tag: Some(own), .. } if content_tag == Some(own) => Some(*size),
+            ContentVersion::Hashed { .. } | ContentVersion::ChangedHere { .. } => None,
+        }
+    }
+
     /// The modification time: whole Unix seconds, and the nanoseconds beyond them.
     pub fn mtime(&self) -> (i64, u32) {
         match self {

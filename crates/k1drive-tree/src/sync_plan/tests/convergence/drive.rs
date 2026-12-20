@@ -144,7 +144,7 @@ impl CloudChanges {
     pub(crate) fn make_again(&mut self, change: &CloudChange) {
         match change {
             CloudChange::Present(state) => {
-                let content = state.content.as_ref().map(|content| (content.size, content.mtime));
+                let content = state.content.as_ref().map(|content| (content.size.expect("a size"), content.mtime));
                 let parent = state.parent.as_ref().map_or("", |parent| parent.item_id.as_str());
                 let item = DriveItem { is_placed: state.placement == Placement::Placed, ..DriveItem::new(parent, &state.name, state.kind, content) };
                 // Where the cloud's rules do not let it be so any more, the other client
@@ -175,7 +175,7 @@ impl CloudChanges {
         let Some(item) = self.items.get(id) else { return CloudChange::Removed(CloudItemId::new(id)) };
         let content = item.content.map(|(size, mtime)| {
             let hash = format!("h{size}-{mtime}");
-            CloudContent { size, mtime, content_tag: Some(format!("c-{hash}").into()), hash: Some(hash.into()), mime: None }
+            CloudContent { size: Some(size), mtime, content_tag: Some(format!("c-{hash}").into()), hash: Some(hash.into()), mime: None }
         });
         CloudChange::Present(CloudItemState {
             item: reference(id),

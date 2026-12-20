@@ -24,6 +24,7 @@ use std::time::Duration;
 
 use futures_util::TryStreamExt;
 use k1drive_proxy::http_client::HttpClient;
+use k1drive_proxy::json_answer::read_json;
 use reqwest::header;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -157,27 +158,51 @@ struct DriveTypeBody {
 
 /// The drive's quota as Graph gives it (`GET /me/drive`): what the upload queue decides a full
 /// OneDrive by. `remaining` is Graph's own figure, never `total - used`.
+///
+/// Work accounts are given figures below 0, and some are given none, where the organization
+/// limits what is said. A figure below 0 is as one left out, `remaining` too: it says nothing of
+/// what is left, and read as nothing left it would hold every upload of a drive that has space.
+/// A full drive's `state` says so.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(from = "GraphQuota")]
 pub struct DriveQuota {
-    #[serde(default)]
+    /// 0 when Graph left it out.
     pub total: u64,
-    #[serde(default)]
+    /// 0 when Graph left it out.
     pub used: u64,
     /// `None` when Graph left it out.
-    #[serde(default)]
     pub remaining: Option<u64>,
     /// `normal`, `nearing`, `critical` or `exceeded`; empty when Graph left it out.
-    #[serde(default)]
     pub state: String,
     /// What the recycle bin takes; `None` when Graph left it out.
-    #[serde(default)]
     pub deleted: Option<u64>,
+}
+
+/// A `quota` as Graph sends it.
+#[derive(Deserialize)]
+struct GraphQuota {
+    total: Option<i64>,
+    used: Option<i64>,
+    remaining: Option<i64>,
+    state: Option<String>,
+    deleted: Option<i64>,
+}
+
+impl From<GraphQuota> for DriveQuota {
+    fn from(quota: GraphQuota) -> Self {
+        DriveQuota {
+            total: item::valid_size(quota.total).unwrap_or(0),
+            used: item::valid_size(quota.used).unwrap_or(0),
+            remaining: item::valid_size(quota.remaining),
+            state: quota.state.unwrap_or_default(),
+            deleted: item::valid_size(quota.deleted),
+        }
+    }
 }
 
 #[derive(Deserialize)]
 struct QuotaBody {
-    #[serde(default)]
-    quota: DriveQuota,
+    quota: Option<DriveQuota>,
 }
 
 impl DriveClient {
@@ -250,7 +275,7 @@ impl DriveClient {
     /// The drive's quota: one request, which asks for the quota alone.
     pub async fn quota(&self) -> Result<DriveQuota, DriveError> {
         let body: QuotaBody = self.get_json(self.drive_url(&[], Some("$select=quota"))?).await?;
-        Ok(body.quota)
+        Ok(body.quota.unwrap_or_default())
     }
 
     /// A page of the drive's delta, from its root.
@@ -462,10 +487,7 @@ impl DriveClient {
             .await?;
         let status = Status::of(&response);
         if status.is_success() {
-            return response
-                .json()
-                .await
-                .map_err(|e| DriveError::Transient(format!("an unreadable answer from Graph: {}", e.without_url()).into()));
+            return read_json(response).await.map_err(|e| DriveError::Transient(format!("an unreadable answer from Graph: {e}").into()));
         }
         match classify(status, "") {
             Kind::NotFound => Err(DriveError::NotFound),

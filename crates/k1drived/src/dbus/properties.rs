@@ -322,7 +322,7 @@ properties! {
     /// `Retry-After` that runs; empty when none was, and when no wait runs.
     RETRY_AFTER_REFUSAL: String = MOVING, "RetryAfterRefusal", |s| s.snapshot.transfers.retry_after_refusal.clone();
     /// Files left to download: the pinned files whose content is not on this computer yet,
-    /// and each file being opened while its download runs (`status::totals`).
+    /// and each other file while its download runs (`status::totals`).
     DOWNLOAD_LEFT_COUNT: u32 = MOVING, "DownloadLeftCount", |s| s.snapshot.transfers.queue.down.left_count;
     /// Their size, less what the downloads under way have received.
     DOWNLOAD_LEFT_BYTES: u64 = MOVING, "DownloadLeftBytes", |s| s.snapshot.transfers.queue.down.left_bytes;

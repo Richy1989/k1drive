@@ -10,8 +10,12 @@ pub struct DriveItem {
     pub id: String,
     #[serde(default)]
     pub name: Option<String>,
+    /// As Graph sends it, signed: the size of a work account's folder, or of a file in a OneNote
+    /// notebook, is below 0 now and then (OneDrive/onedrive-api-docs #617, #1053), and an unsigned
+    /// number would make the whole page of one such item unreadable, and the listing stop at it
+    /// for good (#412). [`valid_size`] is what is used of it.
     #[serde(default)]
-    pub size: Option<u64>,
+    pub size: Option<i64>,
     #[serde(default)]
     pub e_tag: Option<String>,
     #[serde(default)]
@@ -123,6 +127,11 @@ pub struct SpecialFolder {
 pub struct FileSystemInfo {
     #[serde(default)]
     pub last_modified_date_time: Option<String>,
+}
+
+/// `size`, a size as Graph sends it, where it is one; `None` for one below 0 and for none.
+pub(crate) fn valid_size(size: Option<i64>) -> Option<u64> {
+    u64::try_from(size?).ok()
 }
 
 impl DriveItem {

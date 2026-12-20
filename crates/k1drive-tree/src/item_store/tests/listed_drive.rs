@@ -30,7 +30,7 @@ pub(crate) fn listed_state(id: &str, parent: Option<&str>, name: &str, content: 
 /// A file's content as a listing gives it: `size` bytes of the hash `hash`, whose content
 /// tag is `c-<hash>`, last changed at `mtime`.
 pub(crate) fn listed_file_content(size: u64, mtime: i64, hash: &str) -> CloudContent {
-    CloudContent { size, mtime, hash: Some(hash.into()), content_tag: Some(format!("c-{hash}").into()), mime: None }
+    CloudContent { size: Some(size), mtime, hash: Some(hash.into()), content_tag: Some(format!("c-{hash}").into()), mime: None }
 }
 
 /// The root of the drive as a listing gives it.

@@ -14,6 +14,7 @@
 // test: an_answer_is_confirmed_with_the_name_the_cloud_stored
 // test: a_files_answer_carries_its_content_as_hashed_and_a_directorys_none
 // test: an_answer_with_no_id_no_parent_no_name_or_no_item_tag_is_unreadable
+// test: an_answer_with_no_valid_size_is_confirmed_with_the_size_the_step_knows
 // test: a_drive_id_spelt_in_another_case_is_the_folders_drive
 // test: an_opaque_drive_id_is_not_matched_by_ignoring_case
 // test: a_precondition_says_every_tag_the_versions_were_planned_from
@@ -21,11 +22,12 @@
 // test: a_write_of_a_content_has_one_with_any_tag
 // test: the_precondition_of_an_answer_is_its_tags
 // test: a_file_holds_a_content_by_its_hash_and_an_empty_one_with_no_hash_the_empty_content
+// test: a_file_is_empty_by_its_size_or_with_none_by_its_hash
 // test: a_name_that_is_not_utf8_is_refused_for_good_and_any_other_is_given_as_it_is
 
 use std::ffi::OsStr;
 
-use k1drive_cloud::{CloudDrive, CloudError, CloudItemKind, CloudItemState, ContentHash, ContentTag, WriteKind, WritePrecondition};
+use k1drive_cloud::{CloudContent, CloudDrive, CloudError, CloudItemKind, CloudItemState, ContentHash, ContentTag, WriteKind, WritePrecondition};
 use k1drive_tree::{ConfirmedItem, ContentVersion, DriveId, ItemVersions};
 
 use crate::sync_parts::step_outcome::{StepFailure, StepRefusal};
@@ -82,7 +84,48 @@ pub(crate) fn holds_content(found: &CloudItemState, hash: &ContentHash, empty_ha
     let Some(content) = found.content.as_ref().filter(|_| found.kind == CloudItemKind::File) else { return false };
     match &content.hash {
         Some(found_hash) => found_hash == hash,
-        None => content.size == 0 && hash == empty_hash,
+        None => content.size == Some(0) && hash == empty_hash,
+    }
+}
+
+/// Whether `found` is an empty file: by its size, or, where the cloud gives it no valid one, by the
+/// hash of no bytes (`empty_hash`, of the cloud's kind). Pure.
+pub(crate) fn is_empty_file(found: &CloudItemState, empty_hash: &ContentHash) -> bool {
+    found.content.as_ref().filter(|_| found.kind == CloudItemKind::File).is_some_and(|content| match content.size {
+        Some(size) => size == 0,
+        None => content.hash.as_ref() == Some(empty_hash),
+    })
+}
+
+/// What a step knows of the content an answer to it is of. Asked only where the cloud gives the file
+/// no valid size (`CloudContent::size`, #412): the request went through, and an answer refused for its
+/// size alone would be refused at each try, for as long as the cloud answers so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KnownContent<'a> {
+    /// Nothing: the step is of a directory.
+    Nothing,
+    /// The content of `hash` this step sent, of `size` bytes.
+    Sent { size: u64, hash: &'a ContentHash },
+    /// What the row says the cloud has: a rename or a move leaves the content as it is.
+    OfRow(Option<&'a ContentVersion>),
+}
+
+impl<'a> KnownContent<'a> {
+    /// What a rename or a move of `item` knows.
+    pub(crate) fn of_moved(item: &'a ItemVersions) -> Self {
+        KnownContent::OfRow(item.cloud.as_ref().and_then(|cloud| cloud.content.as_ref()))
+    }
+
+    /// The size of `answered`, only where it is the very content the step knows: by the hash of the
+    /// one sent, for the cloud may hold another, and an answer with no hash does not say; by the
+    /// content tag of the row's (`ContentVersion::find_size_of`), for another client may have changed
+    /// the file before the move. A size that is not the content's would cut it at the next download.
+    fn find_size(self, answered: &CloudContent) -> Option<u64> {
+        match self {
+            KnownContent::Nothing => None,
+            KnownContent::Sent { size, hash } => (answered.hash.as_ref() == Some(hash)).then_some(size),
+            KnownContent::OfRow(content) => content.and_then(|content| content.find_size_of(answered.content_tag.as_ref())),
+        }
     }
 }
 
@@ -99,10 +142,12 @@ pub(crate) async fn confirm_sent_content(drive: &dyn CloudDrive, found: CloudIte
 /// `answer` as a commit takes it, in the account's own drive `drive_id` where the answer names
 /// it in any spelling, and in its own drive where it names another. Pure. The commit resolves
 /// both references to rows itself. A file's
-/// content is `ContentVersion::Hashed` of the answer's size, time, hash and content tag.
+/// content is `ContentVersion::Hashed` of the answer's size, time, hash and content tag; a size the
+/// answer does not give is the one `known` says.
 /// Unreadable (`StepFailure::AnswerUnreadable`): an answer with no id, no name or no item
-/// tag, and one of the root — the cloud's failure, tried again as any other.
-pub fn to_confirmed_item(answer: &CloudItemState, drive_id: &DriveId) -> Result<ConfirmedItem, StepFailure> {
+/// tag, a file's with no valid size that `known` does not say either, and one of the root — the
+/// cloud's failure, tried again as any other.
+pub(crate) fn to_confirmed_item(answer: &CloudItemState, drive_id: &DriveId, known: KnownContent<'_>) -> Result<ConfirmedItem, StepFailure> {
     let unreadable = |what: &str| StepFailure::AnswerUnreadable { detail: format!("the cloud answered an item {what}") };
     if answer.item.item_id.as_str().is_empty() {
         return Err(unreadable("with no id"));
@@ -117,13 +162,16 @@ pub fn to_confirmed_item(answer: &CloudItemState, drive_id: &DriveId) -> Result<
         true => k1drive_tree::CloudItemReference { drive_id: drive_id.clone(), ..reference },
         false => reference,
     };
-    let content = answer.content.as_ref().map(|content| ContentVersion::Hashed {
-        size: content.size,
-        mtime: content.mtime,
-        mtime_nsec: 0,
-        hash: content.hash.clone(),
-        content_tag: content.content_tag.clone(),
-    });
+    let content = match &answer.content {
+        Some(content) => Some(ContentVersion::Hashed {
+            size: content.size.or_else(|| known.find_size(content)).ok_or_else(|| unreadable("with no valid size"))?,
+            mtime: content.mtime,
+            mtime_nsec: 0,
+            hash: content.hash.clone(),
+            content_tag: content.content_tag.clone(),
+        }),
+        None => None,
+    };
     let web_link_extension = answer.web_link_extension.clone();
     Ok(ConfirmedItem { item: in_folders_drive(answer.item.clone()), parent: in_folders_drive(parent), name: k1drive_tree::name_in_store_of(answer), content, item_tag, web_link_extension })
 }

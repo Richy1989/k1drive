@@ -302,6 +302,17 @@ impl ItemDownloadLanding {
         })
     }
 
+    /// Whether a pin holds for `item` (`ItemReader::is_pinned`), on the store's reading
+    /// connection; `false` when the rows cannot be read. Called by the downloader, which
+    /// holds no store, for a file that landed for a program.
+    pub(super) async fn is_pinned(&self, item: LocalItemId) -> bool {
+        let read = self.store.read_items(move |reader| reader.is_pinned(item));
+        read.await.unwrap_or_else(|error| {
+            tracing::warn!("whether a pin holds for item {item} could not be read: {error}");
+            false
+        })
+    }
+
     /// The directories above `item`, its own first and the root last, each with the place
     /// the folder shows it at (`ItemReader::list_directories_above`), on the store's
     /// reading connection; none when the rows cannot be read. Called by the downloader,

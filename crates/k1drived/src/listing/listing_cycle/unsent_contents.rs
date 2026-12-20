@@ -68,7 +68,7 @@ pub(super) enum ConfirmError {
 /// content of its size that the two sides did not agree on.
 fn may_be_unsent_here(items: &ItemReader<'_>, change: &CloudChange) -> Result<bool, TreeError> {
     let CloudChange::Present(state) = change else { return Ok(false) };
-    let Some(size) = state.content.as_ref().map(|content| content.size) else { return Ok(false) };
+    let Some(size) = state.content.as_ref().and_then(|content| content.size) else { return Ok(false) };
     let bound = items.find_bound_item(&state.item)?;
     let parent = state.parent.as_ref().map(|parent| items.find_bound_item(parent)).transpose()?.flatten();
     let at_its_place = parent.map(|parent| items.find_item_at(parent.local_item_id, &k1drive_tree::name_in_store_of(state))).transpose()?.flatten();

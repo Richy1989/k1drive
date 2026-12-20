@@ -51,7 +51,7 @@ pub(crate) fn to_item_state(file: &FileResource, drive: &DriveId, root: &str) ->
     let content = (kind == CloudItemKind::File).then(|| match is_web_link {
         true => k1drive_cloud::web_link::content_of(file.web_view_link.as_deref().unwrap_or_default(), mtime, &mut Md5Hasher::new()),
         false => CloudContent {
-            size: file.size.unwrap_or(0),
+            size: Some(file.size.unwrap_or(0)),
             mtime,
             hash: file.md5_checksum.clone().map(ContentHash::new),
             content_tag: file.head_revision_id.clone().map(ContentTag::new),

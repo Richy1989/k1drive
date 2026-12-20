@@ -36,7 +36,7 @@ pub(in crate::cloud_steps) fn answered_item(id: &str, parent: Option<&str>, name
 /// A file's content as the cloud answers it: `size` bytes of `hash`, with the content tag
 /// `content_tag`.
 pub(in crate::cloud_steps) fn answered_content(size: u64, hash: Option<&str>, content_tag: Option<&str>) -> CloudContent {
-    CloudContent { size, mtime: 1_714_557_600, hash: hash.map(Into::into), content_tag: content_tag.map(Into::into), mime: None }
+    CloudContent { size: Some(size), mtime: 1_714_557_600, hash: hash.map(Into::into), content_tag: content_tag.map(Into::into), mime: None }
 }
 
 fn answered_file() -> CloudItemState {
@@ -60,18 +60,18 @@ pub(in crate::cloud_steps) fn versions(cloud_item_tag: Option<&str>, synced_cont
 
 #[test]
 fn an_answer_is_confirmed_with_the_name_the_cloud_stored() {
-    let confirmed = to_confirmed_item(&answered_file(), &drive()).expect("readable");
+    let confirmed = to_confirmed_item(&answered_file(), &drive(), KnownContent::Nothing).expect("readable");
     assert_eq!(confirmed.name, OsStr::new("Report.TXT"));
     assert_eq!((confirmed.item.item_id.as_str(), confirmed.parent.item_id.as_str(), confirmed.item_tag.as_str()), ("F1", "P1", "e-1"));
 }
 
 #[test]
 fn a_files_answer_carries_its_content_as_hashed_and_a_directorys_none() {
-    let file = to_confirmed_item(&answered_file(), &drive()).expect("readable");
+    let file = to_confirmed_item(&answered_file(), &drive(), KnownContent::Nothing).expect("readable");
     assert_eq!(file.content, Some(ContentVersion::Hashed { size: 12, mtime: 1_714_557_600, mtime_nsec: 0, hash: Some("hash-1".into()), content_tag: Some("c-1".into()) }));
 
     let directory = answered_item("D2", Some("P1"), "docs", None, Some("e-2"));
-    assert_eq!(to_confirmed_item(&directory, &drive()).expect("readable").content, None);
+    assert_eq!(to_confirmed_item(&directory, &drive(), KnownContent::Nothing).expect("readable").content, None);
 }
 
 /// The root has no parent: an answer of it is no answer of a step.
@@ -86,24 +86,56 @@ fn an_answer_with_no_id_no_parent_no_name_or_no_item_tag_is_unreadable() {
         CloudItemState { item_tag: Some(ItemTag::new("")), ..answered_file() },
     ];
     for answer in unreadable {
-        let read = to_confirmed_item(&answer, &drive());
+        let read = to_confirmed_item(&answer, &drive(), KnownContent::Sent { size: 12, hash: &"hash-1".into() });
         assert!(matches!(read, Err(StepFailure::AnswerUnreadable { .. })), "{answer:?}: {read:?}");
     }
+}
+
+/// A request that went through is confirmed though its answer gives the file no valid size: with the
+/// size that was sent, of the hash that was sent and of no other nor of none, and, of a move, with the
+/// row's, of the content the row knows and of no other.
+/// A size the answer gives is never put aside for one the step knows.
+#[test]
+fn an_answer_with_no_valid_size_is_confirmed_with_the_size_the_step_knows() {
+    let answer = CloudItemState { content: Some(CloudContent { size: None, ..answered_content(0, Some("hash-1"), Some("c-1")) }), ..answered_file() };
+    let confirmed_size = |answer: &CloudItemState, known: KnownContent<'_>| to_confirmed_item(answer, &drive(), known).ok().map(|confirmed| confirmed.content.expect("a file's").size());
+    let of_row = |content_tag: Option<&str>| ContentVersion::Hashed { size: 34, mtime: 1, mtime_nsec: 0, hash: None, content_tag: content_tag.map(Into::into) };
+    let changed_here = ContentVersion::ChangedHere { size: 34, mtime: 1, mtime_nsec: 0, change_count: 1 };
+    let (same, other, untagged) = (of_row(Some("c-1")), of_row(Some("c-0")), of_row(None));
+    let (sent, not_sent) = ("hash-1".into(), "hash-0".into());
+    for (known, size) in [
+        (KnownContent::Sent { size: 12, hash: &sent }, Some(12)),
+        (KnownContent::Sent { size: 0, hash: &sent }, Some(0)),
+        (KnownContent::Sent { size: 12, hash: &not_sent }, None),
+        (KnownContent::OfRow(Some(&same)), Some(34)),
+        (KnownContent::OfRow(Some(&other)), None),
+        (KnownContent::OfRow(Some(&untagged)), None),
+        (KnownContent::OfRow(Some(&changed_here)), None),
+        (KnownContent::OfRow(None), None),
+        (KnownContent::Nothing, None),
+    ] {
+        assert_eq!(confirmed_size(&answer, known), size, "{known:?}");
+        assert_eq!(confirmed_size(&answered_file(), known), Some(12), "{known:?}");
+    }
+    let untagged_answer = CloudItemState { content: Some(CloudContent { size: None, ..answered_content(0, Some("hash-1"), None) }), ..answered_file() };
+    assert_eq!(confirmed_size(&untagged_answer, KnownContent::OfRow(Some(&untagged))), None, "no tag on either is not one tag on both");
+    let unhashed_answer = CloudItemState { content: Some(CloudContent { size: None, ..answered_content(0, None, Some("c-1")) }), ..answered_file() };
+    assert_eq!(confirmed_size(&unhashed_answer, KnownContent::Sent { size: 12, hash: &sent }), None, "an answer with no hash does not say whose size it is");
 }
 
 /// The cloud spells one drive's id in more than one case; an answer of another drive keeps
 /// that drive.
 #[test]
 fn a_drive_id_spelt_in_another_case_is_the_folders_drive() {
-    let same = to_confirmed_item(&answered_file(), &drive()).expect("readable");
+    let same = to_confirmed_item(&answered_file(), &drive(), KnownContent::Nothing).expect("readable");
     assert_eq!((same.item.drive_id.as_str(), same.parent.drive_id.as_str()), ("d1", "d1"));
 
     let in_capitals = CloudItemState { item: reference_in("D1", "F1"), parent: Some(reference_in("D1", "P1")), ..answered_file() };
-    let in_capitals = to_confirmed_item(&in_capitals, &drive()).expect("readable");
+    let in_capitals = to_confirmed_item(&in_capitals, &drive(), KnownContent::Nothing).expect("readable");
     assert_eq!((in_capitals.item.drive_id.as_str(), in_capitals.parent.drive_id.as_str()), ("d1", "d1"));
 
     let other = CloudItemState { item: reference_in("another", "F1"), parent: Some(reference_in("another", "P1")), ..answered_file() };
-    let other = to_confirmed_item(&other, &drive()).expect("readable");
+    let other = to_confirmed_item(&other, &drive(), KnownContent::Nothing).expect("readable");
     assert_eq!((other.item.drive_id.as_str(), other.parent.drive_id.as_str()), ("another", "another"));
 }
 
@@ -113,7 +145,7 @@ fn an_opaque_drive_id_is_not_matched_by_ignoring_case() {
     let own = DriveId::new("b!AbC9D1E2_Gh-Jk").unwrap();
     for answered in ["b!AbC9D1E2_Gh-Jk", "b!abc9d1e2_gh-jk"] {
         let answer = CloudItemState { item: reference_in(answered, "F1"), parent: Some(reference_in(answered, "P1")), ..answered_file() };
-        let found = to_confirmed_item(&answer, &own).expect("readable");
+        let found = to_confirmed_item(&answer, &own, KnownContent::Nothing).expect("readable");
         assert_eq!(found.item.drive_id.as_str(), answered);
         assert_eq!(found.parent.drive_id.as_str(), answered);
     }
@@ -185,6 +217,16 @@ fn a_file_holds_a_content_by_its_hash_and_an_empty_one_with_no_hash_the_empty_co
     assert!(!holds_content(&unhashed(0), &sent, &empty));
     assert!(!holds_content(&unhashed(3), &empty, &empty));
     assert!(!holds_content(&answered_item("D", Some("P"), "a.txt", None, Some("e")), &empty, &empty), "a directory holds no content");
+}
+
+#[test]
+fn a_file_is_empty_by_its_size_or_with_none_by_its_hash() {
+    let empty = ContentHash::new("empty");
+    let file = |size: Option<u64>, hash: Option<&str>| answered_item("F", Some("P"), "a.txt", Some(CloudContent { size, ..answered_content(0, hash, Some("c")) }), Some("e"));
+    for (size, hash, is_empty) in [(Some(0), None, true), (Some(3), None, false), (None, Some("empty"), true), (None, Some("hash-1"), false), (None, None, false)] {
+        assert_eq!(is_empty_file(&file(size, hash), &empty), is_empty, "{size:?} {hash:?}");
+    }
+    assert!(!is_empty_file(&answered_item("D", Some("P"), "a", None, Some("e")), &empty), "a directory is no file");
 }
 
 #[test]

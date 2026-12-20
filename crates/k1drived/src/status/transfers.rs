@@ -6,18 +6,24 @@ use std::sync::Arc;
 
 use k1drive_dbus::rows;
 use k1drive_dbus::{DownloadFailure, TransferOutcome};
+use k1drive_tree::LocalItemId;
 use tokio::sync::watch;
 
 use super::transfer_ends::{Direction, TransferEnd, TransferEnds};
 
 /// One download under way, as `Transfers.Downloads` publishes it under its id (the key of
-/// [`Transfers`]' map): (full path, bytes done, bytes total); and whether it is a file being
-/// opened (or `Hydrate`), which `LargeFiles` leaves out.
+/// [`Transfers`]' map): (full path, bytes done, bytes total); with the file it is of and
+/// the class of its slot, neither of which the bus is told.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Transfer {
+    /// The file the download is of: set when the entry is made, never changed. What is left
+    /// to download tells by it whether this is a download of a pinned file that is counted
+    /// already (`totals::count_downloads_left`).
+    pub(crate) item: LocalItemId,
     pub(crate) path: String,
     pub(crate) done: u64,
     pub(crate) total: u64,
+    /// It runs in an open's slot of the pool (`Class::Open`), which `LargeFiles` leaves out.
     pub(crate) open: bool,
 }
 
@@ -64,16 +70,12 @@ impl Transfers {
         Self { tx: Arc::new(watch::Sender::new(BTreeMap::new())), next: Arc::new(AtomicU64::new(0)), ends }
     }
 
-    /// A download of `path`, `total` bytes as far as is known yet.
-    pub fn start(&self, path: String, total: u64) -> TransferEntry {
-        self.start_as(path, total, false)
-    }
-
-    /// As [`start`](Self::start), for a file being opened (or `Hydrate`) when `open`.
-    pub fn start_as(&self, path: String, total: u64, open: bool) -> TransferEntry {
+    /// A download of the file `item`, shown at `path`, `total` bytes as far as is known yet;
+    /// in an open's slot of the pool when `open`.
+    pub fn start(&self, item: LocalItemId, path: String, total: u64, open: bool) -> TransferEntry {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         self.tx.send_modify(|all| {
-            all.insert(id, Transfer { path, done: 0, total, open });
+            all.insert(id, Transfer { item, path, done: 0, total, open });
         });
         TransferEntry { handle: TransferHandle { id, transfers: self.clone() }, is_ended: false }
     }

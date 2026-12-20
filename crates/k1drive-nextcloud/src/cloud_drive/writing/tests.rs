@@ -83,7 +83,7 @@ async fn a_new_file_is_sent_with_its_time_and_hash() {
         assert_eq!(fake.change(|files| files.text(&format!("a/{name}"))).as_deref(), Some(content));
         assert_eq!((state.name.as_str(), state.parent.as_ref().unwrap().item_id.clone()), (name.as_str(), id(&fake, "a")));
         let sent = state.content.clone().unwrap();
-        assert_eq!((sent.size, sent.mtime, sent.hash), (content.len() as u64, 1_700_000_000, Some(sha1(content.as_bytes()))));
+        assert_eq!((sent.size, sent.mtime, sent.hash), (Some(content.len() as u64), 1_700_000_000, Some(sha1(content.as_bytes()))));
         // A lost answer is settled after checking the stored bytes.
         assert_eq!(drive.confirm_content(drive.read_item(&state.item.item_id).await.unwrap()).await.unwrap(), state);
     }
@@ -134,7 +134,7 @@ async fn a_large_file_goes_in_chunks_and_takes_its_place_at_once() {
     fake.on_request(|files, method, _| assert!(method != "PUT" || files.content_len("b/big").is_none(), "seen before it is whole"));
     let state = send(&drive, &new_file(&fake, "b", "big"), &content).await.unwrap();
     let sent = state.content.clone().unwrap();
-    assert_eq!((sent.size, sent.mtime, sent.hash), (content.len() as u64, 1_700_000_000, Some(sha1(&content))));
+    assert_eq!((sent.size, sent.mtime, sent.hash), (Some(content.len() as u64), 1_700_000_000, Some(sha1(&content))));
     assert_eq!(drive.confirm_content(drive.read_item(&state.item.item_id).await.unwrap()).await.unwrap(), state);
     assert!(fake.change(|files| files.uploads.is_empty()));
     fake.on_request(|_, _, _| {});
@@ -519,7 +519,7 @@ async fn a_lost_assembly_answer_is_checked_against_the_stored_bytes() {
     let found = drive.read_item(&id(&fake, "b/big")).await.unwrap();
     assert!(found.content.as_ref().unwrap().hash.is_none());
     let verified = drive.confirm_content(found).await.unwrap().content.unwrap();
-    assert_eq!(verified.size, content.len() as u64);
+    assert_eq!(verified.size, Some(content.len() as u64));
     assert_eq!(verified.hash, Some(fake.change(|files| sha1(files.content("b/big").unwrap()))));
     assert_ne!(verified.hash, Some(sha1(&content)));
 }

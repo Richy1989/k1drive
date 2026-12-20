@@ -47,8 +47,10 @@
 // test: an_item_not_shown_is_found_at_its_name_as_cloud_compares_names
 // test: the_shown_directories_are_read_the_root_first_bounded_and_past_rows_with_no_path
 // test: a_shortcut_shown_below_a_directory_is_found_at_any_depth
+use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -159,14 +161,18 @@ pub struct UnsentTotal {
     pub bytes: u64,
 }
 
-/// The pinned files whose content is still to be downloaded, as one count and one sum: what
-/// is left to download of what the user keeps on this device.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct PinnedDownloadTotal {
-    /// The files a pin holds for that agree on everything and whose content is not on disk
-    /// ([`ItemReader::list_pinned_files_to_download`]).
-    pub count: u64,
-    /// The size of their contents.
+/// The pinned files whose content is still to be downloaded, as one reading of the store had
+/// them: what is left to download of what the user keeps on this device. A value: a new
+/// reading makes a new one.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PinnedFilesToDownload {
+    /// Which files: a pin holds for each, it agrees on everything, and its content is not on
+    /// disk ([`ItemReader::list_pinned_files_to_download`]). Told by name, not counted, so
+    /// that a download of one of them is not counted again beside it, whatever slot it runs
+    /// in. Behind an `Arc`, as the account's state that holds it is cloned whole at every
+    /// read and every change.
+    pub items: Arc<BTreeSet<LocalItemId>>,
+    /// The size of their contents together.
     pub bytes: u64,
 }
 

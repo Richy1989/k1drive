@@ -27,7 +27,7 @@ pub(crate) fn to_item_state(entry: &DavEntry, drive: &DriveId, parent: Option<&s
         DavKind::File { size, mime, .. } => {
             // A listing may run before lost-answer recovery. The stored SHA-1 was
             // supplied by the uploader, so it cannot establish content equality.
-            let content = CloudContent { size: *size, mtime: entry.mtime, hash: None, content_tag: Some(ContentTag::from(entry.etag.as_str())), mime: mime.clone() };
+            let content = CloudContent { size: Some(*size), mtime: entry.mtime, hash: None, content_tag: Some(ContentTag::from(entry.etag.as_str())), mime: mime.clone() };
             (CloudItemKind::File, Some(content), format!("{}@{place}", entry.etag), Placement::Placed)
         }
         DavKind::Folder { is_encrypted } => {

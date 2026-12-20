@@ -203,6 +203,9 @@ pub struct Cloud {
     /// The shortcuts ([`add_shortcut`](Self::add_shortcut)) into a SharePoint library: listed
     /// with the `driveType` `documentLibrary`.
     library_shortcuts: BTreeSet<String>,
+    /// Every file is answered with a size below 0, as a work account's now and then, its content
+    /// and its tags as they are.
+    pub(crate) gives_sizes_below_0: bool,
 }
 
 impl Cloud {
@@ -657,6 +660,9 @@ impl Cloud {
             let children = self.items.values().filter(|i| i.parent.as_deref() == Some(item.id.as_str())).count();
             value["folder"] = json!({ "childCount": children });
         } else {
+            if self.gives_sizes_below_0 {
+                value["size"] = json!(-4783);
+            }
             value["file"] = json!({ "mimeType": "application/octet-stream", "hashes": { "quickXorHash": item.hash } });
             value["@microsoft.graph.downloadUrl"] = json!(self.server_link(&format!("dl/{}", item.id)));
         }

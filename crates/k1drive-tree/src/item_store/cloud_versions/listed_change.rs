@@ -8,6 +8,7 @@
 // test: a_listed_removal_is_outdated_for_a_row_stamped_later_that_cloud_has
 // test: a_listed_item_is_written_outdated_or_refused_by_what_it_says_and_the_rows_it_is_about
 // test: a_web_link_listed_of_a_directory_the_folder_has_is_a_directory_it_cannot_show
+// test: a_file_listed_with_no_valid_size_has_the_one_its_row_knows_of_the_same_content
 // test: a_listed_removal_is_written_outdated_or_refused_by_the_row_it_is_about
 // test: a_listed_root_is_written_or_refused_by_the_row_that_has_its_id
 // test: a_listed_item_is_of_the_file_system_inside_its_directory_and_the_inner_folders_is_left_to_it
@@ -156,6 +157,25 @@ pub(super) fn fit_to_kind_of_row(listed: ListedItem, row: Option<&Item>, is_pare
     }
     let name = listed.name.to_str().map_or_else(|| listed.name.clone(), |name| strip_extension(name, extension).into());
     ListedItem { kind: ItemKind::Directory, name, content: None, mime: None, web_link_extension: None, placement: Placement::Skipped(SkipReason::Unsupported), ..listed }
+}
+
+/// `listed` with the size `row` says, where the listing gives the file no valid one
+/// ([`SkipReason::NoValidSize`]) and its content tag is that of the content the row says the cloud
+/// has: the content did not change, so neither did its size, and the folder keeps the file, with its
+/// copy on disk and its pin. Any other is as it was listed. Pure.
+///
+/// Only a row that is placed says a size the cloud gave: one that is not, for whatever reason, may
+/// have the 0 that stands for none, and the file would be shown as an empty one.
+pub(super) fn keep_known_size(listed: ListedItem, row: Option<&Item>) -> ListedItem {
+    let known = row.filter(|row| row.placement == Placement::Placed).and_then(|row| row.cloud.as_ref()).and_then(|cloud| cloud.content.as_ref());
+    match (known, &listed.content, listed.placement) {
+        (Some(known), Some(ContentVersion::Hashed { mtime, mtime_nsec, hash, content_tag, .. }), Placement::Skipped(SkipReason::NoValidSize)) => {
+            let Some(size) = known.find_size_of(content_tag.as_ref()) else { return listed };
+            let content = ContentVersion::Hashed { size, mtime: *mtime, mtime_nsec: *mtime_nsec, hash: hash.clone(), content_tag: content_tag.clone() };
+            ListedItem { content: Some(content), placement: Placement::Placed, ..listed }
+        }
+        _ => listed,
+    }
 }
 
 /// What becomes of a listing's statement that the cloud has `listed`, given the row that has

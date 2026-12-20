@@ -20,6 +20,7 @@
 // test: each_case_of_a_reading_is_enough_or_reads_more
 // test: unsent_items_that_wait_for_the_user_do_not_hold_the_window_while_another_step_is_planned
 // test: the_pinned_to_download_are_read_while_the_reader_is_asked_and_not_otherwise
+// test: a_file_whose_size_is_lost_with_its_content_unchanged_stays_as_it_is_and_with_another_goes
 // test: the_holders_of_every_conflict_copy_name_the_plan_tries_until_a_free_one_are_given
 // test: the_holders_of_every_temporary_name_the_plan_tries_until_a_free_one_are_given
 // test: a_shared_folder_whose_first_listing_has_not_ended_is_held_by_it_unless_it_cannot_be_read
@@ -40,7 +41,7 @@ use std::ffi::OsString;
 use k1drive_reason::Reason;
 
 use crate::cloud_file_system::CloudFileSystemId;
-use crate::item_store::{is_differing, ItemReader, ListingKind, PinnedDownloadTotal};
+use crate::item_store::{is_differing, ItemReader, ListingKind, PinnedFilesToDownload};
 use crate::model::{FolderVisibility, Item, ItemKind, ItemPlace, LocalItemId};
 use crate::sync_plan::{is_directory_removed_here, list_conflict_copy_names, list_temporary_names, make_sync_plan, NextTry, SharedFolderHold, SyncPlan, SyncPlanInput, TriedStep, WaitReason};
 use crate::{ItemMemory, TreeError};
@@ -99,25 +100,25 @@ pub struct ItemFacts {
 }
 
 /// What a reading answers of the pinned files that are only to be downloaded.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PinnedFilesReading {
     /// The reader was not asked (`CallerFacts::is_pinned_files_reader_asked`).
     NotAsked,
     /// Asked, and no pinned file is missing its content.
     NoneMissing,
     /// Asked, and some are: a window of them was given to the plan, and this is all of
-    /// them (`ItemReader::count_pinned_files_to_download`, of the same reading).
-    SomeMissing(PinnedDownloadTotal),
+    /// them (`ItemReader::find_all_pinned_files_to_download`, of the same reading).
+    SomeMissing(PinnedFilesToDownload),
 }
 
 impl PinnedFilesReading {
     /// What is left to download of the pinned files as this reading knows it: nothing is
     /// known anew when the reader was not asked.
-    pub fn find_total(self) -> Option<PinnedDownloadTotal> {
+    pub fn find_files_to_download(&self) -> Option<PinnedFilesToDownload> {
         match self {
             PinnedFilesReading::NotAsked => None,
-            PinnedFilesReading::NoneMissing => Some(PinnedDownloadTotal::default()),
-            PinnedFilesReading::SomeMissing(total) => Some(total),
+            PinnedFilesReading::NoneMissing => Some(PinnedFilesToDownload::default()),
+            PinnedFilesReading::SomeMissing(files) => Some(files.clone()),
         }
     }
 }
@@ -403,7 +404,7 @@ fn read_differing_items(items: &ItemReader<'_>, window: ReadWindow, is_pinned_fi
     let pinned_files_reading = match (is_pinned_files_reader_asked, pinned.is_empty()) {
         (false, _) => PinnedFilesReading::NotAsked,
         (true, true) => PinnedFilesReading::NoneMissing,
-        (true, false) => PinnedFilesReading::SomeMissing(items.count_pinned_files_to_download()?),
+        (true, false) => PinnedFilesReading::SomeMissing(items.find_all_pinned_files_to_download()?),
     };
     let is_unsent_read_whole = unsent.len() < window.unsent;
     let is_all_read = is_unsent_read_whole && [changed.len(), cannot_be_shown.len(), pinned.len()].iter().all(|read| *read < read_at_once);

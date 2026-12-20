@@ -21,6 +21,7 @@ pub(super) fn make_steps(fixture: &ItemFixture) -> Arc<FolderSteps> {
         Arc::clone(&fixture.directories_with_downloads),
         landing,
         Arc::clone(&fixture.running_steps),
+        Arc::clone(&fixture.sync_plan_wake),
         Arc::clone(&fixture.inotify_bridge),
         Arc::clone(&fixture.write_operation_thread),
         fixture.content_source(),

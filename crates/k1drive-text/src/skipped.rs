@@ -13,6 +13,7 @@ pub fn text(reason: &str) -> &'static str {
         "library" => "A shortcut to a SharePoint library: K1Drive does not sync libraries through a shortcut.",
         "onenote" => "A OneNote notebook, shown here as a file: its name and .onenote.html.",
         "shown-at-shortcut" => "A folder inside a shared folder that has a shortcut of its own in your files: it is shown there.",
+        "no-valid-size" => "OneDrive gives no valid size for this file, so it can't be opened safely here. Use OneDrive on the web.",
         "reserved-name" => "The name begins with .k1drive-, which K1Drive keeps for itself.",
         _ => "It is neither a file nor a folder K1Drive can show.",
     }

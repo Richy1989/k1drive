@@ -33,7 +33,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use k1drive_tree::{FolderStep, PinnedDownloadTotal, SyncStep};
+use k1drive_tree::{FolderStep, SyncStep};
 
 use k1drive_tree::PinnedFilesReading;
 use crate::sync_parts::step_outcome::StepOutcome;
@@ -49,8 +49,9 @@ pub(crate) struct MissingPinnedFiles {
 /// did not: what the journal is told.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PinnedDownloadNews {
-    /// Some are missing and none was before: so many are to be downloaded.
-    Began(PinnedDownloadTotal),
+    /// Some are missing and none was before: so many files, of so many bytes, are to be
+    /// downloaded.
+    Began { count: u64, bytes: u64 },
     /// None is missing any more.
     Ended,
     Nothing,
@@ -59,9 +60,9 @@ pub(crate) enum PinnedDownloadNews {
 /// What `reading` says anew, when a download of pinned files was under way before it
 /// (`was_under_way`) or was not: it begins with the first reading that finds some missing
 /// and ends with the one that finds none; a reading that did not ask says nothing. Pure.
-pub(crate) fn decide_download_news(was_under_way: bool, reading: PinnedFilesReading) -> PinnedDownloadNews {
+pub(crate) fn decide_download_news(was_under_way: bool, reading: &PinnedFilesReading) -> PinnedDownloadNews {
     match (was_under_way, reading) {
-        (false, PinnedFilesReading::SomeMissing(total)) => PinnedDownloadNews::Began(total),
+        (false, PinnedFilesReading::SomeMissing(files)) => PinnedDownloadNews::Began { count: files.items.len() as u64, bytes: files.bytes },
         (true, PinnedFilesReading::NoneMissing) => PinnedDownloadNews::Ended,
         (true, PinnedFilesReading::SomeMissing(_)) | (false, PinnedFilesReading::NoneMissing) | (_, PinnedFilesReading::NotAsked) => PinnedDownloadNews::Nothing,
     }
@@ -71,11 +72,13 @@ pub(crate) fn decide_download_news(was_under_way: bool, reading: PinnedFilesRead
 /// of a listing written or a listing ended (an item listed, moved or changed), the user's
 /// answer (a pin set), and a refresh the user asked for, which looks at everything again.
 /// A local version written by the mount cannot by itself: what it leaves is unsent, and
-/// the step that settles it is asked ([`can_step_leave_pinned_file_missing`]). Pure.
+/// the step that settles it is asked ([`can_step_leave_pinned_file_missing`]). Nor can a
+/// pinned file that landed: it is one missing no more, and the reader is asked of it all
+/// the same, as one missing a moment ago kept the asking on. Pure.
 pub(crate) fn can_cause_leave_pinned_file_missing(cause: WakeCause) -> bool {
     match cause {
         WakeCause::ListingPageWritten | WakeCause::ListingEnded | WakeCause::UserAnswered | WakeCause::RefreshAsked => true,
-        WakeCause::LocalVersionWritten | WakeCause::ListingGivenUp | WakeCause::StepFinished | WakeCause::QuotaRead | WakeCause::SendingHoldChanged | WakeCause::RequestRecordSettled | WakeCause::NextCleaningTryChanged => false,
+        WakeCause::LocalVersionWritten | WakeCause::ListingGivenUp | WakeCause::StepFinished | WakeCause::QuotaRead | WakeCause::SendingHoldChanged | WakeCause::RequestRecordSettled | WakeCause::NextCleaningTryChanged | WakeCause::PinnedFileLanded => false,
     }
 }
 
@@ -97,9 +100,9 @@ pub(crate) fn can_step_leave_pinned_file_missing(step: &SyncStep, outcome: &Step
 /// begins and one as it ends, none per file.
 pub(crate) fn log_download_news(news: PinnedDownloadNews, folder: &Path) {
     match news {
-        PinnedDownloadNews::Began(total) => {
-            let files = if total.count == 1 { "file" } else { "files" };
-            tracing::info!("the download of the pinned files of {} began: {} {files}, {}", folder.display(), total.count, crate::status::activity::human_size(total.bytes));
+        PinnedDownloadNews::Began { count, bytes } => {
+            let files = if count == 1 { "file" } else { "files" };
+            tracing::info!("the download of the pinned files of {} began: {count} {files}, {}", folder.display(), crate::status::activity::human_size(bytes));
         }
         PinnedDownloadNews::Ended => tracing::info!("every pinned file of {} is on this computer", folder.display()),
         PinnedDownloadNews::Nothing => {}
@@ -134,14 +137,14 @@ impl MissingPinnedFiles {
     /// What a plan's reading answered of the pinned files: one that asked the reader and
     /// found none missing ends the asking. Answers what the reading says anew of their
     /// download ([`decide_download_news`]), for the journal.
-    pub(crate) fn note_reading(&self, reading: PinnedFilesReading) -> PinnedDownloadNews {
+    pub(crate) fn note_reading(&self, reading: &PinnedFilesReading) -> PinnedDownloadNews {
         match reading {
             PinnedFilesReading::NoneMissing => self.may_be_missing.store(false, Ordering::SeqCst),
             PinnedFilesReading::NotAsked | PinnedFilesReading::SomeMissing(_) => {}
         }
         let news = decide_download_news(self.is_download_under_way.load(Ordering::SeqCst), reading);
         match news {
-            PinnedDownloadNews::Began(_) => self.is_download_under_way.store(true, Ordering::SeqCst),
+            PinnedDownloadNews::Began { .. } => self.is_download_under_way.store(true, Ordering::SeqCst),
             PinnedDownloadNews::Ended => self.is_download_under_way.store(false, Ordering::SeqCst),
             PinnedDownloadNews::Nothing => {}
         }

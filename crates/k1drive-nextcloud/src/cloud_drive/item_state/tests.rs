@@ -14,7 +14,7 @@ fn a_files_state_holds_its_content_and_its_tags() {
     let state = to_item_state(&entry, &drive(), Some("5"), "a");
     assert_eq!((state.item.item_id.as_str(), state.parent.as_ref().unwrap().item_id.as_str(), state.name.as_str()), ("9", "5", "a"));
     let content = state.content.clone().unwrap();
-    assert_eq!((content.size, content.mtime, content.hash, content.content_tag), (3, 12, None, Some(ContentTag::new("e"))));
+    assert_eq!((content.size, content.mtime, content.hash, content.content_tag), (Some(3), 12, None, Some(ContentTag::new("e"))));
     let renamed = to_item_state(&entry, &drive(), Some("5"), "b");
     assert_eq!(renamed.content, state.content);
     assert_ne!(renamed.item_tag, state.item_tag);

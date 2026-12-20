@@ -45,7 +45,7 @@ pub struct AuthorizationParameters {
     pub pinned: &'static [(&'static str, &'static str)],
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct TokenResponse {
     pub access_token: String,
     pub expires_in: u64,
@@ -55,6 +55,13 @@ pub struct TokenResponse {
     /// (RFC 6749 §5.1): [`TokenResponse::granted`].
     #[serde(default)]
     pub scope: Option<String>,
+}
+
+/// Without its tokens, one of which may be a password.
+impl std::fmt::Debug for TokenResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TokenResponse").field("expires_in", &self.expires_in).field("scope", &self.scope).finish_non_exhaustive()
+    }
 }
 
 /// How long a password is used before it is read from the secret store again.

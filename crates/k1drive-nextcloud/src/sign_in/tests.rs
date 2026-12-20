@@ -79,3 +79,11 @@ fn a_password_is_never_taken_for_one_that_can_only_read() {
     }
     assert!((ACCESS_SCOPES.grants_writes)(ACCESS_SCOPES.read_write) && !(ACCESS_SCOPES.grants_writes)(ACCESS_SCOPES.read_only));
 }
+
+/// Nor in that of what carries it through the sign-in.
+#[test]
+fn a_password_is_not_in_the_debug_output_of_the_tokens_it_is_handed_on_as() {
+    let tokens = k1drive_oauth::oauth_client::TokenResponse::of_password("hidden".into());
+    let shown = format!("{tokens:?}");
+    assert!(shown.starts_with("TokenResponse") && !shown.contains("hidden"), "{shown}");
+}

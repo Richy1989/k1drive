@@ -19,6 +19,7 @@
 // test: a_server_that_is_no_nextcloud_is_said_to_be_none
 // test: the_credentials_are_kept_as_one_text
 // test: a_password_is_in_no_debug_output
+// test: a_password_is_not_in_the_debug_output_of_the_tokens_it_is_handed_on_as
 // test: a_password_is_never_taken_for_one_that_can_only_read
 
 use std::fmt;
@@ -180,7 +181,7 @@ impl LoginFlow {
 
 async fn post(http: &HttpClient, url: &Url, token: Option<&str>) -> Result<Response, LoginError> {
     let unreachable = |e: reqwest::Error| LoginError::Unreachable(e.without_url().to_string());
-    let request = http.client_for(url).await.map_err(unreachable)?.post(url.clone()).timeout(ANSWER_TIMEOUT);
+    let request = ServerAddress::client_for(http, url).await.map_err(unreachable)?.post(url.clone()).timeout(ANSWER_TIMEOUT);
     let request = match token {
         Some(token) => request.form(&[("token", token)]),
         None => request.header(reqwest::header::CONTENT_LENGTH, 0),

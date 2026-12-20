@@ -600,3 +600,99 @@ async fn a_refused_password_signs_the_account_out() {
     assert_eq!((state.get().state, state.get().last_error.as_str()), (SignInState::SignedOut, SESSION_EXPIRED));
     assert_eq!(tokens.access_token().await, Err(AuthError::SignedOut));
 }
+
+/// A store in memory whose reads can be held up or fail, and whose deletes can fail.
+#[derive(Default)]
+struct TroubledStore {
+    kept: RefreshTokenMemoryStore,
+    fails_load: std::sync::atomic::AtomicBool,
+    fails_delete: std::sync::atomic::AtomicBool,
+    /// Every read waits while it is held.
+    gate: tokio::sync::Mutex<()>,
+    reads: std::sync::atomic::AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl RefreshTokenStore for TroubledStore {
+    async fn exists(&self) -> Result<bool, SecretError> {
+        self.kept.exists().await
+    }
+
+    async fn load(&self) -> Result<Option<String>, SecretError> {
+        self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let _gate = self.gate.lock().await;
+        match self.fails_load.load(std::sync::atomic::Ordering::SeqCst) {
+            true => Err(SecretError::Other("cannot be read".into())),
+            false => self.kept.load().await,
+        }
+    }
+
+    async fn store(&self, password: &str) -> Result<(), SecretError> {
+        self.kept.store(password).await
+    }
+
+    async fn delete(&self) -> Result<(), SecretError> {
+        match self.fails_delete.load(std::sync::atomic::Ordering::SeqCst) {
+            true => Err(SecretError::Other("cannot be deleted".into())),
+            false => self.kept.delete().await,
+        }
+    }
+}
+
+/// A manager of the password `store` keeps; `server` answers nothing.
+fn password_manager(server: &MockServer, store: Arc<TroubledStore>) -> (Arc<TokenManager>, StateHandle) {
+    let state = StateHandle(Arc::new(std::sync::Mutex::new(AccountSnapshot { state: SignInState::SignedIn, last_error: String::new() })));
+    let tokens = TokenManager::new(store, state.clone(), &SCOPES).of_password();
+    tokens.set_oauth(Some(client(server, "common", "cid")));
+    (Arc::new(tokens), state)
+}
+
+/// While the store is asked about a refused password, which may wait for the user to unlock it,
+/// nobody is handed the refused password from the cache.
+#[tokio::test]
+async fn a_refused_password_leaves_the_cache_before_the_store_is_asked() {
+    let store = Arc::new(TroubledStore::default());
+    store.store("ann:secret").await.unwrap();
+    let server = MockServer::start().await;
+    let (tokens, state) = password_manager(&server, store.clone());
+    assert_eq!(tokens.access_token().await.unwrap(), "ann:secret");
+    let gate = store.gate.lock().await;
+    let reads = store.reads.load(std::sync::atomic::Ordering::SeqCst);
+    let rejecting = tokio::spawn({
+        let tokens = Arc::clone(&tokens);
+        async move { tokens.reject("ann:secret").await }
+    });
+    while store.reads.load(std::sync::atomic::Ordering::SeqCst) == reads {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(tokens.access_token().now_or_never(), None, "it waits, and is not handed the refused one");
+    drop(gate);
+    rejecting.await.unwrap();
+    assert_eq!(tokens.access_token().await, Err(AuthError::SignedOut));
+    assert_eq!((store.kept.current(), state.get().state), (None, SignInState::SignedOut));
+}
+
+/// A refused password that cannot be deleted, or cannot even be read to be, is never handed out
+/// again: a refresh that reads it signs the account out. A sign-in gives it, or another, again.
+#[tokio::test]
+async fn a_refused_password_that_stays_in_the_store_is_not_handed_out_again() {
+    for fails in ["delete", "load"] {
+        let store = Arc::new(TroubledStore::default());
+        store.store("ann:secret").await.unwrap();
+        let server = MockServer::start().await;
+        let (tokens, state) = password_manager(&server, store.clone());
+        assert_eq!(tokens.access_token().await.unwrap(), "ann:secret");
+        let failing = if fails == "delete" { &store.fails_delete } else { &store.fails_load };
+        failing.store(true, std::sync::atomic::Ordering::SeqCst);
+        tokens.reject("ann:secret").await;
+        failing.store(false, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(store.kept.current().as_deref(), Some("ann:secret"), "{fails}");
+        for _ in 0..2 {
+            assert_eq!(tokens.access_token().await, Err(AuthError::SignedOut), "{fails}");
+        }
+        assert_eq!((state.get().state, state.get().last_error.as_str()), (SignInState::SignedOut, SESSION_EXPIRED), "{fails}");
+        // Signed in again, by the user, with the same password: it is given.
+        tokens.seed(&TokenResponse::of_password("ann:secret".into())).await;
+        assert_eq!(tokens.access_token().await.unwrap(), "ann:secret", "{fails}");
+    }
+}

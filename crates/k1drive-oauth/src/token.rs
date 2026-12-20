@@ -95,6 +95,10 @@ pub struct TokenManager {
     cached: std::sync::Mutex<Slots>,
     /// Called, with the refresh lock held, after every refresh of the account's token.
     on_granted: std::sync::Mutex<Option<GrantedHook>>,
+    /// The password the service refused last, until a sign-in caches one: never handed out
+    /// again, also where it could not be read or deleted from the store. Kept in memory only,
+    /// as the cached one is. Never held across an `await`, nor with `cached`.
+    refused: std::sync::Mutex<Option<String>>,
 }
 
 impl TokenManager {
@@ -108,6 +112,7 @@ impl TokenManager {
             refreshing: tokio::sync::Mutex::new(()),
             cached: std::sync::Mutex::new(Slots::default()),
             on_granted: std::sync::Mutex::new(None),
+            refused: std::sync::Mutex::new(None),
         }
     }
 
@@ -156,6 +161,8 @@ impl TokenManager {
     }
 
     fn set_own(&self, response: &TokenResponse, asked: &'static str) {
+        // A sign-in: a password refused before may be given again, once the user says so.
+        *crate::lock(&self.refused) = None;
         *crate::lock(&self.cached) = Slots { own: Some(Cached::from_response(response, asked)), read_only: None };
     }
 
@@ -266,12 +273,20 @@ impl TokenManager {
     /// once with one token are each rejected: the first that renews it leaves the renewed
     /// one cached, and a later answer to the old token does not drop it.
     ///
-    /// A password that stays the same ([`of_password`](Self::of_password)) is not renewed: it is
-    /// deleted, and the account signed out.
+    /// A password that stays the same ([`of_password`](Self::of_password)) is not renewed: it
+    /// leaves the cache at once, before anything is awaited, is never handed out again until a
+    /// sign-in caches one, and is deleted, and the account signed out.
     pub async fn reject(&self, token: &str) {
         if self.is_password {
+            *crate::lock(&self.refused) = Some(token.to_owned());
+            self.drop_cached(token);
             return self.forget_refused(token).await;
         }
+        self.drop_cached(token);
+    }
+
+    /// Drops the cached tokens while one of them is `token`.
+    fn drop_cached(&self, token: &str) {
         // One lock for the look and the drop: a renewal between them would be dropped.
         let mut slots = crate::lock(&self.cached);
         if [&slots.own, &slots.read_only].into_iter().flatten().any(|cached| cached.token == token) {
@@ -279,23 +294,26 @@ impl TokenManager {
         }
     }
 
+    /// Whether `password` is the one the service refused last.
+    fn is_refused(&self, password: &str) -> bool {
+        crate::lock(&self.refused).as_deref() == Some(password)
+    }
+
     /// The service refused the password `refused`: deleted, unless a sign-in has stored another
-    /// since, and the account signed out. Under the refresh lock, so that nobody is handed it
-    /// meanwhile.
+    /// since, and the account signed out. Under the refresh lock, so that no refresh reads the
+    /// store meanwhile. Where it cannot be read or deleted it stays refused here, and a refresh
+    /// that reads it signs the account out.
     async fn forget_refused(&self, refused: &str) {
         let _refreshing = self.refreshing.lock().await;
         match self.secrets.load().await {
             Ok(Some(kept)) if kept == refused => {}
             Ok(_) => return,
-            Err(e) => {
-                tracing::warn!("cannot read the password the service refused, to delete it: {e}");
-                return self.clear();
-            }
+            Err(e) => return tracing::warn!("cannot read the password the service refused, to delete it: {e}"),
         }
         if let Err(e) = self.secrets.delete().await {
             tracing::warn!("cannot delete the password the service refused: {e}");
         }
-        self.clear();
+        self.drop_cached(refused);
         self.state.signed_out(SESSION_EXPIRED);
     }
 
@@ -397,6 +415,10 @@ impl TokenManager {
             Err(e) => return Err(AuthError::Transient(e.to_string())),
         };
         if self.is_password {
+            if self.is_refused(&refresh_token) {
+                self.state.signed_out(SESSION_EXPIRED);
+                return Err(AuthError::SignedOut);
+            }
             return Ok((TokenResponse::of_password(refresh_token), oauth.scope().to_owned()));
         }
         // The app registration's secret, where its service has one: read with the token, kept

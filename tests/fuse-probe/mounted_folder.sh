@@ -65,6 +65,7 @@ empty_file_that_is_not_on_disk_is_downloaded_by_its_open() {
     check "a watch of the folder read it as on this computer at its last event" \
         "$(grep ' empty\.txt ' "$LOGS/watch.out" | tail -1 | sed 's/^inotify: [A-Z|]* empty\.txt //')" "state=hydrated sync=none pin=none"
     check "nothing of it was asked of OneDrive" "$(onedrive count GET dl/A)" 0
+    check "the helper took the mount for its own" "$(grep -c 'changes are not announced' "$LOGS/service.err")" 0
 }
 
 changes_made_in_onedrive_arrive_in_the_folder() {

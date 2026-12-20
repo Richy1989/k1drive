@@ -962,6 +962,7 @@ fn the_bridges_own_requests_are_answered_from_the_rows_and_make_nothing() {
     // Over a directory of its own: what it would announce is not made in the folder.
     let announced_in = tempfile::tempdir().unwrap();
     let bridge = Arc::new(ItemInotifyBridge::new(announced_in.path().to_owned()));
+    bridge.set_unchecked_directory();
     bridge.start(Arc::clone(&fixture.read_connections), None).unwrap();
     let mount = Requests::over(fixture, Arc::clone(&bridge));
     let its_thread = find_thread_id(&bridge);

@@ -13,9 +13,11 @@
 //! environment.
 //!
 //! **One mount, and no other folder.** The helper opens the folder once, when it starts, and is
-//! refused it where it is not the mount it is for. Every call is made from that descriptor, never by
+//! refused it where it is not the very mount it is for ([`MountIdentity`]): a mount that is not known
+//! has no helper. Every call is made from that descriptor, never by
 //! the folder's path: after the mount is gone, a call that comes late fails, where by the path it
-//! would remove a file in the folder on disk, or in the next mount over it.
+//! would remove a file in the folder on disk, or in the next mount over it. A path that leads out of
+//! the folder, over a link or into another mount, is refused.
 //!
 //! **Whose request it is.** The mount does nothing at a request of a helper, and what it is asked at
 //! one of anybody else: a file announced as gone would be deleted. So a helper's thread id stands in
@@ -35,6 +37,7 @@
 // test: a_helper_that_is_gone_is_told_from_a_call_that_failed
 // test: a_helper_stays_in_the_folder_it_opened
 // test: a_helper_is_not_started_in_a_folder_that_is_not_its_mount
+// test: a_helper_follows_no_path_out_of_its_folder
 // test: a_helper_that_does_not_end_is_killed_and_known_until_it_has_ended
 
 use std::ffi::{CString, OsStr};
@@ -51,7 +54,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::backing_directory::{to_mode_bits, EntryKind, WriteBits};
-use super::fuse_connection::FuseConnection;
+use super::fuse_connection::MountIdentity;
 use super::item_announcements::AnnouncementSystemCall;
 
 /// What the program is started with to be the helper. Not for a person, and in no usage.
@@ -61,7 +64,7 @@ const ARGUMENT: &str = "--announce-through-the-mount";
 const START_WAIT: Duration = Duration::from_secs(10);
 
 /// How long a helper is waited for to end by itself, once its socket is closed.
-const END_WAIT: Duration = Duration::from_secs(2);
+pub(super) const END_WAIT: Duration = Duration::from_secs(2);
 
 /// The thread ids of the helpers of one mount whose processes have not ended.
 pub(super) type HelperThreads = Arc<Mutex<Vec<u32>>>;
@@ -119,7 +122,9 @@ fn answer_calls(socket: &mut UnixStream) -> std::io::Result<()> {
         let mut path = vec![0; u32::from_ne_bytes(length) as usize];
         socket.read_exact(&mut path)?;
         let made = match (kind[0], &folder) {
-            (OPEN, _) => open_folder(path).map(|opened| folder = Some(opened)),
+            (OPEN, _) => open_mount(&path).map(|opened| folder = Some(opened)),
+            #[cfg(test)]
+            (OPEN_UNCHECKED, _) => open_folder(&path).map(|opened| folder = Some(opened)),
             (kind, Some(folder)) => make_system_call(folder, kind, path),
             (_, None) => Err(ErrorKind::InvalidInput.into()),
         };
@@ -128,25 +133,72 @@ fn answer_calls(socket: &mut UnixStream) -> std::io::Result<()> {
     }
 }
 
-/// The byte that asks for the folder to be opened; what follows is the number of its mount's
-/// connection (four bytes; 0 for a folder that is no mount) and its path.
+/// The byte that asks for the folder to be opened; what follows is the identity of its mount
+/// ([`MountIdentity::to_bytes`]) and its path.
 const OPEN: u8 = b'o';
 
+/// The byte that asks for a directory in a mount's place to be opened; what follows is its path. The
+/// program that is installed knows no such request.
+#[cfg(test)]
+const OPEN_UNCHECKED: u8 = b'O';
+
+/// Where a helper makes its calls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum HelperPlace {
+    /// In this mount, and in no other folder.
+    Mount(MountIdentity),
+    /// In whatever directory is at the path: for tests without a mount.
+    #[cfg(test)]
+    UncheckedDirectory,
+}
+
 /// The folder of `asked` ([`OPEN`]), opened, if it is the mount it is said to be.
-fn open_folder(asked: Vec<u8>) -> std::io::Result<OwnedFd> {
-    let (connection, path) = asked.split_first_chunk().ok_or(ErrorKind::InvalidInput)?;
-    let (connection, path) = (u32::from_ne_bytes(*connection), CString::new(path)?);
-    // SAFETY: plain system calls on a path this function owns; the descriptor is owned from here on.
-    let folder = unsafe {
-        match libc::open(path.as_ptr(), libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC) {
-            -1 => return Err(Error::last_os_error()),
-            descriptor => OwnedFd::from_raw_fd(descriptor),
-        }
-    };
-    if connection != 0 && FuseConnection::of_open_folder(&folder)? != FuseConnection::numbered(connection) {
+fn open_mount(asked: &[u8]) -> std::io::Result<OwnedFd> {
+    let (identity, path) = asked.split_first_chunk().ok_or(ErrorKind::InvalidInput)?;
+    let identity = MountIdentity::from_bytes(identity).ok_or(ErrorKind::InvalidInput)?;
+    let folder = open_folder(path)?;
+    // Asked of what is open, which stays what it is.
+    if identity.of_open_folder(&folder)? != identity {
         return Err(Error::from_raw_os_error(libc::ENOTCONN));
     }
     Ok(folder)
+}
+
+fn open_folder(path: &[u8]) -> std::io::Result<OwnedFd> {
+    let path = CString::new(path)?;
+    // SAFETY: plain system calls on a path this function owns; the descriptor is owned from here on.
+    unsafe {
+        match libc::open(path.as_ptr(), libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC) {
+            -1 => Err(Error::last_os_error()),
+            descriptor => Ok(OwnedFd::from_raw_fd(descriptor)),
+        }
+    }
+}
+
+/// The kernel's `struct open_how` (`openat2`).
+#[repr(C)]
+struct OpenHow {
+    flags: u64,
+    mode: u64,
+    resolve: u64,
+}
+
+/// `RESOLVE_NO_XDEV`, `RESOLVE_NO_MAGICLINKS`, `RESOLVE_NO_SYMLINKS` and `RESOLVE_BENEATH`: into no
+/// other mount, over no link, and never up out of the folder.
+const STRAIGHT_DOWN: u64 = 0x01 | 0x02 | 0x04 | 0x08;
+
+/// The directory at `path` below `folder`, opened by a way straight down ([`STRAIGHT_DOWN`]).
+fn open_below(folder: &OwnedFd, path: &[u8]) -> std::io::Result<OwnedFd> {
+    let path = CString::new(path)?;
+    let how = OpenHow { flags: (libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC) as u64, mode: 0, resolve: STRAIGHT_DOWN };
+    // SAFETY: a system call that reads a path and a value this function owns; the descriptor is owned
+    // from here on.
+    unsafe {
+        match libc::syscall(libc::SYS_openat2, folder.as_raw_fd(), path.as_ptr(), &how, std::mem::size_of::<OpenHow>()) {
+            -1 => Err(Error::last_os_error()),
+            descriptor => Ok(OwnedFd::from_raw_fd(descriptor as i32)),
+        }
+    }
 }
 
 /// The byte that says which system call, and the path in the folder.
@@ -160,13 +212,17 @@ fn to_kind_and_path(system_call: &AnnouncementSystemCall) -> (u8, &Path) {
     }
 }
 
-/// The system call of `kind` at `path` in `folder`.
+/// The system call of `kind` at `path` in `folder`: names alone, one below the other.
 fn make_system_call(folder: &OwnedFd, kind: u8, path: Vec<u8>) -> std::io::Result<()> {
-    let (folder, path) = (folder.as_raw_fd(), CString::new(path)?);
-    // From `/` on, the folder would not count.
-    if path.as_bytes().first().is_none_or(|first| *first == b'/') {
+    if path.split(|byte| *byte == b'/').any(|name| matches!(name, b"" | b"." | b"..")) {
         return Err(ErrorKind::InvalidInput.into());
     }
+    // The directory first, and then one name in it, which none of the calls follows as a link.
+    let (parent, name) = match path.iter().rposition(|byte| *byte == b'/') {
+        Some(at) => (Some(open_below(folder, &path[..at])?), &path[at + 1..]),
+        None => (None, &path[..]),
+    };
+    let (folder, path) = (parent.as_ref().unwrap_or(folder).as_raw_fd(), CString::new(name)?);
     // SAFETY: plain system calls on a path this function owns.
     let answer = unsafe {
         match kind {
@@ -174,7 +230,7 @@ fn make_system_call(folder: &OwnedFd, kind: u8, path: Vec<u8>) -> std::io::Resul
             b'f' => libc::mknodat(folder, path.as_ptr(), libc::S_IFREG | to_mode_bits(EntryKind::File, WriteBits::Present), 0),
             b'r' => libc::unlinkat(folder, path.as_ptr(), libc::AT_REMOVEDIR),
             b'u' => libc::unlinkat(folder, path.as_ptr(), 0),
-            b't' => libc::utimensat(folder, path.as_ptr(), std::ptr::null(), 0),
+            b't' => libc::utimensat(folder, path.as_ptr(), std::ptr::null(), libc::AT_SYMLINK_NOFOLLOW),
             _ => return Err(ErrorKind::InvalidInput.into()),
         }
     };
@@ -206,27 +262,42 @@ pub(super) struct AnnouncingHelper {
 }
 
 impl AnnouncingHelper {
-    /// Starts a helper for `folder`, the mount of `connection`, or no mount where that is `None`;
-    /// and waits until its thread id stands in `threads` and it has the folder open.
-    pub(super) fn start(folder: &Path, connection: Option<FuseConnection>, threads: &HelperThreads) -> std::io::Result<Self> {
+    /// Starts a helper, which is asked nothing yet, and answers nothing before
+    /// [`open`](Self::open).
+    pub(super) fn spawn(threads: &HelperThreads) -> std::io::Result<Self> {
         let (socket, of_helper) = UnixStream::pair()?;
         let process = command().stdin(Stdio::from(OwnedFd::from(of_helper))).stdout(Stdio::null()).current_dir("/").spawn()?;
-        let mut helper = AnnouncingHelper { socket: Some(socket), process: Some(process), thread_id: 0, threads: Arc::clone(threads) };
-        helper.socket()?.set_read_timeout(Some(START_WAIT))?;
-        helper.thread_id = helper.read_thread_id()?;
-        crate::panic::lock(threads).push(helper.thread_id);
-        let number = connection.map_or(0, |connection| connection.number());
-        match helper.ask(OPEN, &[&number.to_ne_bytes()[..], folder.as_os_str().as_bytes()].concat())? {
-            0 => helper.socket()?.set_read_timeout(None)?,
-            errno => return Err(Error::from_raw_os_error(errno)),
+        Ok(AnnouncingHelper { socket: Some(socket), process: Some(process), thread_id: 0, threads: Arc::clone(threads) })
+    }
+
+    /// Has the helper open `folder`, where it is `place`; waits until its thread id stands in the
+    /// [`HelperThreads`] and it has the folder open. It is of no use where this fails.
+    pub(super) fn open(&mut self, folder: &Path, place: HelperPlace) -> std::io::Result<()> {
+        self.socket()?.set_read_timeout(Some(START_WAIT))?;
+        self.thread_id = self.read_thread_id()?;
+        crate::panic::lock(&self.threads).push(self.thread_id);
+        let path = folder.as_os_str().as_bytes();
+        let answer = match place {
+            HelperPlace::Mount(identity) => self.ask(OPEN, &[&identity.to_bytes()[..], path].concat()),
+            #[cfg(test)]
+            HelperPlace::UncheckedDirectory => self.ask(OPEN_UNCHECKED, path),
+        };
+        match answer? {
+            0 => self.socket()?.set_read_timeout(None),
+            errno => Err(Error::from_raw_os_error(errno)),
         }
-        Ok(helper)
     }
 
     /// What ends the wait for an answer of this helper, from another thread: the helper is then
     /// gone for whoever waits ([`HelperAnswer::HelperGone`]).
     pub(super) fn try_clone_socket(&self) -> std::io::Result<UnixStream> {
         self.socket()?.try_clone()
+    }
+
+    /// The id of the helper's process.
+    #[cfg(test)]
+    pub(super) fn process_id(&self) -> u32 {
+        self.process.as_ref().map_or(0, Child::id)
     }
 
     fn read_thread_id(&self) -> std::io::Result<u32> {

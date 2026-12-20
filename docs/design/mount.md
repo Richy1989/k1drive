@@ -530,12 +530,19 @@ the folder lets nobody in until the computer is started again. A helper is let g
 gone, and ends. One that dies is replaced; while there is none, changes are not announced, and the
 folder is served all the same.
 
+Before mounting, the daemon chooses a random source name for this session. It finds the
+connection by that name in the kernel's mount table. The helper checks the same source, device,
+mount ID and FUSE root on an open directory descriptor. If any check fails, the bridge skips
+announcements. The bridge publishes its
+socket before the startup handshake so shutdown can interrupt a replacement helper too.
+
 A helper opens the folder once, when it starts, only if it is the mount it is for, and makes every
 call from there: one that comes late, after the mount is gone, fails, and never reaches the folder on
 disk or the next mount. Its requests are known as the bridge's until its process has ended, also
 after the bridge gave it up: taken for a person's, an `unlink` of it would delete the file. The stop
 waits a few seconds for an answer, then gives the helper up, so that the mount's connection can be cut,
-which ends whatever the helper waits for.
+which ends whatever the helper waits for. The bridge waits up to three seconds for the
+thread after giving up the helper and up to three more after cutting the connection.
 
 Why: file managers watch with inotify, and a row written by `k1drived` raises nothing. Cost: each
 announcement is extra requests through the mount.

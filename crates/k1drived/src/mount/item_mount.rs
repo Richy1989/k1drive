@@ -46,7 +46,7 @@ use k1drive_tree::{DriveId, Store, TreeError};
 
 use super::access_mode_switch::AccessModeSwitch;
 use super::backing_directory::{remove_write_bits, BackingDirectory};
-use super::fuse_connection::{DeadMount, FuseConnection};
+use super::fuse_connection::{DeadMount, FuseConnection, MountIdentity};
 use super::kernel_requests::{InterruptibleRequests, KernelRequests};
 use super::item_content_files::ItemContentFiles;
 use super::item_download_states::ItemDownloadStates;
@@ -221,7 +221,10 @@ impl ItemMount {
         let interruptible_requests = Arc::new(InterruptibleRequests::default());
         let filesystem = KernelRequests::new(kernel_requests, Arc::clone(&self.backing_directory), Arc::clone(&self.access_mode_switch), Arc::clone(&interruptible_requests), runtime);
         let mut config = fuser::Config::default();
-        config.mount_options = vec![fuser::MountOption::FSName("k1drive".into()), fuser::MountOption::Subtype("k1drive".into()), fuser::MountOption::NoSuid, fuser::MountOption::NoDev];
+        let mut bytes = [0; 16];
+        getrandom::getrandom(&mut bytes).map_err(|error| std::io::Error::other(error.to_string()))?;
+        let session_id = u128::from_ne_bytes(bytes);
+        config.mount_options = vec![fuser::MountOption::FSName(FuseConnection::source(session_id)), fuser::MountOption::Subtype("k1drive".into()), fuser::MountOption::NoSuid, fuser::MountOption::NoDev];
         config.n_threads = Some(SESSION_THREADS);
         config.clone_fd = true;
         let session = fuser::Session::new(filesystem, folder, &config)?;
@@ -237,9 +240,13 @@ impl ItemMount {
             }
         };
         // Kept before anything else can fail: the stop then takes the mount off.
-        let fuse_connection = FuseConnection::of_mount_at(folder);
+        let fuse_connection = FuseConnection::for_session(session_id);
         *crate::panic::lock(&self.session) = Some(ServedSession { session, fuse_connection, interruptible_requests });
-        self.parts_to_stop.inotify_bridge.set_mount(fuse_connection);
+        match MountIdentity::of_mount_at(folder, session_id) {
+            Ok(identity) => self.parts_to_stop.inotify_bridge.set_mount(identity),
+            // Served all the same: announced by path, a change might be made in the folder on disk.
+            Err(error) => tracing::warn!("{}: changes are not announced to the kernel, so file managers may show them late: its mount cannot be told from another folder: {error}", folder.display()),
+        }
         self.parts_to_stop.inotify_bridge.start(Arc::clone(&self.parts_to_stop.read_connections), Some(Arc::new(notifier)))
     }
 
@@ -283,6 +290,7 @@ impl ItemMount {
             }
             take_session_off(session, folder);
         }
+        parts.inotify_bridge.wait_after_the_cut();
         parts.read_connections.close();
         remove_write_bits(&self.backing_directory.resolve_root_directory_path());
     }

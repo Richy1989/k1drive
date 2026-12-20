@@ -61,6 +61,7 @@ use crate::mount::item_fixture::ItemFixture;
 fn start_bridge(fixture: &ItemFixture) -> (Arc<ItemInotifyBridge>, tempfile::TempDir) {
     let watched = tempfile::tempdir().unwrap();
     let bridge = Arc::new(ItemInotifyBridge::new(watched.path().to_owned()));
+    bridge.set_unchecked_directory();
     bridge.start(Arc::clone(&fixture.read_connections), None).unwrap();
     (bridge, watched)
 }
@@ -181,9 +182,8 @@ fn a_stop_does_not_wait_for_a_helper_that_does_not_answer() {
     assert_eq!(unsafe { libc::kill(pid, libc::SIGSTOP) }, 0);
     bridge.announce(vec![ItemAnnouncement::Appeared { item: top, place: place_in(LocalItemId::ROOT, "top.txt") }]);
     wait_until("the helper is asked", || bridge.find_in_progress().is_some());
-    let began = Instant::now();
-    bridge.stop();
-    assert!(began.elapsed() < STOP_WAIT + Duration::from_secs(3), "{:?}", began.elapsed());
+    let elapsed = stop_in_time(&bridge);
+    assert!(elapsed < STOP_WAIT + Duration::from_secs(3), "{elapsed:?}");
     wait_until("the helper has ended, and nothing is its request any more", || !bridge.is_own_thread(helper));
     wait_until("it was waited for", || !std::path::Path::new(&format!("/proc/{pid}")).exists());
     assert!(!watched.path().join("top.txt").exists());
@@ -310,6 +310,7 @@ fn the_kernels_pages_of_a_changed_content_are_dropped_before_the_file_is_touched
     fs::File::options().write(true).open(&path).unwrap().set_modified(long_ago).unwrap();
     let page_cache = Arc::new(RecordedPageCache { path: path.clone(), dropped: Default::default() });
     let bridge = Arc::new(ItemInotifyBridge::new(watched.path().to_owned()));
+    bridge.set_unchecked_directory();
     bridge.start(Arc::clone(&fixture.read_connections), Some(Arc::clone(&page_cache) as Arc<dyn KernelPageCache>)).unwrap();
     bridge.announce(vec![
         // A name that appears has no pages, and a directory no content.
@@ -339,6 +340,7 @@ fn a_change_of_the_marks_touches_a_file_and_a_directory_and_drops_no_cached_page
     fs::File::open(&directory_path).unwrap().set_modified(long_ago).unwrap();
     let page_cache = Arc::new(RecordedPageCache { path: path.clone(), dropped: Default::default() });
     let bridge = Arc::new(ItemInotifyBridge::new(watched.path().to_owned()));
+    bridge.set_unchecked_directory();
     bridge.start(Arc::clone(&fixture.read_connections), Some(Arc::clone(&page_cache) as Arc<dyn KernelPageCache>)).unwrap();
     bridge.announce(vec![ItemAnnouncement::MarksChanged { item: file, place: place_in(docs, "a.txt") }, ItemAnnouncement::MarksChanged { item: docs, place: place_in(LocalItemId::ROOT, "docs") }]);
     let is_touched = |path: &std::path::Path| fs::metadata(path).unwrap().modified().unwrap() > long_ago;
@@ -366,4 +368,201 @@ fn an_announcement_in_a_directory_the_folder_no_longer_shows_is_skipped_and_the_
     wait_until("the last name appears", || watched.path().join("shown.txt").exists());
     assert_eq!(fs::read_dir(watched.path()).unwrap().count(), 1, "nothing else was made");
     bridge.stop();
+}
+
+/// With a mount that could not be told from another folder nothing is announced: a name removed by
+/// path might be a file on disk.
+#[test]
+fn a_bridge_that_does_not_know_its_mount_starts_no_helper() {
+    let fixture = ItemFixture::new();
+    let top = fixture.show_cloud_file("top.txt", b"hello").local_item_id;
+    let watched = tempfile::tempdir().unwrap();
+    fs::write(watched.path().join("old.txt"), b"on disk").unwrap();
+    let bridge = Arc::new(ItemInotifyBridge::new(watched.path().to_owned()));
+    bridge.start(Arc::clone(&fixture.read_connections), None).unwrap();
+    assert!(bridge.helper_threads.lock().unwrap().is_empty());
+    bridge.announce(vec![
+        ItemAnnouncement::Vanished { item: top, former_place: place_in(LocalItemId::ROOT, "old.txt"), kind: ItemKind::File },
+        ItemAnnouncement::Appeared { item: top, place: place_in(LocalItemId::ROOT, "top.txt") },
+    ]);
+    wait_until("both are skipped", || bridge.queued.lock().unwrap().is_empty() && bridge.find_in_progress().is_none());
+    bridge.stop();
+    assert!(watched.path().join("old.txt").exists() && !watched.path().join("top.txt").exists());
+}
+
+/// How long a stop may take whatever its helper does: timed by the test, not by the bridge.
+const STOP_LIMIT: Duration = Duration::from_secs(8);
+
+/// Stops `bridge` on a thread of its own; answers how long that took, or fails after
+/// [`STOP_LIMIT`].
+fn stop_in_time(bridge: &Arc<ItemInotifyBridge>) -> Duration {
+    let (stopped_sender, stopped) = mpsc::channel();
+    let (stopping, began) = (Arc::clone(bridge), Instant::now());
+    std::thread::spawn(move || {
+        stopping.stop();
+        let _ = stopped_sender.send(());
+    });
+    stopped.recv_timeout(STOP_LIMIT).expect("the stop did not return");
+    began.elapsed()
+}
+
+/// A process held by the kernel's own descriptor of it: never another of the same id.
+struct HeldProcess(std::os::fd::OwnedFd);
+
+impl HeldProcess {
+    fn of(pid: u32) -> Self {
+        use std::os::fd::FromRawFd;
+        // SAFETY: a system call that takes numbers; the descriptor is owned from here on.
+        unsafe {
+            let descriptor = libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0);
+            assert!(descriptor >= 0, "{}", std::io::Error::last_os_error());
+            HeldProcess(std::os::fd::OwnedFd::from_raw_fd(descriptor as i32))
+        }
+    }
+
+    fn send(&self, signal: libc::c_int) {
+        use std::os::fd::AsRawFd;
+        // SAFETY: a signal to the process held, or an error once it has ended.
+        unsafe { libc::syscall(libc::SYS_pidfd_send_signal, self.0.as_raw_fd(), signal, std::ptr::null::<libc::siginfo_t>(), 0) };
+    }
+
+    /// Whether it has ended, waited for or not.
+    fn has_ended(&self) -> bool {
+        use std::os::fd::AsRawFd;
+        let mut asked = libc::pollfd { fd: self.0.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        // SAFETY: a look at one descriptor this value owns.
+        unsafe { libc::poll(&mut asked, 1, 0) == 1 }
+    }
+}
+
+impl Drop for HeldProcess {
+    /// A test that failed leaves no stopped process behind.
+    fn drop(&mut self) {
+        self.send(libc::SIGKILL);
+    }
+}
+
+/// Has every helper started from now on stopped by a signal as its handshake begins; tells each.
+fn stall_helpers(bridge: &ItemInotifyBridge) -> mpsc::Receiver<HeldProcess> {
+    let (stalled_sender, stalled) = mpsc::channel();
+    let stalled_sender = std::sync::Mutex::new(stalled_sender);
+    bridge.at_helper_start(move |point, pid| {
+        if point == HelperStartPoint::HandshakeBegins {
+            let process = HeldProcess::of(pid);
+            process.send(libc::SIGSTOP);
+            let _ = stalled_sender.lock().unwrap().send(process);
+        }
+    });
+    stalled
+}
+
+/// Ends the bridge's helper, and returns once it has ended: the next announcement finds it gone.
+fn kill_helper(bridge: &ItemInotifyBridge) {
+    let helper = HeldProcess::of(helper_thread_process(bridge));
+    helper.send(libc::SIGKILL);
+    wait_until("the helper is dead", || helper.has_ended());
+}
+
+/// The process of the bridge's helper: its thread is not the first one where this program is it.
+fn helper_thread_process(bridge: &ItemInotifyBridge) -> u32 {
+    let status = fs::read_to_string(format!("/proc/{}/status", helper_thread(bridge))).unwrap();
+    status.lines().find_map(|line| line.strip_prefix("Tgid:")?.trim().parse().ok()).unwrap()
+}
+
+#[test]
+fn a_stop_cancels_the_start_of_a_replacement_that_does_not_answer() {
+    let fixture = ItemFixture::new();
+    let top = fixture.show_cloud_file("top.txt", b"hello").local_item_id;
+    let (bridge, watched) = start_bridge(&fixture);
+    let stalled = stall_helpers(&bridge);
+    kill_helper(&bridge);
+    bridge.announce(vec![ItemAnnouncement::Appeared { item: top, place: place_in(LocalItemId::ROOT, "top.txt") }]);
+    let replacement = stalled.recv_timeout(Duration::from_secs(10)).expect("a replacement is started");
+    stop_in_time(&bridge);
+    wait_until("the replacement has ended", || replacement.has_ended());
+    wait_until("no request is the bridge's any more", || bridge.helper_threads.lock().unwrap().is_empty());
+    assert!(bridge.thread.lock().unwrap().is_none() && !watched.path().join("top.txt").exists());
+}
+
+#[test]
+fn a_stop_cancels_the_first_start_of_a_helper_that_does_not_answer() {
+    let fixture = ItemFixture::new();
+    let watched = tempfile::tempdir().unwrap();
+    let bridge = Arc::new(ItemInotifyBridge::new(watched.path().to_owned()));
+    bridge.set_unchecked_directory();
+    let stalled = stall_helpers(&bridge);
+    let (starting, read_connections) = (Arc::clone(&bridge), Arc::clone(&fixture.read_connections));
+    let start = std::thread::spawn(move || starting.start(read_connections, None));
+    let helper = stalled.recv_timeout(Duration::from_secs(10)).expect("a helper is started");
+    stop_in_time(&bridge);
+    wait_until("the helper has ended", || helper.has_ended());
+    start.join().unwrap().unwrap();
+    assert!(bridge.helper_threads.lock().unwrap().is_empty());
+}
+
+/// The stop comes after the replacement was decided on and before it can be told of: it is not
+/// asked for anything.
+#[test]
+fn a_replacement_started_as_the_stop_comes_is_asked_nothing() {
+    let fixture = ItemFixture::new();
+    let top = fixture.show_cloud_file("top.txt", b"hello").local_item_id;
+    let (bridge, watched) = start_bridge(&fixture);
+    let (spawned_sender, spawned) = mpsc::channel();
+    let (go_on, may_go_on) = mpsc::channel::<()>();
+    let held = std::sync::Mutex::new((spawned_sender, may_go_on));
+    bridge.at_helper_start(move |point, pid| {
+        if point == HelperStartPoint::Spawned {
+            let (spawned_sender, may_go_on) = &*held.lock().unwrap();
+            let _ = spawned_sender.send(HeldProcess::of(pid));
+            let _ = may_go_on.recv_timeout(Duration::from_secs(10));
+        }
+    });
+    kill_helper(&bridge);
+    bridge.announce(vec![ItemAnnouncement::Appeared { item: top, place: place_in(LocalItemId::ROOT, "top.txt") }]);
+    let replacement = spawned.recv_timeout(Duration::from_secs(10)).expect("a replacement is started");
+    let releasing = Arc::clone(&bridge);
+    let release = std::thread::spawn(move || {
+        wait_until("the stop has begun", || releasing.is_stopping.load(std::sync::atomic::Ordering::SeqCst));
+        go_on.send(()).unwrap();
+    });
+    stop_in_time(&bridge);
+    release.join().unwrap();
+    wait_until("the replacement has ended", || replacement.has_ended());
+    assert!(!watched.path().join("top.txt").exists(), "nothing is announced after the stop");
+    assert!(bridge.helper_threads.lock().unwrap().is_empty());
+}
+
+/// Pages that are dropped only once something else lets go of them, as one a program reads just now.
+struct HeldPageCache(std::sync::Mutex<(mpsc::Sender<()>, mpsc::Receiver<()>)>);
+
+impl KernelPageCache for HeldPageCache {
+    fn invalidate(&self, _node: LocalItemId) -> std::io::Result<()> {
+        let (asked, released) = &*self.0.lock().unwrap();
+        let _ = asked.send(());
+        let _ = released.recv();
+        Ok(())
+    }
+}
+
+/// What the thread waits for may end only with the mount's connection, which is cut after the stop.
+#[test]
+fn a_stop_leaves_a_thread_that_waits_for_the_mount_until_the_connection_is_cut() {
+    let fixture = ItemFixture::new();
+    let top = fixture.show_cloud_file("top.txt", b"hello").local_item_id;
+    let watched = tempfile::tempdir().unwrap();
+    let (asked_sender, asked) = mpsc::channel();
+    let (release, released) = mpsc::channel();
+    let bridge = Arc::new(ItemInotifyBridge::new(watched.path().to_owned()));
+    bridge.set_unchecked_directory();
+    bridge.start(Arc::clone(&fixture.read_connections), Some(Arc::new(HeldPageCache(std::sync::Mutex::new((asked_sender, released)))))).unwrap();
+    let helper = HeldProcess::of(helper_thread_process(&bridge));
+    bridge.announce(vec![ItemAnnouncement::ContentChanged { item: top, place: place_in(LocalItemId::ROOT, "top.txt") }]);
+    asked.recv_timeout(Duration::from_secs(10)).expect("the pages are asked to be dropped");
+    stop_in_time(&bridge);
+    assert!(bridge.thread.lock().unwrap().is_some(), "kept to be waited for");
+    drop(release);
+    bridge.wait_after_the_cut();
+    assert!(bridge.thread.lock().unwrap().is_none());
+    wait_until("its helper has ended", || helper.has_ended());
+    assert!(bridge.helper_threads.lock().unwrap().is_empty());
 }

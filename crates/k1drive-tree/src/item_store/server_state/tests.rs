@@ -19,7 +19,6 @@ fn an_empty_mark_is_one_and_a_mark_not_said_is_told() {
     assert_eq!(compare(None), ServerState::Same, "a server that has none");
     assert_eq!(compare(Some("")), ServerState::Same);
     assert_eq!(compare(None), ServerState::NotSaid);
-    assert!(!is_server_restored(&store.conn).unwrap());
     assert_eq!(compare(Some("a")), ServerState::Another);
     assert_eq!(compare(None), ServerState::NotSaid);
     assert!(is_server_restored(&store.conn).unwrap(), "an answer that says nothing ends nothing");
@@ -39,4 +38,16 @@ fn a_restore_hold_survives_a_restart_and_late_folder_answers() {
     assert!(is_server_restored(&store.conn).unwrap());
     assert_eq!(compare_server_state(&store.conn, Some("A"), true).unwrap(), ServerState::Same);
     assert!(!is_server_restored(&store.conn).unwrap());
+}
+
+/// Nothing says then that the copies here are not the only ones.
+#[test]
+fn a_mark_that_is_not_said_any_more_holds_like_another_one() {
+    let store = TreeStore::in_memory().unwrap();
+    let compare = |mark, starts| (compare_server_state(&store.conn, mark, starts).unwrap(), is_server_restored(&store.conn).unwrap());
+    assert_eq!(compare(None, true), (ServerState::Same, false), "a server that never had one");
+    assert_eq!(compare(Some("a"), true), (ServerState::Same, false));
+    assert_eq!(compare(None, true), (ServerState::NotSaid, true));
+    assert_eq!(compare(Some("a"), false), (ServerState::Another, true), "only the start of a listing ends it");
+    assert_eq!(compare(Some("a"), true), (ServerState::Same, false));
 }

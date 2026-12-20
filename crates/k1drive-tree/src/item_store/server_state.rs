@@ -3,10 +3,10 @@
 //! there nobody changed.
 //!
 //! **State owned:** two keys of `meta`: the mark of the server the rows were listed from, and
-//! whether another one was seen since the last fresh listing began.
+//! whether another one, or none any more, was seen since the last fresh listing began.
 //!
 //! **Answers for:** the mark is kept before the first row is written, by whoever lists, so no rows
-//! are without the mark of their server; an empty mark is one too. While the server says another, no
+//! are without the mark of their server; an empty mark is one too. While the server says another, or says none any more, no
 //! copy on disk is freed (`is_server_restored`, asked in the transaction that would free it): it may
 //! be the only one of its content. The mark is never replaced here: the older state is not taken over
 //! by itself.
@@ -15,6 +15,7 @@
 // test: the_first_mark_is_kept_and_another_is_told_until_the_first_is_back
 // test: an_empty_mark_is_one_and_a_mark_not_said_is_told
 // test: a_restore_hold_survives_a_restart_and_late_folder_answers
+// test: a_mark_that_is_not_said_any_more_holds_like_another_one
 
 use k1drive_cloud::ServerState;
 use rusqlite::Connection;
@@ -31,7 +32,10 @@ pub(super) fn compare_server_state(conn: &Connection, mark: Option<&str>, starts
         }
         (Some(kept), Some(mark)) if kept == mark => ServerState::Same,
         (Some(_), Some(_)) => ServerState::Another,
-        (Some(_), None) => return Ok(ServerState::NotSaid),
+        (Some(_), None) => {
+            meta::set(conn, meta::SERVER_RESTORED, Some("1"))?;
+            return Ok(ServerState::NotSaid);
+        }
     };
     let is_restored = state == ServerState::Another;
     // A folder or item requested before the restore can answer afterwards. Only
@@ -46,7 +50,8 @@ pub(super) fn compare_server_state(conn: &Connection, mark: Option<&str>, starts
     Ok(state)
 }
 
-/// Whether the server last said that it is at another state than the rows.
+/// Whether the server last said that it is at another state than the rows, or said nothing of it any
+/// more.
 pub(super) fn is_server_restored(conn: &Connection) -> Result<bool, TreeError> {
     Ok(meta::get(conn, meta::SERVER_RESTORED)?.is_some())
 }

@@ -150,6 +150,7 @@
 // test: a_download_cloud_has_not_answered_is_given_up_when_the_wait_starts
 // test: the_plans_download_waits_the_wait_out
 // test: the_first_file_refused_during_a_wait_is_told_and_no_failure_is_recorded
+// test: a_question_reached_the_cloud_where_it_answered_anything_in_time
 
 use std::fs::File;
 use std::path::PathBuf;
@@ -170,7 +171,7 @@ use super::item_download_landing::{ItemDownloadLanding, ItemLandingOutcome, Land
 use super::item_download_states::{AnotherContentFact, DownloadAsker, DownloadKey, DownloadRun, ItemDownloadStart, ItemDownloadStates};
 use super::item_inotify_bridge::ItemInotifyBridge;
 use super::write_operation_thread::WriteOperationThread;
-use crate::content_source::source::{download_staged, ContentSource, Share, Split, Version};
+use crate::content_source::source::{download_staged, ContentSource, Fetched, Share, SourceError, Split, Version};
 use crate::content_source::tracked::Tracked;
 use crate::sync_parts::running_steps::{RunningSteps, WithdrawalCause};
 use crate::status::activity::{self, Kind as EventKind};
@@ -230,6 +231,20 @@ impl FetchedIn {
         let FetchedIn { shown, slot } = self;
         shown.end(decide_download_outcome(end, is_for_program), decide_download_failure(end));
         drop(slot);
+    }
+}
+
+/// How long the cloud is given to answer, while the network seems gone, before a program is told
+/// that there is none.
+const REACH_TIME: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Whether a question to the cloud reached it: any answer of the cloud's within the time, a
+/// refusal too; not a transient failure, which is what a connection that cannot be made is.
+/// Pure.
+pub(super) fn decide_is_reached(answer: &Result<Result<Fetched, SourceError>, tokio::time::error::Elapsed>) -> bool {
+    match answer {
+        Ok(Ok(_) | Err(SourceError::NotFound(_) | SourceError::AnotherContent(_) | SourceError::SignedOut(_) | SourceError::Throttled { .. })) => true,
+        Ok(Err(SourceError::Transient(_))) | Err(_) => false,
     }
 }
 
@@ -808,9 +823,17 @@ impl ItemDownloader {
         &self.report.throttle_wait
     }
 
-    /// Whether there is a network to download through.
-    pub(super) fn network(&self) -> &crate::conditions::network::NetworkPresence {
-        &self.report.network
+    /// Whether `file` cannot be downloaded for want of a network: the network seems gone, and the
+    /// cloud did not answer a question for one byte of it within [`REACH_TIME`]
+    /// (`NetworkPresence::is_out_of_reach`). Blocking: asked on the mount's threads, off the
+    /// runtime.
+    pub(super) fn is_out_of_reach(&self, file: &ItemToDownload) -> bool {
+        self.report.network.is_out_of_reach(|| {
+            let source = Arc::clone(&self.source);
+            let item = file.cloud_item.clone();
+            let answer = self.runtime.block_on(async move { tokio::time::timeout(REACH_TIME, source.read_range(&item, 0, 1)).await });
+            decide_is_reached(&answer)
+        })
     }
 
     /// A program was refused the content of `item` because the cloud asked the account to

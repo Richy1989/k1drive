@@ -1538,18 +1538,27 @@ fn without_a_network_a_file_not_on_disk_is_refused_at_its_open_and_the_rest_is_a
     let file = mount.fixture.show_cloud_file("away.pdf", b"abcdefghij").local_item_id;
     let fetched = mount.list_fetched_ranges().len();
 
+    // No connection can be made: the cloud is asked one short question, and its answer kept.
+    mount.fixture.refuse_content(file, Some(ContentRefusal::Transient));
     mount.fixture.network.set_said_gone(true);
     let no_network = Errno::from_i32(libc::ENETUNREACH);
     assert_eq!(mount.open_to_read(file).err(), Some(no_network));
     assert_eq!(mount.open_to_write(file).err(), Some(no_network));
     assert_eq!(mount.truncate(file, None, 3).err(), Some(no_network));
-    assert_eq!(mount.list_fetched_ranges().len(), fetched, "the cloud was asked nothing");
+    assert_eq!(mount.list_fetched_ranges()[fetched..], [(0, Some(1))], "one byte was asked for, once");
     // What is here goes on.
     assert_eq!(mount.getattr(file, None).unwrap().size, 10);
     assert!(mount.open_to_write(on_disk).is_ok());
     let fh = mount.open_to_read(on_disk).unwrap().fh;
     assert_eq!(mount.read(fh, 2, 4).unwrap(), b"2345", "a file whose content is on this computer");
 
+    // A server reached by a route NetworkManager does not manage: asked again once it says
+    // something new, it answers, and the file is opened.
+    mount.fixture.refuse_content(file, None);
+    mount.fixture.network.set_said_gone(false);
+    mount.fixture.network.set_said_gone(true);
+    let fh = mount.open_to_read(file).unwrap().fh;
+    assert_eq!(mount.read(fh, 0, 4).unwrap(), b"abcd", "the server answers");
     mount.fixture.network.set_said_gone(false);
     let fh = mount.open_to_read(file).unwrap().fh;
     assert_eq!(mount.read(fh, 0, 4).unwrap(), b"abcd", "the network is back");

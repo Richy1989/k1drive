@@ -543,7 +543,7 @@ impl ItemKernelRequests {
                 // refused at its read all the same (`fetch_range`).
                 OpenToRead::NotOnDisk { .. } if self.downloader.throttle_wait().seconds_left() > 0 => return Err(Errno::from_i32(THROTTLE_WAIT_ERRNO)),
                 // So it is without a network, where each request may take its whole time to fail.
-                OpenToRead::NotOnDisk { .. } if self.downloader.network().is_gone() => return Err(Errno::from_i32(NO_NETWORK_ERRNO)),
+                OpenToRead::NotOnDisk { file } if self.downloader.is_out_of_reach(&file) => return Err(Errno::from_i32(NO_NETWORK_ERRNO)),
                 OpenToRead::NotOnDisk { file } => {
                     let fh = self.item_handles.add_file(OpenItemFile::ReadingNotOnDisk { item: file.item, content: file.content.clone(), bytes_read: BytesReadAsRanges::default() });
                     if is_whole_download_due(FileReading::Opened, 0, file.content.size(), self.download_after) {
@@ -753,12 +753,15 @@ impl ItemKernelRequests {
         self.refuse_without_network(self.write_operations.find_file_to_fill(node, None)?)
     }
 
-    /// `fill`, unless it is a download and the machine has no network: the program is told at once.
+    /// `fill`, unless it is a download and the cloud cannot be reached for want of a network
+    /// (`ItemDownloader::is_out_of_reach`): the program is told within a few seconds.
     fn refuse_without_network(&self, fill: FileToFill) -> Result<FileToFill, Errno> {
-        match fill {
-            FileToFill::Download(_) if self.downloader.network().is_gone() => Err(Errno::from_i32(NO_NETWORK_ERRNO)),
-            FileToFill::Download(_) | FileToFill::Nothing => Ok(fill),
+        if let FileToFill::Download(file) = &fill {
+            if self.downloader.is_out_of_reach(file) {
+                return Err(Errno::from_i32(NO_NETWORK_ERRNO));
+            }
         }
+        Ok(fill)
     }
 
     /// The rest of an open for writing once its download ended

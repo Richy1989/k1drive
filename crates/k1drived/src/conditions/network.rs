@@ -7,21 +7,29 @@
 //! may take. Gone is the network only when NetworkManager says that nothing is connected and the
 //! kernel has no route to everywhere: something NetworkManager does not manage may connect
 //! the machine. Whatever else it says, and where it is not there, the cloud is asked: a server
-//! may be in this very network, with no way to the internet.
+//! may be in this very network, with no way to the internet. Even while the network seems gone,
+//! the cloud is asked one short question before a program is refused
+//! ([`NetworkPresence::is_out_of_reach`]): a route to that one server says nothing of the rest.
 //!
 //! **Tested without the rest**, with a NetworkManager the test holds:
 // test: coming_back_online_asks_for_a_cycle_once
 // test: the_network_is_gone_while_nothing_is_connected_and_no_longer_than_networkmanager_is_there
 // test: a_route_to_everywhere_is_found_in_the_kernels_tables
 // test: the_network_is_gone_only_where_there_is_no_route_either
+// test: the_cloud_is_out_of_reach_only_where_one_short_question_finds_no_answer
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use zbus::export::ordered_stream::{join, OrderedStreamExt};
 use zbus::names::UniqueName;
 
 use crate::conditions::Accounts;
+
+/// How long what the cloud answered to a short question is kept, while NetworkManager says
+/// nothing new.
+const ANSWER_KEPT: Duration = Duration::from_secs(10);
 
 /// `NM_STATE_CONNECTED_GLOBAL`.
 const CONNECTED_GLOBAL: u32 = 70;
@@ -47,6 +55,9 @@ trait NetworkManager {
 pub struct NetworkPresence {
     is_said_gone: Arc<AtomicBool>,
     has_default_route: fn() -> bool,
+    /// When the cloud was last asked whether it can be reached while the network seemed gone, and
+    /// whether it answered. Held across the question: one at a time.
+    reached: Arc<Mutex<Option<(Instant, bool)>>>,
 }
 
 impl Default for NetworkPresence {
@@ -63,12 +74,15 @@ impl NetworkPresence {
 
     /// One that asks `has_default_route` for the routes.
     pub(crate) fn with_routes(has_default_route: fn() -> bool) -> Self {
-        Self { is_said_gone: Arc::default(), has_default_route }
+        Self { is_said_gone: Arc::default(), has_default_route, reached: Arc::default() }
     }
 
-    /// What NetworkManager says now: that nothing is connected, or anything else.
+    /// What NetworkManager says now: that nothing is connected, or anything else. Something new:
+    /// what the cloud answered before is asked again.
     pub(crate) fn set_said_gone(&self, is_said_gone: bool) {
-        self.is_said_gone.store(is_said_gone, Ordering::Relaxed);
+        if self.is_said_gone.swap(is_said_gone, Ordering::Relaxed) != is_said_gone {
+            *crate::panic::lock(&self.reached) = None;
+        }
     }
 
     #[cfg(test)]
@@ -79,6 +93,25 @@ impl NetworkPresence {
     /// Whether there is no network: the routes are read only while NetworkManager says so.
     pub(crate) fn is_gone(&self) -> bool {
         self.is_said_gone.load(Ordering::Relaxed) && !(self.has_default_route)()
+    }
+
+    /// Whether the cloud cannot be reached: the network seems gone ([`is_gone`](Self::is_gone)),
+    /// and `asks_cloud`, a short question to the cloud, found no answer, now or less than ten
+    /// seconds ago. A server may be reached by a route NetworkManager does not manage. Blocking:
+    /// one question at a time, and who comes meanwhile waits for its answer.
+    pub(crate) fn is_out_of_reach(&self, asks_cloud: impl FnOnce() -> bool) -> bool {
+        if !self.is_gone() {
+            return false;
+        }
+        let mut reached = crate::panic::lock(&self.reached);
+        if let Some((asked_at, is_reached)) = *reached {
+            if asked_at.elapsed() < ANSWER_KEPT {
+                return !is_reached;
+            }
+        }
+        let is_reached = asks_cloud();
+        *reached = Some((Instant::now(), is_reached));
+        !is_reached
     }
 }
 

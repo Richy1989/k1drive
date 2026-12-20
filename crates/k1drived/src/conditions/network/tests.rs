@@ -110,3 +110,29 @@ fn the_network_is_gone_only_where_there_is_no_route_either() {
         assert_eq!(presence.is_gone(), is_gone, "said {is_said_gone}, a route {has_route}");
     }
 }
+
+/// While the network seems gone, the cloud is asked once, and its answer kept until NetworkManager
+/// says something new; while it does not seem gone, the cloud is not asked here at all.
+#[test]
+fn the_cloud_is_out_of_reach_only_where_one_short_question_finds_no_answer() {
+    let presence = super::NetworkPresence::with_routes(|| false);
+    let asked = AtomicUsize::new(0);
+    let ask = |answers: bool| {
+        let asked = &asked;
+        move || {
+            asked.fetch_add(1, Ordering::SeqCst);
+            answers
+        }
+    };
+    assert!(!presence.is_out_of_reach(ask(false)), "the network does not seem gone");
+    presence.set_said_gone(true);
+    assert!(presence.is_out_of_reach(ask(false)));
+    assert!(presence.is_out_of_reach(ask(true)), "the answer is kept");
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+    // NetworkManager says something new, and a server answers by a route it does not manage.
+    presence.set_said_gone(false);
+    presence.set_said_gone(true);
+    assert!(!presence.is_out_of_reach(ask(true)));
+    assert!(!presence.clone().is_out_of_reach(ask(false)), "every clone keeps the same answer");
+    assert_eq!(asked.load(Ordering::SeqCst), 2);
+}

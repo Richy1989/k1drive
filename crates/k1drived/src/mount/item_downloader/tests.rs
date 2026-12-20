@@ -1429,3 +1429,18 @@ fn the_first_file_refused_during_a_wait_is_told_and_no_failure_is_recorded() {
     wait_until("the refused file is told", || refused_file(&fixture) == path_of("second.docx"));
     assert_eq!(count_failures(), 0);
 }
+
+/// Any answer of the cloud's within the time reached it, a refusal too; a transient failure, which
+/// is what a connection that cannot be made ends as, and no answer in time did not.
+#[tokio::test]
+async fn a_question_reached_the_cloud_where_it_answered_anything_in_time() {
+    let answered = || Ok(Fetched { served_from: 0, size: Some(1), mtime: SystemTime::UNIX_EPOCH, version: None, stream: Box::new(std::io::Cursor::new(vec![0])) });
+    let refused = |error: SourceError| Ok(Err(error));
+    assert!(decide_is_reached(&Ok(answered())));
+    for error in [SourceError::NotFound(String::new()), SourceError::AnotherContent(String::new()), SourceError::SignedOut(String::new()), SourceError::Throttled { detail: String::new(), retry_after: None }] {
+        assert!(decide_is_reached(&refused(error)));
+    }
+    assert!(!decide_is_reached(&refused(SourceError::Transient("no route".into()))));
+    let late = tokio::time::timeout(Duration::ZERO, std::future::pending::<Result<Fetched, SourceError>>()).await;
+    assert!(!decide_is_reached(&late));
+}

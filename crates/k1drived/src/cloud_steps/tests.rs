@@ -244,19 +244,18 @@ async fn each_case_sends_the_request_of_its_planned_versions_and_commits_the_ans
 
 #[tokio::test]
 async fn each_written_step_answers_its_event_with_the_path_of_its_commit() {
-    use k1drive_tree::ActivityKind::{CloudDeleted, CloudMoved, Uploaded};
+    use StepEvent::{CloudDeleted, CloudMoved, DirectoryUploaded, FileUploaded};
     let cases = [
-        (StagedStep::MakeDirectory, Uploaded, "new", None),
-        (StagedStep::SendEmptyNewFile, Uploaded, "empty.txt", None),
-        (StagedStep::SendEmptyContent, Uploaded, "a.txt", None),
-        (StagedStep::SendMove, CloudMoved, "b.txt", Some("a.txt")),
-        (StagedStep::SendFileRemoval, CloudDeleted, "a.txt", None),
-        (StagedStep::SendDirectoryRemoval, CloudDeleted, "docs", None),
+        (StagedStep::MakeDirectory, DirectoryUploaded { path: "new".into() }),
+        (StagedStep::SendEmptyNewFile, FileUploaded { path: "empty.txt".into(), size: 0 }),
+        (StagedStep::SendEmptyContent, FileUploaded { path: "a.txt".into(), size: 0 }),
+        (StagedStep::SendMove, CloudMoved { path: "b.txt".into(), former_path: Some("a.txt".into()) }),
+        (StagedStep::SendFileRemoval, CloudDeleted { path: "a.txt".into() }),
+        (StagedStep::SendDirectoryRemoval, CloudDeleted { path: "docs".into() }),
     ];
-    for (staged, kind, path, former_path) in cases {
+    for (staged, event) in cases {
         let (folder, step) = stage(staged).await;
-        let expected = StepEvent { kind, path: path.into(), former_path: former_path.map(Into::into) };
-        assert_eq!(folder.run(step).await, StepOutcome::Written { events: vec![expected] }, "{staged:?}");
+        assert_eq!(folder.run(step).await, StepOutcome::Written { events: vec![event] }, "{staged:?}");
     }
 }
 

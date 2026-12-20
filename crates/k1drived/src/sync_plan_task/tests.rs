@@ -336,7 +336,7 @@ fn what_a_settlement_wrote_is_announced_and_the_conflicts_counted_again_unless_t
     assert!(futures_util::FutureExt::now_or_never(task_fixture.after_folder_steps.notified()).is_none() && task_fixture.marks_calls.lock().unwrap().is_empty(), "no step was settled: no mark, no nudge");
 
     // A conflict was written: `Conflicts.Count` says it when the call returns.
-    let conflict = event(fixture, ActivityKind::Conflict, "report (copy 1).txt");
+    let conflict = ActivityRow { detail: fixture.disk_path("report (copy 1).txt").display().to_string(), ..event(fixture, ActivityKind::Conflict, "report.txt") };
     run.block_on(task.announce_settled_steps(&[], &[conflict.clone()]));
     assert_eq!((announced.try_recv().ok(), conflict_count()), (Some(conflict.clone()), 1));
 

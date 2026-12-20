@@ -230,16 +230,17 @@ fn the_obstacle_of_a_step_is_decided_from_the_row_and_its_writers() {
 fn what_a_download_answered_is_the_steps_outcome_case_by_case() {
     let place = ItemPlace { parent_local_item_id: LocalItemId::ROOT, name: "a.txt".into() };
     let wait = std::time::Duration::from_secs(7);
-    assert_eq!(decide_download_outcome(Ok(ItemLandingOutcome::Landed { place, path: "a.txt".into() })), StepOutcome::Written { events: vec![StepEvent { kind: ActivityKind::Downloaded, path: "a.txt".into(), former_path: None }] });
-    assert_eq!(decide_download_outcome(Ok(ItemLandingOutcome::RowsChanged)), rows_changed());
-    assert_eq!(decide_download_outcome(Ok(ItemLandingOutcome::PlaceHeld { path: "a.txt".into() })), StepOutcome::NotRun(StepObstacle::PlaceHeldOnDisk { path: "a.txt".into() }));
-    assert_eq!(decide_download_outcome(Ok(ItemLandingOutcome::Failed { errno: libc::ENOSPC })), StepOutcome::Failed(StepFailure::Disk { errno: libc::ENOSPC, path: PathBuf::new() }));
-    assert_eq!(decide_download_outcome(Ok(ItemLandingOutcome::StepStopped)), StepOutcome::NotRun(StepObstacle::SendingStopped));
-    assert_eq!(decide_download_outcome(Err(DownloadRefusal::SignedOut)), StepOutcome::Refused(StepRefusal::SignedOut));
-    assert_eq!(decide_download_outcome(Err(DownloadRefusal::Throttled { retry_after: Some(wait) })), StepOutcome::Refused(StepRefusal::Throttled { retry_after: Some(wait) }));
-    assert_eq!(decide_download_outcome(Err(DownloadRefusal::ItemGone)), StepOutcome::Refused(StepRefusal::ItemGone));
-    assert_eq!(decide_download_outcome(Err(DownloadRefusal::AnotherContent)), StepOutcome::Refused(StepRefusal::ItemChanged));
-    assert_eq!(decide_download_outcome(Err(DownloadRefusal::Transient { detail: "no network".into() })), StepOutcome::Refused(StepRefusal::Transient { detail: "no network".into() }));
+    let decide = |end| decide_download_outcome(end, 3);
+    assert_eq!(decide(Ok(ItemLandingOutcome::Landed { place, path: "a.txt".into() })), StepOutcome::Written { events: vec![StepEvent::Downloaded { path: "a.txt".into(), size: 3 }] });
+    assert_eq!(decide(Ok(ItemLandingOutcome::RowsChanged)), rows_changed());
+    assert_eq!(decide(Ok(ItemLandingOutcome::PlaceHeld { path: "a.txt".into() })), StepOutcome::NotRun(StepObstacle::PlaceHeldOnDisk { path: "a.txt".into() }));
+    assert_eq!(decide(Ok(ItemLandingOutcome::Failed { errno: libc::ENOSPC })), StepOutcome::Failed(StepFailure::Disk { errno: libc::ENOSPC, path: PathBuf::new() }));
+    assert_eq!(decide(Ok(ItemLandingOutcome::StepStopped)), StepOutcome::NotRun(StepObstacle::SendingStopped));
+    assert_eq!(decide(Err(DownloadRefusal::SignedOut)), StepOutcome::Refused(StepRefusal::SignedOut));
+    assert_eq!(decide(Err(DownloadRefusal::Throttled { retry_after: Some(wait) })), StepOutcome::Refused(StepRefusal::Throttled { retry_after: Some(wait) }));
+    assert_eq!(decide(Err(DownloadRefusal::ItemGone)), StepOutcome::Refused(StepRefusal::ItemGone));
+    assert_eq!(decide(Err(DownloadRefusal::AnotherContent)), StepOutcome::Refused(StepRefusal::ItemChanged));
+    assert_eq!(decide(Err(DownloadRefusal::Transient { detail: "no network".into() })), StepOutcome::Refused(StepRefusal::Transient { detail: "no network".into() }));
 }
 
 #[test]
@@ -261,7 +262,7 @@ fn each_case_changes_the_disk_and_the_rows_as_its_line_of_the_table_says() {
             Case::RemoveItem => {
                 assert_eq!(row.local, None, "{case:?}");
                 assert!(!disk.contains_key("a.txt"), "{case:?}: its copy went with it");
-                assert_eq!(events[0], StepEvent { kind: ActivityKind::Removed, path: "a.txt".into(), former_path: None });
+                assert_eq!(events[0], StepEvent::Removed { path: "a.txt".into() });
             }
             Case::TakeCloudContent => {
                 assert_eq!(row.content_presence, ContentPresence::NotOnDisk);
@@ -273,8 +274,13 @@ fn each_case_changes_the_disk_and_the_rows_as_its_line_of_the_table_says() {
                 let to = path_after(case, id).unwrap();
                 assert_eq!(disk.get(&to).and_then(|(content, _)| content.as_deref()), Some(&b"the content"[..]), "{case:?}: the file is at its new place");
                 assert!(!disk.contains_key(&former_path.to_string_lossy().into_owned()), "{case:?}: and not at its former one");
-                assert_eq!(events[0].former_path.as_deref(), Some(former_path.as_path()), "{case:?}");
-                assert_eq!(events[0].path, PathBuf::from(&to), "{case:?}");
+                let path = PathBuf::from(&to);
+                let expected = match case {
+                    Case::TakeMoveBack => StepEvent::MoveTakenBack { path },
+                    Case::RenameToConflictCopy => StepEvent::Conflict { path: former_path, kept_copy: path },
+                    _ => StepEvent::Moved { path, former_path },
+                };
+                assert_eq!(events[0], expected, "{case:?}");
             }
         }
         if case == Case::MoveItem || case == Case::MoveToTemporaryName {
@@ -294,7 +300,7 @@ fn a_conflict_copy_is_on_record_with_its_commit() {
 
     let outcome = run(&fixture, &steps, step);
 
-    assert_eq!(outcome, StepOutcome::Written { events: vec![StepEvent { kind: ActivityKind::Conflict, path: "a (conflict).txt".into(), former_path: Some("a.txt".into()) }] });
+    assert_eq!(outcome, StepOutcome::Written { events: vec![StepEvent::Conflict { path: "a.txt".into(), kept_copy: "a (conflict).txt".into() }] });
     let conflicts = fixture.write_rows(|store| store.conflicts());
     assert_eq!(conflicts.len(), 1);
     assert_eq!((conflicts[0].original.clone(), conflicts[0].kept_copy.clone()), (fixture.disk_path("a.txt").display().to_string(), fixture.disk_path("a (conflict).txt").display().to_string()), "the two full paths");
@@ -477,7 +483,7 @@ fn a_moved_directory_gets_its_directories_above_made_and_marked() {
 
     let outcome = run(&fixture, &steps, FolderStep::MoveItem { item: fixture.versions_of(directory.local_item_id) });
 
-    assert_eq!(outcome, StepOutcome::Written { events: vec![StepEvent { kind: ActivityKind::Moved, path: "x/y/pictures".into(), former_path: Some("photos".into()) }] });
+    assert_eq!(outcome, StepOutcome::Written { events: vec![StepEvent::Moved { path: "x/y/pictures".into(), former_path: "photos".into() }] });
     let disk = read_disk(&fixture);
     assert_eq!(disk.get("x"), Some(&(None, Some("x".into()))), "made and marked");
     assert_eq!(disk.get("x/y"), Some(&(None, Some("x!y".into()))));
@@ -551,7 +557,7 @@ fn the_items_of_several_show_steps_are_committed_in_one_job_each_by_its_own_vers
 
     let outcomes = fixture.runtime().block_on(steps.run_show_items(items));
 
-    let added = |path: &str| StepOutcome::Written { events: vec![StepEvent { kind: ActivityKind::Added, path: path.into(), former_path: None }] };
+    let added = |path: &str| StepOutcome::Written { events: vec![StepEvent::Added { path: path.into() }] };
     assert_eq!(outcomes, [added("docs/a.txt"), rows_changed(), added("docs/deep"), added("docs"), added("notes.tmp")], "each answered by itself, in the order given");
     assert_eq!(fixture.find_item_at("docs/a.txt").map(|row| (row.local_item_id, row.content_presence)), Some((inside.local_item_id, ContentPresence::NotOnDisk)));
     assert!(fixture.find_item_at("notes.tmp").unwrap().is_name_ignored, "each with whether its name is ignored");
@@ -573,7 +579,7 @@ fn a_pinned_files_content_is_downloaded_as_the_plans_step() {
 
     let outcome = run(&fixture, &steps, FolderStep::DownloadContent { item: ItemVersions::of(&pinned) });
 
-    assert_eq!(outcome, StepOutcome::Written { events: vec![StepEvent { kind: ActivityKind::Downloaded, path: "docs/pinned.txt".into(), former_path: None }] });
+    assert_eq!(outcome, StepOutcome::Written { events: vec![StepEvent::Downloaded { path: "docs/pinned.txt".into(), size: 6 }] });
     assert_eq!(fixture.read_disk_file("docs/pinned.txt").as_deref(), Some(&b"pinned"[..]));
     assert_eq!(count_records(&fixture), 0);
     fixture.assert_rows_and_disk_agree();
@@ -634,7 +640,7 @@ fn a_pinned_files_download_that_cloud_refused_once_lands_when_the_step_runs_agai
     let steps = make_steps(&fixture);
     let step = || FolderStep::DownloadContent { item: ItemVersions::of(&pinned) };
     let key = DownloadKey { item: pinned.local_item_id, content: pinned.local.as_ref().and_then(|local| local.content.clone()).unwrap() };
-    let written = StepOutcome::Written { events: vec![StepEvent { kind: ActivityKind::Downloaded, path: "pinned.txt".into(), former_path: None }] };
+    let written = StepOutcome::Written { events: vec![StepEvent::Downloaded { path: "pinned.txt".into(), size: 6 }] };
 
     // One answer states another content.
     fixture.serve_content(pinned.local_item_id, b"PINNED");

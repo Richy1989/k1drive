@@ -189,7 +189,7 @@ fn the_count_of_tries_is_the_stores_of_the_stamp_the_step_was_planned_from() {
 
 #[test]
 fn a_written_step_is_said_in_the_journal_without_the_path_of_its_event() {
-    let event = StepEvent { kind: ActivityKind::Uploaded, path: "Private/report.txt".into(), former_path: None };
+    let event = StepEvent::FileUploaded { path: "Private/report.txt".into(), size: 3 };
     let said = describe_outcome(&StepOutcome::Written { events: vec![event] });
     assert_eq!(said, "written, 1 event(s)");
     assert_eq!(describe_outcome(&StepOutcome::NotRun(StepObstacle::SendingStopped)), "not run (SendingStopped)");
@@ -199,12 +199,13 @@ fn a_written_step_is_said_in_the_journal_without_the_path_of_its_event() {
 
 #[test]
 fn the_first_filling_logs_no_item_shown_and_every_other_event() {
-    let event = |kind| StepEvent { kind, path: "a.txt".into(), former_path: None };
-    let events = [event(ActivityKind::Added), event(ActivityKind::Downloaded), event(ActivityKind::Conflict), event(ActivityKind::Added)];
-    assert_eq!(decide_events_to_log(&events, 0, true), [event(ActivityKind::Downloaded), event(ActivityKind::Conflict)]);
+    let added = || StepEvent::Added { path: "a.txt".into() };
+    let (downloaded, conflict) = (StepEvent::Downloaded { path: "a.txt".into(), size: 3 }, StepEvent::Conflict { path: "a.txt".into(), kept_copy: "a-pc.txt".into() });
+    let events = [added(), downloaded.clone(), conflict.clone(), added()];
+    assert_eq!(decide_events_to_log(&events, 0, true), [downloaded.clone(), conflict.clone()]);
     assert_eq!(decide_events_to_log(&events, 0, false), events);
     // The cap per listing is of what the cloud changed alone.
-    assert_eq!(decide_events_to_log(&events, crate::status::activity::PER_KIND, false), [event(ActivityKind::Downloaded), event(ActivityKind::Conflict)]);
+    assert_eq!(decide_events_to_log(&events, crate::status::activity::PER_KIND, false), [downloaded, conflict]);
 }
 
 /// What `Transfers.UploadEnded` says of a step that sent content, by its outcome and its
@@ -288,4 +289,32 @@ fn what_the_store_made_of_an_items_writes_is_a_failed_write_first() {
     let mut written = SettlementsWritten::none([id(1)].into());
     written.gone_refusal_items = [id(1), id(2)].into();
     assert_eq!([id(1), id(2), id(3)].map(|item| written.kept(item)), [MemoryKept::Unwritten, MemoryKept::VersionGone, MemoryKept::Kept]);
+}
+
+/// What `ActivityKind` and `ActivityLog` on the bus define for each kind of event a step has: the
+/// path and the detail the activity log holds, and the window and `k1drivectl` read.
+#[test]
+fn every_event_of_a_step_is_logged_as_its_contract_says() {
+    let cases = [
+        (StepEvent::Added { path: "docs/a.txt".into() }, ActivityKind::Added, "/folder/docs/a.txt", ""),
+        (StepEvent::Updated { path: "a.txt".into() }, ActivityKind::Updated, "/folder/a.txt", ""),
+        (StepEvent::Removed { path: "a.txt".into() }, ActivityKind::Removed, "/folder/a.txt", ""),
+        (StepEvent::Moved { path: "docs/b.txt".into(), former_path: "a.txt".into() }, ActivityKind::Moved, "/folder/docs/b.txt", "/folder/a.txt"),
+        (StepEvent::Conflict { path: "docs/a.txt".into(), kept_copy: "docs/a-pc.txt".into() }, ActivityKind::Conflict, "/folder/docs/a.txt", "/folder/docs/a-pc.txt"),
+        (StepEvent::MoveTakenBack { path: "docs".into() }, ActivityKind::Restored, "/folder/docs", "the folder it was moved into is inside it in the cloud"),
+        (StepEvent::Downloaded { path: "a.txt".into(), size: 1536 }, ActivityKind::Downloaded, "/folder/a.txt", "1.5 KiB"),
+        (StepEvent::FileUploaded { path: "a.txt".into(), size: 0 }, ActivityKind::Uploaded, "/folder/a.txt", "0 B"),
+        (StepEvent::DirectoryUploaded { path: "docs".into() }, ActivityKind::Uploaded, "/folder/docs", "folder"),
+        (StepEvent::CloudMoved { path: "docs/b.txt".into(), former_path: Some("a.txt".into()) }, ActivityKind::CloudMoved, "/folder/docs/b.txt", "/folder/a.txt"),
+        (StepEvent::CloudMoved { path: "docs/b.txt".into(), former_path: None }, ActivityKind::CloudMoved, "/folder/docs/b.txt", ""),
+        (StepEvent::CloudDeleted { path: "a.txt".into() }, ActivityKind::CloudDeleted, "/folder/a.txt", ""),
+    ];
+    let fixture = ItemFixture::new();
+    let (events, rows): (Vec<_>, Vec<_>) = cases.into_iter().map(|(event, kind, path, detail)| (event, ActivityRow { at: NOW, kind, path: path.into(), detail: detail.into() })).unzip();
+    let settlement = decide_step_settlement(&send_content(unsent(2, 7)), &StepOutcome::Written { events }, 0, NOW);
+    let written = fixture.write_rows(move |store| write_step_settlements(store, &[settlement], Path::new("/folder"), 0, false, NOW));
+    assert_eq!(written.rows, rows, "what is announced");
+    let mut logged = fixture.write_rows(|store| store.recent_activity(100));
+    logged.reverse();
+    assert_eq!(logged, rows, "what the log holds");
 }

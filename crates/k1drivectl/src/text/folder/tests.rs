@@ -99,6 +99,19 @@ fn only_y_and_yes_go_on_and_an_input_that_ended_is_no_answer() {
     assert_eq!(decide_go_on_answer(None), GoOnAnswer::NotAnswered, "Ctrl-D, or a pipe that ended");
 }
 
+/// `sync activity` says where a moved item was; of a conflict, the copy that was kept.
+#[test]
+fn the_activity_says_where_a_moved_item_was_and_which_copy_was_kept() {
+    let event = |kind: &str, path: &str, detail: &str| k1drive_dbus::rows::Event { at: 0, kind: kind.to_owned(), path: path.to_owned(), detail: detail.to_owned() };
+    let events = [event("moved", "/r/b.txt", "/r/a.txt"), event("cloud-moved", "/r/d.txt", "/r/c.txt"), event("moved", "/r/e.txt", ""), event("conflict", "/r/f.txt", "/r/f-pc.txt")];
+    let out = activity_text(&events, CloudService::OneDrive);
+    let ends = ["/r/b.txt  (was /r/a.txt)", "/r/d.txt  (was /r/c.txt)", "/r/e.txt", "/r/f.txt  (/r/f-pc.txt)"];
+    for (line, end) in out.lines().zip(ends) {
+        assert!(line.ends_with(end), "{out}");
+    }
+    assert_eq!(out.lines().count(), ends.len());
+}
+
 /// `sync activity` says of a directory that could not be removed here, and of a name
 /// OneDrive holds with an item that cannot be shown here, why, and what to do; every other
 /// kind keeps its detail, or none.

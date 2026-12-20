@@ -64,12 +64,12 @@
 //!
 //! **The event of a written step** (`StepOutcome::Written { events }`), one each, its
 //! path read in the job of the commit (`ItemReader::find_path`, relative to the folder):
-//! `MakeDirectory`, `SendNewFile` and `SendContent` answer `ActivityKind::Uploaded` at the
-//! item's path after the commit; `SendMove` `ActivityKind::CloudMoved` at the path after
-//! the commit, `former_path` the path the two sides agreed on before it
-//! (`ItemReader::find_synced_path`, read before the commit); the two removals
-//! `ActivityKind::CloudDeleted` at the path agreed on before the commit, one event for a
-//! directory with all that is in it.
+//! `MakeDirectory` answers `StepEvent::DirectoryUploaded`, and `SendNewFile` and
+//! `SendContent` `StepEvent::FileUploaded` with the size sent, at the item's path after the
+//! commit; `SendMove` `StepEvent::CloudMoved` at the path after the commit, `former_path` the
+//! path the two sides agreed on before it (`ItemReader::find_synced_path`, read before the
+//! commit); the two removals `StepEvent::CloudDeleted` at the path agreed on before the
+//! commit, one event for a directory with all that is in it.
 //!
 //! The failed tries, a refusal for good, a taken name and the wait they mean are written
 //! by the plan's task from the answer (`sync_plan_task::step_settlement`), not
@@ -127,7 +127,7 @@ use std::sync::Arc;
 
 use k1drive_cloud::transfer_pool::{Class, TransferPool};
 use k1drive_cloud::{CloudDrive, CloudError, CloudItemId, ItemMove, WriteKind, WritePrecondition};
-use k1drive_tree::{ActivityKind, ConfirmedItem, Item, ItemPlace, ItemVersions, LocalItemId, CloudItemReference, CloudStep, RecordedRequest, RequestRecord, RowRefusal, RowRefusalReason, StepCommitOutcome, Store, TemporaryName, TreeError, TreeStore};
+use k1drive_tree::{ConfirmedItem, Item, ItemPlace, ItemVersions, LocalItemId, CloudItemReference, CloudStep, RecordedRequest, RequestRecord, RowRefusal, RowRefusalReason, StepCommitOutcome, Store, TemporaryName, TreeError, TreeStore};
 
 use crate::cloud_drives::CloudDrives;
 use crate::mount::{ItemContentFiles, LocalContentFile};
@@ -236,11 +236,6 @@ fn to_outcome(trouble: StepTrouble) -> StepOutcome {
         StepTrouble::Obstacle(obstacle) => StepOutcome::NotRun(obstacle),
         StepTrouble::Failure(failure) => StepOutcome::Failed(failure),
     }
-}
-
-/// The one event of a written step.
-fn describe_written(kind: ActivityKind, path: Option<PathBuf>, former_path: Option<PathBuf>) -> StepOutcome {
-    StepOutcome::Written { events: vec![StepEvent { kind, path: path.unwrap_or_default(), former_path }] }
 }
 
 /// The place the step memory names for what `item` sends under `name`: the directory of
@@ -530,7 +525,7 @@ impl CloudSteps {
                     Ok(Err(error)) => tracing::warn!("the directory of item {} is not marked with its item id: {error}", item.local_item_id),
                     Err(error) => tracing::warn!("the marking of the directory of item {} ended: {error}", item.local_item_id),
                 }
-                describe_written(ActivityKind::Uploaded, committed.path_after, None)
+                StepOutcome::Written { events: vec![StepEvent::DirectoryUploaded { path: committed.path_after.unwrap_or_default() }] }
             }
             StepCommitOutcome::RowsChanged => StepOutcome::RowsChanged(self.made_items.follow_up_new_item(item, &made).await),
         }
@@ -644,7 +639,7 @@ impl CloudSteps {
         match committed.outcome {
             StepCommitOutcome::Written => {
                 self.mark_sent_content(item, &file, &sent).await;
-                describe_written(ActivityKind::Uploaded, committed.path_after, None)
+                StepOutcome::Written { events: vec![StepEvent::FileUploaded { path: committed.path_after.unwrap_or_default(), size: file.size() }] }
             }
             StepCommitOutcome::RowsChanged => StepOutcome::RowsChanged(self.made_items.follow_up_new_item(item, &sent.item).await),
         }
@@ -689,7 +684,7 @@ impl CloudSteps {
         match committed.outcome {
             StepCommitOutcome::Written => {
                 self.mark_sent_content(item, &file, &sent).await;
-                describe_written(ActivityKind::Uploaded, committed.path_after, None)
+                StepOutcome::Written { events: vec![StepEvent::FileUploaded { path: committed.path_after.unwrap_or_default(), size: file.size() }] }
             }
             StepCommitOutcome::RowsChanged => StepOutcome::RowsChanged(RowsChangedFollowUp::CycleWanted),
         }
@@ -805,7 +800,7 @@ impl CloudSteps {
             Err(outcome) => return outcome,
         };
         match committed.outcome {
-            StepCommitOutcome::Written => describe_written(ActivityKind::CloudMoved, committed.path_after, committed.path_before),
+            StepCommitOutcome::Written => StepOutcome::Written { events: vec![StepEvent::CloudMoved { path: committed.path_after.unwrap_or_default(), former_path: committed.path_before }] },
             StepCommitOutcome::RowsChanged => StepOutcome::RowsChanged(RowsChangedFollowUp::CycleWanted),
         }
     }
@@ -861,7 +856,7 @@ impl CloudSteps {
             Err(outcome) => return outcome,
         };
         match committed.outcome {
-            StepCommitOutcome::Written => describe_written(ActivityKind::CloudDeleted, committed.path_before, None),
+            StepCommitOutcome::Written => StepOutcome::Written { events: vec![StepEvent::CloudDeleted { path: committed.path_before.unwrap_or_default() }] },
             StepCommitOutcome::RowsChanged => StepOutcome::RowsChanged(RowsChangedFollowUp::CycleWanted),
         }
     }
@@ -945,7 +940,7 @@ impl CloudSteps {
             Err(outcome) => return outcome,
         };
         match committed.outcome {
-            StepCommitOutcome::Written => describe_written(ActivityKind::CloudDeleted, committed.path_before, None),
+            StepCommitOutcome::Written => StepOutcome::Written { events: vec![StepEvent::CloudDeleted { path: committed.path_before.unwrap_or_default() }] },
             StepCommitOutcome::RowsChanged => StepOutcome::RowsChanged(RowsChangedFollowUp::CycleWanted),
         }
     }
@@ -982,7 +977,7 @@ impl CloudSteps {
             Err(outcome) => return outcome,
         };
         match committed.outcome {
-            StepCommitOutcome::Written => describe_written(ActivityKind::CloudDeleted, committed.path_before, None),
+            StepCommitOutcome::Written => StepOutcome::Written { events: vec![StepEvent::CloudDeleted { path: committed.path_before.unwrap_or_default() }] },
             StepCommitOutcome::RowsChanged => StepOutcome::RowsChanged(RowsChangedFollowUp::CycleWanted),
         }
     }

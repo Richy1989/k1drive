@@ -254,12 +254,13 @@ pub const PINS_LEFT: &str = "Files kept on this device (`k1drivectl sync pin`) w
 /// What `sync activity` says in the place of the detail for a kind whose events need a
 /// sentence, from the event's detail; `None` for every other kind. A name taken in the cloud, a
 /// directory not removed and a download that failed carry the code of why, whose sentence is the
-/// window's too (`k1drive-text`). `service` is the account's.
+/// window's too (`k1drive-text`); a move, where the item was. `service` is the account's.
 fn activity_kind_sentence(kind: &str, detail: &str, service: CloudService) -> Option<String> {
     match kind {
         "not-removed-here" => Some(format!("cannot be removed here. {}", k1drive_text::removal_obstacle::text(detail, service))),
         "name-taken-in-onedrive" => Some(format!("cannot be used here. {}", k1drive_text::name_obstacle::text(detail, service))),
         "failed" => Some(k1drive_text::download_failures::text(detail, service)),
+        "moved" | "cloud-moved" if !detail.is_empty() => Some(format!("was {detail}")),
         _ => None,
     }
 }
@@ -268,7 +269,7 @@ fn activity_kind_sentence(kind: &str, detail: &str, service: CloudService) -> Op
 /// path, and the detail in parentheses when there is one; for a name the cloud holds with an
 /// item not shown under it, for a directory that could not be removed here and for a download
 /// that failed, why, in the catalogue's sentence of its code (`k1drive-text`), as the window says
-/// it: each in the words of the account's `service`.
+/// it: each in the words of the account's `service`; for a move, where the item was.
 pub fn activity_text(events: &[Event], service: CloudService) -> String {
     if events.is_empty() {
         return "Nothing has happened yet.\n".to_owned();

@@ -71,6 +71,7 @@
 // test: the_count_of_tries_is_the_stores_of_the_stamp_the_step_was_planned_from
 // test: a_written_step_is_said_in_the_journal_without_the_path_of_its_event
 // test: the_first_filling_logs_no_item_shown_and_every_other_event
+// test: every_event_of_a_step_is_logged_as_its_contract_says
 // test: an_upload_ends_by_what_came_of_its_step_case_by_case
 // test: a_step_of_an_item_removed_meanwhile_keeps_nothing
 //!
@@ -80,6 +81,7 @@
 //! sign-out or a change of the item ended with neither.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use k1drive_dbus::TransferOutcome;
 use k1drive_tree::{ActivityKind, ActivityRow, FactStanding, FailedTryStanding, ItemVersions, LocalItemId, CloudStep, Reason, Refusal, RefusedVersion, RowRefusal, RowRefusalReason, SpaceRefusal, SyncStep, TakenName, TreeError, TreeStore};
@@ -87,6 +89,7 @@ use k1drive_tree::{ActivityKind, ActivityRow, FactStanding, FailedTryStanding, I
 use super::local_step_tries::{LocalStep, LocalStepTries};
 use crate::sync_parts::step_outcome::{RowsChangedFollowUp, StepEvent, StepFailure, StepObstacle, StepOutcome, StepRefusal};
 use crate::sync_parts::sending_holds::SendingHold;
+use crate::status::activity::human_size;
 use crate::sync_parts::sending_holds::{BACKOFF_FIRST, BACKOFF_MAX};
 
 /// One write of the step memory, as its operations are named. A fact of a local change
@@ -186,10 +189,10 @@ pub(crate) fn decide_events_to_log(events: &[StepEvent], logged_since_listing_en
     let mut left = crate::status::activity::PER_KIND.saturating_sub(logged_since_listing_ended);
     let mut logged = Vec::new();
     for event in events {
-        if is_first_filling && event.kind == ActivityKind::Added {
+        if is_first_filling && event.kind() == ActivityKind::Added {
             continue;
         }
-        if is_cloud_change(event.kind) {
+        if is_cloud_change(event.kind()) {
             if left == 0 {
                 continue;
             }
@@ -198,6 +201,27 @@ pub(crate) fn decide_events_to_log(events: &[StepEvent], logged_since_listing_en
         logged.push(event.clone());
     }
     logged
+}
+
+/// Why a move made here was taken back, the detail of its `restored` event: the one reason
+/// there is for it (`FolderStep::TakeMoveBack`).
+const WHY_MOVE_TAKEN_BACK: &str = "the folder it was moved into is inside it in the cloud";
+
+/// `event` as the activity log has it: for each kind the path and the detail
+/// [`ActivityKind`] and `ActivityLog` on the bus define, every path with the path of `folder`
+/// before it. The one place that decides either. Pure.
+pub(crate) fn make_activity_row(event: &StepEvent, folder: &Path, now: i64) -> ActivityRow {
+    let full_path = |path: &Path| folder.join(path).to_string_lossy().into_owned();
+    let (path, detail) = match event {
+        StepEvent::Added { path } | StepEvent::Updated { path } | StepEvent::Removed { path } | StepEvent::CloudDeleted { path } => (path, String::new()),
+        StepEvent::Moved { path, former_path } => (path, full_path(former_path)),
+        StepEvent::CloudMoved { path, former_path } => (path, former_path.as_deref().map(full_path).unwrap_or_default()),
+        StepEvent::Conflict { path, kept_copy } => (path, full_path(kept_copy)),
+        StepEvent::MoveTakenBack { path } => (path, WHY_MOVE_TAKEN_BACK.to_owned()),
+        StepEvent::Downloaded { path, size } | StepEvent::FileUploaded { path, size } => (path, human_size(*size)),
+        StepEvent::DirectoryUploaded { path } => (path, "folder".to_owned()),
+    };
+    ActivityRow { at: now, kind: event.kind(), path: full_path(path), detail }
 }
 
 /// When the next try of a step that failed `count` times is due, Unix seconds: a second
@@ -457,7 +481,7 @@ pub(crate) fn change_local_step_tries(tries: &mut LocalStepTries, ended: &[(Sync
 }
 
 /// Writes what `settlements` say of the step memory, and their events to the activity
-/// log (`TreeStore::add_activity`, with the folder's path before each, capped by
+/// log (`TreeStore::add_activity`, each as [`make_activity_row`] says it, capped by
 /// [`decide_events_to_log`]), in ONE job of the store's thread; how many events were
 /// of what the cloud changed were logged. `now` is the time the events are logged with. A
 /// refusal for good is logged here, once per reason, with the item's path as the rows
@@ -497,11 +521,10 @@ pub(crate) fn write_step_settlements(store: &mut TreeStore, settlements: &[StepS
             }
         }
         for event in decide_events_to_log(&settlement.events, logged_since_listing_ended + logged_count, is_first_filling) {
-            if is_cloud_change(event.kind) {
+            if is_cloud_change(event.kind()) {
                 logged_count += 1;
             }
-            let detail = event.former_path.as_ref().map(|former_path| format!("from {}", folder.join(former_path).display())).unwrap_or_default();
-            events.push(ActivityRow { at: now, kind: event.kind, path: folder.join(&event.path).to_string_lossy().into_owned(), detail });
+            events.push(make_activity_row(&event, folder, now));
         }
     }
     let activity_error = if events.is_empty() { None } else { store.add_activity(&events).err().map(|error| error.to_string()) };

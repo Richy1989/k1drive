@@ -189,6 +189,16 @@ fn history_is_searched_by_path_and_says_what_happened() {
     assert_eq!(data(&searched).nothing_found, "Nothing matches “nothing”");
 }
 
+/// A moved item says in History where it was, whichever side moved it.
+#[test]
+fn a_moved_item_says_where_it_was() {
+    let said = |kind: &str, detail: &str| detail_text(&Event { at: NOW, kind: kind.into(), path: "/home/u/OneDrive/new.txt".into(), detail: detail.into() }, CloudService::OneDrive);
+    for kind in ["moved", "cloud-moved"] {
+        assert_eq!(said(kind, "/home/u/OneDrive/old.txt"), "was /home/u/OneDrive/old.txt", "{kind}");
+        assert_eq!(said(kind, ""), "", "{kind}");
+    }
+}
+
 /// A download that failed says why in History by the daemon's code, in the catalogue's
 /// sentence; one stored before codes, as it was.
 #[test]

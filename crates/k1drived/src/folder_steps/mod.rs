@@ -117,7 +117,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use k1drive_tree::{
-    ActivityKind, ConflictRow, ContentPresence, FolderStep, Item, ItemKind, ItemPlace, ItemVersions, LocalItemId, PlaceChangeRecord, PlaceChangeRecordId, StepCommitOutcome, Store, TreeError, TreeStore,
+    ConflictRow, ContentPresence, FolderStep, Item, ItemKind, ItemPlace, ItemVersions, LocalItemId, PlaceChangeRecord, PlaceChangeRecordId, StepCommitOutcome, Store, TreeError, TreeStore,
 };
 
 use crate::mount::{
@@ -136,10 +136,11 @@ pub(super) fn decide_folder_step_obstacle(item: &ItemVersions, row: Option<&Item
     }
 }
 
-/// What the plan's step for a download is answered, by how its download ended. Pure.
-pub(super) fn decide_download_outcome(end: Result<ItemLandingOutcome, DownloadRefusal>) -> StepOutcome {
+/// What the plan's step for a download of `size` bytes is answered, by how its download
+/// ended. Pure.
+pub(super) fn decide_download_outcome(end: Result<ItemLandingOutcome, DownloadRefusal>, size: u64) -> StepOutcome {
     match end {
-        Ok(ItemLandingOutcome::Landed { path, .. }) => StepOutcome::Written { events: vec![StepEvent { kind: ActivityKind::Downloaded, path, former_path: None }] },
+        Ok(ItemLandingOutcome::Landed { path, .. }) => StepOutcome::Written { events: vec![StepEvent::Downloaded { path, size }] },
         Ok(ItemLandingOutcome::RowsChanged) => StepOutcome::RowsChanged(RowsChangedFollowUp::Nothing),
         Ok(ItemLandingOutcome::PlaceHeld { path }) => StepOutcome::NotRun(StepObstacle::PlaceHeldOnDisk { path }),
         Ok(ItemLandingOutcome::Failed { errno }) => StepOutcome::Failed(StepFailure::Disk { errno, path: PathBuf::new() }),
@@ -386,7 +387,7 @@ impl FolderSteps {
             outcomes[position] = match (committed, place) {
                 (Ok(StepCommitOutcome::Written), Some((place, path))) => {
                     announcements.push(ItemAnnouncement::Appeared { item: items[position].local_item_id, place });
-                    StepOutcome::Written { events: vec![StepEvent { kind: ActivityKind::Added, path, former_path: None }] }
+                    StepOutcome::Written { events: vec![StepEvent::Added { path }] }
                 }
                 (Ok(_), _) => rows_changed(),
                 (Err(detail), _) => StepOutcome::Failed(StepFailure::Store { detail }),
@@ -420,8 +421,9 @@ impl FolderSteps {
         }
         // A step for what is no file of the cloud the folder shows was planned from other rows.
         let (Some(cloud_item), Some(content)) = (item.cloud_item.clone(), item.local.as_ref().and_then(|local| local.content.clone())) else { return rows_changed() };
+        let size = content.size();
         let file = ItemToDownload { item: item.local_item_id, cloud_item, content };
-        decide_download_outcome(self.downloader.download_and_land(file, item).await)
+        decide_download_outcome(self.downloader.download_and_land(file, item).await, size)
     }
 
     /// The unfinished files the plan alone left (`ItemDownloadStates::list_plan_unfinished_items`)
@@ -457,7 +459,7 @@ impl FolderSteps {
     fn run_move_item(&self, item: &ItemVersions) -> StepOutcome {
         let Some(place) = item.cloud.as_ref().and_then(|cloud| cloud.place.clone()) else { return rows_changed() };
         let (versions, is_name_ignored) = (item.clone(), self.upload_rules.is_name_ignored(&place.name));
-        self.run_move(item, &place, ActivityKind::Moved, Box::new(move |store, record| store.item_store().commit_move_item(&versions, is_name_ignored, record)))
+        self.run_move(item, &place, |former_path, path| StepEvent::Moved { path, former_path }, Box::new(move |store, record| store.item_store().commit_move_item(&versions, is_name_ignored, record)))
     }
 
     /// `TakeMoveBack`: a move made here is taken back to the cloud's place. As
@@ -466,7 +468,7 @@ impl FolderSteps {
     fn run_take_move_back(&self, item: &ItemVersions) -> StepOutcome {
         let Some(place) = item.cloud.as_ref().and_then(|cloud| cloud.place.clone()) else { return rows_changed() };
         let (versions, is_name_ignored) = (item.clone(), self.upload_rules.is_name_ignored(&place.name));
-        self.run_move(item, &place, ActivityKind::Restored, Box::new(move |store, record| store.item_store().commit_take_move_back(&versions, is_name_ignored, record)))
+        self.run_move(item, &place, |_, path| StepEvent::MoveTakenBack { path }, Box::new(move |store, record| store.item_store().commit_take_move_back(&versions, is_name_ignored, record)))
     }
 
     /// `MoveToTemporaryName`: the item is moved here to `place`, a temporary name. As
@@ -477,7 +479,7 @@ impl FolderSteps {
     /// reads it as that row's — it is no entry set aside.
     fn run_move_to_temporary_name(&self, item: &ItemVersions, place: &ItemPlace) -> StepOutcome {
         let (versions, to, is_name_ignored) = (item.clone(), place.clone(), self.upload_rules.is_name_ignored(&place.name));
-        self.run_move(item, place, ActivityKind::Moved, Box::new(move |store, record| store.item_store().commit_move_to_temporary_name(&versions, &to, is_name_ignored, record)))
+        self.run_move(item, place, |former_path, path| StepEvent::Moved { path, former_path }, Box::new(move |store, record| store.item_store().commit_move_to_temporary_name(&versions, &to, is_name_ignored, record)))
     }
 
     /// `RenameToConflictCopy`: the user's own item is renamed here to `name` in the
@@ -499,14 +501,15 @@ impl FolderSteps {
         let conflict = ConflictRow { at: crate::clock::unix_now(), original: full_path(&rows.path), kept_copy: full_path(&to) };
         let (versions, name, is_name_ignored) = (item.clone(), name.to_owned(), self.upload_rules.is_name_ignored(name));
         let commit: StepCommit = Box::new(move |store, record| store.item_store().commit_rename_to_conflict_copy_on_record(&versions, &name, is_name_ignored, &conflict, record));
-        self.commit_move(moved, rows, &place, ActivityKind::Conflict, commit)
+        self.commit_move(moved, rows, &place, |path, kept_copy| StepEvent::Conflict { path, kept_copy }, commit)
     }
 
     /// The four cases that move: the item is moved on disk to `place` and its commit
-    /// written; what happened is told as `kind`.
-    fn run_move(&self, item: &ItemVersions, place: &ItemPlace, kind: ActivityKind, commit: StepCommit) -> StepOutcome {
+    /// written; what happened is told as `describe_event` says it of the path the item was
+    /// at and the one it is at now.
+    fn run_move(&self, item: &ItemVersions, place: &ItemPlace, describe_event: fn(PathBuf, PathBuf) -> StepEvent, commit: StepCommit) -> StepOutcome {
         match self.prepare_move(item, place) {
-            Ok((moved, rows)) => self.commit_move(moved, rows, place, kind, commit),
+            Ok((moved, rows)) => self.commit_move(moved, rows, place, describe_event, commit),
             Err(outcome) => outcome,
         }
     }
@@ -523,15 +526,16 @@ impl FolderSteps {
         Ok((moved, rows))
     }
 
-    /// The second half of a case that moves: its commit, and the two names announced.
-    fn commit_move(&self, moved: DiskChange<'_, Option<PlaceChangeRecordId>>, rows: StepRows, place: &ItemPlace, kind: ActivityKind, commit: StepCommit) -> StepOutcome {
+    /// The second half of a case that moves: its commit, the two names announced, and what
+    /// happened told as in [`run_move`](Self::run_move).
+    fn commit_move(&self, moved: DiskChange<'_, Option<PlaceChangeRecordId>>, rows: StepRows, place: &ItemPlace, describe_event: fn(PathBuf, PathBuf) -> StepEvent, commit: StepCommit) -> StepOutcome {
         let rows = match self.commit_on_record(moved, rows, commit) {
             Ok(rows) => rows,
             Err(outcome) => return outcome,
         };
         let (id, to) = (rows.row.local_item_id, rows.destination.map(|(to, _)| to).unwrap_or_default());
         self.inotify_bridge.announce(describe_move(id, rows.row.kind, rows.place, place.clone()));
-        StepOutcome::Written { events: vec![StepEvent { kind, path: to, former_path: Some(rows.path) }] }
+        StepOutcome::Written { events: vec![describe_event(rows.path, to)] }
     }
 
     /// `RemoveItem`: the folder shows the item no more. On record (`SetAside { item, place,
@@ -554,7 +558,7 @@ impl FolderSteps {
         };
         self.forget_content(&rows.row);
         self.inotify_bridge.announce(vec![ItemAnnouncement::Vanished { item: item.local_item_id, former_place: rows.place, kind: rows.row.kind }]);
-        StepOutcome::Written { events: vec![StepEvent { kind: ActivityKind::Removed, path: rows.path, former_path: None }] }
+        StepOutcome::Written { events: vec![StepEvent::Removed { path: rows.path }] }
     }
 
     /// `TakeCloudContent`: the file shows the cloud's content from now on. On record
@@ -576,7 +580,7 @@ impl FolderSteps {
         };
         self.forget_content(&rows.row);
         self.inotify_bridge.announce(vec![ItemAnnouncement::ContentChanged { item: item.local_item_id, place: rows.place }]);
-        StepOutcome::Written { events: vec![StepEvent { kind: ActivityKind::Updated, path: rows.path, former_path: None }] }
+        StepOutcome::Written { events: vec![StepEvent::Updated { path: rows.path }] }
     }
 
     /// The first half of the two cases that set aside: the rows read and judged, the

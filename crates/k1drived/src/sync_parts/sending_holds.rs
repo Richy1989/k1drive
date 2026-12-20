@@ -26,6 +26,7 @@
 // test: a_download_is_held_by_a_pause_that_is_not_the_hold_shown
 // test: a_read_only_folder_that_still_sends_what_was_unsent_is_not_held_for_being_read_only
 // test: the_hold_of_an_unreachable_microsoft_follows_the_accounts_reachability_and_asks_a_listing_at_its_start
+// test: a_listing_changes_nothing_in_the_cloud_while_writes_are_refused_or_paused
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -282,6 +283,14 @@ impl SendingHolds {
     /// two parts ask; [`find`](Self::find) is what is shown.
     pub(crate) fn is_held(&self, class: StepClass, now: i64) -> bool {
         crate::panic::lock(&self.holds).list(now).iter().any(|hold| decide_is_held(Some(hold), class))
+    }
+
+    /// Whether a request that is no step may change something in the cloud at `now`, if only a hash the
+    /// cloud keeps: not while the account is signed out, may not write, or is paused, nor of a folder
+    /// that is read-only. Asked by the listing, which is held by nothing here.
+    pub(crate) fn may_change_cloud(&self, now: i64) -> bool {
+        let holds = crate::panic::lock(&self.holds).list(now);
+        !holds.iter().any(|hold| matches!(hold, SendingHold::Stopping | SendingHold::SignedOut | SendingHold::WritesNotAllowed { .. } | SendingHold::FolderReadOnly | SendingHold::Paused { .. }))
     }
 
     /// Every class of step that is held at `now`, as [`is_held`](Self::is_held) answers

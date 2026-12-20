@@ -146,6 +146,7 @@ pub trait CloudDrive: Send + Sync {
     /// `found`, whose hash is that of a content whose answer was lost, with the hash the service
     /// takes of the bytes it has. The default is `found`: the service takes every hash itself.
     async fn confirm_content(&self, found: CloudItemState) -> Result<CloudItemState, CloudError> { Ok(found) }
+    async fn confirm_content_by_reading(&self, found: CloudItemState) -> Result<CloudItemState, CloudError> { self.confirm_content(found).await }
 
     // Bytes: a download, and a program's read of a piece, as cheaply as the service serves it.
     async fn read_content(&self, item: &CloudItemId, range: ByteRange) -> Result<ContentRead, CloudError>;
@@ -188,6 +189,7 @@ Google Drive's requests are in [google-drive.md](google-drive.md) §3.
 | `read_item`, `read_child` | `GET /items/{id}`, `GET /items/{parent}:/{name}` | lost answers, name holders, the listing's re-read |
 | `reread_listed_item` | `read_item` by default. Nextcloud retries an absent item through the folder listing | outdated entries in a listing |
 | `confirm_content` | none: OneDrive takes the hash itself. Nextcloud recalculates the hash or K1Drive checks a full conditional download. A listing digest alone cannot establish equality | a listed file that may have been sent from here, lost answers, name holders, an upload that did not match |
+| `confirm_content_by_reading` | none: as `confirm_content`. Nextcloud keeps a hash it recalculates, so K1Drive checks a download alone | a listed file that may have been sent from here, while the folder is read-only, the account paused or not allowed to write |
 | `read_content` | item metadata, then the download URL with `Range` | downloads |
 | `read_content_range`, `forget_content_range` | the download URL, kept for 30 minutes, with `Range` | the mount's read of a file not on disk |
 | `request_item_id` | none, and no request (Google Drive: `files.generateIds`) | `MakeDirectory`, `SendNewFile` of 0 bytes |

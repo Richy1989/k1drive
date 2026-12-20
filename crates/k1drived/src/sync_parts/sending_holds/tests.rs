@@ -295,3 +295,19 @@ fn the_hold_of_an_unreachable_microsoft_follows_the_accounts_reachability_and_as
     reachability.note(RequestEnd::Answered);
     assert_eq!(later.find(NOW), Some(SendingHold::FirstListingNotEnded), "the holds of the run that follows it, not of the one before");
 }
+
+#[test]
+fn a_listing_changes_nothing_in_the_cloud_while_writes_are_refused_or_paused() {
+    let holds = SendingHolds::new(Arc::new(SyncPlanWake::new()));
+    assert!(holds.may_change_cloud(NOW), "the first listing is what settles an upload that was cut off");
+    holds.set_folder_read_only(true);
+    assert!(!holds.may_change_cloud(NOW));
+    holds.set_folder_read_only(false);
+    holds.set_paused(Some(Some(NOW + 5)));
+    assert!(!holds.may_change_cloud(NOW) && holds.may_change_cloud(NOW + 5));
+    holds.set_writes_refusal(Some(WritesRefusal::SignInToWrite));
+    assert!(!holds.may_change_cloud(NOW + 5));
+    holds.set_writes_refusal(None);
+    holds.set_signed_out(true);
+    assert!(!holds.may_change_cloud(NOW + 5));
+}

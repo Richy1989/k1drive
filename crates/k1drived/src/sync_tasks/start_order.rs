@@ -650,6 +650,7 @@ fn start_sync_tasks(input: &FolderStartInput, parts: &KeptFolderParts, sending_h
         neighbours: input.neighbours.clone(),
         report: input.report.clone(),
         after_listing: Some(Arc::clone(&thumbnail_nudge)),
+        sending_holds: Arc::clone(sending_holds),
     });
     let listing_poller = ListingPoller::start(listing_cycle, input.schedule.clone(), Arc::clone(&input.running), input.proxy.clone());
     let poll = listing_poller.handle();

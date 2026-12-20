@@ -65,13 +65,14 @@ struct Dead {
     /// What every life asks with. It keeps nothing of the drive, and is slow to make.
     client: WebDavClient,
     directory: tempfile::TempDir,
+    is_read_only: AtomicBool,
 }
 
 impl Dead {
     async fn over(fill: impl FnOnce(&mut Files)) -> Self {
         let fake = FakeNextcloud::start().await;
         fake.change(fill);
-        Self { client: fake.client(), fake, directory: tempfile::tempdir().unwrap() }
+        Self { client: fake.client(), fake, directory: tempfile::tempdir().unwrap(), is_read_only: AtomicBool::new(false) }
     }
 
     /// A drive that was never listed.
@@ -121,6 +122,8 @@ impl Dead {
     async fn live_for(&self, cycles: usize) -> Vec<Result<ListingCycleReport, CycleError>> {
         let store = Store::new(TreeStore::open(&self.store_path()).unwrap());
         let mut results = Vec::new();
+        let sending_holds = Arc::new(SendingHolds::new(Arc::new(SyncPlanWake::new())));
+        sending_holds.set_folder_read_only(self.is_read_only.load(Ordering::Relaxed));
         {
             let cycle = ListingCycle::new(ListingCycleSetup {
                 drives: crate::cloud_drives::CloudDrives::new(DriveConnection::new(self.client.clone()).open()),
@@ -132,6 +135,7 @@ impl Dead {
                 neighbours: None,
                 report: Report::nowhere(),
                 after_listing: None,
+                sending_holds,
             });
             for _ in 0..cycles {
                 results.push(cycle.run(&CancellationToken::new()).await);
@@ -521,6 +525,16 @@ async fn a_listing_after_a_lost_upload_knows_the_content_that_arrived() {
     assert!(matches!(&listed, ContentVersion::Hashed { hash, .. } if *hash == dead.sha1("abc")), "{listed:?}");
     // Asked for that one file, and not for those nothing is unsent of.
     assert_eq!(dead.fake.change(|files| files.count("PATCH", "")), 1);
+}
+
+/// The server would keep the hash it is asked to take.
+#[tokio::test]
+async fn a_listing_of_a_read_only_folder_reads_the_content_that_arrived_and_changes_nothing() {
+    let dead = Dead::listed().await;
+    dead.is_read_only.store(true, Ordering::Relaxed);
+    let listed = list_after_a_lost_upload(&dead, |_| {}).await;
+    assert!(matches!(&listed, ContentVersion::Hashed { hash, .. } if *hash == dead.sha1("abc")), "{listed:?}");
+    assert_eq!(dead.fake.change(|files| (files.count("PATCH", ""), files.count("GET", UNSENT))), (0, 1));
 }
 
 #[tokio::test]

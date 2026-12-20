@@ -74,6 +74,16 @@ fn moving() -> CloudError {
 /// How many files read a piece at a time are kept in mind.
 const MAX_OPEN_READS: usize = 256;
 
+/// Who takes the hash of the bytes the server has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HashBy {
+    /// The server, which keeps it in place of the one it was told; where it takes none, it is taken
+    /// here.
+    Server,
+    /// This computer, of a download: nothing changes at the server.
+    Download,
+}
+
 /// An item where it is now.
 struct Located {
     path: String,
@@ -237,7 +247,11 @@ impl CloudDrive for NextcloudDrive {
 
     /// The server keeps the hash a client told it, and checks nothing.
     async fn confirm_content(&self, found: CloudItemState) -> Result<CloudItemState, CloudError> {
-        self.with_own_hash(found).await
+        self.with_own_hash(found, HashBy::Server).await
+    }
+
+    async fn confirm_content_by_reading(&self, found: CloudItemState) -> Result<CloudItemState, CloudError> {
+        self.with_own_hash(found, HashBy::Download).await
     }
 
     async fn read_child(&self, parent: &CloudItemId, name: &str) -> Result<Option<CloudItemState>, CloudError> {

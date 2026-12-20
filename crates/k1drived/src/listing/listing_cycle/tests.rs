@@ -38,6 +38,7 @@ pub(in crate::listing) fn make_cycle(store: &Store, drive: Arc<dyn CloudDrive>, 
         neighbours: None,
         report: Report::nowhere(),
         after_listing: None,
+        sending_holds: Arc::new(SendingHolds::new(Arc::clone(sync_plan_wake))),
     })
 }
 
@@ -500,7 +501,7 @@ async fn a_next_page_of_this_cycle_that_the_cloud_refuses_fails_the_cycle_and_is
 async fn the_plan_is_woken_after_every_page_and_when_the_listing_ends() {
     let folder = ListedFolder::start().await;
     let after_listing = Arc::new(tokio::sync::Notify::new());
-    let cycle = ListingCycle::new(ListingCycleSetup { drives: CloudDrives::new(folder.graph.drive()), shared_folder_states: Arc::clone(&folder.fixture.shared_folder_states), store: folder.fixture.store.clone(), sync_plan_wake: Arc::clone(&folder.fixture.sync_plan_wake), state: folder.state.clone(), drive_record: None, neighbours: None, report: Report::nowhere(), after_listing: Some(Arc::clone(&after_listing)) });
+    let cycle = ListingCycle::new(ListingCycleSetup { drives: CloudDrives::new(folder.graph.drive()), shared_folder_states: Arc::clone(&folder.fixture.shared_folder_states), store: folder.fixture.store.clone(), sync_plan_wake: Arc::clone(&folder.fixture.sync_plan_wake), state: folder.state.clone(), drive_record: None, neighbours: None, report: Report::nowhere(), after_listing: Some(Arc::clone(&after_listing)), sending_holds: Arc::clone(&folder.fixture.sending_holds) });
 
     cycle.run(&CancellationToken::new()).await.expect("the cycle");
 
@@ -805,7 +806,7 @@ fn drive_source(cycle: &ListingCycle) -> ListingSource {
 }
 
 fn make_cycle_of_account(folder: &ListedFolder, drive_record: DriveRecord) -> Arc<ListingCycle> {
-    ListingCycle::new(ListingCycleSetup { drives: CloudDrives::new(folder.graph.drive()), shared_folder_states: Arc::clone(&folder.fixture.shared_folder_states), store: folder.fixture.store.clone(), sync_plan_wake: Arc::clone(&folder.fixture.sync_plan_wake), state: folder.state.clone(), drive_record: Some(drive_record), neighbours: None, report: Report::nowhere(), after_listing: None })
+    ListingCycle::new(ListingCycleSetup { drives: CloudDrives::new(folder.graph.drive()), shared_folder_states: Arc::clone(&folder.fixture.shared_folder_states), store: folder.fixture.store.clone(), sync_plan_wake: Arc::clone(&folder.fixture.sync_plan_wake), state: folder.state.clone(), drive_record: Some(drive_record), neighbours: None, report: Report::nowhere(), after_listing: None, sending_holds: Arc::clone(&folder.fixture.sending_holds) })
 }
 
 #[tokio::test]
@@ -867,6 +868,7 @@ impl ListedFolder {
             neighbours: None,
             report: Report::nowhere(),
             after_listing: None,
+            sending_holds: Arc::clone(&folder.fixture.sending_holds),
         });
         folder
     }

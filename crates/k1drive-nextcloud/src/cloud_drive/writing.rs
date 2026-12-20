@@ -60,7 +60,7 @@
 
 use k1drive_cloud::{CloudError, CloudItemId, CloudItemKind, CloudItemState, ContentHash, ItemMove, UploadPart, UploadPartAnswer, UploadProgress, UploadSession, UploadTarget, WriteKind, WritePrecondition};
 
-use super::{Located, NextcloudDrive};
+use super::{HashBy, Located, NextcloudDrive};
 use crate::sha1_hasher::Sha1Hasher;
 use crate::webdav::writes::{sha1_up_to_end, ContentFacts, Place, TakenContent};
 use k1drive_cloud::ContentHasher;
@@ -197,13 +197,13 @@ impl NextcloudDrive {
         match taken.sha1 {
             Some(sha1) => content.hash = Some(ContentHash::new(sha1)),
             // The hash kept is the one sent along: it says nothing of what arrived.
-            None => return self.with_own_hash(state).await,
+            None => return self.with_own_hash(state, HashBy::Server).await,
         }
         Ok(state)
     }
 
     /// Verify the version just observed. Empty content has a known hash.
-    pub(super) async fn with_own_hash(&self, mut found: CloudItemState) -> Result<CloudItemState, CloudError> {
+    pub(super) async fn with_own_hash(&self, mut found: CloudItemState, by: HashBy) -> Result<CloudItemState, CloudError> {
         let Some(content) = &mut found.content else { return Ok(found) };
         let size = content.size;
         let is_empty = size == 0;
@@ -218,7 +218,11 @@ impl NextcloudDrive {
             return Err(changed());
         }
         let verify = async {
-            match self.client.take_sha1(&at.path, &at.entry.etag).await? {
+            let taken = match by {
+                HashBy::Server => self.client.take_sha1(&at.path, &at.entry.etag).await?,
+                HashBy::Download => None,
+            };
+            match taken {
                 Some(hash) => Ok(hash),
                 None => self.client.hash_download(&at.path, &at.entry.etag, size).await,
             }
@@ -353,7 +357,7 @@ impl NextcloudDrive {
         }
         // A second writer can choose the same size and timestamp after PROPPATCH.
         if new_mtime.is_some() && state.content.as_ref().is_some_and(|content| Some(content.mtime) == new_mtime) {
-            return self.with_own_hash(state).await;
+            return self.with_own_hash(state, HashBy::Server).await;
         }
         Ok(state)
     }

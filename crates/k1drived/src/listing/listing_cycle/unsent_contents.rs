@@ -12,16 +12,19 @@
 // test: a_listing_after_a_lost_upload_cannot_prove_the_wrong_bytes_synced
 // test: a_listing_after_a_lost_upload_knows_the_content_that_arrived
 // test: a_content_whose_hash_is_not_told_is_listed_without_one
+// test: a_listing_of_a_read_only_folder_reads_the_content_that_arrived_and_changes_nothing
 
 use k1drive_cloud::{CloudDrive, CloudError, CloudItemState};
 use k1drive_tree::{CloudChange, ItemKind, ItemReader, Store, TreeError};
+
+use crate::sync_parts::sending_holds::SendingHolds;
 
 /// How often the service is asked for one hash.
 const TRIES: usize = 2;
 
 /// `changes`, the files among them that may be an unsent content of this computer with the hash the
 /// service takes of them now. An error is one that the rest of the page would meet too.
-pub(super) async fn confirm_unsent_contents(store: &Store, drive: &dyn CloudDrive, mut changes: Vec<CloudChange>) -> Result<Vec<CloudChange>, ConfirmError> {
+pub(super) async fn confirm_unsent_contents(store: &Store, drive: &dyn CloudDrive, sending_holds: &SendingHolds, mut changes: Vec<CloudChange>) -> Result<Vec<CloudChange>, ConfirmError> {
     let without_hash = |change: &CloudChange| matches!(change, CloudChange::Present(CloudItemState { content: Some(content), .. }) if content.hash.is_none());
     if !changes.iter().any(without_hash) {
         return Ok(changes);
@@ -37,7 +40,12 @@ pub(super) async fn confirm_unsent_contents(store: &Store, drive: &dyn CloudDriv
     for (change, _) in changes.iter_mut().zip(asked).filter(|(_, is_asked)| *is_asked) {
         let CloudChange::Present(state) = change else { continue };
         for _ in 0..TRIES {
-            match drive.confirm_content(state.clone()).await {
+            // A service may keep the hash it is asked for: that is a change there too.
+            let answer = match sending_holds.may_change_cloud(crate::clock::unix_now()) {
+                true => drive.confirm_content(state.clone()).await,
+                false => drive.confirm_content_by_reading(state.clone()).await,
+            };
+            match answer {
                 Ok(confirmed) => {
                     *state = confirmed;
                     break;

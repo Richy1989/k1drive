@@ -81,6 +81,11 @@ pub trait CloudDrive: Send + Sync {
     async fn confirm_content(&self, found: CloudItemState) -> Result<CloudItemState, CloudError> {
         Ok(found)
     }
+    /// [`confirm_content`](Self::confirm_content) while nothing may be sent: with requests that
+    /// change nothing at the service, not even the hash it keeps.
+    async fn confirm_content_by_reading(&self, found: CloudItemState) -> Result<CloudItemState, CloudError> {
+        self.confirm_content(found).await
+    }
     /// The item under `name` in `parent`, `None` where there is none.
     async fn read_child(&self, parent: &CloudItemId, name: &str) -> Result<Option<CloudItemState>, CloudError>;
 

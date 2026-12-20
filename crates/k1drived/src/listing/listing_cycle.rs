@@ -101,6 +101,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::cloud_drives::CloudDrives;
 use crate::listing::folder_placement::place_in_folder;
+use crate::sync_parts::sending_holds::SendingHolds;
 use crate::sync_parts::shared_folder_states::{decide_shared_folder_trouble, SharedFolderStates, SharedFolderTrouble};
 use crate::sync_parts::sync_plan_wake::{SyncPlanWake, WakeCause};
 use crate::status::report::Report;
@@ -278,6 +279,8 @@ pub(crate) struct ListingCycle {
     report: Report,
     /// Nudged at a listing's end: the thumbnail filler's.
     after_listing: Option<Arc<tokio::sync::Notify>>,
+    /// Whether the cloud may be asked for something that changes what it keeps.
+    sending_holds: Arc<SendingHolds>,
     /// One cycle at a time.
     turn: tokio::sync::Mutex<()>,
 }
@@ -293,16 +296,17 @@ pub(crate) struct ListingCycleSetup {
     pub(crate) neighbours: Option<Neighbours>,
     pub(crate) report: Report,
     pub(crate) after_listing: Option<Arc<tokio::sync::Notify>>,
+    pub(crate) sending_holds: Arc<SendingHolds>,
 }
 
 impl ListingCycle {
     /// Made by the folder's start (`sync_tasks::start_order::start_sync_tasks`) and
     /// given to its poller (`listing_poller::ListingPoller::start`).
     pub fn new(setup: ListingCycleSetup) -> Arc<Self> {
-        let ListingCycleSetup { drives, shared_folder_states, store, sync_plan_wake, state, drive_record, neighbours, report, after_listing } = setup;
+        let ListingCycleSetup { drives, shared_folder_states, store, sync_plan_wake, state, drive_record, neighbours, report, after_listing, sending_holds } = setup;
         let known: Arc<dyn KnownFolders> = Arc::new(RowsOfStore::new(store.clone()));
         drives.own().compare_with(Arc::downgrade(&known));
-        Arc::new(ListingCycle { drives, shared_folder_states, shortcuts_written: Mutex::default(), store, _known: known, sync_plan_wake, state, drive_record, neighbours, report, after_listing, turn: tokio::sync::Mutex::new(()) })
+        Arc::new(ListingCycle { drives, shared_folder_states, shortcuts_written: Mutex::default(), store, _known: known, sync_plan_wake, state, drive_record, neighbours, report, after_listing, sending_holds, turn: tokio::sync::Mutex::new(()) })
     }
 
     /// The account's drive, for the live task the poller starts beside the cycle.
@@ -597,7 +601,7 @@ impl ListingCycle {
         for round in 0..=READ_AGAIN_ROUNDS {
             let shortcuts = list_shortcut_targets(file_system, &changes);
             // After the count was read: what a step confirms meanwhile is stamped later than it.
-            let confirmed = cancellable(cancel, confirm_unsent_contents(&self.store, source.drive.as_ref(), std::mem::take(&mut changes))).await?;
+            let confirmed = cancellable(cancel, confirm_unsent_contents(&self.store, source.drive.as_ref(), &self.sending_holds, std::mem::take(&mut changes))).await?;
             let given = confirmed.map_err(|error| match error {
                 ConfirmError::Store(error) => CycleError::from(error),
                 ConfirmError::Cloud(error) => describe_cloud_error(error),

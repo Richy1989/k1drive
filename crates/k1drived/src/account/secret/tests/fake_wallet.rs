@@ -42,6 +42,10 @@ struct Contents {
     items: BTreeMap<String, (HashMap<String, String>, Vec<u8>)>,
     /// How many items and sessions it has made: what the next one is named by.
     made: u32,
+    /// Whether whoever is asked by its prompt says no.
+    refuses: bool,
+    /// What its prompts were told, in order.
+    prompts: Vec<&'static str>,
 }
 
 impl Contents {
@@ -122,9 +126,25 @@ impl FakeWallet {
         self.state.contents.lock().unwrap().locked = true;
     }
 
+    /// Whoever its prompt asks says no from now on.
+    pub fn refuse(&self) {
+        self.state.contents.lock().unwrap().refuses = true;
+    }
+
+    /// What its prompts were told since this was last asked: `Prompt`, which shows one, or
+    /// `Dismiss`.
+    pub fn prompts(&self) -> Vec<&'static str> {
+        std::mem::take(&mut self.state.contents.lock().unwrap().prompts)
+    }
+
+    /// Makes it KWallet's: the program has `name` too, with `kwallet` at `object`.
+    pub async fn be_kwallet(&self, name: &'static str, object: &'static str, kwallet: FakeKWallet) {
+        kwallet.serve_on(&self.connection, name, object).await;
+    }
+
     /// What `operation` answers. Its calls are to come from `caller` alone, the first of them the
-    /// read of the service's `Collections`, with no other before that is answered, and it is to
-    /// close every session it opens.
+    /// read of the service's `Collections`, with no other before that is answered; every session it
+    /// asks for is to be plain, and it is to close each.
     pub async fn run_checked<T>(&mut self, caller: &zbus::Connection, operation: impl Future<Output = T>) -> T {
         let mut operation = pin!(operation);
         let caller_name = caller.unique_name().unwrap().to_string();
@@ -155,10 +175,13 @@ impl FakeWallet {
         tokio::time::timeout(BOUND, open_sessions.wait_for(|open| *open == 0)).await.expect("its sessions are closed").unwrap();
         let calls = self.calls().await;
         assert!(calls.iter().all(|(sender, _)| *sender == caller_name), "all from {caller_name}: {calls:?}");
+        let plain = format!("{SECRET_SERVICE_INTERFACE}.OpenSession plain");
+        assert!(calls.iter().all(|(_, call)| !call.contains("OpenSession") || *call == plain), "plain sessions alone: {calls:?}");
         said
     }
 
-    /// Each call it got since this was last asked: who sent it, and what it calls.
+    /// Each call it got since this was last asked: who sent it, and what it calls, with the
+    /// property read or the algorithm of the session.
     async fn calls(&mut self) -> Vec<(String, String)> {
         let marker = self.marker.unique_name().unwrap().to_string();
         ping(&self.marker).await;
@@ -177,6 +200,9 @@ impl FakeWallet {
             if let Ok((interface, property)) = message.body().deserialize::<(&str, &str)>() {
                 call = format!("{call} {interface} {property}");
             }
+            if let Ok((algorithm, _)) = message.body().deserialize::<(&str, Variant<'_>)>() {
+                call = format!("{call} {algorithm}");
+            }
             calls.push((sender, call));
         }
     }
@@ -185,6 +211,37 @@ impl FakeWallet {
 /// Calls the wallet from `connection`, to no effect.
 async fn ping(connection: &zbus::Connection) {
     connection.call_method(Some(SECRET_SERVICE), SECRET_SERVICE_PATH, Some("org.freedesktop.DBus.Peer"), "Ping", &()).await.unwrap();
+}
+
+/// The wallet that KWallet takes for the default one.
+const DEFAULT_WALLET: &str = "kdewallet";
+
+/// KWallet's own interface.
+pub(super) struct FakeKWallet {
+    /// Whether its default wallet is open; `None`: it does not say.
+    pub open: Option<bool>,
+}
+
+impl FakeKWallet {
+    /// Serves it at `object` of the program on `connection`, which takes `name`.
+    pub async fn serve_on(self, connection: &zbus::Connection, name: &'static str, object: &'static str) {
+        connection.object_server().at(object, self).await.unwrap();
+        connection.request_name(name).await.unwrap();
+    }
+}
+
+#[zbus::interface(name = "org.kde.KWallet")]
+impl FakeKWallet {
+    #[zbus(name = "networkWallet")]
+    fn network_wallet(&self) -> &str {
+        DEFAULT_WALLET
+    }
+
+    #[zbus(name = "isOpen")]
+    fn is_open(&self, wallet: &str) -> zbus::fdo::Result<bool> {
+        assert_eq!(wallet, DEFAULT_WALLET);
+        self.open.ok_or_else(|| zbus::fdo::Error::UnknownMethod("No such method 'isOpen'".into()))
+    }
 }
 
 struct FakeSecretService(WalletState);
@@ -328,7 +385,8 @@ impl FakeSession {
     }
 }
 
-/// The question whether to unlock, answered with yes at once.
+/// The question whether to unlock, answered at once: with yes, unless it
+/// [refuses](FakeWallet::refuse).
 struct FakePrompt {
     state: WalletState,
     objects: Vec<OwnedObjectPath>,
@@ -337,8 +395,17 @@ struct FakePrompt {
 #[zbus::interface(name = "org.freedesktop.Secret.Prompt")]
 impl FakePrompt {
     async fn prompt(&self, _window: &str, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) {
-        self.state.contents.lock().unwrap().locked = false;
-        Self::completed(&emitter, false, Variant::from(self.objects.clone())).await.unwrap();
+        let refused = {
+            let mut contents = self.state.contents.lock().unwrap();
+            contents.prompts.push("Prompt");
+            contents.locked &= contents.refuses;
+            contents.refuses
+        };
+        Self::completed(&emitter, refused, Variant::from(self.objects.clone())).await.unwrap();
+    }
+
+    fn dismiss(&self) {
+        self.state.contents.lock().unwrap().prompts.push("Dismiss");
     }
 
     #[zbus(signal)]

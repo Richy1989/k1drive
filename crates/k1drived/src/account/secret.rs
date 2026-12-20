@@ -18,6 +18,8 @@ use async_trait::async_trait;
 use crate::account::secret_file_store::SecretFileStore;
 use crate::config::{AccountId, ConfigStore, Paths, SecretStoreKind, SecretStoreSetting};
 
+mod kwallet;
+
 pub use k1drive_oauth::secret::{RefreshTokenStore, SecretError};
 
 /// Which secret: an account's refresh token, or the manual proxy's password.
@@ -52,10 +54,9 @@ pub trait SecretStore: Send + Sync {
     async fn load(&self, slot: &SecretId) -> Result<Option<String>, SecretError>;
     async fn store(&self, slot: &SecretId, label: &str, secret: &str) -> Result<(), SecretError>;
     async fn delete(&self, slot: &SecretId) -> Result<(), SecretError>;
-    /// [`delete`](Self::delete), only while the store is open and asks the user nothing, and
-    /// with no prompt shown: a locked store is refused [`SecretError::Locked`], and a secret
-    /// whose delete the store would ask the user for is refused [`SecretError::Other`] and
-    /// stays.
+    /// [`delete`](Self::delete), only while the store is open, and with no password asked for: a
+    /// locked store is refused [`SecretError::Locked`], and a secret whose delete the store would
+    /// ask the user for is refused [`SecretError::Other`] and stays.
     async fn delete_while_open(&self, slot: &SecretId) -> Result<(), SecretError>;
     /// Whether the store answers, with no unlock asked and no prompt shown: refused
     /// [`SecretError::Unavailable`] when it is not there. A switch goes to no store that does
@@ -321,14 +322,20 @@ impl SecretServiceStore {
         reach_secret_service(&self.session_bus().await?).await.map_err(failed)
     }
 
-    /// The Secret Service with a session of its own, in which secrets go over the bus: encrypted,
-    /// or plain with a service that has no encryption. Dropping it closes the session, if nothing
-    /// it gave is left by then: the operation keeps it in a variable made before any other. A
-    /// session left open would stay in the service as long as the store's connection.
+    /// The Secret Service with a plain session of its own, in which secrets go over the bus as
+    /// they are. Dropping it closes the session, if nothing it gave is left by then: the operation
+    /// keeps it in a variable made before any other. A session left open would stay in the service
+    /// as long as the store's connection.
     async fn service_in_session(&self) -> Result<oo7::dbus::Service, SecretError> {
         let connection = self.session_bus().await?;
         reach_secret_service(&connection).await.map_err(failed)?;
-        oo7::dbus::Service::new_with_connection(&connection).await.map_err(failed)
+        // Not encrypted: KWallet before 6.25 drops the leading zeros of the secret that an
+        // encrypted session's key is made from (<https://bugs.kde.org/show_bug.cgi?id=514194>). In
+        // about one such session of 256 its key is another one than here, and a secret cannot be
+        // stored, cannot be read, or is read as garbage. A plain one shows the secret to nobody
+        // new: the session bus is the user's own, and only programs of the same user see it, which
+        // can ask the service for the secret too.
+        oo7::dbus::Service::plain_with_connection(&connection).await.map_err(failed)
     }
 
     fn attributes(&self, slot: &SecretId) -> HashMap<&'static str, String> {
@@ -496,6 +503,13 @@ async fn unlocked_collection(service: &oo7::dbus::Service) -> Result<oo7::dbus::
     Ok(collection)
 }
 
+/// Takes back `prompt`, which a call to the Secret Service was answered with.
+async fn dismiss(prompt: &oo7::dbus::api::Prompt) {
+    if let Err(e) = prompt.dismiss().await {
+        tracing::debug!("cannot dismiss the Secret Service's prompt: {e}");
+    }
+}
+
 fn other(error: impl std::fmt::Display) -> SecretError {
     SecretError::Other(error.to_string())
 }
@@ -568,15 +582,19 @@ impl SecretStore for SecretServiceStore {
             return Ok(());
         };
         if collection.is_locked().await.map_err(failed)? {
-            return Err(SecretError::Locked);
+            // KWallet before 6.30 says so of the wallet a login opened too, so KWallet itself is
+            // asked `isOpen` before any prompt: for a wallet that is closed, the prompt asks for
+            // its password.
+            let wallet = kwallet::default_wallet(service.inner().connection()).await;
+            if wallet != kwallet::DefaultWallet::Open || !kwallet::unlock_open_wallet(&service, &collection).await {
+                return Err(SecretError::Locked);
+            }
         }
         for item in collection.search_items(&self.attributes(slot)).await.map_err(failed)? {
             let reply = item.inner().call_method("Delete", &()).await.map_err(failed)?;
             let prompt: zbus::OwnedObjectPath = reply.body().deserialize().map_err(other)?;
             if let Some(prompt) = oo7::dbus::api::Prompt::new(service.inner().connection(), prompt).await.map_err(failed)? {
-                if let Err(e) = prompt.dismiss().await {
-                    tracing::debug!("cannot dismiss the Secret Service's prompt to delete an item: {e}");
-                }
+                dismiss(&prompt).await;
                 return Err(SecretError::Other("the Secret Service would ask before deleting it".into()));
             }
         }

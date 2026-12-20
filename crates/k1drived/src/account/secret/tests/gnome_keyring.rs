@@ -4,11 +4,11 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::Duration;
 
 use zbus::fdo::DBusProxy;
 
 use super::super::*;
+use super::{answer_of, wait_for_owner};
 
 /// GNOME Keyring on the session bus, its files in a directory of the test's own, where the next
 /// one started finds them.
@@ -38,17 +38,6 @@ impl Keyring {
         wait_for_owner(bus, false).await;
         ran
     }
-}
-
-/// Waits until the Secret Service's name has an owner, or has none.
-async fn wait_for_owner(bus: &DBusProxy<'_>, owned: bool) {
-    for _ in 0..200 {
-        if bus.name_has_owner(SECRET_SERVICE.try_into().unwrap()).await.unwrap() == owned {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    panic!("in 10 s, GNOME Keyring did not {}", if owned { "come up" } else { "go" });
 }
 
 /// `docs/design/accounts.md` §9: every operation is the first thing a keyring just started hears
@@ -88,19 +77,7 @@ async fn every_operation_passes_a_gnome_keyring_that_registers_its_clients_late(
         keyring.stop(&bus).await;
 
         let keyring = Keyring::start(home.path(), Some(&late), &bus).await;
-        let said = async {
-            match operation {
-                "missing" => format!("{:?}", store.missing().await),
-                "wait_for" => format!("{:?}", store.wait_for(Missing::DefaultCollection).await),
-                "answers" => format!("{:?}", store.answers().await),
-                "exists" => format!("{:?}", store.exists(&slot).await),
-                "load" => format!("{:?}", store.load(&slot).await),
-                "store" => format!("{:?}", store.store(&slot, "K1Drive test", "RT-2").await),
-                "delete" => format!("{:?}", store.delete(&slot).await),
-                _ => format!("{:?}", store.delete_while_open(&slot).await),
-            }
-        };
-        let said = tokio::time::timeout(Duration::from_secs(10), said).await.unwrap_or_else(|_| "no answer in 10 s".to_owned());
+        let said = answer_of(&store, &slot, operation).await;
         let ran = keyring.stop(&bus).await;
 
         let keyring = Keyring::start(home.path(), None, &bus).await;

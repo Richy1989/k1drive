@@ -93,7 +93,7 @@ impl AccountManager {
     }
 
     /// Whether the app registration's secret of account `id`, which no account owns, is gone
-    /// from `store`, the store in use: deleted now, with no unlock and no prompt, or never
+    /// from `store`, the store in use: deleted now, with no password asked for, or never
     /// kept. One that stays keeps the directory, the record by which the next start tries
     /// again.
     async fn unowned_client_secret_gone(&self, store: &dyn SecretStore, id: &AccountId) -> bool {

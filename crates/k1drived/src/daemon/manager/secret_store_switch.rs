@@ -151,9 +151,9 @@ impl AccountManager {
     /// use, where a switch may have left them: `Accounts.Remove` and the start's clean-up of
     /// the tokens no account owns delete them from both stores, and keep the account's
     /// directory, the record by which a start finds them, until they are gone from both
-    /// (`docs/design/accounts.md` §4.4). A store that is not there has none. No unlock is
-    /// asked and no prompt shown, and each delete waits at most [`STORE_ANSWER`]. `Err` says
-    /// which store keeps one, and why.
+    /// (`docs/design/accounts.md` §4.4). A store that is not there has none. No password
+    /// is asked for, and each delete waits at most [`STORE_ANSWER`]. `Err` says which store keeps
+    /// one, and why.
     pub(super) async fn delete_token_from_store_not_in_use(&self, id: &AccountId) -> Result<(), String> {
         let Some(unused) = self.config.secret_store().kind().map(SecretStoreKind::other) else {
             return Err("config.toml names no store this version knows".to_owned());
@@ -187,7 +187,7 @@ impl AccountManager {
     /// Deletes `secrets` from the store of `kind`, by name, never searched for: another
     /// configuration's daemon may keep its own in the same Secret Service. From the files,
     /// which are this configuration's alone, every proxy password goes as well, of whatever
-    /// login. No unlock is asked and no prompt shown, and each delete waits at most
+    /// login. No password is asked for, and each delete waits at most
     /// [`STORE_ANSWER`]; the first not done ends it, and is why the rest stay.
     async fn delete_secrets(&self, kind: SecretStoreKind, secrets: &[SecretId]) -> Result<(), SecretError> {
         let store = kind.open(&self.options.secret_stores);

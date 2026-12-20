@@ -4,8 +4,39 @@ use crate::config::Paths;
 
 mod fake_wallet;
 mod gnome_keyring;
+mod kwallet;
 
-use fake_wallet::FakeWallet;
+use super::kwallet::{default_wallet, DefaultWallet};
+use fake_wallet::{FakeKWallet, FakeWallet};
+
+/// Waits until the Secret Service's name has an owner, or has none.
+async fn wait_for_owner(bus: &zbus::fdo::DBusProxy<'_>, owned: bool) {
+    for _ in 0..200 {
+        if bus.name_has_owner(SECRET_SERVICE.try_into().unwrap()).await.unwrap() == owned {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("in 10 s, the Secret Service did not {}", if owned { "come up" } else { "go" });
+}
+
+/// What `store` answers when `operation` is asked of it for `slot`, as `{:?}` writes it.
+async fn answer_of(store: &SecretServiceStore, slot: &SecretId, operation: &str) -> String {
+    let said = async {
+        match operation {
+            "missing" => format!("{:?}", store.missing().await),
+            "wait_for" => format!("{:?}", store.wait_for(Missing::DefaultCollection).await),
+            "answers" => format!("{:?}", store.answers().await),
+            "exists" => format!("{:?}", store.exists(slot).await),
+            "load" => format!("{:?}", store.load(slot).await),
+            "store" => format!("{:?}", store.store(slot, "K1Drive test", "RT-2").await),
+            "delete" => format!("{:?}", store.delete(slot).await),
+            "delete_while_open" => format!("{:?}", store.delete_while_open(slot).await),
+            _ => panic!("the store has no operation {operation}"),
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), said).await.unwrap_or_else(|_| "no answer in 10 s".to_owned())
+}
 
 /// A configuration with one account, its two stores in memory, and the account's secrets.
 fn one_account(dir: &std::path::Path) -> (Arc<ConfigStore>, Arc<SecretMemoryStore>, Arc<SecretMemoryStore>, AccountSecrets) {
@@ -109,9 +140,8 @@ async fn a_secret_service_the_bus_can_start_is_there_and_the_check_starts_nothin
 
 /// `docs/design/accounts.md` §9: whatever is asked of the Secret Service, the first call it gets is
 /// the read of its `Collections`, with no other until that is answered, all on the store's one
-/// connection, and no session is left open.
-/// This service has no encryption and asks before it unlocks, so the plain session and the prompt
-/// are gone through on that connection too.
+/// connection; every session it is asked for is plain, and none is left open.
+/// This service asks before it unlocks, so the prompt is gone through on that connection too.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn every_operation_opens_with_the_read_of_collections_on_one_connection() {
     let bus = k1drive_dbus::testing::TestBus::start();
@@ -139,6 +169,74 @@ async fn every_operation_opens_with_the_read_of_collections_on_one_connection() 
     wallet.run_checked(&daemon, store.store(&slot, "K1Drive test", "RT-3")).await.unwrap();
     wallet.run_checked(&daemon, store.delete_while_open(&slot)).await.unwrap();
     assert!(!wallet.run_checked(&daemon, store.exists(&slot)).await.unwrap());
+}
+
+/// A wallet on a bus of its own, which keeps `RT-1` in `slot` and reads as locked, and a store
+/// that asks it.
+async fn a_locked_wallet_with_a_token(slot: &SecretId) -> (k1drive_dbus::testing::TestBus, FakeWallet, SecretServiceStore) {
+    let bus = k1drive_dbus::testing::TestBus::start();
+    let wallet = FakeWallet::on(&bus).await;
+    let store = SecretServiceStore::for_tests_on(bus.connect().await);
+    store.store(slot, "K1Drive test", "RT-1").await.unwrap();
+    wallet.lock();
+    (bus, wallet, store)
+}
+
+/// `docs/design/accounts.md` §9: a wallet that reads as locked, and is open by KWallet's own
+/// word, is unlocked by its prompt and the secret deleted, whichever program KWallet is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_wallet_that_kwallet_says_is_open_is_unlocked_for_a_delete_that_asks_nothing() {
+    let slot = SecretId::AccountToken(AccountId::new("0123456789ab"));
+    for (name, object) in
+        [("org.kde.ksecretd", "/ksecretd"), ("org.kde.kwalletd6", "/modules/kwalletd6"), ("org.kde.kwalletd5", "/modules/kwalletd5")]
+    {
+        let (_bus, wallet, store) = a_locked_wallet_with_a_token(&slot).await;
+        wallet.be_kwallet(name, object, FakeKWallet { open: Some(true) }).await;
+
+        assert_eq!(default_wallet(&store.session_bus().await.unwrap()).await, DefaultWallet::Open, "{name}");
+        store.delete_while_open(&slot).await.unwrap();
+        assert_eq!(wallet.prompts(), ["Prompt"], "{name}");
+        assert!(!store.exists(&slot).await.unwrap(), "{name}");
+    }
+}
+
+/// `docs/design/accounts.md` §9: with any other word of KWallet's the delete is refused, the
+/// secret stays, and no prompt is so much as asked for.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_locked_wallet_that_kwallet_does_not_say_is_open_is_left_alone() {
+    let slot = SecretId::AccountToken(AccountId::new("0123456789ab"));
+    for (kwallet, expected) in [
+        (Some(FakeKWallet { open: Some(false) }), DefaultWallet::Closed),
+        (Some(FakeKWallet { open: None }), DefaultWallet::Unknown),
+        (None, DefaultWallet::NotKWallets),
+    ] {
+        let (bus, wallet, store) = a_locked_wallet_with_a_token(&slot).await;
+        // With no KWallet of its own, one that serves no secrets runs beside it.
+        let beside = bus.connect().await;
+        match kwallet {
+            Some(kwallet) => wallet.be_kwallet("org.kde.ksecretd", "/ksecretd", kwallet).await,
+            None => FakeKWallet { open: Some(true) }.serve_on(&beside, "org.kde.kwalletd6", "/modules/kwalletd6").await,
+        }
+
+        assert_eq!(default_wallet(&store.session_bus().await.unwrap()).await, expected);
+        assert!(matches!(store.delete_while_open(&slot).await, Err(SecretError::Locked)), "{expected:?}");
+        assert!(wallet.prompts().is_empty(), "{expected:?}");
+        assert!(store.exists(&slot).await.unwrap(), "{expected:?}");
+    }
+}
+
+/// `docs/design/accounts.md` §9: whoever KWallet asks whether to allow the access to the open
+/// wallet, and says no, keeps the secret.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_open_wallet_that_refuses_the_access_keeps_the_secret() {
+    let slot = SecretId::AccountToken(AccountId::new("0123456789ab"));
+    let (_bus, wallet, store) = a_locked_wallet_with_a_token(&slot).await;
+    wallet.be_kwallet("org.kde.ksecretd", "/ksecretd", FakeKWallet { open: Some(true) }).await;
+    wallet.refuse();
+
+    assert!(matches!(store.delete_while_open(&slot).await, Err(SecretError::Locked)));
+    assert_eq!(wallet.prompts(), ["Prompt", "Dismiss"]);
+    assert!(store.exists(&slot).await.unwrap());
 }
 
 /// Uses the real Secret Service (KWallet) with an `application` of the tests' own.

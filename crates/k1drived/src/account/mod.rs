@@ -123,6 +123,10 @@ pub enum ModeError {
     Failed(String),
 }
 
+/// What both exports of `TokenExport` refuse an account that signs in with a password with.
+pub(crate) const PASSWORD_NOT_EXPORTED: &str = "an account that signs in with a password exports nothing: the password is no \
+     token of an hour, and opens the whole account";
+
 /// What `TokenExport.ReadWrite` refuses a drive `write_test_drive_ids` does not list with
 /// (`docs/design/desktop.md` §2.5).
 pub(crate) const EXPORT_NOT_ALLOWED: &str = "a read-write access token is handed out only for the test \

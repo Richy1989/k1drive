@@ -88,3 +88,37 @@ fn a_grant_that_cannot_write_is_refused_before_a_drive_not_seen() {
 fn a_drive_not_seen_yet_is_refused_last() {
     assert_eq!(decide_writes_refusal(standing(Mode::ReadWrite, Some("D1")).as_ref(), READ_WRITE, ""), Some(WritesRefusal::DriveNotSeen));
 }
+
+/// `config.toml` edited while the account runs, to say another service and to list its drive for
+/// the harness: the account runs as Nextcloud still, and exports nothing.
+#[tokio::test]
+async fn an_account_that_signs_in_with_a_password_exports_nothing_whatever_the_file_says_now() {
+    use crate::cloud_service::{CloudService, ServiceEndpoints};
+    use crate::config::{ConfigError, ConfigStore, Paths};
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::in_dir(dir.path());
+    let drive = DriveId::new("cloud.example/ann").unwrap();
+    let store = ConfigStore::open(&paths);
+    let id = store.add_account("Cloud").unwrap().id;
+    let make_nextcloud = |config: &mut crate::config::Config| {
+        let account = config.accounts.iter_mut().find(|account| account.id == id).unwrap();
+        (account.service, account.server) = (CloudService::Nextcloud, "https://cloud.example".into());
+        Ok::<_, ConfigError>(())
+    };
+    store.update(make_nextcloud).unwrap();
+    store.record_drive(&id, &drive).unwrap();
+    let secrets = Arc::new(k1drive_oauth::secret::RefreshTokenMemoryStore::default());
+    let account = crate::account::testing::single_account(dir.path(), ServiceEndpoints::real(), secrets, std::time::Duration::from_secs(1)).await.unwrap();
+    assert_eq!(account.service(), CloudService::Nextcloud);
+    store
+        .update(|config| {
+            let account = config.accounts.iter_mut().find(|account| account.id == id).unwrap();
+            (account.service, account.server, account.mode) = (CloudService::OneDrive, String::new(), Mode::ReadWrite);
+            config.write_test_drive_ids = vec![drive.clone()];
+            Ok::<_, ConfigError>(())
+        })
+        .unwrap();
+    assert!(matches!(account.read_write_token().await, Err(ModeError::WritesNotAllowed(why)) if why == PASSWORD_NOT_EXPORTED));
+    #[cfg(feature = "dev-tools")]
+    assert_eq!(account.read_only_token().await, Err(AuthError::Transient(PASSWORD_NOT_EXPORTED.into())));
+}

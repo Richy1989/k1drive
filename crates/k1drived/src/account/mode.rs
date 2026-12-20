@@ -321,18 +321,24 @@ impl AccountService {
         config.read_write_export_allowed(&drive).then_some(drive)
     }
 
-    /// `TokenExport.ReadOnly` (`docs/design/desktop.md` §2.5; `docs/developing.md`, "Exporting an
+    /// `TokenExport.ReadOnly` (`docs/design/desktop.md` §2.5; refused for an account that signs in
+    /// with a password, which is no token of an hour and opens the whole account; `docs/developing.md`, "Exporting an
     /// access token"): a token that can change nothing, whatever the
     /// account's mode.
     #[cfg(feature = "dev-tools")]
     #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub(crate) async fn read_only_token(&self) -> Result<String, AuthError> {
+        if self.service.signs_in_with_password() {
+            return Err(AuthError::Transient(PASSWORD_NOT_EXPORTED.into()));
+        }
         self.tokens.read_only_token().await
     }
 
     /// `TokenExport.ReadWrite`, for the test-account harness only (`docs/design/desktop.md` §2.5,
     /// `docs/design/writes.md` §8.1; `docs/developing.md`, "Exporting an access token"):
-    /// refused `WritesNotAllowed` unless `write_test_drive_ids` lists the account's drive, and
+    /// refused `WritesNotAllowed` for an account that runs as a service that signs in with a
+    /// password, whatever `config.toml` says now, and unless `write_test_drive_ids` lists the
+    /// account's drive, and
     /// `ModeNotGranted` unless the account is read-write and its token carries
     /// `Files.ReadWrite`. The token itself is then asked which drive it reaches
     /// (`GET /me/drive`): another than the listed one refuses it
@@ -340,6 +346,11 @@ impl AccountService {
     #[tracing::instrument(parent = &self.span, target = "k1drive_account", level = "error", skip_all)]
     pub async fn read_write_token(&self) -> Result<String, ModeError> {
         self.refuse_while_waiting().map_err(ModeError::Failed)?;
+        // The service the account runs as, which never changes, decides: not what `config.toml`
+        // says of it now.
+        if self.service.signs_in_with_password() {
+            return Err(ModeError::WritesNotAllowed(PASSWORD_NOT_EXPORTED.into()));
+        }
         let Some(drive) = self.exportable_drive() else {
             return Err(ModeError::WritesNotAllowed(EXPORT_NOT_ALLOWED.into()));
         };

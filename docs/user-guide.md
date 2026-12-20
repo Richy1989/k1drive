@@ -567,6 +567,43 @@ change of the secret store, a Google Drive account asks for its client secret ag
 **Change…** beside **App registration** on Account Settings, and give the same client ID and
 secret.
 
+## Nextcloud
+
+### After the server was restored from a backup
+
+A restored server has an older state: files added since the backup are missing there, and others are
+older. K1Drive then takes nothing over from it, keeps your files, and says "the Nextcloud server was
+restored from a backup". Free Up Space leaves every file where it is for that time.
+
+K1Drive knows of the restore only when whoever runs the server ran Nextcloud's own command after it,
+`occ maintenance:data-fingerprint`. Without it, K1Drive takes the missing files for deleted, and
+removes them here too.
+
+To go on:
+
+1. Ask whoever runs the server whether the restore is finished.
+2. Make a new empty folder, and choose it with **Use Another Folder…** on Account Settings. The old
+   folder keeps what was downloaded and what was not uploaded yet, as ordinary files.
+3. Wait until the new folder shows the files of the server.
+4. Copy what is missing there. This replaces no file that is there already:
+
+   ```sh
+   cp -r --preserve=timestamps --update=none ~/old-folder/. ~/new-folder/
+   ```
+
+5. List the files that differ, and decide for each which version you want. This downloads every
+   file that is in both folders:
+
+   ```sh
+   diff -rq ~/old-folder ~/new-folder
+   ```
+
+6. Delete the old folder only when nothing in it is needed any more.
+
+A file that was never downloaded and is missing on the server cannot be brought back this way. One
+you deleted after the backup was made is there again. Mark the folders to be kept on this device
+again: the new folder does not know them.
+
 ## Your own app registration
 
 Some organizations allow only apps their administrator approved. For such an organization, sign in

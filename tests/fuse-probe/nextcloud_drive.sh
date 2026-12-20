@@ -266,7 +266,9 @@ a_server_restored_from_a_backup_takes_nothing_away_and_a_new_folder_goes_on() {
     wait_for_folder
     check "the new folder has what the server has" "$(listing)" "deleted-since.txt docs docs/changed.txt same.txt"
     check "what differs is found" "$($U diff -rq "$old" "$F" | grep -c '^Files .*docs/changed.txt')" 1
-    user "cp -r --update=none '$old/.' ."
+    # As the user guide says it.
+    user "cp -r --preserve=timestamps --update=none '$old/.' ."
+    check "what was copied keeps its time" "$(user "stat -c %Y docs/lost.txt")" "$($U stat -c %Y "$old/docs/lost.txt")"
     check_nextcloud_holds docs/lost.txt 'made after the backup'
     check_nextcloud_holds unsent.txt 'never sent'
     check_sent

@@ -77,8 +77,8 @@ impl ForService for CycleError {
             ),
             CycleError::ServerRestored => write!(
                 f,
-                "the {name} server was restored from a backup: files may be missing or older there. Nothing was changed in \
-                 this folder, and changes on the server are not taken over"
+                "the {name} server was restored from a backup: files may be missing or older there. Your files here are \
+                 kept, and nothing is taken over from the server; the user guide says how to go on"
             ),
             CycleError::Offline(detail) => write!(f, "cannot reach {name} ({detail}); trying again"),
             CycleError::Store(detail) => write!(f, "{detail}"),

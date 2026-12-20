@@ -12,6 +12,11 @@
 //! the tag does not tell: the folder is looked through once more, and goes only when the rows know
 //! all that is in it. A folder never listed is removed only when it is empty.
 //!
+//! **What a write made** is the item the server names in its answer (`OC-FileId`), wherever it is
+//! by the time it is read: another item that took its place at the path, as another client may
+//! put there, is never taken for it, even with the same tag. A server that names none is taken at
+//! its word that the item at the path is the one written.
+//!
 //! **A removal answered with nothing at the item's path** is done only where the server has nothing
 //! of its id either: the item may have moved away just then.
 //!
@@ -26,6 +31,12 @@
 //!
 //! **Not covered:** what another client puts into a folder between that check and the removal goes with
 //! it: the server has no condition for a folder. It goes to the server's trash, where that is on.
+//! Nor a file put in the place of the one checked, with the same tag, in the instant before a write:
+//! the server holds a request to the tag at the path, not to the item, so the write goes to that
+//! file. Its answer names that item, and the step does not take it for the one it meant; but the
+//! write is done. A folder replaced in that instant, by one of the same name, can so take a new
+//! item or one moved into it. And where what was made is gone before it is read, the step's fate
+//! is read from the place, where an empty folder of another client could be taken for its own.
 //!
 //! Listing hashes are never used as evidence of content equality. Recovery checks the
 //! server's bytes independently, including when a listing reached the store first.
@@ -61,6 +72,7 @@
 // test: a_file_that_took_the_place_of_a_made_folder_is_not_taken_for_it
 // test: a_removal_the_server_refuses_is_not_one_that_is_done
 // test: an_item_moved_away_as_it_is_removed_is_not_taken_for_removed
+// test: an_item_that_took_the_place_of_one_just_made_is_not_taken_for_it
 
 use k1drive_cloud::{CloudError, CloudItemId, CloudItemKind, CloudItemState, ContentHash, ItemMove, UploadPart, UploadPartAnswer, UploadProgress, UploadSession, UploadTarget, WriteKind, WritePrecondition};
 
@@ -188,10 +200,21 @@ impl NextcloudDrive {
         read.await.map_err(|error| CloudError::Transient(format!("what was written could not be read: {error}")))
     }
 
+    /// The item `id` the server said a write made or wrote, wherever it went since. Where it is not
+    /// found, the write's fate is left to be read.
+    async fn made_item(&self, id: &str) -> Result<CloudItemState, CloudError> {
+        let read = async { self.state_of(&self.locate(&CloudItemId::new(id)).await?).await };
+        read.await.map_err(|error| CloudError::Transient(format!("what was written is not where it was written: {error}")))
+    }
+
     /// The item a content sent to `path` is in, with the hash the server took of it. Another
     /// content there by now is not the one sent: the step reads what became of it.
     async fn sent_state(&self, path: String, taken: TakenContent) -> Result<CloudItemState, CloudError> {
         let mut state = self.written_state(path).await?;
+        if let Some(made) = taken.item.as_deref().filter(|made| *made != state.item.item_id.as_str()) {
+            // Another item took the place of the one the content went into, whatever its tag.
+            state = self.made_item(made).await?;
+        }
         let Some(content) = &mut state.content else {
             return Err(CloudError::Transient("a folder took the place of the file that was sent".into()));
         };
@@ -324,8 +347,12 @@ impl NextcloudDrive {
 
     pub(super) async fn make_folder(&self, parent: &CloudItemId, name: &str) -> Result<CloudItemState, CloudError> {
         let path = self.new_path(parent, name).await?;
-        self.client.make_folder(&path).await?;
-        let state = self.written_state(path).await?;
+        let made = self.client.make_folder(&path).await?;
+        let mut state = self.written_state(path).await?;
+        if let Some(made) = made.as_deref().filter(|made| *made != state.item.item_id.as_str()) {
+            // Another folder took the place of the one made: it is never taken for it.
+            state = self.made_item(made).await?;
+        }
         match state.kind {
             CloudItemKind::Directory => Ok(state),
             CloudItemKind::File => Err(CloudError::Transient("a file took the place of the folder that was made".into())),

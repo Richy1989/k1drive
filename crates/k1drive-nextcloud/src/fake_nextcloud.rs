@@ -143,11 +143,13 @@ impl Files {
 
     /// The moved items keep their ids, and all but the one moved their tags.
     pub fn rename(&mut self, from: &str, to: &str) {
+        let etag = self.items[from].etag;
         for (path, item) in self.take(from) {
             self.items.insert(format!("{to}{}", &path[from.len()..]), item);
         }
         self.touch(from);
         self.touch(to);
+        self.items.get_mut(to).unwrap().etag = etag;
     }
 
     pub fn id(&self, path: &str) -> String {
@@ -248,7 +250,7 @@ impl Files {
         let item = self.items.get_mut(path).unwrap();
         item.mtime = header("x-oc-mtime").map_or(MTIME, |mtime| mtime.parse().unwrap());
         item.sha1 = header("oc-checksum").and_then(|sum| sum.strip_prefix("SHA1:")).map(str::to_owned);
-        ResponseTemplate::new(201).insert_header("oc-etag", format!("\"{}\"", item.etag)).insert_header("x-hash-sha1", hasher.finish().as_str())
+        ResponseTemplate::new(201).insert_header("oc-etag", format!("\"{}\"", item.etag)).insert_header("x-hash-sha1", hasher.finish().as_str()).insert_header("oc-fileid", receipt(&item.id))
     }
 
     /// `412`, where the conditions of `request` do not hold for what is at `path`.
@@ -321,7 +323,7 @@ impl Files {
             "MKCOL" if !self.parent_is_there(&path) => ResponseTemplate::new(409),
             "MKCOL" => {
                 self.folder(&path);
-                ResponseTemplate::new(201)
+                ResponseTemplate::new(201).insert_header("oc-fileid", receipt(&self.items[&path].id))
             }
             _ if !is_there => ResponseTemplate::new(404),
             "DELETE" => {
@@ -338,9 +340,7 @@ impl Files {
                     return ResponseTemplate::new(412);
                 }
                 self.take(&to);
-                let etag = self.items[&path].etag;
                 self.rename(&path, &to);
-                self.items.get_mut(&to).unwrap().etag = etag;
                 ResponseTemplate::new(201)
             }
             "PATCH" if header("x-recalculate-hash") == Some("sha1") => {
@@ -482,6 +482,12 @@ impl Respond for Answering {
 
 /// The client of the fake server at `address`, signed in as its person: for a process the server
 /// does not run in.
+/// The `OC-FileId` of the item `id` as Nextcloud writes it: the id with at least eight digits,
+/// then the server's instance id.
+fn receipt(id: &impl std::fmt::Display) -> String {
+    format!("{:0>8}ocfake12345", id.to_string())
+}
+
 pub fn client_at(address: &str) -> WebDavClient {
     WebDavClient::new(address_of(address), Arc::new(StaticToken::new(SECRET)), &HttpClient::direct())
 }

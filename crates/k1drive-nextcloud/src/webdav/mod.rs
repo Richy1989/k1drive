@@ -22,6 +22,7 @@
 // test: a_reflected_value_is_not_in_a_profile_error
 // test: verifying_an_upload_requires_exactly_the_advertised_bytes
 // test: a_tag_or_hash_said_twice_in_a_write_answer_is_none
+// test: a_receipt_is_read_as_the_id_it_names
 
 pub mod multistatus;
 pub(crate) mod writes;

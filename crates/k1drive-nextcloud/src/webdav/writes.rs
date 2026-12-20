@@ -47,6 +47,8 @@ pub(crate) struct ContentFacts<'a> {
 /// What the server says of a content it took.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TakenContent {
+    /// The id of the item the content went into, where the server said it.
+    pub(crate) item: Option<String>,
     pub(crate) etag: Option<String>,
     /// The hash the server took of the bytes it got.
     pub(crate) sha1: Option<String>,
@@ -79,11 +81,14 @@ impl WebDavClient {
         taken(answer, place)
     }
 
-    /// A new folder at `path`.
-    pub(crate) async fn make_folder(&self, path: &str) -> Result<(), CloudError> {
+    /// A new folder at `path`; the id of the folder made, where the server said it.
+    pub(crate) async fn make_folder(&self, path: &str) -> Result<Option<String>, CloudError> {
         let url = self.file_url(path).await?;
         match self.send(&url, |client| client.request(method("MKCOL"), url.clone())).await {
-            Ok(response) => self.finish(response, &url).await,
+            Ok(response) => {
+                let made = one_header(&response, "oc-fileid").and_then(read_receipt);
+                self.finish(response, &url).await.map(|()| made)
+            }
             // `405`, for a name that is taken and for a server that takes no new folder.
             Err(CloudError::Failed(message)) => match self.read_entry(path).await {
                 Ok(_) => Err(CloudError::NameTaken),
@@ -270,7 +275,20 @@ fn taken(answer: Result<Response, CloudError>, place: Place<'_>) -> Result<Taken
     let mut tags = ["oc-etag", "etag"].into_iter().flat_map(|name| response.headers().get_all(name).iter()).map(|value| value.to_str().ok().and_then(read_etag));
     let etag = tags.next().flatten().filter(|first| tags.all(|tag| tag.as_ref() == Some(first)));
     let sha1 = one_header(&response, "x-hash-sha1").filter(|hash| hash.len() == 40 && hash.bytes().all(|b| b.is_ascii_hexdigit())).map(str::to_ascii_lowercase);
-    Ok(TakenContent { etag, sha1 })
+    Ok(TakenContent { item: one_header(&response, "oc-fileid").and_then(read_receipt), etag, sha1 })
+}
+
+/// The id of the item a write made or wrote, from its `OC-FileId`: the id with at least eight
+/// digits, then the server's instance id, which begins with letters (`00000042oc…`). `None` where
+/// it is not written so.
+pub(crate) fn read_receipt(text: &str) -> Option<String> {
+    let text = text.trim();
+    let (number, instance) = text.split_at(text.find(|c: char| !c.is_ascii_digit()).unwrap_or(text.len()));
+    if number.len() < 8 || instance.chars().next().is_some_and(|first| !first.is_ascii_alphabetic()) {
+        return None;
+    }
+    let number = number.trim_start_matches('0');
+    (!number.is_empty()).then(|| number.to_owned())
 }
 
 /// There must be exactly the advertised number of bytes, including an actual EOF.

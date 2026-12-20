@@ -449,7 +449,7 @@ async fn a_missing_upload_hash_requires_proof_of_the_bytes() {
     let (fake, drive) = filled().await;
     let sent = send(&drive, &new_file(&fake, "a", "mine"), &Bytes::from("mine")).await.unwrap();
     let tag = sent.content.unwrap().content_tag.unwrap();
-    let result = || drive.sent_state("a/mine".into(), TakenContent { etag: Some(tag.as_str().into()), sha1: None });
+    let result = || drive.sent_state("a/mine".into(), TakenContent { item: None, etag: Some(tag.as_str().into()), sha1: None });
     for status in [202, 207] {
         fake.on_request(move |files, method, _| {
             let response = ResponseTemplate::new(status).insert_header("oc-checksum", "SHA1:0000000000000000000000000000000000000000");
@@ -641,6 +641,41 @@ async fn a_file_that_took_the_place_of_a_made_folder_is_not_taken_for_it() {
     assert_eq!(fake.change(|files| files.text("b/new")).as_deref(), Some("theirs"));
 }
 
+/// Another client moves what was just made away and puts its own in its place, as the write's
+/// answer is read: a folder or a file of the same content and tag. What was made is the item the
+/// server named, where it went, and the other is never taken for it.
+#[tokio::test]
+async fn an_item_that_took_the_place_of_one_just_made_is_not_taken_for_it() {
+    let (fake, drive) = filled().await;
+    let _rows = Rows::of(&drive).await;
+    let mut is_replaced = false;
+    fake.on_request(move |files, method, path| {
+        if method == "PROPFIND" && !is_replaced && ["b/new", "b/new.txt"].contains(&path) {
+            is_replaced = true;
+            let content = files.text(path);
+            files.rename(path, &path.replace("b/", "a/"));
+            match content {
+                Some(content) => files.file(path, &content),
+                None => files.folder(path),
+            }
+        }
+    });
+    let made = drive.make_directory(&id(&fake, "b"), "new", None).await.unwrap();
+    assert_eq!(made.item.item_id, id(&fake, "a/new"));
+    assert_ne!(made.item.item_id, id(&fake, "b/new"));
+    let mut is_replaced = false;
+    fake.on_request(move |files, method, path| {
+        if method == "PROPFIND" && !is_replaced && path == "b/new.txt" {
+            is_replaced = true;
+            files.rename(path, "a/new.txt");
+            files.file(path, "sent");
+        }
+    });
+    let sent = send(&drive, &new_file(&fake, "b", "new.txt"), &Bytes::from("sent")).await.unwrap();
+    assert_eq!(sent.item.item_id, id(&fake, "a/new.txt"));
+    assert_ne!(sent.item.item_id, id(&fake, "b/new.txt"));
+}
+
 /// A path where nothing is tells nothing of the item: one that moved away just before its removal
 /// is not taken for removed, a file or a folder, nor a folder never listed that moved before it
 /// was looked into.
@@ -651,10 +686,10 @@ async fn an_item_moved_away_as_it_is_removed_is_not_taken_for_removed() {
         fake.change(|files| files.folder("a/inner"));
         let _rows = Rows::of(&drive).await;
         let before = known(&fake, &drive, "a/one").await;
-        fake.on_request(move |files, method, _| {
+        fake.on_request(move |files, method, path| {
             if method == "DELETE" {
                 for (from, to) in [("a/one", "b/one"), ("a/inner", "b/inner")] {
-                    if files.has(from) {
+                    if path == from {
                         files.rename(from, to);
                     }
                 }

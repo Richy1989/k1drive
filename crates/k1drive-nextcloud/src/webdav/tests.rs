@@ -187,6 +187,16 @@ async fn a_tag_or_hash_said_twice_in_a_write_answer_is_none() {
         // Asked who the person is first: that is answered.
         fake.on_request(move |files, method, _| files.fail_with((method == "PUT").then(|| answer.clone())));
         let taken = client.put_file("new", writes::Place::Free, None, writes::ContentFacts { mtime: 1, sha1: SHA1 }).await.unwrap();
-        assert_eq!(taken, writes::TakenContent { etag: etag.map(str::to_owned), sha1: sha1.map(str::to_owned) }, "case {at}");
+        assert_eq!(taken, writes::TakenContent { item: None, etag: etag.map(str::to_owned), sha1: sha1.map(str::to_owned) }, "case {at}");
+    }
+}
+
+#[test]
+fn a_receipt_is_read_as_the_id_it_names() {
+    for (text, id) in [("00000042ocabc123", Some("42")), ("123456789ocabc", Some("123456789")), (" 00000042 ", Some("42")), ("00000042", Some("42"))] {
+        assert_eq!(writes::read_receipt(text).as_deref(), id, "{text}");
+    }
+    for text in ["42ocabc", "ocabc", "", "00000000ocabc", "00000042-oc", "0000004 2oc"] {
+        assert_eq!(writes::read_receipt(text), None, "{text}");
     }
 }

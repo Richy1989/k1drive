@@ -19,9 +19,11 @@
 // test: a_dead_mount_the_table_lists_no_more_is_taken_off
 // test: a_dead_mount_the_table_still_lists_is_told_with_what_fusermount3_said
 
+use std::ffi::CStr;
 use std::fs;
 use std::io;
-use std::os::unix::fs::MetadataExt;
+use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -43,6 +45,18 @@ fn read_mountinfo() -> Vec<u8> {
     fs::read("/proc/self/mountinfo").unwrap_or_default()
 }
 
+/// The minor number of the device `path`, or with none the directory `at`, is on; no file system is
+/// asked for it.
+fn read_device(at: libc::c_int, path: &CStr) -> io::Result<u32> {
+    // SAFETY: a system call that reads a path and writes into a value this function owns, for which
+    // all zeros is one.
+    let mut told: libc::statx = unsafe { std::mem::zeroed() };
+    match unsafe { libc::statx(at, path.as_ptr(), libc::AT_EMPTY_PATH | libc::AT_STATX_DONT_SYNC, 0, &mut told) } {
+        0 => Ok(told.stx_dev_minor),
+        _ => Err(io::Error::last_os_error()),
+    }
+}
+
 /// The connection of one mount: its number, which is the minor number of the device the
 /// kernel gives the mount (`/sys/fs/fuse/connections/<n>`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,8 +67,26 @@ pub(super) struct FuseConnection {
 impl FuseConnection {
     /// The connection of the mount that lies over `folder` now. One whose number cannot be
     /// read is numbered 0, which is no mount's: its abort fails, and is said.
+    ///
+    /// The kernel is asked for what it knows itself: a question the mount had to answer would
+    /// keep a daemon that is killed meanwhile from ending.
     pub(super) fn of_mount_at(folder: &Path) -> Self {
-        FuseConnection { number: fs::metadata(folder).map_or(0, |metadata| libc::minor(metadata.dev())) }
+        let number = std::ffi::CString::new(folder.as_os_str().as_bytes()).map_err(io::Error::from).and_then(|folder| read_device(libc::AT_FDCWD, &folder));
+        FuseConnection { number: number.unwrap_or(0) }
+    }
+
+    /// The connection of the mount the directory `folder` is in.
+    pub(super) fn of_open_folder(folder: &OwnedFd) -> io::Result<Self> {
+        Ok(FuseConnection { number: read_device(folder.as_raw_fd(), c"")? })
+    }
+
+    /// The connection of this number ([`number`](Self::number)).
+    pub(super) fn numbered(number: u32) -> Self {
+        FuseConnection { number }
+    }
+
+    pub(super) fn number(&self) -> u32 {
+        self.number
     }
 
     /// The file the kernel aborts the connection through.

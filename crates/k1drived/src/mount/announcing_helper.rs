@@ -12,8 +12,18 @@
 //! the other end as its standard input and nothing else of the daemon's: no descriptor, no
 //! environment.
 //!
+//! **One mount, and no other folder.** The helper opens the folder once, when it starts, and is
+//! refused it where it is not the mount it is for. Every call is made from that descriptor, never by
+//! the folder's path: after the mount is gone, a call that comes late fails, where by the path it
+//! would remove a file in the folder on disk, or in the next mount over it.
+//!
+//! **Whose request it is.** The mount does nothing at a request of a helper, and what it is asked at
+//! one of anybody else: a file announced as gone would be deleted. So a helper's thread id stands in
+//! the [`HelperThreads`] from before its first request until the kernel says that its process ended,
+//! when none of its requests is left; only then can another process get the id.
+//!
 //! **What is said on the socket.** First the helper's thread id, which is how the mount knows
-//! its requests. Then, for each system call, its kind (a byte), the length of its path (four
+//! its requests. Then, as a call like the others, the folder to open. Then, for each system call, its kind (a byte), the length of its path (four
 //! bytes) and the path; and back the call's errno, 0 when it went through. Numbers are four bytes
 //! in the machine's order. The helper ends when the socket does, and by no signal that asks it
 //! to: systemd sends the daemon's SIGTERM to it as well, and the daemon's own stop comes first.
@@ -21,20 +31,27 @@
 //! **Tested without the rest**, as a process, in a directory in the mount's place:
 // test: a_system_call_is_made_by_the_helper_and_its_error_told
 // test: the_helper_ends_with_the_socket_and_not_by_a_signal_that_asks
+// test: a_helper_let_go_ends_by_itself_whoever_has_its_socket_too
 // test: a_helper_that_is_gone_is_told_from_a_call_that_failed
+// test: a_helper_stays_in_the_folder_it_opened
+// test: a_helper_is_not_started_in_a_folder_that_is_not_its_mount
+// test: a_helper_that_does_not_end_is_killed_and_known_until_it_has_ended
 
 use std::ffi::{CString, OsStr};
+use std::net::Shutdown;
 use std::io::{Error, ErrorKind, Read, Write};
-use std::os::fd::{FromRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::UnixStream;
 #[cfg(not(test))]
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use super::backing_directory::{to_mode_bits, EntryKind, WriteBits};
+use super::fuse_connection::FuseConnection;
 use super::item_announcements::AnnouncementSystemCall;
 
 /// What the program is started with to be the helper. Not for a person, and in no usage.
@@ -42,6 +59,12 @@ const ARGUMENT: &str = "--announce-through-the-mount";
 
 /// How long a helper just started is waited for, to say its thread id.
 const START_WAIT: Duration = Duration::from_secs(10);
+
+/// How long a helper is waited for to end by itself, once its socket is closed.
+const END_WAIT: Duration = Duration::from_secs(2);
+
+/// The thread ids of the helpers of one mount whose processes have not ended.
+pub(super) type HelperThreads = Arc<Mutex<Vec<u32>>>;
 
 /// Makes the program the helper, and never returns, when it was started as one. The first thing
 /// in the `main` of a program that serves a mount, before any thread and any descriptor of it.
@@ -52,9 +75,23 @@ pub fn run_if_asked() {
     // What the daemon had open and did not mark to be closed: the connection of a mount that is
     // being made just now, which the helper would keep from being cut.
     // SAFETY: no thread runs yet and nothing here has a descriptor above the standard ones.
-    unsafe { libc::syscall(libc::SYS_close_range, 3 as libc::c_uint, libc::c_uint::MAX, 0 as libc::c_uint) };
+    let is_closed = unsafe { libc::syscall(libc::SYS_close_range, 3 as libc::c_uint, libc::c_uint::MAX, 0 as libc::c_uint) } == 0;
+    if !is_closed && close_each().is_err() {
+        // With one of them open it would be what it is there to prevent.
+        std::process::exit(1);
+    }
     run();
     std::process::exit(0);
+}
+
+/// Closes every descriptor above the standard ones, one by one: for a kernel that closes no range.
+fn close_each() -> std::io::Result<()> {
+    let open: Vec<i32> = std::fs::read_dir("/proc/self/fd")?.filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok()).collect();
+    for descriptor in open.into_iter().filter(|descriptor| *descriptor > 2) {
+        // SAFETY: as of the range: nothing here has one of them. The directory's own is closed already.
+        unsafe { libc::close(descriptor) };
+    }
+    Ok(())
 }
 
 /// The helper: makes the system calls asked for on its standard input until that ends.
@@ -74,15 +111,42 @@ fn run() {
 
 /// Answers one call after the other; an error is the daemon's end of the socket gone.
 fn answer_calls(socket: &mut UnixStream) -> std::io::Result<()> {
+    let mut folder = None;
     loop {
         let (mut kind, mut length) = ([0], [0; 4]);
         socket.read_exact(&mut kind)?;
         socket.read_exact(&mut length)?;
         let mut path = vec![0; u32::from_ne_bytes(length) as usize];
         socket.read_exact(&mut path)?;
-        let errno = make_system_call(kind[0], path).err().map_or(0, |error| error.raw_os_error().unwrap_or(libc::EINVAL));
+        let made = match (kind[0], &folder) {
+            (OPEN, _) => open_folder(path).map(|opened| folder = Some(opened)),
+            (kind, Some(folder)) => make_system_call(folder, kind, path),
+            (_, None) => Err(ErrorKind::InvalidInput.into()),
+        };
+        let errno = made.err().map_or(0, |error| error.raw_os_error().unwrap_or(libc::EINVAL));
         socket.write_all(&errno.to_ne_bytes())?;
     }
+}
+
+/// The byte that asks for the folder to be opened; what follows is the number of its mount's
+/// connection (four bytes; 0 for a folder that is no mount) and its path.
+const OPEN: u8 = b'o';
+
+/// The folder of `asked` ([`OPEN`]), opened, if it is the mount it is said to be.
+fn open_folder(asked: Vec<u8>) -> std::io::Result<OwnedFd> {
+    let (connection, path) = asked.split_first_chunk().ok_or(ErrorKind::InvalidInput)?;
+    let (connection, path) = (u32::from_ne_bytes(*connection), CString::new(path)?);
+    // SAFETY: plain system calls on a path this function owns; the descriptor is owned from here on.
+    let folder = unsafe {
+        match libc::open(path.as_ptr(), libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC) {
+            -1 => return Err(Error::last_os_error()),
+            descriptor => OwnedFd::from_raw_fd(descriptor),
+        }
+    };
+    if connection != 0 && FuseConnection::of_open_folder(&folder)? != FuseConnection::numbered(connection) {
+        return Err(Error::from_raw_os_error(libc::ENOTCONN));
+    }
+    Ok(folder)
 }
 
 /// The byte that says which system call, and the path in the folder.
@@ -96,16 +160,21 @@ fn to_kind_and_path(system_call: &AnnouncementSystemCall) -> (u8, &Path) {
     }
 }
 
-fn make_system_call(kind: u8, path: Vec<u8>) -> std::io::Result<()> {
-    let path = CString::new(path)?;
+/// The system call of `kind` at `path` in `folder`.
+fn make_system_call(folder: &OwnedFd, kind: u8, path: Vec<u8>) -> std::io::Result<()> {
+    let (folder, path) = (folder.as_raw_fd(), CString::new(path)?);
+    // From `/` on, the folder would not count.
+    if path.as_bytes().first().is_none_or(|first| *first == b'/') {
+        return Err(ErrorKind::InvalidInput.into());
+    }
     // SAFETY: plain system calls on a path this function owns.
     let answer = unsafe {
         match kind {
-            b'd' => libc::mkdir(path.as_ptr(), to_mode_bits(EntryKind::Directory, WriteBits::Present)),
-            b'f' => libc::mknod(path.as_ptr(), libc::S_IFREG | to_mode_bits(EntryKind::File, WriteBits::Present), 0),
-            b'r' => libc::rmdir(path.as_ptr()),
-            b'u' => libc::unlink(path.as_ptr()),
-            b't' => libc::utimensat(libc::AT_FDCWD, path.as_ptr(), std::ptr::null(), 0),
+            b'd' => libc::mkdirat(folder, path.as_ptr(), to_mode_bits(EntryKind::Directory, WriteBits::Present)),
+            b'f' => libc::mknodat(folder, path.as_ptr(), libc::S_IFREG | to_mode_bits(EntryKind::File, WriteBits::Present), 0),
+            b'r' => libc::unlinkat(folder, path.as_ptr(), libc::AT_REMOVEDIR),
+            b'u' => libc::unlinkat(folder, path.as_ptr(), 0),
+            b't' => libc::utimensat(folder, path.as_ptr(), std::ptr::null(), 0),
             _ => return Err(ErrorKind::InvalidInput.into()),
         }
     };
@@ -129,26 +198,41 @@ pub(super) enum HelperAnswer {
 pub(super) struct AnnouncingHelper {
     /// `None` once it is dropped, which ends the helper.
     socket: Option<UnixStream>,
-    process: Child,
+    /// `None` once it is dropped.
+    process: Option<Child>,
+    /// 0 until the helper said it.
     thread_id: u32,
+    threads: HelperThreads,
 }
 
 impl AnnouncingHelper {
-    /// Starts a helper, and waits until it said its thread id.
-    pub(super) fn start() -> std::io::Result<Self> {
+    /// Starts a helper for `folder`, the mount of `connection`, or no mount where that is `None`;
+    /// and waits until its thread id stands in `threads` and it has the folder open.
+    pub(super) fn start(folder: &Path, connection: Option<FuseConnection>, threads: &HelperThreads) -> std::io::Result<Self> {
         let (socket, of_helper) = UnixStream::pair()?;
         let process = command().stdin(Stdio::from(OwnedFd::from(of_helper))).stdout(Stdio::null()).current_dir("/").spawn()?;
-        let mut helper = AnnouncingHelper { socket: Some(socket), process, thread_id: 0 };
+        let mut helper = AnnouncingHelper { socket: Some(socket), process: Some(process), thread_id: 0, threads: Arc::clone(threads) };
+        helper.socket()?.set_read_timeout(Some(START_WAIT))?;
         helper.thread_id = helper.read_thread_id()?;
+        crate::panic::lock(threads).push(helper.thread_id);
+        let number = connection.map_or(0, |connection| connection.number());
+        match helper.ask(OPEN, &[&number.to_ne_bytes()[..], folder.as_os_str().as_bytes()].concat())? {
+            0 => helper.socket()?.set_read_timeout(None)?,
+            errno => return Err(Error::from_raw_os_error(errno)),
+        }
         Ok(helper)
+    }
+
+    /// What ends the wait for an answer of this helper, from another thread: the helper is then
+    /// gone for whoever waits ([`HelperAnswer::HelperGone`]).
+    pub(super) fn try_clone_socket(&self) -> std::io::Result<UnixStream> {
+        self.socket()?.try_clone()
     }
 
     fn read_thread_id(&self) -> std::io::Result<u32> {
         let mut socket = self.socket()?;
         let mut thread_id = [0; 4];
-        socket.set_read_timeout(Some(START_WAIT))?;
         socket.read_exact(&mut thread_id)?;
-        socket.set_read_timeout(None)?;
         Ok(u32::from_ne_bytes(thread_id))
     }
 
@@ -156,25 +240,18 @@ impl AnnouncingHelper {
         self.socket.as_ref().ok_or_else(|| ErrorKind::NotConnected.into())
     }
 
-    /// The kernel's id of the thread the helper's requests come from.
-    pub(super) fn thread_id(&self) -> u32 {
-        self.thread_id
-    }
-
-    /// Has `system_call` made at its path in `folder`, and waits for what came of it.
-    pub(super) fn make(&self, folder: &Path, system_call: &AnnouncementSystemCall) -> HelperAnswer {
-        match self.ask(folder, system_call) {
+    /// Has `system_call` made at its path in the folder, and waits for what came of it.
+    pub(super) fn make(&self, system_call: &AnnouncementSystemCall) -> HelperAnswer {
+        let (kind, path) = to_kind_and_path(system_call);
+        match self.ask(kind, path.as_os_str().as_bytes()) {
             Ok(0) => HelperAnswer::Made,
             Ok(errno) => HelperAnswer::Failed(Error::from_raw_os_error(errno)),
             Err(error) => HelperAnswer::HelperGone(error),
         }
     }
 
-    fn ask(&self, folder: &Path, system_call: &AnnouncementSystemCall) -> std::io::Result<i32> {
+    fn ask(&self, kind: u8, path: &[u8]) -> std::io::Result<i32> {
         let mut socket = self.socket()?;
-        let (kind, path) = to_kind_and_path(system_call);
-        let path = folder.join(path);
-        let path = path.as_os_str().as_bytes();
         let mut message = vec![kind];
         message.extend((path.len() as u32).to_ne_bytes());
         message.extend(path);
@@ -186,14 +263,63 @@ impl AnnouncingHelper {
 }
 
 impl Drop for AnnouncingHelper {
-    /// Ends the helper and waits for its end. It is in no call that the daemon still waits for;
-    /// one that did not say its thread id in time is killed, not waited for without end.
+    /// Ends the helper, and waits for its end no longer than [`END_WAIT`]: one that is in a call the
+    /// mount does not answer is killed, and ends once the mount's connection does, a thread of its
+    /// own waiting for that.
     fn drop(&mut self) {
-        self.socket = None;
-        if self.thread_id == 0 {
-            let _ = self.process.kill();
+        if let Some(socket) = self.socket.take() {
+            // Not closed alone: a clone of it would keep the helper waiting.
+            let _ = socket.shutdown(Shutdown::Both);
         }
-        let _ = self.process.wait();
+        let Some(mut process) = self.process.take() else { return };
+        let (thread_id, threads) = (self.thread_id, Arc::clone(&self.threads));
+        let has_ended = has_ended_within(&process, END_WAIT);
+        if !has_ended {
+            let _ = process.kill();
+        }
+        let mut take_leave = move || {
+            // Told by the kernel, and still not taken note of: until then nobody else gets its id.
+            if wait_for_end(&process, 0) {
+                crate::panic::lock(&threads).retain(|id| *id != thread_id);
+            }
+            let _ = process.wait();
+        };
+        match has_ended {
+            true => take_leave(),
+            // Where no thread starts, the id stays known: a request answered as the helper's does nothing.
+            false => drop(crate::task_start::thread(std::thread::Builder::new().name("k1drive-helper".into()), take_leave)),
+        }
+    }
+}
+
+/// Whether `process`, a child nobody waited for, has ended, waited for as `options` of `waitid`
+/// say; it is left to be waited for.
+fn wait_for_end(process: &Child, options: libc::c_int) -> bool {
+    loop {
+        // SAFETY: a system call that writes into a value this function owns, for which all zeros is one.
+        let mut told: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        let answer = unsafe { libc::waitid(libc::P_PID, process.id(), &mut told, libc::WEXITED | libc::WNOWAIT | options) };
+        if answer == 0 {
+            // With `WNOHANG` and nothing to tell, no process is named.
+            // SAFETY: set by the call above, or zero.
+            return unsafe { told.si_pid() } != 0;
+        }
+        if Error::last_os_error().kind() != ErrorKind::Interrupted {
+            return false;
+        }
+    }
+}
+
+fn has_ended_within(process: &Child, limit: Duration) -> bool {
+    let deadline = Instant::now() + limit;
+    loop {
+        if wait_for_end(process, libc::WNOHANG) {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(1));
     }
 }
 

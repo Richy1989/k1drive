@@ -239,6 +239,7 @@ impl ItemMount {
         // Kept before anything else can fail: the stop then takes the mount off.
         let fuse_connection = FuseConnection::of_mount_at(folder);
         *crate::panic::lock(&self.session) = Some(ServedSession { session, fuse_connection, interruptible_requests });
+        self.parts_to_stop.inotify_bridge.set_mount(fuse_connection);
         self.parts_to_stop.inotify_bridge.start(Arc::clone(&self.parts_to_stop.read_connections), Some(Arc::new(notifier)))
     }
 

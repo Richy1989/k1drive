@@ -530,6 +530,13 @@ the folder lets nobody in until the computer is started again. A helper is let g
 gone, and ends. One that dies is replaced; while there is none, changes are not announced, and the
 folder is served all the same.
 
+A helper opens the folder once, when it starts, only if it is the mount it is for, and makes every
+call from there: one that comes late, after the mount is gone, fails, and never reaches the folder on
+disk or the next mount. Its requests are known as the bridge's until its process has ended, also
+after the bridge gave it up: taken for a person's, an `unlink` of it would delete the file. The stop
+waits a few seconds for an answer, then gives the helper up, so that the mount's connection can be cut,
+which ends whatever the helper waits for.
+
 Why: file managers watch with inotify, and a row written by `k1drived` raises nothing. Cost: each
 announcement is extra requests through the mount.
 
@@ -552,3 +559,6 @@ announcement is extra requests through the mount.
 - During a throttle, a read through the page cache fails with `EIO`, not `EAGAIN`; so an open is
   refused at once instead, which a program sees as `EAGAIN`.
 - A directory with nothing on disk shows the time the mount started.
+- `k1drived` still asks its own mount in a few rare places: the state of one path asked over D-Bus, the
+  conflicts looked over after a listing, the paths compared when a folder is added or an account is
+  removed. Killed within such a question, which takes well under a millisecond, it does not end (§9).

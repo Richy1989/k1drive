@@ -25,26 +25,32 @@
 // test: announcements_are_performed_in_the_order_they_were_queued
 // test: the_thread_is_started_once_its_helper_told_by_its_id_and_both_ended_by_the_stop
 // test: a_helper_that_died_is_replaced_and_what_it_was_asked_is_asked_again
+// test: a_stop_does_not_wait_for_a_helper_that_does_not_answer
 // test: an_announcement_is_performed_once
 // test: a_changed_content_is_a_touch_of_the_file_by_path
 // test: the_kernels_pages_of_a_changed_content_are_dropped_before_the_file_is_touched
 // test: an_announcement_in_a_directory_the_folder_no_longer_shows_is_skipped_and_the_next_performed
 // test: a_change_of_the_marks_touches_a_file_and_a_directory_and_drops_no_cached_page
 
+use std::net::Shutdown;
+use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use k1drive_tree::{LocalItemId, TreeError};
 
-use super::announcing_helper::{AnnouncingHelper, HelperAnswer};
+use super::announcing_helper::{AnnouncingHelper, HelperAnswer, HelperThreads};
+use super::fuse_connection::FuseConnection;
 use super::item_announcements::{decide_system_call, AnnouncementSystemCall, ItemAnnouncement};
 use super::item_attributes::to_node_id;
 use super::read_connections::ReadConnections;
 
 /// How long after a helper could not be started another start is tried.
 const HELPER_START_PAUSE: Duration = Duration::from_secs(10);
+
+/// How long the stop waits for the announcement being performed, before its helper is given up.
+const STOP_WAIT: Duration = Duration::from_secs(3);
 
 /// The kernel's cached pages of the mount's files: what drops those of one file. The
 /// session's notifier is one (`FUSE_NOTIFY_INVAL_INODE`); a test gives a stand-in.
@@ -72,9 +78,13 @@ pub(crate) struct ItemInotifyBridge {
     queued: std::sync::Mutex<std::collections::VecDeque<Vec<ItemAnnouncement>>>,
     in_progress: std::sync::Mutex<Option<ItemAnnouncement>>,
     is_queued: std::sync::Condvar,
-    /// The kernel's id of the helper's thread, which the bridge's requests come from; 0, which
-    /// no thread has, while there is no helper.
-    helper_thread_id: AtomicU32,
+    /// The mount's connection, given before the thread's start; none where no mount is over the folder.
+    fuse_connection: std::sync::OnceLock<FuseConnection>,
+    /// The kernel's ids of the threads the bridge's requests come from: the helper's, and that of one
+    /// given up whose process has not ended.
+    helper_threads: HelperThreads,
+    /// What ends the thread's wait for its helper, while there is one.
+    helper_socket: std::sync::Mutex<Option<UnixStream>>,
     is_stopping: std::sync::atomic::AtomicBool,
     /// The bridge's thread, kept by its start for the stop to wait for.
     thread: std::sync::Mutex<Option<std::thread::JoinHandle<()>>>,
@@ -86,7 +96,13 @@ impl ItemInotifyBridge {
     /// daemon's leaves, since every runner of steps and the downloader announce through
     /// it; the thread (`start`, and the performing by path) with the reading requests.
     pub(super) fn new(folder: PathBuf) -> Self {
-        ItemInotifyBridge { folder, read_connections: std::sync::OnceLock::new(), page_cache: std::sync::OnceLock::new(), queued: std::sync::Mutex::default(), in_progress: std::sync::Mutex::new(None), is_queued: std::sync::Condvar::new(), helper_thread_id: AtomicU32::new(0), is_stopping: std::sync::atomic::AtomicBool::new(false), thread: std::sync::Mutex::new(None) }
+        ItemInotifyBridge { folder, read_connections: std::sync::OnceLock::new(), page_cache: std::sync::OnceLock::new(), queued: std::sync::Mutex::default(), in_progress: std::sync::Mutex::new(None), is_queued: std::sync::Condvar::new(), fuse_connection: std::sync::OnceLock::new(), helper_threads: HelperThreads::default(), helper_socket: std::sync::Mutex::default(), is_stopping: std::sync::atomic::AtomicBool::new(false), thread: std::sync::Mutex::new(None) }
+    }
+
+    /// The bridge is for the mount of `connection`: its helpers make their calls in that one only.
+    /// Called before the start.
+    pub(super) fn set_mount(&self, connection: FuseConnection) {
+        let _ = self.fuse_connection.set(connection);
     }
 
     /// Starts the bridge's thread, which reads the paths of what it announces through a
@@ -131,12 +147,6 @@ impl ItemInotifyBridge {
     /// making nothing: so the kernel tells whoever watches the directory. After a stop
     /// the announcement being performed is finished and no other is begun.
     fn perform_queued(&self, mut helper: Result<AnnouncingHelper, Instant>) {
-        self.perform_queued_with(&mut helper);
-        // Before the helper is waited for, which dropping it does: its id may be another's then.
-        self.helper_thread_id.store(0, Ordering::SeqCst);
-    }
-
-    fn perform_queued_with(&self, helper: &mut Result<AnnouncingHelper, Instant>) {
         while let Some(announcements) = self.wait_for_announcements() {
             for announcement in announcements {
                 if self.is_stopping.load(std::sync::atomic::Ordering::SeqCst) {
@@ -159,7 +169,7 @@ impl ItemInotifyBridge {
                     }
                 }
                 self.mark_in_progress(Some(announcement));
-                self.make_system_call(helper, &system_call);
+                self.make_system_call(&mut helper, &system_call);
                 self.mark_in_progress(None);
             }
         }
@@ -181,9 +191,10 @@ impl ItemInotifyBridge {
     /// Starts a helper, whose requests are the bridge's from then on; or, when it does not
     /// start, when that was.
     fn start_helper(&self) -> Result<AnnouncingHelper, Instant> {
-        match AnnouncingHelper::start() {
-            Ok(helper) => {
-                self.helper_thread_id.store(helper.thread_id(), Ordering::SeqCst);
+        let started = AnnouncingHelper::start(&self.folder, self.fuse_connection.get().copied(), &self.helper_threads).and_then(|helper| Ok((helper.try_clone_socket()?, helper)));
+        match started {
+            Ok((socket, helper)) => {
+                *crate::panic::lock(&self.helper_socket) = Some(socket);
                 Ok(helper)
             }
             Err(error) => {
@@ -202,7 +213,7 @@ impl ItemInotifyBridge {
         }
         for is_last in [false, true] {
             let Ok(asked) = helper else { return };
-            match asked.make(&self.folder, system_call) {
+            match asked.make(system_call) {
                 HelperAnswer::Made => return,
                 HelperAnswer::Failed(error) => {
                     tracing::debug!("{system_call:?} through the mount, for an announcement: {error}");
@@ -210,10 +221,9 @@ impl ItemInotifyBridge {
                 }
                 HelperAnswer::HelperGone(error) => {
                     tracing::warn!("{}: the helper that announces changes to the kernel is gone: {error}", self.folder.display());
-                    // Before it is waited for: from then on another process may get its id.
-                    self.helper_thread_id.store(0, Ordering::SeqCst);
+                    *crate::panic::lock(&self.helper_socket) = None;
                     *helper = Err(Instant::now());
-                    if !is_last {
+                    if !is_last && !self.is_stopping.load(std::sync::atomic::Ordering::SeqCst) {
                         *helper = self.start_helper();
                     }
                 }
@@ -251,7 +261,7 @@ impl ItemInotifyBridge {
     /// Whether the kernel's thread id `thread_id` is the bridge's own, its helper's: its requests are
     /// answered as `item_announcements::find_announced_name` says.
     pub(super) fn is_own_thread(&self, thread_id: u32) -> bool {
-        thread_id != 0 && self.helper_thread_id.load(Ordering::SeqCst) == thread_id
+        crate::panic::lock(&self.helper_threads).contains(&thread_id)
     }
 
     /// The announcement being performed now. Called by lookup, mkdir, mknod, unlink, rmdir
@@ -284,10 +294,11 @@ impl ItemInotifyBridge {
 
     /// Stops the thread and its helper; what is queued is dropped. Called by the mount's stop.
     ///
-    /// It waits for the thread: the announcement being performed is finished, and when
-    /// this returns nothing more is made by path through the mount — which, once the
-    /// mount is off, would land in the backing directory. Never called on the bridge's
-    /// own thread, nor by what a request of that thread waits for.
+    /// It waits for the thread: the announcement being performed is finished. One the mount does
+    /// not answer in [`STOP_WAIT`] is given up with its helper, which ends once the mount's
+    /// connection does, so that the mount's stop gets there: whatever the helper still asks is
+    /// answered as the bridge's, and comes to this mount alone. Never called on the bridge's own
+    /// thread, nor by what a request of that thread waits for.
     pub(super) fn stop(&self) {
         {
             let mut queued = crate::panic::lock(&self.queued);
@@ -300,6 +311,16 @@ impl ItemInotifyBridge {
         // Taken out first: the lock is not held while the thread is waited for.
         let thread = crate::panic::lock(&self.thread).take();
         if let Some(thread) = thread {
+            let deadline = Instant::now() + STOP_WAIT;
+            while !thread.is_finished() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            if !thread.is_finished() {
+                tracing::warn!("{}: an announcement to the kernel is not answered: it is given up", self.folder.display());
+                if let Some(socket) = &*crate::panic::lock(&self.helper_socket) {
+                    let _ = socket.shutdown(Shutdown::Both);
+                }
+            }
             let _ = thread.join();
         }
     }

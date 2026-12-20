@@ -48,6 +48,7 @@
 // test: a_missing_upload_hash_requires_proof_of_the_bytes
 // test: the_stored_digest_checks_downloads_without_proving_uploads
 // test: a_lost_assembly_answer_is_checked_against_the_stored_bytes
+// test: a_removal_the_server_refuses_is_not_one_that_is_done
 
 use k1drive_cloud::{CloudError, CloudItemId, CloudItemKind, CloudItemState, ContentHash, ItemMove, UploadPart, UploadPartAnswer, UploadProgress, UploadSession, UploadTarget, WriteKind, WritePrecondition};
 

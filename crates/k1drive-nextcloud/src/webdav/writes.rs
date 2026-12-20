@@ -165,13 +165,21 @@ impl WebDavClient {
             return Err(CloudError::Failed("the root of the drive is never removed".into()));
         }
         let url = self.file_url(path).await?;
-        let response = self
+        let answer = self
             .send(&url, |client| match etag {
                 Some(etag) => client.delete(url.clone()).header(header::IF_MATCH, quoted(etag)),
                 None => client.delete(url.clone()),
             })
-            .await?;
-        self.finish(response).await
+            .await;
+        match answer {
+            Ok(response) => self.finish(response).await,
+            // `409` reads so too, of an item that may still be there: not found is not gone.
+            Err(CloudError::NotFound) => match self.read_entry(path).await {
+                Ok(_) => Err(CloudError::Transient("Nextcloud did not remove an item that it has".into())),
+                Err(error) => Err(error),
+            },
+            Err(error) => Err(error),
+        }
     }
 
     /// Opens the upload `name` of a content that goes to `path`.

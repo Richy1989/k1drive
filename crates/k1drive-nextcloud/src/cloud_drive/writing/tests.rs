@@ -496,3 +496,24 @@ async fn a_lost_assembly_answer_is_checked_against_the_stored_bytes() {
     assert_eq!(verified.hash, Some(fake.change(|files| sha1(files.content("b/big").unwrap()))));
     assert_ne!(verified.hash, Some(sha1(&content)));
 }
+
+#[tokio::test]
+async fn a_removal_the_server_refuses_is_not_one_that_is_done() {
+    for status in [404, 409] {
+        let (fake, drive) = filled().await;
+        let _rows = Rows::of(&drive).await;
+        let before = known(&fake, &drive, "a/one").await;
+        fake.on_request(move |files, method, _| files.fail_with((method == "DELETE").then(|| ResponseTemplate::new(status))));
+        assert!(matches!(drive.remove_item(&id(&fake, "a/one"), &before).await, Err(CloudError::Transient(_))), "{status}");
+        assert!(matches!(drive.remove_directory(&id(&fake, "a")).await, Err(CloudError::Transient(_))), "{status}");
+        // It went as it was asked for.
+        fake.on_request(move |files, method, _| {
+            let is_removal = method == "DELETE";
+            if is_removal {
+                files.remove("a/one");
+            }
+            files.fail_with(is_removal.then(|| ResponseTemplate::new(status)));
+        });
+        assert!(matches!(drive.remove_item(&id(&fake, "a/one"), &before).await, Err(CloudError::NotFound)), "{status}");
+    }
+}

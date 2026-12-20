@@ -97,6 +97,12 @@ impl Dead {
         dead
     }
 
+    fn sha1(&self, content: &str) -> Option<k1drive_tree::ContentHash> {
+        let mut hasher = DriveConnection::new(self.client.clone()).open().content_hasher();
+        hasher.update(content.as_bytes());
+        Some(hasher.finish())
+    }
+
     fn store_path(&self) -> PathBuf {
         self.directory.path().join("tree.db")
     }
@@ -108,8 +114,14 @@ impl Dead {
 
     /// One life of the daemon: one cycle.
     async fn live(&self) -> Result<ListingCycleReport, CycleError> {
+        self.live_for(1).await.pop().unwrap()
+    }
+
+    /// One life of so many cycles, whether they fail or not.
+    async fn live_for(&self, cycles: usize) -> Vec<Result<ListingCycleReport, CycleError>> {
         let store = Store::new(TreeStore::open(&self.store_path()).unwrap());
-        let result = {
+        let mut results = Vec::new();
+        {
             let cycle = ListingCycle::new(ListingCycleSetup {
                 drive: DriveConnection::new(self.client.clone()).open(),
                 store: store.clone(),
@@ -120,10 +132,12 @@ impl Dead {
                 report: Report::nowhere(),
                 after_listing: None,
             });
-            cycle.run(&CancellationToken::new()).await
-        };
+            for _ in 0..cycles {
+                results.push(cycle.run(&CancellationToken::new()).await);
+            }
+        }
         store.close().await;
-        result
+        results
     }
 
     /// One life, ended at its request of the number `at`, which nothing answers any more;
@@ -280,6 +294,22 @@ async fn an_item_sent_before_a_restart_and_deleted_there_before_a_listing_is_gon
     }
 }
 
+/// What the step that sent `sent.txt` into `folder` writes once it is answered.
+fn commit_sent(store: &std::path::Path, folder: &CloudItemReference, sent: &CloudItemReference) {
+    let mut store = TreeStore::open(store).unwrap();
+    let mut items = store.item_store();
+    let shown = ItemVersions::of(&items.find_bound_item(folder).unwrap().unwrap());
+    assert_eq!(items.commit_show_item(&shown, false).unwrap(), StepCommitOutcome::Written);
+    let parent = shown.local_item_id;
+    let place = ItemPlace { parent_local_item_id: parent, name: "sent.txt".into() };
+    let content = ContentVersion::ChangedHere { size: 4, mtime: 1, mtime_nsec: 0, change_count: 1 };
+    let made = items.apply(&LocalVersionChange::Made { kind: ItemKind::File, place, content: Some(content), is_name_ignored: false, replaced: None }).unwrap();
+    let planned = ItemVersions::of(&items.find_item(made).unwrap().unwrap());
+    let content = ContentVersion::Hashed { size: 4, mtime: 1, mtime_nsec: 0, hash: None, content_tag: Some("sent".into()) };
+    let confirmed = ConfirmedItem { item: sent.clone(), parent: folder.clone(), name: "sent.txt".into(), web_link_extension: None, content: Some(content), item_tag: "sent".into() };
+    assert_eq!(items.commit_send_new_file(&planned, folder, "sent.txt".as_ref(), &confirmed, None).unwrap(), StepCommitOutcome::Written);
+}
+
 async fn send_and_delete(is_listed_before: bool) {
     for at in 1.. {
         let dead = Dead::listed().await;
@@ -291,20 +321,7 @@ async fn send_and_delete(is_listed_before: bool) {
             dead.fake.change(|files| files.remove("b/sent.txt"));
             dead.live().await.unwrap();
         }
-        dead.write(|store| {
-            let mut items = store.item_store();
-            let shown = ItemVersions::of(&items.find_bound_item(&folder)?.unwrap());
-            assert_eq!(items.commit_show_item(&shown, false)?, StepCommitOutcome::Written);
-            let parent = shown.local_item_id;
-            let place = ItemPlace { parent_local_item_id: parent, name: "sent.txt".into() };
-            let content = ContentVersion::ChangedHere { size: 4, mtime: 1, mtime_nsec: 0, change_count: 1 };
-            let made = items.apply(&LocalVersionChange::Made { kind: ItemKind::File, place, content: Some(content), is_name_ignored: false, replaced: None })?;
-            let planned = ItemVersions::of(&items.find_item(made)?.unwrap());
-            let content = ContentVersion::Hashed { size: 4, mtime: 1, mtime_nsec: 0, hash: None, content_tag: Some("sent".into()) };
-            let confirmed = ConfirmedItem { item: sent.clone(), parent: folder.clone(), name: "sent.txt".into(), web_link_extension: None, content: Some(content), item_tag: "sent".into() };
-            assert_eq!(items.commit_send_new_file(&planned, &folder, "sent.txt".as_ref(), &confirmed, None)?, StepCommitOutcome::Written);
-            Ok(())
-        });
+        commit_sent(&dead.store_path(), &folder, &sent);
         assert!(dead.rows().contains_key(sent.item_id.as_str()));
         dead.fake.change(|files| remove(files, "b/sent.txt"));
         let was_killed = dead.live_until_request(at).await;
@@ -314,6 +331,35 @@ async fn send_and_delete(is_listed_before: bool) {
             return;
         }
     }
+}
+
+/// The page is older than what a step wrote, and the item is deleted before it is read again: one
+/// cycle ends with that, and the next, of the same daemon, finds it gone and nothing else.
+#[tokio::test]
+async fn an_item_deleted_as_it_is_read_again_is_gone_with_the_next_cycle() {
+    let dead = Dead::listed().await;
+    dead.fake.change(|files| files.file("b/sent.txt", "sent"));
+    let drive = DriveId::new(dead.write(|store| store.drive_id()).unwrap()).unwrap();
+    let reference = |path: &str| CloudItemReference { drive_id: drive.clone(), item_id: CloudItemId::new(dead.fake.id(path)) };
+    let (folder, sent, store) = (reference("b"), reference("b/sent.txt"), dead.store_path());
+    let (mut is_sent, is_reread) = (false, Arc::new(AtomicBool::new(false)));
+    dead.fake.on_request({
+        let is_reread = Arc::clone(&is_reread);
+        move |files, method, path| {
+            if !is_sent && method == "PROPFIND" && path == "b" {
+                is_sent = true;
+                commit_sent(&store, &folder, &sent);
+            } else if path == "b/sent.txt" && files.has(path) {
+                files.remove("b/sent.txt");
+                is_reread.store(true, Ordering::SeqCst);
+            }
+        }
+    });
+    let results = dead.live_for(2).await;
+    assert!(is_reread.load(Ordering::SeqCst), "it was read again: {results:?}");
+    assert!(matches!(&results[0], Err(CycleError::Offline(_))), "{results:?}");
+    assert!(results[1].is_ok(), "{results:?}");
+    assert_eq!(dead.rows(), dead.drive());
 }
 
 /// What is in a folder the server refuses to list stays known over restarts, and what is gone from
@@ -429,4 +475,58 @@ async fn a_first_listing_that_was_killed_goes_on_where_it_stood() {
     let again = dead.listed_count() - before;
     assert!(again < FOLDERS / 2, "{again} of {FOLDERS} folders are listed again");
     assert_eq!(dead.rows(), dead.drive());
+}
+
+/// Uploads `abc` in the place of the file made here, its answer lost; `change` is what the server
+/// does meanwhile. Then only a listing runs: the row's content, as the cloud has it.
+async fn list_after_a_lost_upload(dead: &Dead, change: impl FnOnce(&mut Files)) -> ContentVersion {
+    use k1drive_cloud::{CloudDrive, UploadPart, UploadTarget};
+    let drive = k1drive_nextcloud::NextcloudDrive::new(dead.client.clone());
+    let target = UploadTarget::NewFile { parent: CloudItemId::new(dead.fake.id("")), name: UNSENT.into(), requested_id: None };
+    let session = drive.open_upload(&target, 3, 1).await.unwrap();
+    dead.fake.change(|files| {
+        files.lose_answers("PUT", 1);
+        change(files);
+    });
+    let part = UploadPart::new(Arc::new(bytes::Bytes::from("abc")), 0, 3).unwrap();
+    assert!(matches!(drive.send_upload_part(&target, &session, &part).await, Err(CloudError::Transient(_))));
+    drop(drive);
+    dead.live().await.unwrap();
+    let cloud_id = CloudItemId::new(dead.fake.id(UNSENT));
+    let rows = dead.write(|store| store.item_store().list_items());
+    let listed = rows.iter().find(|row| row.cloud_item.as_ref().is_some_and(|item| item.item_id == cloud_id)).unwrap();
+    listed.cloud.as_ref().unwrap().content.clone().unwrap()
+}
+
+/// The server kept the supplied digest even though it corrupted the first byte of this upload.
+#[tokio::test]
+async fn a_listing_after_a_lost_upload_cannot_prove_the_wrong_bytes_synced() {
+    let dead = Dead::listed().await;
+    let listed = list_after_a_lost_upload(&dead, |files| files.damages = true).await;
+    let held = dead.fake.change(|files| files.text(UNSENT)).unwrap();
+    assert_ne!(held, "abc");
+    assert!(matches!(&listed, ContentVersion::Hashed { hash, .. } if *hash == dead.sha1(&held)), "the hash of what is there: {listed:?}");
+    let rows = dead.write(|store| store.item_store().list_items());
+    let local = rows.iter().find(|row| row.local.as_ref().and_then(|here| here.place.as_ref()).is_some_and(|place| place.name == UNSENT)).unwrap();
+    let content = local.local.as_ref().unwrap().content.as_ref().unwrap();
+    assert_eq!(dead.write(|store| store.item_store().commit_freed_content(local.local_item_id, content)), StepCommitOutcome::RowsChanged);
+    assert_eq!(dead.unsent(), [UNSENT]);
+}
+
+#[tokio::test]
+async fn a_listing_after_a_lost_upload_knows_the_content_that_arrived() {
+    let dead = Dead::listed().await;
+    let listed = list_after_a_lost_upload(&dead, |_| {}).await;
+    assert!(matches!(&listed, ContentVersion::Hashed { hash, .. } if *hash == dead.sha1("abc")), "{listed:?}");
+    // Asked for that one file, and not for those nothing is unsent of.
+    assert_eq!(dead.fake.change(|files| files.count("PATCH", "")), 1);
+}
+
+#[tokio::test]
+async fn a_content_whose_hash_is_not_told_is_listed_without_one() {
+    let dead = Dead::listed().await;
+    dead.fake.on_request(|files, method, _| files.fail_with((method == "PATCH").then(|| wiremock::ResponseTemplate::new(500))));
+    let listed = list_after_a_lost_upload(&dead, |_| {}).await;
+    assert!(matches!(&listed, ContentVersion::Hashed { hash: None, .. }), "{listed:?}");
+    assert_eq!(dead.unsent(), [UNSENT]);
 }

@@ -150,6 +150,7 @@ pub trait CloudDrive: Send + Sync {
     fn compare_with(&self, known: Weak<dyn KnownFolders>) {}
     async fn read_changes(&self, from: &ChangeFeedFrom) -> Result<ChangePage, CloudError>;
     async fn read_item(&self, item: &CloudItemId) -> Result<CloudItemState, CloudError>;
+    async fn reread_listed_item(&self, item: &CloudItemId) -> Result<CloudItemState, CloudError> { self.read_item(item).await }
     async fn read_child(&self, parent: &CloudItemId, name: &str) -> Result<Option<CloudItemState>, CloudError>;
 
     /// `found`, whose hash is that of a content whose answer was lost, with the hash the service
@@ -188,8 +189,9 @@ pub trait CloudDrive: Send + Sync {
 | `read_drive_id` | `GET /me/drive` | sign-in's drive checks, a switch of the access mode, each listing cycle's drive check |
 | `read_quota` | `GET /me/drive` quota | the account, `CloudSpace` |
 | `read_changes` | `GET …/delta` | the listing cycle |
-| `read_item`, `read_child` | `GET /items/{id}`, `GET /items/{parent}:/{name}` | lost answers, name holders, the listing's re-read |
-| `confirm_content` | none: OneDrive takes the hash itself. Nextcloud keeps the one a client told it, and is asked to take it again | lost answers, name holders, an upload that did not match |
+| `read_item`, `read_child` | `GET /items/{id}`, `GET /items/{parent}:/{name}` | lost answers and name holders |
+| `reread_listed_item` | `read_item` by default. Nextcloud retries an absent item through the folder listing | outdated entries in a listing |
+| `confirm_content` | none: OneDrive takes the hash itself. Nextcloud recalculates the hash or K1Drive checks a full conditional download. A listing digest alone cannot establish equality | a listed file that may have been sent from here, lost answers, name holders, an upload that did not match |
 | `read_content` | item metadata, then the download URL with `Range` | downloads |
 | `read_content_range`, `forget_content_range` | the download URL, kept for 30 minutes, with `Range` | the mount's read of a file not on disk |
 | `make_directory` | `POST …/children` | `MakeDirectory` |

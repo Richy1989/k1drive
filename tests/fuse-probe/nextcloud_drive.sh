@@ -384,6 +384,53 @@ a_large_drive_is_whole_after_a_service_killed_over_and_over() {
     check_folder_holds a4/b4/f4.txt '4 4 4'
 }
 
+# send_and_kill <path> <text>: the content is sent and its answer lost, and the service killed before
+# it asks; a listing is what the next one begins with.
+send_and_kill() {
+    local before
+    before=$(nextcloud count PUT)
+    nextcloud lose PUT 1 > /dev/null
+    user "printf '$2' > '$1'"
+    wait_for 30 sent_since "$before"
+    kill_service
+    restart_service
+    refresh
+}
+sent_since() { [ "$(nextcloud count PUT)" -gt "$1" ]; }
+no_copies() { [ "$(user ls | tr '\n' ' ')" = "a.txt " ]; }
+
+# The listing tells no hash of what arrived: the step that sent it asks, and no copy is made.
+a_file_sent_as_the_service_was_killed_is_taken_for_the_one_sent() {
+    begin_folder nextcloud
+    register_folder
+    send_and_kill a.txt 'made here'
+    check_sent 60
+    check "the new file is there once" "$(nextcloud paths)" a.txt
+    check "there is no conflict" "$(daemon conflicts)" ""
+    send_and_kill a.txt 'edited here'
+    check_sent 60
+    check_nextcloud_holds a.txt 'edited here'
+    check "the edited file is there once" "$(nextcloud paths)" a.txt
+    check "there is no conflict after it" "$(daemon conflicts)" ""
+    check_within 20 "and once here" no_copies
+    check "the copy here is freed" "$(daemon dehydrate "$F/a.txt")" freed
+    check_folder_holds a.txt 'edited here'
+}
+
+# What arrived damaged is never taken for the content here, whoever asks first.
+a_content_damaged_as_the_service_was_killed_is_not_lost_here() {
+    begin_folder nextcloud
+    register_folder
+    nextcloud damage > /dev/null
+    send_and_kill a.txt 'the only copy'
+    sleep 5
+    daemon dehydrate "$F/a.txt" > /dev/null 2>&1
+    refresh
+    sleep 5
+    echo "    note  Nextcloud has: $(nextcloud paths); the folder: $(user ls | tr '\n' ' '); conflicts: $(daemon conflicts)"
+    check "a file here has the content" "$(user "cat * | grep -c 'the only copy'")" 1
+}
+
 nextcloud_drive() {
     echo "==== Nextcloud's own cases ===="
     ip link set lo up
@@ -393,6 +440,8 @@ nextcloud_drive() {
         an_item_sent_from_here_and_deleted_there_at_once_is_gone_here \
         a_change_on_both_sides_keeps_both \
         a_file_whose_answer_is_lost_is_there_once \
+        a_file_sent_as_the_service_was_killed_is_taken_for_the_one_sent \
+        a_content_damaged_as_the_service_was_killed_is_not_lost_here \
         a_large_upload_cut_by_a_kill_goes_on_where_it_stood \
         what_changed_in_nextcloud_while_the_daemon_was_dead_is_shown_once_it_is_back \
         a_folder_nextcloud_refuses_to_list_keeps_what_is_in_it \

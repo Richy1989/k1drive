@@ -68,6 +68,8 @@ impl FakeNextcloudCommands {
             ["count", method] => files.count(method, "").to_string(),
             ["listed"] => files.count("LIST", "").to_string(),
             ["lose", method, times] => done(files.lose_answers(method, times.parse().unwrap())),
+            // The next content sent arrives damaged, and the server keeps the hash it was told.
+            ["damage"] => done(files.damages = true),
             ["delay", method, ms, times] => done(files.delay(method, Duration::from_millis(ms.parse().unwrap()), times.parse().unwrap())),
             ["refuse", "none"] => done(files.refuse_to_list(None)),
             ["refuse", path] => done(files.refuse_to_list(Some(path))),

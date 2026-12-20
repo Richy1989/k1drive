@@ -24,9 +24,10 @@
 //!    with the next page's cursor it kept). One listing id names one enumeration of the
 //!    cloud: what is asked from the beginning is always a listing begun anew;
 //! 3. per page: the count read (`ItemStore::confirmation_count`), the page read
-//!    (`CloudDrive::read_changes`), placed in the folder (`folder_placement`), written
+//!    (`CloudDrive::read_changes`), placed in the folder (`folder_placement`), the files with no
+//!    hash that may have been sent from here confirmed (`unsent_contents`), written
 //!    (`write_listed_changes`); while the answer names items to read again, each is read
-//!    (`CloudDrive::read_item`), given back under the id that was asked, and the call
+//!    (`CloudDrive::reread_listed_item`), given back under the id that was asked, and the call
 //!    repeated with the same cursor; the plan woken;
 //! 4. a refused cursor is decided ([`decide_page_refusal`]): an expired feed and a refused
 //!    resume cursor begin a full listing in the same cycle; a change cursor refused
@@ -88,8 +89,11 @@ use crate::status::sync_trouble::{CycleError, SyncTrouble};
 mod listing_start;
 /// Whether the drive the account's token reaches is the folder's.
 mod drive_check;
+/// The listed files that may be a content sent from here.
+mod unsent_contents;
 
 use drive_check::{decide_drive_check, DriveCheck};
+use unsent_contents::{confirm_unsent_contents, ConfirmError};
 pub(crate) use listing_start::{decide_listing_start, decide_page_refusal, AfterPageRefusal, FullListingAllowance, ListingStart, PageCursorOrigin};
 
 /// One page as it was fetched: what it says, what followed it, and the count of
@@ -415,7 +419,13 @@ impl ListingCycle {
         let FetchedPage { mut changes, end, mut fetch_began_at_count } = page;
         let mut read_again = 0;
         for round in 0..=READ_AGAIN_ROUNDS {
-            let (given, end_given) = (std::mem::take(&mut changes), end.clone());
+            // After the count was read: what a step confirms meanwhile is stamped later than it.
+            let confirmed = cancellable(cancel, confirm_unsent_contents(&self.store, self.drive.as_ref(), std::mem::take(&mut changes))).await?;
+            let given = confirmed.map_err(|error| match error {
+                ConfirmError::Store(error) => CycleError::from(error),
+                ConfirmError::Cloud(error) => describe_cloud_error(error),
+            })?;
+            let end_given = end.clone();
             let written: Option<ListedPageOutcome> = self
                 .store
                 .call(move |store| match store.item_store().write_listed_changes(listing, &given, fetch_began_at_count, &end_given) {
@@ -444,7 +454,7 @@ impl ListingCycle {
     }
 
     /// Each of `items` as the cloud has it now: as it is, or a removal for one that is
-    /// gone (`CloudDrive::read_item`), and the count read before the first request,
+    /// gone (`CloudDrive::reread_listed_item`), and the count read before the first request,
     /// which the next call of `write_listed_changes` is given with them and the page's
     /// own cursor. Every item asked is answered, as there or as gone, and under the id
     /// that was asked ([`name_by_asked_id`]): the store answers again one that is not.
@@ -452,7 +462,7 @@ impl ListingCycle {
         let read_began_at_count = self.read_confirmation_count().await?;
         let mut changes = Vec::with_capacity(items.len());
         for item in items {
-            changes.push(match cancellable(cancel, self.drive.read_item(item)).await? {
+            changes.push(match cancellable(cancel, self.drive.reread_listed_item(item)).await? {
                 Ok(read) => name_by_asked_id(place_in_folder(change_of_read(read)), item),
                 Err(CloudError::NotFound) => CloudChange::Removed(item.clone()),
                 Err(error) => return Err(describe_cloud_error(error)),

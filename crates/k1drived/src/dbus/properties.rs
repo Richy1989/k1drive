@@ -27,7 +27,7 @@ use k1drive_dbus::rows;
 use k1drive_dbus::{CONFLICTS_INTERFACE_NAME, FOLDER_INTERFACE_NAME, LOCAL_SCAN_INTERFACE_NAME, TRANSFERS_INTERFACE_NAME, UPLOAD_QUEUE_INTERFACE_NAME};
 use tokio::sync::Mutex;
 use zbus::object_server::SignalEmitter;
-use zbus::zvariant::Value;
+use zbus::Variant;
 
 use crate::account::state::SignInState;
 use crate::status::overall;
@@ -90,10 +90,10 @@ pub(crate) trait EmittedProperty<S>: Sync {
     fn interface(&self) -> &'static str;
     fn name(&self) -> &'static str;
     /// The value in `new`, when it is not the one in `old`.
-    fn changed(&self, old: &S, new: &S) -> Option<Value<'static>>;
+    fn changed(&self, old: &S, new: &S) -> Option<Variant<'static>>;
 }
 
-impl<S, T: PartialEq + Into<Value<'static>>> EmittedProperty<S> for Property<S, T> {
+impl<S, T: PartialEq + Into<Variant<'static>>> EmittedProperty<S> for Property<S, T> {
     fn interface(&self) -> &'static str {
         self.interface
     }
@@ -102,14 +102,14 @@ impl<S, T: PartialEq + Into<Value<'static>>> EmittedProperty<S> for Property<S, 
         self.name
     }
 
-    fn changed(&self, old: &S, new: &S) -> Option<Value<'static>> {
+    fn changed(&self, old: &S, new: &S) -> Option<Variant<'static>> {
         let now = (self.read)(new);
         ((self.read)(old) != now).then(|| now.into())
     }
 }
 
 /// The properties that changed, by interface, then by name, with their values now.
-pub(crate) type Changed = BTreeMap<&'static str, HashMap<&'static str, Value<'static>>>;
+pub(crate) type Changed = BTreeMap<&'static str, HashMap<&'static str, Variant<'static>>>;
 
 /// Finds the properties of `list` whose value in `new` is not the one in `old`. An interface
 /// with nothing changed is not there.

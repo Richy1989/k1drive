@@ -102,7 +102,7 @@ impl TestBus {
     }
 
     pub fn builder(&self) -> zbus::connection::Builder<'static> {
-        zbus::connection::Builder::address(self.address.as_str()).expect("valid bus address")
+        zbus::connection::Builder::address(self.address.as_str())
     }
 
     /// A test's own connection: every call on it gives up after [`METHOD_TIMEOUT`].

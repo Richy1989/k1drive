@@ -1,7 +1,7 @@
 //! The activity log, as the store keeps it.
 
 use rusqlite::params;
-use rusqlite::types::{ToSql, ToSqlOutput};
+use rusqlite::types::{Assign, ToSql};
 
 use super::{TreeError, TreeStore};
 
@@ -98,8 +98,8 @@ impl ActivityKind {
 }
 
 impl ToSql for ActivityKind {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        Ok(ToSqlOutput::from(self.as_str()))
+    fn to_sql(&self, value: Assign) -> rusqlite::Result<()> {
+        self.as_str().to_sql(value)
     }
 }
 

@@ -20,7 +20,7 @@ use std::sync::Arc;
 use futures_util::stream::{select_all, StreamExt};
 use zbus::fdo::{DBusProxy, PropertiesProxy};
 use zbus::names::{BusName, InterfaceName};
-use zbus::zvariant::OwnedValue;
+use zbus::OwnedVariant;
 
 use crate::conditions::running::Conditions;
 
@@ -113,7 +113,7 @@ pub(crate) async fn watch_on(connection: &zbus::Connection, tell: impl Fn(Condit
             }
         }
     }
-    let mut values: Vec<Option<OwnedValue>> = Vec::new();
+    let mut values: Vec<Option<OwnedVariant>> = Vec::new();
     for (proxy, source) in proxies.iter().zip(&sources) {
         values.push(read(proxy.as_ref(), source, true).await);
     }
@@ -142,8 +142,8 @@ async fn subscribe(
     source: &Source,
 ) -> zbus::Result<(PropertiesProxy<'static>, zbus::fdo::PropertiesChangedStream)> {
     let proxy = PropertiesProxy::builder(connection)
-        .destination(source.service)?
-        .path(source.path)?
+        .destination(source.service)
+        .path(source.path)
         .cache_properties(zbus::proxy::CacheProperties::No)
         .build()
         .await?;
@@ -153,7 +153,7 @@ async fn subscribe(
 
 /// The source's property now; `None` when it cannot be read, logged at `info` the first
 /// time (`first`) and at `debug` after.
-async fn read(proxy: Option<&PropertiesProxy<'static>>, source: &Source, first: bool) -> Option<OwnedValue> {
+async fn read(proxy: Option<&PropertiesProxy<'static>>, source: &Source, first: bool) -> Option<OwnedVariant> {
     let proxy = proxy?;
     let interface = InterfaceName::try_from(source.interface).ok()?;
     match proxy.get(interface, source.property).await {
@@ -170,7 +170,7 @@ async fn read(proxy: Option<&PropertiesProxy<'static>>, source: &Source, first: 
 }
 
 /// What the values read of the network, the battery and the profile say.
-fn conditions(values: &[Option<OwnedValue>]) -> Conditions {
+fn conditions(values: &[Option<OwnedVariant>]) -> Conditions {
     let metered = values[0].as_ref().and_then(|v| u32::try_from(v).ok()).is_some_and(|m| m == METERED_YES || m == METERED_GUESS_YES);
     let on_battery = values[1].as_ref().and_then(|v| bool::try_from(v).ok()).unwrap_or(false);
     let power_saver = values[2].as_ref().and_then(|v| <&str>::try_from(v).ok()).is_some_and(|p| p == "power-saver");

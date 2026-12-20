@@ -49,8 +49,8 @@ async fn the_secret_service_is_waited_for_until_its_name_has_an_owner() {
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     assert!(!waiting.is_finished(), "nobody owns the name yet");
 
-    let default = Arc::new(Mutex::new(zbus::zvariant::OwnedObjectPath::try_from("/org/freedesktop/secrets/collection/login").unwrap()));
-    let wallet = bus.builder().name(SECRET_SERVICE).unwrap().serve_at(SECRET_SERVICE_PATH, FakeSecretService { default }).unwrap().build().await.unwrap();
+    let default = Arc::new(Mutex::new(zbus::OwnedObjectPath::try_from("/org/freedesktop/secrets/collection/login").unwrap()));
+    let wallet = bus.builder().name(SECRET_SERVICE).serve_at(SECRET_SERVICE_PATH, FakeSecretService { default }).build().await.unwrap();
 
     tokio::time::timeout(std::time::Duration::from_secs(10), waiting).await.expect("the wait ends").unwrap();
     assert_eq!(secret_service_missing(&daemon).await, None);
@@ -60,21 +60,21 @@ async fn the_secret_service_is_waited_for_until_its_name_has_an_owner() {
 /// A Secret Service on a test bus that answers its alias `default` with `default`, `/` while
 /// it has no default collection, and has no item.
 struct FakeSecretService {
-    default: Arc<Mutex<zbus::zvariant::OwnedObjectPath>>,
+    default: Arc<Mutex<zbus::OwnedObjectPath>>,
 }
 
 #[zbus::interface(name = "org.freedesktop.Secret.Service")]
 impl FakeSecretService {
-    fn read_alias(&self, _name: &str) -> zbus::zvariant::OwnedObjectPath {
+    fn read_alias(&self, _name: &str) -> zbus::OwnedObjectPath {
         self.default.lock().unwrap().clone()
     }
 
-    fn search_items(&self, _attributes: HashMap<String, String>) -> (Vec<zbus::zvariant::OwnedObjectPath>, Vec<zbus::zvariant::OwnedObjectPath>) {
+    fn search_items(&self, _attributes: HashMap<String, String>) -> (Vec<zbus::OwnedObjectPath>, Vec<zbus::OwnedObjectPath>) {
         (Vec::new(), Vec::new())
     }
 
     #[zbus(signal)]
-    async fn collection_created(emitter: &zbus::object_server::SignalEmitter<'_>, collection: zbus::zvariant::ObjectPath<'_>) -> zbus::Result<()>;
+    async fn collection_created(emitter: &zbus::object_server::SignalEmitter<'_>, collection: zbus::ObjectPath<'_>) -> zbus::Result<()>;
 }
 
 /// `docs/design/accounts.md` §9.1: a Secret Service whose name has an owner, while its alias
@@ -85,8 +85,8 @@ impl FakeSecretService {
 async fn a_secret_service_with_no_default_collection_is_waited_for_until_it_has_one() {
     let bus = k1drive_dbus::testing::TestBus::start();
     let daemon = bus.connect().await;
-    let default = Arc::new(Mutex::new(zbus::zvariant::OwnedObjectPath::try_from("/").unwrap()));
-    let wallet = bus.builder().name(SECRET_SERVICE).unwrap().serve_at(SECRET_SERVICE_PATH, FakeSecretService { default: Arc::clone(&default) }).unwrap().build().await.unwrap();
+    let default = Arc::new(Mutex::new(zbus::OwnedObjectPath::try_from("/").unwrap()));
+    let wallet = bus.builder().name(SECRET_SERVICE).serve_at(SECRET_SERVICE_PATH, FakeSecretService { default: Arc::clone(&default) }).build().await.unwrap();
     let token = HashMap::from([("application", "k1drive".to_owned())]);
     assert_eq!(secret_service_missing(&daemon).await, Some(Missing::DefaultCollection), "an owner, and no default collection");
     assert!(!default_collection_has(&daemon, &token).await.unwrap(), "no collection keeps no secret");
@@ -99,7 +99,7 @@ async fn a_secret_service_with_no_default_collection_is_waited_for_until_it_has_
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     assert!(!waiting.is_finished(), "no default collection yet");
 
-    let login = zbus::zvariant::OwnedObjectPath::try_from("/org/freedesktop/secrets/collection/login").unwrap();
+    let login = zbus::OwnedObjectPath::try_from("/org/freedesktop/secrets/collection/login").unwrap();
     *default.lock().unwrap() = login.clone();
     let made = wallet.object_server().interface::<_, FakeSecretService>(SECRET_SERVICE_PATH).await.unwrap();
     FakeSecretService::collection_created(made.signal_emitter(), login.as_ref()).await.unwrap();

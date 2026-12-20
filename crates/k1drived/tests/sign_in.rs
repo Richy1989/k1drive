@@ -20,7 +20,7 @@ use k1drived::config::Paths;
 use serde_json::json;
 use wiremock::matchers::{body_string_contains, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
-use zbus::zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 /// What a `SignInFinished` said: the sign-in's number, the outcome, the message, the account.
 type Finished = (u32, String, String, String);
@@ -96,7 +96,6 @@ impl Setup {
     async fn account(&self, path: &str) -> AccountProxy<'static> {
         AccountProxy::builder(&self.client)
             .path(path.to_owned())
-            .unwrap()
             .cache_properties(zbus::proxy::CacheProperties::No)
             .build()
             .await
@@ -153,7 +152,7 @@ fn id_of(path: &str) -> k1drived::config::AccountId {
 async fn a_sign_in_that_succeeds_makes_the_account_under_its_email() {
     let mut s = setup(Duration::from_secs(10)).await;
     // Everything `Accounts` says, in the order it is said.
-    let rule = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).path(ACCOUNTS_PATH).unwrap().build();
+    let rule = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).path(ACCOUNTS_PATH).build().unwrap();
     let mut said = zbus::MessageStream::for_match_rule(rule, &s.client, None).await.unwrap();
     let (sign_in, url) = s.manager.sign_in("", "", "read-only").await.unwrap();
     assert!(url.contains("prompt=select_account"), "Microsoft's account picker: {url}");
@@ -176,7 +175,7 @@ async fn a_sign_in_that_succeeds_makes_the_account_under_its_email() {
         match message.header().member().map(|member| member.as_str().to_owned()).as_deref() {
             Some("SignInFinished") => break,
             Some("PropertiesChanged") => {
-                let (_, changed, _): (String, std::collections::HashMap<String, zbus::zvariant::OwnedValue>, Vec<String>) = message.body().deserialize().unwrap();
+                let (_, changed, _): (String, std::collections::HashMap<String, zbus::OwnedVariant>, Vec<String>) = message.body().deserialize().unwrap();
                 is_listed_first |= changed.contains_key("List");
             }
             _ => {}
@@ -410,7 +409,7 @@ async fn a_sign_in_with_an_own_registration_makes_an_account_that_keeps_it() {
     let written = std::fs::read_to_string(Paths::in_dir(s.dir.path()).config_file).unwrap();
     assert!(written.contains(&format!("client_id = \"{CLIENT_ID}\"")) && written.contains("tenant = \"contoso.onmicrosoft.com\""), "{written}");
     assert_eq!(entry.app_registration().own_client_id(), CLIENT_ID);
-    let proxy = AccountProxy::builder(&s.client).path(account).unwrap().build().await.unwrap();
+    let proxy = AccountProxy::builder(&s.client).path(account).build().await.unwrap();
     assert_eq!(proxy.client_id().await.unwrap(), CLIENT_ID);
     assert_eq!(proxy.tenant().await.unwrap(), "contoso.onmicrosoft.com");
 }
@@ -425,20 +424,11 @@ async fn sign_in_refuses_what_is_not_a_registration() {
         (CLIENT_ID, "a/b", k1drived::config::INVALID_TENANT),
         ("", "consumers", k1drived::config::TENANT_WITHOUT_CLIENT_ID),
     ] {
-        match s.manager.sign_in(client_id, tenant, "read-only").await {
-            Err(zbus::Error::MethodError(name, Some(message), _)) => {
-                assert_eq!((name.as_str(), message.as_str()), ("org.freedesktop.DBus.Error.InvalidArgs", said));
-            }
-            other => panic!("{client_id:?} {tenant:?}: {other:?}"),
-        }
+        let refused = s.manager.sign_in(client_id, tenant, "read-only").await.unwrap_err();
+        assert_eq!(name_and_message(&refused), (Some(INVALID_ARGS.to_owned()), Some(said)), "{client_id:?} {tenant:?}: {refused:?}");
     }
-    match s.manager.sign_in("", "", "two-way").await {
-        Err(zbus::Error::MethodError(name, Some(message), _)) => {
-            assert_eq!(name.as_str(), "org.freedesktop.DBus.Error.InvalidArgs");
-            assert_eq!(message, "\"two-way\" is not a mode: read-only or read-write");
-        }
-        other => panic!("a mode that is none: {other:?}"),
-    }
+    let refused = s.manager.sign_in("", "", "two-way").await.unwrap_err();
+    assert_eq!(name_and_message(&refused), (Some(INVALID_ARGS.to_owned()), Some("\"two-way\" is not a mode: read-only or read-write")), "a mode that is none: {refused:?}");
     s.no_more_finished().await;
     s.there_are(0).await;
 }
@@ -629,9 +619,15 @@ async fn mock_google(server: &MockServer, code: &str, secret: &str, refresh_toke
         .await;
 }
 
+/// The name and the message of the answer `error` is.
+fn name_and_message(error: &zbus::Error) -> (Option<String>, Option<&str>) {
+    (k1drive_dbus::error_name(error).map(|name| name.to_string()), k1drive_dbus::error_message(error))
+}
+
 /// Whether `error` is the bus's `name`, saying `words`.
 fn refused_as(error: &zbus::Error, name: &str, words: &str) -> bool {
-    matches!(error, zbus::Error::MethodError(error_name, Some(message), _) if error_name.as_str() == name && message.contains(words))
+    let (error_name, message) = name_and_message(error);
+    error_name.as_deref() == Some(name) && message.is_some_and(|message| message.contains(words))
 }
 
 const INVALID_ARGS: &str = "org.freedesktop.DBus.Error.InvalidArgs";

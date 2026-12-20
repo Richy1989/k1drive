@@ -29,8 +29,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use fuser::{
-    AccessFlags, BsdFileFlags, CopyFileRangeFlags, Errno, FileAttr, FileHandle, FileType, Filesystem, FopenFlags, Generation, INodeNo, InitFlags, IoctlFlags, KernelConfig, LockOwner, OpenFlags, Owner, PollEvents, PollFlags, PollNotifier, RenameFlags, ReplyAttr, ReplyCreate, ReplyData, ReplyDirectory,
-    ReplyDirectoryPlus, ReplyEmpty, ReplyEntry, ReplyIoctl, ReplyLseek, ReplyOpen, ReplyPoll, ReplyStatfs, ReplyStatx, ReplyWrite, ReplyXattr, Request, StatxMask, TimeOrNow, WriteFlags,
+    AccessFlags, BsdFileFlags, CopyFileRangeFlags, Errno, FileAttr, FileHandle, FileType, Filesystem, FopenFlags, Generation, INodeNo, InitFlags, IoctlFlags, KernelConfig, LockOwner, OpenFlags, Owner, PollEvents, PollFlags, PollNotifier, RenameFlags, ReplyAttr, ReplyCopyFileRange, ReplyCreate, ReplyData, ReplyDirectory,
+    ReplyDirectoryPlus, ReplyEmpty, ReplyEntry, ReplyIoctl, ReplyLseek, ReplyOpen, ReplyPoll, ReplyStatfs, ReplyStatx, ReplyWrite, ReplyXattr, Request, SecurityContext, StatxMask, TimeOrNow, WriteFlags,
 };
 use k1drive_tree::{Item, ItemKind};
 use tokio::sync::oneshot;
@@ -281,7 +281,7 @@ impl KernelRequests {
                 RangeFetch::AfterWholeDownload => requests.fetch_range_after_download(range).await,
             }
         };
-        self.interruptible_requests.start(&self.runtime, req.unique().0, fetched, |fetched| match fetched {
+        self.interruptible_requests.start(&self.runtime, req.request_id().0, fetched, |fetched| match fetched {
             Ok(bytes) => reply.data(&bytes),
             Err(errno) => reply.error(errno),
         });
@@ -293,7 +293,7 @@ impl KernelRequests {
     fn fill_on_runtime(&self, req: &Request, file: ItemToDownload, then: impl FnOnce(&ItemKernelRequests, Result<(), Errno>) + Send + 'static) {
         let (requests, filled) = (Arc::clone(&self.requests), Arc::clone(&self.requests));
         let download = async move { requests.download_to_write(file).await };
-        self.interruptible_requests.start(&self.runtime, req.unique().0, download, move |downloaded| then(&filled, downloaded));
+        self.interruptible_requests.start(&self.runtime, req.request_id().0, download, move |downloaded| then(&filled, downloaded));
     }
 }
 
@@ -306,6 +306,9 @@ impl Filesystem for KernelRequests {
         // no mode here has a set-id bit (`item_attributes::to_shown_mode`), so the
         // `kill_suid_gid` of open, create and setattr is always false, and ignored.
         let _ = config.add_capabilities(InitFlags::FUSE_DO_READDIRPLUS | InitFlags::FUSE_READDIRPLUS_AUTO | InitFlags::FUSE_PARALLEL_DIROPS | InitFlags::FUSE_ATOMIC_O_TRUNC);
+        // fuser asks for it by itself: the requests of one large direct read or write would
+        // come at once and in any order, not one after another.
+        config.remove_capabilities(InitFlags::FUSE_ASYNC_DIO);
         Ok(())
     }
 
@@ -464,7 +467,7 @@ impl Filesystem for KernelRequests {
         for (place, item) in listed.iter().enumerate().skip(offset as usize) {
             let Some(name) = find_listed_name(item) else { continue };
             let Some(entry) = self.requests.describe_listed_item(item.clone()) else { continue };
-            if reply.add(to_node_id(item.local_item_id), place as u64 + 1, name, &ATTRIBUTE_LIFETIME, &entry.attributes, Generation(0)) {
+            if reply.add(place as u64 + 1, name, &ATTRIBUTE_LIFETIME, &entry.attributes, Generation(0)) {
                 break;
             }
         }
@@ -548,13 +551,13 @@ impl Filesystem for KernelRequests {
         }
     }
 
-    fn mkdir(&self, req: &Request, parent: INodeNo, name: &OsStr, _mode: u32, _umask: u32, _owner: Owner, reply: ReplyEntry) {
+    fn mkdir(&self, req: &Request, parent: INodeNo, name: &OsStr, _mode: u32, _umask: u32, _owner: Owner, _security_contexts: &[SecurityContext<'_>], reply: ReplyEntry) {
         let _span = self.span.enter();
         self.requests.queue_make(to_local_item_id(parent), name, MadeKind::Directory, false, req.pid(), reply_to_made_entry(reply))
     }
 
     /// Only a regular file is made: nothing else has a place in the cloud.
-    fn mknod(&self, req: &Request, parent: INodeNo, name: &OsStr, mode: u32, _umask: u32, _rdev: u32, _owner: Owner, reply: ReplyEntry) {
+    fn mknod(&self, req: &Request, parent: INodeNo, name: &OsStr, mode: u32, _umask: u32, _rdev: u32, _owner: Owner, _security_contexts: &[SecurityContext<'_>], reply: ReplyEntry) {
         let _span = self.span.enter();
         if mode & libc::S_IFMT != libc::S_IFREG {
             return reply.error(self.refuse_unsupported(Errno::EPERM));
@@ -562,13 +565,13 @@ impl Filesystem for KernelRequests {
         self.requests.queue_make(to_local_item_id(parent), name, MadeKind::File, has_executable_bit(mode), req.pid(), reply_to_made_entry(reply))
     }
 
-    fn create(&self, req: &Request, parent: INodeNo, name: &OsStr, mode: u32, _umask: u32, _flags: i32, _kill_suid_gid: bool, _owner: Owner, reply: ReplyCreate) {
+    fn create(&self, req: &Request, parent: INodeNo, name: &OsStr, mode: u32, _umask: u32, _flags: i32, _kill_suid_gid: bool, _owner: Owner, _security_contexts: &[SecurityContext<'_>], reply: ReplyCreate) {
         let _span = self.span.enter();
         self.requests.queue_make(to_local_item_id(parent), name, MadeKind::FileOpenedForWriting, has_executable_bit(mode), req.pid(), reply_to_created(reply))
     }
 
     /// A symbolic link has nothing the cloud could hold: none is made.
-    fn symlink(&self, _req: &Request, _parent: INodeNo, _name: &OsStr, _target: &Path, _owner: Owner, reply: ReplyEntry) {
+    fn symlink(&self, _req: &Request, _parent: INodeNo, _name: &OsStr, _target: &Path, _owner: Owner, _security_contexts: &[SecurityContext<'_>], reply: ReplyEntry) {
         let _span = self.span.enter();
         reply.error(self.refuse_unsupported(Errno::EPERM));
     }
@@ -601,7 +604,7 @@ impl Filesystem for KernelRequests {
     /// file copied in with its attributes (`cp -a`) or a `setfattr` would write: none
     /// reaches the backing file, whose marks the check at start reads, by this way. The
     /// marks of a backing file are written by the daemon alone, on the backing directory.
-    fn setxattr(&self, _req: &Request, _ino: INodeNo, _name: &OsStr, _value: &[u8], _flags: i32, _position: u32, reply: ReplyEmpty) {
+    fn setxattr(&self, _req: &Request, _ino: INodeNo, _name: &OsStr, _value: &[u8], _flags: i32, _position: u32, _kill_sgid: bool, reply: ReplyEmpty) {
         let _span = self.span.enter();
         reply.error(self.refuse_unsupported(Errno::ENOTSUP));
     }
@@ -614,7 +617,7 @@ impl Filesystem for KernelRequests {
     /// The kernel copies by reads and writes of its own: every byte of a copy goes through
     /// `read` and `write` here, as any program's, and the copy is uploaded as any written
     /// file. After `ENOSYS` the kernel asks no copy of this mount again.
-    fn copy_file_range(&self, _req: &Request, _ino_in: INodeNo, _fh_in: FileHandle, _offset_in: u64, _ino_out: INodeNo, _fh_out: FileHandle, _offset_out: u64, _len: u64, _flags: CopyFileRangeFlags, reply: ReplyWrite) {
+    fn copy_file_range(&self, _req: &Request, _ino_in: INodeNo, _fh_in: FileHandle, _offset_in: u64, _ino_out: INodeNo, _fh_out: FileHandle, _offset_out: u64, _len: u64, _flags: CopyFileRangeFlags, reply: ReplyCopyFileRange) {
         let _span = self.span.enter();
         reply.error(Errno::ENOSYS);
     }
@@ -638,7 +641,7 @@ impl Filesystem for KernelRequests {
 
     /// A file with no name has no place in the cloud: after `ENOSYS` the kernel answers every
     /// open with `O_TMPFILE` of this mount `EOPNOTSUPP` by itself.
-    fn tmpfile(&self, _req: &Request, _parent: INodeNo, _mode: u32, _umask: u32, _flags: i32, _kill_suid_gid: bool, _owner: Owner, reply: ReplyCreate) {
+    fn tmpfile(&self, _req: &Request, _parent: INodeNo, _mode: u32, _umask: u32, _flags: i32, _kill_suid_gid: bool, _owner: Owner, _security_contexts: &[SecurityContext<'_>], reply: ReplyCreate) {
         let _span = self.span.enter();
         reply.error(Errno::ENOSYS);
     }

@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use k1drive_dbus::overall::{Overall, Reason, State};
 use k1drive_dbus::rows::{Conflict, Event, FreedSpace, KeptBackFiles, KeptBackReason, Transfer};
 use k1drive_text::CloudService;
-use zbus::zvariant::{OwnedObjectPath, Value};
+use zbus::{OwnedObjectPath, Variant};
 
 use super::*;
 use crate::account_connection::{AccountCall, AccountEvent, CallError, UnsentPurpose, SYNC_INTERFACES};
@@ -20,12 +20,12 @@ fn record() -> AccountRecord {
 fn available() -> AccountRecord {
     let mut record = record();
     record.fetch();
-    record.apply(AccountEvent::AccountFetched { then_mode_call: None, properties: Ok(of([("State", Value::from(SIGNED_IN))])) });
+    record.apply(AccountEvent::AccountFetched { then_mode_call: None, properties: Ok(of([("State", Variant::from(SIGNED_IN))])) });
     record.apply(fetched(1, &[]));
     record
 }
 
-fn fetched(round: u64, folder: &[(&'static str, Value<'static>)]) -> AccountEvent {
+fn fetched(round: u64, folder: &[(&'static str, Variant<'static>)]) -> AccountEvent {
     let interfaces = SYNC_INTERFACES
         .iter()
         .map(|interface| {
@@ -36,7 +36,7 @@ fn fetched(round: u64, folder: &[(&'static str, Value<'static>)]) -> AccountEven
     AccountEvent::SyncFetched { round, interfaces }
 }
 
-fn changed(interface: &str, pairs: impl IntoIterator<Item = (&'static str, Value<'static>)>) -> AccountEvent {
+fn changed(interface: &str, pairs: impl IntoIterator<Item = (&'static str, Variant<'static>)>) -> AccountEvent {
     AccountEvent::Changed { interface: interface.to_owned(), properties: of(pairs), invalidated: false }
 }
 
@@ -49,14 +49,14 @@ fn the_id_is_the_last_element_and_the_label_falls_back_to_it() {
     let mut record = record();
     assert_eq!(record.id, "0123456789ab");
     assert_eq!(record.label(), "0123456789ab");
-    record.apply(changed(k1drive_dbus::ACCOUNT_INTERFACE_NAME, [("Label", Value::from("Work"))]));
+    record.apply(changed(k1drive_dbus::ACCOUNT_INTERFACE_NAME, [("Label", Variant::from("Work"))]));
     assert_eq!(record.label(), "Work");
 }
 
 #[test]
 fn the_space_is_read_with_the_word_of_a_drive_with_no_limit() {
     let mut record = record();
-    let space = [("QuotaUsed", Value::from(5_u64)), ("QuotaTotal", Value::from(0_u64)), ("QuotaState", Value::from("unlimited"))];
+    let space = [("QuotaUsed", Variant::from(5_u64)), ("QuotaTotal", Variant::from(0_u64)), ("QuotaState", Variant::from("unlimited"))];
     record.apply(changed(k1drive_dbus::ACCOUNT_INTERFACE_NAME, space));
     assert_eq!((record.account.quota_used, record.account.quota_total, record.account.quota_state.as_str()), (5, 0, "unlimited"));
 }
@@ -72,7 +72,7 @@ fn fetching_reads_the_account_and_each_interface_of_its_folder() {
 fn every_interface_answering_makes_the_folder_available_and_loads_its_lists() {
     let mut record = record();
     record.fetch();
-    let effects = record.apply(fetched(1, &[("Path", Value::from("/home/u/OneDrive"))]));
+    let effects = record.apply(fetched(1, &[("Path", Variant::from("/home/u/OneDrive"))]));
     assert!(record.sync_available);
     assert_eq!(record.folder.path, "/home/u/OneDrive");
     assert_eq!(effects.calls, vec![AccountCall::Recent, AccountCall::Conflicts]);
@@ -95,7 +95,7 @@ fn one_interface_failing_leaves_the_folder_unavailable() {
 fn a_new_folder_read_in_a_failed_round_still_loads_its_activity() {
     let mut record = available();
     record.fetch();
-    let AccountEvent::SyncFetched { round, mut interfaces } = fetched(2, &[("Path", Value::from("/home/u/Other"))]) else { unreachable!() };
+    let AccountEvent::SyncFetched { round, mut interfaces } = fetched(2, &[("Path", Variant::from("/home/u/Other"))]) else { unreachable!() };
     let other = interfaces.iter().position(|(interface, _)| interface != k1drive_dbus::FOLDER_INTERFACE_NAME).unwrap();
     interfaces[other].1 = None;
     let effects = record.apply(AccountEvent::SyncFetched { round, interfaces });
@@ -110,7 +110,7 @@ fn a_new_folder_read_in_a_round_loads_the_lists_once() {
     let mut record = available();
     let loads = record.activity_loads;
     record.fetch();
-    let effects = record.apply(fetched(2, &[("Path", Value::from("/home/u/Other"))]));
+    let effects = record.apply(fetched(2, &[("Path", Variant::from("/home/u/Other"))]));
     assert_eq!(effects.calls, vec![AccountCall::Recent, AccountCall::Conflicts]);
     assert_eq!(record.activity_loads, loads + 1);
 }
@@ -120,10 +120,10 @@ fn an_older_round_gives_its_values_but_does_not_decide() {
     let mut record = record();
     record.fetch();
     record.fetch();
-    record.apply(fetched(1, &[("Path", Value::from("/old"))]));
+    record.apply(fetched(1, &[("Path", Variant::from("/old"))]));
     assert_eq!(record.folder.path, "/old");
     assert!(!record.sync_available);
-    record.apply(fetched(2, &[("Path", Value::from("/new"))]));
+    record.apply(fetched(2, &[("Path", Variant::from("/new"))]));
     assert!(record.sync_available);
 }
 
@@ -131,7 +131,7 @@ fn an_older_round_gives_its_values_but_does_not_decide() {
 fn a_new_folder_clears_the_error_and_loads_the_lists_again() {
     let mut record = available();
     record.sync_error = "refused".into();
-    let effects = record.apply(changed(k1drive_dbus::FOLDER_INTERFACE_NAME, [("Path", Value::from("/home/u/Other"))]));
+    let effects = record.apply(changed(k1drive_dbus::FOLDER_INTERFACE_NAME, [("Path", Variant::from("/home/u/Other"))]));
     assert!(record.sync_error.is_empty());
     assert_eq!(effects.calls, vec![AccountCall::Recent, AccountCall::Conflicts]);
 }
@@ -139,7 +139,7 @@ fn a_new_folder_clears_the_error_and_loads_the_lists_again() {
 #[test]
 fn a_new_conflict_count_loads_the_conflicts() {
     let mut record = available();
-    let effects = record.apply(changed(k1drive_dbus::CONFLICTS_INTERFACE_NAME, [("Count", Value::from(2u32))]));
+    let effects = record.apply(changed(k1drive_dbus::CONFLICTS_INTERFACE_NAME, [("Count", Variant::from(2u32))]));
     assert_eq!(effects.calls, vec![AccountCall::Conflicts]);
 }
 
@@ -160,14 +160,14 @@ fn overall_transfers_and_the_reserve_are_read() {
     record.apply(changed(
         k1drive_dbus::FOLDER_INTERFACE_NAME,
         [
-            ("Overall", Value::from(Overall { state: "syncing".into(), reason: "transferring".into() })),
-            ("SyncReason", Value::from("transferring")),
-            ("FreeSpaceReserve", Value::from(500_000u64)),
+            ("Overall", Variant::from(Overall { state: "syncing".into(), reason: "transferring".into() })),
+            ("SyncReason", Variant::from("transferring")),
+            ("FreeSpaceReserve", Variant::from(500_000u64)),
         ],
     ));
     record.apply(changed(
         k1drive_dbus::TRANSFERS_INTERFACE_NAME,
-        [("Downloads", Value::from(vec![Transfer { id: 0, path: "/a".into(), done: 1, total: 2 }])), ("PoolSize", Value::from(8u32))],
+        [("Downloads", Variant::from(vec![Transfer { id: 0, path: "/a".into(), done: 1, total: 2 }])), ("PoolSize", Variant::from(8u32))],
     ));
     assert_eq!((record.folder.overall_state, record.folder.overall_reason), (Some(State::Syncing), Some(Reason::Transferring)));
     assert_eq!(record.folder.sync_reason, Some(Reason::Transferring));
@@ -182,9 +182,9 @@ fn the_service_gone_clears_what_moves_and_keeps_the_pool_size() {
     record.apply(changed(
         k1drive_dbus::TRANSFERS_INTERFACE_NAME,
         [
-            ("Downloads", Value::from(vec![Transfer { id: 0, path: "/a".into(), done: 1, total: 2 }])),
-            ("DownloadSpeed", Value::from(100u64)),
-            ("PoolSize", Value::from(8u32)),
+            ("Downloads", Variant::from(vec![Transfer { id: 0, path: "/a".into(), done: 1, total: 2 }])),
+            ("DownloadSpeed", Variant::from(100u64)),
+            ("PoolSize", Variant::from(8u32)),
         ],
     ));
     record.not_uploaded.known = true;
@@ -210,7 +210,7 @@ fn two_way_sync_waits_in_the_browser_until_the_mode_turns() {
     // Read again while the browser waits: the switch goes on.
     record.apply(AccountEvent::AccountFetched { then_mode_call: Some(1), properties: Ok(of([])) });
     assert!(record.mode_sign_in_pending());
-    record.apply(changed(k1drive_dbus::ACCOUNT_INTERFACE_NAME, [("Mode", Value::from(READ_WRITE))]));
+    record.apply(changed(k1drive_dbus::ACCOUNT_INTERFACE_NAME, [("Mode", Variant::from(READ_WRITE))]));
     assert!(record.switching_to.is_empty());
     assert!(record.sign_in_url.is_empty());
 }
@@ -220,7 +220,7 @@ fn two_way_sync_ends_on_a_last_error() {
     let mut record = available();
     record.set_mode(READ_WRITE, false);
     record.apply(AccountEvent::ModeSet { call: 1, mode: READ_WRITE.into(), answer: Ok("https://x".into()) });
-    record.apply(changed(k1drive_dbus::ACCOUNT_INTERFACE_NAME, [("LastError", Value::from("denied"))]));
+    record.apply(changed(k1drive_dbus::ACCOUNT_INTERFACE_NAME, [("LastError", Variant::from("denied"))]));
     assert!(record.switching_to.is_empty());
 }
 
@@ -326,9 +326,9 @@ fn sign_in_again_opens_its_page_and_the_page_goes_when_signing_in_ends() {
     assert_eq!(record.sign_in().calls, vec![AccountCall::BeginSignIn]);
     let effects = record.apply(AccountEvent::SignInUrl(Ok("https://login".into())));
     assert_eq!(effects.open.as_deref(), Some("https://login"));
-    record.apply(changed(k1drive_dbus::ACCOUNT_INTERFACE_NAME, [("State", Value::from(SIGNING_IN))]));
+    record.apply(changed(k1drive_dbus::ACCOUNT_INTERFACE_NAME, [("State", Variant::from(SIGNING_IN))]));
     assert_eq!(record.sign_in_url, "https://login");
-    record.apply(changed(k1drive_dbus::ACCOUNT_INTERFACE_NAME, [("State", Value::from(SIGNED_IN))]));
+    record.apply(changed(k1drive_dbus::ACCOUNT_INTERFACE_NAME, [("State", Variant::from(SIGNED_IN))]));
     assert!(record.sign_in_url.is_empty());
 }
 
@@ -458,7 +458,7 @@ fn the_summary_drops_the_files_of_a_reason_gone_and_counts_what_cannot_upload() 
 #[test]
 fn ignore_patterns_are_added_once_and_removed() {
     let mut record = available();
-    record.apply(changed(k1drive_dbus::FOLDER_INTERFACE_NAME, [("IgnorePatterns", Value::from(vec!["*.tmp".to_owned()]))]));
+    record.apply(changed(k1drive_dbus::FOLDER_INTERFACE_NAME, [("IgnorePatterns", Variant::from(vec!["*.tmp".to_owned()]))]));
     assert_eq!(record.add_ignore_pattern(" *.tmp "), Effects::default());
     assert_eq!(record.add_ignore_pattern("  "), Effects::default());
     assert_eq!(
@@ -511,7 +511,7 @@ fn the_unsent_count_is_read_one_at_a_time_and_kept_when_not_read() {
 fn the_web_page_is_opened_and_a_refusal_shown() {
     let mut record = available();
     assert_eq!(record.open_on_web(), Effects::default());
-    record.apply(changed(k1drive_dbus::FOLDER_INTERFACE_NAME, [("Path", Value::from("/home/u/OneDrive"))]));
+    record.apply(changed(k1drive_dbus::FOLDER_INTERFACE_NAME, [("Path", Variant::from("/home/u/OneDrive"))]));
     assert_eq!(record.open_on_web().calls, vec![AccountCall::WebUrl("/home/u/OneDrive".into())]);
     assert_eq!(record.apply(AccountEvent::WebUrl(Ok("https://onedrive".into()))).open.as_deref(), Some("https://onedrive"));
     record.apply(AccountEvent::WebUrl(Err("NotSignedIn".into())));
@@ -578,9 +578,9 @@ fn a_change_of_app_registration_waits_for_its_sign_in() {
     assert!(record.registration_sign_in_pending());
     assert!(record.changing_to_own_registration());
     // Read again while the browser waits, with LastError cleared: the change goes on.
-    record.apply(AccountEvent::AccountFetched { then_mode_call: None, properties: Ok(of([("LastError", Value::from(""))])) });
+    record.apply(AccountEvent::AccountFetched { then_mode_call: None, properties: Ok(of([("LastError", Variant::from(""))])) });
     assert!(record.registration_sign_in_pending());
-    record.apply(changed(k1drive_dbus::ACCOUNT_INTERFACE_NAME, [("LastError", Value::from("another OneDrive"))]));
+    record.apply(changed(k1drive_dbus::ACCOUNT_INTERFACE_NAME, [("LastError", Variant::from("another OneDrive"))]));
     assert!(!record.changing_registration());
     assert!(record.sign_in_url.is_empty());
     assert_eq!(record.registration_to_edit(), &own());
@@ -594,16 +594,16 @@ fn a_change_of_app_registration_waits_for_its_sign_in() {
 
     // Signed out meanwhile: the sign-out gave it up.
     change(&mut record, &own(), Ok("https://x"));
-    record.apply(changed(k1drive_dbus::ACCOUNT_INTERFACE_NAME, [("State", Value::from("signed-out"))]));
+    record.apply(changed(k1drive_dbus::ACCOUNT_INTERFACE_NAME, [("State", Variant::from("signed-out"))]));
     assert!(!record.changing_registration());
     assert!(record.sign_in_url.is_empty());
-    record.apply(changed(k1drive_dbus::ACCOUNT_INTERFACE_NAME, [("State", Value::from(SIGNED_IN))]));
+    record.apply(changed(k1drive_dbus::ACCOUNT_INTERFACE_NAME, [("State", Variant::from(SIGNED_IN))]));
 
     // Through: the new registration, and the dialog opens with it.
     change(&mut record, &own(), Ok("https://x"));
     record.apply(changed(
         k1drive_dbus::ACCOUNT_INTERFACE_NAME,
-        [("ClientId", Value::from(OWN)), ("Tenant", Value::from("contoso.onmicrosoft.com")), ("AppRegistrationChanges", Value::from(1u64))],
+        [("ClientId", Variant::from(OWN)), ("Tenant", Variant::from("contoso.onmicrosoft.com")), ("AppRegistrationChanges", Variant::from(1u64))],
     ));
     assert_eq!(record.account.registration, own());
     assert!(!record.changing_registration());
@@ -633,7 +633,7 @@ fn ask_all_files(record: &mut AccountRecord, url: Result<&str, &str>) -> Effects
 #[test]
 fn the_consent_to_reach_all_files_waits_for_its_sign_in() {
     let mut record = available();
-    record.apply(changed(k1drive_dbus::ACCOUNT_INTERFACE_NAME, [("AllFilesConsent", Value::from(ALL_FILES_NOT_GIVEN))]));
+    record.apply(changed(k1drive_dbus::ACCOUNT_INTERFACE_NAME, [("AllFilesConsent", Variant::from(ALL_FILES_NOT_GIVEN))]));
     assert_eq!(record.account.all_files_consent, ALL_FILES_NOT_GIVEN);
 
     // Refused in the browser: LastError says why, and the consent stays not given.
@@ -641,9 +641,9 @@ fn the_consent_to_reach_all_files_waits_for_its_sign_in() {
     assert_eq!(effects.open.as_deref(), Some("https://login.example/all"));
     assert_eq!(effects.calls, vec![AccountCall::FetchAccount { then_mode_call: None }]);
     assert!(record.asking_all_files() && record.all_files_sign_in_pending());
-    record.apply(AccountEvent::AccountFetched { then_mode_call: None, properties: Ok(of([("LastError", Value::from(""))])) });
+    record.apply(AccountEvent::AccountFetched { then_mode_call: None, properties: Ok(of([("LastError", Variant::from(""))])) });
     assert!(record.all_files_sign_in_pending(), "LastError cleared: it goes on");
-    record.apply(changed(k1drive_dbus::ACCOUNT_INTERFACE_NAME, [("LastError", Value::from("Need admin approval"))]));
+    record.apply(changed(k1drive_dbus::ACCOUNT_INTERFACE_NAME, [("LastError", Variant::from("Need admin approval"))]));
     assert!(!record.asking_all_files() && record.sign_in_url.is_empty());
 
     // Given up here: the daemon's sign-in is cancelled.
@@ -654,13 +654,13 @@ fn the_consent_to_reach_all_files_waits_for_its_sign_in() {
 
     // Signed out meanwhile.
     ask_all_files(&mut record, Ok("https://x"));
-    record.apply(changed(k1drive_dbus::ACCOUNT_INTERFACE_NAME, [("State", Value::from("signed-out"))]));
+    record.apply(changed(k1drive_dbus::ACCOUNT_INTERFACE_NAME, [("State", Variant::from("signed-out"))]));
     assert!(!record.asking_all_files() && record.sign_in_url.is_empty());
-    record.apply(changed(k1drive_dbus::ACCOUNT_INTERFACE_NAME, [("State", Value::from(SIGNED_IN))]));
+    record.apply(changed(k1drive_dbus::ACCOUNT_INTERFACE_NAME, [("State", Variant::from(SIGNED_IN))]));
 
     // Through.
     ask_all_files(&mut record, Ok("https://x"));
-    record.apply(changed(k1drive_dbus::ACCOUNT_INTERFACE_NAME, [("AllFilesConsent", Value::from(ALL_FILES_GIVEN))]));
+    record.apply(changed(k1drive_dbus::ACCOUNT_INTERFACE_NAME, [("AllFilesConsent", Variant::from(ALL_FILES_GIVEN))]));
     assert!(!record.asking_all_files() && record.sign_in_url.is_empty());
 
     // Needed no more: read again. A refused call says so.
@@ -734,7 +734,7 @@ fn a_google_drive_accounts_change_to_another_secret_ends_when_the_changes_rise()
     };
     record.apply(AccountEvent::AppRegistrationSet { call, answer: Ok("https://accounts.example/x".into()) });
     assert!(record.registration_sign_in_pending());
-    record.apply(changed(k1drive_dbus::ACCOUNT_INTERFACE_NAME, [("State", Value::from(SIGNED_IN)), ("AppRegistrationChanges", Value::from(5u64))]));
+    record.apply(changed(k1drive_dbus::ACCOUNT_INTERFACE_NAME, [("State", Variant::from(SIGNED_IN)), ("AppRegistrationChanges", Variant::from(5u64))]));
     assert!(!record.changing_registration());
     assert!(record.sign_in_url.is_empty());
 }
@@ -755,7 +755,7 @@ fn the_service_gone_ends_a_change_of_app_registration() {
 fn removals_that_wait_are_read_and_answered_by_shared_folder() {
     let mut record = available();
     let waiting = vec![RemovalsToConfirm { path: "/h/OneDrive/Trips".into(), count: 2 }];
-    record.apply(changed(k1drive_dbus::UPLOAD_QUEUE_INTERFACE_NAME, [("RemovalsToConfirm", Value::from(waiting.clone()))]));
+    record.apply(changed(k1drive_dbus::UPLOAD_QUEUE_INTERFACE_NAME, [("RemovalsToConfirm", Variant::from(waiting.clone()))]));
     assert_eq!(record.queue.removals_to_confirm, waiting);
     assert_eq!(
         record.load_not_uploaded(Instant::now()).calls,

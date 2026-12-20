@@ -12,7 +12,7 @@ use k1drive_dbus::sign_in::{ALREADY_ADDED, CANCELLED, FAILED, SIGNED_IN};
 use k1drive_oauth::loopback::Answer;
 use k1drive_oauth::oauth_client::OAuthClient;
 use tokio::sync::oneshot;
-use zbus::zvariant::{ObjectPath, OwnedObjectPath};
+use zbus::{ObjectPath, OwnedObjectPath};
 use zbus::Connection;
 
 use super::unowned_tokens::STORE_ANSWER;

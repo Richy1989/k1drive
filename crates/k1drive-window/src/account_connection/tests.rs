@@ -56,9 +56,7 @@ async fn a_call_is_answered_or_refused_and_the_change_comes_after() {
     let _daemon = bus
         .builder()
         .serve_at(ACCOUNT, FakeAccount { label: "Personal".into() })
-        .unwrap()
         .name(k1drive_dbus::SERVICE_NAME)
-        .unwrap()
         .build()
         .await
         .unwrap();

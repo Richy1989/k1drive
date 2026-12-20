@@ -28,7 +28,7 @@ bytes.workspace = true
 dirs.workspace = true
 futures-util.workspace = true
 # The folder as a FUSE mount (`src/mount/`).
-fuser = { version = "0.20", default-features = false }
+fuser = { version = "0.22", default-features = false }
 getrandom.workspace = true
 image.workspace = true
 k1drive-dbus = { path = "../k1drive-dbus" }

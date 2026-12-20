@@ -37,7 +37,8 @@ impl ContentHasher for Md5Hasher {
     }
 
     fn finish(&self) -> ContentHash {
-        ContentHash::new(format!("{:x}", self.md5.clone().finalize()))
+        let hash = self.md5.clone().finalize();
+        ContentHash::new(hash.iter().map(|byte| format!("{byte:02x}")).collect::<String>())
     }
 
     /// Never called: Google Drive's hash takes no part (`content_hasher_at` gives none).

@@ -147,7 +147,7 @@ fn rows_of_tables(conn: &Connection) -> Vec<(String, Vec<String>)> {
         .into_iter()
         .map(|table| {
             let mut statement = conn.prepare(&format!("SELECT * FROM {table}")).unwrap();
-            let width = statement.column_names().iter().filter(|column| **column != "is_removal_confirmed").count();
+            let width = statement.column_names().filter(|column| *column != "is_removal_confirmed").count();
             let mut rows: Vec<String> = statement
                 .query_map([], |row| (0..width).map(|at| row.get::<_, rusqlite::types::Value>(at)).collect::<Result<Vec<_>, _>>().map(|values| format!("{values:?}")))
                 .unwrap()

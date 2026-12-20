@@ -74,14 +74,12 @@ async fn a_folder_setting_is_said_once() {
     let path = s.proxy.inner().path().to_owned();
     let properties = zbus::fdo::PropertiesProxy::builder(&s.client)
         .destination(k1drive_dbus::SERVICE_NAME)
-        .unwrap()
         .path(path.clone())
-        .unwrap()
         .build()
         .await
         .unwrap();
     let mut changed = properties.receive_properties_changed().await.unwrap();
-    let folder = FolderProxy::builder(&s.client).path(path).unwrap().cache_properties(zbus::proxy::CacheProperties::No).build().await.unwrap();
+    let folder = FolderProxy::builder(&s.client).path(path).cache_properties(zbus::proxy::CacheProperties::No).build().await.unwrap();
     folder.set_ignore_patterns(&["*.tmp"]).await.unwrap();
     let mut carrying = 0;
     while let Ok(Some(signal)) = tokio::time::timeout(Duration::from_millis(500), changed.next()).await {
@@ -107,8 +105,11 @@ async fn exposes_its_build() {
 async fn set_app_registration_refuses_before_any_sign_in() {
     let s = setup(Duration::from_secs(5)).await;
     let refused = |result: zbus::Result<String>| match result {
-        Err(zbus::Error::MethodError(name, message, _)) => (name.as_str().to_owned(), message.unwrap_or_default()),
-        other => panic!("{other:?}"),
+        Err(error) => match k1drive_dbus::error_name(&error) {
+            Some(name) => (name.to_string(), k1drive_dbus::error_message(&error).unwrap_or_default().to_owned()),
+            None => panic!("{error:?}"),
+        },
+        Ok(url) => panic!("{url:?}"),
     };
     for (client_id, tenant, said) in [
         ("abc", "", k1drived::config::INVALID_CLIENT_ID),
@@ -172,7 +173,7 @@ async fn a_change_of_the_account_is_one_properties_changed() {
     s.proxy.sign_out().await.unwrap();
     let signed_out = receive_carrying(&mut changes, "State", "signed-out".into()).await;
     assert_carried(&properties, &signed_out, &["State", "DisplayName", "Email", "QuotaTotal", "QuotaUsed"]).await;
-    assert_eq!(signed_out["DisplayName"], zbus::zvariant::Value::from("").try_to_owned().unwrap(), "the name goes with the state");
+    assert_eq!(signed_out["DisplayName"], zbus::Variant::from("").try_to_owned().unwrap(), "the name goes with the state");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

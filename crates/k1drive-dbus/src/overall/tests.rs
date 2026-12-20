@@ -20,5 +20,5 @@ fn a_state_and_a_reason_are_read_back_from_their_spellings() {
 /// `Overall` is `(ss)` on the bus, as `dbus/io.github.kartas39.K1Drive.Folder.xml` gives it.
 #[test]
 fn overall_is_two_strings_on_the_bus() {
-    assert_eq!(<Overall as zbus::zvariant::Type>::SIGNATURE.to_string(), "(ss)");
+    assert_eq!(<Overall as zbus::Type>::SIGNATURE.to_string(), "(ss)");
 }

@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use k1drive_dbus::overall::Reason;
 use k1drive_text::CloudService;
-use zbus::zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 use crate::account_connection::{AccountEvent, CallError, RemovalsAnswer, UnsentPurpose};
 use crate::account_list::{AccountList, ListEffects};

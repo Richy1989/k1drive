@@ -1,5 +1,5 @@
 use k1drive_text::CloudService;
-use zbus::zvariant::Value;
+use zbus::Variant;
 
 use super::*;
 use crate::daemon_connection::DaemonEvent;
@@ -15,7 +15,7 @@ fn path(text: &str) -> OwnedObjectPath {
 fn list(paths: &[&str]) -> AccountList {
     let mut list = AccountList::new(String::new(), "1", "c");
     let listed: Vec<OwnedObjectPath> = paths.iter().map(|text| path(text)).collect();
-    list.apply_daemon(DaemonEvent::Fetched(Ok(of([("List", Value::from(listed))]))));
+    list.apply_daemon(DaemonEvent::Fetched(Ok(of([("List", Variant::from(listed))]))));
     for text in paths {
         let record = list.record_mut(text).unwrap();
         record.account_available = true;

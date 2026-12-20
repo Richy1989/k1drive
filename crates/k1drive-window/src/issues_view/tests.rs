@@ -1,6 +1,6 @@
 use k1drive_dbus::rows::{Conflict, KeptBack, KeptBackFiles, KeptBackReason, RemovalsToConfirm};
 use slint::Model;
-use zbus::zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 use super::*;
 use crate::account_record::{AccountRecord, SkippedRow};

@@ -164,15 +164,15 @@ const MENU_KEYS: [&str; 8] = ["paths", "always-keep", "free-up", "free-up-why", 
 /// `sync menu`: the answer of `Files.Menu`, one line per key, `key: value`. A list is
 /// its entries, each quoted, with a space between; an empty value leaves the line at
 /// the key. A key this build does not know is printed after the others.
-pub fn menu_text(answer: &std::collections::HashMap<String, zbus::zvariant::OwnedValue>) -> String {
-    use zbus::zvariant::Value;
-    fn shown(value: &Value<'_>) -> String {
+pub fn menu_text(answer: &std::collections::HashMap<String, zbus::OwnedVariant>) -> String {
+    use zbus::Variant;
+    fn shown(value: &Variant<'_>) -> String {
         match value {
-            Value::Str(text) => text.to_string(),
-            Value::Array(entries) => entries
+            Variant::Str(text) => text.to_string(),
+            Variant::Array(entries) => entries
                 .iter()
                 .map(|entry| match entry {
-                    Value::Str(text) => format!("{:?}", text.as_str()),
+                    Variant::Str(text) => format!("{:?}", text.as_str()),
                     other => shown(other),
                 })
                 .collect::<Vec<_>>()

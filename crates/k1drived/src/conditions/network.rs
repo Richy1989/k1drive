@@ -14,8 +14,7 @@ const CONNECTED_GLOBAL: u32 = 70;
 #[zbus::proxy(
     interface = "org.freedesktop.NetworkManager",
     default_service = "org.freedesktop.NetworkManager",
-    default_path = "/org/freedesktop/NetworkManager",
-    gen_blocking = false
+    default_path = "/org/freedesktop/NetworkManager"
 )]
 trait NetworkManager {
     #[zbus(signal)]

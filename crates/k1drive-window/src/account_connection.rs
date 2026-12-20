@@ -7,13 +7,13 @@
 //! `FreeUpSpace`, `FreeUp`, `Pin` and `Unpin` of an item, `SetIgnorePatterns`).
 
 use k1drive_dbus::accounts::{AccountProxy, ActivityLogProxy, ConflictsProxy, FilesProxy, FolderProxy, UploadQueueProxy};
-use k1drive_dbus::RefusalValues;
+use k1drive_dbus::{error_text, RefusalValues};
 use k1drive_dbus::rows::{Conflict, Event, Freed, FreedSpace, KeptBackFiles, KeptBackReason, NotInFolder, SpaceBreakdown};
 use zbus::proxy::CacheProperties;
-use zbus::zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 use crate::app_registration::AppRegistration;
-use crate::daemon_connection::{error_text, Connections};
+use crate::daemon_connection::Connections;
 use crate::item_menu::MenuOffers;
 use crate::ring_chart::{smallest_share, RINGS};
 use crate::transfer_jobs::TransferEnd;
@@ -121,7 +121,7 @@ pub struct CallError {
 impl CallError {
     pub fn of(error: &zbus::Error) -> Self {
         Self {
-            name: k1drive_dbus::error_name(error).unwrap_or_default().to_owned(),
+            name: k1drive_dbus::error_name(error).map(|name| name.to_string()).unwrap_or_default(),
             message: error_text(error),
             values: RefusalValues::from_error(error),
         }
@@ -181,23 +181,23 @@ fn text<T>(answer: zbus::Result<T>) -> Result<T, String> {
 }
 
 async fn account(connection: &zbus::Connection, path: &OwnedObjectPath) -> zbus::Result<AccountProxy<'static>> {
-    AccountProxy::builder(connection).path(path.clone())?.cache_properties(CacheProperties::No).build().await
+    AccountProxy::builder(connection).path(path.clone()).cache_properties(CacheProperties::No).build().await
 }
 
 async fn folder(connection: &zbus::Connection, path: &OwnedObjectPath) -> zbus::Result<FolderProxy<'static>> {
-    FolderProxy::builder(connection).path(path.clone())?.cache_properties(CacheProperties::No).build().await
+    FolderProxy::builder(connection).path(path.clone()).cache_properties(CacheProperties::No).build().await
 }
 
 async fn queue(connection: &zbus::Connection, path: &OwnedObjectPath) -> zbus::Result<UploadQueueProxy<'static>> {
-    UploadQueueProxy::builder(connection).path(path.clone())?.cache_properties(CacheProperties::No).build().await
+    UploadQueueProxy::builder(connection).path(path.clone()).cache_properties(CacheProperties::No).build().await
 }
 
 async fn conflicts(connection: &zbus::Connection, path: &OwnedObjectPath) -> zbus::Result<ConflictsProxy<'static>> {
-    ConflictsProxy::builder(connection).path(path.clone())?.cache_properties(CacheProperties::No).build().await
+    ConflictsProxy::builder(connection).path(path.clone()).cache_properties(CacheProperties::No).build().await
 }
 
 async fn activity(connection: &zbus::Connection, path: &OwnedObjectPath) -> zbus::Result<ActivityLogProxy<'static>> {
-    ActivityLogProxy::builder(connection).path(path.clone())?.cache_properties(CacheProperties::No).build().await
+    ActivityLogProxy::builder(connection).path(path.clone()).cache_properties(CacheProperties::No).build().await
 }
 
 async fn files(connection: &zbus::Connection) -> zbus::Result<FilesProxy<'static>> {
@@ -207,8 +207,8 @@ async fn files(connection: &zbus::Connection) -> zbus::Result<FilesProxy<'static
 /// `GetAll` of `interface` on `path`.
 pub async fn get_all(connection: &zbus::Connection, path: &OwnedObjectPath, interface: &str) -> zbus::Result<Properties> {
     let properties = zbus::fdo::PropertiesProxy::builder(connection)
-        .destination(k1drive_dbus::SERVICE_NAME)?
-        .path(path.clone())?
+        .destination(k1drive_dbus::SERVICE_NAME)
+        .path(path.clone())
         .cache_properties(CacheProperties::No)
         .build()
         .await?;

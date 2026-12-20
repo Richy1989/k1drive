@@ -370,9 +370,9 @@ pub(crate) async fn wait_for_secret_service(connection: &zbus::Connection, missi
 /// The Secret Service's own interface on `connection`, its properties not read.
 async fn secret_service_proxy(connection: &zbus::Connection) -> zbus::Result<zbus::Proxy<'static>> {
     zbus::proxy::Builder::new(connection)
-        .destination(SECRET_SERVICE)?
-        .path(SECRET_SERVICE_PATH)?
-        .interface(SECRET_SERVICE_INTERFACE)?
+        .destination(SECRET_SERVICE)
+        .path(SECRET_SERVICE_PATH)
+        .interface(SECRET_SERVICE_INTERFACE)
         .cache_properties(zbus::proxy::CacheProperties::No)
         .build()
         .await
@@ -509,7 +509,7 @@ impl SecretStore for SecretServiceStore {
         }
         for item in collection.search_items(&self.attributes(slot)).await.map_err(failed)? {
             let reply = item.inner().call_method("Delete", &()).await.map_err(failed)?;
-            let prompt: zbus::zvariant::OwnedObjectPath = reply.body().deserialize().map_err(other)?;
+            let prompt: zbus::OwnedObjectPath = reply.body().deserialize().map_err(other)?;
             if let Some(prompt) = oo7::dbus::api::Prompt::new(&connection, prompt).await.map_err(failed)? {
                 if let Err(e) = prompt.dismiss().await {
                     tracing::debug!("cannot dismiss the Secret Service's prompt to delete an item: {e}");

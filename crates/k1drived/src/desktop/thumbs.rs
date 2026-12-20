@@ -501,7 +501,8 @@ fn find_cached_sizes(cache: &Path, file: &Path) -> std::io::Result<Vec<&'static 
 /// The name of the file at `file`'s thumbnail in the directory of each size: the MD5 of
 /// its URI ([`file_uri`]), as KIO names it (`docs/design/desktop.md` §8).
 fn thumbnail_name(file: &Path) -> String {
-    format!("{:x}.png", md5::Md5::digest(file_uri(file).as_bytes()))
+    let hash: String = md5::Md5::digest(file_uri(file).as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect();
+    format!("{hash}.png")
 }
 
 /// Decodes `jpeg` (any format `image` recognises, under the decode limits),

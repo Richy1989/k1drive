@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use zbus::interface;
-use zbus::zvariant::Value;
+use zbus::Variant;
 
 use k1drive_dbus::rows::FileRevision;
 use k1drive_dbus::{Refusal, RefusalValues};
@@ -113,17 +113,17 @@ impl Files {
     /// `dbus/io.github.kartas39.K1Drive.Files.xml`. Never refused for a path it does not take: such a
     /// path is not among `paths` in the answer. Changes nothing and opens no file.
     #[zbus(out_args("menu"))]
-    async fn menu(&self, paths: Vec<String>) -> HashMap<&'static str, Value<'static>> {
+    async fn menu(&self, paths: Vec<String>) -> HashMap<&'static str, Variant<'static>> {
         let menu = self.manager.menu(&paths).await;
         HashMap::from([
-            ("paths", Value::from(menu.paths)),
-            ("always-keep", Value::from(menu.always_keep.as_str())),
-            ("free-up", Value::from(menu.free_up.as_str())),
-            ("free-up-why", Value::from(menu.free_up_why.map_or("", |why| why.as_str()))),
-            ("open-online", Value::from(menu.open_online.as_str())),
-            ("open-online-path", Value::from(menu.open_online_path)),
-            ("revision-history", Value::from(menu.revision_history.as_str())),
-            ("service", Value::from(menu.service.map_or("", |service| service.as_str()))),
+            ("paths", Variant::from(menu.paths)),
+            ("always-keep", Variant::from(menu.always_keep.as_str())),
+            ("free-up", Variant::from(menu.free_up.as_str())),
+            ("free-up-why", Variant::from(menu.free_up_why.map_or("", |why| why.as_str()))),
+            ("open-online", Variant::from(menu.open_online.as_str())),
+            ("open-online-path", Variant::from(menu.open_online_path)),
+            ("revision-history", Variant::from(menu.revision_history.as_str())),
+            ("service", Variant::from(menu.service.map_or("", |service| service.as_str()))),
         ])
     }
 

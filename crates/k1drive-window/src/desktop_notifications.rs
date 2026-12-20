@@ -11,7 +11,7 @@ use std::sync::Arc;
 use futures_util::StreamExt;
 use tokio::sync::{mpsc, Mutex, OnceCell};
 use tokio::task::JoinHandle;
-use zbus::zvariant::{OwnedObjectPath, Value};
+use zbus::{OwnedObjectPath, Variant};
 
 use crate::notifier::Notice;
 use crate::removals_notice::NoticeChange;
@@ -132,10 +132,10 @@ impl NotificationServer {
         // The server's own: the name it owns is the interface's.
         let rule = zbus::MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
-            .sender(SERVER)?
-            .interface(SERVER)?
-            .path(SERVER_PATH)?
-            .build();
+            .sender(SERVER)
+            .interface(SERVER)
+            .path(SERVER_PATH)
+            .build()?;
         let mut signals = zbus::MessageStream::for_match_rule(rule, &self.connection, None).await?;
         while let Some(Ok(message)) = signals.next().await {
             let header = message.header();
@@ -206,8 +206,8 @@ impl NotificationServer {
     /// Shows `notice`, in the place of the one with the id `replaced` unless that is 0.
     async fn show(&self, notice: Notice, replaced: u32) {
         let body = if self.markup().await { escape(&notice.text) } else { notice.text.clone() };
-        let mut hints: HashMap<&str, Value<'_>> = HashMap::new();
-        hints.insert("desktop-entry", Value::from("io.github.kartas39.K1Drive"));
+        let mut hints: HashMap<&str, Variant<'_>> = HashMap::new();
+        hints.insert("desktop-entry", Variant::from("io.github.kartas39.K1Drive"));
         // A question stands until it is answered: Plasma takes the buttons off a notice whose
         // time is over. Any other for as long as the server shows one.
         let shown_for = if notice.shared_folder.is_empty() { -1i32 } else { 0 };

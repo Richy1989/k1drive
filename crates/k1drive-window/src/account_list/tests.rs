@@ -1,4 +1,4 @@
-use zbus::zvariant::{OwnedObjectPath, Value};
+use zbus::{OwnedObjectPath, Variant};
 
 
 use k1drive_text::CloudService;
@@ -17,16 +17,16 @@ fn path(text: &str) -> OwnedObjectPath {
 
 fn listed(paths: &[&str]) -> DaemonEvent {
     let list: Vec<OwnedObjectPath> = paths.iter().map(|text| path(text)).collect();
-    DaemonEvent::Changed { properties: of([("List", Value::from(list))]), invalidated: false }
+    DaemonEvent::Changed { properties: of([("List", Variant::from(list))]), invalidated: false }
 }
 
 fn running(paths: &[&str]) -> AccountList {
     let mut list = AccountList::new(String::new(), "0.2.99", "abc1234def");
     let accounts: Vec<OwnedObjectPath> = paths.iter().map(|text| path(text)).collect();
     list.apply_daemon(DaemonEvent::Fetched(Ok(of([
-        ("List", Value::from(accounts)),
-        ("Version", Value::from("0.2.99")),
-        ("Commit", Value::from("abc1234def")),
+        ("List", Variant::from(accounts)),
+        ("Version", Variant::from("0.2.99")),
+        ("Commit", Variant::from("abc1234def")),
     ]))));
     list
 }
@@ -143,9 +143,9 @@ fn a_failed_sign_in_keeps_its_request_until_cleared() {
 fn a_sign_in_refused_by_a_service_of_another_build_says_to_restart_it() {
     let mut list = AccountList::new(String::new(), "0.3.0", "def");
     list.apply_daemon(DaemonEvent::Fetched(Ok(of([
-        ("List", Value::from(Vec::<OwnedObjectPath>::new())),
-        ("Version", Value::from("0.2.99")),
-        ("Commit", Value::from("abc")),
+        ("List", Variant::from(Vec::<OwnedObjectPath>::new())),
+        ("Version", Variant::from("0.2.99")),
+        ("Commit", Variant::from("abc")),
     ]))));
     list.add_account(CloudService::OneDrive, &AppRegistration::default(), READ_WRITE);
     list.apply_daemon(DaemonEvent::SignInStarted { attempt: 1, answer: Err("Signature mismatch: got `(sss)`, expected `(ss)`".into()) });
@@ -178,12 +178,12 @@ fn one_removal_at_a_time_and_its_refusal_is_kept() {
 fn the_daemon_of_another_build_is_named() {
     let mut list = running(&[]);
     assert_eq!(list.daemon_build_mismatch(), "");
-    list.apply_daemon(DaemonEvent::Fetched(Ok(of([("Version", Value::from("0.2.4"))]))));
+    list.apply_daemon(DaemonEvent::Fetched(Ok(of([("Version", Variant::from("0.2.4"))]))));
     assert_eq!(list.daemon_build_mismatch(), "Service: 0.2.4 — restart it to use this version");
     // Two builds of main between releases: one version, another commit.
     list.apply_daemon(DaemonEvent::Fetched(Ok(of([
-        ("Version", Value::from("0.2.99")),
-        ("Commit", Value::from("5254595123456789")),
+        ("Version", Variant::from("0.2.99")),
+        ("Commit", Variant::from("5254595123456789")),
     ]))));
     assert_eq!(list.daemon_build_mismatch(), "Service: commit 5254595 — restart it to use this version");
     list.apply_daemon(DaemonEvent::Fetched(Ok(of([]))));
@@ -200,7 +200,7 @@ fn a_label_breaking_a_rule_says_which() {
         &path(FIRST),
         AccountEvent::Changed {
             interface: k1drive_dbus::ACCOUNT_INTERFACE_NAME.into(),
-            properties: of([("Label", Value::from("Work"))]),
+            properties: of([("Label", Variant::from("Work"))]),
             invalidated: false,
         },
     );
@@ -215,7 +215,7 @@ fn a_label_breaking_a_rule_says_which() {
 }
 
 fn proxy_said(proxy: &str, address: &str) -> DaemonEvent {
-    DaemonEvent::Changed { properties: of([("Proxy", Value::from(proxy)), ("ProxyAddress", Value::from(address))]), invalidated: false }
+    DaemonEvent::Changed { properties: of([("Proxy", Variant::from(proxy)), ("ProxyAddress", Variant::from(address))]), invalidated: false }
 }
 
 /// System and No proxy go to the service at once; so does Manual with an address kept.
@@ -238,7 +238,7 @@ fn the_newer_release_is_the_services() {
     let mut list = running(&[]);
     assert_eq!(list.newer_release, Default::default());
     let page = "https://github.com/kartas39/k1drive/releases/tag/v0.4.0";
-    let newer = Value::from(zbus::zvariant::Structure::from(("0.4.0", page)));
+    let newer = Variant::from(zbus::Structure::from(("0.4.0", page)));
     list.apply_daemon(DaemonEvent::Changed { properties: of([("NewerRelease", newer)]), invalidated: false });
     assert_eq!(list.newer_release, ("0.4.0".into(), page.into()));
 }
@@ -267,13 +267,13 @@ fn the_manual_proxy_is_edited_then_saved_or_cancelled() {
     assert_eq!(list.save_manual_proxy(login).calls.len(), 1);
     assert!(list.choose_proxy("system").calls.is_empty() && list.cancel_manual_proxy().calls.is_empty());
     assert!(list.manual_proxy_edit.as_ref().is_some_and(|edit| edit.is_saving), "neither ends an editing whose Save waits");
-    let said = [("Proxy", Value::from("manual")), ("ProxyAddress", Value::from("http://proxy.example:3128")), ("ProxyUserName", Value::from("ann"))];
+    let said = [("Proxy", Variant::from("manual")), ("ProxyAddress", Variant::from("http://proxy.example:3128")), ("ProxyUserName", Variant::from("ann"))];
     list.apply_daemon(DaemonEvent::Changed { properties: of(said), invalidated: false });
     list.apply_daemon(DaemonEvent::ManualProxySet(Ok(())));
     assert_eq!(list.manual_proxy_edit, None);
     assert_eq!((list.shown_proxy(), list.proxy_user_name.as_str()), ("manual", "ann"));
     assert_eq!(list.secret_store, "secret-service");
-    list.apply_daemon(DaemonEvent::Changed { properties: of([("SecretStore", Value::from("files"))]), invalidated: false });
+    list.apply_daemon(DaemonEvent::Changed { properties: of([("SecretStore", Variant::from("files"))]), invalidated: false });
     assert_eq!(list.secret_store, "files", "the place of the password, as it changes");
 
     list.edit_manual_proxy();

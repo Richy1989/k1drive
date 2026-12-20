@@ -175,7 +175,7 @@ impl k1drived::daemon::manager::Bus for LockingExports {
     async fn export(
         &self,
         _connection: &zbus::Connection,
-        _path: &zbus::zvariant::ObjectPath<'_>,
+        _path: &zbus::ObjectPath<'_>,
         _account: Arc<k1drived::account::AccountService>,
         _sync: Arc<k1drived::account_folder::SyncService>,
     ) -> zbus::Result<Vec<tokio::task::JoinHandle<()>>> {
@@ -183,11 +183,11 @@ impl k1drived::daemon::manager::Bus for LockingExports {
         Err(zbus::Error::Failure("no account on this bus".into()))
     }
 
-    async fn unexport(&self, connection: &zbus::Connection, path: &zbus::zvariant::ObjectPath<'_>, partly: bool) -> zbus::Result<()> {
+    async fn unexport(&self, connection: &zbus::Connection, path: &zbus::ObjectPath<'_>, partly: bool) -> zbus::Result<()> {
         k1drived::dbus::export::OnBus.unexport(connection, path, partly).await
     }
 
-    async fn sign_in_finished(&self, connection: &zbus::Connection, sign_in: u32, outcome: &str, message: &str, account: &zbus::zvariant::ObjectPath<'_>, listed: bool) -> zbus::Result<()> {
+    async fn sign_in_finished(&self, connection: &zbus::Connection, sign_in: u32, outcome: &str, message: &str, account: &zbus::ObjectPath<'_>, listed: bool) -> zbus::Result<()> {
         k1drived::dbus::export::OnBus.sign_in_finished(connection, sign_in, outcome, message, account, listed).await
     }
 }

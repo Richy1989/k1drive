@@ -271,11 +271,8 @@ impl TestPortal {
     /// Serves it on the bus at `address`; the connection serves it while it is kept.
     pub async fn serve(&self, address: &str) -> zbus::Connection {
         zbus::connection::Builder::address(address)
-            .unwrap()
             .name("org.freedesktop.portal.Desktop")
-            .unwrap()
             .serve_at("/org/freedesktop/portal/desktop", self.clone())
-            .unwrap()
             .build()
             .await
             .unwrap()

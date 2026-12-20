@@ -130,22 +130,14 @@ pub fn unanswered_text() -> String {
 /// message — or, of an error with no message, its name; of a call that got no answer,
 /// [`unanswered_text`]; of any other error that is no reply, what it says of itself. Every `explain_*` reads an error through this, once.
 fn read_error(error: &zbus::Error) -> (Option<Refusal>, String) {
-    let detail = match error {
-        unanswered if is_unanswered(unanswered) => unanswered_text(),
-        zbus::Error::MethodError(_, Some(message), _) => message.clone(),
-        zbus::Error::MethodError(name, None, _) => name.to_string(),
-        other => other.to_string(),
-    };
+    let detail = if is_unanswered(error) { unanswered_text() } else { k1drive_dbus::error_text(error) };
     (Refusal::from_error(error), detail)
 }
 
 /// The daemon's own message of a failed call: empty when it gave none, and of an error that
 /// is no reply of the daemon's.
 fn message_of(error: &zbus::Error) -> &str {
-    match error {
-        zbus::Error::MethodError(_, Some(message), _) => message,
-        _ => "",
-    }
+    k1drive_dbus::error_message(error).unwrap_or_default()
 }
 
 /// What the CLI knows of the daemon besides a refusal, read after it: the
@@ -233,8 +225,8 @@ pub fn refusal_text_with(action: SyncAction<'_>, name: Option<&str>, message: &s
 fn refused(name: Option<&str>, message: &str, values: &RefusalValues) -> zbus::Error {
     use zbus::message::Message;
     let Some(name) = name else { return zbus::Error::Failure(message.to_owned()) };
-    let call = Message::method_call("/io/github/kartas39/K1Drive/Accounts", "Refused").unwrap().build(&()).unwrap();
-    let reply = Message::error(&call.header(), name).unwrap();
+    let call = Message::method_call("/io/github/kartas39/K1Drive/Accounts", "Refused").build(&()).unwrap();
+    let reply = Message::error(&call.header(), name);
     let reply = match (message.is_empty(), values.is_empty()) {
         (true, true) => reply.build(&()).unwrap(),
         (false, true) => reply.build(&(message,)).unwrap(),

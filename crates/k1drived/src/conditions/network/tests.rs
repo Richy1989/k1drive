@@ -28,9 +28,7 @@ async fn coming_back_online_asks_for_a_cycle_once() {
     let server = bus
         .builder()
         .name("org.freedesktop.NetworkManager")
-        .unwrap()
         .serve_at("/org/freedesktop/NetworkManager", FakeNetworkManager { state: 20 })
-        .unwrap()
         .build()
         .await
         .unwrap();

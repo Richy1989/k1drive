@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use tokio::task::JoinHandle;
-use zbus::zvariant::ObjectPath;
+use zbus::ObjectPath;
 use zbus::{interface, Connection};
 
 use crate::account::{AccountService, UserCode};

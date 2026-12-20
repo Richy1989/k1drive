@@ -3,16 +3,16 @@
 
 use std::collections::HashMap;
 
-use zbus::zvariant::OwnedValue;
+use zbus::OwnedVariant;
 
 /// The `a{sv}` of `GetAll`, or of one `PropertiesChanged`.
-pub type Properties = HashMap<String, OwnedValue>;
+pub type Properties = HashMap<String, OwnedVariant>;
 
 /// Writes the value of `key` into `field` when the map has it and it is of `field`'s type; a value
 /// of another type is left out, as the Qt window's reads left it.
 pub fn take<T>(properties: &Properties, key: &str, field: &mut T)
 where
-    T: TryFrom<OwnedValue>,
+    T: TryFrom<OwnedVariant>,
 {
     if let Some(value) = get(properties, key) {
         *field = value;
@@ -22,7 +22,7 @@ where
 /// The value of `key` when the map has it and it is of type `T`.
 pub fn get<T>(properties: &Properties, key: &str) -> Option<T>
 where
-    T: TryFrom<OwnedValue>,
+    T: TryFrom<OwnedVariant>,
 {
     let value = properties.get(key)?.try_clone().ok()?;
     T::try_from(value).ok()

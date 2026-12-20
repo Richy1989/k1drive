@@ -1,7 +1,7 @@
 use k1drive_dbus::overall::{Reason, State};
 use k1drive_dbus::rows::Transfer;
 use k1drive_text::CloudService;
-use zbus::zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 use super::*;
 use crate::account_record::{AccountRecord, READ_WRITE};

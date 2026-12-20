@@ -16,7 +16,7 @@ use k1drive_dbus::{error_name, ACCOUNTS_INTERFACE_NAME, ACCOUNTS_PATH, ACCOUNT_I
 use k1drived::config::Paths;
 use k1drived::cloud_service::ServiceEndpoints;
 use k1drived::account::testing::SecretMemoryStore;
-use zbus::zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 const ACCOUNTS_XML: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../dbus/io.github.kartas39.K1Drive.Accounts.xml"));
 const FILES_XML: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../dbus/io.github.kartas39.K1Drive.Files.xml"));
@@ -73,7 +73,7 @@ impl Daemon {
 #[track_caller]
 fn refusal<T: std::fmt::Debug>(result: zbus::Result<T>) -> String {
     let error = result.expect_err("this call was supposed to be refused");
-    error_name(&error).unwrap_or_else(|| panic!("not a D-Bus method error: {error}")).to_owned()
+    error_name(&error).unwrap_or_else(|| panic!("not a D-Bus method error: {error}")).to_string()
 }
 
 /// Design test 8: an account added and `Remove`, the ordered `List`, the `ObjectManager`'s
@@ -84,9 +84,7 @@ async fn accounts_are_added_listed_announced_and_removed() {
     let d = Daemon::start().await;
     let objects = zbus::fdo::ObjectManagerProxy::builder(&d.client)
         .destination(k1drive_dbus::SERVICE_NAME)
-        .unwrap()
         .path(ACCOUNTS_PATH)
-        .unwrap()
         .build()
         .await
         .unwrap();
@@ -94,9 +92,7 @@ async fn accounts_are_added_listed_announced_and_removed() {
     let mut removed = objects.receive_interfaces_removed().await.unwrap();
     let properties = zbus::fdo::PropertiesProxy::builder(&d.client)
         .destination(k1drive_dbus::SERVICE_NAME)
-        .unwrap()
         .path(ACCOUNTS_PATH)
-        .unwrap()
         .build()
         .await
         .unwrap();
@@ -172,9 +168,7 @@ async fn the_hold_settings_are_one_pair_for_every_account() {
 
     let properties = zbus::fdo::PropertiesProxy::builder(&d.client)
         .destination(k1drive_dbus::SERVICE_NAME)
-        .unwrap()
         .path(ACCOUNTS_PATH)
-        .unwrap()
         .build()
         .await
         .unwrap();
@@ -217,14 +211,12 @@ async fn the_proxy_is_one_setting_for_every_account() {
     assert_eq!(shown().await, ("system".into(), String::new(), String::new()));
     assert_eq!(resolver.setting(), ProxySetting::System);
     let refused = d.manager.set_proxy("manual").await.unwrap_err();
-    assert_eq!(error_name(&refused), Some("org.freedesktop.DBus.Error.InvalidArgs"));
+    assert_eq!(error_name(&refused).as_deref(), Some("org.freedesktop.DBus.Error.InvalidArgs"));
     assert!(refused.to_string().contains("no proxy address is kept; give one, such as http://proxy.example:3128"), "{refused}");
 
     let properties = zbus::fdo::PropertiesProxy::builder(&d.client)
         .destination(k1drive_dbus::SERVICE_NAME)
-        .unwrap()
         .path(ACCOUNTS_PATH)
-        .unwrap()
         .build()
         .await
         .unwrap();
@@ -257,7 +249,7 @@ async fn the_proxy_is_one_setting_for_every_account() {
         ((given, "ann", ""), "give the proxy's password"),
     ] {
         let refused = d.manager.set_manual_proxy(proxy, user, password).await.unwrap_err();
-        assert_eq!(error_name(&refused), Some("org.freedesktop.DBus.Error.InvalidArgs"));
+        assert_eq!(error_name(&refused).as_deref(), Some("org.freedesktop.DBus.Error.InvalidArgs"));
         assert!(refused.to_string().contains(reason) && !refused.to_string().contains("pa55w0rd"), "{refused}");
     }
     let refused = d.manager.set_proxy(given).await.unwrap_err();
@@ -265,7 +257,7 @@ async fn the_proxy_is_one_setting_for_every_account() {
     // A secret store that cannot keep the password: refused, and nothing changed.
     d.secret_store.set_locked(true);
     let refused = d.manager.set_manual_proxy(given, "ann", "pa55w0rd").await.unwrap_err();
-    assert_eq!(error_name(&refused), Some("org.freedesktop.DBus.Error.Failed"));
+    assert_eq!(error_name(&refused).as_deref(), Some("org.freedesktop.DBus.Error.Failed"));
     assert!(refused.to_string().contains("cannot keep the proxy's password in the secret store") && !refused.to_string().contains("pa55w0rd"), "{refused}");
     d.secret_store.set_locked(false);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), text, "a refusal changes nothing");
@@ -294,7 +286,7 @@ async fn the_proxy_is_one_setting_for_every_account() {
         let refused = d.manager.set_manual_proxy(given, "ann", "n3wpa55").await;
         std::fs::set_permissions(d.config.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
         let refused = refused.unwrap_err();
-        assert_eq!(error_name(&refused), Some("org.freedesktop.DBus.Error.Failed"), "{refused}");
+        assert_eq!(error_name(&refused).as_deref(), Some("org.freedesktop.DBus.Error.Failed"), "{refused}");
         assert!(!refused.to_string().contains("n3wpa55"), "{refused}");
         assert_eq!((d.secret_store.current(&slot).as_deref(), d.secret_store.count()), (Some("pa55w0rd"), 1));
     }
@@ -374,12 +366,10 @@ async fn a_newer_release_is_said_and_announced() {
     let rule = zbus::MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .interface("org.freedesktop.DBus.Properties")
-        .unwrap()
         .member("PropertiesChanged")
-        .unwrap()
         .path(ACCOUNTS_PATH)
-        .unwrap()
-        .build();
+        .build()
+        .unwrap();
     let mut changed = zbus::MessageStream::for_match_rule(rule, &client, None).await.unwrap();
     let _daemon = start_daemon_with(&bus, config.path(), options).await;
     loop {
@@ -448,7 +438,7 @@ impl k1drived::daemon::manager::Bus for FailingExports {
     async fn export(
         &self,
         connection: &zbus::Connection,
-        path: &zbus::zvariant::ObjectPath<'_>,
+        path: &zbus::ObjectPath<'_>,
         account: Arc<k1drived::account::AccountService>,
         sync: Arc<k1drived::account_folder::SyncService>,
     ) -> zbus::Result<Vec<tokio::task::JoinHandle<()>>> {
@@ -464,11 +454,11 @@ impl k1drived::daemon::manager::Bus for FailingExports {
         Ok(signals)
     }
 
-    async fn unexport(&self, connection: &zbus::Connection, path: &zbus::zvariant::ObjectPath<'_>, partly: bool) -> zbus::Result<()> {
+    async fn unexport(&self, connection: &zbus::Connection, path: &zbus::ObjectPath<'_>, partly: bool) -> zbus::Result<()> {
         k1drived::dbus::export::OnBus.unexport(connection, path, partly).await
     }
 
-    async fn sign_in_finished(&self, connection: &zbus::Connection, sign_in: u32, outcome: &str, message: &str, account: &zbus::zvariant::ObjectPath<'_>, listed: bool) -> zbus::Result<()> {
+    async fn sign_in_finished(&self, connection: &zbus::Connection, sign_in: u32, outcome: &str, message: &str, account: &zbus::ObjectPath<'_>, listed: bool) -> zbus::Result<()> {
         k1drived::dbus::export::OnBus.sign_in_finished(connection, sign_in, outcome, message, account, listed).await
     }
 }
@@ -508,7 +498,7 @@ async fn an_add_that_cannot_be_put_on_the_bus_leaves_nothing_behind() {
 
     exports.failing.store(false, std::sync::atomic::Ordering::SeqCst);
     let path = daemon.manager.add("Personal", &daemon.connection).await.expect("the label is free, and the account's object path too").path.clone();
-    let account = AccountProxy::builder(&client).path(path.clone()).unwrap().build().await.unwrap();
+    let account = AccountProxy::builder(&client).path(path.clone()).build().await.unwrap();
     assert_eq!(account.label().await.unwrap(), "Personal");
 }
 
@@ -534,18 +524,18 @@ impl k1drived::daemon::manager::Bus for HeldServe {
     async fn export(
         &self,
         connection: &zbus::Connection,
-        path: &zbus::zvariant::ObjectPath<'_>,
+        path: &zbus::ObjectPath<'_>,
         account: Arc<k1drived::account::AccountService>,
         sync: Arc<k1drived::account_folder::SyncService>,
     ) -> zbus::Result<Vec<tokio::task::JoinHandle<()>>> {
         k1drived::dbus::export::OnBus.export(connection, path, account, sync).await
     }
 
-    async fn unexport(&self, connection: &zbus::Connection, path: &zbus::zvariant::ObjectPath<'_>, partly: bool) -> zbus::Result<()> {
+    async fn unexport(&self, connection: &zbus::Connection, path: &zbus::ObjectPath<'_>, partly: bool) -> zbus::Result<()> {
         k1drived::dbus::export::OnBus.unexport(connection, path, partly).await
     }
 
-    async fn sign_in_finished(&self, connection: &zbus::Connection, sign_in: u32, outcome: &str, message: &str, account: &zbus::zvariant::ObjectPath<'_>, listed: bool) -> zbus::Result<()> {
+    async fn sign_in_finished(&self, connection: &zbus::Connection, sign_in: u32, outcome: &str, message: &str, account: &zbus::ObjectPath<'_>, listed: bool) -> zbus::Result<()> {
         k1drived::dbus::export::OnBus.sign_in_finished(connection, sign_in, outcome, message, account, listed).await
     }
 }
@@ -559,7 +549,7 @@ impl k1drived::daemon::manager::Bus for HeldServe {
 /// test's call comes long after the connection is made, so a server started any time before
 /// `Bus::serve` would pass it too. That stronger order rests on zbus: a connection built
 /// with an interface (`Builder::serve_at`) has its object server subscribed before `build`
-/// starts the socket's reader (zbus 5.19, `connection/builder.rs`).
+/// starts the socket's reader (zbus 6.8, `connection/builder.rs`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_call_that_reaches_the_daemon_before_its_objects_is_answered() {
     let config = tempfile::tempdir().unwrap();
@@ -590,7 +580,7 @@ async fn a_call_that_reaches_the_daemon_before_its_objects_is_answered() {
             .expect("a call sent before the daemon's objects are exported is answered");
         // A call for what is not there yet: refused in a reply, not dropped.
         let refused = client.call_method(Some(daemon.as_str()), ACCOUNTS_PATH, Some(ACCOUNTS_INTERFACE_NAME), "List", &()).await;
-        assert!(matches!(refused, Err(zbus::Error::MethodError(..))), "{refused:?}");
+        assert!(refused.as_ref().is_err_and(|error| k1drive_dbus::error_name(error).is_some()), "{refused:?}");
         held.release.notify_one();
     };
     let (_daemon, ()) = tokio::join!(start_daemon_with(&bus, config.path(), options), early);

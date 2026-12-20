@@ -9,7 +9,7 @@ use k1drive_dbus::overall::{Reason, State};
 use k1drive_dbus::rows::{Conflict, Event, Freed, KeptBackFiles, KeptBackReason, RemovalsToConfirm, SharedFolder, Transfer};
 use k1drive_reason::{Group, Reason as UploadReason};
 use k1drive_text::CloudService;
-use zbus::zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 use crate::account_connection::{AccountCall, AccountEvent, CallError, RemovalsAnswer, UnsentPurpose, ACTIVITY_ROWS, SYNC_INTERFACES};
 use crate::app_registration::{self, AppRegistration};

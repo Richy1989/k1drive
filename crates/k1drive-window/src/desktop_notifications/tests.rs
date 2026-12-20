@@ -42,7 +42,7 @@ impl FakeServer {
         summary: String,
         body: String,
         actions: Vec<String>,
-        _hints: HashMap<String, zbus::zvariant::OwnedValue>,
+        _hints: HashMap<String, zbus::OwnedVariant>,
         _expire_timeout: i32,
     ) -> u32 {
         NOTIFIED.lock().unwrap().push((summary, body, actions));
@@ -59,7 +59,7 @@ impl FakeServer {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_notice_goes_out_and_its_click_comes_back_with_the_token() {
     let bus = k1drive_dbus::testing::TestBus::start();
-    let server = bus.builder().serve_at(SERVER_PATH, FakeServer).unwrap().name(SERVER).unwrap().build().await.unwrap();
+    let server = bus.builder().serve_at(SERVER_PATH, FakeServer).name(SERVER).build().await.unwrap();
     let notifications = DesktopNotifications::start(bus.connect().await, &tokio::runtime::Handle::current(), clicked);
     let notice = Notice { title: "Download failed".into(), text: "a<b.txt could not be downloaded.".into(), show_path: "/o/a<b.txt".into(), ..Notice::default() };
     notifications.send(notice.clone());
@@ -108,7 +108,7 @@ impl QuestionServer {
         summary: String,
         _body: String,
         _actions: Vec<String>,
-        _hints: HashMap<String, zbus::zvariant::OwnedValue>,
+        _hints: HashMap<String, zbus::OwnedVariant>,
         expire_timeout: i32,
     ) -> u32 {
         self.told.lock().unwrap().push(format!("{summary}, in the place of {replaces_id}, for {expire_timeout}"));
@@ -137,7 +137,7 @@ async fn a_question_is_one_notice_until_it_is_closed() {
     let bus = k1drive_dbus::testing::TestBus::start();
     let server = QuestionServer::default();
     let told = server.told.clone();
-    let _server = bus.builder().serve_at(SERVER_PATH, server).unwrap().name(SERVER).unwrap().build().await.unwrap();
+    let _server = bus.builder().serve_at(SERVER_PATH, server).name(SERVER).build().await.unwrap();
     let notifications = DesktopNotifications::start(bus.connect().await, &tokio::runtime::Handle::current(), |_| {});
     let account = OwnedObjectPath::try_from("/io/github/kartas39/K1Drive/Accounts/aaaaaaaaaaaa").unwrap();
     let trips = |title: &str| Notice { title: title.into(), account: Some(account.clone()), shared_folder: "/o/Trips".into(), ..Notice::default() };

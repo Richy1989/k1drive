@@ -12,7 +12,7 @@
 
 use std::fmt;
 
-use zbus::zvariant::{DeserializeDict, SerializeDict, Type};
+use zbus::{DeserializeDict, SerializeDict, Type};
 
 use crate::error_name;
 
@@ -21,7 +21,7 @@ use crate::error_name;
 /// none has the message alone, so that `gdbus`, which reads the message only from a body of
 /// one string, shows it (`docs/design/desktop.md` §2.4).
 #[derive(Debug, Clone, Default, PartialEq, Eq, SerializeDict, DeserializeDict, Type)]
-#[zvariant(signature = "a{sv}")]
+#[zbus(signature = "a{sv}")]
 pub struct RefusalValues {
     /// The path the refusal is about, as the call named it: the file a pin keeps
     /// (`NotAllowed`), the file with a change not uploaded (`NotUploaded`), the path in no
@@ -213,18 +213,10 @@ impl Refusal {
     }
 
     /// The refusal a failed call or a failed read of a property carries, if it carries a
-    /// name ([`error_name`], or the name of the bus's own error a property read comes back
-    /// as): an error that is no reply of the daemon's (the connection, a timeout zbus made
-    /// itself) has none.
+    /// name ([`error_name`]): an error that is no reply of the daemon's (the connection, a
+    /// timeout zbus made itself) has none.
     pub fn from_error(error: &zbus::Error) -> Option<Self> {
-        use zbus::DBusError;
-        match error {
-            zbus::Error::FDO(inner) => match inner.as_ref() {
-                zbus::fdo::Error::ZBus(error) => Self::from_error(error),
-                named => Some(Self::parse(named.name().as_str())),
-            },
-            other => error_name(other).map(Self::parse),
-        }
+        error_name(error).map(|name| Self::parse(&name))
     }
 
     /// Whether `error` says that the object called is not there ([`Refusal::is_gone`]): an

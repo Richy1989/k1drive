@@ -1,7 +1,7 @@
 use k1drive_dbus::overall::Reason;
 use k1drive_dbus::rows::{Event, KeptBackReason};
 use k1drive_text::CloudService;
-use zbus::zvariant::{OwnedObjectPath, Value};
+use zbus::{OwnedObjectPath, Variant};
 
 use super::*;
 use crate::account_list::AccountList;
@@ -15,7 +15,7 @@ const NOW: i64 = 1_765_000_000;
 fn list(reason: Reason) -> AccountList {
     let mut list = AccountList::new(String::new(), "1", "c");
     let path = OwnedObjectPath::try_from(PATH).unwrap();
-    list.apply_daemon(DaemonEvent::Fetched(Ok(of([("List", Value::from(vec![path]))]))));
+    list.apply_daemon(DaemonEvent::Fetched(Ok(of([("List", Variant::from(vec![path]))]))));
     let record = list.record_mut(PATH).unwrap();
     record.account_available = true;
     record.sync_available = true;

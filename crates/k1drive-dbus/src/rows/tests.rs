@@ -1,14 +1,14 @@
-use zbus::zvariant::{OwnedValue, Type, Value};
+use zbus::{OwnedVariant, Type, Variant};
 
 use super::*;
 
 /// What a reply with `body` reads as: a row type is read from what the daemon sends, which
 /// is a tuple of the same fields.
-fn read<T>(body: &(impl serde::Serialize + zbus::zvariant::DynamicType)) -> T
+fn read<T>(body: &(impl serde::Serialize + zbus::DynamicType)) -> T
 where
     T: for<'d> serde::Deserialize<'d> + Type,
 {
-    let message = zbus::message::Message::method_call("/io/github/kartas39/K1Drive/Accounts", "Ping").unwrap().build(body).unwrap();
+    let message = zbus::message::Message::method_call("/io/github/kartas39/K1Drive/Accounts", "Ping").build(body).unwrap();
     message.body().deserialize().unwrap()
 }
 
@@ -23,7 +23,7 @@ fn a_row_is_read_from_the_structure_the_xml_gives() {
         let path = format!("{}/../../dbus/io.github.kartas39.K1Drive.{interface}.xml", env!("CARGO_MANIFEST_DIR"));
         std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
     };
-    let array_of = |signature: &zbus::zvariant::Signature| format!("type=\"a{signature}\"");
+    let array_of = |signature: &zbus::Signature| format!("type=\"a{signature}\"");
     assert!(xml("UploadQueue").contains(&array_of(Change::SIGNATURE)), "{}", Change::SIGNATURE);
     assert!(xml("UploadQueue").contains(&array_of(KeptBackReason::SIGNATURE)), "{}", KeptBackReason::SIGNATURE);
     assert!(xml("UploadQueue").contains(&array_of(KeptBack::SIGNATURE)), "{}", KeptBack::SIGNATURE);
@@ -53,7 +53,7 @@ fn a_row_is_read_from_the_structure_the_xml_gives() {
     assert_eq!(breakdown, SpaceBreakdown { usage, entries: vec![SpaceEntry { parent: 0, name: s("a"), kind: s(SPACE_DIRECTORY), items: 0, usage }] });
 
     // A property comes as a value.
-    let value = OwnedValue::try_from(Value::from(vec![(9u64, "/f/a", 1u64, 2u64)])).unwrap();
+    let value = OwnedVariant::try_from(Variant::from(vec![(9u64, "/f/a", 1u64, 2u64)])).unwrap();
     let transfers = Vec::<Transfer>::try_from(value).unwrap();
     assert_eq!(transfers, [Transfer { id: 9, path: s("/f/a"), done: 1, total: 2 }]);
 }

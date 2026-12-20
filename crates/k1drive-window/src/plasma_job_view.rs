@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use zbus::zvariant::{OwnedObjectPath, Value};
+use zbus::{OwnedObjectPath, Variant};
 
 use crate::transfer_jobs::JobCommand;
 
@@ -17,27 +17,27 @@ const KILLED: u32 = 1;
 const USER_DEFINED: u32 = 100;
 
 /// The fields of an `update` for `command`.
-pub fn fields(command: &JobCommand) -> HashMap<&'static str, Value<'static>> {
-    let mut fields: HashMap<&'static str, Value<'static>> = HashMap::new();
+pub fn fields(command: &JobCommand) -> HashMap<&'static str, Variant<'static>> {
+    let mut fields: HashMap<&'static str, Variant<'static>> = HashMap::new();
     match command {
         JobCommand::Start { title, label, value, .. } => {
-            fields.insert("title", Value::from(title.clone()));
-            fields.insert("descriptionLabel1", Value::from(label.clone()));
-            fields.insert("descriptionValue1", Value::from(value.clone()));
+            fields.insert("title", Variant::from(title.clone()));
+            fields.insert("descriptionLabel1", Variant::from(label.clone()));
+            fields.insert("descriptionValue1", Variant::from(value.clone()));
         }
         JobCommand::Describe { label, value, .. } => {
-            fields.insert("descriptionLabel1", Value::from(label.clone()));
-            fields.insert("descriptionValue1", Value::from(value.clone()));
+            fields.insert("descriptionLabel1", Variant::from(label.clone()));
+            fields.insert("descriptionValue1", Variant::from(value.clone()));
         }
         JobCommand::Progress { done, total, speed, .. } => {
-            fields.insert("processedBytes", Value::from(*done));
+            fields.insert("processedBytes", Variant::from(*done));
             if let Some(total) = total {
-                fields.insert("totalBytes", Value::from(*total));
+                fields.insert("totalBytes", Variant::from(*total));
                 let percent = done.saturating_mul(100).checked_div(*total).unwrap_or(0).min(100);
-                fields.insert("percent", Value::from(percent as u32));
+                fields.insert("percent", Variant::from(percent as u32));
             }
             if let Some(speed) = speed {
-                fields.insert("speed", Value::from(*speed));
+                fields.insert("speed", Variant::from(*speed));
             }
         }
         JobCommand::Finish { .. } | JobCommand::Kill { .. } => {}
@@ -66,7 +66,7 @@ impl PlasmaJobView {
                     | JobCommand::Kill { id } => *id,
                 };
                 if matches!(command, JobCommand::Start { .. }) {
-                    let hints: HashMap<&str, Value<'_>> = HashMap::new();
+                    let hints: HashMap<&str, Variant<'_>> = HashMap::new();
                     let view = connection
                         .call_method(Some(SERVER), SERVER_PATH, Some(SERVER_INTERFACE), "requestView", &("io.github.kartas39.K1Drive", 0i32, hints))
                         .await
@@ -83,11 +83,11 @@ impl PlasmaJobView {
                             Some(text) => (USER_DEFINED, text.as_str()),
                             None => (0, ""),
                         };
-                        let hints: HashMap<&str, Value<'_>> = HashMap::new();
+                        let hints: HashMap<&str, Variant<'_>> = HashMap::new();
                         connection.call_method(Some(SERVER), &view, Some(VIEW_INTERFACE), "terminate", &(code, text, hints)).await
                     }
                     JobCommand::Kill { .. } => {
-                        let hints: HashMap<&str, Value<'_>> = HashMap::new();
+                        let hints: HashMap<&str, Variant<'_>> = HashMap::new();
                         connection.call_method(Some(SERVER), &view, Some(VIEW_INTERFACE), "terminate", &(KILLED, "", hints)).await
                     }
                     command => connection.call_method(Some(SERVER), &view, Some(VIEW_INTERFACE), "update", &(fields(command),)).await,

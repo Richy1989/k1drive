@@ -6,7 +6,7 @@ use k1drive_text::CloudService;
 use k1drivectl::text::accounts::AccountRow;
 use k1drivectl::text::status::{AccountStatus, FolderStatus, LocalScan};
 use k1drivectl::text::transfers::{QueueTotals, TransferSummary};
-use zbus::zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 use crate::daemon::Daemon;
 

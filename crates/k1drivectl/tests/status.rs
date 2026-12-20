@@ -74,11 +74,8 @@ async fn a_property_the_daemon_does_not_have_is_known_as_such() {
         for cache in [zbus::proxy::CacheProperties::Lazily, zbus::proxy::CacheProperties::No] {
             let proxy = zbus::proxy::Builder::<zbus::Proxy>::new(&client)
                 .destination(k1drive_dbus::SERVICE_NAME)
-                .unwrap()
                 .path(path.clone())
-                .unwrap()
                 .interface(interface)
-                .unwrap()
                 .cache_properties(cache)
                 .build()
                 .await

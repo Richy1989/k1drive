@@ -67,7 +67,7 @@ impl View {
             }
             None => String::new(),
         };
-        let index_of = |path: &zbus::zvariant::OwnedObjectPath| list.records().iter().position(|other| &other.path == path);
+        let index_of = |path: &zbus::OwnedObjectPath| list.records().iter().position(|other| &other.path == path);
         let current_index = record.and_then(|record| index_of(&record.path));
         let dialog_index = app.dialog.as_ref().and_then(|dialog| dialog.account.as_ref()).and_then(index_of);
         // The service of the account the dialog that asks how it syncs adds.

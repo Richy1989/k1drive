@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use i_slint_backend_testing::ElementHandle;
 use slint::ComponentHandle;
-use zbus::zvariant::{OwnedObjectPath, Value};
+use zbus::{OwnedObjectPath, Variant};
 
 use k1drive_dbus::overall::{Reason, State};
 use k1drive_text::CloudService;
@@ -88,7 +88,7 @@ fn one_account() -> App {
     let mut list = AccountList::new(String::new(), "1", "c");
     let paths = vec![OwnedObjectPath::try_from(PATH).unwrap()];
     list.apply_daemon(DaemonEvent::OwnerChanged(true));
-    list.apply_daemon(DaemonEvent::Fetched(Ok(of([("List", Value::from(paths))]))));
+    list.apply_daemon(DaemonEvent::Fetched(Ok(of([("List", Variant::from(paths))]))));
     let record = list.record_mut(PATH).unwrap();
     record.account_available = true;
     record.sync_available = true;
@@ -107,7 +107,7 @@ fn one_account() -> App {
 fn two_accounts() -> App {
     let mut app = one_account();
     let paths = vec![OwnedObjectPath::try_from(PATH).unwrap(), OwnedObjectPath::try_from(SECOND).unwrap()];
-    app.list.apply_daemon(DaemonEvent::Fetched(Ok(of([("List", Value::from(paths))]))));
+    app.list.apply_daemon(DaemonEvent::Fetched(Ok(of([("List", Variant::from(paths))]))));
     let first = app.list.record_mut(PATH).unwrap();
     first.account.quota_used = 412 << 30;
     first.account.quota_total = 1 << 40;
@@ -238,7 +238,7 @@ fn the_manual_proxy_fields_come_with_manual() {
 #[test]
 fn with_no_account_the_page_that_adds_one_signs_in() {
     let mut list = AccountList::new(String::new(), "1", "c");
-    list.apply_daemon(DaemonEvent::Fetched(Ok(of([("List", Value::from(Vec::<OwnedObjectPath>::new()))]))));
+    list.apply_daemon(DaemonEvent::Fetched(Ok(of([("List", Variant::from(Vec::<OwnedObjectPath>::new()))]))));
     let mut app = App::new(list, DesktopSettings::default(), "/home/u".into());
     app.show_page("signIn");
     let (window, recorder) = show(&app);
@@ -1019,7 +1019,7 @@ fn a_folder_refused_is_said_in_a_message_that_offers_another() {
     use crate::app::{Command, Message};
     use crate::daemon_connection::Event;
     use k1drive_dbus::RefusalValues;
-    let path = || zbus::zvariant::OwnedObjectPath::try_from(PATH).unwrap();
+    let path = || zbus::OwnedObjectPath::try_from(PATH).unwrap();
     let refused = |name: &str, why: Option<&str>| CallError {
         name: format!("{}.{name}", k1drive_dbus::ERROR_PREFIX),
         message: "the service's own words".into(),

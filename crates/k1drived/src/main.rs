@@ -81,7 +81,7 @@ async fn run() -> anyhow::Result<std::convert::Infallible> {
     // the connection would drop the bus name and every object with it.
     // A stop before the daemon is up has nothing in flight to wait for.
     let daemon = tokio::select! {
-        daemon = k1drived::daemon::startup::start(zbus::connection::Builder::session()?, paths, options) => daemon?,
+        daemon = k1drived::daemon::startup::start(zbus::connection::Builder::session(), paths, options) => daemon?,
         _ = signals.next() => {
             tracing::info!("stopped before the daemon was up");
             std::process::exit(0)

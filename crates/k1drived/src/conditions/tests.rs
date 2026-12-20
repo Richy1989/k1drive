@@ -76,14 +76,12 @@ async fn wait_for(told: &Mutex<Vec<Conditions>>, wanted: Conditions) {
 #[tokio::test]
 async fn the_sources_are_read_and_followed() {
     let bus = TestBus::start();
-    let nm = bus.builder().name("org.freedesktop.NetworkManager").unwrap().serve_at(NETWORK.path, FakeNetworkManager { metered: 4 }).unwrap().build().await.unwrap();
-    let upower = bus.builder().name("org.freedesktop.UPower").unwrap().serve_at(BATTERY.path, FakeUPower { on_battery: true }).unwrap().build().await.unwrap();
+    let nm = bus.builder().name("org.freedesktop.NetworkManager").serve_at(NETWORK.path, FakeNetworkManager { metered: 4 }).build().await.unwrap();
+    let upower = bus.builder().name("org.freedesktop.UPower").serve_at(BATTERY.path, FakeUPower { on_battery: true }).build().await.unwrap();
     let profiles = bus
         .builder()
         .name("org.freedesktop.UPower.PowerProfiles")
-        .unwrap()
         .serve_at(PROFILES.path, FakeProfiles { profile: "balanced".into() })
-        .unwrap()
         .build()
         .await
         .unwrap();
@@ -122,9 +120,7 @@ async fn the_older_power_profiles_name_is_read_when_it_is_the_one_present() {
     let _old = bus
         .builder()
         .name("net.hadess.PowerProfiles")
-        .unwrap()
         .serve_at(PROFILES_OLD.path, FakeOldProfiles { profile: "power-saver".into() })
-        .unwrap()
         .build()
         .await
         .unwrap();

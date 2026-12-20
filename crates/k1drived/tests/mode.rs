@@ -162,7 +162,6 @@ async fn signed_in_with(allowed: &[&str], code: &str, wide: bool) -> Setup {
     let id = path.as_str().rsplit('/').next().unwrap().to_owned();
     let account = AccountProxy::builder(&client)
         .path(path.clone())
-        .unwrap()
         .cache_properties(zbus::proxy::CacheProperties::No)
         .build()
         .await
@@ -203,7 +202,7 @@ async fn an_account_whose_drive_is_not_listed_is_read_write_once_its_sign_in_gra
     #[cfg(feature = "dev-tools")]
     {
         let refused = s.export.read_write().await.unwrap_err();
-        assert_eq!(error_name(&refused), Some("io.github.kartas39.K1Drive.Error.WritesNotAllowed"), "{refused:?}");
+        assert_eq!(error_name(&refused).as_deref(), Some("io.github.kartas39.K1Drive.Error.WritesNotAllowed"), "{refused:?}");
     }
     let url = s.account.set_mode("read-write", false).await.unwrap();
     let query: HashMap<String, String> = url::Url::parse(&url).unwrap().query_pairs().into_owned().collect();
@@ -224,7 +223,7 @@ async fn an_account_whose_drive_is_not_listed_is_read_write_once_its_sign_in_gra
     #[cfg(feature = "dev-tools")]
     {
         let refused = s.export.read_write().await.unwrap_err();
-        assert_eq!(error_name(&refused), Some("io.github.kartas39.K1Drive.Error.WritesNotAllowed"), "the list is about the token: {refused:?}");
+        assert_eq!(error_name(&refused).as_deref(), Some("io.github.kartas39.K1Drive.Error.WritesNotAllowed"), "the list is about the token: {refused:?}");
         assert!(refused.to_string().contains("write_test_drive_ids"), "{refused:?}");
     }
     s.account.refresh_info().await.unwrap();
@@ -232,7 +231,7 @@ async fn an_account_whose_drive_is_not_listed_is_read_write_once_its_sign_in_gra
     assert_eq!(s.account.last_error().await.unwrap(), "");
 
     let refused = s.account.set_mode("read-write-please", false).await.unwrap_err();
-    assert_eq!(error_name(&refused), Some("org.freedesktop.DBus.Error.InvalidArgs"), "{refused:?}");
+    assert_eq!(error_name(&refused).as_deref(), Some("org.freedesktop.DBus.Error.InvalidArgs"), "{refused:?}");
 }
 
 /// `SetModeWithDeviceCode`: a device code cannot be pinned to the account, so a sign-in with
@@ -343,7 +342,7 @@ async fn read_write_is_written_only_once_the_grant_arrives_and_read_only_is_a_su
     assert_eq!(s.service.tokens().access_token().await.unwrap(), "AT-RO", "the token that could write is gone");
     assert_eq!(refreshes(&s.server).await.last().unwrap(), "Files.Read User.Read offline_access");
     let refused = s.export.read_write().await.unwrap_err();
-    assert_eq!(error_name(&refused), Some("io.github.kartas39.K1Drive.Error.ModeNotGranted"), "{refused:?}");
+    assert_eq!(error_name(&refused).as_deref(), Some("io.github.kartas39.K1Drive.Error.ModeNotGranted"), "{refused:?}");
     assert_eq!(s.account.state().await.unwrap(), "signed-in");
 }
 
@@ -415,7 +414,7 @@ async fn a_switch_of_an_account_with_no_recorded_drive_learns_it_or_is_refused_b
     s.server.reset().await;
     let config_before = std::fs::read_to_string(s.config().file()).unwrap();
     let refused = s.account.set_mode("read-write", false).await.unwrap_err();
-    assert_eq!(error_name(&refused), Some("io.github.kartas39.K1Drive.Error.Failed"), "{refused:?}");
+    assert_eq!(error_name(&refused).as_deref(), Some("io.github.kartas39.K1Drive.Error.Failed"), "{refused:?}");
     assert!(refused.to_string().contains(&drive_not_known(CloudService::OneDrive)), "{refused:?}");
     assert!(!refused.to_string().contains("different Microsoft account"), "{refused:?}");
     assert_eq!(std::fs::read_to_string(s.config().file()).unwrap(), config_before);
@@ -760,9 +759,9 @@ async fn a_read_only_request_answered_with_write_access_stays_read_only() {
     wait_for_error(&s.account, "account.live.com/consent/Manage").await;
     assert_eq!(s.account.mode().await.unwrap(), "read-only");
     let refused = s.export.read_write().await.unwrap_err();
-    assert_eq!(error_name(&refused), Some("io.github.kartas39.K1Drive.Error.WritesNotAllowed"), "{refused:?}");
+    assert_eq!(error_name(&refused).as_deref(), Some("io.github.kartas39.K1Drive.Error.WritesNotAllowed"), "{refused:?}");
     let refused = s.export.read_only().await.unwrap_err();
-    assert_eq!(error_name(&refused), Some("io.github.kartas39.K1Drive.Error.Failed"), "never a token that can write: {refused:?}");
+    assert_eq!(error_name(&refused).as_deref(), Some("io.github.kartas39.K1Drive.Error.Failed"), "never a token that can write: {refused:?}");
     s.service.tokens().invalidate().await;
     assert_eq!(s.service.tokens().access_token().await.unwrap(), "AT-WIDE", "used to read");
     assert_eq!(refreshes(&s.server).await.last().unwrap(), "Files.Read User.Read offline_access");
@@ -790,7 +789,7 @@ async fn a_token_reaching_another_drive_than_the_recorded_one_is_never_read_writ
         })
         .unwrap();
     let refused = s.export.read_write().await.unwrap_err();
-    assert_eq!(error_name(&refused), Some("io.github.kartas39.K1Drive.Error.WritesNotAllowed"), "{refused:?}");
+    assert_eq!(error_name(&refused).as_deref(), Some("io.github.kartas39.K1Drive.Error.WritesNotAllowed"), "{refused:?}");
     assert_eq!(s.account.mode().await.unwrap(), "read-only");
     // The drive the token reaches is named as the drive read gives it: a drive id, in lower case.
     assert!(s.account.last_error().await.unwrap().contains("reaches the OneDrive drive d1"));
@@ -820,7 +819,7 @@ async fn a_drive_taken_off_the_list_while_running_loses_the_token_export_only() 
     assert!(text.contains("write_test_drive_ids = [\"d1\"]"), "{text}");
     std::fs::write(s.config().file(), text.replace("write_test_drive_ids = [\"d1\"]", "write_test_drive_ids = []")).unwrap();
     let refused = s.export.read_write().await.unwrap_err();
-    assert_eq!(error_name(&refused), Some("io.github.kartas39.K1Drive.Error.WritesNotAllowed"), "{refused:?}");
+    assert_eq!(error_name(&refused).as_deref(), Some("io.github.kartas39.K1Drive.Error.WritesNotAllowed"), "{refused:?}");
     s.account.refresh_info().await.unwrap();
     assert_eq!(s.account.mode().await.unwrap(), "read-write");
     assert_eq!(s.account.last_error().await.unwrap(), "");
@@ -865,7 +864,7 @@ async fn a_read_write_account_signing_out_says_its_mode_with_its_state() {
     s.account.sign_out().await.unwrap();
     let signed_out = receive_carrying(&mut changes, "State", "signed-out".into()).await;
     assert_carried(&properties, &signed_out, &["State", "Mode"]).await;
-    assert_eq!(signed_out["Mode"], zbus::zvariant::Value::from("read-only").try_to_owned().unwrap());
+    assert_eq!(signed_out["Mode"], zbus::Variant::from("read-only").try_to_owned().unwrap());
 }
 
 /// The mode and the recorded drive come from one reading of `config.toml`,

@@ -1,5 +1,5 @@
 use slint::{Model, VecModel};
-use zbus::zvariant::{OwnedObjectPath, Value};
+use zbus::{OwnedObjectPath, Variant};
 
 use super::*;
 use crate::account_list::AccountList;
@@ -25,7 +25,7 @@ fn the_view_of_two_accounts_holds_both_and_which_is_shown() {
         .iter()
         .map(|path| OwnedObjectPath::try_from(*path).unwrap())
         .collect();
-    list.apply_daemon(DaemonEvent::Fetched(Ok(of([("List", Value::from(paths.clone()))]))));
+    list.apply_daemon(DaemonEvent::Fetched(Ok(of([("List", Variant::from(paths.clone()))]))));
     let mut app = App::new(list, DesktopSettings::default(), "/home/u".into());
     let view = View::of(&app, 0);
     assert_eq!(view.window.page, "status");

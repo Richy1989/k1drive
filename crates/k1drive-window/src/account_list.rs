@@ -5,7 +5,7 @@
 use k1drive_dbus::account_label::{self, LabelProblem, LABEL_MAX_CHARACTERS};
 use k1drive_dbus::version::short;
 use k1drive_text::CloudService;
-use zbus::zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 use crate::account_connection::AccountEvent;
 use crate::account_record::{AccountRecord, Effects};

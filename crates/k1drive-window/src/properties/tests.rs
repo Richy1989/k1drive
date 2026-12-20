@@ -1,9 +1,9 @@
 use super::*;
-use zbus::zvariant::Value;
+use zbus::Variant;
 
 #[test]
 fn a_present_value_of_the_type_is_taken() {
-    let properties = testing::of([("Label", Value::from("Work")), ("Count", Value::from(3u32))]);
+    let properties = testing::of([("Label", Variant::from("Work")), ("Count", Variant::from(3u32))]);
     let mut label = String::new();
     let mut count = 0u32;
     take(&properties, "Label", &mut label);
@@ -14,7 +14,7 @@ fn a_present_value_of_the_type_is_taken() {
 
 #[test]
 fn a_missing_value_or_one_of_another_type_leaves_the_field() {
-    let properties = testing::of([("Count", Value::from("three"))]);
+    let properties = testing::of([("Count", Variant::from("three"))]);
     let mut count = 7u32;
     let mut label = "kept".to_owned();
     take(&properties, "Count", &mut count);

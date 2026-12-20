@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use k1drive_dbus::overall::{Reason, State};
 use k1drive_dbus::rows::Conflict;
-use zbus::zvariant::{OwnedObjectPath, Value};
+use zbus::{OwnedObjectPath, Variant};
 
 use k1drive_text::CloudService;
 
@@ -21,7 +21,7 @@ fn path(text: &str) -> OwnedObjectPath {
 
 fn listed(paths: &[&str]) -> Message {
     let list: Vec<OwnedObjectPath> = paths.iter().map(|text| path(text)).collect();
-    Message::Bus(Event::Daemon(DaemonEvent::Fetched(Ok(of([("List", Value::from(list))])))))
+    Message::Bus(Event::Daemon(DaemonEvent::Fetched(Ok(of([("List", Variant::from(list))])))))
 }
 
 /// An app whose accounts answer, each with a folder that syncs.
@@ -716,7 +716,7 @@ fn space_reads_the_folder_again_when_the_quota_is_told() {
             path(FIRST),
             AccountEvent::Changed {
                 interface: k1drive_dbus::ACCOUNT_INTERFACE_NAME.into(),
-                properties: of([("QuotaUsed", Value::from(used)), ("QuotaTotal", Value::from(10_000_u64))]),
+                properties: of([("QuotaUsed", Variant::from(used)), ("QuotaTotal", Variant::from(10_000_u64))]),
                 invalidated: false,
             },
         ))
@@ -758,7 +758,7 @@ fn the_question_before_leaving_the_folder_reads_what_is_not_uploaded_again() {
     let now = Instant::now();
     let unsent = AccountCall::UnsentCount(UnsentPurpose::Prompt);
     let queue = || {
-        let properties = of([("PendingCount", Value::from(2u32))]);
+        let properties = of([("PendingCount", Variant::from(2u32))]);
         Message::Bus(Event::Account(path(FIRST), AccountEvent::Changed { interface: k1drive_dbus::UPLOAD_QUEUE_INTERFACE_NAME.into(), properties, invalidated: false }))
     };
     assert!(!calls(&app.message(queue(), now)).contains(&unsent));
@@ -816,7 +816,7 @@ fn rename_is_ready_for_another_name_that_breaks_no_rule() {
             path(SECOND),
             AccountEvent::Changed {
                 interface: k1drive_dbus::ACCOUNT_INTERFACE_NAME.into(),
-                properties: of([("Label", Value::from("Home"))]),
+                properties: of([("Label", Variant::from("Home"))]),
                 invalidated: false,
             },
         )),
@@ -854,7 +854,7 @@ fn the_windows_own_settings_are_kept() {
 }
 
 fn release_said(version: &str, page: &str) -> Message {
-    let newer = Value::from(zbus::zvariant::Structure::from((version, page)));
+    let newer = Variant::from(zbus::Structure::from((version, page)));
     let properties = of([("NewerRelease", newer)]);
     Message::Bus(Event::Daemon(DaemonEvent::Changed { properties, invalidated: false }))
 }
@@ -1051,7 +1051,7 @@ fn space_frees_up_the_whole_folder_as_status_does() {
     // Another folder takes the place of the one being freed: nothing is said of it.
     app.action(Action::OpenDialog("freeUp".into()), start);
     app.action(Action::AcceptDialog, start);
-    let moved = of([("Path", Value::from("/home/u/other"))]);
+    let moved = of([("Path", Variant::from("/home/u/other"))]);
     let commands = app.message(account(AccountEvent::Changed { interface: k1drive_dbus::FOLDER_INTERFACE_NAME.into(), properties: moved, invalidated: false }), start);
     let read = calls(&commands).into_iter().find_map(|call| match call {
         AccountCall::SpaceBreakdown { read, .. } => Some(read),
@@ -1069,23 +1069,23 @@ fn space_follows_the_changes_of_the_folder_while_it_is_shown() {
     let mut app = app(&[FIRST]);
     let start = Instant::now();
     let account = |event| Message::Bus(Event::Account(path(FIRST), event));
-    let changed = |name: &'static str, value: Value<'static>| {
+    let changed = |name: &'static str, value: Variant<'static>| {
         account(AccountEvent::Changed { interface: k1drive_dbus::FOLDER_INTERFACE_NAME.into(), properties: of([(name, value)]), invalidated: false })
     };
     let reads = |commands: &[Command]| calls(commands).iter().filter(|call| matches!(call, AccountCall::SpaceBreakdown { .. })).count();
-    assert_eq!(reads(&app.message(changed("LocalBytes", Value::from(1_u64)), start)), 0, "Status is shown");
+    assert_eq!(reads(&app.message(changed("LocalBytes", Variant::from(1_u64)), start)), 0, "Status is shown");
     app.action(Action::ShowPage("space".into()), start);
     let answered = |read| account(AccountEvent::SpaceRead { read, answer: Ok(Default::default()) });
     app.message(answered(1), start);
-    assert_eq!(reads(&app.message(changed("LocalBytes", Value::from(2_u64)), start)), 1);
-    assert_eq!(reads(&app.message(changed("LastChecked", Value::from(7_i64)), start)), 0, "one reading at a time");
+    assert_eq!(reads(&app.message(changed("LocalBytes", Variant::from(2_u64)), start)), 1);
+    assert_eq!(reads(&app.message(changed("LastChecked", Variant::from(7_i64)), start)), 0, "one reading at a time");
     assert_eq!(reads(&app.message(answered(2), start)), 1, "and one more for what came meanwhile");
     app.message(answered(3), start);
-    assert_eq!(reads(&app.message(changed("LastChecked", Value::from(8_i64)), start)), 1);
+    assert_eq!(reads(&app.message(changed("LastChecked", Variant::from(8_i64)), start)), 1);
     app.message(answered(4), start);
     let shared = |state: &str| {
         let folder = k1drive_dbus::rows::SharedFolder { path: "/home/me/OneDrive/Trips".into(), owner: "Ada".into(), access: "write".into(), state: state.into() };
-        changed("SharedFolders", Value::from(vec![folder]))
+        changed("SharedFolders", Variant::from(vec![folder]))
     };
     assert_eq!(reads(&app.message(shared("syncing"), start)), 1);
     app.message(answered(5), start);
@@ -1093,7 +1093,7 @@ fn space_follows_the_changes_of_the_folder_while_it_is_shown() {
 
     // Closed to the tray, the window reads nothing, and all of it once when it is back.
     assert_eq!(reads(&app.set_window_shown(false, start)), 0);
-    assert_eq!(reads(&app.message(changed("LocalBytes", Value::from(3_u64)), start)), 0);
+    assert_eq!(reads(&app.message(changed("LocalBytes", Variant::from(3_u64)), start)), 0);
     assert_eq!(reads(&app.set_window_shown(true, start)), 1);
 }
 

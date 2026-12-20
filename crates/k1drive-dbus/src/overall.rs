@@ -4,7 +4,7 @@
 //! icon, and decides nothing.
 
 use serde::{Deserialize, Serialize};
-use zbus::zvariant::{OwnedValue, Type, Value};
+use zbus::{OwnedVariant, Type, Variant};
 
 /// The state of an account as a whole: what a tray icon shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,7 +152,7 @@ impl Reason {
 }
 
 /// `Folder.Overall` as it is on the bus, `(ss)`: the state and the reason, spelled.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, Value, OwnedValue)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, Variant, OwnedVariant)]
 pub struct Overall {
     /// One of [`State`]'s spellings.
     pub state: String,

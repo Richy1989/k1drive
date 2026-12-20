@@ -148,7 +148,7 @@ async fn a_refusal_reaches_a_client_with_its_message_and_its_values() {
         }
     }
     let bus = k1drive_dbus::testing::TestBus::start();
-    let _server = bus.builder().name("io.github.kartas39.K1Drive.Test").unwrap().serve_at("/t", Refusing).unwrap().build().await.unwrap();
+    let _server = bus.builder().name("io.github.kartas39.K1Drive.Test").serve_at("/t", Refusing).build().await.unwrap();
     let client = bus.connect().await;
     let call = |method: &'static str| {
         let client = client.clone();

@@ -6,7 +6,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use k1drive_dbus::account_path;
 use tokio::task::JoinHandle;
-use zbus::zvariant::{ObjectPath, OwnedObjectPath};
+use zbus::{ObjectPath, OwnedObjectPath};
 use zbus::Connection;
 use crate::cloud_service::ServiceEndpoints;
 use k1drive_proxy::http_client::HttpClient;

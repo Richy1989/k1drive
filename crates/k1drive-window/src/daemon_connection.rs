@@ -13,11 +13,11 @@ use std::sync::Arc;
 use futures_util::StreamExt;
 use k1drive_dbus::accounts::AccountsProxy;
 use k1drive_dbus::rows::Event as ActivityEvent;
-use k1drive_dbus::{TransferOutcome, ACCOUNTS_INTERFACE_NAME, ACCOUNTS_PATH, ACTIVITY_LOG_INTERFACE_NAME, ANSWER_LIMIT, SERVICE_NAME, TRANSFERS_INTERFACE_NAME};
+use k1drive_dbus::{error_text, TransferOutcome, ACCOUNTS_INTERFACE_NAME, ACCOUNTS_PATH, ACTIVITY_LOG_INTERFACE_NAME, ANSWER_LIMIT, SERVICE_NAME, TRANSFERS_INTERFACE_NAME};
 use k1drive_text::CloudService;
 use zbus::message::Type as MessageType;
 use zbus::proxy::CacheProperties;
-use zbus::zvariant::{ObjectPath, OwnedObjectPath};
+use zbus::OwnedObjectPath;
 use zbus::{MatchRule, MessageStream};
 
 use crate::account_connection::{get_all, AccountCall, AccountEvent};
@@ -36,7 +36,7 @@ pub struct Connections {
 impl Connections {
     /// The connections to the session bus.
     pub async fn session() -> zbus::Result<Self> {
-        Self::with(zbus::connection::Builder::session()?, zbus::connection::Builder::session()?).await
+        Self::with(zbus::connection::Builder::session(), zbus::connection::Builder::session()).await
     }
 
     /// The connections made by two builders of the same bus.
@@ -45,20 +45,6 @@ impl Connections {
         unlimited: zbus::connection::Builder<'static>,
     ) -> zbus::Result<Self> {
         Ok(Self { limited: limited.method_timeout(ANSWER_LIMIT).build().await?, unlimited: unlimited.build().await? })
-    }
-}
-
-/// What a failed call says, for a person: the D-Bus error's message, as the Qt window showed
-/// `QDBusError::message()`.
-pub fn error_text(error: &zbus::Error) -> String {
-    use zbus::DBusError;
-    match error {
-        zbus::Error::MethodError(name, description, _) => description.clone().unwrap_or_else(|| name.to_string()),
-        zbus::Error::FDO(inner) => match inner.as_ref() {
-            zbus::fdo::Error::ZBus(inner) => error_text(inner),
-            named => named.description().map(str::to_owned).unwrap_or_else(|| named.to_string()),
-        },
-        other => other.to_string(),
     }
 }
 
@@ -263,9 +249,9 @@ impl DaemonConnection {
         // program says there is not taken for the daemon's.
         let rule = MatchRule::builder()
             .msg_type(MessageType::Signal)
-            .sender(SERVICE_NAME)?
-            .path_namespace(ObjectPath::try_from(ACCOUNTS_PATH)?)?
-            .build();
+            .sender(SERVICE_NAME)
+            .path_namespace(ACCOUNTS_PATH)
+            .build()?;
         let mut signals = MessageStream::for_match_rule(rule, &this.connections.limited, None).await?;
         let deliver = this.deliver.clone();
         this.runtime.spawn(async move {

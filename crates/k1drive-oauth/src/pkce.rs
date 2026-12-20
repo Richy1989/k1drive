@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 /// 32 random bytes, base64url without padding: 43 characters, all RFC 3986 unreserved.
 pub fn random_token() -> String {
     let mut bytes = [0u8; 32];
-    getrandom::getrandom(&mut bytes).expect("the OS random number generator failed");
+    getrandom::fill(&mut bytes).expect("the OS random number generator failed");
     URL_SAFE_NO_PAD.encode(bytes)
 }
 

@@ -10,7 +10,7 @@ use k1drive_dbus::rows::Event;
 use k1drive_dbus::DownloadFailure;
 use k1drive_reason::Reason;
 use k1drive_text::{download_failures, name_obstacle, removal_obstacle, CloudService};
-use zbus::zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 use crate::account_list::AccountList;
 use crate::account_record::{AccountRecord, SIGNED_IN};

@@ -4,10 +4,10 @@
 //! answers with [`Conflict`] and [`Event`], and with tuples of the same fields for the rest.
 
 use serde::{Deserialize, Serialize};
-use zbus::zvariant::{OwnedValue, Type, Value};
+use zbus::{OwnedVariant, Type, Variant};
 
 /// A download or an upload under way (`Transfers.Downloads`, `Transfers.Uploads`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, Value, OwnedValue)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, Variant, OwnedVariant)]
 pub struct Transfer {
     /// The transfer's own number, one way's alone, never given twice while the daemon runs:
     /// what `Transfers.DownloadEnded` and `UploadEnded` name it by. Its path may change while
@@ -21,7 +21,7 @@ pub struct Transfer {
 }
 
 /// A folder shared with the account that it added to its files (`Folder.SharedFolders`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, Value, OwnedValue)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, Variant, OwnedVariant)]
 pub struct SharedFolder {
     /// Its full path here: the shortcut's place.
     pub path: String,
@@ -35,7 +35,7 @@ pub struct SharedFolder {
 
 /// What was removed here in a folder shared with the account and waits for the person's answer
 /// (`UploadQueue.RemovalsToConfirm`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, Value, OwnedValue)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, Variant, OwnedVariant)]
 pub struct RemovalsToConfirm {
     /// The shared folder's full path here, as `Folder.SharedFolders` names it.
     pub path: String,

@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 
-use zbus::zvariant::OwnedValue;
+use zbus::OwnedVariant;
 
 /// Always Keep on This Device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -41,7 +41,7 @@ pub struct MenuOffers {
 
 impl MenuOffers {
     /// What `Files.Menu` answered. A value the window does not know hides the entry.
-    pub fn of(answer: &HashMap<String, OwnedValue>) -> Self {
+    pub fn of(answer: &HashMap<String, OwnedVariant>) -> Self {
         let word = |key: &str| answer.get(key).and_then(|value| value.downcast_ref::<&str>().ok()).unwrap_or_default();
         Self {
             always_keep: match word("always-keep") {

@@ -209,9 +209,7 @@ where
 pub async fn introspect(client: &zbus::Connection, path: &str) -> String {
     let introspectable = zbus::fdo::IntrospectableProxy::builder(client)
         .destination(k1drive_dbus::SERVICE_NAME)
-        .unwrap()
         .path(path)
-        .unwrap()
         .build()
         .await
         .unwrap();
@@ -294,8 +292,8 @@ pub async fn wait_for(state: &StateHandle, pred: impl Fn(&AccountSnapshot) -> bo
 
 /// The `org.freedesktop.DBus.Properties` of the account at `path`, read by `client`: its
 /// `PropertiesChanged` and its `GetAll`.
-pub async fn account_properties(client: &zbus::Connection, path: &zbus::zvariant::ObjectPath<'_>) -> zbus::fdo::PropertiesProxy<'static> {
-    zbus::fdo::PropertiesProxy::builder(client).destination(k1drive_dbus::SERVICE_NAME).unwrap().path(path.to_owned()).unwrap().build().await.unwrap()
+pub async fn account_properties(client: &zbus::Connection, path: &zbus::ObjectPath<'_>) -> zbus::fdo::PropertiesProxy<'static> {
+    zbus::fdo::PropertiesProxy::builder(client).destination(k1drive_dbus::SERVICE_NAME).path(path.to_owned()).build().await.unwrap()
 }
 
 /// The properties of `Account`, as their names and values, that the next `PropertiesChanged`
@@ -303,8 +301,8 @@ pub async fn account_properties(client: &zbus::Connection, path: &zbus::zvariant
 pub async fn receive_carrying(
     changes: &mut (impl futures_util::Stream<Item = zbus::fdo::PropertiesChanged> + Unpin),
     property: &str,
-    value: zbus::zvariant::Value<'_>,
-) -> std::collections::BTreeMap<String, zbus::zvariant::OwnedValue> {
+    value: zbus::Variant<'_>,
+) -> std::collections::BTreeMap<String, zbus::OwnedVariant> {
     use futures_util::StreamExt;
     loop {
         let signal = tokio::time::timeout(Duration::from_secs(10), changes.next()).await.expect("a PropertiesChanged within 10 s").expect("the bus goes on");
@@ -316,7 +314,7 @@ pub async fn receive_carrying(
 }
 
 /// Every one of `together` is in `carried`, with the value the daemon answers now.
-pub async fn assert_carried(properties: &zbus::fdo::PropertiesProxy<'_>, carried: &std::collections::BTreeMap<String, zbus::zvariant::OwnedValue>, together: &[&str]) {
+pub async fn assert_carried(properties: &zbus::fdo::PropertiesProxy<'_>, carried: &std::collections::BTreeMap<String, zbus::OwnedVariant>, together: &[&str]) {
     let interface = zbus::names::InterfaceName::from_static_str(k1drive_dbus::ACCOUNT_INTERFACE_NAME).unwrap();
     let answered = properties.get_all(interface).await.unwrap();
     for name in together {

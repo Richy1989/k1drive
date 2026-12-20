@@ -1,5 +1,5 @@
 use k1drive_text::CloudService;
-use zbus::zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 use crate::text::formats::shell_word;
 use crate::ACCOUNT_VARIABLE;

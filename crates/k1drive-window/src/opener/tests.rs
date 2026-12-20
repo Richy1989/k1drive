@@ -29,9 +29,7 @@ async fn file_manager_bus() -> (k1drive_dbus::testing::TestBus, zbus::Connection
     let manager = bus
         .builder()
         .serve_at("/org/freedesktop/FileManager1", FakeFileManager)
-        .unwrap()
         .name("org.freedesktop.FileManager1")
-        .unwrap()
         .build()
         .await
         .unwrap();

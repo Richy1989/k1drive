@@ -17,8 +17,7 @@ pub const PORTAL_LIMIT: Duration = Duration::from_secs(5);
 #[zbus::proxy(
     interface = "org.freedesktop.portal.ProxyResolver",
     default_service = "org.freedesktop.portal.Desktop",
-    default_path = "/org/freedesktop/portal/desktop",
-    gen_blocking = false
+    default_path = "/org/freedesktop/portal/desktop"
 )]
 pub trait ProxyResolverPortal {
     /// The proxies for `uri`, best first: `direct://`, `http://host:port`, `socks5://…`.
@@ -45,19 +44,10 @@ pub async fn ask_portal(bus: Option<&zbus::Connection>, uri: &str) -> Result<Vec
     }
 }
 
-/// The names under which the bus says that nobody serves the call.
-const MISSING: [&str; 5] = [
-    "org.freedesktop.DBus.Error.ServiceUnknown",
-    "org.freedesktop.DBus.Error.NameHasNoOwner",
-    "org.freedesktop.DBus.Error.UnknownMethod",
-    "org.freedesktop.DBus.Error.UnknownInterface",
-    "org.freedesktop.DBus.Error.UnknownObject",
-];
-
+/// [`PortalTrouble::Missing`] for the errors by which the bus says that nobody serves the call.
 fn trouble(error: &zbus::Error) -> PortalTrouble {
     use zbus::fdo::Error as Fdo;
     match error {
-        zbus::Error::MethodError(name, _, _) if MISSING.contains(&name.as_str()) => PortalTrouble::Missing,
         zbus::Error::FDO(fdo)
             if matches!(**fdo, Fdo::ServiceUnknown(_) | Fdo::NameHasNoOwner(_) | Fdo::UnknownMethod(_) | Fdo::UnknownInterface(_) | Fdo::UnknownObject(_)) =>
         {

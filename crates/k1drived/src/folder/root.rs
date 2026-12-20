@@ -392,7 +392,7 @@ pub(crate) fn looks_like_a_root_id(id: &str) -> bool {
 /// 16 random bytes in the canonical form; no dependency for one identifier.
 pub(crate) fn uuid_v4() -> String {
     let mut bytes = [0u8; 16];
-    getrandom::getrandom(&mut bytes).expect("the OS random number generator failed");
+    getrandom::fill(&mut bytes).expect("the OS random number generator failed");
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
     let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();

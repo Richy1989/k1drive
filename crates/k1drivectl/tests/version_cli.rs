@@ -44,9 +44,7 @@ async fn version_beside(build: OtherBuild) -> String {
     let _fake = bus
         .builder()
         .serve_at(k1drive_dbus::ACCOUNTS_PATH, build)
-        .unwrap()
         .name(k1drive_dbus::SERVICE_NAME)
-        .unwrap()
         .build()
         .await
         .unwrap();

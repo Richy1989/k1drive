@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use k1drive_dbus::testing::TestBus;
 use zbus::object_server::SignalEmitter;
-use zbus::zvariant::{OwnedObjectPath, Value};
+use zbus::{OwnedObjectPath, Variant};
 
 use super::*;
 
@@ -94,13 +94,9 @@ async fn the_daemon_is_seen_coming_and_read_and_its_signals_arrive() {
     let daemon = bus
         .builder()
         .serve_at(ACCOUNTS_PATH, FakeAccounts { list: vec![account.clone()], proxies: proxies.clone() })
-        .unwrap()
         .serve_at(ACCOUNT, FakeLog)
-        .unwrap()
         .serve_at(ACCOUNT, FakeTransfers)
-        .unwrap()
         .name(SERVICE_NAME)
-        .unwrap()
         .build()
         .await
         .unwrap();
@@ -154,7 +150,7 @@ async fn the_daemon_is_seen_coming_and_read_and_its_signals_arrive() {
 
 /// `PropertiesChanged` of `Accounts`, as the daemon sends it.
 async fn emitter_accounts_changed(daemon: &zbus::Connection) {
-    let changed: std::collections::HashMap<&str, Value<'_>> = [("List", Value::from(Vec::<OwnedObjectPath>::new()))].into_iter().collect();
+    let changed: std::collections::HashMap<&str, Variant<'_>> = [("List", Variant::from(Vec::<OwnedObjectPath>::new()))].into_iter().collect();
     let invalidated: Vec<&str> = Vec::new();
     daemon
         .emit_signal(None::<()>, ACCOUNTS_PATH, "org.freedesktop.DBus.Properties", "PropertiesChanged", &(ACCOUNTS_INTERFACE_NAME, changed, invalidated))

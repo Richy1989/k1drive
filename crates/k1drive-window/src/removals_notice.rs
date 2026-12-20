@@ -22,7 +22,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use k1drive_dbus::rows::RemovalsToConfirm;
-use zbus::zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 use crate::account_list::AccountList;
 use crate::account_record::AccountRecord;

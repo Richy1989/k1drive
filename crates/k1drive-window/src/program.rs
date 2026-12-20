@@ -200,7 +200,7 @@ impl Program {
     }
 
     /// The one account needing attention, when exactly one does.
-    fn needing_attention(&self) -> Option<zbus::zvariant::OwnedObjectPath> {
+    fn needing_attention(&self) -> Option<zbus::OwnedObjectPath> {
         let app = self.app.borrow();
         let now = time_text::now();
         let records = app.list.records();
@@ -536,7 +536,7 @@ pub fn run(background: bool) -> Result<(), Box<dyn std::error::Error>> {
     let program_path = std::env::current_exe()?;
     let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("k1drive-io").enable_all().build()?;
     // A second start asks the first to show its window, then ends here.
-    let claim = async { single_instance::claim(zbus::connection::Builder::session()?, send_activate).await };
+    let claim = async { single_instance::claim(zbus::connection::Builder::session(), send_activate).await };
     let instance = match runtime.block_on(claim) {
         Ok(Claim::Owner(connection)) => Some(connection),
         Ok(Claim::Taken) => {

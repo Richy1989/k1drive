@@ -1,10 +1,10 @@
-use zbus::zvariant::Value;
+use zbus::Variant;
 
 use super::*;
 
 fn offers(always_keep: &str, free_up: &str) -> MenuOffers {
     let answer = [("always-keep", always_keep), ("free-up", free_up)]
-        .map(|(key, word)| (key.to_owned(), OwnedValue::try_from(Value::from(word)).unwrap()));
+        .map(|(key, word)| (key.to_owned(), OwnedVariant::try_from(Variant::from(word)).unwrap()));
     MenuOffers::of(&HashMap::from(answer))
 }
 

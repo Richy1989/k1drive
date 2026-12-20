@@ -29,7 +29,7 @@ async fn a_refused_password_is_sent_once() {
     let password = Arc::new(Password::default());
     let client = WebDavClient::new(fake.client().server().clone(), Arc::clone(&password) as Arc<dyn TokenSource>, &HttpClient::direct());
     assert!(matches!(client.read_user().await, Err(CloudError::SignedOut)));
-    assert_eq!(fake.requests().await.len(), 1);
+    assert_eq!(fake.requests().await, ["GET nc/ocs/v2.php/cloud/user"]);
     assert_eq!(password.refusals.load(Ordering::SeqCst), 1);
 }
 

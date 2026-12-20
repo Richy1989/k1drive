@@ -1,9 +1,10 @@
-//! When one item takes another's place: the three operations that move a binding. The local
+//! When one item takes another's place: the four operations that move a binding. The local
 //! item id follows the file the kernel holds; the binding follows what the cloud must see as
 //! one item. Where the two part, the binding moves, here and nowhere else.
 //!
 //! `give_up_binding` and `merge_items` are operations of [`ItemStore`]. `take_over_binding`
-//! is done only with the change of a local version that says which item replaces which.
+//! is done only with the change of a local version that says which item replaces which, and
+//! `exchange_binding` as a shortcut comes or goes (`cloud_file_systems`).
 //!
 //! A binding is given first here too: to an item of the folder that the cloud confirmed as a
 //! new item (`bind_item`), and with a row made for an item of the cloud the client did not
@@ -19,15 +20,20 @@
 //! has that directory's binding.
 //!
 //! What is the cloud's goes with the binding, in every one of them: the cloud version, its
-//! item tag, the placement, the stamp of the last confirmation and the full listing that saw
-//! the item. An item that lets its binding go keeps none of it.
+//! item tag, the cloud file system it is of, the placement, the stamp of the last confirmation
+//! and the full listing that saw the item, and the shared folder shown at it. An item that lets
+//! its binding go keeps none of it, and is of the file system inside the directory the folder
+//! shows it in.
 
 use rusqlite::{params, Connection, Transaction};
 
+use super::cloud_file_systems::{find_inside, move_shown_at, set_own_root, take_below, Seen};
+use super::item_pins::{forget_pin_of_binding, move_pin};
 use super::item_row::{delete_item, find_bound_item, find_item, find_seen_in_full_listing, insert_item, set_binding, set_seen_in_full_listing, write_item};
 use super::{check_empty, refuse, ItemStore};
-use crate::model::{ContentPresence, DriveId, Item, ItemKind, LocalItemId, CloudItemId, CloudItemReference, Placement};
-use crate::{meta, TreeError};
+use crate::cloud_file_system::CloudFileSystemId;
+use crate::model::{ContentPresence, Item, ItemKind, LocalItemId, CloudItemReference, Placement};
+use crate::TreeError;
 
 impl ItemStore<'_> {
     /// The item, which the folder shows, keeps its id, its local version and its content,
@@ -52,16 +58,17 @@ impl ItemStore<'_> {
         self.write(|tx| bind_item(tx, item, cloud_item))
     }
 
-    /// A row for an item of the cloud the client did not know, of this kind: the binding and
-    /// nothing else, as at a parent's first mention in a listing. Its id. Refused when the
-    /// reference is an item's already.
-    pub fn make_cloud_item(&mut self, cloud_item: &CloudItemReference, kind: ItemKind) -> Result<LocalItemId, TreeError> {
-        self.write(|tx| make_cloud_item(tx, cloud_item, kind))
+    /// A row for an item of the cloud the client did not know, of this kind and of the cloud
+    /// file system `file_system`: the binding and nothing else, as at a parent's first mention
+    /// in a listing. Its id. Refused when the reference is an item's already.
+    pub fn make_cloud_item(&mut self, cloud_item: &CloudItemReference, kind: ItemKind, file_system: CloudFileSystemId) -> Result<LocalItemId, TreeError> {
+        self.write(|tx| make_cloud_item(tx, cloud_item, kind, file_system))
     }
 
     /// A new item here (`local`) and a new item in the cloud (`cloud`, which the folder
     /// does not show) are one: the local row takes the binding and the synced place and
-    /// content of the other, and the other row goes.
+    /// content of the other, and the other row goes. Refused for a shortcut: what is in it
+    /// is its owner's, and a directory made here is never one with it.
     pub fn merge_items(&mut self, local: LocalItemId, cloud: LocalItemId) -> Result<(), TreeError> {
         self.write(|tx| merge_items(tx, local, cloud))
     }
@@ -77,16 +84,17 @@ fn read_below_root(conn: &Connection, id: LocalItemId) -> Result<Item, TreeError
 }
 
 /// What the two sides agreed is in the directory `from`, and what the cloud has in it, is in
-/// `to` from now on.
+/// `to` from now on, and the shared folder shown at `from` is shown at `to`.
 fn move_children_of_binding(conn: &Connection, from: LocalItemId, to: LocalItemId) -> Result<(), TreeError> {
     conn.prepare_cached("UPDATE items SET synced_parent_id = ?2 WHERE synced_parent_id = ?1")?.execute(params![from.as_i64(), to.as_i64()])?;
     conn.prepare_cached("UPDATE items SET cloud_parent_id = ?2 WHERE cloud_parent_id = ?1")?.execute(params![from.as_i64(), to.as_i64()])?;
-    Ok(())
+    move_shown_at(conn, from, to)
 }
 
 /// What is the cloud's of `from` is `to`'s: the binding, the cloud version, its item tag, the
-/// MIME type of its content, its duplicate number and web link extension, the placement and
-/// the stamp. `from` keeps none of it.
+/// MIME type of its content, its duplicate number and web link extension, the file system it is
+/// of, the placement and the stamp. `from` keeps none of it but the file system, which the caller
+/// says again where its row stays.
 fn move_cloud_side(from: &mut Item, to: &mut Item) {
     to.cloud_item = from.cloud_item.take();
     to.cloud = from.cloud.take();
@@ -94,6 +102,7 @@ fn move_cloud_side(from: &mut Item, to: &mut Item) {
     to.cloud_mime = from.cloud_mime.take();
     to.duplicate_number = from.duplicate_number.take();
     to.cloud_web_link_extension = from.cloud_web_link_extension.take();
+    to.cloud_file_system = from.cloud_file_system;
     to.placement = std::mem::replace(&mut from.placement, Placement::Placed);
     to.confirmed_at_count = std::mem::take(&mut from.confirmed_at_count);
 }
@@ -115,6 +124,42 @@ fn hand_over(conn: &Connection, mut from: Item, mut to: Item) -> Result<(), Tree
     to.synced_content = from.synced_content;
     write_item(conn, &to)?;
     set_seen_in_full_listing(conn, to.local_item_id, seen_in_full_listing)
+}
+
+/// The directory `directory` has the binding of `other` from now on, with what is the cloud's of
+/// it, in place of its own, and the row of `other` goes: the cloud calls the directory here
+/// otherwise, and nothing else of it changes. What was agreed on of it and its pin stay while the
+/// folder shows it: the cloud has the directory elsewhere, where the plan moves it. A directory that
+/// was removed here is new under its new binding: the removal was of the one before. Inside the caller's transaction, which is dropped on any error.
+///
+/// Of an `other` the folder shows, the folder keeps what it shows as an item of its own: it gives
+/// up its binding first ([`give_up_binding`]).
+pub(super) fn exchange_binding(tx: &Transaction<'_>, directory: LocalItemId, other: LocalItemId) -> Result<(), TreeError> {
+    let shown = read_below_root(tx, other)?;
+    let other = match shown.local {
+        Some(_) => give_up_binding(tx, other, shown.is_name_ignored)?,
+        None => other,
+    };
+    let (mut taker, mut giver) = (read_below_root(tx, directory)?, read_below_root(tx, other)?);
+    if taker.kind != ItemKind::Directory || giver.kind != ItemKind::Directory {
+        return Err(refuse(format!("item {directory} and item {other} are not two directories: no binding is exchanged")));
+    }
+    match (&taker.cloud_item, &giver.cloud_item) {
+        (Some(before), Some(now)) if taker.local.is_some() => move_pin(tx, before, now)?,
+        (Some(before), _) => forget_pin_of_binding(tx, before)?,
+        (None, _) => {}
+    }
+    move_children_of_binding(tx, other, directory)?;
+    let seen_in_full_listing = find_seen_in_full_listing(tx, other)?;
+    crate::step_memory::follow_binding(tx, other, directory)?;
+    // The row that has the binding goes before another takes it.
+    delete_item(tx, other)?;
+    move_cloud_side(&mut giver, &mut taker);
+    if taker.local.is_none() {
+        taker.synced_place = None;
+    }
+    write_item(tx, &taker)?;
+    set_seen_in_full_listing(tx, directory, seen_in_full_listing)
 }
 
 /// The file `replacing` takes the binding and the synced place and content of the file
@@ -163,15 +208,20 @@ pub(crate) fn give_up_binding(tx: &Transaction<'_>, item: LocalItemId, is_name_i
     giver.synced_place = None;
     giver.synced_content = None;
     giver.is_name_ignored = is_name_ignored;
+    if let Some(place) = giver.local.as_ref().and_then(|local| local.place.as_ref()) {
+        giver.cloud_file_system = find_inside(tx, place.parent_local_item_id)?;
+    }
     // The row that has the binding lets it go before another takes it.
     write_item(tx, &giver)?;
     set_seen_in_full_listing(tx, item, 0)?;
-    let taker = insert_item(tx, giver.kind, Some(&cloud_item), None, ContentPresence::NotOnDisk, false)?;
+    let taker = insert_item(tx, giver.kind, Some(&cloud_item), None, ContentPresence::NotOnDisk, false, given.cloud_file_system)?;
     let mut taker_row = find_item(tx, taker)?.ok_or_else(|| refuse(format!("item {taker} has no row")))?;
     move_cloud_side(&mut given, &mut taker_row);
     write_item(tx, &taker_row)?;
     set_seen_in_full_listing(tx, taker, seen_in_full_listing)?;
     move_children_of_binding(tx, item, taker)?;
+    // What was made in it here is of what it is of itself from now on.
+    take_below(tx, item, giver.cloud_file_system, Seen::AsItWas)?;
     crate::step_memory::follow_binding(tx, item, taker)?;
     Ok(taker)
 }
@@ -189,7 +239,14 @@ pub(crate) fn merge_items(tx: &Transaction<'_>, local: LocalItemId, cloud: Local
     if giver.cloud_item.is_none() || giver.local.is_some() {
         return Err(refuse(format!("item {cloud} is not a new cloud item: it has no binding, or the folder shows it as an item of its own")));
     }
-    hand_over(tx, giver, taker)
+    if find_inside(tx, cloud)? != giver.cloud_file_system {
+        return Err(refuse(format!("item {cloud} is a shortcut: what is in item {local} does not go into the folder of its owner")));
+    }
+    let file_system = giver.cloud_file_system;
+    hand_over(tx, giver, taker)?;
+    // What was made in it here goes where the cloud has the directory.
+    take_below(tx, local, file_system, Seen::AsItWas)?;
+    Ok(())
 }
 
 /// [`ItemStore::bind_item`], inside the caller's transaction. On any error the
@@ -211,36 +268,18 @@ pub(crate) fn bind_item(tx: &Transaction<'_>, item: LocalItemId, cloud_item: &Cl
 
 /// [`ItemStore::make_cloud_item`], inside the caller's transaction. On any error the
 /// caller drops its transaction and never commits it.
-pub(crate) fn make_cloud_item(tx: &Transaction<'_>, cloud_item: &CloudItemReference, kind: ItemKind) -> Result<LocalItemId, TreeError> {
+pub(crate) fn make_cloud_item(tx: &Transaction<'_>, cloud_item: &CloudItemReference, kind: ItemKind, file_system: CloudFileSystemId) -> Result<LocalItemId, TreeError> {
     if let Some(holder) = find_bound_item(tx, cloud_item)? {
         return Err(refuse(format!("item {} is the cloud item {} already", holder.local_item_id, cloud_item.item_id.as_str())));
     }
-    insert_item(tx, kind, Some(cloud_item), None, ContentPresence::NotOnDisk, false)
+    insert_item(tx, kind, Some(cloud_item), None, ContentPresence::NotOnDisk, false, file_system)
 }
 
-/// [`bind_root`] once the store knows both the drive and its root's item id, as its `meta`
-/// keeps them: called wherever it learns either. Nothing is bound before, and an id that is
-/// the empty text is not known.
-///
-/// The reference is row 1's whatever row was made first: a row that has it already (a page
-/// of a listing named children before the root, and their parent got a row at that first
-/// mention) goes, and what was agreed to be in it is in the root.
-///
-/// Inside the transaction of the store's call that learnt the drive or its root
-/// ([`set_drive_id`](crate::TreeStore::set_drive_id), a staged or committed page of a
-/// listing), which begins its own: on any error that transaction is dropped, never
-/// committed, and none of those calls is made with a transaction open.
-pub(crate) fn bind_root_once_known(conn: &Connection) -> Result<(), TreeError> {
-    let (Some(drive_id), Some(root_item_id)) = (meta::get(conn, meta::DRIVE_ID)?.and_then(DriveId::new), meta::get(conn, meta::ROOT_ITEM_ID)?.filter(|id| !id.is_empty())) else {
-        return Ok(());
-    };
-    bind_root(conn, &CloudItemReference { drive_id, item_id: CloudItemId::new(root_item_id) })
-}
-
-/// The root of the folder is bound to `root`, the root of the drive, whatever row had that
-/// reference ([`bind_root_once_known`] says which row may). What the cloud has in a row that
-/// goes is in the root, as what was agreed to be in it is. Inside the caller's transaction,
-/// which is dropped on any error.
+/// The root of the folder is bound to `root`, the root of the drive, and the account's own file
+/// system is that folder. The reference is row 1's whatever row was made first: a row that has it
+/// already (a page of a listing named children before the root, and their parent got a row at that
+/// first mention) goes, and what the cloud has in it, and what was agreed to be in it, is in the
+/// root. Inside the caller's transaction, which is dropped on any error.
 pub(crate) fn bind_root(conn: &Connection, root: &CloudItemReference) -> Result<(), TreeError> {
     match find_bound_item(conn, root)? {
         Some(holder) if holder.local_item_id == LocalItemId::ROOT => return Ok(()),
@@ -254,7 +293,8 @@ pub(crate) fn bind_root(conn: &Connection, root: &CloudItemReference) -> Result<
         }
         None => {}
     }
-    set_binding(conn, LocalItemId::ROOT, root)
+    set_binding(conn, LocalItemId::ROOT, root)?;
+    set_own_root(conn, root)
 }
 
 #[cfg(test)]

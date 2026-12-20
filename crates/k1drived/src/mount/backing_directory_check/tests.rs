@@ -3,10 +3,10 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
-use k1drive_fs::placeholder::{self, State, XATTR_CONTENT_TAG, XATTR_ITEM_ID, XATTR_STATE};
+use k1drive_fs::placeholder::{self, State, XATTR_CLOUD_FILE_SYSTEM, XATTR_CONTENT_TAG, XATTR_ITEM_ID, XATTR_STATE};
 use k1drive_tree::{
     make_sync_plan, ChangeCursor, ChangePageEnd, CloudChange, CloudContent, CloudItemKind, CloudItemState, ContentPresence, ContentVersion, DriveId, FileSyncState, Item, ItemKind, ItemPlace, LocalItemId,
-    LocalVersionChange, CloudItemId, CloudItemReference, CloudStep, Placement, SyncPlan, SyncPlanInput, SyncStep, TreeStore,
+    LocalVersionChange, CloudItemId, CloudItemReference, CloudStep, CloudFileSystemId, Placement, SyncPlan, SyncPlanInput, SyncStep, TreeStore,
 };
 
 use super::{BackingDirectoryCheck, DiskFinding, DiskFindings, UnresolvedReason};
@@ -48,7 +48,7 @@ pub(super) fn folder() -> Folder {
 fn store_with_listed_root() -> TreeStore {
     let mut store = TreeStore::in_memory().unwrap();
     store.set_drive_id("d1").unwrap();
-    let listing = store.item_store().begin_full_listing().unwrap();
+    let listing = store.item_store().begin_full_listing(CloudFileSystemId::OWN).unwrap();
     let root = CloudChange::Root(listed_state("ROOT", None, "", None, "e-R"));
     let outcome = store.item_store().write_listed_changes(listing.id, &[root], listing.began_at_count, &ChangePageEnd::UpToDate(ChangeCursor::new("link-0"))).unwrap();
     assert!(outcome.is_cursor_written());
@@ -69,6 +69,7 @@ fn listed_state(id: &str, parent: Option<&str>, name: &str, content: Option<Clou
         child_count: None,
         created_at: None,
         web_link_extension: None,
+        shortcut_target: None,
     }
 }
 
@@ -145,6 +146,15 @@ impl Folder {
 
     pub(super) fn mark_directory(&self, rel: impl AsRef<Path>, id: &str) {
         xattr::set(self.disk(rel), XATTR_ITEM_ID, id.as_bytes()).unwrap();
+    }
+
+    /// The shared folder the directory at `rel` is marked as showing.
+    pub(super) fn shared_folder_mark_of(&self, rel: impl AsRef<Path>) -> Option<String> {
+        xattr::get(self.disk(rel), XATTR_CLOUD_FILE_SYSTEM).unwrap().map(|mark| String::from_utf8(mark).unwrap())
+    }
+
+    pub(super) fn mark_shared_folder(&self, rel: impl AsRef<Path>, mark: &str) {
+        xattr::set(self.disk(rel), XATTR_CLOUD_FILE_SYSTEM, mark.as_bytes()).unwrap();
     }
 
     pub(super) fn mark_of(&self, rel: impl AsRef<Path>) -> Option<String> {
@@ -271,6 +281,12 @@ impl Folder {
         item
     }
 
+    /// The directory of `id`, of the cloud, is the shortcut that shows the folder `target` of the
+    /// drive `drive`.
+    pub(super) fn make_shortcut(&mut self, id: LocalItemId, drive: &str, target: &str) {
+        self.store.item_store().show_shared_folder_by_mark(id, &reference(drive, target)).unwrap();
+    }
+
     /// A directory of the drive `drive`, on disk and in the rows: a shared folder is another
     /// drive's than the folder it is in.
     pub(super) fn directory_of_drive(&mut self, rel: &str, drive: &str, cloud_id: &str) -> LocalItemId {
@@ -326,7 +342,7 @@ impl Folder {
 
     /// A listing of changes that says `changes` in one page and ends.
     pub(super) fn write_listing(&mut self, changes: &[CloudChange]) {
-        let listing = self.store.item_store().begin_delta_listing().unwrap();
+        let listing = self.store.item_store().begin_delta_listing(CloudFileSystemId::OWN).unwrap();
         let outcome = self.store.item_store().write_listed_changes(listing.id, changes, listing.began_at_count, &ChangePageEnd::UpToDate(ChangeCursor::new("link"))).unwrap();
         assert!(outcome.is_cursor_written(), "the listing left something to read again: {outcome:?}");
     }
@@ -347,7 +363,9 @@ impl Folder {
             items_with_running_step: Default::default(),
             destinations_of_running_steps: Default::default(),
             pinned_items: Default::default(),
-            is_listing_under_way: items.find_listing_under_way().unwrap().is_some(),
+            cloud_file_systems: items.reader().read_cloud_file_systems().unwrap(),
+            listings_under_way: items.reader().list_listings_under_way().unwrap().into_iter().map(|listing| listing.file_system).collect(),
+            full_listings_to_end: std::collections::BTreeSet::new(),
             is_cloud_full: false,
             computer_name: "pc".to_owned(),
             places_taken_in_cloud: Default::default(),
@@ -362,6 +380,8 @@ impl Folder {
             shown_item_count_in: directories().map(|row| (row.local_item_id, items.list_children(row.local_item_id).unwrap().len() as u64)).collect(),
             items: rows.clone(),
             name_rule: k1drive_cloud::NameRule::Unique(k1drive_cloud::NameFold::LowerCaseComposed),
+            shared_folder_holds: Default::default(),
+            confirmed_removals: Default::default(),
         };
         make_sync_plan(&input)
     }
@@ -371,7 +391,7 @@ impl Folder {
     pub(super) fn assert_plan_sends_no_removal_or_move(&mut self, said: &str) {
         let plan = self.plan();
         for step in &plan.steps {
-            let is_removal_or_move = matches!(step, SyncStep::Cloud(CloudStep::SendMove { .. } | CloudStep::SendFileRemoval { .. } | CloudStep::SendDirectoryRemoval { .. }));
+            let is_removal_or_move = matches!(step, SyncStep::Cloud(CloudStep::SendMove { .. } | CloudStep::SendFileRemoval { .. } | CloudStep::SendDirectoryRemoval { .. } | CloudStep::SendShortcutRemoval { .. }));
             assert!(!is_removal_or_move, "{said}: the plan sends what nobody did through the mount: {step:?}");
         }
     }

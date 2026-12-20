@@ -203,7 +203,7 @@ fn review_2_m2_a_marked_file_is_never_taken_as_the_other_drives_item() {
         f.directory_of_drive("shared", "d2", "S");
         let x = f.file_of_drive("shared/x.bin", "d2", "X", false);
         if has_unshown_row {
-            f.store.item_store().make_cloud_item(&reference("d1", "X"), ItemKind::File).unwrap();
+            f.store.item_store().make_cloud_item(&reference("d1", "X"), ItemKind::File, k1drive_tree::CloudFileSystemId::OWN).unwrap();
         }
         f.write("a.txt", b"the whole copy of d1!X");
         f.mark_copy("a.txt", "X");

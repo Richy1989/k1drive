@@ -2,10 +2,12 @@ use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 
 use super::*;
-use crate::item_store::tests::listed_drive::{listed_file, store_with_listed_root, write_listing_of_changes};
+use crate::item_store::tests::listed_drive::{in_other_drive, listed_directory, listed_file, listed_shortcut, other_reference, store_with_listed_root, write_listing_of_changes};
 use crate::item_store::tests::{made, make_directory, make_file};
+use crate::item_store::tests::shared_folder::{shared_folder_id, write_full_listing};
 use crate::item_store::tests::shown_items::{show, show_listed_directory};
 use crate::model::{ContentPresence, ItemPlace};
+use crate::sync_plan::ItemVersions;
 
 const ROOT: LocalItemId = LocalItemId::ROOT;
 const BLOCK: u64 = 4096;
@@ -93,6 +95,37 @@ fn a_file_not_uploaded_counts_on_this_device_alone_and_one_not_downloaded_in_the
     // Empty, it takes no space to be seen in: below the first level it is among the smaller items.
     assert!(found.entries.iter().all(|entry| entry.name != "new"));
     assert_eq!(entry(&breakdown(&mut store, a, 4, 0.0), "new").usage, usage(0, 0, 0, 1), "on the first level");
+}
+
+#[test]
+fn what_is_in_a_shared_folder_counts_on_this_device_alone() {
+    let mut store = store_with_a_tree();
+    write_listing_of_changes(&mut store, &[listed_shortcut("S", "A", "shared", "T")]);
+    show(&mut store, "S");
+    let folder = shared_folder_id(&mut store, "T");
+    let page = [
+        in_other_drive(listed_directory("T", "OWNER-ROOT", "Shared", "e-T")),
+        in_other_drive(listed_file("O1", "T", "here", (5000, "O1"), "e-O1")),
+        in_other_drive(listed_directory("OD", "T", "albums", "e-OD")),
+        in_other_drive(listed_file("O2", "OD", "here too", (100, "O2"), "e-O2")),
+        in_other_drive(listed_file("O3", "OD", "there", (70_000, "O3"), "e-O3")),
+    ];
+    write_full_listing(&mut store, folder, &page, "shared-link");
+    let [here, albums, here_too, _] = ["O1", "OD", "O2", "O3"].map(|id| {
+        let listed = store.item_store().find_bound_item(&other_reference(id)).unwrap().unwrap();
+        store.item_store().commit_show_item(&ItemVersions::of(&listed), false).unwrap();
+        listed.local_item_id
+    });
+    download(&mut store, here);
+    download(&mut store, here_too);
+
+    let found = breakdown(&mut store, ROOT, 4, 0.0);
+    assert_eq!(found.usage, usage(6010, 5 * BLOCK, 3, 3), "the account's three files in the cloud, as before");
+    assert_eq!(entry(&found, "a").usage, usage(6000, 5 * BLOCK, 2, 3), "the directory the shortcut is in");
+    assert_eq!(entry(&found, "shared").usage, usage(0, 3 * BLOCK, 0, 2));
+    assert_eq!(entry(&found, "albums").usage, usage(0, BLOCK, 0, 1));
+    assert_eq!(entry(&found, "here").usage, usage(0, 2 * BLOCK, 0, 1));
+    assert_eq!(entry(&breakdown(&mut store, albums, 1, 0.0), "there").usage, usage(0, 0, 0, 0), "asked of a directory inside it too");
 }
 
 #[test]

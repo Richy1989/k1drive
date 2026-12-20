@@ -13,8 +13,8 @@ use crate::status_view::{self, StatusInput};
 use crate::window_view::{self, Presence};
 use crate::{
     account_summary, app_registration, issues_view, AccountSettingsData, AccountSummary, AppSettingsData, ConflictRow, FileRow,
-    HistoryRow, IssuesData, MainWindow, PerFileRow, ReasonRow, ServiceData, SignInData, SpaceCrumb, SpaceData, SpaceLabel, SpaceRow,
-    SpaceSector, StatusData, Store, WindowData,
+    HistoryRow, IssuesData, MainWindow, PerFileRow, ReasonRow, RemovedRow, ServiceData, SharedFolderRow, SignInData, SpaceCrumb, SpaceData,
+    SpaceLabel, SpaceRow, SpaceSector, StatusData, Store, WindowData,
 };
 
 /// K1Drive's releases.
@@ -28,12 +28,15 @@ pub struct View {
     pub service: ServiceData,
     pub status: StatusData,
     pub waiting_lines: Vec<SharedString>,
+    pub shared_folders: Vec<SharedFolderRow>,
     pub history: Vec<HistoryRow>,
     pub issues: IssuesData,
+    pub removals_to_confirm: Vec<RemovedRow>,
     pub one_action: Vec<ReasonRow>,
     pub per_file: Vec<PerFileRow>,
     pub conflicts: Vec<ConflictRow>,
     pub skipped: Vec<FileRow>,
+    pub unreadable_shared_folders: Vec<FileRow>,
     pub space: SpaceData,
     /// The Space page is shown, and the layout it draws with the name of the account's folder:
     /// its lists are made only then, and anew only for another layout.
@@ -127,12 +130,15 @@ impl View {
             },
             status: status_view::data(&status_input),
             waiting_lines: status_view::waiting_lines(record),
+            shared_folders: status_view::list_shared_folder_rows(record),
             history: status_view::history_rows(record, app.history_shown && working, &app.search, now),
             issues: issues_view::data(record),
+            removals_to_confirm: issues_view::list_removals_to_confirm(record),
             one_action: issues_view::one_action(record),
             per_file: issues_view::per_file(record),
             conflicts: issues_view::conflicts(record, now),
             skipped: issues_view::skipped(record),
+            unreadable_shared_folders: issues_view::list_unreadable_shared_folders(record),
             space: record.map(space_view::data).unwrap_or_default(),
             space_layout: (app.page == window_view::SPACE)
                 .then(|| (record.and_then(|record| record.space.layout.clone()), record.map(space_view::folder_name).unwrap_or_default())),
@@ -168,11 +174,14 @@ pub fn sync_rows<T: Clone + PartialEq + 'static>(model: &VecModel<T>, rows: Vec<
 pub struct Shown {
     accounts: Rc<VecModel<AccountSummary>>,
     waiting_lines: Rc<VecModel<SharedString>>,
+    shared_folders: Rc<VecModel<SharedFolderRow>>,
     history: Rc<VecModel<HistoryRow>>,
+    removals_to_confirm: Rc<VecModel<RemovedRow>>,
     one_action: Rc<VecModel<ReasonRow>>,
     per_file: Rc<VecModel<PerFileRow>>,
     conflicts: Rc<VecModel<ConflictRow>>,
     skipped: Rc<VecModel<FileRow>>,
+    unreadable_shared_folders: Rc<VecModel<FileRow>>,
     patterns: Rc<VecModel<SharedString>>,
     /// The per-file reasons as last shown: their files' lists are compared by content.
     per_file_shown: Vec<(PerFileRow, Vec<FileRow>)>,
@@ -190,11 +199,14 @@ impl Shown {
         let shown = Self {
             accounts: Rc::default(),
             waiting_lines: Rc::default(),
+            shared_folders: Rc::default(),
             history: Rc::default(),
+            removals_to_confirm: Rc::default(),
             one_action: Rc::default(),
             per_file: Rc::default(),
             conflicts: Rc::default(),
             skipped: Rc::default(),
+            unreadable_shared_folders: Rc::default(),
             patterns: Rc::default(),
             per_file_shown: Vec::new(),
             space_sectors: Rc::default(),
@@ -206,7 +218,9 @@ impl Shown {
         let store = window.global::<Store>();
         store.set_accounts(ModelRc::from(shown.accounts.clone()));
         store.set_waiting_lines(ModelRc::from(shown.waiting_lines.clone()));
+        store.set_shared_folders(ModelRc::from(shown.shared_folders.clone()));
         store.set_history(ModelRc::from(shown.history.clone()));
+        store.set_removals_to_confirm(ModelRc::from(shown.removals_to_confirm.clone()));
         store.set_space_sectors(ModelRc::from(shown.space_sectors.clone()));
         store.set_space_labels(ModelRc::from(shown.space_labels.clone()));
         store.set_space_crumbs(ModelRc::from(shown.space_crumbs.clone()));
@@ -215,6 +229,7 @@ impl Shown {
         store.set_per_file(ModelRc::from(shown.per_file.clone()));
         store.set_conflicts(ModelRc::from(shown.conflicts.clone()));
         store.set_skipped(ModelRc::from(shown.skipped.clone()));
+        store.set_unreadable_shared_folders(ModelRc::from(shown.unreadable_shared_folders.clone()));
         store.set_patterns(ModelRc::from(shown.patterns.clone()));
         shown
     }
@@ -259,10 +274,13 @@ impl Shown {
         }
         sync_rows(&self.accounts, view.accounts);
         sync_rows(&self.waiting_lines, view.waiting_lines);
+        sync_rows(&self.shared_folders, view.shared_folders);
         sync_rows(&self.history, view.history);
+        sync_rows(&self.removals_to_confirm, view.removals_to_confirm);
         sync_rows(&self.one_action, view.one_action);
         sync_rows(&self.conflicts, view.conflicts);
         sync_rows(&self.skipped, view.skipped);
+        sync_rows(&self.unreadable_shared_folders, view.unreadable_shared_folders);
         sync_rows(&self.patterns, view.patterns);
         // A reason's files are a list of their own: compared by what they hold.
         let per_file: Vec<(PerFileRow, Vec<FileRow>)> =

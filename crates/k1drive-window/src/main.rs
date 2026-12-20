@@ -27,6 +27,7 @@ mod plasma_job_view;
 mod program;
 mod properties;
 mod quota_parts;
+mod removals_notice;
 mod ring_chart;
 mod self_restart;
 mod service_unit;

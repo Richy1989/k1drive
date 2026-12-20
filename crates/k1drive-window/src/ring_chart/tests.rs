@@ -6,11 +6,11 @@ use crate::space_tree::SpaceItem;
 /// A tree of `(parent, name, kind, cloud bytes)` below a directory, each directory's bytes the
 /// sum of what is in it.
 fn tree_of(rows: &[(usize, &str, SpaceItemKind, u64)]) -> SpaceTree {
-    let shown = SpaceItem { name: "OneDrive".to_owned(), kind: SpaceItemKind::Directory, parent: None, children: Vec::new(), usage: SpaceUsage::default() };
+    let shown = SpaceItem { name: "OneDrive".to_owned(), kind: SpaceItemKind::Directory, parent: None, children: Vec::new(), usage: SpaceUsage::default(), is_in_owners_storage: false };
     let mut items = vec![shown];
     for &(parent, name, kind, bytes) in rows {
         let usage = SpaceUsage { cloud_bytes: bytes, ..SpaceUsage::default() };
-        items.push(SpaceItem { name: name.to_owned(), kind, parent: Some(parent), children: Vec::new(), usage });
+        items.push(SpaceItem { name: name.to_owned(), kind, parent: Some(parent), children: Vec::new(), usage, is_in_owners_storage: false });
         let at = items.len() - 1;
         items[parent].children.push(at);
     }
@@ -23,7 +23,7 @@ fn tree_of(rows: &[(usize, &str, SpaceItemKind, u64)]) -> SpaceTree {
             }
         }
     }
-    SpaceTree { directory: Vec::new(), items }
+    SpaceTree { directory: Vec::new(), items, shared_folder_depth: None }
 }
 
 use SpaceItemKind::{Directory, File};

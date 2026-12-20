@@ -33,6 +33,7 @@
 // test: a_file_on_disk_has_the_blocks_of_its_backing_file_and_one_not_on_disk_none
 // test: a_directory_lists_neither_hidden_names_nor_what_the_folder_does_not_show_and_lists_ignored_names
 // test: the_folders_own_attributes_are_the_roots_alone
+// test: a_shortcuts_directory_says_the_access_to_its_shared_folder_and_nothing_else_does
 // test: the_pin_attribute_of_a_directory_says_an_exception_below_it
 // test: the_sync_mark_per_case
 // test: the_state_attribute_of_a_directory_per_case
@@ -48,10 +49,10 @@ use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
 use fuser::{Errno, FileAttr};
-use k1drive_fs::placeholder::{State, XATTR_DRIVE, XATTR_ITEM_ID, XATTR_PIN, XATTR_ROOT, XATTR_STATE, XATTR_SYNC};
-use k1drive_tree::{ContentPresence, CountsBelow, FileSyncState, Item, ItemKind, LocalItemId, TreeError};
+use k1drive_fs::placeholder::{State, XATTR_DRIVE, XATTR_ITEM_ID, XATTR_PIN, XATTR_ROOT, XATTR_SHARED, XATTR_STATE, XATTR_SYNC};
+use k1drive_tree::{CloudFileSystemId, ContentPresence, CountsBelow, FileSyncState, Item, ItemKind, LocalItemId, TreeError};
 
-use super::access_mode_switch::AccessModeSwitch;
+use super::access_mode_switch::{AccessMode, AccessModeSwitch};
 use super::backing_directory::{BackingDirectory, EntryKind};
 use super::directories_with_downloads::DirectoriesWithDownloads;
 use super::item_attributes::{to_item_attributes, to_open_file_attributes, to_vanishing_attributes, BackingFileFacts, OpenFileFacts, SizeAndTimes};
@@ -63,12 +64,18 @@ use super::item_handles::ItemHandles;
 use super::item_handles::Fh;
 use super::place_changes::PlaceChanges;
 use super::read_connections::ReadConnections;
+use super::shared_folder_writability::{decide_item_writability, find_file_system_inside};
 use crate::sync_parts::published_plan::{decide_is_shown_blocked, ItemAnswer, PublishedPlan};
 use crate::sync_parts::running_steps::RunningSteps;
+use crate::sync_parts::shared_folder_states::SharedFolderStates;
 
 /// How the path of an item's local version is read: on the connection of the calling
 /// thread of the mount, or through the writer, for the write-operation thread.
 pub(super) type FindPath<'a> = &'a dyn Fn(LocalItemId) -> Result<Option<PathBuf>, TreeError>;
+
+/// How the cloud file system inside a directory is read
+/// (`shared_folder_writability::find_file_system_inside`), as [`FindPath`] is.
+pub(super) type FindFileSystemInside<'a> = &'a dyn Fn(LocalItemId) -> Result<CloudFileSystemId, TreeError>;
 
 /// What the rows say of a node id the kernel asks by.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -150,11 +157,14 @@ pub(super) struct XattrFacts {
     /// Of a directory: an item below it is shown as blocked
     /// (`PublishedPlan::is_blocked_below`).
     pub(super) is_blocked_below: bool,
+    /// Of a shortcut's directory: the account's access to its shared folder
+    /// (`SharedFolderStates::find`), `Unknown` until read; `None` for any other item.
+    pub(super) shared_access: Option<k1drive_cloud::ItemAccess>,
 }
 
 /// The names of the attributes an item may have: each is read by its name, and `listxattr`
 /// names none of them ([`ItemLookup::list_xattr_names`]).
-const ITEM_XATTR_NAMES: [&str; 4] = [XATTR_ITEM_ID, XATTR_STATE, XATTR_PIN, XATTR_SYNC];
+const ITEM_XATTR_NAMES: [&str; 5] = [XATTR_ITEM_ID, XATTR_STATE, XATTR_PIN, XATTR_SYNC, XATTR_SHARED];
 /// The names of the folder's own attributes: on the root alone, read from the backing
 /// directory, where the folder's registration wrote them.
 const FOLDER_XATTR_NAMES: [&str; 2] = [XATTR_ROOT, XATTR_DRIVE];
@@ -168,7 +178,8 @@ const FOLDER_XATTR_NAMES: [&str; 2] = [XATTR_ROOT, XATTR_DRIVE];
 /// - its pin: on what a pin holds for, `partial` on a directory with an exception below it
 ///   and `1` on everything else; absent where no pin holds;
 /// - its sync mark: [`decide_sync_mark`], and a directory's by what is below it too
-///   ([`decide_directory_sync_mark`]).
+///   ([`decide_directory_sync_mark`]);
+/// - its share: on a shortcut's directory, the account's access to the shared folder.
 pub(super) fn decide_xattr_value(name: &str, item: &Item, facts: &XattrFacts) -> Option<Vec<u8>> {
     let own_sync_mark = || decide_sync_mark(item, facts.is_ignored, facts.has_running_step, facts.answer.as_ref(), facts.has_refusal_for_good);
     let value: &str = match (name, item.kind) {
@@ -179,6 +190,7 @@ pub(super) fn decide_xattr_value(name: &str, item: &Item, facts: &XattrFacts) ->
         (XATTR_PIN, _) if facts.is_pinned => "1",
         (XATTR_SYNC, ItemKind::File) => own_sync_mark()?.as_str(),
         (XATTR_SYNC, ItemKind::Directory) => decide_directory_sync_mark(own_sync_mark(), facts.is_blocked_below, facts.counts_below.unsent_items)?.as_str(),
+        (XATTR_SHARED, ItemKind::Directory) => facts.shared_access?.as_str(),
         _ => return None,
     };
     Some(value.as_bytes().to_vec())
@@ -240,6 +252,9 @@ pub(super) struct ItemLookup {
     /// Which directories have a download below them: a directory's `hydrating`.
     directories_with_downloads: Arc<DirectoriesWithDownloads>,
     access_mode_switch: Arc<AccessModeSwitch>,
+    /// Which folders shared with the account take no change: what is below one has no write
+    /// bit.
+    shared_folder_states: Arc<SharedFolderStates>,
     /// Which steps run: the sync mark's `uploading`.
     running_steps: Arc<RunningSteps>,
     /// The plan's last answers: the sync mark's `blocked`.
@@ -261,12 +276,41 @@ impl ItemLookup {
         download_states: Arc<ItemDownloadStates>,
         directories_with_downloads: Arc<DirectoriesWithDownloads>,
         access_mode_switch: Arc<AccessModeSwitch>,
+        shared_folder_states: Arc<SharedFolderStates>,
         running_steps: Arc<RunningSteps>,
         published_plan: Arc<PublishedPlan>,
         backing_directory: Arc<BackingDirectory>,
         mount_started_at: i64,
     ) -> Self {
-        Self { read_connections, place_changes, item_handles, download_states, directories_with_downloads, access_mode_switch, running_steps, published_plan, backing_directory, mount_started_at }
+        Self { read_connections, place_changes, item_handles, download_states, directories_with_downloads, access_mode_switch, shared_folder_states, running_steps, published_plan, backing_directory, mount_started_at }
+    }
+
+    /// The cloud file system inside `directory`, on the connection of the calling thread.
+    fn find_file_system_inside(&self, directory: LocalItemId) -> Result<CloudFileSystemId, TreeError> {
+        self.read_connections.read(|reader| find_file_system_inside(reader, directory))
+    }
+
+    /// The access mode `item` is shown with: the folder's, and read-only in a folder shared with
+    /// the account that takes no change (`decide_item_writability`): of a file by its row, of a
+    /// directory by what is in it, read with `find_inside` only while some shared folder takes
+    /// none. A reading that fails is logged and shows the folder's mode.
+    fn find_access_mode(&self, item: &Item, find_inside: FindFileSystemInside<'_>) -> AccessMode {
+        let folder = self.access_mode_switch.access_mode();
+        let unwritable = self.shared_folder_states.list_unwritable();
+        if folder == AccessMode::ReadOnly || unwritable.is_empty() {
+            return folder;
+        }
+        let file_system = match item.kind {
+            ItemKind::File => Ok(item.cloud_file_system),
+            ItemKind::Directory => find_inside(item.local_item_id),
+        };
+        match file_system {
+            Ok(file_system) => decide_item_writability(folder, file_system, &unwritable),
+            Err(error) => {
+                tracing::warn!("the file system in directory {} could not be read for its write bits: {error}", item.local_item_id);
+                folder
+            }
+        }
     }
 
     /// The row of `node`, as the folder shows it or not. Calls `ItemReader::find_item` on
@@ -320,7 +364,7 @@ impl ItemLookup {
     /// (`fh`: a writer's, a reader's backing file), the attributes of that file by
     /// `fstat`, under the node id asked; otherwise `ESTALE`.
     pub(super) fn find_attributes(&self, node: LocalItemId, fh: Option<Fh>) -> Result<FileAttr, Errno> {
-        self.describe_node(self.find_node_row(node)?, node, fh, &|node| self.find_path(node))
+        self.describe_node(self.find_node_row(node)?, node, fh, &|node| self.find_path(node), &|directory| self.find_file_system_inside(directory))
     }
 
     /// The attributes getattr answers for `node`, whose row was read as `row`, with the
@@ -329,9 +373,9 @@ impl ItemLookup {
     /// thread of the mount). For the write-operation thread, which answers a truncation
     /// and a time set "as getattr answers" and reads its rows through the writer: it has
     /// no connection here, and must see the row it wrote a moment ago.
-    pub(super) fn describe_node(&self, row: NodeRow, node: LocalItemId, fh: Option<Fh>, find_path: FindPath<'_>) -> Result<FileAttr, Errno> {
+    pub(super) fn describe_node(&self, row: NodeRow, node: LocalItemId, fh: Option<Fh>, find_path: FindPath<'_>, find_inside: FindFileSystemInside<'_>) -> Result<FileAttr, Errno> {
         let row = match row {
-            NodeRow::Shown(item) => return Ok(self.describe_through(item, find_path)?.attributes),
+            NodeRow::Shown(item) => return Ok(self.describe_through(item, find_path, find_inside)?.attributes),
             row => row,
         };
         let errno = decide_node_errno(&row).unwrap_or(Errno::ESTALE);
@@ -421,15 +465,15 @@ impl ItemLookup {
     /// getattr and each name of a readdirplus.
     /// `ESTALE` for an item the folder does not show.
     pub(super) fn describe(&self, item: Item) -> Result<ShownEntry, Errno> {
-        self.describe_through(item, &|node| self.find_path(node))
+        self.describe_through(item, &|node| self.find_path(node), &|directory| self.find_file_system_inside(directory))
     }
 
     /// [`describe`](Self::describe), with the path of the item's local version found by
     /// `find_path`: for the reply of a write operation, made on the write-operation
     /// thread.
-    pub(super) fn describe_through(&self, item: Item, find_path: FindPath<'_>) -> Result<ShownEntry, Errno> {
+    pub(super) fn describe_through(&self, item: Item, find_path: FindPath<'_>, find_inside: FindFileSystemInside<'_>) -> Result<ShownEntry, Errno> {
         let facts = self.read_backing_file_facts(&item, find_path);
-        let attributes = to_item_attributes(&item, self.access_mode_switch.access_mode(), &facts, self.mount_started_at).ok_or(Errno::ESTALE)?;
+        let attributes = to_item_attributes(&item, self.find_access_mode(&item, find_inside), &facts, self.mount_started_at).ok_or(Errno::ESTALE)?;
         Ok(ShownEntry { attributes })
     }
 
@@ -444,14 +488,15 @@ impl ItemLookup {
     /// of them for `None`), the row's part in one read closure. What a name does not need
     /// is not read: the pin for the pin alone, whether the item is left here for the
     /// sync mark of an item that is unsent and has no binding (an item the cloud has is
-    /// never left here), and what is below a directory for its state and its sync mark.
+    /// never left here), what is below a directory for its state and its sync mark, and the
+    /// shared folder shown at a directory for the account's access to it.
     fn read_xattr_facts(&self, node: LocalItemId, wanted: Option<&str>) -> Result<(Item, XattrFacts), Errno> {
         let wants = |name: &str| wanted.is_none_or(|wanted| wanted == name);
-        let (row, is_pinned, has_exception_below, is_ignored, has_refusal_for_good, counts_below) = self
+        let (row, is_pinned, has_exception_below, is_ignored, has_refusal_for_good, counts_below, shared_folder) = self
             .read_connections
             .read(|reader| {
                 let row = to_node_row(reader.find_item(node)?);
-                let NodeRow::Shown(item) = &row else { return Ok((row, false, false, false, false, CountsBelow::default())) };
+                let NodeRow::Shown(item) = &row else { return Ok((row, false, false, false, false, CountsBelow::default(), None)) };
                 let is_directory = item.kind == ItemKind::Directory;
                 let counts_below = match is_directory && (wants(XATTR_STATE) || wants(XATTR_SYNC)) {
                     true => reader.find_counts_below(node)?,
@@ -462,7 +507,11 @@ impl ItemLookup {
                 let has_exception_below = is_directory && wants(XATTR_PIN) && is_pinned && reader.has_exception_below(node)?;
                 let is_ignored = wants(XATTR_SYNC) && item.unsent_since.is_some() && item.cloud_item.is_none() && reader.is_ignored(node)?;
                 let has_refusal_for_good = wants(XATTR_SYNC) && item.unsent_since.is_some() && reader.find_item_memory(node)?.refusal.is_some();
-                Ok((row, is_pinned, has_exception_below, is_ignored, has_refusal_for_good, counts_below))
+                let shared_folder = match is_directory && wants(XATTR_SHARED) {
+                    true => reader.read_cloud_file_systems()?.find_shown_at(node).map(|shared| shared.id),
+                    false => None,
+                };
+                Ok((row, is_pinned, has_exception_below, is_ignored, has_refusal_for_good, counts_below, shared_folder))
             })
             .map_err(to_store_errno)?;
         let item = match row {
@@ -481,6 +530,7 @@ impl ItemLookup {
             counts_below,
             is_downloading_below: item.kind == ItemKind::Directory && wants(XATTR_STATE) && self.directories_with_downloads.is_downloading_below(node),
             is_blocked_below: item.kind == ItemKind::Directory && wants(XATTR_SYNC) && self.published_plan.is_blocked_below(node),
+            shared_access: shared_folder.map(|shared| self.shared_folder_states.find(shared).access.map_or(k1drive_cloud::ItemAccess::Unknown, |reading| reading.access)),
         };
         Ok((item, facts))
     }

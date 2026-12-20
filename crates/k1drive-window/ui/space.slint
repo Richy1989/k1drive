@@ -832,6 +832,11 @@ export component SpacePage inherits Rectangle {
             }
             if Store.space.read && !root.panel-beside: FactsStrip { }
 
+            if Store.space.read && Store.space.shared-folders-note != "": SmallLabel {
+                vertical-stretch: 0;
+                text: Store.space.shared-folders-note;
+                wrap: word-wrap;
+            }
             if Store.space.read: SmallLabel {
                 vertical-stretch: 0;
                 text: Store.space.table

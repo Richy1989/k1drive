@@ -3,10 +3,11 @@
 //! call to the service it needs. Every directory opened is read anew: only the directory asked
 //! has its first level whole, which its table lists.
 
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use k1drive_dbus::rows::{self, Freed};
+use k1drive_dbus::rows::{self, Freed, SharedFolder};
 use k1drive_text::CloudService;
 
 use crate::account_connection::AccountCall;
@@ -113,6 +114,12 @@ pub struct FolderReading {
     pub quota: QuotaReading,
 }
 
+/// Where `shared_folders` are, each by its names below `folder`.
+fn list_shared_folder_places(folder: &str, shared_folders: &[SharedFolder]) -> Vec<Vec<String>> {
+    let names = |path: &str| Some(Path::new(path).strip_prefix(folder).ok()?.iter().map(|name| name.to_string_lossy().into_owned()).collect());
+    shared_folders.iter().filter_map(|shared_folder| names(&shared_folder.path)).collect()
+}
+
 /// `names` below `folder`, as a path.
 pub fn path_below(folder: &str, names: &[String]) -> String {
     let mut path = folder.trim_end_matches('/').to_owned();
@@ -132,11 +139,11 @@ impl SpacePage {
         match action {
             SpaceAction::ShowDisplay(display) => {
                 self.display = display;
-                None
+                self.leave_shared_folder(folder)
             }
             SpaceAction::ShowBasis(basis) => {
                 self.show_basis(basis);
-                None
+                self.leave_shared_folder(folder)
             }
             SpaceAction::SortBy(column) => {
                 self.sort_by(column);
@@ -205,13 +212,15 @@ impl SpacePage {
         self.read(folder)
     }
 
-    /// Takes the answer of the reading `read`: a tree of the directory wanted, whose items at the folder
-    /// itself have what else of `quota` is used beside them. An answer of
-    /// another reading than the last is dropped: it is of another directory, of a folder the
-    /// account had before, or older than the one to come. When the directory could not be read,
-    /// the one shown is wanted again. The call is the next reading, when something changed during
-    /// this one.
-    pub fn answered(&mut self, read: u64, answer: Result<rows::SpaceBreakdown, String>, folder: &str, quota: QuotaReading, service: CloudService) -> Option<AccountCall> {
+    /// Takes the answer of the reading `read` of `folder`, which shows `shared_folders`, in an
+    /// account of `service` with `quota`: a tree of the directory wanted, whose items at the folder
+    /// itself have what else of the quota is used beside them. An answer of another reading than
+    /// the last is dropped: it is of another directory, of a folder the account had before, or
+    /// older than the one to come. When the directory could not be read, the one shown is wanted
+    /// again. The call is the next reading: of another directory when the view shows nothing of
+    /// this one ([`Self::leave_shared_folder`]), or of the same one when something changed during
+    /// this reading.
+    pub fn answered(&mut self, read: u64, answer: Result<rows::SpaceBreakdown, String>, folder: &str, shared_folders: &[SharedFolder], quota: QuotaReading, service: CloudService) -> Option<AccountCall> {
         if read != self.reads {
             return None;
         }
@@ -234,7 +243,8 @@ impl SpacePage {
                     self.folder_reading = Some(FolderReading { files: breakdown.usage.cloud_bytes, quota });
                 }
                 let parts = parts_of(quota, breakdown.usage.cloud_bytes);
-                let tree = SpaceTree::of(self.wanted.clone(), name, breakdown, parts, service);
+                let mut tree = SpaceTree::of(self.wanted.clone(), name, breakdown, parts, service);
+                tree.mark_shared_folders(&list_shared_folder_places(folder, shared_folders));
                 // The item picked stays picked when it is still there.
                 let picked = self.picked.and_then(|item| {
                     let before = &self.layout.as_ref()?.tree;
@@ -244,6 +254,9 @@ impl SpacePage {
                 // Nothing changed: what is drawn stays, with what the pointer is on.
                 if self.layout.as_ref().is_none_or(|layout| layout.tree != tree) {
                     self.lay_out(tree);
+                }
+                if let Some(call) = self.leave_shared_folder(folder) {
+                    return Some(call);
                 }
             }
         }
@@ -262,6 +275,25 @@ impl SpacePage {
         let Some(layout) = &self.layout else { return };
         let tree = layout.tree.clone();
         self.lay_out(tree);
+    }
+
+    /// The rings are drawn by the size in the cloud, what the account's quota is used by: the
+    /// folders shared with the account are in their owners' storage, and not in them.
+    pub fn shows_quota_alone(&self) -> bool {
+        self.display == SpaceDisplay::Chart && self.basis == SizeBasis::Cloud
+    }
+
+    /// Leaves a folder shared with the account when the rings have nothing of it
+    /// ([`Self::shows_quota_alone`]): the directory its shortcut is in opens, and an item of one is
+    /// no longer picked. Another directory asked for meanwhile is waited for.
+    fn leave_shared_folder(&mut self, folder: &str) -> Option<AccountCall> {
+        let layout = self.layout.clone().filter(|layout| self.shows_quota_alone() && layout.tree.directory == self.wanted)?;
+        let tree = &layout.tree;
+        if let Some(at) = tree.shared_folder_depth {
+            return Some(self.open(tree.directory[..at.saturating_sub(1)].to_vec(), folder));
+        }
+        self.picked = self.picked.filter(|item| !tree.items[*item].is_in_owners_storage);
+        None
     }
 
     fn show_basis(&mut self, basis: SizeBasis) {

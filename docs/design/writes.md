@@ -13,7 +13,8 @@ How the mount takes a program's change is in [mount.md](mount.md) §4.
   file goes up once no program writes it and it has been quiet briefly (§3).
 - A file changed on both sides is kept twice, as on Windows (§5).
 - A name OneDrive refuses stays here and is listed under Issues, "Can't Upload" (§3).
-- A removal is sent at once into OneDrive's recycle bin ([F302](../limitations/F302.md)). A move
+- A removal is sent at once into OneDrive's recycle bin ([F302](../limitations/F302.md)), and one
+  in a folder shared with the account once the person says so (§3). A move
   out of the folder is a copy and a removal ([F124](../limitations/F124.md)).
 - Pause stops uploads, while opening a file still downloads it (§6.3). Going back to read-only
   never drops a change (§2.3).
@@ -97,6 +98,7 @@ holds an unsent item back. The first rule that holds wins:
 | Rule | Owner | Result |
 |---|---|---|
 | no binding, and the name is ignored | `UploadRules`, `local/ignore.rs` | never sent, not listed |
+| a removal of an owner's item in a shared folder | the step memory's answer ([shared-folders.md](shared-folders.md) §3.11) | blocked until the person answers |
 | a name the cloud cannot hold | `CloudDrive::refuse_name` | blocked until renamed |
 | a kept refusal | the step memory ([sync.md](sync.md) §7.5) | waits for a change or for space |
 | OneDrive is full | `CloudSpace` (§4.7) | no content; moves and removals go on |
@@ -131,6 +133,13 @@ survive a crash before its request, sends with no lock held, and commits under t
 ([cloud-services.md](cloud-services.md) §3): it hands each write the `WritePrecondition` it was
 planned from, and reads each refusal as a `CloudError` (§4.6). The requests below are those
 OneDrive's implementation sends.
+
+A step into a folder shared with the account asks the owner's drive: every request that names an
+item takes the drive of its binding (`CloudDrives::of`), and a new item in the shortcut's directory
+is sent into the shortcut's target. The guards, sessions and request records are the same. The
+removal of the shortcut's own row is one unguarded `DELETE` of the shortcut, the account's item,
+whatever the cloud has below it: what was removed below it waits for it and goes with it
+([shared-folders.md](shared-folders.md) §3.5, [F315](../limitations/F315.md)).
 
 Google Drive's are in [google-drive.md](google-drive.md) §3. Google has no conditional write, so
 `GoogleDrive` reads the item just before each guarded write and sends nothing when it changed
@@ -350,7 +359,11 @@ could not keep, kept so as `index-error`.
   `507` to one of those is a failed try, retried.
 
 The quota is read again while OneDrive is full or a file is too big, on a refresh, and at the
-folder's start, since "full" is not kept across a restart. `CloudSpace` decides when the plan's
+folder's start, since "full" is not kept across a restart.
+
+A refusal for lack of space from another drive, the owner's of a shared folder, is no case of
+`CloudSpace`: the step is refused `OwnerFull`, a failed try of that file with the reason
+`owner-full`, tried again with the growing wait. The owner's quota is not read. `CloudSpace` decides when the plan's
 task reads it itself, and waits a minute after such a read that failed
 (`CloudSpace::is_own_read_due`).
 
@@ -369,7 +382,7 @@ file, the user sees:
 | moved, not changed | removed | sent again if on disk, else removed |
 | removed | changed | comes back |
 | removed | moved | the removal is sent |
-| new | new, same name | one item if both are directories or share content; else a conflict copy |
+| new | new, same name | one item if both are directories or share content; else a conflict copy, as beside a shortcut to a shared folder |
 
 In a conflict the local item gives up its binding. OneDrive's content keeps the name, and the local
 content is renamed to a conflict copy's name and sent as new. A directory OneDrive removed that
@@ -407,10 +420,17 @@ has its own owner, and every change wakes the plan.
 | `FirstListingNotEnded` | the folder's start, until a listing ends | no |
 
 Every hold stops every step towards OneDrive. Steps towards the folder and of the rows are never
-held. The queue's `Hold` property names the first hold in this order. Only two holds change an
-entry's own state: `FolderReadOnly` makes it `waiting`, and `Paused` makes it `paused`. Under any
-other hold, `Unreachable` for one, an entry keeps its own state (`ready`, for example), and the
-folder's state says the hold (`upload_queue/mod.rs`).
+held.
+
+A folder shared with the account has holds of its own, on the items below its shortcut alone
+(`SharedFolderHold`, from `SharedFolderStates`): `ReadOnly` while it is shared to view only (the entry is
+`waiting`, with the reason `shared-read-only`, and goes once the owner gives Edit back),
+`Unreachable`, `NotGranted` (the reason `not-granted`), `ChangesNotListed`, and
+`FirstListingNotEnded` while its first listing has not ended
+([shared-folders.md](shared-folders.md) §3.6). The queue's `Hold` property names the first hold in
+this order. Only two holds change an entry's own state: `FolderReadOnly` makes it `waiting`, and
+`Paused` makes it `paused`. Under any other hold, `Unreachable` for one, an entry keeps its own
+state (`ready`, for example), and the folder's state says the hold (`upload_queue/mod.rs`).
 
 ### 6.2 Throttling
 
@@ -542,14 +562,17 @@ From [`../limitations/`](../limitations/README.md):
 - Consent to write stays with Microsoft ([F66](../limitations/F66.md)).
 - A session request carries no size ([F39](../limitations/F39.md)).
 - An open session holds its name ([F172](../limitations/F172.md)).
-- No local trash, and no confirmation of a removal ([F302](../limitations/F302.md)).
+- No local trash, and no confirmation of a removal ([F302](../limitations/F302.md)) but in a folder
+  shared with the account ([F315](../limitations/F315.md)).
 - A restore of a revision is guarded by the eTag read just before it ([F305](../limitations/F305.md)).
 - A directory holding what the folder cannot show cannot be removed here
   ([F299](../limitations/F299.md)), nor that item's name used ([F304](../limitations/F304.md)).
 - A change made while `k1drived` is not running is never a move or a removal in OneDrive
   ([F298](../limitations/F298.md)).
 - A file never uploaded keeps a directory OneDrive removed ([F255](../limitations/F255.md)).
-- A move between accounts is a copy and a removal ([F124](../limitations/F124.md)).
+- A move between accounts is a copy and a removal ([F124](../limitations/F124.md)), and so is one
+  between the account's files and a folder shared with it ([F312](../limitations/F312.md)).
+- Removing a shared folder itself removes its shortcut alone ([F315](../limitations/F315.md)).
 - No links or special files ([F300](../limitations/F300.md)); the executable bit stays here
   ([F303](../limitations/F303.md)).
 - Move to Trash downloads the file before KDE Frameworks 6.21 ([K34](../limitations/K34.md)).

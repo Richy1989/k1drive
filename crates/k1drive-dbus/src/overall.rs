@@ -65,7 +65,8 @@ pub enum Reason {
     QuotaFull,
     /// Files are too big for the space left.
     TooBig,
-    /// Changes cannot be uploaded.
+    /// Changes made here wait for the person: they cannot be uploaded, or were removed in a shared
+    /// folder and wait for an answer.
     Blocked,
     /// Any other trouble that does not stop the folder; `Folder.Trouble` says it.
     Trouble,

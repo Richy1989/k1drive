@@ -11,6 +11,7 @@
 //! on it. A step's rename of `X` to `x2` was confirmed after the fetch began: the row left.
 
 use super::*;
+use crate::CloudFileSystemId;
 
 /// The rows the cells start from, before anything is confirmed, with a listing of changes
 /// begun whose pages are fetched now. `is_x_shown`: the folder shows `X` too.
@@ -82,7 +83,7 @@ type Left = (Vec<String>, String, Option<String>);
 /// Gives the page `changes`, fetched at `fetch_began_at_count` and followed by `link`.
 fn give(store: &mut TreeStore, changes: &[CloudChange], fetch_began_at_count: u64, link: &ChangePageEnd) -> Left {
     let outdated_items = write_fetched_at(store, changes, fetch_began_at_count, link);
-    (outdated_items, said(store), store.change_cursor().unwrap().map(crate::ChangeCursor::into_string))
+    (outdated_items, said(store), store.change_cursor(CloudFileSystemId::OWN).unwrap().map(crate::ChangeCursor::into_string))
 }
 
 fn left(outdated_items: &[&str], said: &str, change_cursor: Option<&str>) -> Left {
@@ -203,10 +204,10 @@ fn a_row_left_by_the_last_page_of_a_full_listing() {
     let seen = [root(), directory("G", "R", "G"), directory("D", "G", "D"), file("C", "X", "c", "1"), file("K", "X", "kept", "1"), directory("S", "X", "s"), file("F", "S", "f", "1")];
     let after_call = || {
         let mut store = store_of_tree(false);
-        store.item_store().begin_full_listing().unwrap();
+        store.item_store().begin_full_listing(CloudFileSystemId::OWN).unwrap();
         confirm_rename_of_x(&mut store, "x2");
-        assert_eq!(give(&mut store, &seen, 0, &next_link("next-1")), left(&[], CONFIRMED, None));
-        assert_eq!(give(&mut store, &[x_moved_to_root()], 0, &up_to_date("link-2")), left(&["X"], CONFIRMED, None));
+        assert_eq!(give(&mut store, &seen, 0, &next_link("next-1")), left(&[], CONFIRMED, Some("link-1")));
+        assert_eq!(give(&mut store, &[x_moved_to_root()], 0, &up_to_date("link-2")), left(&["X"], CONFIRMED, Some("link-1")));
         store
     };
     const AT_ROOT: &str = "C=X/c D=G/D F=S/f G=R/G K=X/kept S=X/s X=R/x2";
@@ -226,14 +227,14 @@ fn a_row_left_by_the_sweep_of_a_full_listing_and_what_is_below_it() {
     let last_page = [root(), directory("G", "R", "G"), directory("D", "G", "D")];
     let after_call = || {
         let mut store = store_of_tree(false);
-        store.item_store().begin_full_listing().unwrap();
+        store.item_store().begin_full_listing(CloudFileSystemId::OWN).unwrap();
         confirm_rename_of_x(&mut store, "x2");
-        assert_eq!(give(&mut store, &last_page, 0, &up_to_date("link-2")), left(&["X"], CONFIRMED, None));
+        assert_eq!(give(&mut store, &last_page, 0, &up_to_date("link-2")), left(&["X"], CONFIRMED, Some("link-1")));
         store
     };
     assert_eq!(give(&mut after_call(), &[directory("X", "D", "x2")], 1, &up_to_date("link-2")), left(&[], "D=G/D G=R/G K=- X=D/x2", Some("link-2")), "read again: there");
     assert_eq!(give(&mut after_call(), &[gone("X")], 1, &up_to_date("link-2")), left(&[], "D=G/D G=R/G K=- X=-", Some("link-2")), "read again: gone");
-    assert_eq!(give(&mut after_call(), &last_page, 1, &up_to_date("link-2")), left(&["X"], CONFIRMED, None), "the last page asked again");
+    assert_eq!(give(&mut after_call(), &last_page, 1, &up_to_date("link-2")), left(&["X"], CONFIRMED, Some("link-1")), "the last page asked again");
 }
 
 /// A full listing ends without having seen `X`, and saw what is below it: only `X` is
@@ -242,9 +243,9 @@ fn a_row_left_by_the_sweep_of_a_full_listing_and_what_is_below_it() {
 fn a_row_left_by_the_sweep_of_a_full_listing_that_saw_what_is_below_it() {
     let seen = [root(), directory("G", "R", "G"), directory("D", "G", "D"), file("C", "X", "c", "1"), file("K", "X", "kept", "1"), directory("S", "X", "s"), file("F", "S", "f", "1")];
     let mut store = store_of_tree(false);
-    store.item_store().begin_full_listing().unwrap();
+    store.item_store().begin_full_listing(CloudFileSystemId::OWN).unwrap();
     confirm_rename_of_x(&mut store, "x2");
-    assert_eq!(give(&mut store, &seen, 0, &up_to_date("link-2")), left(&["X"], CONFIRMED, None));
+    assert_eq!(give(&mut store, &seen, 0, &up_to_date("link-2")), left(&["X"], CONFIRMED, Some("link-1")));
     assert_eq!(give(&mut store, &[directory("X", "D", "x2")], 1, &up_to_date("link-2")), left(&[], CONFIRMED, Some("link-2")), "read again");
 }
 

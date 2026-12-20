@@ -4,6 +4,8 @@
 
 use std::ffi::OsString;
 
+use crate::cloud_file_system::CloudFileSystemId;
+
 pub use k1drive_cloud::{ChangeCursor, ChangePageEnd, CloudChange, CloudContent, CloudItemId, CloudItemKind, CloudItemReference, CloudItemState, ContentHash, ContentTag, DriveId, ItemTag, Placement, SkipReason};
 
 /// A row's `placement` while the item is in the folder, as stored.
@@ -288,6 +290,10 @@ pub struct Item {
     /// writes (`docs/design/google-drive.md` §5). `None` for every other item, and for one
     /// the cloud does not have.
     pub cloud_web_link_extension: Option<String>,
+    /// The cloud file system the item is of: that inside the directory it is in, the cloud's
+    /// where the cloud has it, else the folder's (`crate::cloud_file_system`). Its listing is the
+    /// one that says the item is gone.
+    pub cloud_file_system: CloudFileSystemId,
 }
 
 /// Whether the folder can show an item as the cloud has it
@@ -321,6 +327,13 @@ pub enum FileSyncState {
 }
 
 impl Item {
+    /// Whether the item is a folder inside a shared folder that a shortcut of the account's points
+    /// to: the folder shows it, and what is in it, at that shortcut, and not here
+    /// (`docs/design/shared-folders.md` §3.3).
+    pub fn is_shown_at_shortcut(&self) -> bool {
+        self.placement == Placement::Skipped(SkipReason::ShownAtShortcut)
+    }
+
     /// Whether the cloud has the item as a web link ([`Item::cloud_web_link_extension`]):
     /// a file whose content no program writes.
     pub fn is_web_link(&self) -> bool {

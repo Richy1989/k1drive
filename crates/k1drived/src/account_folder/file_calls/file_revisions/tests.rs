@@ -20,7 +20,7 @@ const NOW: i64 = 1_700_000_000;
 /// A file the two sides agree on, closed, in a folder that takes changes, with nothing
 /// holding the sending.
 fn agreed() -> RestoreCase {
-    RestoreCase { access_mode: AccessMode::ReadWrite, sending_hold: None, sync_state: FileSyncState::Synced, is_open_for_writing: false, now: NOW }
+    RestoreCase { access_mode: AccessMode::ReadWrite, is_in_unwritable_share: false, sending_hold: None, sync_state: FileSyncState::Synced, is_open_for_writing: false, now: NOW }
 }
 
 #[test]
@@ -55,6 +55,13 @@ fn a_read_only_folder_refuses_a_restore() {
 #[test]
 fn a_file_open_for_writing_refuses_a_restore() {
     assert_eq!(decide_restore(&RestoreCase { is_open_for_writing: true, ..agreed() }), Err(RestoreRefusal::OpenForWriting));
+}
+
+#[test]
+fn a_file_in_a_folder_shared_to_view_only_refuses_a_restore() {
+    assert_eq!(decide_restore(&RestoreCase { is_in_unwritable_share: true, ..agreed() }), Err(RestoreRefusal::SharedFolderReadOnly));
+    let read_only_account = RestoreCase { access_mode: AccessMode::ReadOnly, is_in_unwritable_share: true, ..agreed() };
+    assert_eq!(decide_restore(&read_only_account), Err(RestoreRefusal::ReadOnly), "the account's mode is said first");
 }
 
 #[test]

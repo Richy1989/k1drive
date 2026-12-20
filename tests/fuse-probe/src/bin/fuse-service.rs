@@ -17,7 +17,8 @@
 //!
 //! The folder's: `register <path>`, `forget`, `refresh`, `hydrate <path>`, `dehydrate <path>`,
 //! `free-up <path>`, `free-up-space`, `pin <path>`, `unpin <path>`, `state <path>`,
-//! `menu <path>`, `status`, `activity`, `staged` (the downloads that never ended).
+//! `menu <path>`, `status`, `shared-folders` (the folders shared with the account: each its full
+//! path, its access and its state), `activity`, `staged` (the downloads that never ended).
 //!
 //! The account's mode: `mode read-write`; `mode read-only`, the switch as the account makes it at
 //! once (with nothing unsent, or forced): what is unsent stays in the folder, held, and is sent
@@ -26,7 +27,9 @@
 //! unsent is the account's own (`AccountService`), which this program has none of.
 //!
 //! What is unsent: `upload-queue` (its entries), `upload-queue-status` (its counts), `not-uploaded`,
-//! `conflicts`, `pause`, `resume`.
+//! `conflicts`, `pause`, `resume`. What was removed in shared folders and waits for an answer:
+//! `removals` (each shared folder's full path and the count), `delete-removed <path>`,
+//! `restore-removed <path>`.
 
 use std::path::{Path, PathBuf};
 
@@ -151,6 +154,7 @@ async fn serve() {
                     s.folder.root_state, s.cycle.items_listed, s.cycle.items_placed, s.local.pinned_count, s.local.local_bytes, s.cycle.last_checked > 0, k1drived::status::snapshot::published_error(&s)
                 )
             }
+            ["shared-folders"] => service.state().get().cycle.shared_folders.iter().map(|shared| format!("{} {} {}", shared.path, shared.access, shared.state)).collect::<Vec<_>>().join(" | "),
             ["activity"] => said(service.folder_activity().recent_activity(20).await.map(|recent| recent.iter().map(|e| format!("{e:?}")).collect::<Vec<_>>().join(" | ")).map_err(|e| e.to_string())),
             ["mode", "read-write"] => {
                 record_mode(Mode::ReadWrite);
@@ -177,6 +181,9 @@ async fn serve() {
                 let upload_queue = service.state().get().upload_queue;
                 format!("pending {}, blocked {}, note {:?}", upload_queue.pending_count, upload_queue.blocked_count, upload_queue.note)
             }
+            ["removals"] => service.state().get().upload_queue.removals_to_confirm.iter().map(|removals| format!("{} {}", removals.path, removals.count)).collect::<Vec<_>>().join(" | "),
+            ["delete-removed", p] => said(service.file_calls().delete_removed(&path(p)).await.map(|n| format!("{n} deleted")).map_err(|e| e.to_string())),
+            ["restore-removed", p] => said(service.file_calls().restore_removed(&path(p)).await.map(|n| format!("{n} restored")).map_err(|e| e.to_string())),
             ["not-uploaded"] => said(
                 service.unsynced_items().not_uploaded().await.map(|kept| kept.iter().map(|k| format!("{} {}", k.path, k.reason)).collect::<Vec<_>>().join(" | ")).map_err(|e| e.to_string()),
             ),

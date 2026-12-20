@@ -11,13 +11,20 @@
 
 /// Why an item of the service is not in the folder: the service's own reasons, which its
 /// implementation gives (§3.2 of `docs/design/cloud-services.md`), and the folder's, which the
-/// listing adds. Its words are the bus's (`Folder.Skipped`).
+/// listing and the store add. Its words are the bus's (`Folder.Skipped`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SkipReason {
     NameTooLong,
     PersonalVault,
+    /// A shortcut to a file, or one whose target is no folder of another drive.
     Shared,
+    /// A shortcut into a SharePoint library: libraries are synced on their own
+    /// (`docs/design/shared-folders.md` §3.6).
+    Library,
     ReservedName,
+    /// A folder inside a shared folder that has a shortcut of its own in the account's files: the
+    /// folder shows it there (`docs/design/shared-folders.md` §3.3). The store's reason.
+    ShownAtShortcut,
     Unsupported,
 }
 
@@ -27,13 +34,15 @@ impl SkipReason {
             SkipReason::NameTooLong => "name-too-long",
             SkipReason::PersonalVault => "personal-vault",
             SkipReason::Shared => "shared",
+            SkipReason::Library => "library",
             SkipReason::ReservedName => "reserved-name",
+            SkipReason::ShownAtShortcut => "shown-at-shortcut",
             SkipReason::Unsupported => "unsupported",
         }
     }
 
     pub fn parse(value: &str) -> Option<Self> {
-        [Self::NameTooLong, Self::PersonalVault, Self::Shared, Self::ReservedName, Self::Unsupported]
+        [Self::NameTooLong, Self::PersonalVault, Self::Shared, Self::Library, Self::ReservedName, Self::ShownAtShortcut, Self::Unsupported]
             .into_iter()
             .find(|reason| reason.as_str() == value)
     }
@@ -46,14 +55,19 @@ pub enum Placement {
     Skipped(SkipReason),
 }
 
+/// How many hexadecimal digits a OneDrive personal drive's id has.
+const PERSONAL_DRIVE_ID_DIGITS: usize = 16;
+
 /// The id of a drive at the service: an account's identity, and half of what names an item of
 /// the cloud ([`CloudItemReference`]). Never empty: an account that has no drive yet has
 /// none (`Option<DriveId>`).
 ///
-/// Graph can vary the case of OneDrive personal drives' hexadecimal ids. Only those are normalized
-/// to lower case. Business ids (such as `b!…`) and other opaque ids retain their exact
-/// spelling: resource ids and base64 values are case-sensitive. Comparisons with text
-/// use the same rule as construction.
+/// Graph can vary the case of OneDrive personal drives' hexadecimal ids, and drops the leading
+/// zero of one in the `driveId` of a shared folder now and then (abraunegg's issue #3072). Only
+/// those are normalized: to lower case, and one of 15 digits to its 16 with that zero
+/// (`docs/design/shared-folders.md` §1.2). Business ids (such as `b!…`) and other opaque ids
+/// retain their exact spelling: resource ids and base64 values are case-sensitive. Comparisons
+/// with text use the same rule as construction.
 ///
 /// Its text is taken by [`as_str`](Self::as_str) or [`into_string`](Self::into_string) and
 /// in no other way: it is no `str` by itself and is not formatted into a text, so that
@@ -64,12 +78,15 @@ pub enum Placement {
 pub struct DriveId(String);
 
 impl DriveId {
-    /// `text` as a drive id; hexadecimal ids in lower case, opaque ids unchanged.
-    /// `None` when it is empty.
+    /// `text` as a drive id; hexadecimal ids in lower case, one with its leading zero dropped
+    /// given it back, opaque ids unchanged. `None` when it is empty.
     pub fn new(text: impl Into<String>) -> Option<Self> {
         let mut text = text.into();
         if text.bytes().all(|b| b.is_ascii_hexdigit()) {
             text.make_ascii_lowercase();
+            if text.len() == PERSONAL_DRIVE_ID_DIGITS - 1 {
+                text.insert(0, '0');
+            }
         }
         (!text.is_empty()).then_some(Self(text))
     }
@@ -84,10 +101,13 @@ impl DriveId {
 
     /// Whether `text` spells this drive's id.
     fn is_spelled(&self, text: &str) -> bool {
-        if self.0.bytes().all(|b| b.is_ascii_hexdigit()) {
-            self.0.eq_ignore_ascii_case(text)
-        } else {
-            self.0 == text
+        if !self.0.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return self.0 == text;
+        }
+        let dropped_zero = text.len() == PERSONAL_DRIVE_ID_DIGITS - 1 && self.0.len() == PERSONAL_DRIVE_ID_DIGITS && text.bytes().all(|b| b.is_ascii_hexdigit());
+        match self.0.strip_prefix('0') {
+            Some(rest) if dropped_zero => rest.eq_ignore_ascii_case(text),
+            _ => self.0.eq_ignore_ascii_case(text),
         }
     }
 }
@@ -282,6 +302,10 @@ pub struct CloudItemState {
     /// item of the service with no bytes of its own, shown as a small read-only file that
     /// opens its page (`docs/design/google-drive.md` §5). `None` for an item shown as itself.
     pub web_link_extension: Option<String>,
+    /// The folder of another drive a shortcut of this drive points to, its content listed from
+    /// there (`docs/design/shared-folders.md` §3.3): a directory's alone. `None` for an item
+    /// that is itself.
+    pub shortcut_target: Option<CloudItemReference>,
 }
 
 #[cfg(test)]

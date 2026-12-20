@@ -1183,6 +1183,21 @@ fn a_failed_sign_in_offers_to_try_again() {
     assert!(!labelled(&window, "Sign In in Your Browser").is_empty());
 }
 
+/// Issues lists what was removed in a shared folder, and its two buttons answer for the folder.
+#[test]
+fn the_buttons_of_a_shared_folders_removals_answer_for_it() {
+    let mut app = one_account();
+    app.show_page("issues");
+    app.list.record_mut(PATH).unwrap().queue.removals_to_confirm = vec![k1drive_dbus::rows::RemovalsToConfirm { path: "/home/u/OneDrive/Trips".into(), count: 2 }];
+    let (window, recorder) = show(&app);
+    window.window().set_size(slint::LogicalSize::new(900.0, 3000.0));
+    assert!(!labelled(&window, "2 items removed here are still in the owner's OneDrive").is_empty());
+    click(&window, "Delete for Everyone");
+    click(&window, "Restore");
+    let answered = |answer| Action::AnswerRemovals("/home/u/OneDrive/Trips".into(), answer);
+    assert_eq!(*recorder.actions.borrow(), [answered(RemovalsAnswer::Delete), answered(RemovalsAnswer::Restore)]);
+}
+
 /// `one_account` on its Space page, with the folder read: Photos, of 900 bytes, and notes.txt.
 fn space_read() -> App {
     use k1drive_dbus::rows::{SpaceBreakdown, SpaceEntry, SpaceUsage, SPACE_DIRECTORY, SPACE_FILE};

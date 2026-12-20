@@ -36,8 +36,8 @@ pub(crate) const ASKED_AGAIN_AFTER: Duration = Duration::from_secs(2);
 /// How far the folder's listing is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ListingProgress {
-    /// The folder's first listing has not ended, or a full listing asked for later has
-    /// not: the store has no change cursor.
+    /// The folder's first listing has not ended (the store has no change cursor), or a full listing
+    /// begun later has not.
     FullNotEnded,
     /// A listing of changes is under way.
     UnderWay,

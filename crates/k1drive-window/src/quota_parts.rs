@@ -29,9 +29,8 @@ pub enum QuotaRest {
     /// What the quota counts beyond them: older versions of files, and what the folder does not
     /// show.
     Beyond(u64),
-    /// The files take more than the quota says is used: some are not counted for this account
-    /// (a file of another person in a shared folder), or the quota was read before the latest
-    /// uploads. No rest is shown then.
+    /// The files take more than the quota says is used: the quota was read before the latest
+    /// uploads, or the service counts some of them for somebody else. No rest is shown then.
     FilesTakeMore,
 }
 

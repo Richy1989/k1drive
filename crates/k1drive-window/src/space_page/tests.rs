@@ -1,4 +1,4 @@
-use k1drive_dbus::rows::{Freed, SpaceBreakdown, SpaceEntry, SpaceUsage, SPACE_DIRECTORY, SPACE_FILE};
+use k1drive_dbus::rows::{Freed, SharedFolder, SpaceBreakdown, SpaceEntry, SpaceUsage, SPACE_DIRECTORY, SPACE_FILE};
 use k1drive_text::CloudService;
 
 use super::*;
@@ -31,7 +31,7 @@ fn quota() -> QuotaReading {
 
 /// Answers the last reading `page` asked.
 fn answer(page: &mut SpacePage) {
-    page.answered(page.reads, Ok(breakdown()), FOLDER, quota(), CloudService::OneDrive);
+    page.answered(page.reads, Ok(breakdown()), FOLDER, &[], quota(), CloudService::OneDrive);
 }
 
 /// The directory `call` reads.
@@ -62,7 +62,7 @@ fn the_folder_itself_is_read_first_and_an_answer_older_than_the_last_reading_is_
     assert_eq!(first, FOLDER);
     assert!(page.reading);
     page.read(FOLDER);
-    page.answered(1, Ok(breakdown()), FOLDER, quota(), CloudService::OneDrive);
+    page.answered(1, Ok(breakdown()), FOLDER, &[], quota(), CloudService::OneDrive);
     assert!(page.layout.is_none() && page.reading, "another was asked since");
     answer(&mut page);
     assert!(!page.reading);
@@ -143,7 +143,7 @@ fn a_reading_that_failed_says_why_and_keeps_what_was_shown() {
     page.read(FOLDER);
     answer(&mut page);
     page.read(FOLDER);
-    page.answered(page.reads, Err("No such method".to_owned()), FOLDER, quota(), CloudService::OneDrive);
+    page.answered(page.reads, Err("No such method".to_owned()), FOLDER, &[], quota(), CloudService::OneDrive);
     assert_eq!(page.failure, "No such method");
     assert!(page.layout.is_some());
 }
@@ -163,9 +163,9 @@ fn a_directory_that_could_not_be_read_leaves_the_one_shown_wanted() {
     let first = page.reads;
     page.read(FOLDER);
     let timed_out = || Err("Timed out".to_owned());
-    page.answered(first, timed_out(), FOLDER, quota(), CloudService::OneDrive);
+    page.answered(first, timed_out(), FOLDER, &[], quota(), CloudService::OneDrive);
     assert_eq!(page.wanted, ["Photos"], "it was asked again since");
-    page.answered(page.reads, timed_out(), FOLDER, quota(), CloudService::OneDrive);
+    page.answered(page.reads, timed_out(), FOLDER, &[], quota(), CloudService::OneDrive);
     assert!(page.wanted.is_empty(), "the folder itself is still shown");
     assert_eq!(page.act(SpaceAction::GoUp, FOLDER), None);
 }
@@ -180,7 +180,7 @@ fn another_folder_of_the_account_forgets_what_was_read_and_keeps_how_it_is_shown
     page.read(FOLDER);
     let late = page.reads;
     page.forget_folder();
-    page.answered(late, Ok(breakdown()), FOLDER, quota(), CloudService::OneDrive);
+    page.answered(late, Ok(breakdown()), FOLDER, &[], quota(), CloudService::OneDrive);
     assert_eq!(page.act(SpaceAction::FreeUp, "/home/me/Other"), None, "nothing picked in the folder before is freed in this one");
     assert!(page.layout.is_none() && page.folder_reading.is_none());
     assert_eq!(page.display, SpaceDisplay::Table);
@@ -225,13 +225,13 @@ fn the_whole_folder_is_never_freed_up_as_an_item() {
 fn a_quota_told_in_a_directory_below_is_the_folders() {
     let mut page = SpacePage::default();
     page.read(FOLDER);
-    page.answered(1, Ok(breakdown()), FOLDER, QuotaReading::default(), CloudService::OneDrive);
+    page.answered(1, Ok(breakdown()), FOLDER, &[], QuotaReading::default(), CloudService::OneDrive);
     let files = page.folder_reading.expect("the folder is read").files;
     page.open(vec!["Photos".into()], FOLDER);
-    page.answered(2, Ok(breakdown()), FOLDER, quota(), CloudService::OneDrive);
+    page.answered(2, Ok(breakdown()), FOLDER, &[], quota(), CloudService::OneDrive);
     assert_eq!(page.folder_reading, Some(FolderReading { files, quota: quota() }));
     page.read(FOLDER);
-    page.answered(3, Ok(breakdown()), FOLDER, QuotaReading { used: 1, ..quota() }, CloudService::OneDrive);
+    page.answered(3, Ok(breakdown()), FOLDER, &[], QuotaReading { used: 1, ..quota() }, CloudService::OneDrive);
     assert_eq!(page.folder_reading, Some(FolderReading { files, quota: quota() }), "of one moment after that");
 }
 
@@ -275,6 +275,80 @@ fn the_menu_of_a_sector_acts_on_its_item() {
     assert_eq!(page.act(SpaceAction::Choose(ItemMenuEntry::FreeUp), FOLDER), Some(AccountCall::FreeUp(path.clone())));
 }
 
+/// A page whose folder has the folder Trips shared with the account in Photos, downloaded.
+fn page_with_a_shared_folder() -> (SpacePage, Vec<SharedFolder>) {
+    let shared_folders = vec![SharedFolder { path: format!("{FOLDER}/Photos/Trips"), owner: "Ada".into(), access: "write".into(), state: "syncing".into() }];
+    let mut page = SpacePage::default();
+    page.read(FOLDER);
+    let entry = |parent: u32, name: &str, usage: SpaceUsage| SpaceEntry { parent, name: name.to_owned(), kind: SPACE_DIRECTORY.to_owned(), items: 0, usage };
+    let downloaded = SpaceUsage { device_bytes: 500, device_files: 3, ..SpaceUsage::default() };
+    let breakdown = SpaceBreakdown { usage: usage(900, 500), entries: vec![entry(0, "Photos", usage(900, 500)), entry(1, "Trips", downloaded), entry(1, "2025", usage(900, 0))] };
+    page.answered(page.reads, Ok(breakdown), FOLDER, &shared_folders, quota(), CloudService::OneDrive);
+    (page, shared_folders)
+}
+
+/// The rings by the size on this device have the folder shared with the account, and its menu and
+/// Free Up Space act on it; those by the size in the cloud have the account's own alone.
+#[test]
+fn a_shared_folder_is_in_the_rings_by_this_device_alone() {
+    let (mut page, _) = page_with_a_shared_folder();
+    let trips = item_named(&page, "Trips");
+    let is_in_rings = |page: &SpacePage| page.layout.as_ref().unwrap().chart.sectors.iter().any(|sector| sector.item == SectorItem::Item(trips));
+    assert!(!is_in_rings(&page));
+    page.act(SpaceAction::ShowBasis(SizeBasis::Device), FOLDER);
+    assert!(is_in_rings(&page));
+
+    let path = format!("{FOLDER}/Photos/Trips");
+    let (x, y) = point_on(&page, trips);
+    let (number, asked) = menu_asked(page.act(SpaceAction::AskMenuAt { x, y }, FOLDER)).unwrap();
+    assert_eq!(asked, path);
+    page.menu_answered(number, Ok(OFFERS));
+    assert_eq!(page.act(SpaceAction::Choose(ItemMenuEntry::AlwaysKeep), FOLDER), Some(AccountCall::SetAlwaysKeep { path: path.clone(), keep: true }));
+    assert_eq!(page.act(SpaceAction::FreeUp, FOLDER), Some(AccountCall::FreeUp(path)));
+    assert_eq!(page.act(SpaceAction::ShowBasis(SizeBasis::Cloud), FOLDER), None, "the directory shown is the account's own");
+    assert_eq!(page.picked, None, "what the rings do not have is not picked");
+}
+
+/// The rings by the size in the cloud have nothing of a folder shared with the account: with it
+/// open, or a directory in it, the directory it is in opens, however the rings come to be shown.
+#[test]
+fn the_rings_by_the_cloud_open_the_directory_a_shared_folder_is_in() {
+    let parent = format!("{FOLDER}/Photos");
+    for (first, then) in [
+        (SpaceAction::ShowBasis(SizeBasis::Device), SpaceAction::ShowBasis(SizeBasis::Cloud)),
+        (SpaceAction::ShowDisplay(SpaceDisplay::Table), SpaceAction::ShowDisplay(SpaceDisplay::Chart)),
+    ] {
+        let (mut page, shared_folders) = page_with_a_shared_folder();
+        page.act(first, FOLDER);
+        for name in ["Trips", "2025"] {
+            assert!(page.act(SpaceAction::OpenItem(item_named(&page, name)), FOLDER).is_some());
+            assert_eq!(page.answered(page.reads, Ok(breakdown()), FOLDER, &shared_folders, quota(), CloudService::OneDrive), None, "{first:?} shows it");
+        }
+        assert_eq!(page.wanted, ["Photos", "Trips", "Photos", "2025"]);
+        assert_eq!(directory_read(page.act(then, FOLDER)), Some(parent.clone()), "{then:?}");
+
+        // The answer of a shared folder that comes after the rings by the cloud were asked for.
+        let (mut page, shared_folders) = page_with_a_shared_folder();
+        page.act(first, FOLDER);
+        page.act(SpaceAction::OpenItem(item_named(&page, "Trips")), FOLDER);
+        assert_eq!(page.act(then, FOLDER), None, "the directory shown is the account's own");
+        assert_eq!(directory_read(page.answered(page.reads, Ok(breakdown()), FOLDER, &shared_folders, quota(), CloudService::OneDrive)), Some(parent.clone()));
+    }
+}
+
+/// The path above the rings was clicked, and the rings by the cloud asked for before its answer:
+/// the directory clicked stays the one wanted.
+#[test]
+fn the_rings_by_the_cloud_wait_for_the_directory_asked_for() {
+    let (mut page, shared_folders) = page_with_a_shared_folder();
+    page.act(SpaceAction::ShowBasis(SizeBasis::Device), FOLDER);
+    page.act(SpaceAction::OpenItem(item_named(&page, "Trips")), FOLDER);
+    page.answered(page.reads, Ok(breakdown()), FOLDER, &shared_folders, quota(), CloudService::OneDrive);
+    assert_eq!(directory_read(page.act(SpaceAction::OpenCrumb(0), FOLDER)).as_deref(), Some(FOLDER));
+    assert_eq!(page.act(SpaceAction::ShowBasis(SizeBasis::Cloud), FOLDER), None);
+    assert!(page.wanted.is_empty());
+}
+
 /// The page follows the folder while a menu is open: an item that goes meanwhile does not make
 /// its menu that of the directory shown.
 #[test]
@@ -289,7 +363,7 @@ fn the_menu_acts_on_the_item_it_was_asked_for_also_when_that_is_gone() {
     for entry in &mut without.entries {
         entry.parent = entry.parent.min(2);
     }
-    page.answered(page.reads, Ok(without), FOLDER, quota(), CloudService::OneDrive);
+    page.answered(page.reads, Ok(without), FOLDER, &[], quota(), CloudService::OneDrive);
     assert_eq!(page.picked, None);
     assert_eq!(page.act(SpaceAction::Choose(ItemMenuEntry::FreeUp), FOLDER), Some(AccountCall::FreeUp(format!("{FOLDER}/notes.txt"))));
 }
@@ -357,9 +431,9 @@ fn the_changes_of_the_folder_are_followed_one_reading_at_a_time() {
     assert!(directory_read(page.follow_changes(FOLDER)).is_some());
     assert_eq!(page.follow_changes(FOLDER), None);
     assert_eq!(page.follow_changes(FOLDER), None);
-    let next = page.answered(page.reads, Ok(breakdown()), FOLDER, quota(), CloudService::OneDrive);
+    let next = page.answered(page.reads, Ok(breakdown()), FOLDER, &[], quota(), CloudService::OneDrive);
     assert_eq!(directory_read(next).as_deref(), Some(FOLDER));
-    assert_eq!(page.answered(page.reads, Ok(breakdown()), FOLDER, quota(), CloudService::OneDrive), None, "nothing changed since");
+    assert_eq!(page.answered(page.reads, Ok(breakdown()), FOLDER, &[], quota(), CloudService::OneDrive), None, "nothing changed since");
 }
 
 #[test]
@@ -372,7 +446,7 @@ fn a_reading_with_nothing_new_leaves_what_is_drawn() {
     page.follow_changes(FOLDER);
     let mut grown = breakdown();
     grown.entries[0].usage.device_bytes = 50;
-    page.answered(page.reads, Ok(grown), FOLDER, quota(), CloudService::OneDrive);
+    page.answered(page.reads, Ok(grown), FOLDER, &[], quota(), CloudService::OneDrive);
     assert_ne!(drawn.generation, page.layout.as_ref().unwrap().generation);
 }
 
@@ -384,7 +458,7 @@ fn an_item_whose_name_is_not_known_exactly_is_shown_and_acted_on_by_nothing() {
     page.read(FOLDER);
     let mut replaced = breakdown();
     replaced.entries[0].name = "Caf\u{FFFD}".into();
-    page.answered(1, Ok(replaced), FOLDER, quota(), CloudService::OneDrive);
+    page.answered(1, Ok(replaced), FOLDER, &[], quota(), CloudService::OneDrive);
     for name in ["Caf\u{FFFD}", "b.jpg"] {
         let item = item_named(&page, name);
         assert_eq!(page.act(SpaceAction::OpenItem(item), FOLDER), None);

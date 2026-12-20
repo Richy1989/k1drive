@@ -66,11 +66,11 @@ QStringList OverlayEngine::overlays(const QUrl &url)
         return {};
     }
 
-    const Emblem emblem = itemEmblem(path, m_readPin);
+    const QStringList overlays = itemOverlayNames(path, m_readPin);
     if (directory) {
-        directory->files.insert(name, emblem);
+        directory->files.insert(name, overlays);
     }
-    return overlayNames(emblem);
+    return overlays;
 }
 
 int OverlayEngine::directoryCount() const
@@ -240,7 +240,7 @@ void OverlayEngine::resolveAgain(const QStringList &dirs, Changes &changes)
         directory.root = rootOf(path, m_hasMark);
         if (!directory.root) {
             for (auto file = directory.files.cbegin(); file != directory.files.cend(); ++file) {
-                if (file.value() != Emblem::None) {
+                if (!file.value().isEmpty()) {
                     changes.append({QUrl::fromLocalFile(joinPath(path, file.key())), QStringList()});
                 }
             }
@@ -276,12 +276,12 @@ void OverlayEngine::recheck(const QString &dir, const QString &name, Changes &ch
         return;
     }
     const QString path = joinPath(dir, name);
-    const Emblem now = itemEmblem(path, m_readPin);
+    const QStringList now = itemOverlayNames(path, m_readPin);
     if (now == file.value()) {
         return;
     }
     file.value() = now;
-    changes.append({QUrl::fromLocalFile(path), overlayNames(now)});
+    changes.append({QUrl::fromLocalFile(path), now});
 }
 
 void OverlayEngine::readEvents()

@@ -28,7 +28,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use k1drive_tree::{ContentPresence, DriveId, Item, ItemKind, LocalItemId};
+use k1drive_tree::{CloudFileSystems, CloudItemReference, ContentPresence, DriveId, Item, ItemKind, LocalItemId};
 
 use super::backing_directory_contents::{BackingDirectoryContents, BackingDirectoryEntry, EntryIndex};
 use super::disk_finding::{compare_content, decide_finding, decide_finding_without_place, ContentComparison, DiskFinding, EntryMark, ItemBinding, PlaceEntry, PlaceRow, UnresolvedReason, WriterAtStop};
@@ -91,6 +91,8 @@ pub(super) struct PlaceWalk<'a, 'store> {
     backing_directory: &'a BackingDirectory,
     /// The drive of the folder.
     drive_id: &'a DriveId,
+    /// The cloud file systems of the account, as the store has them when the check begins.
+    file_systems: &'a CloudFileSystems,
     rows: &'a ItemRows,
     contents: &'a BackingDirectoryContents,
     standing_place_changes: &'a StandingPlaceChanges,
@@ -104,6 +106,7 @@ impl<'a, 'store> PlaceWalk<'a, 'store> {
     pub(super) fn new(
         backing_directory: &'a BackingDirectory,
         drive_id: &'a DriveId,
+        file_systems: &'a CloudFileSystems,
         rows: &'a ItemRows,
         contents: &'a BackingDirectoryContents,
         standing_place_changes: &'a StandingPlaceChanges,
@@ -111,7 +114,7 @@ impl<'a, 'store> PlaceWalk<'a, 'store> {
     ) -> Self {
         let unresolved = contents.list_unresolved().iter().chain(standing_place_changes.list_unresolved()).cloned().collect();
         let outcome = DiskFindings::begin(unresolved, contents.has_unread_part() || !standing_place_changes.is_settled());
-        PlaceWalk { backing_directory, drive_id, rows, contents, standing_place_changes, writer, bound_cloud_ids: HashSet::new(), outcome }
+        PlaceWalk { backing_directory, drive_id, file_systems, rows, contents, standing_place_changes, writer, bound_cloud_ids: HashSet::new(), outcome }
     }
 
     /// Goes through every place, writes what is found, and answers how many of each
@@ -192,10 +195,13 @@ impl<'a, 'store> PlaceWalk<'a, 'store> {
                 if let Some(entry) = entry {
                     self.change_marks(row, self.contents.entry(entry), &path);
                 }
-                let drive = match &row.cloud_item {
-                    Some(reference) => reference.drive_id.clone(),
-                    None => directory.drive.clone(),
-                };
+                // A shortcut's directory says which folder it shows, for a lost store.
+                let shared = self.file_systems.find_shown_at(row.local_item_id);
+                if let (Some(shared), Some(_)) = (shared, entry) {
+                    self.mark_shared_folder(&path, &shared.folder);
+                }
+                let contents = shared.map(|shared| &shared.folder).or(row.cloud_item.as_ref());
+                let drive = contents.map_or(&directory.drive, |reference| &reference.drive_id).clone();
                 next_level.push(DirectoryVisit { item: row.local_item_id, disk: entry.map_or(DiskDirectory::NotOnDisk, DiskDirectory::Entry), path, drive });
             }
         }
@@ -254,6 +260,31 @@ impl<'a, 'store> PlaceWalk<'a, 'store> {
         self.write_mark_change(decide_mark_change(owner, self.tell_mark(Some(row), entry), entry.links), cloud_id, path);
     }
 
+    /// Marks the shortcut's directory at `path` with `folder`, the shared folder it shows, where it
+    /// is not marked so. A failed write leaves it as it is.
+    fn mark_shared_folder(&self, path: &Path, folder: &CloudItemReference) {
+        if self.backing_directory.read_shared_folder(path).as_ref() == Some(folder) {
+            return;
+        }
+        if let Err(error) = self.backing_directory.mark_shared_folder(path, folder) {
+            tracing::warn!("the directory {} of a folder shared with the account cannot be marked with that folder: {error}", path.display());
+        }
+    }
+
+    /// The drive of what is in the directory at `path`, which was bound as `item` by its mark, in
+    /// `drive`: that of the shared folder the directory is marked with, which is shown at it again
+    /// (`ItemStore::show_shared_folder_by_mark`); else `drive`.
+    fn take_shared_folder(&mut self, item: LocalItemId, path: &Path, drive: &DriveId) -> DriveId {
+        let Some(folder) = self.backing_directory.read_shared_folder(path) else { return drive.clone() };
+        match self.writer.show_shared_folder(item, &folder) {
+            Ok(()) => folder.drive_id,
+            Err(reason) => {
+                self.outcome.leave(path.to_owned(), reason);
+                drive.clone()
+            }
+        }
+    }
+
     fn write_mark_change(&mut self, change: MarkChange, cloud_id: Option<&str>, path: &Path) {
         let written = match (change, cloud_id) {
             (MarkChange::Nothing, _) => Ok(()),
@@ -285,8 +316,9 @@ impl<'a, 'store> PlaceWalk<'a, 'store> {
         let owner = match (finding, made.cloud_id.as_deref()) {
             (DiskFinding::MarkedWithoutRow, Some(cloud_id)) => {
                 match self.writer.bind(item, &directory.drive, cloud_id) {
-                    Ok(()) => {
+                    Ok(file_system) => {
                         self.bound_cloud_ids.insert(cloud_id.to_owned());
+                        self.outcome.note_bound_by_mark(file_system);
                     }
                     // It stays an item of the user's own, and keeps its mark.
                     Err(reason) => self.outcome.leave(path.clone(), reason),
@@ -298,8 +330,11 @@ impl<'a, 'store> PlaceWalk<'a, 'store> {
         self.outcome.add(finding);
         self.write_mark_change(decide_mark_change(owner, mark, made.links), None, &path);
         if made.kind == ItemKind::Directory {
-            // What is in it is in the drive it was bound in.
-            next_level.push(DirectoryVisit { item, disk: DiskDirectory::Entry(entry), path, drive: directory.drive.clone() });
+            let drive = match owner {
+                EntryOwner::NewItemBoundByMark => self.take_shared_folder(item, &path, &directory.drive),
+                _ => directory.drive.clone(),
+            };
+            next_level.push(DirectoryVisit { item, disk: DiskDirectory::Entry(entry), path, drive });
         }
     }
 

@@ -146,6 +146,10 @@ pub trait CloudDrive: Send + Sync {
 
     // The change feed, and single items.
     async fn read_changes(&self, from: &ChangeFeedFrom) -> Result<ChangePage, CloudError>;
+    /// Optional: the feed of a folder and what is below it, and the person's access to an item
+    /// and its owner: a folder shared with the account (shared-folders.md).
+    async fn read_folder_changes(&self, folder: &CloudItemId, from: &ChangeFeedFrom) -> Result<ChangePage, CloudError>;
+    async fn read_access(&self, item: &CloudItemId) -> Result<ItemShare, CloudError>;
     async fn read_item(&self, item: &CloudItemId) -> Result<CloudItemState, CloudError>;
     async fn read_child(&self, parent: &CloudItemId, name: &str) -> Result<Option<CloudItemState>, CloudError>;
 
@@ -181,6 +185,8 @@ pub trait CloudDrive: Send + Sync {
 | `read_drive_id` | `GET /me/drive` | sign-in's drive checks, a switch of the access mode, each listing cycle's drive check |
 | `read_quota` | `GET /me/drive` quota | the account, `CloudSpace` |
 | `read_changes` | `GET …/delta` | the listing cycle |
+| `read_folder_changes` | `GET /drives/{d}/items/{id}/delta` | a shortcut's listing cycle ([shared-folders.md](shared-folders.md) §3.4) |
+| `read_access` | `GET …/items/{id}/permissions`, and `GET /me` once for the person's address | a shortcut's listing cycle, when its access is due (§3.6 there) |
 | `read_item`, `read_child` | `GET /items/{id}`, `GET /items/{parent}:/{name}` | lost answers, name holders, the listing's re-read |
 | `read_content` | item metadata, then the download URL with `Range` | downloads |
 | `read_content_range`, `forget_content_range` | the download URL, kept for 30 minutes, with `Range` | the mount's read of a file not on disk |
@@ -188,7 +194,7 @@ pub trait CloudDrive: Send + Sync {
 | `send_empty_file` | `PUT …:/{name}:/content`, `PUT /items/{id}/content` | `SendNewFile`, `SendContent` of 0 bytes |
 | `open_upload`, `send_upload_part`, `read_upload_progress`, `cancel_upload` | `createUploadSession`, fragments (each one `PUT` streamed from the file, sent once), the session's status, `DELETE` of the session | `SendNewFile`, `SendContent`, session cancellations |
 | `move_item` | `PATCH /items/{id}` | `SendMove` |
-| `remove_item`, `remove_directory` | `DELETE /items/{id}` with and without `If-Match` | `SendFileRemoval`, `SendDirectoryRemoval` |
+| `remove_item`, `remove_directory` | `DELETE /items/{id}` with and without `If-Match` | `SendFileRemoval`, `SendDirectoryRemoval`, `SendShortcutRemoval` |
 | optional ones | thumbnails, `versions`, `restoreVersion`, `webUrl` of `GET /items/{id}` and of `GET /me/drive/root`, the socket's endpoint | thumbnail filler, `Files`, the listing poller |
 
 The drive's id is a read of its own, apart from who signed in: each listing cycle asks it alone,
@@ -201,7 +207,8 @@ of an item read after a lost answer instead of comparing tags itself.
 | Type | Holds |
 |---|---|
 | `CloudItemReference` | `DriveId` and `CloudItemId`: one item at the service. Was `OneDriveItemReference` |
-| `CloudItemState` | an item at one moment: its reference, parent's reference (none for the root), name as the service stores it, kind (file or directory), a file's `CloudContent`, its `ItemTag`, its `Placement`, and where the answer says them, a directory's count of children and when the item was made |
+| `CloudItemState` | an item at one moment: its reference, parent's reference (none for the root), name as the service stores it, kind (file or directory), a file's `CloudContent`, its `ItemTag`, its `Placement`, and where the answer says them, a directory's count of children, when the item was made, and a shortcut's target (`shortcut_target`: the folder of another drive it points to) |
+| `ItemShare` | what `read_access` answers: the person's `ItemAccess` (`Write`, `Read`, `Unknown`) and the owner's name |
 | `CloudContent` | size, time, `Option<ContentHash>`, `Option<ContentTag>`, MIME type |
 | `ItemTag` | the service's tag of the whole item, which any change of it moves: OneDrive's eTag |
 | `ContentTag` | the service's tag of the content alone: OneDrive's cTag |
@@ -229,10 +236,10 @@ of an item read after a lost answer instead of comparing tags itself.
 | `PushChannel` | `hear()`: the drive changed, or the channel is alive, or it ended; `host()` for the journal; `close()` |
 
 The implementation decides which of the service's items the folder cannot show, because only it
-knows them (OneDrive's Personal Vault, shared items): `Placement` and
-`SkipReason` move to `k1drive-cloud` with `CloudItemState`. The folder's own rules, a name too
-long and a reserved name (`k1drive_fs::directory_entry_name`), stay common: the listing applies
-them to every item the implementation places, after the service's reasons
+knows them (OneDrive's Personal Vault, a shortcut to a file or into a SharePoint library):
+`Placement` and `SkipReason` move to `k1drive-cloud` with `CloudItemState`. The folder's own rules,
+a name too long and a reserved name (`k1drive_fs::directory_entry_name`), stay common: the listing
+applies them to every item the implementation places, after the service's reasons
 (`listing/folder_placement.rs`).
 
 ### 3.3 Sign-in and token refresh
@@ -369,7 +376,8 @@ a store's folded names change with a new schema version then (§5.2).
 
 `DriveId` stays: Graph, Google Drive (shared drives) and Dropbox (namespaces) each have one, and
 an account's own drive is its identity. Its spelling rule (Graph varies the case of a personal
-drive's hexadecimal id) stays on the type.
+drive's hexadecimal id, and drops its leading zero now and then in a shared folder's `driveId`,
+[shared-folders.md](shared-folders.md) §1.2) stays on the type.
 
 ### 5.2 The schema change
 
@@ -464,7 +472,7 @@ the plan makes for a web link has the extension whole: a duplicate number, a con
 | Service | Items | Extension | Page |
 |---|---|---|---|
 | Google Drive | every item that is no folder and has no `md5Checksum` | `.gdoc.html`, `.gsheet.html`, … ([google-drive.md](google-drive.md) §5) | `webViewLink` |
-| OneDrive | an own OneNote notebook | `.onenote.html` | `webUrl` |
+| OneDrive | a OneNote notebook, the account's or one in a folder shared with it | `.onenote.html` | `webUrl` |
 | Dropbox | Paper: a decision of its piece | | |
 
 #### 6.4.1 OneDrive: a OneNote notebook
@@ -481,13 +489,14 @@ notebook: `Open Notebook.onetoc2` (`application/octet-stream`), a section `.one`
 **One item, a file.** `OneDrive` gives a notebook under its own Graph id as a web link
 (`cloud_drive/web_link.rs`): a file of the notebook's name, parent, `eTag` and time, with
 `web_link_extension` `.onenote.html`, whose content is the HTML of its `webUrl`. A notebook without
-a `webUrl` is a file the folder cannot show (`Skipped(Unsupported)`); one shared with the account
-is a shared item, and a package of another type a directory the folder cannot show. `read_content`
-and `read_content_range` read the item and make the bytes; a move, a removal, a read of its state
-and of its page are those of any item. Nothing is uploaded into it: the mount opens no web link
-for writing, and no made file takes its binding over, so that a file saved at its name after it was
-removed here is a new item beside the removal. Microsoft says only OneNote writes a notebook
-(MS-FSSHTTP).
+a `webUrl` is a file the folder cannot show (`Skipped(Unsupported)`), and a package of another type
+a directory the folder cannot show. A notebook in a folder shared with the account is the same file
+there ([shared-folders.md](shared-folders.md) §3.3); a shortcut to a notebook is skipped as one to
+any file. `read_content` and `read_content_range` read the item and make the bytes; a move, a
+removal, a read of its state and of its page are those of any item. Nothing is uploaded into it: the
+mount opens no web link for writing, and no made file takes its binding over, so that a file saved
+at its name after it was removed here is a new item beside the removal. Microsoft says only OneNote
+writes a notebook (MS-FSSHTTP).
 
 **What is in it is the file's inside.** Graph lists the sections with the notebook as their parent
 and no mark of it, in any order, so the store keeps their rows below the notebook's: the cloud may
@@ -530,9 +539,10 @@ the directory in OneDrive, the notebook with it. A notebook not shown yet, or on
 cannot show, keeps the directory as any such item does ([F299](../limitations/F299.md)).
 
 **A store of version 35 or before** has a notebook as a directory placed `skipped:onenote`, with
-its inside below. The change to 36 keeps the rows, has the notebook as an item the folder cannot
-show (`skipped:unsupported`), and asks for one full listing, which makes its row the file; so a
-directory that holds it is not removed in OneDrive before the folder showed it.
+its inside below. The change to 36 keeps the rows and has the notebook as an item the folder cannot
+show (`skipped:unsupported`). The full listing it asks every OneDrive store for
+([shared-folders.md](shared-folders.md) §3.3) makes its row the file; so a directory that holds it
+is not removed in OneDrive before the folder showed it.
 
 ### 6.5 Dropbox: a removal names a path
 
@@ -590,8 +600,10 @@ Built now ([account-drives.md](account-drives.md)): Graph's client asks a drive 
 (`drives/{id}`) as it asks the own one (`me/drive`); the daemon sends every request about an item
 to the drive of its binding (`CloudDrives`), the own drive among them; and an organization's account
 can be given the consent to reach every file the person can open (`Files.Read.All`). Each account
-still has one folder and one store of its own drive. A folder or a store per shared folder is
-#51's; one per library, and the listing of an organization's libraries, #70's.
+still has one folder and one store of its own drive. #51 shows a folder shared with the account
+in that folder and store, at its shortcut's place, its rows bound in the owner's drive
+([shared-folders.md](shared-folders.md)); a folder and a store per library, and the listing of an
+organization's libraries, are #70's.
 
 ## 9. What a person sees
 

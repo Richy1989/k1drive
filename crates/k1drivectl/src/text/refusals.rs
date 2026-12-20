@@ -21,6 +21,8 @@ pub enum SyncAction<'a> {
     Activity,
     Conflicts,
     Dismiss(&'a str),
+    /// `sync delete-removed`, `restore-removed`, with the shared folder's path.
+    AnswerRemovals(&'a str),
     FreeUpSpace,
     /// The path the refusal names ([`RefusalValues::path`]), or the paths given, joined with
     /// ", " ([`Context::several`] says when they are several).
@@ -63,6 +65,7 @@ impl SyncAction<'_> {
             Self::Activity => "reading what happened".to_owned(),
             Self::Conflicts => "listing the conflicts".to_owned(),
             Self::Dismiss(path) => format!("dismissing the conflict {path}"),
+            Self::AnswerRemovals(path) => format!("answering for what was removed in {path}"),
             Self::FreeUpSpace => "freeing up space".to_owned(),
             Self::Pin(paths) => format!("keeping {paths} on this device"),
             Self::Unpin(paths) => format!("no longer keeping {paths} on this device"),
@@ -87,6 +90,7 @@ impl SyncAction<'_> {
             | Self::Hydrate(path)
             | Self::Dehydrate(path)
             | Self::Dismiss(path)
+            | Self::AnswerRemovals(path)
             | Self::Pin(path)
             | Self::Unpin(path)
             | Self::Free(path)

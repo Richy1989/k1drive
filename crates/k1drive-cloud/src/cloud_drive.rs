@@ -20,6 +20,7 @@ use crate::cloud_error::CloudError;
 use crate::cloud_item::{CloudItemId, CloudItemState, DriveId};
 use crate::content_read::{ByteRange, ContentHasher, ContentRead};
 use crate::drive_account::{CloudIdentity, Quota};
+use crate::item_access::ItemShare;
 use crate::item_extras::{FileRevision, PushChannel, RevisionId, Thumbnail, ThumbnailSize};
 use crate::item_write::{ItemMove, UploadPartAnswer, UploadSession, UploadTarget, WriteKind, WritePrecondition};
 use crate::name_refusal::NameRefusal;
@@ -50,6 +51,17 @@ pub trait CloudDrive: Send + Sync {
 
     // The change feed, and single items.
     async fn read_changes(&self, from: &ChangeFeedFrom) -> Result<ChangePage, CloudError>;
+    /// The feed of the folder `folder` and of what is below it, as [`read_changes`](Self::read_changes)
+    /// is of the drive: the content of a shortcut's target (`docs/design/shared-folders.md` §3.4).
+    /// The folder's own entry is in it, as a change of an item. Optional.
+    async fn read_folder_changes(&self, _folder: &CloudItemId, _from: &ChangeFeedFrom) -> Result<ChangePage, CloudError> {
+        Err(CloudError::Unsupported)
+    }
+    /// What the signed-in person may do with `item`, and whose it is: a shared folder's rights
+    /// and owner (`docs/design/shared-folders.md` §3.6). Optional.
+    async fn read_access(&self, _item: &CloudItemId) -> Result<ItemShare, CloudError> {
+        Err(CloudError::Unsupported)
+    }
     async fn read_item(&self, item: &CloudItemId) -> Result<CloudItemState, CloudError>;
     /// The item under `name` in `parent`, `None` where there is none.
     async fn read_child(&self, parent: &CloudItemId, name: &str) -> Result<Option<CloudItemState>, CloudError>;

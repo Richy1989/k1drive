@@ -15,6 +15,14 @@
 //! function is asked by the plan, by the step before its request leaves and by the step's commit
 //! ([`ItemStore::can_directory_removal_be_sent`](crate::ItemStore::can_directory_removal_be_sent)).
 //!
+//! The removal of a shortcut's directory removes the shortcut alone, from the account's files,
+//! and nothing of the shared folder it points to, which is its owner's
+//! (`docs/design/shared-folders.md` §3.5, §9 question 2): it is sent whatever the cloud has
+//! below it, and what is below is forgotten with it
+//! ([`decide_shortcut_removal`](crate::sync_plan::removed_directory::decide_shortcut_removal)).
+//! A directory of the account's files that holds a shortcut takes the shortcut alone too: what
+//! the shared folder has that was never shown keeps no removal of the directory from being sent.
+//!
 //! What the cloud has below a file is the file's inside, which the folder never shows (a OneNote
 //! notebook's sections), and is not asked of: the file stands for it
 //! ([`leave_out_inside_of_files`]). An `rm -r` of a directory that holds a notebook removes the
@@ -23,7 +31,13 @@
 //!
 //! While the removal of a directory is still to be sent, nothing the cloud has below it,
 //! and the folder does not show, has a removal or any other step of its own: it waits for
-//! the directory, the outermost of those removed in one another.
+//! the directory, the outermost of those removed in one another. But below a directory of a
+//! shared folder whose removal waits for the person's answer
+//! (`sync_plan/shared_removal`) each item is decided by itself, and waits for
+//! that answer itself.
+//!
+//! Inside a shared folder, a folder that has a shortcut of its own in the account's files is shown
+//! there and not here: it is the owner's still, and no directory above it is removed in the cloud.
 //!
 //! Removed in the cloud: it goes here once the folder shows nothing in it; where what it
 //! holds is the user's own, it stays, gives up its binding and is sent again. A directory
@@ -60,8 +74,8 @@ pub(crate) fn is_in_directory_removed_here(items: &PlanItems<'_>, item: &Item) -
 
 /// One item the rows say the cloud has below a directory that was removed here, at any
 /// depth: what the removal of that directory would take from the cloud with it. The first
-/// that holds, in the order of [`of`](Self::of): shown, held back, a content changed in
-/// the cloud, removed here, left by an upload, never shown.
+/// that holds, in the order of [`of`](Self::of): shown, held back, shown at a shortcut, a content
+/// changed in the cloud, removed here, left by an upload, in a shared folder below it, never shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ItemBelowRemovedDirectory {
     /// The folder shows it: it was moved out of the directory here, or the cloud moved it
@@ -70,6 +84,9 @@ pub(crate) enum ItemBelowRemovedDirectory {
     /// It is held back: a request of this client about it, or one that sends an item into
     /// it, is not settled, or the check at start could not decide it.
     IsHeldBack(LocalItemId),
+    /// A folder inside the shared folder the directory is in, which the folder shows at a shortcut
+    /// of its own ([`Item::is_shown_at_shortcut`]).
+    ShownAtShortcut(LocalItemId),
     /// A file the folder showed, which the user removed here, and whose content the cloud changed
     /// since — not this folder's own upload, which is no change of the cloud's: by itself it comes
     /// back ([`decide_existence`](super::item_decision::decide_existence)), and the content the
@@ -84,31 +101,50 @@ pub(crate) enum ItemBelowRemovedDirectory {
     /// ([`SyncPlanInput::items_left_by_uploads`](super::SyncPlanInput::items_left_by_uploads)):
     /// it waits to be removed there, and the removal of the directory takes it too.
     LeftByUpload(LocalItemId),
+    /// The folder never showed it, and it is in the shared folder of a shortcut below the
+    /// directory: the removal takes the shortcut, and nothing of its owner's.
+    InSharedFolder(LocalItemId),
     /// The folder never showed it, as the rows say: nothing is agreed on of it. The cloud
     /// made it there or moved it there since, the folder cannot show it, or the plan took
     /// it off the folder because it could not.
     NeverShownHere(LocalItemId),
 }
 
-impl ItemBelowRemovedDirectory {
-    /// What `row` is, a row the cloud has below a directory that was removed here.
-    /// What the rows do not say: `is_held_back`, whether something holds the item back;
-    /// `is_left_by_upload`, whether an upload of this folder left it in the cloud
-    /// (`find_mismatched_item` of its binding); and `is_content_own_upload`, whether the
-    /// content the cloud has of it is what an upload of this folder left in place of what
+/// What is asked of an item below a directory that was removed here beside its row.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct BelowRemovedDirectoryFacts {
+    /// Something holds the item back.
+    pub(crate) is_held_back: bool,
+    /// An upload of this folder left it in the cloud (`find_mismatched_item` of its binding).
+    pub(crate) is_left_by_upload: bool,
+    /// The content the cloud has of it is what an upload of this folder left in place of what
     /// it sent (`find_own_upload_content`): no change of the cloud's, so that a file
     /// removed here does not come back for it, and is removed here like any other.
-    pub(crate) fn of(row: &Item, is_held_back: bool, is_left_by_upload: bool, is_content_own_upload: bool) -> Self {
+    pub(crate) is_content_own_upload: bool,
+    /// It is of another cloud file system than the directory, the one of a shortcut below it: the
+    /// directory's removal takes nothing of it.
+    pub(crate) is_in_shared_folder: bool,
+}
+
+impl ItemBelowRemovedDirectory {
+    /// What `row` is, a row the cloud has below a directory that was removed here, `facts`
+    /// being what the rows do not say of it.
+    pub(crate) fn of(row: &Item, facts: BelowRemovedDirectoryFacts) -> Self {
+        let comes_back_when_changed = !facts.is_content_own_upload && !facts.is_in_shared_folder;
         if row.local.is_some() {
             ItemBelowRemovedDirectory::ShownHere(row.local_item_id)
-        } else if is_held_back {
+        } else if facts.is_held_back {
             ItemBelowRemovedDirectory::IsHeldBack(row.local_item_id)
-        } else if !is_content_own_upload && row.kind == ItemKind::File && matches!((SideChange::of_local(row), SideChange::of_cloud(row)), (SideChange::Removed, SideChange::IsThere { content: ContentChange::Changed | ContentChange::NotKnownWithoutHash, .. })) {
+        } else if row.is_shown_at_shortcut() && !facts.is_in_shared_folder {
+            ItemBelowRemovedDirectory::ShownAtShortcut(row.local_item_id)
+        } else if comes_back_when_changed && row.kind == ItemKind::File && matches!((SideChange::of_local(row), SideChange::of_cloud(row)), (SideChange::Removed, SideChange::IsThere { content: ContentChange::Changed | ContentChange::NotKnownWithoutHash, .. })) {
             ItemBelowRemovedDirectory::ContentChangedInCloud(row.local_item_id)
         } else if row.synced_place.is_some() || row.synced_content.is_some() {
             ItemBelowRemovedDirectory::RemovedHere(ItemVersions::of(row))
-        } else if is_left_by_upload {
+        } else if facts.is_left_by_upload {
             ItemBelowRemovedDirectory::LeftByUpload(row.local_item_id)
+        } else if facts.is_in_shared_folder {
+            ItemBelowRemovedDirectory::InSharedFolder(row.local_item_id)
         } else {
             ItemBelowRemovedDirectory::NeverShownHere(row.local_item_id)
         }
@@ -149,12 +185,15 @@ pub(crate) enum DirectoryRemovalOutcome {
     IsSent { removed_with_it: Vec<ItemVersions> },
     /// It is of the folder alone, and nothing is sent: the cloud has below the directory
     /// what the folder never showed — an item, or the content of a file that was removed
-    /// here.
+    /// here — or shows at a shortcut of its own.
     IsOfFolderAlone,
     /// It waits for this item, which it would take with it.
     WaitsFor(LocalItemId),
     /// It waits for the listing under way to end: the rows may be behind the cloud.
     WaitsForListing,
+    /// The directory is a shortcut's: the removal of the shortcut is sent, and what the rows
+    /// say the cloud has below it is forgotten with it.
+    IsShortcutRemoval,
 }
 
 /// What becomes of the removal of a directory that was removed here, `below` being all the
@@ -167,11 +206,13 @@ pub(crate) enum DirectoryRemovalOutcome {
 /// - the folder never showed an item of `below`, or the cloud changed the content of a
 ///   file of `below` that was removed here: the removal is of the folder alone. An
 ///   unguarded removal takes all that is in the directory, and what the user never saw
-///   here — an item, or the content a file has now — is not theirs to have removed;
+///   here — an item, or the content a file has now — is not theirs to have removed; so it is
+///   with a folder of `below` that is shown at a shortcut of its own;
 /// - otherwise all of `below` was shown here and removed here, as the cloud still has it
 ///   but for its place, or is what an upload of this folder left there: the removal is
 ///   sent, and stands where the cloud renamed or moved those items since. What an upload
-///   left goes with the directory, and is not among what was removed here with it.
+///   left goes with the directory, and is not among what was removed here with it; nor is
+///   what is in a shared folder below it, of which nothing goes.
 pub(crate) fn decide_directory_removal(is_listing_under_way: bool, below: &[ItemBelowRemovedDirectory]) -> DirectoryRemovalOutcome {
     if is_listing_under_way {
         return DirectoryRemovalOutcome::WaitsForListing;
@@ -182,8 +223,8 @@ pub(crate) fn decide_directory_removal(is_listing_under_way: bool, below: &[Item
         match item {
             ItemBelowRemovedDirectory::ShownHere(kept) | ItemBelowRemovedDirectory::IsHeldBack(kept) => return DirectoryRemovalOutcome::WaitsFor(*kept),
             ItemBelowRemovedDirectory::RemovedHere(versions) => removed_with_it.push(versions.clone()),
-            ItemBelowRemovedDirectory::LeftByUpload(_) => {}
-            ItemBelowRemovedDirectory::ContentChangedInCloud(_) | ItemBelowRemovedDirectory::NeverShownHere(_) => is_anything_never_shown = true,
+            ItemBelowRemovedDirectory::LeftByUpload(_) | ItemBelowRemovedDirectory::InSharedFolder(_) => {}
+            ItemBelowRemovedDirectory::ContentChangedInCloud(_) | ItemBelowRemovedDirectory::NeverShownHere(_) | ItemBelowRemovedDirectory::ShownAtShortcut(_) => is_anything_never_shown = true,
         }
     }
     if is_anything_never_shown {
@@ -193,6 +234,21 @@ pub(crate) fn decide_directory_removal(is_listing_under_way: bool, below: &[Item
     }
 }
 
+/// What becomes of the removal of a shortcut's directory that was removed here, `below` being
+/// all the rows say the cloud has below it. It waits for the first item the folder shows or
+/// that is held back, as a directory's does; otherwise the removal of the shortcut is sent,
+/// whatever else is below: it takes nothing of the shared folder, and what was removed here
+/// below it was the shared folder's removal from the account's files, not of its items from
+/// the owner's. No listing is waited for: what the shared folder holds decides nothing of it.
+pub(crate) fn decide_shortcut_removal(below: &[ItemBelowRemovedDirectory]) -> DirectoryRemovalOutcome {
+    for item in below {
+        if let ItemBelowRemovedDirectory::ShownHere(kept) | ItemBelowRemovedDirectory::IsHeldBack(kept) = item {
+            return DirectoryRemovalOutcome::WaitsFor(*kept);
+        }
+    }
+    DirectoryRemovalOutcome::IsShortcutRemoval
+}
+
 /// What the rows and the caller say of each item the cloud has below each directory of
 /// `cases` that was removed here, each directory before what is in it: what its removal is
 /// decided from, by the directory's id.
@@ -200,16 +256,22 @@ pub(crate) fn list_below_removed_directories(cases: &[ItemCase<'_>], items: &Pla
     let held: HashSet<LocalItemId> = cases.iter().filter(|case| find_hold(case).is_some()).map(|case| case.item.local_item_id).collect();
     let left_by_uploads: HashSet<LocalItemId> = cases.iter().filter(|case| case.is_left_by_upload).map(|case| case.item.local_item_id).collect();
     let own_upload_contents: HashSet<LocalItemId> = cases.iter().filter(|case| case.cloud_content_origin == CloudContentOrigin::OwnUpload).map(|case| case.item.local_item_id).collect();
-    let describe = |row: &Item| {
+    let describe = |row: &Item, directory: &Item| {
         let below = row.local_item_id;
-        ItemBelowRemovedDirectory::of(row, held.contains(&below), left_by_uploads.contains(&below), own_upload_contents.contains(&below))
+        let facts = BelowRemovedDirectoryFacts {
+            is_held_back: held.contains(&below),
+            is_left_by_upload: left_by_uploads.contains(&below),
+            is_content_own_upload: own_upload_contents.contains(&below),
+            is_in_shared_folder: row.cloud_file_system != directory.cloud_file_system,
+        };
+        ItemBelowRemovedDirectory::of(row, facts)
     };
     cases
         .iter()
         .filter(|case| is_directory_removed_here(case.item))
         .map(|case| {
             let rows: Vec<&Item> = items.list_below_in_cloud(case.item.local_item_id).into_iter().filter_map(|below| items.find(below)).collect();
-            (case.item.local_item_id, leave_out_inside_of_files(&rows).into_iter().map(describe).collect())
+            (case.item.local_item_id, leave_out_inside_of_files(&rows).into_iter().map(|row| describe(row, case.item)).collect())
         })
         .collect()
 }
@@ -236,6 +298,9 @@ fn count_directories_above_in_cloud(items: &PlanItems<'_>, item: &Item) -> usize
 ///   ([`ItemCase::is_removal_of_folder_alone`]): nothing below waits for it by this rule.
 ///   Each item below is decided by itself, a directory removed here among them by what is
 ///   below it in its turn.
+/// - The directory is of a shared folder and its removal waits for the person's answer
+///   ([`ItemCase::waits_for_answer`]): the same. Each item below waits for that answer by
+///   itself, and one that has it goes.
 /// - Otherwise — the removal is sent, it waits, the directory is held back, a rule keeps
 ///   it from being sent now, or the plan was not given all that is in it — everything
 ///   the cloud has below it that the folder does not show waits for the directory: what was
@@ -250,13 +315,17 @@ pub(crate) fn wait_for_removals_of_directories(cases: &[ItemCase<'_>], items: &P
     let mut overrulings = Vec::new();
     for case in removed {
         let directory = case.item.local_item_id;
-        if waiting.contains(&directory) || case.is_removal_of_folder_alone() {
+        if waiting.contains(&directory) || case.is_removal_of_folder_alone() || case.waits_for_answer() {
             continue;
         }
         for item in &case.below_in_cloud {
             let goes_with_it = match item {
                 ItemBelowRemovedDirectory::ShownHere(_) | ItemBelowRemovedDirectory::LeftByUpload(_) => continue,
-                ItemBelowRemovedDirectory::IsHeldBack(item) | ItemBelowRemovedDirectory::NeverShownHere(item) | ItemBelowRemovedDirectory::ContentChangedInCloud(item) => *item,
+                ItemBelowRemovedDirectory::IsHeldBack(item)
+                | ItemBelowRemovedDirectory::ShownAtShortcut(item)
+                | ItemBelowRemovedDirectory::NeverShownHere(item)
+                | ItemBelowRemovedDirectory::InSharedFolder(item)
+                | ItemBelowRemovedDirectory::ContentChangedInCloud(item) => *item,
                 ItemBelowRemovedDirectory::RemovedHere(item) => item.local_item_id,
             };
             if waiting.insert(goes_with_it) {

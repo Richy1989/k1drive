@@ -38,8 +38,20 @@ pub(super) async fn path_command(daemon: &Daemon, command: PathCmd) -> anyhow::R
             change(daemon, PathAction::Free, &paths, call, |freed, _| free_text(&freed)).await
         }
         PathCmd::State { path } => {
+            let absolute = absolute_str(&path)?;
             let files = FilesProxy::new(&daemon.connection).await?;
-            println!("{}", files.item_state(&absolute_str(&path)?).await?);
+            println!("{}", files.item_state(&absolute).await?);
+            // An item in a folder shared with the account: whose, with what access, and what keeps it from syncing.
+            let folders = daemon.folders().await?;
+            if let Some(holder) = folders.holder(&absolute) {
+                let shared = holder.sync.folder.shared_folders().await?;
+                if let Some(folder) = shared.iter().find(|folder| std::path::Path::new(&absolute).starts_with(&folder.path)) {
+                    println!("{}", k1drive_text::shared_folders::item_text(&folder.owner, &folder.access));
+                    if let Some(line) = k1drive_text::shared_folders::state_text(&folder.state, k1drive_text::Client::CommandLine, holder.service) {
+                        println!("{line}");
+                    }
+                }
+            }
             Ok(())
         }
         PathCmd::Menu { paths } => {

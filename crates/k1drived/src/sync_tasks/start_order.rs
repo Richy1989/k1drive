@@ -28,7 +28,7 @@
 //!    `LocalScan` on the bus says the check (`state`'s `local.scan`: running with the
 //!    time it began, then finished with the time it took and, from
 //!    `StartCheckFindings`, how much it left) — this function is the one writer of it;
-//! 4. `request_first_listing`: a full listing asked for where the check bound entries
+//! 4. `request_first_listings`: a full listing asked for where the check bound entries
 //!    by their marks;
 //! 5. `SendingHolds::new(wake)` with `input.standing_holds` set on it, then
 //!    `apply_wanted_access_mode`:
@@ -104,12 +104,14 @@ use crate::sync_plan_task::row_steps::RowSteps;
 use crate::sync_plan_task::step_runners::{RunningFuture, StepRunners};
 use crate::sync_plan_task::{SyncPlanTask, SyncPlanTaskParts};
 use crate::account::quota::Quota;
+use crate::account::all_files_consent::AllFilesConsent;
 use crate::account::state::WritesRefusal;
 use crate::conditions::running::Running;
 use crate::config::Mode;
 use crate::sync_parts::published_plan::PublishedPlan;
 use crate::folder::root::SyncRoot;
 use crate::sync_parts::running_steps::RunningSteps;
+use crate::sync_parts::shared_folder_states::SharedFolderStates;
 use crate::sync_parts::sync_plan_wake::SyncPlanWake;
 use crate::folder_steps::FolderSteps;
 use crate::mount::{FolderStepParts, ItemMount, StartCheckFindings, TakeDownReport};
@@ -139,6 +141,8 @@ pub(crate) struct KeptFolderParts {
     /// Built and served.
     pub(crate) mount: Arc<ItemMount>,
     pub(crate) sync_plan_wake: Arc<SyncPlanWake>,
+    /// The states of the folders shared with the account: the mount reads them.
+    pub(crate) shared_folder_states: Arc<SharedFolderStates>,
     pub(crate) running_steps: Arc<RunningSteps>,
     pub(crate) published_plan: Arc<PublishedPlan>,
     /// The folder's drive: the one the check at start was given when the mount was built
@@ -214,6 +218,10 @@ pub(crate) struct FolderStartInput {
     pub(crate) thumbnail_cache: Option<PathBuf>,
     /// What holds all sending now.
     pub(crate) standing_holds: StandingSendingHolds,
+    /// The account's consent to reach all files, as it stands now: what a folder shared with a
+    /// work or school account that refuses its listing is held by (`SharedFolderStates::set_consent`).
+    /// Its changes afterwards are set by the owner's watcher.
+    pub(crate) all_files_consent: AllFilesConsent,
     /// Unix seconds: the account's clock.
     pub(crate) clock: Arc<dyn Fn() -> i64 + Send + Sync>,
     /// The access mode the account wants.
@@ -247,6 +255,7 @@ pub(crate) struct StartedFolder {
     pub(crate) mount: Arc<ItemMount>,
     pub(crate) tasks: SyncTasks,
     pub(crate) sync_plan_wake: Arc<SyncPlanWake>,
+    pub(crate) shared_folder_states: Arc<SharedFolderStates>,
     pub(crate) running_steps: Arc<RunningSteps>,
     pub(crate) published_plan: Arc<PublishedPlan>,
     pub(crate) cloud_space: Arc<CloudSpace>,
@@ -301,7 +310,7 @@ pub(crate) struct RefusedStart {
 /// - 3: `ItemMountError::Store` (the check at start) — `Store`; any other
 ///   `ItemMountError`, and a `serve` that fails — `Mount`. The build takes the write bits
 ///   off again by itself; a mount that was built and not served is stopped.
-/// - 4: `request_first_listing` — `Store`.
+/// - 4: `request_first_listings` — `Store`.
 /// - 5: `apply_wanted_access_mode`'s `Err` — `Mount` (the mount's thread is gone).
 /// - 6 fails nothing: a quota that cannot be read leaves the cloud as not full.
 /// - 7 cannot fail.
@@ -343,7 +352,10 @@ pub(crate) async fn start_folder_sync(input: FolderStartInput) -> Result<Started
         return Err(refuse(StartRefusal::DriveNotKnown));
     };
 
+    // The drives of the folders shared with the account the rows have, before anything reads an item of them.
+    open_shared_folder_drives(&input.drives, &store).await;
     let sync_plan_wake = Arc::new(SyncPlanWake::new());
+    let shared_folder_states = Arc::new(SharedFolderStates::new(Arc::clone(&input.clock)));
     let running_steps = Arc::new(RunningSteps::new());
     let published_plan = Arc::new(PublishedPlan::new());
     let setup = ItemMountSetup {
@@ -359,6 +371,7 @@ pub(crate) async fn start_folder_sync(input: FolderStartInput) -> Result<Started
         tree_lock: Arc::clone(&input.tree_lock),
         ignore: Arc::clone(&input.ignore),
         sync_plan_wake: Arc::clone(&sync_plan_wake),
+        shared_folder_states: Arc::clone(&shared_folder_states),
         running_steps: Arc::clone(&running_steps),
         published_plan: Arc::clone(&published_plan),
         take_down_report: Arc::clone(&input.take_down_report),
@@ -394,13 +407,13 @@ pub(crate) async fn start_folder_sync(input: FolderStartInput) -> Result<Started
         let_go_of_store(&input.report, store).await;
         return Err(refuse(StartRefusal::Mount(format!("{} cannot be mounted: {error}", input.root.path.display()))));
     }
-    if let Err(refusal) = request_first_listing(&store, &store_origin, mount.start_check_findings()).await {
+    if let Err(refusal) = request_first_listings(&store, &store_origin, mount.start_check_findings()).await {
         stop_built_mount(mount).await;
         let_go_of_store(&input.report, store).await;
         return Err(refuse(refusal));
     }
 
-    let parts = KeptFolderParts { store, mount, sync_plan_wake, running_steps, published_plan, drive_id };
+    let parts = KeptFolderParts { store, mount, sync_plan_wake, shared_folder_states, running_steps, published_plan, drive_id };
     match start_sync_over_parts(&input, parts).await {
         Ok(started) => Ok(started),
         Err((refusal, parts)) => {
@@ -490,9 +503,24 @@ async fn start_sync_over_parts(input: &FolderStartInput, parts: KeptFolderParts)
     let cloud_space = Arc::new(CloudSpace::new(input.quota.clone()));
     // No read at all once the daemon's end came: the first plan then takes the cloud for not full.
     input.daemon_end.run_until_cancelled(read_quota_before_first_plan(input.drives.own().as_ref(), &cloud_space, &parts.store, (input.clock)())).await;
-    let tasks = start_sync_tasks(input, &parts.store, &parts.mount, &parts.sync_plan_wake, &parts.running_steps, &parts.published_plan, &sending_holds, &cloud_space, &parts.drive_id);
-    let KeptFolderParts { store, mount, sync_plan_wake, running_steps, published_plan, drive_id } = parts;
-    Ok(StartedFolder { store, mount, tasks, sync_plan_wake, running_steps, published_plan, cloud_space, drive_id })
+    parts.shared_folder_states.set_consent(input.all_files_consent);
+    let tasks = start_sync_tasks(input, &parts, &sending_holds, &cloud_space);
+    let KeptFolderParts { store, mount, sync_plan_wake, shared_folder_states, running_steps, published_plan, drive_id } = parts;
+    Ok(StartedFolder { store, mount, tasks, sync_plan_wake, shared_folder_states, running_steps, published_plan, cloud_space, drive_id })
+}
+
+/// Opens the drive of every shared folder the rows of `store` have (`CloudDrives::open`), before
+/// the mount or a step reads an item of one: the listing of a new one opens its drive itself. A
+/// store that cannot be read opens none, and each shared folder's listing opens its own.
+async fn open_shared_folder_drives(drives: &CloudDrives, store: &Store) {
+    match store.read_items(|items| items.read_cloud_file_systems()).await {
+        Ok(file_systems) => {
+            for shared in file_systems.list_shared_folders() {
+                drives.open(&shared.folder.drive_id);
+            }
+        }
+        Err(error) => tracing::warn!("the folders shared with the account could not be read: {error}"),
+    }
 }
 
 /// The drive the check at start binds an unknown mark in.
@@ -524,23 +552,23 @@ pub fn decide_check_drive(store_drive: Option<DriveId>, recorded_drive: Option<D
     }
 }
 
-/// Whether a full listing is asked for at this start, and why: a store that was kept, in
-/// which the check bound entries by marks no row had. A store that was made empty has no
-/// change cursor and lists in full by itself. Pure. Not asked for a folder that was started
-/// with the parts it kept: its check ran at an earlier start, which asked already.
-pub(crate) fn decide_first_listing(origin: &StoreOrigin, findings: &StartCheckFindings) -> Option<FullListingCause> {
+/// Which full listings are asked for at this start, and why: of a store that was kept, one of each
+/// cloud file system in which the check bound entries by marks no row had. A store that was made
+/// empty has no change cursor and lists in full by itself. Pure. Not asked for a folder that was
+/// started with the parts it kept: its check ran at an earlier start, which asked already.
+pub(crate) fn decide_first_listings(origin: &StoreOrigin, findings: &StartCheckFindings) -> Vec<FullListingCause> {
     match origin {
-        StoreOrigin::Kept if findings.bound_by_mark_count > 0 => Some(FullListingCause::BoundByMarkAtStart),
-        StoreOrigin::Kept | StoreOrigin::MadeEmpty => None,
+        StoreOrigin::Kept => findings.bound_by_mark_in.iter().copied().map(FullListingCause::BoundByMarkAtStart).collect(),
+        StoreOrigin::MadeEmpty => Vec::new(),
     }
 }
 
-/// Writes [`decide_first_listing`]'s answer (`ItemStore::request_full_listing`). After the
+/// Writes [`decide_first_listings`]' answer (`ItemStore::request_full_listing`). After the
 /// mount was built, before the listing's poller starts. A write that fails is
 /// `StartRefusal::Store`.
-async fn request_first_listing(store: &Store, origin: &StoreOrigin, findings: &StartCheckFindings) -> Result<(), StartRefusal> {
-    let Some(cause) = decide_first_listing(origin, findings) else { return Ok(()) };
-    store.call(move |store| store.item_store().request_full_listing(cause)).await.map_err(|error| StartRefusal::Store(format!("the full listing the check at start needs cannot be asked for: {error}")))
+async fn request_first_listings(store: &Store, origin: &StoreOrigin, findings: &StartCheckFindings) -> Result<(), StartRefusal> {
+    let causes = decide_first_listings(origin, findings);
+    store.call(move |store| causes.into_iter().try_for_each(|cause| store.item_store().request_full_listing(cause))).await.map_err(|error| StartRefusal::Store(format!("the full listing the check at start needs cannot be asked for: {error}")))
 }
 
 /// Reads the account's quota once, so that the first plan knows whether the cloud is full
@@ -596,7 +624,8 @@ async fn read_quota_before_first_plan(drive: &dyn CloudDrive, space: &CloudSpace
 /// task sends nothing to the cloud until the first listing of this start ended
 /// (`SendingHold::FirstListingNotEnded`).
 #[allow(clippy::too_many_arguments)]
-fn start_sync_tasks(input: &FolderStartInput, store: &Store, mount: &Arc<ItemMount>, sync_plan_wake: &Arc<SyncPlanWake>, running_steps: &Arc<RunningSteps>, published_plan: &Arc<PublishedPlan>, sending_holds: &Arc<crate::sync_parts::sending_holds::SendingHolds>, cloud_space: &Arc<CloudSpace>, drive_id: &DriveId) -> SyncTasks {
+fn start_sync_tasks(input: &FolderStartInput, parts: &KeptFolderParts, sending_holds: &Arc<crate::sync_parts::sending_holds::SendingHolds>, cloud_space: &Arc<CloudSpace>) -> SyncTasks {
+    let KeptFolderParts { store, mount, sync_plan_wake, shared_folder_states, running_steps, published_plan, drive_id } = parts;
     let stop = CancellationToken::new();
     let cloud = CloudAccess { drives: input.drives.clone(), pool: Arc::clone(&input.pool), drive_id: drive_id.clone(), store: store.clone(), clock: Arc::clone(&input.clock) };
     let lost_answers = LostAnswers::new(cloud.clone(), Arc::clone(&input.tree_lock));
@@ -612,7 +641,8 @@ fn start_sync_tasks(input: &FolderStartInput, store: &Store, mount: &Arc<ItemMou
     // The thumbnail filler's nudge: the cycle's at a listing's end, the plan's task's after a round that changed the folder.
     let thumbnail_nudge = Arc::new(tokio::sync::Notify::new());
     let listing_cycle = ListingCycle::new(ListingCycleSetup {
-        drive: Arc::clone(input.drives.own()),
+        drives: input.drives.clone(),
+        shared_folder_states: Arc::clone(shared_folder_states),
         store: store.clone(),
         sync_plan_wake: Arc::clone(sync_plan_wake),
         state: input.state.clone(),
@@ -646,6 +676,7 @@ fn start_sync_tasks(input: &FolderStartInput, store: &Store, mount: &Arc<ItemMou
     let plan = SyncPlanTask::new(SyncPlanTaskParts {
         store: store.clone(),
         sync_plan_wake: Arc::clone(sync_plan_wake),
+        shared_folder_states: Arc::clone(shared_folder_states),
         step_runners,
         session_cancellations,
         running_steps: Arc::clone(running_steps),

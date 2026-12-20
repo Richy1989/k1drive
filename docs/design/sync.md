@@ -166,13 +166,27 @@ into the cloud versions, page by page:
 
 Cycles never overlap. A cycle is cancelled only between requests.
 
+**What a cycle lists is one cloud file system**: the account's own drive, or a folder shared with the
+account. `cloud_file_systems` has a row for each, with its listing under way and its change cursor,
+and every row of `items` says which one it is of (`cloud_file_system_id`), written with its cloud
+version: the one inside the directory the item is in. So a listing's end, a full listing's sweep and a
+removal by id take what is of their own file system by a condition on the row, and nothing walks the
+tree to learn whose an item is.
+
+**A shared folder's cycle** (`ListingCycle::run_shared_folder`) reads the folder's changes in the
+owner's drive (`CloudDrive::read_folder_changes`) into the directory of its shortcut
+([shared-folders.md](shared-folders.md) §3.3, §3.4).
+
 ### 5.2 The poller and the notification socket
 
 `ListingPoller` runs a cycle at start, then every minute, or every 5 minutes while the drive's push
 channel (`listing/live.rs`; OneDrive's notification socket) is up. A drive that offers none
 (`PushChannelOffer::NotOffered`) is polled alone. An event, a reconnection or a refresh asks for a
 cycle at once. No cycle runs while the account is paused or held back
-([writes.md](writes.md) §6.3).
+([writes.md](writes.md) §6.3). The shared folders are listed after the account's cycle, one at a time:
+every 5 minutes, at the start, on a refresh, when the account's listing writes a shortcut's row, and
+when a full listing of one was asked for; a shared folder has no push channel
+([F313](../limitations/F313.md)).
 
 ### 5.3 The guard against an outdated listing
 
@@ -188,16 +202,26 @@ an upload.
 
 ### 5.4 A full listing and its sweep
 
-A full listing runs for a folder's first listing, after a `410`, when OneDrive refuses the kept link
-of a stopped full listing, after the start-up check bound entries by their marks
-([mount.md](mount.md) §7.4), and when the plan finds rows no listing will mend
-(`PlanFault::FullListingNeeded`). A request for one is kept across a stop. At its end every row it
-did not see is taken as gone.
+A full listing runs for a file system's first listing, after a `410`, when OneDrive refuses the kept link
+of a stopped full listing, after the start-up check bound entries of it by their marks
+([mount.md](mount.md) §7.4), after a OneDrive store of a version before 36 was migrated
+([shared-folders.md](shared-folders.md) §3.3), after the cursor of another shared folder of the same
+owner was refused (§3.4 there), after items came out of a shared folder that is inside another into
+that other one (§3.3 there), after a full listing of a shared folder was given up as the folder could
+not be read (§3.4 there), and when the plan finds rows no listing will mend
+(`PlanFault::FullListingNeeded`). A request for one is kept across a stop. At its end every row of its
+file system it did not see is taken as gone.
 
 ### 5.5 The change cursor
 
 The database keeps the listing under way and the link to its next page. The link is written last,
-and the change cursor only once nothing is left to re-read, so a stop loses nothing.
+and the change cursor only once nothing is left to re-read, so a stop loses nothing. While a full
+listing is under way the cursor from before it stays, and no listing of changes begins: a file system
+with no cursor is one that no listing read to its end.
+
+The end of a listing is the cloud's whole answer about its own file system, and about no other, whose
+listing may be stopped between two pages. So it gives duplicate numbers, and forgets the names found
+taken that the cloud does not have any more, there alone.
 
 ## 6. The sync plan
 
@@ -207,8 +231,10 @@ is a plain test, and each plan sees what the last steps did. The cost is a new p
 ### 6.1 What it is given
 
 `SyncPlanInput`: a bounded set of rows, with their directories and the items that have or could
-take their names; facts only `k1drived` knows (open files, running steps, a listing under way,
-OneDrive full); and the step memory. The plan's own reading gathers it
+take their names; facts only `k1drived` knows (open files, running steps, a listing under way of
+each cloud file system, OneDrive full, what holds the items of each shared folder:
+`SharedFolderHold`); and
+the step memory. The plan's own reading gathers it
 (`k1drive-tree/src/sync_plan_reading.rs`): it reads the rows in one read transaction, closes the
 set by the plan's rules (the conflict copy and temporary names the plan tries, a directory removed
 here), and widens it by every row the plan says it was not given. `k1drived` tells it what only
@@ -306,7 +332,8 @@ included, is folded by it.
   OneDrive says a name is taken anyway, the step memory keeps that and the next plan treats the two
   names as one. A wrong guess costs one refused request, never a loop.
 - **A new item of one name on each side**: two directories, or two files with one content, merge
-  (`MergeItems`). Otherwise the local item steps aside.
+  (`MergeItems`). Otherwise the local item steps aside, as a directory does for a shortcut, whose
+  content is its owner's ([shared-folders.md](shared-folders.md) §3.3).
 - **Stepping aside** is `RenameToConflictCopy`: a rename here to a name free on both sides
   ([writes.md](writes.md) §5).
 - **A name OneDrive stores differently from the one sent** counts as OneDrive's rename; the folder
@@ -315,10 +342,12 @@ included, is folded by it.
 
 ### 6.6 What is not sent
 
-Before a step towards OneDrive, `sync_plan/sending_obstacle.rs` checks what holds the item back:
-an ignored name, a name OneDrive refuses, a kept refusal, the quiet time, a retry not due, or a
-full OneDrive. The list and its order are in [writes.md](writes.md) §3. A refusal for good is kept
-until the item changes.
+Before a step towards OneDrive, `sync_plan/sending_obstacle.rs` checks what holds the item back: an
+ignored name, a name OneDrive refuses, a kept refusal, the quiet time, a retry not due, a full
+OneDrive, a hold of the shared folder the item is in (view only, unreachable, the consent not given,
+its changes not listed: [shared-folders.md](shared-folders.md) §3.6), or, for a removal in one, the
+person's answer not given yet (§3.11 there). The list and its order are in [writes.md](writes.md)
+§3. A refusal for good is kept until the item changes.
 
 ### 6.7 The access mode's part
 
@@ -327,9 +356,10 @@ The plan knows no access mode. A read-only folder is a hold on all sending
 
 ### 6.8 What a removal takes
 
-There is no mass-removal guard ([F302](../limitations/F302.md)). The plan only bounds what a
-removal takes: a directory's removal takes only what the user saw and removed; a file missing at
-start removes nothing ([F298](../limitations/F298.md)); an ignored name removes nothing.
+There is no mass-removal guard ([F302](../limitations/F302.md)); a removal in a folder shared with
+the account waits for the person's answer ([F315](../limitations/F315.md)). The plan only bounds
+what a removal takes: a directory's removal takes only what the user saw and removed; a file missing
+at start removes nothing ([F298](../limitations/F298.md)); an ignored name removes nothing.
 
 ## 7. A step
 
@@ -491,7 +521,7 @@ filler and the stop token. A switch of access mode does not stop the tasks.
 1. Open, make or rebuild the database.
 2. Decide the drive for the start-up check.
 3. Build the mount, which runs the start-up check, and serve it ([mount.md](mount.md) §7).
-4. Ask for a full listing if the check bound entries by their marks.
+4. Ask for a full listing of each cloud file system in which the check bound entries by their marks.
 5. Set the holds and the access mode, before any plan.
 6. Read the quota.
 7. Start the step runners, the poller (a first cycle at once), the thumbnail filler and the plan's
@@ -532,7 +562,8 @@ and restarts it from scratch after a growing pause, so the start-up check runs
 From [`../limitations/`](../limitations/README.md):
 
 - Some OneDrive items are never shown ([P7](../limitations/P7.md)).
-- A removal is sent with no confirmation ([F302](../limitations/F302.md)).
+- A removal is sent with no confirmation ([F302](../limitations/F302.md)), but one in a folder
+  shared with the account waits for it ([F315](../limitations/F315.md)).
 - A directory holding what the folder cannot show cannot be removed here
   ([F299](../limitations/F299.md)), and that item's name cannot be used here
   ([F304](../limitations/F304.md)).
@@ -541,4 +572,6 @@ From [`../limitations/`](../limitations/README.md):
   OneDrive ([F298](../limitations/F298.md)).
 - An unfinished upload holds its name ([F172](../limitations/F172.md)).
 - A database of another version is rebuilt ([D36](../limitations/D36.md)).
-- Graph lists a drive only from its root, so the whole drive is listed.
+- A move between the account's files and a folder shared with it is a copy and a removal
+  ([F312](../limitations/F312.md)), and a change in a shared folder comes within five minutes
+  ([F313](../limitations/F313.md)).

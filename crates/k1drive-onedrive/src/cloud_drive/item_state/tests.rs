@@ -92,6 +92,61 @@ fn an_item_whose_answer_names_no_parent_is_never_the_root() {
     assert_eq!(root.parent, None, "no parent is the root's alone");
 }
 
+/// A shortcut to a folder of another drive, as Graph lists it in the person's drive: no
+/// `folder` of its own, the target's id, drive and kind in `remoteItem`. It is a directory the
+/// folder shows, under the shortcut's own name and id, with its target; the target's drive
+/// is spelled as `DriveId` spells it.
+#[test]
+fn a_shortcut_to_a_folder_of_another_drive_is_a_directory_with_its_target() {
+    let shortcut = present(json!({
+        "id": "d0!s1", "name": "shared_test", "eTag": "e",
+        "parentReference": {"id": "R", "driveId": "d0"},
+        "remoteItem": {"id": "F3C0!s2", "folder": {"childCount": 1}, "parentReference": {"driveId": "F3C0", "driveType": "personal"}}
+    }));
+    assert_eq!((shortcut.kind, shortcut.placement, shortcut.content), (CloudItemKind::Directory, Placement::Placed, None));
+    assert_eq!((shortcut.item.item_id.as_str(), shortcut.name.as_str()), ("d0!s1", "shared_test"));
+    let target = shortcut.shortcut_target.expect("a target");
+    assert_eq!((target.drive_id.as_str(), target.item_id.as_str()), ("f3c0", "F3C0!s2"));
+    let plain = present(json!({"id": "D", "name": "d", "folder": {}, "parentReference": {"id": "R"}}));
+    assert_eq!(plain.shortcut_target, None, "an item that is itself has none");
+}
+
+/// A shortcut whose `remoteItem` names the owner's personal drive with its leading zero dropped,
+/// and an item of that folder's listing that names it whole, are of one drive: the listing of
+/// the shortcut writes what is in it.
+#[test]
+fn a_shared_folders_drive_named_without_its_leading_zero_is_the_drive_its_items_name() {
+    let shortcut = present(json!({
+        "id": "d0!s1", "name": "shared_test", "parentReference": {"id": "R", "driveId": "d0"},
+        "remoteItem": {"id": "T", "folder": {"childCount": 1}, "parentReference": {"driveId": "24470056F5C3E43", "driveType": "personal"}}
+    }));
+    let inside = present(json!({"id": "X", "name": "x.txt", "file": {}, "parentReference": {"id": "T", "driveId": "024470056f5c3e43"}}));
+    let target = shortcut.shortcut_target.expect("a target");
+    assert_eq!(target.drive_id, inside.item.drive_id);
+    assert_eq!(target.drive_id.as_str(), "024470056f5c3e43");
+}
+
+/// What a shortcut points to decides whether the folder shows it: a file or a OneNote notebook,
+/// which is a file to the folder, is `shared`, a SharePoint library `library` whatever it is, and
+/// a target in the drive's own items, or one whose id or drive the answer leaves out, `shared`.
+/// None of them has a target.
+#[test]
+fn a_shortcut_to_a_file_a_library_or_the_own_drive_is_skipped() {
+    let shortcut = |remote: serde_json::Value| present(json!({"id": "S", "name": "s", "parentReference": {"id": "R", "driveId": "d0"}, "remoteItem": remote}));
+    let cases = [
+        (json!({"id": "x", "file": {}, "parentReference": {"driveId": "d9", "driveType": "personal"}}), SkipReason::Shared),
+        (json!({"id": "x", "folder": {}, "parentReference": {"driveId": "b!lib", "driveType": "documentLibrary"}}), SkipReason::Library),
+        (json!({"id": "x", "folder": {}, "parentReference": {"driveId": "D0", "driveType": "personal"}}), SkipReason::Shared),
+        (json!({"folder": {}, "parentReference": {"driveId": "d9"}}), SkipReason::Shared),
+        (json!({"id": "x", "folder": {}}), SkipReason::Shared),
+        (json!({"id": "x", "folder": {"childCount": 2}, "package": {"type": "oneNote"}, "parentReference": {"driveId": "d9", "driveType": "personal"}}), SkipReason::Shared),
+    ];
+    for (remote, reason) in cases {
+        let state = shortcut(remote.clone());
+        assert_eq!((state.placement, state.shortcut_target), (Placement::Skipped(reason), None), "{remote}");
+    }
+}
+
 #[test]
 fn a_notebook_is_one_change_a_file_that_opens_it() {
     let notebook = present(json!({

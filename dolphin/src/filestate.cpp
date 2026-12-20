@@ -69,6 +69,32 @@ UploadState readUploadState(const QString &path)
     return UploadState::None;
 }
 
+Share readShare(const QString &path)
+{
+    const QByteArray native = QFile::encodeName(path);
+    // The longest value is "unknown"; anything that does not fit is not one
+    // this plugin knows, and still says the folder is shared.
+    char value[16];
+    const ssize_t size = ::lgetxattr(native.constData(), SharedAttribute, value, sizeof value);
+    if (size < 0) {
+        return errno == ERANGE ? Share::Shared : Share::None;
+    }
+    return std::string_view(value, static_cast<size_t>(size)) == "read" ? Share::ViewOnly : Share::Shared;
+}
+
+QStringList shareOverlayNames(Share share)
+{
+    switch (share) {
+    case Share::Shared:
+        return {QStringLiteral("emblem-shared")};
+    case Share::ViewOnly:
+        return {QStringLiteral("emblem-shared"), QStringLiteral("emblem-readonly")};
+    case Share::None:
+        break;
+    }
+    return {};
+}
+
 bool hasRootMark(const QString &dir)
 {
     const QByteArray native = QFile::encodeName(dir);
@@ -301,6 +327,16 @@ Emblem itemEmblem(const QString &path, const PinReader &readPin)
         return emblemForItem(ItemState::NotAnItem, false, Pin::None, upload);
     }
     return emblemForItem(readItemState(path), isDirectory(path), readPin(path));
+}
+
+QStringList itemOverlayNames(const QString &path, const PinReader &readPin)
+{
+    QStringList names = overlayNames(itemEmblem(path, readPin));
+    // A folder shared with the account says so beside its state; a file is never one.
+    if (isDirectory(path)) {
+        names += shareOverlayNames(readShare(path));
+    }
+    return names;
 }
 
 bool anyInSyncFolder(const QStringList &paths, const RootMarkReader &hasRoot)

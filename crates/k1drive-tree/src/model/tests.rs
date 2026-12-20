@@ -9,7 +9,9 @@ fn the_stored_words_are_spelled_as_they_always_were() {
         (SkipReason::NameTooLong, "skipped:name-too-long"),
         (SkipReason::PersonalVault, "skipped:personal-vault"),
         (SkipReason::Shared, "skipped:shared"),
+        (SkipReason::Library, "skipped:library"),
         (SkipReason::ReservedName, "skipped:reserved-name"),
+        (SkipReason::ShownAtShortcut, "skipped:shown-at-shortcut"),
         (SkipReason::Unsupported, "skipped:unsupported"),
     ];
     for (reason, stored) in skips {
@@ -41,6 +43,7 @@ fn file_item(cloud_item: bool, presence: ContentPresence, local: &str, synced: O
         is_executable: false,
         duplicate_number: None,
         cloud_web_link_extension: None,
+        cloud_file_system: crate::CloudFileSystemId::OWN,
     }
 }
 

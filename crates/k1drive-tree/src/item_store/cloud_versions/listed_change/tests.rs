@@ -1,7 +1,8 @@
-use super::{decide_listed_item, decide_listed_removal, decide_listed_root, fit_to_kind_of_row, is_listed_removal_outdated, is_listed_version_outdated, ListedChangeOutcome, ListedChangeRefusal, ListedItem};
+use super::{decide_file_system, decide_listed_item, decide_listed_removal, decide_listed_root, fit_to_kind_of_row, is_listed_removal_outdated, is_listed_version_outdated, ListedChangeOutcome, ListedChangeRefusal, ListedItem};
 use crate::item_store::cloud_versions::listing_under_way::LeftToReadAgain;
 use crate::item_store::tests::{place, reference};
 use crate::model::{ContentPresence, ContentVersion, Item, ItemKind, ItemTag, ItemVersion, LocalItemId, Placement, SkipReason};
+use crate::{CloudFileSystem, CloudFileSystemId, CloudFileSystems};
 
 const ROOT: LocalItemId = LocalItemId::ROOT;
 
@@ -28,6 +29,7 @@ fn stamped(confirmed_at_count: u64, cloud_item_tag: Option<&str>) -> Item {
         is_executable: false,
         duplicate_number: None,
         cloud_web_link_extension: None,
+        cloud_file_system: crate::CloudFileSystemId::OWN,
     }
 }
 
@@ -65,6 +67,7 @@ fn listed_file(item_id: &str, parent_id: Option<&str>, item_tag: &str) -> Listed
         mime: None,
         placement: Placement::Placed,
         web_link_extension: None,
+        shortcut_target: None,
     }
 }
 
@@ -206,5 +209,35 @@ fn a_listed_root_is_written_or_refused_by_the_row_that_has_its_id() {
         ("a directory the folder shows has the id", "D", Some(shown), Refused(ListedChangeRefusal::RootIdOfAnotherItem)),
     ] {
         assert_eq!(decide_listed_root(root_item_id, holder.as_ref()), outcome, "{what}");
+    }
+}
+
+/// The cloud file system an item is of from a page on, a case each: the folder `T` of the row 3
+/// holds the folder `B` of the row 4, which is shared by itself, and `U` of the row 5 is beside it.
+#[test]
+fn a_listed_item_is_of_the_file_system_inside_its_directory_and_the_inner_folders_is_left_to_it() {
+    let [outer, inner, beside] = [2, 3, 4].map(CloudFileSystemId::new);
+    let shared = |id: CloudFileSystemId, folder: &str, shown_at: i64, inside: Option<CloudFileSystemId>| CloudFileSystem { id, folder: reference(folder), shown_at: LocalItemId::new(shown_at), inside };
+    let file_systems = CloudFileSystems::new(vec![shared(CloudFileSystemId::OWN, "R", 1, None), shared(outer, "T", 3, None), shared(inner, "B", 4, Some(outer)), shared(beside, "U", 5, None)]);
+    let item_of = |file_system: CloudFileSystemId| Item { cloud_file_system: file_system, ..stamped(0, Some("e-1")) };
+    // The directory a folder is shown at, which is of the account's own, and one in that folder.
+    let shown_at = |row: i64| Item { local_item_id: LocalItemId::new(row), ..directory_row() };
+    let directory_in = |file_system: CloudFileSystemId| Item { local_item_id: LocalItemId::new(9), cloud_file_system: file_system, ..directory_row() };
+    for (what, listed, row, parent_row, of) in [
+        ("no row has the directory", outer, Some(item_of(inner)), None, Some(outer)),
+        ("in the listed folder", outer, None, Some(shown_at(3)), Some(outer)),
+        ("in a directory of it", outer, Some(item_of(outer)), Some(directory_in(outer)), Some(outer)),
+        ("the inner folder's own listing", inner, Some(item_of(inner)), Some(shown_at(4)), Some(inner)),
+        ("new in the inner folder, named by the outer", outer, None, Some(shown_at(4)), Some(inner)),
+        ("new in a directory of the inner folder, named by the outer", outer, None, Some(directory_in(inner)), Some(inner)),
+        ("of the inner folder already, named by the outer", outer, Some(item_of(inner)), Some(shown_at(4)), None),
+        ("of the inner folder already, in a directory of it", outer, Some(item_of(inner)), Some(directory_in(inner)), None),
+        ("moved from the outer folder into the inner, named by the outer", outer, Some(item_of(outer)), Some(shown_at(4)), Some(inner)),
+        ("moved from the inner folder to the outer, named by the outer", outer, Some(item_of(inner)), Some(shown_at(3)), Some(outer)),
+        ("in a directory that comes from the folder beside, not named yet", outer, Some(item_of(beside)), Some(directory_in(beside)), Some(beside)),
+        ("moved from the folder beside", outer, Some(item_of(beside)), Some(directory_in(outer)), Some(outer)),
+        ("in the account's own files", CloudFileSystemId::OWN, None, Some(root_row()), Some(CloudFileSystemId::OWN)),
+    ] {
+        assert_eq!(decide_file_system(&file_systems, listed, row.as_ref(), parent_row.as_ref()), of, "{what}");
     }
 }

@@ -53,6 +53,8 @@
 // test: a_death_at_each_point_of_each_operation_is_settled_by_the_check_at_start
 // test: every_operation_wakes_the_plan_after_its_row_and_never_before
 // test: a_read_only_folder_refuses_every_operation_before_anything_is_read
+// test: a_folder_shared_to_view_only_refuses_every_change_in_it_and_its_shortcut_is_renamed
+// test: a_rename_between_two_cloud_file_systems_is_exdev_and_of_a_shortcut_eperm
 // test: a_reader_that_opens_by_path_during_an_operation_gets_the_file_of_its_row
 
 use std::ffi::OsStr;
@@ -64,9 +66,10 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use fuser::Errno;
-use k1drive_tree::{ItemReader, LocalItemId, PlaceChangeRecord, PlaceChangeRecordId, Placement, RowRefusalReason, SkipReason, Store, TreeError, TreeStore};
+use k1drive_dbus::NameObstacle;
+use k1drive_tree::{CloudFileSystemId, ItemKind, ItemReader, LocalItemId, PlaceChangeRecord, PlaceChangeRecordId, Placement, RowRefusalReason, SkipReason, Store, TreeError, TreeStore};
 
-use super::access_mode_switch::AccessModeSwitch;
+use super::access_mode_switch::{AccessMode, AccessModeSwitch};
 use super::backing_directory::BackingDirectory;
 use super::item_download_states::ItemDownloadStates;
 use super::item_handles::ItemHandles;
@@ -74,9 +77,11 @@ use super::mount_take_down::MountTakeDown;
 use super::place_changes::{PlaceChanges, PlaceRefusal};
 use super::read_connections::ReadConnections;
 use super::recorded_place_changes::{CommitRefusal, DiskChange, RecordedPlaceChange, RecordedPlaceChanges, RowsCommit};
+use super::shared_folder_writability::{decide_item_writability, decide_rename_across, find_file_system_inside, find_file_system_of, RenameAcross, RenamedItem};
 use super::upload_rules::UploadRules;
 use crate::status::report::Report;
 use crate::sync_parts::running_steps::RunningSteps;
+use crate::sync_parts::shared_folder_states::SharedFolderStates;
 use crate::sync_parts::sync_plan_wake::{SyncPlanWake, WakeCause};
 
 /// A file's content: open for writing, truncate, the time set, the last close.
@@ -147,6 +152,28 @@ pub(super) struct HolderNotShown {
     pub(super) item: LocalItemId,
     pub(super) reason: NotShownReason,
     pub(super) name_match: NameMatch,
+    pub(super) owner: HolderOwner,
+}
+
+/// Whose the item is that holds a name ([`HolderNotShown`]), by where the name is asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum HolderOwner {
+    /// The account's own: the name is asked for in its own files.
+    Account,
+    /// Another person's: it is asked for in a folder shared with the account.
+    AnotherPerson,
+}
+
+impl HolderNotShown {
+    /// What holds the name: the code the user's words are of. In a folder shared with the
+    /// account, renaming the item in the cloud would rename it for its owner.
+    fn to_obstacle(&self) -> NameObstacle {
+        let reason = self.reason.as_str().to_owned();
+        match self.owner {
+            HolderOwner::Account => NameObstacle::OwnItem { reason },
+            HolderOwner::AnotherPerson => NameObstacle::OwnersItem { reason },
+        }
+    }
 }
 
 /// Why the folder shows nothing under the name a [`HolderNotShown`] has in the cloud.
@@ -160,7 +187,7 @@ pub(super) enum NotShownReason {
 }
 
 impl NotShownReason {
-    /// The reason as the event of a taken name says it (`ActivityKind::NameTakenInCloud`).
+    /// The reason as a taken name's code says it ([`NameObstacle`]).
     fn as_str(self) -> &'static str {
         match self {
             NotShownReason::CannotBeShown(reason) => reason.as_str(),
@@ -193,7 +220,15 @@ pub(super) fn is_name_taken_by(holder: Option<&HolderNotShown>, is_name_ignored:
 /// said it cannot be shown holds no name against itself): one under the very name before one
 /// whose name only folds to it. Read in the job of an operation's case.
 fn find_holder_not_shown(reader: &ItemReader<'_>, directory: LocalItemId, name: &OsStr, moved: Option<LocalItemId>) -> Result<Option<HolderNotShown>, TreeError> {
-    let holders = reader.list_items_not_shown_at(directory, &reader.fold(name)?)?.into_iter().filter(|holder| Some(holder.local_item_id) != moved).filter_map(|holder| {
+    let holders = reader.list_items_not_shown_at(directory, &reader.fold(name)?)?;
+    if holders.is_empty() {
+        return Ok(None);
+    }
+    let owner = match find_file_system_inside(reader, directory)? {
+        CloudFileSystemId::OWN => HolderOwner::Account,
+        _ => HolderOwner::AnotherPerson,
+    };
+    let holders = holders.into_iter().filter(|holder| Some(holder.local_item_id) != moved).filter_map(|holder| {
         let reason = match holder.placement {
             Placement::Skipped(reason) => NotShownReason::CannotBeShown(reason),
             Placement::Placed if holder.is_web_link() => NotShownReason::ShownAsWebLink,
@@ -202,7 +237,7 @@ fn find_holder_not_shown(reader: &ItemReader<'_>, directory: LocalItemId, name: 
         // A web link is found by its own name in the cloud, or, where it is not placed, by the one it would be shown under.
         let is_shown_name = holder.cloud.as_ref().and_then(|cloud| cloud.place.as_ref()).is_some_and(|place| place.name == name);
         let is_same_name = is_shown_name || k1drive_tree::name_in_cloud(&holder).is_some_and(|held| held == name);
-        Some(HolderNotShown { item: holder.local_item_id, reason, name_match: if is_same_name { NameMatch::Same } else { NameMatch::Folded } })
+        Some(HolderNotShown { item: holder.local_item_id, reason, name_match: if is_same_name { NameMatch::Same } else { NameMatch::Folded }, owner })
     });
     Ok(holders.min_by_key(|holder| holder.name_match == NameMatch::Folded))
 }
@@ -247,6 +282,9 @@ pub(super) struct ItemWriteOperations {
     /// Whether a step runs for an item a made file would replace.
     running_steps: Arc<RunningSteps>,
     sync_plan_wake: Arc<SyncPlanWake>,
+    /// Which folders shared with the account take no change (`shared_folder_writability`), and
+    /// where a removal is noted for the quiet time of removals in them.
+    shared_folder_states: Arc<SharedFolderStates>,
     /// For a content operation's file that cannot be changed after its row was written
     /// (`TakeDownCause::BackingFileBehindRow`): no change of a name.
     mount_take_down: Arc<MountTakeDown>,
@@ -287,6 +325,7 @@ impl ItemWriteOperations {
         access_mode_switch: Arc<AccessModeSwitch>,
         running_steps: Arc<RunningSteps>,
         sync_plan_wake: Arc<SyncPlanWake>,
+        shared_folder_states: Arc<SharedFolderStates>,
         mount_take_down: Arc<MountTakeDown>,
         report: Report,
         folder: PathBuf,
@@ -303,6 +342,7 @@ impl ItemWriteOperations {
             access_mode_switch,
             running_steps,
             sync_plan_wake,
+            shared_folder_states,
             mount_take_down,
             report,
             folder,
@@ -333,6 +373,55 @@ impl ItemWriteOperations {
         })
     }
 
+    /// `EROFS` when the cloud file system `read_file_system` reads is a shared folder that takes no
+    /// change (`shared_folder_writability::decide_item_writability`): a folder shared to view only,
+    /// or one whose changes are not listed. It is read only while some shared folder takes none.
+    fn check_file_system_writable(&self, read_file_system: impl FnOnce() -> Result<CloudFileSystemId, Errno>) -> Result<(), Errno> {
+        let unwritable = self.shared_folder_states.list_unwritable();
+        if unwritable.is_empty() {
+            return Ok(());
+        }
+        match decide_item_writability(AccessMode::ReadWrite, read_file_system()?, &unwritable) {
+            AccessMode::ReadOnly => Err(Errno::EROFS),
+            AccessMode::ReadWrite => Ok(()),
+        }
+    }
+
+    /// [`check_file_system_writable`](Self::check_file_system_writable) of a change made in `directory`: an
+    /// entry made, removed or renamed in it. Read through the writer.
+    fn check_writable_within(&self, directory: LocalItemId) -> Result<(), Errno> {
+        self.check_file_system_writable(|| self.run_store_job("the folder a change is made in could not be read", move |store| find_file_system_inside(&store.item_store().reader(), directory)))
+    }
+
+    /// [`check_file_system_writable`](Self::check_file_system_writable) of a change of `item` itself: its
+    /// content or its attributes. Read through the writer.
+    fn check_item_writable(&self, item: LocalItemId) -> Result<(), Errno> {
+        self.check_file_system_writable(|| self.run_store_job("the folder a change is made in could not be read", move |store| find_file_system_of(&store.item_store().reader(), item)))
+    }
+
+    /// A rename of `name` from `directory` into `new_directory`: across two cloud file systems
+    /// `EXDEV`, and `EPERM` for a shortcut's own directory and for one of the account's own files
+    /// that holds a shortcut (`decide_rename_across`); `EROFS` in a shared folder that takes no
+    /// change. All is read in one job, through the writer.
+    fn check_rename_across(&self, directory: LocalItemId, name: &OsStr, new_directory: LocalItemId) -> Result<(), Errno> {
+        let name = name.to_owned();
+        let (renamed, source, target) = self.run_store_job("the folders of a rename could not be read", move |store| {
+            let items = store.item_store();
+            let reader = items.reader();
+            let renamed = match reader.find_item_at(directory, &name)? {
+                Some(row) if reader.read_cloud_file_systems()?.find_shown_at(row.local_item_id).is_some() => RenamedItem::Shortcut,
+                Some(row) if row.kind == ItemKind::Directory && reader.is_shortcut_shown_below(row.local_item_id)? => RenamedItem::DirectoryWithShortcut,
+                Some(_) | None => RenamedItem::DirectoryOrFile,
+            };
+            Ok((renamed, find_file_system_inside(&reader, directory)?, find_file_system_inside(&reader, new_directory)?))
+        })?;
+        match decide_rename_across(renamed, source, target) {
+            RenameAcross::Within => self.check_file_system_writable(|| Ok(source)),
+            RenameAcross::CopiedByProgram => Err(Errno::EXDEV),
+            RenameAcross::Refused => Err(Errno::EPERM),
+        }
+    }
+
     /// The plan is made again: a local version was written.
     fn wake_plan(&self) {
         self.sync_plan_wake.wake(WakeCause::LocalVersionWritten);
@@ -360,12 +449,12 @@ impl ItemWriteOperations {
     }
 
     /// Tells the user that `name` cannot be given in the directory at `directory_path`
-    /// because the cloud has `holder` under it, which the folder does not show there, and that the
-    /// holder is to be renamed in the cloud: the make's or the rename's `EEXIST` says only
-    /// that the name is taken, and the folder shows nothing there. One event of the activity
-    /// log (`ActivityKind::NameTakenInCloud`, the full path of the name asked for, the
-    /// holder's reason), recorded and announced through the mount's report — at most once
-    /// per holder while the mount is up, so that a program that tries again says it once.
+    /// because the cloud has `holder` under it, which the folder does not show there: the make's
+    /// or the rename's `EEXIST` says only that the name is taken, and the folder shows nothing
+    /// there. One event of the activity log (`ActivityKind::NameTakenInCloud`, the full path of
+    /// the name asked for, and what holds it, [`NameObstacle`]), recorded and announced through the
+    /// mount's report — at most once per holder while the mount is up, so that a program that
+    /// tries again says it once.
     /// A holder the folder cannot show is in the bus's list of what is not shown
     /// (`Folder.Skipped()`).
     /// Called by make and rename, on the write-operation thread, after the decision and
@@ -375,7 +464,7 @@ impl ItemWriteOperations {
         if !crate::panic::lock(&self.holders_told_not_shown).insert(holder.item) {
             return;
         }
-        let event = crate::status::activity::event(k1drive_tree::ActivityKind::NameTakenInCloud, self.folder.join(directory_path).join(name).display().to_string(), holder.reason.as_str());
+        let event = crate::status::activity::event(k1drive_tree::ActivityKind::NameTakenInCloud, self.folder.join(directory_path).join(name).display().to_string(), holder.to_obstacle().to_string());
         self.report.activity.record_blocking(vec![event]);
     }
 }

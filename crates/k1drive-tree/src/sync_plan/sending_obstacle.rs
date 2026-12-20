@@ -4,10 +4,11 @@
 
 use k1drive_reason::Reason;
 
+use super::shared_folder_hold::{decide_shared_folder_obstacle, SharedFolderHold};
 use super::NextTry;
 
 /// What a step towards the cloud sends of an item.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum SentPart {
     /// A directory made here: its name.
     NewDirectory,
@@ -50,6 +51,9 @@ pub(crate) struct SendingConditions {
     pub(crate) refusal: Option<Reason>,
     /// The next try of what is sent of the item, as the steps remember it after a failure.
     pub(crate) next_try: Option<NextTry>,
+    /// What holds back what is sent into the shared folder the item is of; `None` for an item of
+    /// the account's own drive.
+    pub(crate) shared_folder_hold: Option<SharedFolderHold>,
     /// The time now, in Unix seconds.
     pub(crate) now: i64,
 }
@@ -70,12 +74,19 @@ pub(crate) enum SendingObstacle {
     Refused(Reason),
     /// A try failed for this reason, and the next is not before `until`.
     TriedAgainLater { until: i64, reason: Reason },
+    /// The shared folder the item is in is held back, for this reason
+    /// ([`SharedFolderHold`]).
+    SharedFolderHeld(Reason),
+    /// The first listing of the shared folder the item is in has not ended.
+    SharedFolderNotListed,
 }
 
 /// Why `sent_part` of an item is not sent, under `conditions`; `None` when it is. The first
 /// that holds, what never ends by itself before what does:
 ///
 /// - an ignored item is never sent, whatever is sent of it;
+/// - what holds the shared folder the item is in back ([`decide_shared_folder_obstacle`]):
+///   what the folder is said first, before what the item is;
 /// - a name the cloud cannot hold, where the name is sent;
 /// - what the cloud refused of the item, as the steps remember it, whatever is sent;
 /// - the cloud being full, and the quiet time, where content is sent;
@@ -86,6 +97,9 @@ pub(crate) enum SendingObstacle {
 pub(crate) fn find_sending_obstacle(sent_part: SentPart, conditions: &SendingConditions) -> Option<SendingObstacle> {
     if conditions.is_ignored {
         return Some(SendingObstacle::Ignored);
+    }
+    if let Some(hold) = conditions.shared_folder_hold {
+        return Some(decide_shared_folder_obstacle(hold));
     }
     if sent_part.has_name() {
         if let Some(reason) = &conditions.name_refusal {

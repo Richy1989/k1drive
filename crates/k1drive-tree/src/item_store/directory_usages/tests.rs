@@ -1,4 +1,6 @@
 use super::*;
+use crate::item_store::tests::shared_folder::SharedFolder;
+use crate::item_store::tests::shown_items::show_listed_file;
 use crate::item_store::tests::{make_directory, make_file};
 use crate::TreeStore;
 
@@ -17,6 +19,18 @@ fn a_directory_has_what_is_below_it_at_any_depth_and_an_empty_one_nothing() {
     assert_eq!(below.get(&b), Some(&files(110, 5)));
     assert_eq!(below.get(&c), Some(&files(100, 3)));
     assert_eq!(below.get(&empty), None);
+}
+
+#[test]
+fn a_shortcut_and_every_directory_below_it_are_shared_and_the_one_it_is_in_is_not() {
+    let mut shared = SharedFolder::listed();
+    let directory = shared.show_directory("D", "T", "d");
+    shared.show_file("F", "D", "f");
+    shared.show_file("G", "T", "g");
+    show_listed_file(&mut shared.store, "O", "R", "own", "h-o");
+    let shortcut = shared.shortcut;
+    let usages = shared.store.item_store().reader().read_directory_usages(7, 4096).unwrap();
+    assert_eq!([LocalItemId::ROOT, shortcut, directory].map(|directory| usages.find(directory)), [files(3, 1), files(0, 0), files(0, 0)], "the owner's space is not the account's");
 }
 
 #[test]

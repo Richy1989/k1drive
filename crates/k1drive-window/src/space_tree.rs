@@ -40,6 +40,9 @@ pub struct SpaceItem {
     pub parent: Option<usize>,
     pub children: Vec<usize>,
     pub usage: SpaceUsage,
+    /// It is a folder shared with the account, or in one: it is in its owner's storage, and has
+    /// no figures in the cloud.
+    pub is_in_owners_storage: bool,
 }
 
 /// One directory of the folder, its items, theirs, down to the levels the service sent.
@@ -49,13 +52,16 @@ pub struct SpaceTree {
     pub directory: Vec<String>,
     /// The directory at [`SHOWN`], each other item after the one it is in.
     pub items: Vec<SpaceItem>,
+    /// The folder shared with the account that the directory is, or is in: how many of the
+    /// directory's names lead to it.
+    pub shared_folder_depth: Option<usize>,
 }
 
 impl SpaceTree {
     /// The tree of `breakdown`, the answer for `directory`, whose own name is `name`. The
     /// folder itself has `parts` beside its files, named as `service` calls them.
     pub fn of(directory: Vec<String>, name: String, breakdown: rows::SpaceBreakdown, parts: QuotaParts, service: CloudService) -> Self {
-        let shown = SpaceItem { name, kind: SpaceItemKind::Directory, parent: None, children: Vec::new(), usage: breakdown.usage };
+        let shown = SpaceItem { name, kind: SpaceItemKind::Directory, parent: None, children: Vec::new(), usage: breakdown.usage, is_in_owners_storage: false };
         let mut items = vec![shown];
         for entry in breakdown.entries {
             // An entry's parent counts the entries from 1 and is 0 for the directory: the
@@ -66,15 +72,29 @@ impl SpaceTree {
                 SPACE_SMALLER_ITEMS => SpaceItemKind::SmallerItems { items: entry.items },
                 _ => SpaceItemKind::File,
             };
-            items.push(SpaceItem { name: entry.name, kind, parent: Some(parent), children: Vec::new(), usage: entry.usage });
+            items.push(SpaceItem { name: entry.name, kind, parent: Some(parent), children: Vec::new(), usage: entry.usage, is_in_owners_storage: false });
             let at = items.len() - 1;
             items[parent].children.push(at);
         }
-        let mut tree = Self { directory, items };
+        let mut tree = Self { directory, items, shared_folder_depth: None };
         if tree.directory.is_empty() {
             tree.add_quota_parts(parts, service);
         }
         tree
+    }
+
+    /// The folders shared with the account are at `places`, each by its names below the folder:
+    /// the items that are one, or in one, are told apart.
+    pub fn mark_shared_folders(&mut self, places: &[Vec<String>]) {
+        if places.is_empty() {
+            return;
+        }
+        self.shared_folder_depth = places.iter().find(|place| self.directory.starts_with(place)).map(Vec::len);
+        self.items[SHOWN].is_in_owners_storage = self.shared_folder_depth.is_some();
+        for at in 1..self.items.len() {
+            let is_in_one = self.items[at].parent.is_some_and(|parent| self.items[parent].is_in_owners_storage);
+            self.items[at].is_in_owners_storage = is_in_one || self.items[at].kind == SpaceItemKind::Directory && places.contains(&self.names_of(at));
+        }
     }
 
     fn add_quota_parts(&mut self, parts: QuotaParts, service: CloudService) {
@@ -92,7 +112,7 @@ impl SpaceTree {
                 continue;
             }
             let usage = SpaceUsage { cloud_bytes: bytes, ..SpaceUsage::default() };
-            self.items.push(SpaceItem { name: name.to_owned(), kind, parent: Some(SHOWN), children: Vec::new(), usage });
+            self.items.push(SpaceItem { name: name.to_owned(), kind, parent: Some(SHOWN), children: Vec::new(), usage, is_in_owners_storage: false });
             let at = self.items.len() - 1;
             self.items[SHOWN].children.push(at);
             self.items[SHOWN].usage.cloud_bytes += bytes;

@@ -9,7 +9,7 @@ use k1drive_dbus::overall::Reason;
 use k1drive_text::CloudService;
 use zbus::zvariant::OwnedObjectPath;
 
-use crate::account_connection::{AccountEvent, CallError, UnsentPurpose};
+use crate::account_connection::{AccountEvent, CallError, RemovalsAnswer, UnsentPurpose};
 use crate::account_list::{AccountList, ListEffects};
 use crate::account_record::{AccountRecord, Effects, READ_ONLY, READ_WRITE};
 use crate::app_registration::{self, AppRegistration};
@@ -18,6 +18,7 @@ use crate::folder_choice::{FolderAnswer, FolderRefusal};
 use crate::settings_view::{DesktopSettings, ON_BATTERY, PROXY};
 use crate::sign_in_wait::BrowserSignIn;
 use crate::notifier::{Notice, Notifier};
+use crate::removals_notice::{NoticeChange, RemovalsNotices};
 use crate::transfer_jobs::{Direction, JobCommand, JobIds, TransferEnd, TransferJobs};
 use crate::tray_icons::TrayDeed;
 use crate::window_view::{
@@ -107,6 +108,8 @@ pub enum Action {
     Space(SpaceAction),
     ShowBoth(String, String),
     DismissConflict(String),
+    /// The answer for what was removed in the shared folder at this path.
+    AnswerRemovals(String, RemovalsAnswer),
 
     RefreshAccountInfo,
     SetTwoWay(bool),
@@ -157,6 +160,8 @@ pub enum Command {
     Save(DesktopSettings),
     /// A notification.
     Notify(Notice),
+    /// The notification of what was removed in a shared folder.
+    ChangeNotice(NoticeChange),
     /// Plasma's progress of a long download or upload.
     Job(JobCommand),
     Quit,
@@ -241,6 +246,7 @@ struct Loads {
     quota_told: bool,
     local_bytes: u64,
     last_checked: i64,
+    shared_folders: Vec<String>,
     window_shown: bool,
 }
 
@@ -274,6 +280,7 @@ pub struct App {
     shown_skipped: Option<u64>,
     skipped_reload: Option<Instant>,
     notifier: Notifier,
+    removals_notices: RemovalsNotices,
     jobs: HashMap<(OwnedObjectPath, Direction), TransferJobs>,
     job_ids: JobIds,
 }
@@ -300,6 +307,7 @@ impl App {
             shown_skipped: None,
             skipped_reload: None,
             notifier: Notifier::default(),
+            removals_notices: RemovalsNotices::default(),
             jobs: HashMap::new(),
             job_ids: JobIds::default(),
         };
@@ -334,7 +342,7 @@ impl App {
                     self.wanted_section = Some(name.to_owned());
                 }
             }
-            "cantUpload" | "keptBothVersions" | "notInFolder" => {
+            "removedFromShared" | "cantUpload" | "keptBothVersions" | "notInFolder" => {
                 self.show_page(ISSUES);
                 if self.page == ISSUES {
                     self.wanted_section = Some(name.to_owned());
@@ -358,6 +366,14 @@ impl App {
         }
         self.show_section(section);
         self.settle(now, &mut commands);
+        commands
+    }
+
+    /// The button of a notification answers for what was removed in a shared folder of `account`,
+    /// whichever account is shown.
+    pub fn answer_removals(&mut self, account: &OwnedObjectPath, shared_folder: &str, answer: RemovalsAnswer) -> Vec<Command> {
+        let mut commands = Vec::new();
+        self.on_account(account, &mut commands, |record| record.answer_removals(shared_folder, answer));
         commands
     }
 
@@ -534,6 +550,7 @@ impl App {
             commands.extend(AccountList::effects_of(&path, effects).calls.into_iter().map(Command::Call));
         }
         commands.extend(self.notifier.due(&self.list, now).into_iter().map(Command::Notify));
+        commands.extend(self.removals_notices.follow(&self.list, now).into_iter().map(Command::ChangeNotice));
         self.track_jobs(None, now, &mut commands);
         if self.skipped_reload.is_some_and(|at| now >= at) {
             self.skipped_reload = None;
@@ -920,6 +937,7 @@ impl App {
             Action::Space(action) => self.on_current(&mut commands, |record| record.act_on_space(action)),
             Action::ShowBoth(original, copy) => commands.push(Command::ShowItems(vec![original, copy])),
             Action::DismissConflict(copy) => self.on_current(&mut commands, |record| record.dismiss_conflict(&copy)),
+            Action::AnswerRemovals(shared_folder, answer) => self.on_current(&mut commands, |record| record.answer_removals(&shared_folder, answer)),
 
             Action::RefreshAccountInfo => self.on_current(&mut commands, AccountRecord::refresh_account_info),
             Action::SetTwoWay(on) => self.on_current(&mut commands, |record| record.set_mode(if on { READ_WRITE } else { READ_ONLY }, false)),
@@ -1148,6 +1166,7 @@ impl App {
             quota_told: record.is_some_and(|record| record.account.quota_reading().is_told()),
             local_bytes: record.map_or(0, |record| record.folder.local_bytes),
             last_checked: record.map_or(0, |record| record.folder.last_checked),
+            shared_folders: record.map(|record| record.folder.shared_folders.iter().map(|shared| shared.path.clone()).collect()).unwrap_or_default(),
             window_shown: self.window_shown,
         };
         let before = self.loads.replace(loads.clone());
@@ -1209,9 +1228,11 @@ impl App {
                 || before.window_shown != loads.window_shown
         });
         // While it is shown it follows the folder: what its files take on this device, which the
-        // service measures at most every 5 s, and each check with the cloud, for the files that
-        // take nothing here.
-        let files_changed = before.is_some_and(|before| before.local_bytes != loads.local_bytes || before.last_checked != loads.last_checked);
+        // service measures at most every 5 s, each check with the cloud, for the files that take
+        // nothing here, and where the folders shared with the account are.
+        let files_changed = before.is_some_and(|before| {
+            before.local_bytes != loads.local_bytes || before.last_checked != loads.last_checked || before.shared_folders != loads.shared_folders
+        });
         // And the quota when it is first told, not each change of it, which comes with every file
         // uploaded.
         let quota_told = before.is_some_and(|before| before.quota_told != loads.quota_told);
@@ -1246,6 +1267,7 @@ impl App {
         let record = self.current();
         let ready = match wanted.as_str() {
             "history" | "cantUpload" => true,
+            "removedFromShared" => record.is_some_and(|record| !record.queue.removals_to_confirm.is_empty()),
             "keptBothVersions" => record.is_some_and(|record| !record.conflicts.is_empty()),
             "notInFolder" => record.is_some_and(|record| !record.skipped.is_empty()),
             _ => true,

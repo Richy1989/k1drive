@@ -157,10 +157,9 @@ connection, and takes the place of `drive` in every part that names a cloud item
   answer's reference in its own drive. A move whose item and new parent are of two drives is
   refused (`AnswerUnreadable`, nothing sent): Graph moves nothing across drives.
 
-**Nothing changes while no drive is opened**: `of` answers the own drive for every id, which is
-what every request reaches today, and the steps refuse what they refuse today. In this piece
-nothing calls `open` but tests, and it is `#[cfg(test)]` (`scripts/check-dead-code.sh`); #51
-opens a shared folder's drive, #70 opens a library's.
+**Nothing changes while no drive is opened**: `of` answers the own drive for every id it has not
+opened, and the steps refuse what they refuse today. A shortcut's listing opens its target's drive
+(#51, [shared-folders.md](shared-folders.md) §3.4); #70 opens a library's.
 
 ## 4. The consent to reach all files
 

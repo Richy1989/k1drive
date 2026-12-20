@@ -16,6 +16,15 @@
 //! after the one under way. It holds no cycle back for a read-only folder with unsent
 //! changes.
 //!
+//! **The shared folders' cycles** (`docs/design/shared-folders.md` §3.4) run after the account's,
+//! one at a time, each when its timer says (`shared_folder_timers`): the shared folders are read
+//! from the rows after every account's cycle that ended, and while the last one failed none runs —
+//! the account's cycle checks whose drive the token reaches. A refresh, and the task's start,
+//! make every one due and ask every access again (`SharedFolderStates::ask_access_again`); a
+//! shared folder's own time wakes the task for the shared folders alone. When the rows cannot be
+//! read, they are read again on the retry schedule. The states of the shared folders the rows do
+//! not have are forgotten (`SharedFolderStates::keep_only`).
+//!
 //! **Tested without the rest**, over a real cycle, the fixture's store and the fake
 //! OneDrive, on the real clock with short waits (a request to the fake is real I/O):
 // test: a_cycle_runs_at_once_and_then_every_interval
@@ -26,6 +35,13 @@
 // test: a_stop_cancels_the_cycle_between_two_requests_and_waits_for_the_page_being_written
 // test: no_cycle_runs_while_the_accounts_work_is_stopped
 // test: a_handle_with_no_poller_counts_the_cycles_it_is_asked_for
+// test: the_shared_folders_are_listed_after_the_accounts_cycle_and_again_when_due
+// test: a_folder_whose_shortcut_is_gone_is_listed_at_once_in_the_shared_folder_it_is_in
+// test: a_listing_that_failed_between_two_pages_holds_no_other_back_and_goes_on_from_its_next_page
+// test: a_folder_no_longer_shared_while_it_was_listed_is_given_up
+// test: a_folder_whose_changes_were_not_listed_once_holds_no_other_back
+// test: a_directory_moved_between_two_shared_folders_is_listed_in_the_other_at_once
+// test: shared_folders_whose_rows_cannot_be_read_wait_for_the_retry_schedule
 
 use crate::cloud_service::ForService;
 use std::time::Duration;
@@ -43,8 +59,13 @@ use crate::status::snapshot::LiveChanges;
 
 /// How long the poller waits after a cycle and through a pause.
 mod poll_wait;
+/// When each shared folder's listing is due.
+mod shared_folder_timers;
 
-use poll_wait::{decide_cycle_wait, decide_live_timing, decide_pause_wait, LastCycle, PushChannelState, PauseWait};
+use k1drive_tree::{CloudFileSystem, CloudFileSystems};
+use poll_wait::{decide_cycle_wait, decide_live_timing, decide_pause_wait, LastCycle, PushChannelState, PauseWait, SharedFolderCycleEnd};
+use shared_folder_timers::{SharedFolderTimers, SharedFoldersSeen};
+use crate::sync_parts::shared_folder_states::SharedFolderTrouble;
 
 /// What may be asked of a running poller by whoever does not own it. Asking a stopped
 /// poller does nothing.
@@ -164,14 +185,31 @@ impl Drop for ListingPoller {
     }
 }
 
+/// What the next round of the poller's task runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Round {
+    /// The account's cycle, then the shared folders that are due.
+    Account,
+    /// The account's cycle, then every shared folder, each access read again: a refresh, the
+    /// task's start.
+    Refresh,
+    /// The shared folders that are due alone.
+    SharedFolders,
+}
+
 /// The poller's task: a cycle at once, then when the next is due
-/// ([`decide_cycle_wait`]) or at once on a refresh; none while the account's work is
-/// stopped, which is looked at again when a timed pause ends ([`decide_pause_wait`]),
-/// after the interval and on a refresh.
+/// ([`decide_cycle_wait`]) or at once on a refresh, each followed by the shared folders' cycles
+/// that are due ([`run_shared_folder_cycles`]); the shared folders alone when one is due first; none
+/// while the account's work is stopped, which is looked at again when a timed pause ends
+/// ([`decide_pause_wait`]), after the interval and on a refresh.
 async fn run_cycles(cycle: Arc<ListingCycle>, schedule: Schedule, running: Arc<Running>, refresh: Arc<Notify>, cancel: CancellationToken, mut up: watch::Receiver<bool>) {
     let mut failure_count = 0usize;
     // False once the sender is gone: `changed` would then answer at once, for good.
     let mut is_up_open = true;
+    let mut timers = SharedFolderTimers::default();
+    let mut round = Round::Refresh;
+    let mut last_cycle = LastCycle::Ended;
+    let mut cycle_ended_at = tokio::time::Instant::now();
     loop {
         // Paused, or held: the cloud is not asked until that ends or a refresh nudges.
         if let Some(stop) = running.stop() {
@@ -184,38 +222,138 @@ async fn run_cycles(cycle: Arc<ListingCycle>, schedule: Schedule, running: Arc<R
                 }
             };
             tokio::select! {
-                () = pause_ended => {}
-                () = tokio::time::sleep(schedule.interval) => {}
-                () = refresh.notified() => {}
+                () = pause_ended => round = round.max_with(Round::Account),
+                () = tokio::time::sleep(schedule.interval) => round = round.max_with(Round::Account),
+                () = refresh.notified() => round = Round::Refresh,
                 () = cancel.cancelled() => return,
             }
             continue;
         }
-        let last_cycle = match cycle.run(&cancel).await {
-            Ok(_) => {
-                failure_count = 0;
-                LastCycle::Ended
-            }
-            Err(CycleError::Cancelled) => return,
-            Err(error) => {
-                tracing::warn!("the listing of the cloud failed: {}", error.said(cycle.state().get().service));
-                failure_count += 1;
-                LastCycle::Failed { failures_before: failure_count - 1 }
-            }
-        };
-        // Counted from the end of the cycle: a channel that goes down makes the next cycle
-        // due at most `interval` after it, and one that comes up puts it off.
-        let cycle_ended_at = tokio::time::Instant::now();
+        if round != Round::SharedFolders {
+            last_cycle = match cycle.run(&cancel).await {
+                Ok(_) => {
+                    failure_count = 0;
+                    LastCycle::Ended
+                }
+                Err(CycleError::Cancelled) => return,
+                Err(error) => {
+                    tracing::warn!("the listing of the cloud failed: {}", error.said(cycle.state().get().service));
+                    failure_count += 1;
+                    LastCycle::Failed { failures_before: failure_count - 1 }
+                }
+            };
+            // Counted from the end of the cycle: a channel that goes down makes the next cycle
+            // due at most `interval` after it, and one that comes up puts it off.
+            cycle_ended_at = tokio::time::Instant::now();
+        }
+        if last_cycle == LastCycle::Ended && run_shared_folder_cycles(&cycle, &schedule, &mut timers, round == Round::Refresh, &cancel).await.is_err() {
+            return;
+        }
         loop {
             let channel = if *up.borrow_and_update() { PushChannelState::Up } else { PushChannelState::Down };
             let wait = decide_cycle_wait(&schedule, last_cycle, channel);
+            let shared_folder_due = timers.find_next_due().filter(|_| last_cycle == LastCycle::Ended);
+            let shared_folder_due = async {
+                match shared_folder_due {
+                    Some(at) => tokio::time::sleep_until(at).await,
+                    None => std::future::pending().await,
+                }
+            };
             tokio::select! {
-                () = tokio::time::sleep_until(cycle_ended_at + wait) => break,
-                () = refresh.notified() => break,
+                () = tokio::time::sleep_until(cycle_ended_at + wait) => {
+                    round = Round::Account;
+                    break;
+                }
+                () = shared_folder_due => {
+                    round = Round::SharedFolders;
+                    break;
+                }
+                () = refresh.notified() => {
+                    round = Round::Refresh;
+                    break;
+                }
                 () = cancel.cancelled() => return,
                 changed = up.changed(), if is_up_open => is_up_open = changed.is_ok(),
             }
         }
+    }
+}
+
+impl Round {
+    /// The round that runs `other` too: a refresh is more than the account's cycle, which is
+    /// more than the shared folders alone.
+    fn max_with(self, other: Round) -> Round {
+        match (self, other) {
+            (Round::Refresh, _) | (_, Round::Refresh) => Round::Refresh,
+            (Round::Account, _) | (_, Round::Account) => Round::Account,
+            (Round::SharedFolders, Round::SharedFolders) => Round::SharedFolders,
+        }
+    }
+}
+
+/// The shared folders' cycles that are due ([`run_due_shared_folders`]), after an account's cycle that
+/// ended or when one is due; with `is_refresh` every one is due, and every access is asked again.
+/// Rows that cannot be read end the round like a cycle that failed: the next is on the retry
+/// schedule, and what was due then is due still. `Err` when the poller was stopped.
+async fn run_shared_folder_cycles(cycle: &ListingCycle, schedule: &Schedule, timers: &mut SharedFolderTimers, is_refresh: bool, cancel: &CancellationToken) -> Result<(), ()> {
+    if is_refresh {
+        cycle.shared_folder_states().ask_access_again();
+        timers.refresh(tokio::time::Instant::now());
+    }
+    match run_due_shared_folders(cycle, schedule, timers, cancel).await {
+        Ok(()) => timers.note_rows_read(),
+        Err(CycleError::Cancelled) => return Err(()),
+        Err(error) => {
+            tracing::warn!("the folders shared with the account could not be read: {}", error.said(cycle.state().get().service));
+            timers.note_rows_unread(schedule, tokio::time::Instant::now());
+        }
+    }
+    Ok(())
+}
+
+/// The shared folders read from the rows and followed by `timers`, and the states of those the rows
+/// do not have forgotten; then each one due listed once and its next cycle timed by how it ended.
+/// The rows are read again after each cycle, which may have asked a full listing of another: that
+/// one is listed in this round too; one that comes due by the clock meanwhile in the next. At the end the shared folders are published
+/// (`ListingCycle::publish_shared_folders`). `Err` for rows that cannot be read and for a poller
+/// that was stopped, never for a shared folder's cycle that failed.
+async fn run_due_shared_folders(cycle: &ListingCycle, schedule: &Schedule, timers: &mut SharedFolderTimers, cancel: &CancellationToken) -> Result<(), CycleError> {
+    let round_began_at = tokio::time::Instant::now();
+    loop {
+        let file_systems = follow_shared_folders(cycle, timers, round_began_at).await?;
+        let Some(shared) = timers.find_due(round_began_at).and_then(|due| file_systems.find(due)) else { break };
+        let end = match cycle.run_shared_folder(shared, cancel).await {
+            Ok(_) => SharedFolderCycleEnd::Ended,
+            Err(CycleError::Cancelled) => return Err(CycleError::Cancelled),
+            Err(error) => describe_shared_folder_failure(cycle, shared, &error, timers.count_failures(shared.id)),
+        };
+        timers.note_end(shared.id, end, schedule, tokio::time::Instant::now());
+    }
+    cycle.publish_shared_folders().await;
+    Ok(())
+}
+
+/// Reads the shared folders from the rows, gives `timers` what is seen of them at `now`, and has
+/// the states of the others forgotten. Answers the file systems the rows have.
+async fn follow_shared_folders(cycle: &ListingCycle, timers: &mut SharedFolderTimers, now: tokio::time::Instant) -> Result<CloudFileSystems, CycleError> {
+    let (file_systems, asked) = cycle.store().read_items(|items| Ok((items.read_cloud_file_systems()?, items.list_full_listings_requested()?))).await?;
+    let seen = SharedFoldersSeen {
+        present: file_systems.list_shared_folders().map(|shared| shared.id).collect(),
+        written: cycle.take_shortcuts_written().iter().filter_map(|folder| file_systems.find_of_folder(folder)).map(|shared| shared.id).collect(),
+        full_listing_asked: asked.into_iter().collect(),
+    };
+    cycle.shared_folder_states().keep_only(&seen.present);
+    timers.follow(&seen, now);
+    Ok(file_systems)
+}
+
+/// How a cycle of `shared` that failed with `error` ended, after `failures_before` failures in
+/// a row: a drive that lists no folder's changes, as its trouble says, or a failure.
+fn describe_shared_folder_failure(cycle: &ListingCycle, shared: &CloudFileSystem, error: &CycleError, failures_before: usize) -> SharedFolderCycleEnd {
+    tracing::info!("the listing of the shared folder {} failed: {}", shared.id, error.said(cycle.state().get().service));
+    match cycle.shared_folder_states().find(shared.id).trouble {
+        Some(SharedFolderTrouble::ChangesNotListed) => SharedFolderCycleEnd::ChangesNotListed,
+        Some(SharedFolderTrouble::FolderRefused) | None => SharedFolderCycleEnd::Failed { failures_before },
     }
 }
 
@@ -232,6 +370,9 @@ pub(crate) struct Schedule {
     /// The live task's waits; `None` runs none, and the poll alone brings changes (the tests
     /// that do not ask for it).
     pub(crate) live: Option<super::live::Timing>,
+    /// How often each shared folder's listing runs: it has no push channel
+    /// (`docs/design/shared-folders.md` §3.4).
+    pub(crate) shared_folder_interval: Duration,
 }
 
 impl Default for Schedule {
@@ -241,6 +382,7 @@ impl Default for Schedule {
             retry: vec![Duration::from_secs(5), Duration::from_secs(15), Duration::from_secs(30)],
             live_interval: Duration::from_secs(300),
             live: Some(super::live::Timing::default()),
+            shared_folder_interval: Duration::from_secs(300),
         }
     }
 }

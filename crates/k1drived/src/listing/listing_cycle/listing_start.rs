@@ -12,6 +12,7 @@
 // test: a_full_listing_asked_for_wins_over_a_change_cursor_and_not_over_one_under_way
 // test: an_expired_feed_begins_a_full_listing
 // test: a_refused_next_page_the_store_kept_begins_a_full_listing
+// test: a_kept_next_page_that_is_forbidden_is_kept
 // test: a_refused_change_cursor_fails_the_cycle
 // test: a_refused_cursor_of_this_cycle_fails_the_cycle
 // test: a_second_refusal_in_one_cycle_begins_no_second_full_listing
@@ -46,8 +47,8 @@ pub(crate) enum ListingStart {
 /// ([`ListingStart::BeginFullListing`], `ItemStore::begin_full_listing`), and the id of a
 /// listing under way is used again only to ask the next page's cursor the store kept of it.
 ///
-/// A full listing under way with a next page's cursor goes on whatever else is said: the
-/// store has no change cursor while one is. One with **no** such cursor is given up for a
+/// A full listing under way with a next page's cursor goes on whatever else is said, the change
+/// cursor the store has from before it included. One with **no** such cursor is given up for a
 /// new one. "No cursor written" is not "no page written": a first page that left an item to
 /// be read again wrote its other rows, marked, and no cursor; asked again from the
 /// beginning under the same id, the end would spare an item that page named and the cloud
@@ -96,29 +97,41 @@ pub(crate) enum FullListingAllowance {
     Used,
 }
 
+/// How the cloud refused a cursor that a full listing begins for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CursorRefusal {
+    /// The change feed has expired (`ChangeFeedExpired`, a `410`). Of a shared folder it may be that
+    /// its owner moved something between it and another one
+    /// (`ItemStore::begin_full_listing_after_refused_cursor`).
+    FeedExpired,
+    /// The next page's cursor the store kept is not taken, and no more is said: it is this listing's
+    /// alone (`ItemStore::begin_full_listing`).
+    KeptPageRefused,
+}
+
 /// What a refused page leads to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum AfterPageRefusal {
-    /// A full listing begins in this cycle (`ItemStore::begin_full_listing`, which gives
-    /// up the listing under way: a page of it that comes later is refused).
-    BeginFullListing,
+    /// A full listing begins in this cycle, which gives up the listing under way: a page of it that
+    /// comes later is refused.
+    BeginFullListing(CursorRefusal),
     /// The cycle fails; the next one goes on from what the store kept.
     FailCycle,
 }
 
-/// What `error` leads to. Pure: an expired feed (`ChangeFeedExpired`) begins a full
-/// listing, whatever cursor it answers; so does the next page's cursor the store kept of a
-/// stopped full listing that the cloud refuses for certain (`NotFound`, `Failed`). A change
-/// cursor refused otherwise fails the cycle: the cursor is kept, and a whole drive is not
-/// listed again for one refused request. A cursor this cycle was given and anything else
-/// fail the cycle too. And a full listing is begun for a refused cursor once in a cycle
-/// (`allowance`): a second refusal fails the cycle, and the next cycle decides anew
-/// ([`decide_listing_start`]).
+/// What `error` leads to. Pure: an expired feed (`ChangeFeedExpired`) begins a full listing,
+/// whatever cursor it answers; so does the next page's cursor the store kept of a stopped full
+/// listing that the cloud refuses for certain (`NotFound`, `Failed`). `Forbidden` says nothing of
+/// the cursor: the page is kept, and the walk of a whole drive goes on from it. A change cursor
+/// refused otherwise fails the cycle: the cursor is kept, and a whole drive is not listed again
+/// for one refused request. A cursor this cycle was given and anything else fail the cycle too.
+/// And a full listing is begun for a refused cursor once in a cycle (`allowance`): a second
+/// refusal fails the cycle, and the next cycle decides anew ([`decide_listing_start`]).
 pub(crate) fn decide_page_refusal(error: &CloudError, origin: PageCursorOrigin, allowance: FullListingAllowance) -> AfterPageRefusal {
     match (allowance, error, origin) {
         (FullListingAllowance::Used, _, _) => AfterPageRefusal::FailCycle,
-        (FullListingAllowance::Unused, CloudError::ChangeFeedExpired, _) => AfterPageRefusal::BeginFullListing,
-        (FullListingAllowance::Unused, CloudError::NotFound | CloudError::Failed(_), PageCursorOrigin::KeptNextPage) => AfterPageRefusal::BeginFullListing,
+        (FullListingAllowance::Unused, CloudError::ChangeFeedExpired, _) => AfterPageRefusal::BeginFullListing(CursorRefusal::FeedExpired),
+        (FullListingAllowance::Unused, CloudError::NotFound | CloudError::Failed(_), PageCursorOrigin::KeptNextPage) => AfterPageRefusal::BeginFullListing(CursorRefusal::KeptPageRefused),
         (FullListingAllowance::Unused, _, _) => AfterPageRefusal::FailCycle,
     }
 }

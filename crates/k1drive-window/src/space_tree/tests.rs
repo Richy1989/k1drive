@@ -38,6 +38,23 @@ fn each_entry_is_an_item_of_the_one_it_is_in_and_has_its_names_below_the_folder(
 }
 
 #[test]
+fn a_shared_folder_and_everything_in_it_is_told_apart_also_when_the_directory_is_in_one() {
+    let places = [vec!["Photos".to_owned()], vec!["Archive".to_owned(), "Trips".to_owned()]];
+    let shared = |directory: &[&str]| {
+        let directory: Vec<String> = directory.iter().map(|name| (*name).to_owned()).collect();
+        let name = directory.last().cloned().unwrap_or_default();
+        let mut tree = SpaceTree::of(directory, name, breakdown(), QuotaParts::default(), CloudService::OneDrive);
+        tree.mark_shared_folders(&places);
+        let names: Vec<String> = tree.items.iter().filter(|item| item.is_in_owners_storage).map(|item| item.name.clone()).collect();
+        (tree.shared_folder_depth, names.join(" "))
+    };
+    assert_eq!(shared(&[]), (None, "Photos 2025 b.jpg a.jpg".to_owned()));
+    assert_eq!(shared(&["Archive"]), (None, String::new()), "another Photos, the account's own");
+    assert_eq!(shared(&["Archive", "Trips"]), (Some(2), "Trips Photos notes.txt 2025 b.jpg a.jpg".to_owned()));
+    assert_eq!(shared(&["Photos", "2025"]), (Some(1), "2025 Photos notes.txt 2025 b.jpg a.jpg".to_owned()));
+}
+
+#[test]
 fn smaller_items_keep_how_many_they_are() {
     let mut answer = breakdown();
     answer.entries.push(SpaceEntry { parent: 1, name: String::new(), kind: SPACE_SMALLER_ITEMS.to_owned(), items: 40, usage: cloud(5) });

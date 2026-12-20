@@ -21,7 +21,8 @@
 //! | | `Refused(NoSpace { free_space: None })`, of content | — | the cloud is full (`CloudSpace`
 //! said so already) | | `Refused(NoSpace)`, of a step that sends no content |
 //! `remember_failed_try(Quota, next)` | — (no refusal for lack of space is kept: it is a content's)
-//! | | `Refused(Throttled)` | — (no try counted) | all sending held until the time | |
+//! | | `Refused(OwnerFull)`, of a drive shared with the account | `remember_failed_try(OwnerFull,
+//! next)` | — (the account's `CloudSpace` is not told) | | `Refused(Throttled)` | — (no try counted) | all sending held until the time | |
 //! `Refused(SignedOut)` | — (no try counted) | all sending held until the sign-in | |
 //! `Refused(Forbidden \| RefusedForGood \| TooLarge)` | `remember_refusal`, with
 //! `RefusedVersion::Shown` of the local version sent, or `Removal` for a removal | the event, once
@@ -277,6 +278,7 @@ pub(crate) fn decide_step_settlement(step: &SyncStep, outcome: &StepOutcome, tri
                 settlement.memory.extend(content.map(|content| MemoryWrite::SpaceRefusal(SpaceRefusal { content, free_space: *free_space })));
             }
             StepRefusal::NoSpace { free_space: None } => {}
+            StepRefusal::OwnerFull => count_failed_try(&mut settlement, Reason::OwnerFull),
             StepRefusal::Throttled { retry_after } => {
                 let wait = retry_after.map_or(0, |wait| i64::try_from(wait.as_secs()).unwrap_or(i64::MAX));
                 settlement.hold = Some(SendingHold::Throttled { until: now.saturating_add(wait) });

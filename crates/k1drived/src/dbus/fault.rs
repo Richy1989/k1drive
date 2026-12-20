@@ -125,6 +125,7 @@ impl From<SyncError> for Fault {
                 RestoreRefusal::Paused => Refusal::Paused,
                 RestoreRefusal::Throttled { .. } => Refusal::Throttled,
                 RestoreRefusal::OpenForWriting => Refusal::InUse,
+                RestoreRefusal::SharedFolderReadOnly => Refusal::NotAllowed,
                 RestoreRefusal::ModifiedHere => Refusal::ModifiedLocally,
             },
             SyncError::Config(_)

@@ -59,13 +59,14 @@ activity_kinds! {
     /// it was; the detail, where it is now.
     Conflict => "conflict",
     /// A directory could not be removed here because it holds in the cloud items that
-    /// cannot be shown here: it is to be removed in the cloud. The path is the directory.
+    /// are not shown in it. The path is the directory; the detail, which items, as a code
+    /// (`k1drive_dbus::RemovalObstacle`).
     NotRemovedHere => "not-removed-here",
     /// A name could not be given here, by a make or a rename, because the cloud has an item
     /// under it, as the cloud compares names, that the folder does not show under it: one it
-    /// cannot show, or a OneNote notebook, shown under another name. That item is to be renamed.
-    /// The path is the name asked for; the detail, the item's reason (`SkipReason::as_str`), or
-    /// `onenote`.
+    /// cannot show, or a OneNote notebook, shown under another name. The path is the name asked
+    /// for; the detail, why that item is not shown under it and whether it is the owner's of a
+    /// shared folder, as a code (`k1drive_dbus::NameObstacle`).
     NameTakenInCloud => "name-taken-in-onedrive",
     /// A download that failed: one a program's read or open asked for, or `Hydrate`. Detail: why,
     /// as a code (`k1drive_dbus::DownloadFailure`): `no-disk-space` when the disk is full.

@@ -181,17 +181,32 @@ fn each_failure_says_what_and_where() {
 
     let notice = of_event(&event("not-removed-here", "Notebooks", ""), CloudService::OneDrive).unwrap();
     assert_eq!((notice.event, notice.section), ("notRemovedHere", "notInFolder"));
-    assert_eq!(notice.text, "Notebooks cannot be removed here: it holds items that can't be shown in the folder. Remove it in OneDrive.");
+    assert_eq!(notice.text, "Notebooks cannot be removed here. It holds items that can't be shown in the folder. Remove it in OneDrive.");
     assert_eq!(notice.show_path, "");
+    // In a folder shared with the account, the notice sends nobody to delete the owner's items.
+    let notice = of_event(&event("not-removed-here", "Trips/plans", "shared"), CloudService::OneDrive).unwrap();
+    assert_eq!(notice.text, "plans cannot be removed here. It holds the owner's items that can't be shown in the folder. Deleting it in OneDrive deletes them for everyone.");
+    let notice = of_event(&event("not-removed-here", "Trips/plans", "shown-at-shortcut: /home/u/OneDrive/Inner"), CloudService::OneDrive).unwrap();
+    assert_eq!(
+        notice.text,
+        "plans cannot be removed here. It holds a folder that is shown at its own shortcut, /home/u/OneDrive/Inner. Deleting it in OneDrive deletes that folder for everyone."
+    );
 
     let notice = of_event(&event("name-taken-in-onedrive", "IT", "onenote"), CloudService::OneDrive).unwrap();
     assert_eq!((notice.event, notice.section, notice.title.as_str()), ("nameTaken", "notInFolder", "Name taken in OneDrive"));
     assert_eq!(
         notice.text,
-        "IT can't be used here: OneDrive has an item of this name, not shown under it in the folder. A OneNote notebook, shown here as a file: \
+        "IT can't be used here. OneDrive has an item of this name, not shown under it in the folder. A OneNote notebook, shown here as a file: \
          its name and .onenote.html. Rename it in OneDrive to use the name."
     );
     assert_eq!(notice.show_path, "");
+    // In a folder shared with the account, the notice sends nobody to rename the owner's item.
+    let notice = of_event(&event("name-taken-in-onedrive", "Trips/IT", "in-shared-folder: unsupported"), CloudService::OneDrive).unwrap();
+    assert_eq!(
+        notice.text,
+        "IT can't be used here. The owner has an item of this name, not shown under it in the folder. It is neither a file nor a folder K1Drive can show. \
+         Renaming it in OneDrive renames it for everyone."
+    );
 }
 
 #[test]

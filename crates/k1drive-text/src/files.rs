@@ -314,7 +314,11 @@ pub static REFUSALS: [RefusalText; 31] = [
             free_up: Some(Desktop("Could not free up space: {detail}")),
             open_online: Some(NOT_ALLOWED_KEPT),
             revision_history: None,
-            restore_revision: None,
+            // In a folder shared with the account that takes no change.
+            restore_revision: Some(Each {
+                desktop: "“{file}” is in a folder shared with you that takes no change here, so nothing was restored. Status says why.",
+                command_line: "{file} is in a folder shared with you that takes no change here, so nothing was restored. `k1drivectl sync state` and that path say why.",
+            }),
         },
         without_detail: None,
         several: OF_ONE,

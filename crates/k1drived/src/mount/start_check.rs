@@ -17,10 +17,10 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use k1drive_tree::{DriveId, LocalItemId, Store, TreeError};
+use k1drive_tree::{CloudFileSystemId, DriveId, LocalItemId, Store, TreeError};
 
 use super::backing_directory::BackingDirectory;
-use super::backing_directory_check::{BackingDirectoryCheck, DiskFinding, DiskFindings};
+use super::backing_directory_check::{BackingDirectoryCheck, DiskFindings};
 use super::upload_rules::UploadRules;
 
 /// What the check at start found, as the start and the plan need it.
@@ -36,9 +36,9 @@ pub(crate) struct StartCheckFindings {
     pub(crate) has_unread_part: bool,
     /// How many paths the check left (each said in the journal with its reason).
     pub(crate) unresolved_path_count: usize,
-    /// How many entries were bound by a mark no row had: the cloud's version of them is not
-    /// known until a full listing says it.
-    pub(crate) bound_by_mark_count: usize,
+    /// The cloud file systems of the entries that were bound by a mark no row had: the cloud's
+    /// version of them is not known until a full listing of that one says it.
+    pub(crate) bound_by_mark_in: BTreeSet<CloudFileSystemId>,
 }
 
 /// Runs the check of `backing_directory` against the rows of `store`, as one job of the
@@ -69,7 +69,7 @@ fn to_start_check_findings(findings: &DiskFindings) -> StartCheckFindings {
         held_items: findings.list_held_items().iter().copied().collect(),
         has_unread_part: findings.has_unread_part(),
         unresolved_path_count: findings.unresolved().len(),
-        bound_by_mark_count: findings.count(DiskFinding::MarkedWithoutRow),
+        bound_by_mark_in: findings.bound_by_mark_in().clone(),
     }
 }
 

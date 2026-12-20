@@ -182,7 +182,10 @@
          disk counts its size rounded up to the block of the backing
          directory's filesystem, which is not the blocks it has: a file
          with holes has fewer. A file not uploaded counts on this device
-         alone; one not downloaded, in the cloud alone.
+         alone; one not downloaded, in the cloud alone. What is in a folder
+         shared with the account (Folder.SharedFolders) counts on this
+         device alone: in the cloud it is in its owner's storage, and not in
+         the account's quota.
          entries are (parent, name, kind, items, usage), each after the
          entry it is in: parent counts the entries from 1, 0 being the
          directory asked; kind is file, directory or smaller-items. They

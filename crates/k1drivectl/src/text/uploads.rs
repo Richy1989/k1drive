@@ -1,4 +1,4 @@
-use k1drive_dbus::rows::{Change, KeptBack, KeptBackFiles, KeptBackReason};
+use k1drive_dbus::rows::{Change, KeptBack, KeptBackFiles, KeptBackReason, RemovalsToConfirm};
 use k1drive_reason::Group;
 use k1drive_text::{Client, CloudService};
 
@@ -18,6 +18,44 @@ pub fn waiting_text(count: u32, bytes: u64) -> String {
 pub fn space_waiting_text(count: u32, bytes: u64, service: CloudService) -> String {
     let files = if count == 1 { "1 file".to_owned() } else { format!("{count} files") };
     format!("{files} ({}) — {} is full", human_bytes(bytes), service.name())
+}
+
+/// `1 item`, `12 items`.
+fn items_text(count: u32) -> String {
+    match count {
+        1 => "1 item".to_owned(),
+        count => format!("{count} items"),
+    }
+}
+
+/// `sync status`'s `Removed here:` line of one shared folder: how many of its items wait for
+/// the person's answer, and the two commands that give it. `prefix` is how a command starts.
+pub fn removals_to_confirm_text(waiting: &RemovalsToConfirm, prefix: &str, service: CloudService) -> String {
+    let (RemovalsToConfirm { path, count }, name) = (waiting, service.name());
+    let are = if *count == 1 { "is" } else { "are" };
+    format!("{} of {path} {are} still in the owner's {name} (`{prefix} sync delete-removed <path>` deletes there too, `{prefix} sync restore-removed <path>` brings back)", items_text(*count))
+}
+
+/// `sync delete-removed`, answered: `count` items of the shared folder at `path`, which the
+/// sync deletes now.
+pub fn removals_deleted_text(count: u32, path: &str, service: CloudService) -> String {
+    match count {
+        0 => nothing_waits_text(path),
+        count => format!("{} of {path} removed here will be deleted in the owner's {} too.", items_text(count), service.name()),
+    }
+}
+
+/// `sync restore-removed`, done: `count` items of the shared folder at `path`.
+pub fn removals_restored_text(count: u32, path: &str, service: CloudService) -> String {
+    match count {
+        0 => nothing_waits_text(path),
+        count => format!("{} of {path} will be shown here again, files as online-only: their content is in {} alone.", items_text(count), service.name()),
+    }
+}
+
+/// An answer for a shared folder in which nothing waits for one.
+fn nothing_waits_text(path: &str) -> String {
+    format!("Nothing removed in {path} waits for an answer.")
 }
 
 /// What `sync refresh` says of the quota it read: the free space and

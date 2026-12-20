@@ -1,10 +1,11 @@
-use k1drive_dbus::rows::{SpaceBreakdown, SpaceEntry, SpaceUsage, SPACE_DIRECTORY, SPACE_FILE};
+use k1drive_dbus::rows::{SharedFolder, SpaceBreakdown, SpaceEntry, SpaceUsage, SPACE_DIRECTORY, SPACE_FILE};
 use k1drive_text::CloudService;
 use zbus::zvariant::OwnedObjectPath;
 
 use super::*;
 use crate::account_connection::AccountCall;
 use crate::quota_parts::QuotaReading;
+use crate::space_page::SpaceAction;
 
 const FOLDER: &str = "/home/me/OneDrive";
 
@@ -35,7 +36,7 @@ fn record(wanted: &[&str]) -> AccountRecord {
     let quota = QuotaReading { used: 2000, total: 10_000, in_recycle_bin: 300, in_other_services: 0 };
     record.space.wanted = wanted.iter().map(|name| (*name).to_owned()).collect();
     let read = read_number(record.space.read(FOLDER));
-    record.space.answered(read, Ok(breakdown), FOLDER, quota, CloudService::OneDrive);
+    record.space.answered(read, Ok(breakdown), FOLDER, &record.folder.shared_folders, quota, CloudService::OneDrive);
     record
 }
 
@@ -95,8 +96,43 @@ fn the_quota_bar_has_the_folder_s_files_the_recycle_bin_the_rest_and_what_is_fre
 fn a_reading_that_failed_is_said() {
     let mut record = record(&[]);
     let read = read_number(record.space.read(FOLDER));
-    record.space.answered(read, Err("Unknown method SpaceBreakdown".to_owned()), FOLDER, QuotaReading::default(), CloudService::OneDrive);
+    record.space.answered(read, Err("Unknown method SpaceBreakdown".to_owned()), FOLDER, &record.folder.shared_folders, QuotaReading::default(), CloudService::OneDrive);
     assert_eq!(data(&record).failure, "Could not read the space: Unknown method SpaceBreakdown");
+}
+
+/// A folder shared with the account is in its owner's storage: no figure in the cloud is said of
+/// it or of what is in it, and the rings by the size in the cloud say why they have nothing of it.
+#[test]
+fn a_shared_folder_has_figures_on_this_device_alone_and_the_rings_by_the_cloud_say_where_it_is() {
+    let mut record = record(&[]);
+    assert_eq!(data(&record).shared_folders_note, "", "nothing is shared with the account");
+    record.folder.shared_folders = vec![SharedFolder { path: format!("{FOLDER}/Trips"), owner: String::new(), access: "write".into(), state: "syncing".into() }];
+    let trips = SpaceUsage { device_bytes: 300, device_files: 2, ..SpaceUsage::default() };
+    let entry = |name: &str, usage: SpaceUsage| SpaceEntry { parent: 0, name: name.to_owned(), kind: SPACE_DIRECTORY.to_owned(), items: 0, usage };
+    let breakdown = SpaceBreakdown { usage: usage(900, 300), entries: vec![entry("Photos", usage(900, 0)), entry("Trips", trips)] };
+    let read = read_number(record.space.read(FOLDER));
+    let quota = record.account.quota_reading();
+    record.space.answered(read, Ok(breakdown), FOLDER, &record.folder.shared_folders, quota, CloudService::OneDrive);
+
+    let by_cloud = lists(record.space.layout.as_ref().unwrap(), "OneDrive");
+    assert!(by_cloud.sectors.iter().all(|sector| !sector.line.starts_with("Trips")), "{:?}", by_cloud.sectors);
+    let row = by_cloud.rows.iter().find(|row| row.name == "Trips").unwrap();
+    assert_eq!((row.cloud.as_str(), row.cloud_files.as_str(), row.device.as_str(), row.device_files.as_str()), ("—", "—", "300 bytes", "2"));
+    assert_eq!(row.share, 0.0, "no share of what the directory takes in the cloud");
+    assert_eq!(data(&record).shared_folders_note, SHARED_FOLDERS_NOTE);
+
+    record.space.act(SpaceAction::ShowBasis(SizeBasis::Device), FOLDER);
+    assert_eq!(data(&record).shared_folders_note, "");
+    let layout = record.space.layout.clone().unwrap();
+    let by_device = lists(&layout, "OneDrive");
+    assert!(by_device.sectors.iter().any(|sector| sector.line == "Trips  —  300 bytes on this device · 2 files"), "{:?}", by_device.sectors);
+    record.space.picked = layout.tree.items.iter().position(|item| item.name == "Trips");
+    let facts = data(&record).facts;
+    assert_eq!((facts.cloud.as_str(), facts.cloud_files.as_str(), facts.device.as_str(), facts.device_files.as_str()), ("—", "—", "300 bytes", "2"));
+    assert_eq!((facts.kind.as_str(), facts.line.as_str()), ("Folder in its owner's storage", "300 bytes on this device · files: 2 here"));
+    assert!(facts.can_open && facts.can_free_up);
+    record.space.act(SpaceAction::ShowDisplay(SpaceDisplay::Table), FOLDER);
+    assert_eq!(data(&record).shared_folders_note, "", "the table has the folder");
 }
 
 #[test]

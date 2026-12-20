@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use slint::winit_030::winit::event_loop::AsyncRequestSerial;
 use slint::{ComponentHandle, Timer, TimerMode};
 
+use crate::account_connection::RemovalsAnswer;
 use crate::account_list::AccountList;
 use crate::app::{Action, App, Command, Message};
 use crate::app_registration::{self, AppRegistration};
@@ -300,6 +301,12 @@ impl Program {
         Some(view.finish())
     }
 
+    /// The notices that ask about removals are closed; what finishes once they are, if the bus was
+    /// reached.
+    fn end_notifications(&self) -> Option<tokio::task::JoinHandle<()>> {
+        Some(self.notifications.borrow_mut().take()?.finish())
+    }
+
     fn notify(&self, notice: Notice) {
         match self.notifications.borrow().as_ref() {
             Some(notifications) => notifications.send(notice),
@@ -386,6 +393,16 @@ impl Program {
             });
             return;
         }
+        let answer = match action.as_str() {
+            desktop_notifications::DELETE_REMOVED => Some(RemovalsAnswer::Delete),
+            desktop_notifications::RESTORE_REMOVED => Some(RemovalsAnswer::Restore),
+            _ => None,
+        };
+        if let (Some(answer), Some(account)) = (answer, notice.account.as_ref()) {
+            let commands = self.app.borrow_mut().answer_removals(account, &notice.shared_folder, answer);
+            self.update(commands);
+            return;
+        }
         // The account first: another one shown makes its pages anew.
         let commands = self.app.borrow_mut().show_account(notice.account.as_ref(), notice.section, Instant::now());
         self.update(commands);
@@ -462,6 +479,11 @@ impl Program {
                 }
                 Command::Save(desktop) => self.save(&desktop),
                 Command::Notify(notice) => self.notify(notice),
+                Command::ChangeNotice(change) => {
+                    if let Some(notifications) = self.notifications.borrow().as_ref() {
+                        notifications.change(change);
+                    }
+                }
                 Command::Job(job) => {
                     if let Some(view) = self.job_view.borrow().as_ref() {
                         view.send(job);
@@ -640,11 +662,11 @@ pub fn run(background: bool) -> Result<(), Box<dyn std::error::Error>> {
     // The last line of a start: the release's test of the installed package waits for it.
     tracing::info!("ready, window {}", if background { "hidden" } else { "shown" });
     slint::run_event_loop_until_quit()?;
-    // Plasma is told the jobs are over, rather than see them left behind by a program gone.
-    if let Some(sent) = program.end_jobs() {
-        // The timer is made inside the runtime: outside it, there is no clock to make it on.
-        let _ = runtime.block_on(async { tokio::time::timeout(Duration::from_secs(1), sent).await });
-    }
+    // Plasma is told the jobs are over and the questions are closed, rather than see them left
+    // behind by a program gone.
+    let ending = [program.end_jobs(), program.end_notifications()];
+    // The timer is made inside the runtime: outside it, there is no clock to make it on.
+    let _ = runtime.block_on(async { tokio::time::timeout(Duration::from_secs(1), futures_util::future::join_all(ending.into_iter().flatten())).await });
     let restart = program.restart.get();
     let program_path = program.self_restart.borrow().program.clone();
     drop(program);

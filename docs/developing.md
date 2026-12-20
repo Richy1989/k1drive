@@ -223,7 +223,8 @@ tests/fuse-probe/run.sh kio_trash                      # by name only; needs Qt 
 ```
 
 - **Groups:** `service`, `mounted_folder`, `file_writes`, `file_reads`, `daemon_restarts`,
-  `google_drive` and `cli`. `service` prints the daemon's answers for a person and checks nothing.
+  `shared_folders`, `google_drive` and `cli`. `shared_folders` runs a folder shared with the
+  account from a second drive of the fake OneDrive. `service` prints the daemon's answers for a person and checks nothing.
   `google_drive` runs Google Drive's own cases over a fake Google Drive (`fake-google-drive`); the
   other groups run over the fake OneDrive. `cli` runs `k1drivectl`'s tests of a mounted folder.
 - **A failure:** the run fails when a scenario fails that `tests/fuse-probe/expected-to-fail.txt`

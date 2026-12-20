@@ -23,7 +23,8 @@
 //!   those bytes;
 //! - a taken name, that the item's local place is the place that was sent.
 //!
-//! The refusal of a removal is asked that the row is a removal, which the stamp implies.
+//! The refusal of a removal and its confirmation by the person are asked that the row is a
+//! removal.
 //! The failed tries are asked nothing more.
 //!
 //! **A fact of what the cloud has** holds no version of the item and is not of an unsent
@@ -401,7 +402,7 @@ pub(crate) enum ConfirmedRequest<'a> {
 pub struct ItemMemory {
     /// The stamp of the unsent change that the facts of such a change were learnt under
     /// ([`Item::unsent_since`]): the upload session, the failed tries, the refusal for lack
-    /// of space, the refusal and the taken name. None while
+    /// of space, the refusal, the taken name and the confirmation of a removal. None while
     /// none of them is kept.
     pub unsent_since: Option<u64>,
     pub upload_session: Option<UploadSessionRecord>,
@@ -409,6 +410,14 @@ pub struct ItemMemory {
     pub space_refusal: Option<SpaceRefusal>,
     pub refusal: Option<Refusal>,
     pub taken_name: Option<TakenName>,
+    /// The person said that this removal, of an item of a folder shared with the account, is
+    /// sent to the owner's drive (`docs/design/shared-folders.md` §3.11).
+    ///
+    /// *Voided by:* the row not being the removal that was confirmed
+    /// ([`split_by_standing`](Self::split_by_standing)): the item came back, the owner removed
+    /// it too, or it was removed again later; an operation on the item's binding
+    /// ([`drop_facts_of_binding`](Self::drop_facts_of_binding)).
+    pub is_removal_confirmed: bool,
     /// Of what the cloud has, under no stamp.
     pub mismatched_item: Option<MismatchedItem>,
     /// Of what the cloud has, under no stamp.
@@ -432,7 +441,7 @@ impl ItemMemory {
 
     /// Whether a fact of an unsent change is kept.
     fn holds_fact_of_unsent_change(&self) -> bool {
-        self.upload_session.is_some() || self.failed_tries.is_some() || self.space_refusal.is_some() || self.refusal.is_some() || self.taken_name.is_some()
+        self.upload_session.is_some() || self.failed_tries.is_some() || self.space_refusal.is_some() || self.refusal.is_some() || self.taken_name.is_some() || self.is_removal_confirmed
     }
 
     /// The memory holds the stamp only while it holds a fact that was learnt under it.
@@ -464,6 +473,8 @@ impl ItemMemory {
         part(self.space_refusal, |fact| is_same_unsent_change && is_content_of(item, &fact.content), &mut said.space_refusal, &mut gone.space_refusal);
         part(self.refusal, |fact| is_same_unsent_change && fact.version.is_version_of(item), &mut said.refusal, &mut gone.refusal);
         part(self.taken_name, |fact| is_same_unsent_change && local_place(item) == Some(&fact.place), &mut said.taken_name, &mut gone.taken_name);
+        said.is_removal_confirmed = self.is_removal_confirmed && is_same_unsent_change && is_removal(item);
+        gone.is_removal_confirmed = self.is_removal_confirmed && !said.is_removal_confirmed;
         (said.unsent_since, gone.unsent_since) = (self.unsent_since, self.unsent_since);
         said.keep_stamp_only_with_its_facts();
         gone.keep_stamp_only_with_its_facts();
@@ -533,6 +544,7 @@ impl ItemMemory {
     /// in the cloud whatever this item is bound to.
     pub(crate) fn drop_facts_of_binding(&mut self) -> (Option<UploadSessionRecord>, Option<TemporaryName>) {
         (self.failed_tries, self.space_refusal, self.refusal, self.taken_name, self.unsent_since) = (None, None, None, None, None);
+        self.is_removal_confirmed = false;
         (self.upload_session.take(), self.temporary_name.take())
     }
 

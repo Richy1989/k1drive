@@ -135,8 +135,9 @@ QString refusalSentence(Operation operation, const QString &errorName, const QSt
         case Operation::FreeUpSpace:
             return i18nc("@info", "Could not free up space: %1", detail);
         case Operation::RevisionHistory:
-        case Operation::RestoreRevision:
             break;
+        case Operation::RestoreRevision:
+            return i18nc("@info", "“%1” is in a folder shared with you that takes no change here, so nothing was restored. Status says why.", file);
         }
         return QString();
     }

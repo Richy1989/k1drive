@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use k1drive_tree::{ContentPresence, ContentVersion, ExclusionReason, FactStanding, FailedTries, FailedTryStanding, ItemPlace, ItemVersion, Placement, PlanFault, Refusal, RefusedVersion, SkipReason, SpaceRefusal};
+use k1drive_tree::{ContentPresence, ContentVersion, ExclusionReason, FactStanding, FailedTries, FailedTryStanding, ItemPlace, ItemVersion, LocalVersionChange, Placement, PlanFault, Refusal, RefusedVersion, SkipReason, SpaceRefusal};
 
 use super::*;
 use crate::mount::item_fixture::{ItemFixture, START_TIME};
@@ -43,6 +43,7 @@ fn agreed_file() -> Item {
         is_executable: false,
         duplicate_number: None,
         cloud_web_link_extension: None,
+        cloud_file_system: k1drive_tree::CloudFileSystemId::OWN,
     }
 }
 
@@ -362,7 +363,7 @@ fn a_pause_changes_neither_what_is_kept_back_nor_the_counts() {
     assert_eq!(summarize_kept_back(&entries, &paused), kept_back_summary());
     assert_eq!(list_entries_kept_back_for(&entries, &paused, Reason::WaitingForSpace.key()).len(), 1);
     assert_eq!(list_blocked_entries(&entries, &paused).len(), 3);
-    let totals = QueueTotals { unsent: UnsentTotal { count: 8, bytes: 194 }, refused_for_good: vec![id(15)], refused_for_space: vec![(id(10), 50)], answered: entries };
+    let totals = QueueTotals { unsent: UnsentTotal { count: 8, bytes: 194 }, refused_for_good: vec![id(15)], refused_for_space: vec![(id(10), 50)], removals_to_confirm: Vec::new(), answered: entries };
     assert_eq!(count_queue(&totals, &paused), count_queue(&totals, &running(None)));
     assert_eq!(count_queue(&totals, &paused).space_waiting, 1);
 }
@@ -413,7 +414,7 @@ fn the_counts_are_the_stores_sum_less_what_the_memory_and_the_answers_take_out()
     ];
     // In the store: the seven above, one item the memory refuses for good that the plan
     // was not given, and eight more.
-    let totals = QueueTotals { unsent: UnsentTotal { count: 16, bytes: 1_000 }, refused_for_good: vec![id(40)], refused_for_space: vec![(id(7), 20)], answered };
+    let totals = QueueTotals { unsent: UnsentTotal { count: 16, bytes: 1_000 }, refused_for_good: vec![id(40)], refused_for_space: vec![(id(7), 20)], removals_to_confirm: Vec::new(), answered };
     let counts = count_queue(&totals, &running(None));
     assert_eq!(counts, QueueCounts { pending: 16 - 2 - 1, pending_bytes: 1_000 - 20 - 20, blocked: 2, space_waiting: 1, space_waiting_bytes: 20, too_big: 1, too_big_bytes: 20 });
 }
@@ -422,7 +423,7 @@ fn the_counts_are_the_stores_sum_less_what_the_memory_and_the_answers_take_out()
 fn an_item_the_memory_and_the_answers_both_refuse_is_counted_once() {
     let mut refused = entry(changed_file(), for_user(Reason::Forbidden));
     refused.memory.refusal = Some(refusal(Reason::Forbidden));
-    let totals = QueueTotals { unsent: UnsentTotal { count: 3, bytes: 60 }, refused_for_good: vec![id(7)], refused_for_space: Vec::new(), answered: vec![refused] };
+    let totals = QueueTotals { unsent: UnsentTotal { count: 3, bytes: 60 }, refused_for_good: vec![id(7)], refused_for_space: Vec::new(), removals_to_confirm: Vec::new(), answered: vec![refused] };
     let counts = count_queue(&totals, &running(None));
     assert_eq!((counts.blocked, counts.pending, counts.pending_bytes), (1, 2, 40));
     // Nothing goes below nothing.
@@ -778,12 +779,171 @@ fn the_queues_status_is_published_from_the_rows_the_answers_and_the_running_uplo
     assert!(publish(false).quota_full);
 }
 
+/// A folder with the shortcut `trips`, whose items are in the owner's drive, and one change
+/// that can't upload: `named.txt`, refused for good.
+struct SharedQueueFixture {
+    fixture: ItemFixture,
+    shared: k1drive_tree::CloudFileSystemId,
+    named: LocalItemId,
+    state: SyncStateHandle,
+}
+
+impl SharedQueueFixture {
+    fn new() -> Self {
+        let fixture = ItemFixture::new();
+        fixture.sending_holds.set_listing_ended();
+        let shared = fixture.show_shared_folder(fixture.show_cloud_directory("trips").local_item_id, "d2", "T");
+        let named = fixture.make_own_file("named.txt", b"12");
+        let id = named.local_item_id;
+        fixture.write_rows(move |store| {
+            let refusal = Refusal { reason: Reason::Refused(Some("bad".to_owned())), version: RefusedVersion::Shown(named.local.clone().expect("shown")) };
+            assert_eq!(store.step_memory().remember_refusal(named.local_item_id, named.unsent_since, &refusal)?, FactStanding::StillSaid);
+            Ok(())
+        });
+        SharedQueueFixture { fixture, shared, named: id, state: SyncStateHandle::new(SyncSnapshot::default()) }
+    }
+
+    /// The owner's items at `paths`, shown: a directory at one that ends in `/`, else a file.
+    fn show<const COUNT: usize>(&self, paths: [&str; COUNT]) -> [LocalItemId; COUNT] {
+        paths.map(|path| match path.strip_suffix('/') {
+            Some(directory) => self.fixture.show_cloud_directory(directory).local_item_id,
+            None => self.fixture.show_cloud_file(path, path.as_bytes()).local_item_id,
+        })
+    }
+
+    fn remove(&self, item: LocalItemId) {
+        self.fixture.write_rows(move |store| store.item_store().apply(&LocalVersionChange::Removed { item }).map(drop));
+    }
+
+    /// The person's answer *Delete*.
+    fn confirm(&self) {
+        let shared = self.shared;
+        self.fixture.write_rows(move |store| store.item_store().confirm_removals(shared).map(drop));
+    }
+
+    /// The status published once the plan answered `answers`.
+    fn publish(&self, answers: BTreeMap<LocalItemId, ItemAnswer>) -> crate::status::snapshot::UploadQueueStatus {
+        let (fixture, folder) = (&self.fixture, self.fixture.folder());
+        fixture.published_plan.publish(answers);
+        let parts = UploadQueueParts { store: &fixture.store, state: &self.state, sending_holds: &fixture.sending_holds, cloud_space: &fixture.cloud_space, published_plan: &fixture.published_plan, running_steps: &fixture.running_steps, folder: &folder, now: (fixture.clock())() };
+        fixture.runtime().block_on(publish_queue_status(&parts, &Mutex::new(ListedUploads::default()), true));
+        self.state.get().upload_queue
+    }
+
+    /// `count` removals at the shared folder's path, as the bus says them; none for 0.
+    fn waiting(&self, count: u32) -> Vec<RemovalsToConfirm> {
+        let path = self.fixture.disk_path("trips").display().to_string();
+        if count == 0 { Vec::new() } else { vec![RemovalsToConfirm { path, count }] }
+    }
+
+    /// Once the plan answered `answers`, `removals` wait for the person's answer, and they and
+    /// `named.txt` are what is blocked: in the counts, in the rows and in the summary.
+    fn assert_removals_and_one_blocked(&self, answers: &BTreeMap<LocalItemId, ItemAnswer>, removals: &[LocalItemId]) {
+        let count = removals.len() as u32;
+        let published = self.publish(answers.clone());
+        assert_eq!(published.removals_to_confirm, self.waiting(count));
+        assert_eq!(published.blocked_count, count + 1, "what is blocked but for the removals is the one file");
+
+        let conditions = read_queue_conditions(&self.fixture.sending_holds, &self.fixture.cloud_space, START_TIME);
+        let (first, second) = (answers.clone(), answers.clone());
+        let entries = self.fixture.read_rows(move |items| read_unsent_entries(items, &first, &[], 0));
+        assert_eq!(entries.len() as u32, published.blocked_count + published.pending_count, "each item is counted once");
+        let blocked: BTreeSet<LocalItemId> = list_blocked_entries(&entries, &conditions).iter().map(|entry| entry.item.local_item_id).collect();
+        assert_eq!(blocked, removals.iter().copied().chain([self.named]).collect());
+        let summary = summarize_kept_back(&self.fixture.read_rows(move |items| read_kept_back_entries(items, &second, &[])), &conditions);
+        let count_of = |reason: &Reason| summary.iter().find(|row| row.reason == reason.key()).map_or(0, |row| row.count);
+        assert_eq!((count_of(&Reason::RemovalNotConfirmed), count_of(&Reason::Refused(None))), (count, 1));
+    }
+}
+
+/// The removals in a shared folder that wait for an answer are published at the shared
+/// folder's path, with no plan made yet, and are no more once they are answered for; those of
+/// the account's own files are not among them.
+#[test]
+fn the_removals_that_wait_for_an_answer_are_published_by_shared_folder() {
+    let queue = SharedQueueFixture::new();
+    let [first, second] = queue.show(["trips/a.txt", "trips/b.txt"]);
+    let own = queue.fixture.show_cloud_file("own.txt", b"own").local_item_id;
+    assert_eq!(queue.publish(BTreeMap::new()).removals_to_confirm, []);
+    for item in [first, second, own] {
+        queue.remove(item);
+    }
+    assert_eq!(queue.publish(BTreeMap::new()).removals_to_confirm, queue.waiting(2));
+    queue.confirm();
+    assert_eq!(queue.publish(BTreeMap::new()).removals_to_confirm, [], "answered Delete");
+}
+
+#[test]
+fn a_removal_waits_for_the_answer_as_the_rows_say_whatever_the_plan_answered() {
+    let to_confirm = for_user(Reason::RemovalNotConfirmed);
+    let planned = Some(ItemAnswer::Planned(StepClass::Metadata));
+    for answer in [None, planned.clone(), waiting(WaitReason::Listing), waiting(WaitReason::AnotherItem(id(3))), to_confirm.clone()] {
+        assert_eq!(decide_entry_answer(answer.clone(), true), to_confirm, "{answer:?}");
+    }
+    assert_eq!(decide_entry_answer(to_confirm.clone(), false), None, "answered since the plan was made");
+    for answer in [None, planned, for_user(Reason::NameCharacters)] {
+        assert_eq!(decide_entry_answer(answer.clone(), false), answer);
+    }
+
+    // Blocked for that reason, also where the memory keeps a refusal of the removal.
+    let mut removal = entry(removed_file(), to_confirm);
+    removal.memory.refusal = Some(refusal(Reason::Forbidden));
+    assert_eq!(decide_queue_state(&removal, &running(None)), Some(QueueState::Blocked));
+    assert_eq!(decide_queue_reason(UnsentKind::Delete, QueueState::Blocked, &removal, &running(None)), (Some(Reason::RemovalNotConfirmed), 0));
+}
+
+/// The plan was given nothing yet, or waits for a listing.
+#[test]
+fn right_after_a_start_the_removals_to_answer_are_counted_beside_what_is_blocked() {
+    let queue = SharedQueueFixture::new();
+    let [first, second] = queue.show(["trips/a.txt", "trips/b.txt"]);
+    queue.remove(first);
+    queue.remove(second);
+    queue.assert_removals_and_one_blocked(&BTreeMap::new(), &[first, second]);
+    queue.assert_removals_and_one_blocked(&BTreeMap::from([(first, ItemAnswer::Waiting(WaitReason::Listing))]), &[first, second]);
+}
+
+/// A directory removed here whose file was moved out of it first: the plan says the directory
+/// waits for that file, and what was removed with it for the directory.
+#[test]
+fn removals_below_a_directory_that_waits_for_an_item_still_shown_are_counted_beside_what_is_blocked() {
+    let queue = SharedQueueFixture::new();
+    let [directory, removed, moved] = queue.show(["trips/d/", "trips/d/a.txt", "trips/d/b.txt"]);
+    queue.fixture.move_here(moved, "trips/b.txt");
+    queue.remove(removed);
+    queue.remove(directory);
+    let answers = BTreeMap::from([
+        (directory, ItemAnswer::Waiting(WaitReason::AnotherItem(moved))),
+        (removed, ItemAnswer::Waiting(WaitReason::AnotherItem(directory))),
+        (moved, ItemAnswer::Waiting(WaitReason::User(Reason::OpenForWriting))),
+    ]);
+    queue.assert_removals_and_one_blocked(&answers, &[directory, removed]);
+}
+
+/// A directory answered for, with a file the owner moved into it and the person removed since:
+/// the file waits for the answer, and the directory for the file. Answered for, neither does,
+/// whatever the last plan said.
+#[test]
+fn a_confirmed_directory_above_a_removal_to_answer_is_not_counted_as_blocked() {
+    let queue = SharedQueueFixture::new();
+    let [directory, file] = queue.show(["trips/d/", "trips/b.txt"]);
+    queue.remove(directory);
+    queue.confirm();
+    queue.remove(file);
+    queue.fixture.write_rows(move |store| store.bench_sql(&format!("UPDATE items SET cloud_parent_id = {directory} WHERE local_item_id = {file}")));
+    let answers = BTreeMap::from([(directory, ItemAnswer::Waiting(WaitReason::AnotherItem(file))), (file, ItemAnswer::Waiting(WaitReason::User(Reason::RemovalNotConfirmed)))]);
+    queue.assert_removals_and_one_blocked(&answers, &[file]);
+    queue.confirm();
+    queue.assert_removals_and_one_blocked(&answers, &[]);
+}
+
 #[test]
 fn the_properties_are_written_by_the_one_writer_and_emptied_at_a_stop() {
     let state = SyncStateHandle::new(SyncSnapshot::default());
     state.update(|snapshot| snapshot.upload_queue.note = Some(UploadQueueNote::Throttled(77)));
     let counts = QueueCounts { pending: 9, pending_bytes: 900, blocked: 2, space_waiting: 3, space_waiting_bytes: 30, too_big: 4, too_big_bytes: 40 };
-    write_queue_status(&state, Some(counts), vec![Transfer { id: 7, path: "/folder/a".into(), done: 1, total: 2 }], true);
+    let removals = vec![RemovalsToConfirm { path: "/folder/shared".into(), count: 2 }];
+    write_queue_status(&state, Some((counts, removals.clone())), vec![Transfer { id: 7, path: "/folder/a".into(), done: 1, total: 2 }], true);
     let upload_queue = state.get().upload_queue;
     assert_eq!((upload_queue.pending_count, upload_queue.pending_bytes, upload_queue.blocked_count), (9, 900, 2));
     assert_eq!((upload_queue.space_waiting_count, upload_queue.space_waiting_bytes, upload_queue.too_big_count, upload_queue.too_big_bytes), (3, 30, 4, 40));
@@ -794,6 +954,7 @@ fn the_properties_are_written_by_the_one_writer_and_emptied_at_a_stop() {
     write_queue_status(&state, None, vec![], false);
     let upload_queue = state.get().upload_queue;
     assert_eq!((upload_queue.pending_count, upload_queue.too_big_bytes, upload_queue.uploads, upload_queue.quota_full), (9, 40, vec![], false));
+    assert_eq!(upload_queue.removals_to_confirm, removals);
 
     publish_stopped_queue(&state);
     assert_eq!(state.get().upload_queue, SyncSnapshot::default().upload_queue, "every count 0, no upload, not full, no note");

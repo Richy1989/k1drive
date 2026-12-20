@@ -1,12 +1,14 @@
 //! The per-file calls of `io.github.kartas39.K1Drive.Files` that this account's folder answers
 //! ([`FileCalls`]), through its mount: a download now, a free-up, a pin, the menu's share, a
 //! file's page and its revisions, what the space below a directory is made of, and
-//! `Folder.FreeUpSpace`.
+//! `Folder.FreeUpSpace`; and the answers of `UploadQueue` for what was removed in a folder shared
+//! with the account.
 
 pub(crate) mod file_revisions;
 pub(crate) mod free_up;
 pub(crate) mod menu;
 pub(crate) mod pins;
+mod removal_answers;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -32,6 +34,7 @@ impl From<FilesRefusal> for SyncError {
             FilesRefusal::NotInCloud => SyncError::NotManaged,
             FilesRefusal::Io(why) => SyncError::Io(why.clone()),
             FilesRefusal::ThrottleWait { .. } => SyncError::Throttled(refused.to_string()),
+            FilesRefusal::NotSharedFolder(_) => SyncError::InvalidArgs(refused.to_string()),
         }
     }
 }

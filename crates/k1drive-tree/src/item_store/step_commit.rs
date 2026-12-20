@@ -76,6 +76,7 @@ use rusqlite::{Connection, Transaction};
 
 use super::bindings::{bind_item, give_up_binding, merge_items};
 use super::local_content::with_modified_time;
+use super::cloud_file_systems::{find_directory_of, read_cloud_file_systems, remove_shown_at};
 use super::item_row::{confirm_removal_below, find_bound_item, find_item, list_below_in_cloud, write_item};
 use super::cloud_versions::{confirm_cloud_version, ListingUnderWay};
 use super::own_upload_content::find_own_upload_content;
@@ -85,7 +86,7 @@ use crate::step_memory::{
 };
 use super::{check_can_hold, check_directory, check_empty, find_item_at, refuse, ItemStore};
 use crate::model::{ContentPresence, ContentVersion, Item, ItemKind, ItemPlace, ItemVersion, LocalItemId, CloudItemReference};
-use crate::sync_plan::{compare_local_content, decide_directory_removal, leave_out_inside_of_files, ContentChange, DirectoryRemovalOutcome, ItemBelowRemovedDirectory, ItemVersions};
+use crate::sync_plan::{compare_local_content, decide_directory_removal, leave_out_inside_of_files, BelowRemovedDirectoryFacts, ContentChange, DirectoryRemovalOutcome, ItemBelowRemovedDirectory, ItemVersions};
 use crate::{ConfirmedCloudVersion, FoldedName, TreeError};
 
 /// What became of a step's commit.
@@ -184,6 +185,17 @@ impl ItemStore<'_> {
         self.write(|tx| commit_send_directory_removal(tx, item, below))
     }
 
+    /// The commit of
+    /// [`CloudStep::SendShortcutRemoval`](crate::CloudStep::SendShortcutRemoval): the cloud
+    /// removed the shortcut from the account's files. Its row is left with its binding alone,
+    /// stamped, and the shared folder shown at it goes as one whose shortcut a listing said is gone
+    /// (`cloud_file_systems::remove_shown_at`): the folder is its owner's still; a
+    /// shortcut added again lists it anew. Nothing is written unless the shortcut's row is as
+    /// planned and the folder shows nothing below it: the step then asks for a listing.
+    pub fn commit_send_shortcut_removal(&mut self, item: &ItemVersions) -> Result<StepCommitOutcome, TreeError> {
+        self.write(|tx| commit_send_shortcut_removal(tx, item))
+    }
+
     /// Whether the removal of the directory of `item`, planned with `below` as what was
     /// removed here with it, can be sent as the rows are now: what the step asks under the
     /// lock before its request leaves. A directory's removal is unguarded in the cloud and
@@ -224,7 +236,10 @@ impl ItemStore<'_> {
         let conn = &self.store.conn;
         let is_of_this_removal = |asked: LocalItemId| asked == item.local_item_id || below.iter().any(|removed| removed.local_item_id == asked);
         let is_held_back = |asked: LocalItemId| (items_with_running_step.contains(&asked) && !is_of_this_removal(asked)) || destinations_of_running_steps.contains(&asked);
-        Ok(!is_held_back(item.local_item_id) && is_directory_removal_as_planned(conn, item, below, ListingUnderWay::find(conn)?.is_some(), &is_held_back)?)
+        let Some(directory) = find_item(conn, item.local_item_id)? else { return Ok(false) };
+        // The listing that may yet say otherwise of what is below is that of its file system.
+        let is_listing_under_way = ListingUnderWay::find(conn, directory.cloud_file_system)?.is_some();
+        Ok(!is_held_back(item.local_item_id) && is_directory_removal_as_planned(conn, item, below, is_listing_under_way, &is_held_back)?)
     }
 
     /// The commit of [`FolderStep::ShowItem`](crate::FolderStep::ShowItem): the folder
@@ -378,26 +393,26 @@ fn find_planned_new_item(conn: &Connection, planned: &ItemVersions) -> Result<Op
 }
 
 /// Whether the removal of the directory of `item` with `below` is still what the rows say
-/// ([`ItemStore::can_directory_removal_be_sent`]): the directory's row is as planned, and
-/// the plan's own decision ([`decide_directory_removal`]), made from all the rows say
-/// the cloud has below it now but the inside of files ([`leave_out_inside_of_files`]), is
-/// that the removal is sent, for `below` and nothing else.
+/// ([`ItemStore::can_directory_removal_be_sent`]): the directory's row is as planned and it is
+/// not shown at a shortcut that came since, and the plan's own decision
+/// ([`decide_directory_removal`]), made from all the rows say the cloud has below it now but the
+/// inside of files ([`leave_out_inside_of_files`]), is that the removal is sent, for `below` and
+/// nothing else.
 /// `is_held_back`: what the caller says of an item the rows do not say. Whether an upload
 /// left an item the folder does not show is read from the step memory here.
 fn is_directory_removal_as_planned(conn: &Connection, item: &ItemVersions, below: &[ItemVersions], is_listing_under_way: bool, is_held_back: &dyn Fn(LocalItemId) -> bool) -> Result<bool, TreeError> {
-    if find_planned(conn, item)?.is_none() {
-        return Ok(false);
-    }
+    let Some(directory) = find_planned(conn, item)?.filter(|row| !row.is_shown_at_shortcut()) else { return Ok(false) };
     let mut rows_below = Vec::new();
-    for row in leave_out_inside_of_files(&list_below_in_cloud(conn, item.local_item_id)?) {
+    let below_in_cloud = list_below_in_cloud(conn, item.local_item_id)?;
+    for row in leave_out_inside_of_files(&below_in_cloud) {
         let is_left_by_upload = match row.cloud_item.as_ref().filter(|_| row.local.is_none() && row.synced_place.is_none() && row.synced_content.is_none()) {
             Some(cloud_item) => find_mismatched_item(conn, cloud_item)?.is_some(),
             None => false,
         };
         // The fact is asked only of a file that reads as changed in the cloud without it.
-        let is_held_back = is_held_back(row.local_item_id);
-        let is_content_own_upload = matches!(ItemBelowRemovedDirectory::of(row, is_held_back, is_left_by_upload, false), ItemBelowRemovedDirectory::ContentChangedInCloud(_)) && find_own_upload_content(conn, row.local_item_id)?.is_some();
-        rows_below.push(ItemBelowRemovedDirectory::of(row, is_held_back, is_left_by_upload, is_content_own_upload));
+        let facts = BelowRemovedDirectoryFacts { is_held_back: is_held_back(row.local_item_id), is_left_by_upload, is_content_own_upload: false, is_in_shared_folder: row.cloud_file_system != directory.cloud_file_system };
+        let is_content_own_upload = matches!(ItemBelowRemovedDirectory::of(row, facts), ItemBelowRemovedDirectory::ContentChangedInCloud(_)) && find_own_upload_content(conn, row.local_item_id)?.is_some();
+        rows_below.push(ItemBelowRemovedDirectory::of(row, BelowRemovedDirectoryFacts { is_content_own_upload, ..facts }));
     }
     let by_id = |versions: &[ItemVersions]| {
         let mut versions: Vec<ItemVersions> = versions.to_vec();
@@ -406,14 +421,15 @@ fn is_directory_removal_as_planned(conn: &Connection, item: &ItemVersions, below
     };
     Ok(match decide_directory_removal(is_listing_under_way, &rows_below) {
         DirectoryRemovalOutcome::IsSent { removed_with_it } => by_id(&removed_with_it) == by_id(below),
-        DirectoryRemovalOutcome::IsOfFolderAlone | DirectoryRemovalOutcome::WaitsFor(_) | DirectoryRemovalOutcome::WaitsForListing => false,
+        DirectoryRemovalOutcome::IsOfFolderAlone | DirectoryRemovalOutcome::WaitsFor(_) | DirectoryRemovalOutcome::WaitsForListing | DirectoryRemovalOutcome::IsShortcutRemoval => false,
     })
 }
 
-/// The directory that has the binding `directory`, when a row has it and says the cloud has
-/// the directory: nothing is confirmed to be in a directory the cloud removed meanwhile.
+/// The directory that is `directory` in the cloud ([`find_directory_of`]), when its row says the
+/// cloud has it: nothing is confirmed to be in a directory the cloud removed meanwhile.
 fn find_bound_directory(conn: &Connection, directory: &CloudItemReference) -> Result<Option<LocalItemId>, TreeError> {
-    Ok(find_bound_item(conn, directory)?.filter(|row| row.kind == ItemKind::Directory && row.cloud.is_some()).map(|row| row.local_item_id))
+    let Some(found) = find_directory_of(conn, directory)? else { return Ok(None) };
+    Ok(find_item(conn, found)?.filter(|row| row.cloud.is_some() && row.kind == ItemKind::Directory).map(|row| row.local_item_id))
 }
 
 /// Whether a check of the rows' rules held: a refusal says it did not, and anything else
@@ -577,15 +593,16 @@ pub(crate) fn commit_send_file_removal(tx: &Transaction<'_>, item: &ItemVersions
     };
     let count = confirm_cloud_version(tx, removed, &ConfirmedCloudVersion::Removed)?;
     // What the cloud had below the file, its inside, went with it.
-    confirm_removal_below(tx, removed, count)?;
-    forget_temporary_names_of_items_cloud_lacks(tx)?;
+    confirm_removal_below(tx, removed, row.cloud_file_system, count)?;
+    forget_temporary_names_of_items_cloud_lacks(tx, row.cloud_file_system)?;
     Ok(StepCommitOutcome::Written)
 }
 
 /// [`ItemStore::commit_send_directory_removal`], inside the caller's transaction, which is
 /// dropped on any error. The removal is confirmed of the directory; then all the rows say
 /// the cloud has below it, which are those of `below`, lose their cloud version and what
-/// was agreed on, under the same stamp. The rows alone are asked: a listing under way and
+/// was agreed on, under the same stamp; and a shared folder whose shortcut was below it goes, as in
+/// [`commit_send_shortcut_removal`]. The rows alone are asked: a listing under way and
 /// a request not settled hold a removal back before it is sent, not once the cloud
 /// confirmed it.
 pub(crate) fn commit_send_directory_removal(tx: &Transaction<'_>, item: &ItemVersions, below: &[ItemVersions]) -> Result<StepCommitOutcome, TreeError> {
@@ -598,8 +615,27 @@ pub(crate) fn commit_send_directory_removal(tx: &Transaction<'_>, item: &ItemVer
         return Ok(StepCommitOutcome::RowsChanged);
     }
     let count = confirm_cloud_version(tx, id, &ConfirmedCloudVersion::Removed)?;
-    confirm_removal_below(tx, id, count)?;
-    forget_temporary_names_of_items_cloud_lacks(tx)?;
+    confirm_removal_below(tx, id, row.cloud_file_system, count)?;
+    let removed: Vec<_> = below.iter().map(|below| below.local_item_id).chain([id]).collect();
+    remove_shown_at(tx, &removed)?;
+    forget_temporary_names_of_items_cloud_lacks(tx, row.cloud_file_system)?;
+    Ok(StepCommitOutcome::Written)
+}
+
+/// [`ItemStore::commit_send_shortcut_removal`], inside the caller's transaction, which is
+/// dropped on any error.
+pub(crate) fn commit_send_shortcut_removal(tx: &Transaction<'_>, item: &ItemVersions) -> Result<StepCommitOutcome, TreeError> {
+    let id = item.local_item_id;
+    let Some(row) = find_planned(tx, item)? else { return Ok(StepCommitOutcome::RowsChanged) };
+    if row.kind != ItemKind::Directory || row.local.is_some() || row.cloud_item.is_none() || read_cloud_file_systems(tx)?.find_shown_at(id).is_none() {
+        return Err(refuse_step(id, "it is no shortcut, the folder shows it, or it has no binding"));
+    }
+    if list_below_in_cloud(tx, id)?.iter().any(|below| below.local.is_some()) {
+        return Ok(StepCommitOutcome::RowsChanged);
+    }
+    confirm_cloud_version(tx, id, &ConfirmedCloudVersion::Removed)?;
+    remove_shown_at(tx, &[id])?;
+    forget_temporary_names_of_items_cloud_lacks(tx, row.cloud_file_system)?;
     Ok(StepCommitOutcome::Written)
 }
 
@@ -734,7 +770,7 @@ pub(crate) fn commit_remove_item(tx: &Transaction<'_>, item: &ItemVersions) -> R
     row.content_presence = ContentPresence::NotOnDisk;
     row.content_before_write = None;
     write_item(tx, &row)?;
-    forget_temporary_names_of_items_cloud_lacks(tx)?;
+    forget_temporary_names_of_items_cloud_lacks(tx, row.cloud_file_system)?;
     Ok(StepCommitOutcome::Written)
 }
 

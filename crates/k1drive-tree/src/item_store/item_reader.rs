@@ -41,10 +41,12 @@
 // test: the_unsent_total_leaves_out_what_is_left_here_and_sums_the_local_content
 // test: the_path_of_an_item_the_folder_does_not_show_is_that_of_its_synced_place
 // test: what_cloud_has_below_a_directory_that_was_never_shown_is_told_from_what_was_removed_here
+// test: what_a_shared_folder_has_that_was_never_shown_keeps_no_directory_above_it
 // test: an_item_an_upload_left_below_a_directory_is_none_the_folder_never_showed
 // test: below_a_directory_what_is_inside_a_file_is_never_shown_as_the_file_is
 // test: an_item_not_shown_is_found_at_its_name_as_cloud_compares_names
 // test: the_shown_directories_are_read_the_root_first_bounded_and_past_rows_with_no_path
+// test: a_shortcut_shown_below_a_directory_is_found_at_any_depth
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
@@ -54,6 +56,7 @@ use super::item_row::{self, item_from, left_here, name_value, CONTENT_COLUMNS, I
 use super::{find_folder_visibility, find_path, is_ignored, list_rows_up_in_cloud, refuse};
 use crate::model::{FolderVisibility, Item, ItemKind, LocalItemId, CloudItemId, CloudItemReference, Placement, SkipReason};
 use crate::step_memory::find_mismatched_item;
+use crate::cloud_file_system::CloudFileSystemId;
 use crate::sync_plan::leave_out_inside_of_files;
 use crate::{FoldedName, ListingUnderWay, Store, TreeError, TreeStore, MAX_CHAIN};
 
@@ -71,17 +74,20 @@ pub struct ItemReader<'a> {
 }
 
 /// What the cloud has in a directory, at any depth, that the folder never showed
-/// ([`ItemReader::find_cloud_items_never_shown_below`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// ([`ItemReader::find_cloud_items_never_shown_below`]). Of items of several cases, the last case
+/// is the answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ItemsNeverShown {
     /// Nothing: all the cloud has in it the folder shows, or showed and removed.
     Nothing,
-    /// Items a listing brought that no step has shown yet, and none the folder cannot
-    /// show: they appear by themselves.
+    /// Items a listing brought that no step has shown yet: they appear by themselves.
     NotShownYet,
-    /// At least one item the folder cannot show at all (a name too long, an item shared with
-    /// the account…): it stays in the cloud whatever is done here.
+    /// At least one item the folder cannot show at all (a name too long, the Personal
+    /// Vault…): it stays in the cloud whatever is done here.
     CannotBeShown,
+    /// A folder that is shown at this shortcut, its own, and not in the directory
+    /// ([`Item::is_shown_at_shortcut`]).
+    ShownAtShortcut(LocalItemId),
 }
 
 impl ItemReader<'_> {
@@ -307,10 +313,30 @@ impl ItemReader<'_> {
         item_row::list_children_with_folded_name(self.conn(), directory, name)
     }
 
-    /// The listing the store was given the beginning of and not the end. Called for the
-    /// folder's "listing" state on the bus.
-    pub fn find_listing_under_way(&self) -> Result<Option<ListingUnderWay>, TreeError> {
-        ListingUnderWay::find(self.conn())
+    /// The listing of `file_system` the store was given the beginning of and not the end. Called
+    /// for the folder's "listing" state on the bus, and by the listing cycle.
+    pub fn find_listing_under_way(&self, file_system: CloudFileSystemId) -> Result<Option<ListingUnderWay>, TreeError> {
+        ListingUnderWay::find(self.conn(), file_system)
+    }
+
+    /// The listings under way, of every cloud file system: a plan's item waits for that of its own
+    /// (`SyncPlanInput::listings_under_way`).
+    pub fn list_listings_under_way(&self) -> Result<Vec<ListingUnderWay>, TreeError> {
+        ListingUnderWay::list(self.conn())
+    }
+
+    /// The cloud file systems a full listing was asked for of and has not begun
+    /// (`SyncPlanInput::full_listings_to_end`).
+    pub fn list_full_listings_requested(&self) -> Result<Vec<CloudFileSystemId>, TreeError> {
+        super::full_listing_request::list_full_listings_requested(self.conn())
+    }
+
+    /// The shared folders whose first listing has not ended: those with no change cursor. One whose
+    /// later full listing is under way has the cursor of the listing before it.
+    pub fn list_shared_folders_not_listed(&self) -> Result<Vec<CloudFileSystemId>, TreeError> {
+        let mut statement = self.conn().prepare_cached("SELECT cloud_file_system_id FROM cloud_file_systems WHERE change_cursor IS NULL AND cloud_file_system_id != ?1 ORDER BY cloud_file_system_id")?;
+        let found = statement.query_map([CloudFileSystemId::OWN.as_i64()], |row| row.get(0).map(CloudFileSystemId::new))?.collect::<Result<_, _>>()?;
+        Ok(found)
     }
 }
 
@@ -344,7 +370,8 @@ impl ItemReader<'_> {
     /// place) — as `ItemBelowRemovedDirectory::NeverShownHere`. A row the two sides
     /// agreed on that has no local place is an item removed here whose removal is
     /// unsent, and is none of these: the last `rmdir` of an `rm -r` finds none.
-    /// `CannotBeShown` when one of them is an item the folder cannot show
+    /// `ShownAtShortcut` when one of them is a folder shown at a shortcut of its own, else
+    /// `CannotBeShown` when one is an item the folder cannot show
     /// (`find_folder_visibility`), else `NotShownYet` when there is any, else `Nothing`.
     /// What the cloud has below a file is none of these: the file stands for its inside, as in
     /// the plan's decision of the directory's removal (`leave_out_inside_of_files`). By the
@@ -358,9 +385,25 @@ impl ItemReader<'_> {
     /// the directory, as the removal's own check has it
     /// (`step_commit::is_directory_removal_as_planned`), so it does not make `rmdir`
     /// answer `ENOTEMPTY`.
+    ///
+    /// Nor is an item of a shared folder, when the directory is its shortcut's or has the
+    /// shortcut below it: the removal takes the shortcut alone, and what the owner has that was
+    /// never shown stays the owner's. But inside a shared folder, a folder the folder shows at a
+    /// shortcut of its own ([`Item::is_shown_at_shortcut`]) is one of these: the removal would take
+    /// it from the owner.
     pub fn find_cloud_items_never_shown_below(&self, directory: LocalItemId) -> Result<ItemsNeverShown, TreeError> {
+        let file_systems = self.read_cloud_file_systems()?;
+        let Some(directory) = item_row::find_item(self.conn(), directory)?.filter(|directory| file_systems.find_shown_at(directory.local_item_id).is_none()) else { return Ok(ItemsNeverShown::Nothing) };
         let mut never_shown = ItemsNeverShown::Nothing;
-        for row in leave_out_inside_of_files(&item_row::list_below_in_cloud(self.conn(), directory)?) {
+        let below = item_row::list_below_in_cloud(self.conn(), directory.local_item_id)?;
+        for row in leave_out_inside_of_files(&below) {
+            if row.cloud_file_system != directory.cloud_file_system {
+                continue;
+            }
+            if let Some(shared) = row.cloud_item.as_ref().filter(|_| row.is_shown_at_shortcut()).and_then(|folder| file_systems.find_of_folder(folder)) {
+                never_shown = never_shown.max(ItemsNeverShown::ShownAtShortcut(shared.shown_at));
+                continue;
+            }
             // What the folder shows, and what the two sides agreed on (removed here, the removal unsent), was shown.
             if row.local.is_some() || row.synced_place.is_some() || row.synced_content.is_some() {
                 continue;
@@ -372,10 +415,10 @@ impl ItemReader<'_> {
             if is_left_by_upload {
                 continue;
             }
-            match find_folder_visibility(self.conn(), row.local_item_id)? {
-                FolderVisibility::CannotBeShown => return Ok(ItemsNeverShown::CannotBeShown),
-                FolderVisibility::CanBeShown | FolderVisibility::NotKnownYet | FolderVisibility::NotInCloud => never_shown = ItemsNeverShown::NotShownYet,
-            }
+            never_shown = never_shown.max(match find_folder_visibility(self.conn(), row.local_item_id)? {
+                FolderVisibility::CannotBeShown => ItemsNeverShown::CannotBeShown,
+                FolderVisibility::CanBeShown | FolderVisibility::NotKnownYet | FolderVisibility::NotInCloud => ItemsNeverShown::NotShownYet,
+            });
         }
         Ok(never_shown)
     }
@@ -558,11 +601,11 @@ impl ItemReader<'_> {
         Err(refuse(format!("the directories item {item} was agreed to be below do not end at one the folder shows")))
     }
 
-    /// Whether a full listing was asked for and has not begun
+    /// Whether a full listing of `file_system` was asked for and has not begun
     /// ([`ItemStore::request_full_listing`](super::ItemStore::request_full_listing)).
     /// Called by the listing cycle when it decides how to begin.
-    pub fn is_full_listing_requested(&self) -> Result<bool, TreeError> {
-        super::full_listing_request::is_full_listing_requested(self.conn())
+    pub fn is_full_listing_requested(&self, file_system: CloudFileSystemId) -> Result<bool, TreeError> {
+        super::full_listing_request::is_full_listing_requested(self.conn(), file_system)
     }
 }
 

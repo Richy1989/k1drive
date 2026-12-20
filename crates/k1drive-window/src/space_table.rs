@@ -3,7 +3,7 @@
 
 use std::cmp::Ordering;
 
-use crate::space_tree::{SpaceTree, SHOWN};
+use crate::space_tree::{SpaceItem, SpaceTree, SHOWN};
 
 /// A column of the table, in its place from the left.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +63,11 @@ impl SortOrder {
     }
 }
 
+/// `figure` of `item` in the cloud; none, less than 0, for what is in its owner's storage.
+fn find_cloud_figure(item: &SpaceItem, figure: u64) -> Option<u64> {
+    (!item.is_in_owners_storage).then_some(figure)
+}
+
 /// The items of the directory shown, in `order`; the same ones by name.
 pub fn sorted_children(tree: &SpaceTree, order: SortOrder) -> Vec<usize> {
     let mut children = tree.items[SHOWN].children.clone();
@@ -70,9 +75,9 @@ pub fn sorted_children(tree: &SpaceTree, order: SortOrder) -> Vec<usize> {
         let (a, b) = (&tree.items[a], &tree.items[b]);
         let by = match order.column {
             SortColumn::Name => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
-            SortColumn::CloudBytes => a.usage.cloud_bytes.cmp(&b.usage.cloud_bytes),
+            SortColumn::CloudBytes => find_cloud_figure(a, a.usage.cloud_bytes).cmp(&find_cloud_figure(b, b.usage.cloud_bytes)),
             SortColumn::DeviceBytes => a.usage.device_bytes.cmp(&b.usage.device_bytes),
-            SortColumn::CloudFiles => a.usage.cloud_files.cmp(&b.usage.cloud_files),
+            SortColumn::CloudFiles => find_cloud_figure(a, a.usage.cloud_files).cmp(&find_cloud_figure(b, b.usage.cloud_files)),
             SortColumn::DeviceFiles => a.usage.device_files.cmp(&b.usage.device_files),
         };
         let by = if order.descending { by.reverse() } else { by };

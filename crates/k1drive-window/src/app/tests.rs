@@ -1010,6 +1010,26 @@ fn a_notice_opens_its_account_at_its_section() {
     assert_eq!((app.page, app.current_path()), (STATUS, Some(path(FIRST))));
 }
 
+/// A shared folder's removals that stand are asked about in a notification; its button answers
+/// for the folder in its own account, whichever is shown.
+#[test]
+fn a_notice_asks_about_removals_and_its_button_answers() {
+    let mut app = app(&[FIRST, SECOND]);
+    let start = Instant::now();
+    let trips = "/home/u/OneDrive/Trips";
+    app.list.record_mut(SECOND).unwrap().queue.removals_to_confirm = vec![k1drive_dbus::rows::RemovalsToConfirm { path: trips.into(), count: 2 }];
+    let changes = |commands: &[Command]| commands.iter().filter(|command| matches!(command, Command::ChangeNotice(_))).count();
+    assert_eq!(changes(&app.tick(start)), 0);
+    assert_eq!(changes(&app.tick(start + Duration::from_secs(2))), 1);
+    assert_eq!(app.current_path(), Some(path(FIRST)));
+    let commands = app.answer_removals(&path(SECOND), trips, RemovalsAnswer::Restore);
+    assert_eq!(calls(&commands), vec![AccountCall::AnswerRemovals { shared_folder: trips.into(), answer: RemovalsAnswer::Restore }]);
+
+    // Its own click leads to the list on Issues.
+    app.show_account(Some(&path(SECOND)), "removedFromShared", start);
+    assert_eq!((app.page, app.section.as_str()), (ISSUES, "removedFromShared"));
+}
+
 /// Free Up Space of the whole folder on Space asks first, as on Status, and leaves the pins; what
 /// it did is said on Space, which reads the folder again.
 #[test]
@@ -1042,8 +1062,8 @@ fn space_frees_up_the_whole_folder_as_status_does() {
     assert_eq!(app.current().unwrap().space.note, "");
 }
 
-/// While Space is shown it follows the folder: its size on this device and each check with the
-/// cloud read it again. On another page nothing is read for them.
+/// While Space is shown it follows the folder: its size on this device, each check with the
+/// cloud and where the shared folders are read it again. On another page nothing is read for them.
 #[test]
 fn space_follows_the_changes_of_the_folder_while_it_is_shown() {
     let mut app = app(&[FIRST]);
@@ -1063,6 +1083,13 @@ fn space_follows_the_changes_of_the_folder_while_it_is_shown() {
     app.message(answered(3), start);
     assert_eq!(reads(&app.message(changed("LastChecked", Value::from(8_i64)), start)), 1);
     app.message(answered(4), start);
+    let shared = |state: &str| {
+        let folder = k1drive_dbus::rows::SharedFolder { path: "/home/me/OneDrive/Trips".into(), owner: "Ada".into(), access: "write".into(), state: state.into() };
+        changed("SharedFolders", Value::from(vec![folder]))
+    };
+    assert_eq!(reads(&app.message(shared("syncing"), start)), 1);
+    app.message(answered(5), start);
+    assert_eq!(reads(&app.message(shared("unreachable"), start)), 0, "it is where it was");
 
     // Closed to the tray, the window reads nothing, and all of it once when it is back.
     assert_eq!(reads(&app.set_window_shown(false, start)), 0);

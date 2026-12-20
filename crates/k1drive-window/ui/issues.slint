@@ -1,7 +1,8 @@
-// Issues: what needs the user, for the account chosen, in three sections. Can't Upload: the
-// changes that can't upload, by what can be done about them — a reason one action fixes is
-// one line with its buttons, files are listed only where each needs something, and only once
-// their reason is opened. Kept Both Versions: the files changed here and in the cloud, each
+// Issues: what needs the user, for the account chosen, in sections. Removed From Shared Folders:
+// what was removed here of other people's, each folder with Delete for Everyone and Restore.
+// Can't Upload: the changes that can't upload, by what can be done about them — a reason one
+// action fixes is one line with its buttons, files are listed only where each needs something,
+// and only once their reason is opened. Kept Both Versions: the files changed here and in the cloud, each
 // with Show Both and Dismiss. Can't Be Shown in the Folder: what the cloud has that the folder
 // can't show, and why. What waits and goes up by itself is on Status.
 
@@ -12,8 +13,9 @@ import { KIcon, Label, DimLabel, FormCard, FormHeader, FormSectionText, FormSepa
 
 export component IssuesPage inherits Rectangle {
     // A section brought to the top when a notice leads there, on the page shown and on the page
-    // made for the notice: Can't Upload heads the list. Once the page is laid out with the
-    // section's rows, on the event loop's next turn: before, they are not there to scroll past.
+    // made for the notice: Removed From Shared Folders heads the list. Once the page is laid out
+    // with the section's rows, on the event loop's next turn: before, they are not there to scroll
+    // past.
     property <int> request: Store.window.section-request;
     init => {
         bring.running = true;
@@ -26,8 +28,10 @@ export component IssuesPage inherits Rectangle {
         running: false;
         triggered => {
             self.running = false;
-            if Store.window.section == "cantUpload" {
+            if Store.window.section == "removedFromShared" {
                 scroll.content-y = 0;
+            } else if Store.window.section == "cantUpload" {
+                scroll.content-y = max(-upload-anchor.y, min(0px, scroll.visible-height - scroll.content-height));
             } else if Store.window.section == "keptBothVersions" {
                 scroll.content-y = max(-kept-anchor.y, min(0px, scroll.visible-height - scroll.content-height));
             } else if Store.window.section == "notInFolder" {
@@ -47,9 +51,65 @@ export component IssuesPage inherits Rectangle {
                 top-margin: K.large * 2;
                 FormPlaceholder {
                     text: "Nothing needs your attention";
-                    explanation: "Changes that can't upload, files whose two versions were both kept, and items that can't be shown in the folder are listed here.";
+                    explanation: "What you removed in folders shared with you, changes that can't upload, files whose two versions were both kept, and items that can't be shown in the folder are listed here.";
                     icon: "checkmark";
                 }
+            }
+            if Store.removals-to-confirm.length > 0: FormHeader {
+                title: "Removed From Shared Folders";
+            }
+            if Store.removals-to-confirm.length > 0: FormSectionText {
+                text: "These belong to the folder's owner, and stay in the owner's " + Store.window.service + " until you answer. Removing the shared folder itself here leaves them there too.";
+            }
+            if Store.removals-to-confirm.length > 0: FormCard {
+                for removed[index] in Store.removals-to-confirm: VerticalLayout {
+                    if index > 0: FormSeparator { }
+                    VerticalLayout {
+                        padding-left: K.grid;
+                        padding-right: K.grid;
+                        padding-top: 12px;
+                        padding-bottom: 12px;
+                        spacing: K.small;
+                        Text {
+                            text: removed.name;
+                            color: K.text;
+                            font-size: K.font;
+                            font-weight: 700;
+                            overflow: elide;
+                        }
+                        DimLabel {
+                            text: removed.text;
+                            wrap: word-wrap;
+                        }
+                        if removed.items != "": DimLabel {
+                            text: removed.items;
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            spacing: K.small;
+                            Button {
+                                text: "Delete for Everyone";
+                                icon: Icons.get("delete", 16, K.dark);
+                                colorize-icon: true;
+                                clicked => {
+                                    Store.delete-removed(removed.path);
+                                }
+                            }
+                            Button {
+                                text: "Restore";
+                                icon: Icons.get("arrow_undo", 16, K.dark);
+                                colorize-icon: true;
+                                clicked => {
+                                    Store.restore-removed(removed.path);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            upload-anchor := Rectangle {
+                height: 0;
             }
             if Store.one-action.length > 0 || Store.per-file.length > 0: FormHeader {
                 title: "Can't Upload";
@@ -171,6 +231,15 @@ export component IssuesPage inherits Rectangle {
                 if Store.issues.conflicts-more != "": FormTextRow {
                     text: Store.issues.conflicts-more;
                     description: "The full list: k1drivectl sync conflicts";
+                }
+            }
+            if Store.unreadable-shared-folders.length > 0: FormHeader {
+                title: "Shared Folders That Can't Sync";
+            }
+            if Store.unreadable-shared-folders.length > 0: FormCard {
+                for item in Store.unreadable-shared-folders: FormTextRow {
+                    text: item.path;
+                    description: item.why;
                 }
             }
             skipped-anchor := Rectangle {

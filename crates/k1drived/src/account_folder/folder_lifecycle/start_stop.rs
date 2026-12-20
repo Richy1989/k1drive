@@ -86,6 +86,7 @@ impl FolderLifecycle {
             running: Arc::clone(self.sync_settings.running()),
             thumbnail_cache: paths.thumbnails,
             standing_holds,
+            all_files_consent: snapshot.all_files_consent,
             clock: Arc::new(move || clock.now()),
             wanted,
             take_down_report: me.take_down_report(),

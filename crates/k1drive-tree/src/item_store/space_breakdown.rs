@@ -13,7 +13,8 @@
 //! size in whole blocks, not the blocks it has, which are fewer for a file with holes. So a file
 //! made here and not uploaded counts on this device alone, and one that is not downloaded in the
 //! cloud alone.
-//! A directory counts what is below it at any depth.
+//! A directory counts what is below it at any depth. What is in a folder shared with the account
+//! counts on this device alone: it is in its owner's storage (`docs/design/shared-folders.md` §3.8).
 //!
 //! **What is sent.** The directory's first level whole, since a table lists it; below it, down
 //! to the levels asked, each item that is at least the share asked of the directory, in the
@@ -23,6 +24,7 @@
 // test: a_directory_counts_what_is_below_it_at_any_depth_in_the_cloud_and_on_this_device
 // test: only_the_levels_asked_are_entries_and_the_last_one_holds_what_is_below_it
 // test: a_file_not_uploaded_counts_on_this_device_alone_and_one_not_downloaded_in_the_cloud_alone
+// test: what_is_in_a_shared_folder_counts_on_this_device_alone
 // test: below_the_first_level_what_is_too_small_on_both_sides_is_one_entry_of_its_directory
 // test: an_item_big_on_this_device_alone_is_kept
 // test: a_name_that_is_not_utf8_is_told_as_text_and_the_rest_is_counted
@@ -56,6 +58,11 @@ impl SpaceUsage {
         self.device_bytes += other.device_bytes;
         self.cloud_files += other.cloud_files;
         self.device_files += other.device_files;
+    }
+
+    /// What of it is on this device, with nothing in the cloud.
+    pub(super) fn clear_cloud_figures(self) -> SpaceUsage {
+        SpaceUsage { cloud_bytes: 0, cloud_files: 0, ..self }
     }
 }
 
@@ -153,7 +160,7 @@ impl ItemReader<'_> {
                 while let Some(row) = rows.next()? {
                     let item = LocalItemId::new(row.get(0)?);
                     let (kind, usage) = match ItemKind::decode(&row.get::<_, String>(1)?) {
-                        ItemKind::File => (SpaceEntryKind::File, read_file_usage(row, 3, usages.block_size())?),
+                        ItemKind::File => (SpaceEntryKind::File, usages.count_in(directory, read_file_usage(row, 3, usages.block_size())?)),
                         ItemKind::Directory => (SpaceEntryKind::Directory, usages.find(item)),
                     };
                     if level > 1 && !smallest.is_reached_by(usage) {

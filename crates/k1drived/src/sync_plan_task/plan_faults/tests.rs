@@ -25,7 +25,7 @@ fn a_full_listing_is_asked_once_per_item_until_a_listing_ended() {
     assert_eq!(faults.list_full_listings_to_ask(&plan), [item(3)]);
     faults.note_full_listing_asked(item(3));
     assert_eq!(faults.list_full_listings_to_ask(&plan), []);
-    faults.note_listing_ended(false);
+    faults.note_listing_ended(&[], &BTreeMap::new());
     assert_eq!(faults.list_full_listings_to_ask(&plan), [item(1), item(3)], "a listing ended: asked again while the plans answer the fault");
 }
 
@@ -34,6 +34,25 @@ fn a_listing_that_ended_while_a_request_stands_clears_nothing() {
     let mut faults = PlanFaults::default();
     let plan = [PlanFault::FullListingNeeded(item(1))];
     faults.note_full_listing_asked(item(1));
-    faults.note_listing_ended(true);
-    assert_eq!(faults.list_full_listings_to_ask(&plan), [], "the listing that ended is not the one asked for");
+    let (own, shared) = (CloudFileSystemId::OWN, CloudFileSystemId::new(2));
+    for (requested, holds) in [(own, BTreeMap::new()), (shared, BTreeMap::new()), (shared, BTreeMap::from([(shared, SharedFolderHold::ReadOnly)]))] {
+        faults.note_listing_ended(&[requested], &holds);
+        assert_eq!(faults.list_full_listings_to_ask(&plan), [], "the listing that ended is not the one asked for");
+    }
+}
+
+/// A full listing of a shared folder that was given up is asked for until the folder can be read.
+#[test]
+fn a_request_of_a_shared_folder_that_cannot_be_read_is_not_waited_for() {
+    let plan = [PlanFault::FullListingNeeded(item(1))];
+    let shared = CloudFileSystemId::new(2);
+    for hold in [SharedFolderHold::Unreachable, SharedFolderHold::NotGranted, SharedFolderHold::ChangesNotListed] {
+        let mut faults = PlanFaults::default();
+        let holds = BTreeMap::from([(shared, hold)]);
+        faults.note_full_listing_asked(item(1));
+        faults.note_listing_ended(&[CloudFileSystemId::OWN, shared], &holds);
+        assert_eq!(faults.list_full_listings_to_ask(&plan), [], "the account's own is asked for too");
+        faults.note_listing_ended(&[shared], &holds);
+        assert_eq!(faults.list_full_listings_to_ask(&plan), [item(1)], "{hold:?}");
+    }
 }

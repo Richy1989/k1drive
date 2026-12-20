@@ -27,8 +27,11 @@
 //!   an item that gives its binding up gives up what was agreed on in the same statement.
 //!   A binding is given first and moved in [`bindings`] and nowhere else: to an item of the
 //!   folder the cloud confirmed, with a row made for an item of the cloud, to the root where
-//!   the store learns the drive's root, and from one item to another by its three
-//!   operations.
+//!   the store learns the drive's root, and from one item to another by its operations.
+//! - *An item is of the cloud file system inside its directory*: the cloud's where the cloud has
+//!   it, else the folder's. The code: whoever writes the place writes it
+//!   ([`cloud_file_systems`]). The schema: a file system a row is of does not go, nor the row one
+//!   is shown at.
 //! - *An item is a file or a directory all its life in the folder.* The schema: `kind` is on
 //!   every row, also one the folder does not show. Only a listing writes it after the row is
 //!   made, of an item the folder does not show and nothing was agreed on of
@@ -54,8 +57,8 @@
 //! what is outside changes a row through an operation.
 //!
 //! The cloud version of a row is written by a listing and by a confirmation of the cloud
-//! to a step ([`cloud_versions`]), moved with the binding ([`bindings`]), and written by
-//! nothing else here. Of that side the schema holds, per row: a parent is a row, and no row
+//! to a step ([`cloud_versions`]), moved with the binding ([`bindings`]), taken with a shared
+//! folder that goes ([`cloud_file_systems`]), and written by nothing else here. Of that side the schema holds, per row: a parent is a row, and no row
 //! is its own parent. **What the cloud has below a file is the file's inside** (a OneNote
 //! notebook's sections, which a listing names as any items): the folder never shows it, at any
 //! depth, no step is made of it, and it goes with the file. The schema does not hold "one item
@@ -73,7 +76,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction};
 use crate::model::{ContentPresence, ContentVersion, FolderVisibility, Item, ItemKind, ItemPlace, ItemVersion, LocalItemId, LocalVersionChange, CloudItemReference, Placement};
 use crate::{FoldedName, RowRefusal, RowRefusalReason, TreeError, TreeStore, MAX_CHAIN};
 
-/// The three operations that move a binding from one item to another.
+/// The operations that move a binding from one item to another.
 pub(crate) mod bindings;
 /// Whether a file's content is in the backing directory, written by itself.
 mod content_presence;
@@ -110,13 +113,18 @@ mod local_content;
 mod step_record;
 /// Which content of a file a thumbnail was made for.
 mod thumbnail_marks;
+/// The file systems in the cloud that the account syncs, and where each is shown.
+mod cloud_file_systems;
+/// The removals in the shared folders that wait for the person's answer.
+mod removals_to_confirm;
 /// What the space below a directory is made of, level by level.
 mod space_breakdown;
 
-pub(crate) use bindings::bind_root_once_known;
+pub(crate) use cloud_file_systems::{find_own_drive, set_own_drive};
+pub(crate) use cloud_file_systems::find_inside;
 pub(crate) use item_row::{find_item, list_web_links_by_name_in_cloud};
 pub(crate) use item_row::find_bound_item as find_item_bound_to;
-pub(crate) use cloud_versions::confirm_cloud_version_of_item;
+pub(crate) use cloud_versions::{confirm_cloud_version_of_item, find_change_cursor};
 pub use cloud_versions::name_in_store_of;
 pub use counts_below::{CountsBelow, CountsBelowWatcher};
 pub(crate) use directory_usages::DirectoryUsages;
@@ -133,6 +141,8 @@ pub use item_reader::{ItemCounts, ItemNotShown, ItemReader, ItemsNeverShown, Pin
 pub(crate) use item_reader::NOT_PLACED;
 pub(crate) use own_upload_content::schema as own_upload_contents_schema;
 pub(crate) use thumbnail_marks::{schema as thumbnail_marks_schema, HAS_THUMBNAIL_TYPE};
+pub use removals_to_confirm::RemovalToConfirm;
+pub(crate) use cloud_file_systems::schema as cloud_file_systems_schema;
 pub use thumbnail_marks::{ThumbnailCandidate, ThumbnailMark};
 pub use cloud_versions::{ConfirmedCloudVersion, ListedChangeOutcome, ListedChangeRefusal, ListedPageOutcome, ListingId, ListingKind, ListingUnderWay};
 pub(crate) use item_row::{is_differing, left_here, unsent, unsent_columns, BINDING_ALONE, CHANGED_IN_CLOUD, SHOWN_AGAINST_PLACEMENT};
@@ -547,7 +557,8 @@ fn make(tx: &Transaction<'_>, kind: ItemKind, place: &ItemPlace, content: Option
     }
     // What a program makes is in the backing directory.
     let content_presence = if kind == ItemKind::File { ContentPresence::OnDisk } else { ContentPresence::NotOnDisk };
-    let made = insert_item(tx, kind, None, Some(&ItemVersion { place: Some(place.clone()), content: content.cloned() }), content_presence, is_name_ignored)?;
+    let file_system = cloud_file_systems::find_inside(tx, place.parent_local_item_id)?;
+    let made = insert_item(tx, kind, None, Some(&ItemVersion { place: Some(place.clone()), content: content.cloned() }), content_presence, is_name_ignored, file_system)?;
     if let Some(replaced) = replaced {
         bindings::take_over_binding(tx, made, replaced)?;
     }

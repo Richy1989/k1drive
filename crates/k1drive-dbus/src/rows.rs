@@ -20,6 +20,29 @@ pub struct Transfer {
     pub total: u64,
 }
 
+/// A folder shared with the account that it added to its files (`Folder.SharedFolders`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, Value, OwnedValue)]
+pub struct SharedFolder {
+    /// Its full path here: the shortcut's place.
+    pub path: String,
+    /// Its owner's name; empty until read.
+    pub owner: String,
+    /// `write`, `read` or `unknown`.
+    pub access: String,
+    /// `syncing`, `unreachable`, `not-granted` or `changes-not-listed`.
+    pub state: String,
+}
+
+/// What was removed here in a folder shared with the account and waits for the person's answer
+/// (`UploadQueue.RemovalsToConfirm`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, Value, OwnedValue)]
+pub struct RemovalsToConfirm {
+    /// The shared folder's full path here, as `Folder.SharedFolders` names it.
+    pub path: String,
+    /// How many files and folders of it wait.
+    pub count: u32,
+}
+
 /// A change waiting to be uploaded (`UploadQueue.Changes`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct Change {

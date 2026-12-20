@@ -141,6 +141,7 @@ fn the_root_is_item_1_a_directory_with_no_place() {
             is_executable: false,
             duplicate_number: None,
             cloud_web_link_extension: None,
+            cloud_file_system: crate::CloudFileSystemId::OWN,
         }
     );
     assert_eq!(path(&mut store, ROOT), Some(PathBuf::new()));
@@ -561,7 +562,7 @@ fn a_made_file_does_not_replace_a_confirmed_removal_nor_an_item_the_folder_never
     synced(&mut store, confirmed, "C");
     store.item_store().apply(&LocalVersionChange::Removed { item: confirmed }).unwrap();
     store.item_store().confirm_cloud_version(confirmed, &crate::ConfirmedCloudVersion::Removed).unwrap();
-    let never_shown = store.item_store().make_cloud_item(&reference("N"), ItemKind::File).unwrap();
+    let never_shown = store.item_store().make_cloud_item(&reference("N"), ItemKind::File, crate::CloudFileSystemId::OWN).unwrap();
     let mut row = item(&mut store, never_shown);
     row.cloud = Some(ItemVersion { place: Some(place(ROOT, "new")), content: Some(hashed("N")) });
     write_item(&store.conn, &row).unwrap();
@@ -1007,7 +1008,7 @@ fn the_schema_refuses_to_delete_a_row_from_under_what_is_in_it() {
     let mut store = TreeStore::in_memory().unwrap();
     let local_parent = make_directory(&mut store, ROOT, "local-parent");
     let child = make_file(&mut store, local_parent, "child");
-    let synced_parent = store.item_store().make_cloud_item(&reference("P"), ItemKind::Directory).unwrap();
+    let synced_parent = store.item_store().make_cloud_item(&reference("P"), ItemKind::Directory, crate::CloudFileSystemId::OWN).unwrap();
     let mut child_row = synced(&mut store, child, "C");
     child_row.synced_place = Some(place(synced_parent, "child"));
     write_item(&store.conn, &child_row).unwrap();
@@ -1221,7 +1222,7 @@ fn an_operation_on_a_binding_leaves_the_stamp_saying_what_differs() {
 
     let made = make_file(&mut store, ROOT, "made");
     let made_at = unsent_since(&mut store, made);
-    let listed = store.item_store().make_cloud_item(&reference("B"), ItemKind::File).unwrap();
+    let listed = store.item_store().make_cloud_item(&reference("B"), ItemKind::File, crate::CloudFileSystemId::OWN).unwrap();
     store.item_store().merge_items(made, listed).unwrap();
     assert_eq!(unsent_since(&mut store, made), made_at);
 
@@ -1353,3 +1354,5 @@ mod row_refusals;
 pub(crate) mod row_rules;
 /// A store with items of the cloud the folder shows.
 pub(crate) mod shown_items;
+/// A store with a folder shared with the account.
+pub(crate) mod shared_folder;

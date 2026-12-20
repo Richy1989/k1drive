@@ -136,10 +136,11 @@ name_held_by_what_the_folder_cannot_show_is_refused() {
     check "nor at a name that differs by case" "$(errno_of "os.mkdir('Documents/it')")" EEXIST
     check "a rename to it is refused" "$(errno_of "os.rename('Documents/IT-soname-krasnov', 'Documents/IT')")" EEXIST
     user "printf 'mine' > notes.txt"
-    # What mv says of the refusal is coreutils' own: it finds nothing at the name, and is told it is taken.
-    check "mv of a directory to it is refused" "$(user "mv Documents/IT-soname-krasnov Documents/IT 2>&1")" \
-        "mv: cannot overwrite non-directory 'Documents/IT' with directory 'Documents/IT-soname-krasnov'"
-    check "mv of a file to it is refused" "$(user "mv notes.txt Documents/IT 2>&1")" "mv: cannot overwrite 'Documents/IT': File exists"
+    # What mv says of the refusal is coreutils' own, and not the same each time: it finds nothing at
+    # the name, is told it is taken, and then asks a stat it never made what is there.
+    echo "    $(mv --version | head -n 1)"
+    check "mv of a directory to it is refused" "$(user "mv Documents/IT-soname-krasnov Documents/IT 2> /dev/null; echo \$?")" 1
+    check "mv of a file to it is refused" "$(user "mv notes.txt Documents/IT 2> /dev/null; echo \$?")" 1
     check "each stays where it was" "$(user "test -d Documents/IT-soname-krasnov && test -f notes.txt && test -f Documents/IT.onenote.html && find . -mindepth 1 | wc -l")" 4
     check "the user is told once" "$(daemon activity | grep -o NameTakenInCloud | wc -l)" 1
     check_sent

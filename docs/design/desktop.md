@@ -41,7 +41,7 @@ the call's failure, and is not taken for sent: what it held goes with the next c
 
 | Kind | Properties | Sent |
 |---|---|---|
-| coalesced | counters, `Conflicts.Count`, busy `Transfers` ones | at most every 250 ms |
+| coalesced | counters, `Conflicts.Count`, busy `Transfers` ones, `Folder.SharedFolders` | at most every 250 ms |
 | at once | state, `Path`, `Source`, errors, pause, hold, `Writable`, `LiveChanges`, `Overall`, `SyncReason`, `Trouble`, `Thumbnails`, `FreeSpaceReserve`, `IgnorePatterns`; every `Account` property; every `Accounts` property that changes | on change; a new `Overall` or `SyncReason` after pending counters |
 
 So a drive of many items cannot flood the bus, and a reason never arrives before its count.
@@ -84,7 +84,7 @@ decides it (`crates/k1drived/src/status/overall.rs`), and the first row that hol
 | `warning` | `conflicts` | Conflict copies are listed |
 | `warning` | `quota-full` | OneDrive is full |
 | `warning` | `too-big` | Files are too big for the space left |
-| `warning` | `blocked` | Changes cannot be uploaded |
+| `warning` | `blocked` | Changes made here wait for the person: they cannot be uploaded, or were removed in a shared folder and wait for an answer |
 | `paused` | `paused` | The user paused the account |
 | `paused` | `held-back` | The account holds back by itself |
 | `paused` | `throttled` | OneDrive asked to wait |
@@ -103,6 +103,16 @@ is doing, under whatever reason `Overall` says. It is the first of `paused`, `he
 `throttled`, `listing`, `transferring` and `up-to-date` that holds, in the order above, and empty
 while the folder does not run (the six rows before `conflicts`). The same rules decide it
 (`overall::sync_reason`), and it is sent the moment it changes, as `Overall` is.
+
+`Folder.SharedFolders` lists the folders shared with the account that the folder shows: each one's
+path, owner, access (`write`, `read`, `unknown`) and state (`syncing`, `unreachable`,
+`not-granted`, `changes-not-listed`). A shared folder's trouble is its own, not the account's:
+`Overall` does not count it ([shared-folders.md](shared-folders.md) §4).
+
+`UploadQueue.RemovalsToConfirm` lists what was removed here in shared folders and waits for the
+person's answer, by shared folder: its path and how many items. `DeleteRemoved(path)` and
+`RestoreRemoved(path)` answer for all that waits in one then
+([shared-folders.md](shared-folders.md) §3.11).
 
 ### 2.3 `Files`
 
@@ -130,7 +140,10 @@ is one entry of smaller items, with their count. It is read from the store (`k1d
 in the cloud while the cloud has it; while its whole content is on disk, one file on this device
 and its local size rounded up to the block of the backing directory's filesystem (`f_frsize`),
 which is what `du` counts of a file with no holes. A file made here and not uploaded counts on this
-device alone, and a directory not in the cloud yet is answered as any other. A name that is not
+device alone, and a directory not in the cloud yet is answered as any other. What is in a folder
+shared with the account, at its shortcut or below it, counts on this device alone too: in the cloud
+it is in its owner's storage ([shared-folders.md](shared-folders.md) §3.8). So the bytes in the
+cloud of the folder itself are what its files take of the account's quota. A name that is not
 UTF-8 is answered with U+FFFD for what is not, and a call with that text finds no such item, or
 another one that has that name: the window shows an item with U+FFFD in its path and opens, keeps
 and frees nothing by it. A name the folder does not show is refused with `NotManaged`, a path in no
@@ -216,6 +229,7 @@ What a code means to a person is written once, in English, in the crate `k1drive
 | `reasons` | `Reason`: why a change is not uploaded |
 | `waits` | `WaitsFor`: what keeps an item here |
 | `skipped` | `Folder.Skipped()`: why an item is not shown |
+| `shared_folders` | `Folder.SharedFolders`' access and state, and what `sync state` says of an item in one |
 | `files` | `Refusal`, for each file operation |
 | `menu` | `Files.Menu`'s `free-up-why` |
 | `service` | No code: the service not running, and a start of it |
@@ -350,9 +364,10 @@ cannot be read leaves the one said. The card of a folder that stopped says the s
   `Files.SpaceBreakdown` (§2.3), four levels and the share below which no ring draws
   (`ring_chart::smallest_share`). Each reading has a number, and only the last one's answer is
   taken. A reading that fails says why over the page, and the directory shown stays the one wanted.
-  While the page is shown it follows the folder by two of its properties: `LocalBytes`, measured
+  While the page is shown it follows the folder by its properties: `LocalBytes`, measured
   after each round of the sync, each download and each free-up, at most every 5 s, and
-  `LastChecked`, set at the end of each check with the cloud, for the files that take nothing here.
+  `LastChecked`, set at the end of each check with the cloud, for the files that take nothing here;
+  and by where the folders shared with the account are (`SharedFolders`).
   Changes start one reading at a time: one that comes during a reading is read by one more after it.
   What the person asks for, another folder or the page shown again, is read at once, and of the
   answers only the newest is shown. A tree equal to the one shown draws nothing anew. With another
@@ -366,9 +381,9 @@ cannot be read leaves the one said. The card of a folder that stopped says the s
   `usageInDriveTrash`; 0 when a read does not say it), `QuotaInOtherServices` (Google Drive's only:
   its `usage` less `usageInDrive`, Gmail and Google Photos), and the rest, versions and other,
   which no service says. `quota_parts::decide_rest` takes the rest as what the quota used leaves
-  beyond the files and those two, and none when the files take more than that: a file another
-  person shared counts in the folder and not in this account's quota, and a quota read before the
-  last uploads is behind. Each part is shown only when it is more than nothing. The bar over the
+  beyond the files and those two, and none when the files take more than that: a quota read before
+  the last uploads is behind, and a service may count a file in the account's own folders for the
+  person who added it. Each part is shown only when it is more than nothing. The bar over the
   page has the same parts and what is free, all of one moment (`FolderReading`); a quota told only
   after the folder was read joins that reading.
 - **The ring chart** (`ring_chart`) puts the directory's items on the first ring and theirs
@@ -381,6 +396,15 @@ cannot be read leaves the one said. The card of a folder that stopped says the s
   directory they are in. The program says what is under the pointer
   (`Store.space-sector-at`), and the page keeps it, so moving the pointer updates nothing else; a
   click is found again from its point.
+- **Folders shared with the account** are in their owners' storage, so the rings drawn by the size
+  in the cloud, which are what the quota is used by, have nothing of them, and a line under the
+  rings says so while the account has one. The rings drawn by the size on this device have them,
+  with what is downloaded, and their menu, Free Up Space and Always Keep on This Device are those of
+  any folder. The table always has them. Their figures in the cloud are a dash there and in the
+  panel, sorted under an empty item's, with no share in the bar. When the rings turn to the size in
+  the cloud with such a folder open, or a directory in it, the directory its shortcut is in opens
+  (`SpacePage::leave_shared_folder`). Which items are in one, `SpaceTree::mark_shared_folders` tells
+  by the paths of `Folder.SharedFolders`.
 - **The table** lists the directory's first level whole, with the size and the files in the
   cloud and on this device, sorted by a click on a column's head. Tab reaches its rows: the arrows
   pick one, Return opens a folder, Backspace goes up.
@@ -416,6 +440,12 @@ window's card, as a change of app registration does, until `AllFilesConsent` rea
 `LastError` says why not, or the account is signed out. One sign-in of the account at a time: while
 it waits, Change… and Two-way sync wait too, and either of them asked for gives it up. `k1drivectl
 account consent` is its command (§3); nothing else of it is shown on the command line.
+
+**Folders shared with the account.** Status has a group "Shared With You" while the account
+syncs and the folder shows one: each by its name, "Shared by <owner> · Can edit" or "Can view",
+and what keeps it from syncing. Issues lists those that cannot sync under "Shared Folders That
+Can't Sync", with what to do; a folder that needs the consent to reach all files names Allow
+Access… on Account Settings. Both read `Folder.SharedFolders`.
 
 **Versions.** The sidebar shows the window's version and commit, and says to restart the service
 when the daemon's `Version` or `Commit` differ: it names the daemon's version, or its commit when
@@ -488,13 +518,17 @@ the hint `desktop-entry=io.github.kartas39.K1Drive`, so the desktop's settings c
 | `conflict` | A conflict copy was made |
 | `notRemovedHere`, `nameTaken` | OneDrive holds what the folder cannot show (F299, F304) |
 | `throttled` | A file was refused during OneDrive's wait |
+| `removalsWait` | What was removed in a shared folder waits for an answer, which its buttons give |
 | `newerRelease` | A newer release is out |
 
-An event is chosen by its kind and its code, never its wording: `diskFull` is a `failed` event
-whose code is `no-disk-space`. The first is sent at once, and the rest within
-10 s become one summary. With several accounts, the title names the account. A click opens the
-window where the event is dealt with (`Notice.section`). With the app quit, nothing notifies, and
-nothing is told later.
+An event is chosen by its kind and its code, never its wording: `diskFull` is a `failed` event whose
+code is `no-disk-space`. The first is sent at once, and the rest within 10 s become one summary.
+With several accounts, the title names the account. A click opens the window where the event is
+dealt with (`Notice.section`). `removalsWait` is a question, not an event (`removals_notice`): one
+notice for each shared folder, which stands until it is answered, follows the count and closes by
+itself ([shared-folders.md](shared-folders.md) §3.11). With the app quit, nothing notifies, and
+nothing is told later; the questions still shown are closed with it, and asked again at its next
+start.
 
 ## 7. Download and upload progress in Plasma
 
@@ -561,6 +595,10 @@ tested never to open a file in the folder (`dolphin/tests/noopentest.cpp`).
 The overlay plugin reads attributes by name with `lstat` and `lgetxattr`, and never opens anything
 (`dolphin/src/filestate.cpp`). The mount answers them from the item's row ([mount.md](mount.md)
 §4). The upload mark `user.k1drive.sync` decides alone when it is there.
+
+A folder shared with the account carries `emblem-shared` beside its own emblem, from
+`user.k1drive.shared` on its shortcut's directory, and `emblem-readonly` too when that says
+`read`. The mount announces the directory when its access changes, so the emblems follow.
 
 | `user.k1drive.sync` | Emblem |
 |---|---|

@@ -84,6 +84,24 @@ pub const REASONS: &[ReasonText] = &[
         }),
         detailed: Some(Same("Too big: needs {needs}, {free} free.")),
     },
+    bare("shared-read-only", "In a folder shared with you to view only: it goes up if the owner lets you edit."),
+    ReasonText {
+        key: "not-granted",
+        bare: Some(Each {
+            desktop: "In a folder shared with you, which K1Drive may not reach yet: Allow Access… on the Account card.",
+            command_line: "In a folder shared with you, which K1Drive may not reach yet: allow it with `account consent`.",
+        }),
+        detailed: None,
+    },
+    bare("owner-full", "The owner's {service} is full: tried again later."),
+    ReasonText {
+        key: "removal-not-confirmed",
+        bare: Some(Each {
+            desktop: "Removed here, in a folder shared with you: it is still in the owner's {service} and waits for your answer.",
+            command_line: "The owner's, waiting for your answer: `sync delete-removed` deletes it in the owner's {service} too, `sync restore-removed` brings it back here.",
+        }),
+        detailed: None,
+    },
 ];
 
 /// Google's own words: the storage that is full is the Google account's, which Google Drive,

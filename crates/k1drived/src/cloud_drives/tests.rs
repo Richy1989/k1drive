@@ -33,13 +33,13 @@ async fn an_item_of_a_drive_not_opened_goes_to_the_own_drive_until_its_drive_is_
             .await;
     }
     let connection = connection(&server);
-    let drives = CloudDrives::new(connection.open());
+    let drives = CloudDrives::of_connection(&connection);
     let own = DriveId::new("d0").unwrap();
     let page = |drive: Arc<dyn CloudDrive>| async move { drive.read_root_web_page().await.unwrap().unwrap().path().to_owned() };
 
     assert!(!drives.is_opened(&other()));
     assert_eq!(page(drives.of(&other())).await, "/me/drive");
-    drives.open(&connection, other()).expect("OneDrive opens a drive by its id");
+    drives.open(&other()).expect("OneDrive opens a drive by its id");
     assert!(drives.is_opened(&other()));
     assert_eq!(page(drives.of(&other())).await, "/drives/b!D1");
     assert_eq!(page(drives.of(&own)).await, "/me/drive");
@@ -52,15 +52,15 @@ async fn an_item_of_a_drive_not_opened_goes_to_the_own_drive_until_its_drive_is_
 async fn a_drive_is_opened_once_and_a_service_that_opens_none_answers_none() {
     let server = MockServer::start().await;
     let connection = connection(&server);
-    let drives = CloudDrives::new(connection.open());
-    let first = drives.open(&connection, other()).unwrap();
+    let drives = CloudDrives::of_connection(&connection);
+    let first = drives.open(&other()).unwrap();
     let clone = drives.clone();
-    assert!(Arc::ptr_eq(&first, &clone.open(&connection, other()).unwrap()));
+    assert!(Arc::ptr_eq(&first, &clone.open(&other()).unwrap()));
     assert!(Arc::ptr_eq(&first, &clone.of(&other())));
 
     let google = crate::fake_google_drive::FakeGoogleDrive::start().await;
     let google = DriveConnection::new(google.client());
-    let drives = CloudDrives::new(google.open());
-    assert!(drives.open(&google, other()).is_none());
+    let drives = CloudDrives::of_connection(&google);
+    assert!(drives.open(&other()).is_none());
     assert!(!drives.is_opened(&other()));
 }

@@ -252,28 +252,23 @@ pub const DISMISSED: &str = "Dismissed. The file was left where it is.";
 pub const PINS_LEFT: &str = "Files kept on this device (`k1drivectl sync pin`) were left as they are.";
 
 /// What `sync activity` says in the place of the detail for a kind whose events need a
-/// sentence, from the event's detail; `None` for every other kind. A name taken in the
-/// cloud carries the reason of the item that holds it, as `Skipped()` says it. `service` is
-/// the account's.
+/// sentence, from the event's detail; `None` for every other kind. A name taken in the cloud, a
+/// directory not removed and a download that failed carry the code of why, whose sentence is the
+/// window's too (`k1drive-text`). `service` is the account's.
 fn activity_kind_sentence(kind: &str, detail: &str, service: CloudService) -> Option<String> {
-    let name = service.name();
     match kind {
-        "not-removed-here" => Some(format!("cannot be removed here: it holds items that cannot be shown on this computer. Remove it in {name}.")),
-        "name-taken-in-onedrive" => Some(format!(
-            "cannot be used here: {name} has an item of this name, not shown under it on this computer. {} Rename it in {name} to use the name.",
-            skip_reason_text(detail)
-        )),
+        "not-removed-here" => Some(format!("cannot be removed here. {}", k1drive_text::removal_obstacle::text(detail, service))),
+        "name-taken-in-onedrive" => Some(format!("cannot be used here. {}", k1drive_text::name_obstacle::text(detail, service))),
         "failed" => Some(k1drive_text::download_failures::text(detail, service)),
         _ => None,
     }
 }
 
 /// `sync activity`: one line per event, newest first — time, kind, full
-/// path, and the detail in parentheses when there is one; for a directory that could
-/// not be removed here, and for a name the cloud holds with an item that cannot be shown
-/// here, why and what to do; for a download that failed, why, in the catalogue's sentence
-/// of its code (`k1drive-text`), as the window says it: each in the words of the account's
-/// `service`.
+/// path, and the detail in parentheses when there is one; for a name the cloud holds with an
+/// item not shown under it, for a directory that could not be removed here and for a download
+/// that failed, why, in the catalogue's sentence of its code (`k1drive-text`), as the window says
+/// it: each in the words of the account's `service`.
 pub fn activity_text(events: &[Event], service: CloudService) -> String {
     if events.is_empty() {
         return "Nothing has happened yet.\n".to_owned();

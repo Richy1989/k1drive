@@ -7,8 +7,8 @@ use k1drive_tree::{ContentPresence, ContentVersion, FileSyncState};
 use super::*;
 use crate::sync_parts::running_steps::{RunningStep, StepClass};
 use crate::mount::item_fixture::{cloud_id_of, ItemFixture};
-use crate::mount::item_write_operations::tests::{bind, list_names_told_taken, make_row, operations_with_activity, OperationPoint, OperationsFixture};
-use crate::mount::item_write_operations::{NameMatch, NotShownReason};
+use crate::mount::item_write_operations::tests::{bind, list_names_told_taken, make_row, operations_with_activity, show_shared_folder, OperationPoint, OperationsFixture};
+use crate::mount::item_write_operations::{HolderOwner, NameMatch, NotShownReason};
 
 /// A make of `kind` in a directory the folder shows, at a name nothing has.
 fn case(kind: MadeKind) -> MakeCase {
@@ -41,7 +41,7 @@ fn each_case_of_a_make_is_decided() {
         assert_eq!(decide_make(&MakeCase { directory: None, is_hidden_name: true, holder: Some(make_row(5, ItemKind::File)), ..case(kind) }), Err(Errno::ENOENT));
         assert_eq!(decide_make(&MakeCase { is_hidden_name: true, holder: Some(make_row(5, ItemKind::File)), ..case(kind) }), Err(Errno::EPERM));
         // A name the cloud holds with an item the folder cannot show; an ignored name, which is never sent, only by the very name.
-        let not_shown = |name_match| Some(HolderNotShown { item: LocalItemId::new(7), reason: NotShownReason::ShownAsWebLink, name_match });
+        let not_shown = |name_match| Some(HolderNotShown { item: LocalItemId::new(7), reason: NotShownReason::ShownAsWebLink, name_match, owner: HolderOwner::Account });
         assert_eq!(decide_make(&MakeCase { holder_not_shown: not_shown(NameMatch::Same), ..case(kind) }), Err(Errno::EEXIST), "{kind:?}: held in OneDrive");
         assert_eq!(decide_make(&MakeCase { holder_not_shown: not_shown(NameMatch::Folded), ..case(kind) }), Err(Errno::EEXIST), "{kind:?}: as OneDrive compares names");
         assert_eq!(decide_make(&MakeCase { holder_not_shown: not_shown(NameMatch::Same), is_name_ignored: true, ..case(kind) }), Err(Errno::EEXIST), "{kind:?}");
@@ -238,6 +238,29 @@ fn a_name_cloud_holds_with_an_item_not_shown_is_refused_and_told_once() {
     fixture.list_cloud_file_not_placed("Documents/Draft.tmp", b"shared with me", k1drive_tree::SkipReason::Shared);
     assert!(operations.make("Documents/draft.tmp", MadeKind::File).is_ok_and(|made| made.item.is_name_ignored));
     assert_eq!(list_names_told_taken(&activity).len(), 1);
+}
+
+/// In a shared folder, a name held by an item the folder cannot show: the user is told that the
+/// item is the owner's, by a make and a rename, in the folder itself and in a directory of it. In
+/// the account's own files, beside it, they are not.
+#[test]
+fn a_name_the_owners_item_holds_in_a_shared_folder_is_told_as_the_owners() {
+    let (operations, activity) = operations_with_activity();
+    show_shared_folder(&operations, k1drive_cloud::ItemAccess::Write);
+    let fixture = &operations.fixture;
+    let directories = ["docs", "shared/docs", "shared"];
+    for directory in directories {
+        if fixture.find_item_at(directory).is_none() {
+            fixture.show_cloud_directory(directory);
+        }
+        fixture.list_cloud_file_not_placed(&format!("{directory}/odd"), b"of no kind", k1drive_tree::SkipReason::Unsupported);
+    }
+    assert_eq!(operations.make("docs/odd", MadeKind::File).map(|made| made.fh), Err(Errno::EEXIST));
+    assert_eq!(operations.make("shared/docs/odd", MadeKind::Directory).map(|made| made.fh), Err(Errno::EEXIST));
+    assert_eq!(operations.rename("shared/inner.txt", "shared/odd"), Err(Errno::EEXIST));
+    let path = |directory: &str| fixture.folder().join(directory).join("odd").display().to_string();
+    let told = [(path("docs"), "unsupported"), (path("shared/docs"), "in-shared-folder: unsupported"), (path("shared"), "in-shared-folder: unsupported")];
+    assert_eq!(list_names_told_taken(&activity), told.map(|(path, taken)| (path, taken.to_owned())));
 }
 
 /// A OneNote notebook holds its own name in OneDrive, though the folder shows it as

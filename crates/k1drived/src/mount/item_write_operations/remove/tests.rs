@@ -4,7 +4,7 @@ use k1drive_tree::{ItemPlace, LocalVersionChange};
 
 use super::*;
 use crate::mount::item_fixture::{cloud_id_of, ItemFixture};
-use crate::mount::item_write_operations::tests::{make_row, operations_with_activity, take_off_disk, OperationPoint, OperationsFixture};
+use crate::mount::item_write_operations::tests::{make_row, operations_with_activity, show_shared_folder, take_off_disk, OperationPoint, OperationsFixture};
 use crate::mount::item_write_operations::MadeKind;
 use crate::mount::mount_take_down::TakeDownCause;
 
@@ -214,7 +214,7 @@ fn a_directory_with_what_was_never_shown_in_it_is_decided_not_empty_for_an_rmdir
     let (file, directory) = (make_row(5, ItemKind::File), make_row(6, ItemKind::Directory));
     let with = |never_shown, item: &Item, asked_kind| RemoveCase { cloud_items_never_shown: never_shown, ..case(Some(item.clone()), asked_kind) };
     assert_eq!(decide_remove(&with(ItemsNeverShown::Nothing, &directory, ItemKind::Directory)), Ok(RemoveDecision::SetAsideOnDisk { item: directory.local_item_id }));
-    for never_shown in [ItemsNeverShown::NotShownYet, ItemsNeverShown::CannotBeShown] {
+    for never_shown in [ItemsNeverShown::NotShownYet, ItemsNeverShown::CannotBeShown, ItemsNeverShown::ShownAtShortcut(LocalItemId::new(7))] {
         assert_eq!(decide_remove(&with(never_shown, &directory, ItemKind::Directory)), Err(Errno::ENOTEMPTY), "{never_shown:?}");
         // The kind is asked first, as for a directory the folder shows something in.
         assert_eq!(decide_remove(&with(never_shown, &directory, ItemKind::File)), Err(Errno::EISDIR), "{never_shown:?}");
@@ -229,6 +229,13 @@ fn list_told(activity: &crate::status::activity::Activity) -> Vec<String> {
     events.reverse();
     assert!(events.iter().all(|event| event.kind == k1drive_tree::ActivityKind::NotRemovedHere), "{events:?}");
     events.into_iter().map(|event| event.path).collect()
+}
+
+/// What the user was told keeps each directory that cannot be removed here, oldest first.
+fn list_obstacles(activity: &crate::status::activity::Activity) -> Vec<RemovalObstacle> {
+    let mut events = activity.recent(100).unwrap();
+    events.reverse();
+    events.iter().map(|event| RemovalObstacle::parse(&event.detail)).collect()
 }
 
 #[test]
@@ -263,6 +270,68 @@ fn a_directory_that_holds_what_cannot_be_shown_is_not_removed_and_the_user_is_to
     assert_eq!(operations.remove("more", ItemKind::Directory), Err(Errno::ENOTEMPTY));
     assert_eq!(list_told(&activity), [docs, fixture.folder().join("more").display().to_string()]);
     assert_eq!(operations.list_records(), [], "nothing was begun on disk");
+}
+
+/// In a shared folder, a directory that holds what the folder cannot show: the user is told that
+/// it is the owner's. In the account's own files, beside it, they are not.
+#[test]
+fn a_directory_of_a_shared_folder_that_holds_what_cannot_be_shown_says_it_is_the_owners() {
+    let (operations, activity) = operations_with_activity();
+    show_shared_folder(&operations, k1drive_cloud::ItemAccess::Write);
+    let fixture = &operations.fixture;
+    for directory in ["docs", "shared/docs"] {
+        fixture.show_cloud_directory(directory);
+        fixture.list_cloud_file_not_placed(&format!("{directory}/odd"), b"of no kind", k1drive_tree::SkipReason::Unsupported);
+        assert_eq!(operations.remove(directory, ItemKind::Directory), Err(Errno::ENOTEMPTY), "{directory}");
+    }
+    assert_eq!(list_obstacles(&activity), [RemovalObstacle::ItemsNotShown, RemovalObstacle::OwnersItemsNotShown]);
+}
+
+/// The account has the shortcut `shortcut` to the directory the cloud has at `path` in a shared
+/// folder: that is shown at the shortcut, and the next listing says so of its place in the folder.
+fn show_at_shortcut(fixture: &ItemFixture, path: &str, shortcut: LocalItemId) {
+    let folder = ItemFixture::cloud_reference_of(path);
+    fixture.show_shared_folder(shortcut, folder.drive_id.as_str(), folder.item_id.as_str());
+    assert!(fixture.list_cloud_directory(path).is_shown_at_shortcut());
+}
+
+/// In a shared folder, a directory that holds a folder the account has a shortcut to: the folder
+/// shows that one at its shortcut and nothing in the directory, and removing the directory would
+/// take it from its owner. The user is told which shortcut, also where an item that cannot be shown
+/// is beside it. Shown there before the shortcut came, it is the same.
+#[test]
+fn a_directory_that_holds_a_folder_shown_at_its_own_shortcut_is_not_removed() {
+    let (operations, activity) = operations_with_activity();
+    show_shared_folder(&operations, k1drive_cloud::ItemAccess::Write);
+    let fixture = &operations.fixture;
+    for directory in ["shared/docs", "shared/docs/b", "Inner"] {
+        fixture.show_cloud_directory(directory);
+    }
+    fixture.list_cloud_file_not_placed("shared/docs/a", b"of no kind", k1drive_tree::SkipReason::Unsupported);
+    let shortcut = fixture.find_item_at("Inner").unwrap().local_item_id;
+    assert_eq!(operations.remove("shared/docs/b", ItemKind::Directory), Ok(()));
+    show_at_shortcut(fixture, "shared/docs/b", shortcut);
+    assert_eq!(operations.remove("shared/docs", ItemKind::Directory), Err(Errno::ENOTEMPTY));
+    assert_eq!(list_told(&activity), [fixture.folder().join("shared/docs").display().to_string()]);
+    assert_eq!(list_obstacles(&activity), [RemovalObstacle::ShownAtShortcut { shortcut: fixture.folder().join("Inner").display().to_string() }]);
+    assert!(fixture.find_item_at("shared/docs").is_some_and(|row| row.unsent_since.is_none()), "nothing of it is unsent");
+}
+
+/// The shortcut is known from the rows and not shown in the folder yet: it has no path to name, and
+/// the user is told of the owner's items, as of any the folder does not show.
+#[test]
+fn a_directory_whose_shortcut_is_not_shown_says_it_holds_the_owners_items() {
+    let (operations, activity) = operations_with_activity();
+    show_shared_folder(&operations, k1drive_cloud::ItemAccess::Write);
+    let fixture = &operations.fixture;
+    for directory in ["shared/docs", "shared/docs/b"] {
+        fixture.show_cloud_directory(directory);
+    }
+    let shortcut = fixture.list_cloud_directory("Inner").local_item_id;
+    assert_eq!(operations.remove("shared/docs/b", ItemKind::Directory), Ok(()));
+    show_at_shortcut(fixture, "shared/docs/b", shortcut);
+    assert_eq!(operations.remove("shared/docs", ItemKind::Directory), Err(Errno::ENOTEMPTY));
+    assert_eq!(list_obstacles(&activity), [RemovalObstacle::OwnersItemsNotShown]);
 }
 
 /// What is in a OneNote notebook, which the folder never shows, keeps no directory: the

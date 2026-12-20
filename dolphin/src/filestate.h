@@ -29,6 +29,10 @@ inline constexpr char PinAttribute[] = "user.k1drive.pin";
 /// (an unsent change, `docs/design/writes.md` §7): "pending", "uploading" or "blocked";
 /// removed once the upload is committed.
 inline constexpr char SyncAttribute[] = "user.k1drive.sync";
+/// Answered by the mount on a shortcut's directory, a folder shared with the
+/// account (`docs/design/shared-folders.md` §4): "write", "read", or
+/// "unknown" until the access is read.
+inline constexpr char SharedAttribute[] = "user.k1drive.shared";
 
 /// What `user.k1drive.state` says. A folder's says what is below it, at any
 /// depth: `hydrating` while a file below it is being downloaded, else
@@ -58,6 +62,16 @@ enum class UploadState {
     /// The upload cannot go on until something changes (a name OneDrive
     /// refuses, a full OneDrive, ...).
     Blocked,
+};
+
+/// What `user.k1drive.shared` says.
+enum class Share {
+    /// No attribute: not a folder shared with the account.
+    None,
+    /// Shared with the account, which may edit it, or whose access is not known.
+    Shared,
+    /// Shared with the account to view only.
+    ViewOnly,
 };
 
 /// What `user.k1drive.pin` says.
@@ -152,6 +166,19 @@ Emblem itemEmblem(const QString &path, const PinReader &readPin = k1drive::readP
 
 /// The overlay icon names Dolphin draws for `emblem`; empty for `Emblem::None`.
 QStringList overlayNames(Emblem emblem);
+
+/// What `user.k1drive.shared` on the directory `path` itself says, by
+/// lgetxattr(2): never opens it and never follows a symbolic link.
+Share readShare(const QString &path);
+
+/// The theme's emblems Dolphin draws beside the state's for `share`:
+/// `emblem-shared` on a folder shared with the account, and `emblem-readonly`
+/// too on one shared to view only; empty for `Share::None`.
+QStringList shareOverlayNames(Share share);
+
+/// Every overlay `path` gets: its emblem's (`itemEmblem`), and on a directory
+/// its share's.
+QStringList itemOverlayNames(const QString &path, const PinReader &readPin = k1drive::readPin);
 
 /// The icon of "Always keep on this device"; "Free up space" keeps the cloud
 /// icon it always had.

@@ -302,6 +302,7 @@ impl Folder {
                 store: started.store.clone(),
                 mount: Arc::clone(&started.mount),
                 sync_plan_wake: Arc::clone(&started.sync_plan_wake),
+                shared_folder_states: Arc::clone(&started.shared_folder_states),
                 running_steps: Arc::clone(&started.running_steps),
                 published_plan: Arc::clone(&started.published_plan),
                 drive_id: started.drive_id.clone(),

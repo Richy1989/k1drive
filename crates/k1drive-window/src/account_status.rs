@@ -7,7 +7,7 @@
 
 use k1drive_dbus::overall::{Reason, State};
 
-use crate::account_record::{AccountRecord, READ_ONLY};
+use crate::account_record::{AccountRecord, UploadQueueProperties, READ_ONLY};
 use crate::time_text;
 
 /// What the head of Status offers to do.
@@ -105,6 +105,23 @@ pub fn plural(count: u64, one: &str, many: &str) -> String {
 /// "what · when".
 fn joined(first: &str, second: &str) -> String {
     format!("{first} · {second}")
+}
+
+/// What needs the user of the changes made here: those that can't upload, and the removals in
+/// shared folders that wait for an answer.
+fn blocked_texts(queue: &UploadQueueProperties) -> Vec<String> {
+    let mut texts = Vec::new();
+    if queue.cant_upload_count() > 0 {
+        texts.push(plural(u64::from(queue.cant_upload_count()), "1 change can't upload", "%1 changes can't upload"));
+    }
+    if queue.removal_count() > 0 {
+        texts.push(plural(
+            u64::from(queue.removal_count()),
+            "1 item removed in a shared folder waits for your answer",
+            "%1 items removed in shared folders wait for your answer",
+        ));
+    }
+    texts
 }
 
 /// The words of what the sync is doing (`Folder.SyncReason`).
@@ -322,7 +339,7 @@ impl AccountStatus {
                     &format!("1 file is too big for the space left in {cloud}"),
                     &format!("%1 files are too big for the space left in {cloud}"),
                 ),
-                Some(Reason::Blocked) => plural(u64::from(queue.blocked_count), "1 change can't upload", "%1 changes can't upload"),
+                Some(Reason::Blocked) => blocked_texts(queue).join(" · "),
                 _ => String::new(),
             };
         }
@@ -344,9 +361,7 @@ impl AccountStatus {
                     &format!("%1 files are too big for the space left in {cloud}"),
                 ));
             }
-            if queue.blocked_count > 0 {
-                issues.push(plural(u64::from(queue.blocked_count), "1 change can't upload", "%1 changes can't upload"));
-            }
+            issues.extend(blocked_texts(queue));
             if record.conflict_count > 0 {
                 issues.push(plural(u64::from(record.conflict_count), "Kept both versions of 1 file", "Kept both versions of %1 files"));
             }

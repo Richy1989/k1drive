@@ -31,7 +31,8 @@
          as (full path, reason), by path: every blocked change with its
          reason — name-characters, name-spaces, name-reserved,
          name-not-utf8, too-large, forbidden, "refused: <OneDrive's
-         message>", not-read-on-disk, blocked. A file left here by the list
+         message>", not-read-on-disk, removal-not-confirmed (see
+         RemovalsToConfirm), blocked. A file left here by the list
          of ignored names is in no list. -->
     <method name="NotUploaded">
       <arg name="items" type="a(ss)" direction="out"/>
@@ -40,7 +41,7 @@
          of the files). Everything NotUploaded lists, and the changes that
          wait with a reason (open for writing, locked, ...). Groups, in this order:
          one-action (one action fixes every file: waiting-for-space, too-big,
-         forbidden, quota-exceeded),
+         forbidden, not-granted, quota-exceeded, removal-not-confirmed),
          per-file (each file needs the user: name-characters, name-spaces,
          name-reserved, name-not-utf8, too-large, not-read-on-disk, refused
          — every "refused: <message>" is summed as refused, and so is every
@@ -62,6 +63,31 @@
       <arg name="items" type="a(ss)" direction="out"/>
       <arg name="total" type="u" direction="out"/>
     </method>
+    <!-- The person's answer for what was removed here in the shared folder at
+         `path` (its full path, as RemovalsToConfirm names it) and waits for
+         one: DeleteRemoved removes it in the owner's OneDrive too, for
+         everyone; RestoreRemoved shows it here again, its files in OneDrive
+         only. For everything that waits at the call, and how many items that
+         was: 0 when nothing waits. Refused InvalidArgs for a path that is no
+         folder shared with the account, OutsideRoot for one outside the
+         folder, and NotUp, with why, for a folder that is not up. -->
+    <method name="DeleteRemoved">
+      <arg name="path" type="s" direction="in"/>
+      <arg name="count" type="u" direction="out"/>
+    </method>
+    <method name="RestoreRemoved">
+      <arg name="path" type="s" direction="in"/>
+      <arg name="count" type="u" direction="out"/>
+    </method>
+    <!-- The folders shared with the account in which files or folders of the
+         owner were removed here and wait for the person's answer
+         (DeleteRemoved, RestoreRemoved): the shared folder's full path, as
+         Folder.SharedFolders names it, and how many items. They are in
+         BlockedCount and in Changes, NotUploaded and NotUploadedFiles, with the
+         reason removal-not-confirmed. Removing the shared folder itself here
+         removes it from the account's files alone, and nothing waits any more.
+         Coalesced with the counts below. -->
+    <property name="RemovalsToConfirm" type="a(su)" access="read"/>
     <!-- Changes waiting to be uploaded (not blocked), and the
          size of the files they send. Coalesced to a few changes a second. -->
     <property name="PendingCount" type="u" access="read"/>

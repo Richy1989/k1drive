@@ -101,7 +101,7 @@ export struct WindowData {
     registration-client-id: string,
     registration-tenant: string,
     // A part of the page to bring to the top, each time `section-request` changes: history,
-    // cantUpload, keptBothVersions or notInFolder.
+    // removedFromShared, cantUpload, keptBothVersions or notInFolder.
     section: string,
     section-request: int,
 }
@@ -194,6 +194,24 @@ export struct StatusData {
     nothing-found: string,
     search-text: string,
     folder-tooltip: string,
+}
+
+// A folder shared with the account, on Status: its name, whose it is and the access, and the
+// line of what keeps it from syncing (empty while it syncs).
+export struct SharedFolderRow {
+    name: string,
+    description: string,
+    line: string,
+}
+
+// What was removed here in a folder shared with the account and waits for the person's answer, on
+// Issues.
+export struct RemovedRow {
+    path: string,
+    name: string,
+    text: string,
+    // The first of the items, a line each, and how many more there are.
+    items: string,
 }
 
 // A reason one action fixes, on Issues.
@@ -402,6 +420,8 @@ export struct SpaceData {
     // The item picked, and its row in the table, or -1.
     picked: int,
     picked-row: int,
+    // Why the rings have no folder shared with the account; empty when nothing is to be said.
+    shared-folders-note: string,
     facts: SpaceFacts,
     menu: SpaceMenu,
     // What the last Free Up Space or Always Keep on This Device did.
@@ -438,13 +458,16 @@ export global Store {
 
     in property <StatusData> status;
     in property <[string]> waiting-lines;
+    in property <[SharedFolderRow]> shared-folders;
     in property <[HistoryRow]> history;
 
     in property <IssuesData> issues;
+    in property <[RemovedRow]> removals-to-confirm;
     in property <[ReasonRow]> one-action;
     in property <[PerFileRow]> per-file;
     in property <[ConflictRow]> conflicts;
     in property <[FileRow]> skipped;
+    in property <[FileRow]> unreadable-shared-folders;
 
     in property <AccountSettingsData> account-settings;
     in property <[string]> patterns;
@@ -514,6 +537,8 @@ export global Store {
     callback open-on-web();
     callback show-both(string, string);
     callback dismiss-conflict(string);
+    callback delete-removed(string);
+    callback restore-removed(string);
 
     // Space.
     in property <SpaceData> space;

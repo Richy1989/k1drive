@@ -748,3 +748,23 @@ fn the_service_gone_ends_a_change_of_app_registration() {
     assert!(record.sign_in_url.is_empty());
     assert_eq!(record.account_error, "The app registration was not changed: the K1Drive service stopped. Change it again.");
 }
+
+/// The removals of shared folders that wait: their items are read with what is kept back, and
+/// the answer is the folder's.
+#[test]
+fn removals_that_wait_are_read_and_answered_by_shared_folder() {
+    let mut record = available();
+    let waiting = vec![RemovalsToConfirm { path: "/h/OneDrive/Trips".into(), count: 2 }];
+    record.apply(changed(k1drive_dbus::UPLOAD_QUEUE_INTERFACE_NAME, [("RemovalsToConfirm", Value::from(waiting.clone()))]));
+    assert_eq!(record.queue.removals_to_confirm, waiting);
+    assert_eq!(
+        record.load_not_uploaded(Instant::now()).calls,
+        vec![AccountCall::NotUploadedSummary, AccountCall::NotUploadedFiles("removal-not-confirmed".into())]
+    );
+    for answer in [RemovalsAnswer::Delete, RemovalsAnswer::Restore] {
+        assert_eq!(
+            record.answer_removals("/h/OneDrive/Trips", answer).calls,
+            vec![AccountCall::AnswerRemovals { shared_folder: "/h/OneDrive/Trips".into(), answer }]
+        );
+    }
+}

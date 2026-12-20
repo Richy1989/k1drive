@@ -7,7 +7,7 @@
 //! **State owned:** none: pure functions.
 //!
 //! **Tested without the rest:**
-// test: a_notebook_of_the_drives_own_is_a_web_link_and_no_other_item_is
+// test: a_notebook_is_a_web_link_and_no_other_item_is
 // test: a_notebooks_state_is_a_file_that_opens_its_page
 
 use k1drive_cloud::{CloudItemKind, CloudItemState, Placement, SkipReason};
@@ -18,14 +18,15 @@ use crate::quickxor::QuickXor;
 /// The extension a notebook is shown under, after its name.
 const EXTENSION: &str = ".onenote.html";
 
-/// Whether `item` is a OneNote notebook of the drive's own: a package of the type `oneNote`, not
-/// one shared with the account (`remoteItem`), which the folder does not show yet.
+/// Whether `item` is a OneNote notebook of the drive it is listed in, the account's or that of a
+/// folder shared with it: a package of the type `oneNote`, and no shortcut (`remoteItem`), which
+/// the folder shows only to a folder (`decide_shortcut`).
 pub(crate) fn is_notebook(item: &DriveItem) -> bool {
     item.remote_item.is_none() && item.package.as_ref().is_some_and(PackageFacet::is_one_note)
 }
 
-/// The page the notebook `item` opens at; `None` for an item that is no notebook of the drive's
-/// own, and when Graph gave none.
+/// The page the notebook `item` opens at; `None` for an item that is no notebook, and when Graph
+/// gave none.
 pub(crate) fn page_of(item: &DriveItem) -> Option<&str> {
     item.web_url.as_deref().filter(|page| is_notebook(item) && !page.is_empty())
 }

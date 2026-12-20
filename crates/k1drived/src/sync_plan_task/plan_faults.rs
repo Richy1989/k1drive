@@ -15,10 +15,11 @@
 // test: a_fault_is_said_once_while_the_plans_answer_it_and_again_after_it_went_away
 // test: a_full_listing_is_asked_once_per_item_until_a_listing_ended
 // test: a_listing_that_ended_while_a_request_stands_clears_nothing
+// test: a_request_of_a_shared_folder_that_cannot_be_read_is_not_waited_for
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use k1drive_tree::{LocalItemId, PlanFault};
+use k1drive_tree::{CloudFileSystemId, LocalItemId, PlanFault, SharedFolderHold};
 
 /// The faults said, and the full listings asked.
 #[derive(Debug, Default)]
@@ -55,12 +56,13 @@ impl PlanFaults {
         self.full_listings_asked.insert(item);
     }
 
-    /// A listing ended; `is_full_listing_requested` is whether the store still keeps a
-    /// request of a full listing (`ItemReader::is_full_listing_requested`). One it keeps has
-    /// not begun: the listing that ended is not the one asked for, and nothing is forgotten.
-    /// Else the items asked for are: a plan that still answers their fault asks again.
-    pub(crate) fn note_listing_ended(&mut self, is_full_listing_requested: bool) {
-        if !is_full_listing_requested {
+    /// A listing ended, and the store still keeps the request of a full listing of each of
+    /// `requested` (`ItemReader::list_full_listings_requested`). One it keeps has not begun: the
+    /// listing that ended is not the one asked for, and nothing is forgotten. Else the items asked
+    /// for are: a plan that still answers their fault asks again. The request of a shared folder that
+    /// cannot be read, as its hold of `holds` says, is not waited for: it may stand for good.
+    pub(crate) fn note_listing_ended(&mut self, requested: &[CloudFileSystemId], holds: &BTreeMap<CloudFileSystemId, SharedFolderHold>) {
+        if !requested.iter().any(|file_system| holds.get(file_system).is_none_or(|hold| hold.lets_it_be_listed())) {
             self.full_listings_asked.clear();
         }
     }

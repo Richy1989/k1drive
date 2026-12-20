@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use k1drive_dbus::rows;
 use zbus::interface;
 
@@ -41,6 +43,25 @@ impl UploadQueue {
     async fn not_uploaded_files(&self, reason: String, limit: u32) -> Result<(Vec<rows::KeptBack>, u32)> {
         let (items, total) = self.service.unsynced_items().not_uploaded_files(reason, limit).await?;
         Ok((items.into_iter().map(kept_back).collect(), total))
+    }
+
+    /// What was removed here in the shared folder at `path` and waits for an answer is removed
+    /// in its owner's drive too; how many items.
+    #[zbus(out_args("count"))]
+    async fn delete_removed(&self, path: &str) -> Result<u32> {
+        Ok(self.service.file_calls().delete_removed(Path::new(path)).await?)
+    }
+
+    /// What was removed here in the shared folder at `path` and waits for an answer is shown
+    /// here again; how many items.
+    #[zbus(out_args("count"))]
+    async fn restore_removed(&self, path: &str) -> Result<u32> {
+        Ok(self.service.file_calls().restore_removed(Path::new(path)).await?)
+    }
+
+    #[zbus(property)]
+    async fn removals_to_confirm(&self) -> Vec<rows::RemovalsToConfirm> {
+        REMOVALS_TO_CONFIRM.of(&self.service)
     }
 
     #[zbus(property)]

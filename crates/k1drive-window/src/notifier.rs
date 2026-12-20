@@ -9,13 +9,13 @@ use std::time::{Duration, Instant};
 use k1drive_dbus::rows::Event;
 use k1drive_dbus::DownloadFailure;
 use k1drive_reason::Reason;
-use k1drive_text::{download_failures, CloudService};
+use k1drive_text::{download_failures, name_obstacle, removal_obstacle, CloudService};
 use zbus::zvariant::OwnedObjectPath;
 
 use crate::account_list::AccountList;
 use crate::account_record::{AccountRecord, SIGNED_IN};
+use crate::folder_text;
 use crate::status_view::upload_reason_text;
-use crate::{folder_text, skip_reason};
 
 /// How long the notices of one kind after the first are gathered into a summary.
 pub const WINDOW: Duration = Duration::from_secs(10);
@@ -40,6 +40,8 @@ pub struct Notice {
     pub account: Option<OwnedObjectPath>,
     /// The page "Open Release Page" opens; none when empty.
     pub link: String,
+    /// The shared folder "Delete for Everyone" and "Restore" answer for; none when empty.
+    pub shared_folder: String,
 }
 
 impl Notice {
@@ -119,23 +121,20 @@ pub fn of_event(event: &Event, service: CloudService) -> Option<Notice> {
     let detail = event.detail.as_str();
     let cloud = service.name();
     let notice = match event.kind.as_str() {
-        // The path is the directory; rmdir itself could only say "not empty". Nothing to press.
+        // The path is the directory, the detail what keeps it; rmdir itself could only say "not empty". Nothing to press.
         "not-removed-here" => Notice::new(
             "notRemovedHere",
             "notInFolder",
             "Folder not removed",
-            format!("{name} cannot be removed here: it holds items that can't be shown in the folder. Remove it in {cloud}."),
+            format!("{name} cannot be removed here. {}", removal_obstacle::text(detail, service)),
             "",
         ),
-        // The path is the name asked for, the detail the reason of what holds it.
+        // The path is the name asked for, the detail what holds it.
         "name-taken-in-onedrive" => Notice::new(
             "nameTaken",
             "notInFolder",
             &format!("Name taken in {cloud}"),
-            format!(
-                "{name} can't be used here: {cloud} has an item of this name, not shown under it in the folder. {} Rename it in {cloud} to use the name.",
-                skip_reason::text(detail)
-            ),
+            format!("{name} can't be used here. {}", name_obstacle::text(detail, service)),
             "",
         ),
         // A file changed on both sides: the detail is the copy kept beside it.

@@ -198,4 +198,9 @@ impl Folder {
     async fn ignore_patterns(&self) -> Vec<String> {
         IGNORE_PATTERNS.of(&self.service)
     }
+
+    #[zbus(property)]
+    async fn shared_folders(&self) -> Vec<k1drive_dbus::rows::SharedFolder> {
+        SHARED_FOLDERS.of(&self.service)
+    }
 }

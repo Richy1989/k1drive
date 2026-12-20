@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use super::*;
 use crate::item_store::tests::listed_drive::{listed_directory, listed_file, listed_gone, listed_notebook, not_placed, reference, store_with_listed_root, write_listing_of_changes};
 use crate::item_store::tests::shown_items::{bound, row, show, show_listed_directory, show_listed_file, store_in_file_with_listed_root};
+use crate::item_store::tests::shared_folder::SharedFolder;
 use crate::item_store::tests::{made, make_directory, make_file, place};
 use crate::item_store::apply_change;
 use crate::model::{CloudChange, ContentPresence, ContentVersion, ItemKind, LocalVersionChange, SkipReason};
@@ -450,6 +451,26 @@ fn what_cloud_has_below_a_directory_that_was_never_shown_is_told_from_what_was_r
     assert_eq!(never_shown_below(&mut store, f), ItemsNeverShown::Nothing, "nothing is below a file");
 }
 
+/// A shortcut's directory can always be removed, and so can the directory it is in, once each is
+/// empty here: its removal takes nothing of what the owner has, shown here or not.
+#[test]
+fn what_a_shared_folder_has_that_was_never_shown_keeps_no_directory_above_it() {
+    use crate::item_store::tests::listed_drive::{in_other_drive, listed_shortcut};
+    use crate::item_store::tests::shared_folder::SharedFolder;
+    let mut shared = SharedFolder::listed();
+    let inner = shared.show_directory("D", "T", "d");
+    shared.list(&[in_other_drive(not_placed(listed_file("N", "D", "notes.one", (3, "h4"), "e-N")))]);
+    let shortcut = shared.shortcut;
+    assert_eq!(never_shown_below(&mut shared.store, shortcut), ItemsNeverShown::Nothing, "the shortcut's own directory");
+    assert_eq!(never_shown_below(&mut shared.store, inner), ItemsNeverShown::CannotBeShown, "a directory of the owner's is removed with what is in it");
+
+    let outer = show_listed_directory(&mut shared.store, "O", "R", "outer");
+    write_listing_of_changes(&mut shared.store, &[listed_shortcut("S", "O", "shared", "T")]);
+    assert_eq!(never_shown_below(&mut shared.store, outer), ItemsNeverShown::Nothing, "a directory of the account's with the shortcut in it");
+    write_listing_of_changes(&mut shared.store, &[listed_file("W", "O", "waits", (3, "h3"), "e-W")]);
+    assert_eq!(never_shown_below(&mut shared.store, outer), ItemsNeverShown::NotShownYet, "the account's own file beside it");
+}
+
 #[test]
 fn an_item_an_upload_left_below_a_directory_is_none_the_folder_never_showed() {
     use crate::step_memory::{MismatchedItem, MismatchedItemStanding};
@@ -499,6 +520,23 @@ fn an_item_not_shown_is_found_at_its_name_as_cloud_compares_names() {
     assert_eq!(at(&mut store, a, "Notes"), [notes], "moved here: held until OneDrive has the move");
     write_listing_of_changes(&mut store, &[listed_gone("NB")]);
     assert_eq!(at(&mut store, a, "Notes"), [], "gone from OneDrive");
+}
+
+#[test]
+fn a_shortcut_shown_below_a_directory_is_found_at_any_depth() {
+    let mut shared = SharedFolder::listed();
+    let inner = shared.show_directory("D", "T", "d");
+    let outer = make_directory(&mut shared.store, LocalItemId::ROOT, "outer");
+    let middle = make_directory(&mut shared.store, outer, "middle");
+    let beside = make_directory(&mut shared.store, LocalItemId::ROOT, "beside");
+    let shortcut = shared.shortcut;
+    let found = |shared: &mut SharedFolder| [LocalItemId::ROOT, outer, middle, beside, shortcut, inner].map(|directory| shared.store.item_store().reader().is_shortcut_shown_below(directory).unwrap());
+    assert_eq!(found(&mut shared), [true, false, false, false, false, false], "a shortcut is not below itself, nor is what is in it");
+    shared.store.item_store().apply(&LocalVersionChange::Moved { item: shortcut, place: place(middle, "shared"), is_name_ignored: false }).unwrap();
+    assert_eq!(found(&mut shared), [true, true, true, false, false, false]);
+    shared.remove(inner);
+    shared.remove(shortcut);
+    assert_eq!(found(&mut shared), [false; 6], "removed here, it is shown nowhere");
 }
 
 #[test]

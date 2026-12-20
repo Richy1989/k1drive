@@ -220,6 +220,7 @@ fn an_upload_ends_by_what_came_of_its_step_case_by_case() {
         (StepOutcome::Refused(StepRefusal::Throttled { retry_after: None }), Retry, None),
         (StepOutcome::Refused(StepRefusal::Transient { detail: "no route".to_owned() }), Retry, Some(Reason::Network)),
         (StepOutcome::Refused(StepRefusal::Locked), Retry, Some(Reason::Locked)),
+        (StepOutcome::Refused(StepRefusal::OwnerFull), Retry, Some(Reason::OwnerFull)),
         (StepOutcome::NotRun(StepObstacle::ContentChanged), Retry, Some(Reason::Changed)),
         (StepOutcome::Failed(disk()), Retry, Some(Reason::LocalIo)),
         (StepOutcome::Refused(StepRefusal::NoSpace { free_space: None }), Failed, Some(Reason::Quota)),

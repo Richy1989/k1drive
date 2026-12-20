@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use bytes::Bytes;
-use k1drive_cloud::{CloudChange, CloudDrive, ContentTag, ItemTag, UploadContent};
+use k1drive_cloud::{ChangeFeedFrom, CloudChange, CloudDrive, ContentTag, ItemTag, UploadContent};
 use wiremock::ResponseTemplate;
 
 use super::*;
@@ -495,6 +495,53 @@ async fn a_lost_assembly_answer_is_checked_against_the_stored_bytes() {
     assert_eq!(verified.size, content.len() as u64);
     assert_eq!(verified.hash, Some(fake.change(|files| sha1(files.content("b/big").unwrap()))));
     assert_ne!(verified.hash, Some(sha1(&content)));
+}
+
+/// Whoever put the server back may not be done: nothing is written to it, whether a listing met
+/// the restore before or not.
+#[tokio::test]
+async fn nothing_is_written_to_a_server_put_back_from_a_backup() {
+    for is_listed in [false, true] {
+        let (fake, drive) = filled().await;
+        fake.change(|files| files.file("a/gone", "x"));
+        let _rows = Rows::of(&drive).await;
+        let (one, one_known) = (existing(&fake, &drive, "a/one").await, known(&fake, &drive, "a/one").await);
+        let (a, one_id, gone, gone_known) = (id(&fake, "a"), id(&fake, "a/one"), id(&fake, "a/gone"), known(&fake, &drive, "a/gone").await);
+        let (new, large_new) = (new_file(&fake, "b", "new"), new_file(&fake, "b", "big"));
+        let begun = drive.open_upload(&large_new, large().len() as u64, 5).await.unwrap();
+        fake.change(|files| {
+            files.remove("a/gone");
+            files.say_restored("after the backup");
+        });
+        if is_listed {
+            assert!(matches!(drive.read_changes(&ChangeFeedFrom::Beginning).await, Err(CloudError::ServerRestored)));
+        }
+        let before = fake.change(|files| files.paths());
+        let content = Bytes::from("mine");
+        let to = ItemMove { name: Some("moved".into()), parent: None, mtime: None };
+        let mut chunks = Ok(());
+        for part in parts(&large(), 0) {
+            chunks = chunks.and(drive.send_upload_part(&large_new, &begun, &part).await.map(drop));
+        }
+        let refused = [
+            send(&drive, &one, &content).await.map(drop),
+            send(&drive, &new, &content).await.map(drop),
+            drive.send_empty_file(&new, 0).await.map(drop),
+            drive.open_upload(&large_new, large().len() as u64, 5).await.map(drop),
+            chunks,
+            drive.make_directory(&id(&fake, "b"), "folder", None).await.map(drop),
+            drive.move_item(&one_id, &to, &one_known).await.map(drop),
+            drive.remove_item(&one_id, &one_known).await,
+            drive.remove_directory(&a).await,
+            // What the backup lacks is not gone.
+            drive.remove_item(&gone, &gone_known).await,
+            drive.remove_directory(&gone).await,
+        ];
+        for (index, answer) in refused.into_iter().enumerate() {
+            assert!(matches!(answer, Err(CloudError::ServerRestored)), "{index} {is_listed}: {answer:?}");
+        }
+        assert_eq!(fake.change(|files| (files.paths(), files.text("a/one"))), (before, Some("known".into())));
+    }
 }
 
 #[tokio::test]

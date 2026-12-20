@@ -302,7 +302,7 @@ tries and waits, is `sync_plan_task::step_settlement`'s.
 | `Locked`, `Forbidden`, `TooLarge` | `423`, `403`, `413` | settled at once |
 | `Refused(detail)` | `400` | settled at once, for good, with the service's message |
 | `ChangeFeedExpired` | `410` with either resync code | a full listing |
-| `ServerRestored` | none; Nextcloud's data fingerprint is another than when the drive was listed | the cycle fails and says so; nothing is taken over, and no copy on disk is freed |
+| `ServerRestored` | none; Nextcloud's data fingerprint is another than when the drive was listed | the cycle fails and says so; nothing is taken over, no copy on disk is freed, and nothing is written there: each write asks the same of the item it finds |
 | `Unsupported` | — | the optional operation is left out |
 | `Transient(detail)` | the network, a timeout (`408`), a `5xx` but `503`, an answer that cannot be read; for a read also a throttle that kept coming and a token rejected again after its renewal | a write reads once what became of it (`lost_answers`); a read fails, and is tried again |
 | `UploadPartNotRead(why)` | none: the part's content could not be read, and the request was given up before its end; the account's reachability is told nothing | the local file's trouble (`ContentNotRead`): a changed file gives the session up, a failed read keeps it |

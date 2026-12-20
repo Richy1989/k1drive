@@ -11,6 +11,9 @@
 //! listed with: what came into it since is listed first. A folder never listed is removed
 //! only when it is empty.
 //!
+//! **A server that was put back from a backup** is written nothing, and what it lacks is not gone:
+//! every write first holds the item it found, or its folder, to the state the rows are of.
+//!
 //! **An upload** of one part is one request, and its session is nothing at the server: asked where
 //! it stands, it has ended, and the step looks for its content. A larger one goes in chunks to a
 //! folder of its own, and takes its place in one step. With each content goes its SHA-1,
@@ -48,6 +51,7 @@
 // test: a_missing_upload_hash_requires_proof_of_the_bytes
 // test: the_stored_digest_checks_downloads_without_proving_uploads
 // test: a_lost_assembly_answer_is_checked_against_the_stored_bytes
+// test: nothing_is_written_to_a_server_put_back_from_a_backup
 // test: a_file_that_took_the_place_of_a_made_folder_is_not_taken_for_it
 // test: a_removal_the_server_refuses_is_not_one_that_is_done
 
@@ -117,10 +121,21 @@ fn join(folder: &str, name: &str) -> String {
 }
 
 impl NextcloudDrive {
+    /// The item `id` where it is now, at a server in the state the rows are of.
+    async fn locate_for_write(&self, id: &CloudItemId) -> Result<Located, CloudError> {
+        let found = self.locate(id).await;
+        match &found {
+            Ok(found) => self.feed.check_server_state(&self.client, Some(&found.entry)).await?,
+            Err(CloudError::NotFound) => self.feed.check_server_state(&self.client, None).await?,
+            Err(_) => {}
+        }
+        found
+    }
+
     /// The item `id` where it is now, if it still is what `precondition` says for a write of
     /// `kind`. A precondition that says nothing lets nothing through.
     async fn find_for_write(&self, id: &CloudItemId, precondition: &WritePrecondition, kind: WriteKind) -> Result<(Located, CloudItemState), CloudError> {
-        let found = self.locate(id).await?;
+        let found = self.locate_for_write(id).await?;
         let state = self.state_of(&found).await?;
         if found.path.is_empty() {
             return Err(CloudError::Failed("the root of the drive is never changed".into()));
@@ -136,7 +151,7 @@ impl NextcloudDrive {
         if matches!(name, "" | "." | "..") || name.contains('/') {
             return Err(CloudError::Refused(format!("{name:?} is no name of a file")));
         }
-        let folder = self.locate(parent).await?;
+        let folder = self.locate_for_write(parent).await?;
         match self.state_of(&folder).await?.kind {
             CloudItemKind::Directory => Ok(join(&folder.path, name)),
             CloudItemKind::File => Err(CloudError::NotFound),
@@ -349,7 +364,7 @@ impl NextcloudDrive {
     }
 
     pub(super) async fn remove_folder(&self, item: &CloudItemId) -> Result<(), CloudError> {
-        let found = self.locate(item).await?;
+        let found = self.locate_for_write(item).await?;
         if self.feed.listed_tag_of(item).await?.as_ref().map(|tag| tag.as_str()) != Some(found.entry.etag.as_str()) {
             let listing = self.client.list_folder(&found.path).await?;
             if listing.folder.id != found.entry.id || !listing.children.is_empty() {

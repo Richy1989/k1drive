@@ -652,7 +652,7 @@ the check and the deletion is deleted too.** In a large folder the check takes l
 
 Look in **Deleted files** on the Nextcloud website to get it back, if that is turned on there. In a
 folder where others are working, delete the files one by one instead: a file that changed on the server
-is never deleted.
+is not deleted. Only a change made in the very moment of the deletion can still slip through.
 
 Moving or renaming a folder has such a moment too. If someone else puts another folder in its place
 just then, that one is moved. Nothing is deleted or replaced: move it back.

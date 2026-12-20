@@ -643,6 +643,17 @@ secret.
 
 ## Nextcloud
 
+### Deleting a folder
+
+A folder you delete here is deleted on the server with everything in it. K1Drive first looks through
+the folder on the server, and deletes it only if it knows everything in it. But Nextcloud cannot be
+told to delete a folder only if nothing changed. **A file that someone else adds in the moment between
+the check and the deletion is deleted too.** In a large folder the check takes longer.
+
+Look in **Deleted files** on the Nextcloud website to get it back, if that is turned on there. In a
+folder where others are working, delete the files one by one instead: a file that changed on the server
+is never deleted.
+
 ### After the server was restored from a backup
 
 A restored server has an older state: files added since the backup are missing there, and others are

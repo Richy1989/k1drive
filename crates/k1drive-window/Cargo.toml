@@ -12,7 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 # The portal's FileChooser and OpenURI, with the window's handle, on zbus and tokio.
-ashpd = { version = "0.13", default-features = false, features = ["tokio", "file_chooser", "open_uri", "raw_handle", "wayland"] }
+ashpd = { version = "0.14", default-features = false, features = ["tokio", "file_chooser", "open_uri", "raw_handle", "wayland"] }
 futures-util.workspace = true
 k1drive-dbus = { path = "../k1drive-dbus" }
 # The log: its lines on the standard error, a panic among them.

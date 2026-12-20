@@ -1,4 +1,4 @@
-use zbus::zvariant::{OwnedObjectPath, Value};
+use zbus::{OwnedObjectPath, Variant};
 
 use k1drive_dbus::overall::{Reason, State};
 
@@ -13,7 +13,7 @@ const GIB: u64 = 1024 * 1024 * 1024;
 fn list(paths: &[&str]) -> AccountList {
     let mut list = AccountList::new(String::new(), "1", "c");
     let paths: Vec<OwnedObjectPath> = paths.iter().map(|path| OwnedObjectPath::try_from(*path).unwrap()).collect();
-    list.apply_daemon(DaemonEvent::Fetched(Ok(of([("List", Value::from(paths))]))));
+    list.apply_daemon(DaemonEvent::Fetched(Ok(of([("List", Variant::from(paths))]))));
     list
 }
 

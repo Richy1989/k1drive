@@ -2,11 +2,12 @@
 //! printed.
 
 use k1drive_dbus::overall::{Overall, Reason};
+use k1drive_dbus::rows::RemovalsToConfirm;
 use k1drive_text::CloudService;
 
 use super::formats::{checked_text, human_bytes, local_time, seconds_text};
 use super::transfers::waiting_download_text;
-use super::uploads::{space_waiting_text, waiting_text};
+use super::uploads::{removals_to_confirm_text, space_waiting_text, waiting_text};
 
 /// `status`'s `Problem:` line: trouble that belongs to no account (`Accounts.LastError`);
 /// nothing when there is none.
@@ -145,7 +146,7 @@ pub fn overall_text(overall: &Overall, trouble: &str, retry_after: u32, service:
         Some(Reason::Conflicts) => "changed files were moved out of the way".to_owned(),
         Some(Reason::QuotaFull) => format!("{name} is full: files wait for space"),
         Some(Reason::TooBig) => format!("files are too big for the space left in {name}"),
-        Some(Reason::Blocked) => "changes cannot be uploaded".to_owned(),
+        Some(Reason::Blocked) => "changes made here wait for you".to_owned(),
         Some(Reason::Trouble) => said("something is wrong"),
         Some(Reason::Paused) => "you paused syncing".to_owned(),
         Some(Reason::HeldBack) => "the account holds back by itself".to_owned(),
@@ -315,6 +316,8 @@ pub struct FolderStatus {
     pub pending: Option<(u32, u64)>,
     /// Changes that need the user.
     pub blocked: u32,
+    /// Of those, by shared folder, the removals made here that wait for the person's answer.
+    pub removals_to_confirm: Vec<RemovalsToConfirm>,
     /// The cloud is full; then the changes that wait for space, and their size.
     pub quota_full: bool,
     pub quota_waiting: u32,
@@ -400,8 +403,14 @@ pub fn sync_status_text(status: &FolderStatus, prefix: &str, now: i64) -> String
                 line("Waiting to upload:", &waiting_text(pending, bytes));
             }
         }
-        if status.blocked > 0 {
-            line("Blocked:", &format!("{} (see `{prefix} sync not-uploaded`)", status.blocked));
+        // The removals that wait for an answer have lines of their own.
+        let removals = status.removals_to_confirm.iter().fold(0u32, |sum, waiting| sum.saturating_add(waiting.count));
+        let blocked = status.blocked.saturating_sub(removals);
+        if blocked > 0 {
+            line("Blocked:", &format!("{blocked} (see `{prefix} sync not-uploaded`)"));
+        }
+        for waiting in &status.removals_to_confirm {
+            line("Removed here:", &removals_to_confirm_text(waiting, prefix, status.service));
         }
         if status.quota_full {
             line("Waiting for space:", &space_waiting_text(status.quota_waiting, status.quota_waiting_bytes, status.service));

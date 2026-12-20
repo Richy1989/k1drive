@@ -186,3 +186,32 @@ fn a_conflict_is_listed_until_it_is_removed() {
     assert!(store.remove_conflict("/root/a-here.txt").unwrap());
     assert!(store.conflicts().unwrap().is_empty());
 }
+
+/// A clone may open a connection once the close is under way, and leave a job on it when its
+/// caller gives up: the store is closed when that one is too.
+#[test]
+fn a_close_waits_for_a_connection_opened_after_it_began() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::new(TreeStore::open(&directory.path().join("tree.sqlite")).unwrap());
+    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    runtime.block_on(async {
+        let late = store.clone();
+        let mut closing = Box::pin(store.close());
+        let (begun, has_begun) = tokio::sync::oneshot::channel();
+        let (let_go, held) = std::sync::mpsc::channel::<()>();
+        let reading = tokio::spawn(async move {
+            late.call_space_reading_connection(move |_| {
+                let _ = begun.send(());
+                let _ = held.recv_timeout(std::time::Duration::from_secs(20));
+                Ok(())
+            })
+            .await
+        });
+        has_begun.await.unwrap();
+        reading.abort();
+        assert!(reading.await.unwrap_err().is_cancelled(), "the last clone is gone, its job is not");
+        assert!(tokio::time::timeout(std::time::Duration::from_millis(200), &mut closing).await.is_err(), "its connection is open");
+        let_go.send(()).unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(10), closing).await.expect("the store closes after it");
+    });
+}

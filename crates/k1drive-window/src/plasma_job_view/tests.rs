@@ -3,10 +3,10 @@ use super::*;
 #[test]
 fn progress_says_the_bytes_and_their_share() {
     let fields = fields(&JobCommand::Progress { id: 1, done: 25, total: Some(200), speed: Some(10) });
-    assert_eq!(fields["processedBytes"], Value::from(25u64));
-    assert_eq!(fields["totalBytes"], Value::from(200u64));
-    assert_eq!(fields["percent"], Value::from(12u32));
-    assert_eq!(fields["speed"], Value::from(10u64));
+    assert_eq!(fields["processedBytes"], Variant::from(25u64));
+    assert_eq!(fields["totalBytes"], Variant::from(200u64));
+    assert_eq!(fields["percent"], Variant::from(12u32));
+    assert_eq!(fields["speed"], Variant::from(10u64));
     let unknown = super::fields(&JobCommand::Progress { id: 1, done: 25, total: None, speed: None });
     assert_eq!(unknown.len(), 1);
 }
@@ -22,7 +22,7 @@ struct FakeServer;
 #[zbus::interface(name = "org.kde.JobViewServerV2")]
 impl FakeServer {
     #[zbus(name = "requestView")]
-    fn request_view(&self, desktop_entry: String, _capabilities: i32, _hints: HashMap<String, zbus::zvariant::OwnedValue>) -> OwnedObjectPath {
+    fn request_view(&self, desktop_entry: String, _capabilities: i32, _hints: HashMap<String, zbus::OwnedVariant>) -> OwnedObjectPath {
         SEEN.lock().unwrap().push(format!("requestView {desktop_entry}"));
         OwnedObjectPath::try_from(VIEW).unwrap()
     }
@@ -34,14 +34,14 @@ struct FakeView;
 #[zbus::interface(name = "org.kde.JobViewV3")]
 impl FakeView {
     #[zbus(name = "update")]
-    fn update(&self, fields: HashMap<String, zbus::zvariant::OwnedValue>) {
+    fn update(&self, fields: HashMap<String, zbus::OwnedVariant>) {
         let mut keys: Vec<String> = fields.into_keys().collect();
         keys.sort();
         SEEN.lock().unwrap().push(format!("update {}", keys.join(" ")));
     }
 
     #[zbus(name = "terminate")]
-    fn terminate(&self, code: u32, message: String, _hints: HashMap<String, zbus::zvariant::OwnedValue>) {
+    fn terminate(&self, code: u32, message: String, _hints: HashMap<String, zbus::OwnedVariant>) {
         SEEN.lock().unwrap().push(format!("terminate {code} {message}"));
     }
 }
@@ -52,11 +52,8 @@ async fn a_job_gets_its_view_is_kept_up_to_date_and_ends_with_why() {
     let _plasma = bus
         .builder()
         .serve_at(SERVER_PATH, FakeServer)
-        .unwrap()
         .serve_at(VIEW, FakeView)
-        .unwrap()
         .name(SERVER)
-        .unwrap()
         .build()
         .await
         .unwrap();

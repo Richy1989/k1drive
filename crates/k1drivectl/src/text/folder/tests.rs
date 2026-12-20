@@ -99,6 +99,19 @@ fn only_y_and_yes_go_on_and_an_input_that_ended_is_no_answer() {
     assert_eq!(decide_go_on_answer(None), GoOnAnswer::NotAnswered, "Ctrl-D, or a pipe that ended");
 }
 
+/// `sync activity` says where a moved item was; of a conflict, the copy that was kept.
+#[test]
+fn the_activity_says_where_a_moved_item_was_and_which_copy_was_kept() {
+    let event = |kind: &str, path: &str, detail: &str| k1drive_dbus::rows::Event { at: 0, kind: kind.to_owned(), path: path.to_owned(), detail: detail.to_owned() };
+    let events = [event("moved", "/r/b.txt", "/r/a.txt"), event("cloud-moved", "/r/d.txt", "/r/c.txt"), event("moved", "/r/e.txt", ""), event("conflict", "/r/f.txt", "/r/f-pc.txt")];
+    let out = activity_text(&events, CloudService::OneDrive);
+    let ends = ["/r/b.txt  (was /r/a.txt)", "/r/d.txt  (was /r/c.txt)", "/r/e.txt", "/r/f.txt  (/r/f-pc.txt)"];
+    for (line, end) in out.lines().zip(ends) {
+        assert!(line.ends_with(end), "{out}");
+    }
+    assert_eq!(out.lines().count(), ends.len());
+}
+
 /// `sync activity` says of a directory that could not be removed here, and of a name
 /// OneDrive holds with an item that cannot be shown here, why, and what to do; every other
 /// kind keeps its detail, or none.
@@ -108,15 +121,34 @@ fn the_activity_says_why_a_directory_was_not_removed_or_a_name_cannot_be_used_he
     let out = activity_text(&[event("not-removed-here", "/r/Notebooks", ""), event("uploaded", "/r/a.txt", "3 KB"), event("removed", "/r/b.txt", "")], CloudService::OneDrive);
     let lines: Vec<&str> = out.lines().collect();
     assert!(
-        lines[0].ends_with("not-removed-here  /r/Notebooks  (cannot be removed here: it holds items that cannot be shown on this computer. Remove it in OneDrive.)"),
+        lines[0].ends_with("not-removed-here  /r/Notebooks  (cannot be removed here. It holds items that can't be shown in the folder. Remove it in OneDrive.)"),
         "{out}"
+    );
+    // In a folder shared with the account, nobody is sent to delete the owner's items.
+    let shared = activity_text(&[event("not-removed-here", "/r/Trips/plans", "shared"), event("not-removed-here", "/r/Trips/old", "shown-at-shortcut: /r/Inner")], CloudService::OneDrive);
+    let shared: Vec<&str> = shared.lines().collect();
+    assert!(
+        shared[0].ends_with("/r/Trips/plans  (cannot be removed here. It holds the owner's items that can't be shown in the folder. Deleting it in OneDrive deletes them for everyone.)"),
+        "{shared:?}"
+    );
+    assert!(
+        shared[1].ends_with("/r/Trips/old  (cannot be removed here. It holds a folder that is shown at its own shortcut, /r/Inner. Deleting it in OneDrive deletes that folder for everyone.)"),
+        "{shared:?}"
     );
     assert!(lines[1].ends_with("/r/a.txt  (3 KB)"), "{out}");
     // A name OneDrive holds with an item not shown under it: why, with the item's reason, and what to do.
     let taken = activity_text(&[event("name-taken-in-onedrive", "/r/Documents/IT", "onenote")], CloudService::OneDrive);
     assert!(
         taken.trim_end().ends_with(
-            "name-taken-in-onedrive  /r/Documents/IT  (cannot be used here: OneDrive has an item of this name, not shown under it on this computer. A OneNote notebook, shown here as a file: its name and .onenote.html. Rename it in OneDrive to use the name.)"
+            "name-taken-in-onedrive  /r/Documents/IT  (cannot be used here. OneDrive has an item of this name, not shown under it in the folder. A OneNote notebook, shown here as a file: its name and .onenote.html. Rename it in OneDrive to use the name.)"
+        ),
+        "{taken}"
+    );
+    // In a folder shared with the account, nobody is sent to rename the owner's item.
+    let taken = activity_text(&[event("name-taken-in-onedrive", "/r/Trips/IT", "in-shared-folder: unsupported")], CloudService::OneDrive);
+    assert!(
+        taken.trim_end().ends_with(
+            "/r/Trips/IT  (cannot be used here. The owner has an item of this name, not shown under it in the folder. It is neither a file nor a folder K1Drive can show. Renaming it in OneDrive renames it for everyone.)"
         ),
         "{taken}"
     );

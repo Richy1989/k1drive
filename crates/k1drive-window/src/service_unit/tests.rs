@@ -41,14 +41,14 @@ impl FakeSystemd {
     async fn job_removed(
         emitter: &zbus::object_server::SignalEmitter<'_>,
         id: u32,
-        job: zbus::zvariant::ObjectPath<'_>,
+        job: zbus::ObjectPath<'_>,
         unit: &str,
         result: &str,
     ) -> zbus::Result<()>;
 }
 
 async fn systemd(bus: &k1drive_dbus::testing::TestBus, refuse: bool) -> zbus::Connection {
-    bus.builder().serve_at(MANAGER_PATH, FakeSystemd { refuse }).unwrap().name(SYSTEMD).unwrap().build().await.unwrap()
+    bus.builder().serve_at(MANAGER_PATH, FakeSystemd { refuse }).name(SYSTEMD).build().await.unwrap()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

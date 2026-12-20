@@ -3,11 +3,12 @@
 //! built and not served, and `start_folder_sync` with kept parts and up to its refusals of
 //! stages 1 and 2. Past stage 3 with nothing kept the start mounts: the VM suite's.
 
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use k1drive_proxy::http_client::HttpClient;
-use k1drive_tree::TreeStore;
+use k1drive_tree::{CloudFileSystemId, TreeStore};
 
 use super::*;
 use crate::mount::item_fixture::{ItemFixture, DRIVE_ID};
@@ -20,8 +21,8 @@ fn drive(id: &str) -> DriveId {
     DriveId::new(id).expect("a drive id")
 }
 
-fn findings(bound_by_mark_count: usize) -> StartCheckFindings {
-    StartCheckFindings { held_items: Default::default(), has_unread_part: false, unresolved_path_count: 0, bound_by_mark_count }
+fn findings(bound_by_mark_in: BTreeSet<CloudFileSystemId>) -> StartCheckFindings {
+    StartCheckFindings { held_items: Default::default(), has_unread_part: false, unresolved_path_count: 0, bound_by_mark_in }
 }
 
 #[test]
@@ -42,18 +43,20 @@ fn the_drive_for_the_check_is_the_stores_else_the_recorded_else_the_accounts() {
 
 #[test]
 fn a_full_listing_is_asked_for_only_where_the_check_bound_entries_of_a_kept_store_by_their_marks() {
+    let (own, shared) = (CloudFileSystemId::OWN, CloudFileSystemId::new(3));
     let cases = [
         // A store that was kept asks for no full listing.
-        (StoreOrigin::Kept, 0, None),
-        // Entries bound by their marks ask for one.
-        (StoreOrigin::Kept, 1, Some(FullListingCause::BoundByMarkAtStart)),
-        (StoreOrigin::Kept, 40, Some(FullListingCause::BoundByMarkAtStart)),
+        (StoreOrigin::Kept, vec![], vec![]),
+        // Entries bound by their marks ask for one of the file system they are of, and of no other.
+        (StoreOrigin::Kept, vec![own], vec![FullListingCause::BoundByMarkAtStart(own)]),
+        (StoreOrigin::Kept, vec![shared], vec![FullListingCause::BoundByMarkAtStart(shared)]),
+        (StoreOrigin::Kept, vec![own, shared], vec![FullListingCause::BoundByMarkAtStart(own), FullListingCause::BoundByMarkAtStart(shared)]),
         // A store made empty lists in full by itself, and is asked nothing.
-        (StoreOrigin::MadeEmpty, 0, None),
-        (StoreOrigin::MadeEmpty, 3, None),
+        (StoreOrigin::MadeEmpty, vec![], vec![]),
+        (StoreOrigin::MadeEmpty, vec![own, shared], vec![]),
     ];
-    for (origin, bound_by_mark_count, decided) in cases {
-        assert_eq!(decide_first_listing(&origin, &findings(bound_by_mark_count)), decided, "{origin:?} with {bound_by_mark_count} bound by marks");
+    for (origin, bound_in, decided) in cases {
+        assert_eq!(decide_first_listings(&origin, &findings(bound_in.iter().copied().collect())), decided, "{origin:?} with entries bound by marks in {bound_in:?}");
     }
 }
 
@@ -95,13 +98,13 @@ fn the_folders_store_is_made_where_there_is_none_kept_where_there_is_one_and_ref
 fn entries_bound_by_their_marks_ask_the_store_for_a_full_listing_and_nothing_else_does() {
     let fixture = ItemFixture::new();
     fixture.runtime().block_on(async {
-        request_first_listing(&fixture.store, &StoreOrigin::Kept, &findings(0)).await.unwrap();
-        request_first_listing(&fixture.store, &StoreOrigin::MadeEmpty, &findings(2)).await.unwrap();
-        assert!(!fixture.read_rows(|items| items.is_full_listing_requested()), "nothing was asked for");
+        request_first_listings(&fixture.store, &StoreOrigin::Kept, &findings(BTreeSet::new())).await.unwrap();
+        request_first_listings(&fixture.store, &StoreOrigin::MadeEmpty, &findings(BTreeSet::from([CloudFileSystemId::OWN]))).await.unwrap();
+        assert!(!fixture.read_rows(|items| items.is_full_listing_requested(CloudFileSystemId::OWN)), "nothing was asked for");
 
-        request_first_listing(&fixture.store, &StoreOrigin::Kept, &findings(2)).await.unwrap();
+        request_first_listings(&fixture.store, &StoreOrigin::Kept, &findings(BTreeSet::from([CloudFileSystemId::OWN]))).await.unwrap();
 
-        assert!(fixture.read_rows(|items| items.is_full_listing_requested()));
+        assert!(fixture.read_rows(|items| items.is_full_listing_requested(CloudFileSystemId::OWN)));
     });
 }
 
@@ -252,7 +255,7 @@ fn a_folder_that_keeps_its_parts_opens_no_store_runs_no_check_builds_no_mount_an
         assert!(Arc::ptr_eq(&started.mount, &mount), "the kept mount");
         assert_eq!(started.drive_id, drive(DRIVE_ID));
         assert_eq!(state.get().local.scan.state, ScanState::None, "no check ran");
-        assert!(!fixture.read_rows(|items| items.is_full_listing_requested()));
+        assert!(!fixture.read_rows(|items| items.is_full_listing_requested(CloudFileSystemId::OWN)));
         stop(started).await;
     });
 }

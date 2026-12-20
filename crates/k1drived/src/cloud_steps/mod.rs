@@ -64,12 +64,12 @@
 //!
 //! **The event of a written step** (`StepOutcome::Written { events }`), one each, its
 //! path read in the job of the commit (`ItemReader::find_path`, relative to the folder):
-//! `MakeDirectory`, `SendNewFile` and `SendContent` answer `ActivityKind::Uploaded` at the
-//! item's path after the commit; `SendMove` `ActivityKind::CloudMoved` at the path after
-//! the commit, `former_path` the path the two sides agreed on before it
-//! (`ItemReader::find_synced_path`, read before the commit); the two removals
-//! `ActivityKind::CloudDeleted` at the path agreed on before the commit, one event for a
-//! directory with all that is in it.
+//! `MakeDirectory` answers `StepEvent::DirectoryUploaded`, and `SendNewFile` and
+//! `SendContent` `StepEvent::FileUploaded` with the size sent, at the item's path after the
+//! commit; `SendMove` `StepEvent::CloudMoved` at the path after the commit, `former_path` the
+//! path the two sides agreed on before it (`ItemReader::find_synced_path`, read before the
+//! commit); the two removals `StepEvent::CloudDeleted` at the path agreed on before the
+//! commit, one event for a directory with all that is in it.
 //!
 //! The failed tries, a refusal for good, a taken name and the wait they mean are written
 //! by the plan's task from the answer (`sync_plan_task::step_settlement`), not
@@ -112,6 +112,7 @@
 // test: a_move_to_where_the_rows_say_cloud_has_the_item_sends_nothing
 // test: a_step_that_names_an_item_of_another_drive_sends_nothing
 // test: a_step_about_a_drive_the_folder_opened_goes_to_it_and_nothing_moves_across_drives
+// test: a_full_drive_of_a_folder_shared_with_the_account_is_the_owners_and_not_the_accounts
 // test: a_directorys_removal_is_not_sent_once_the_rows_say_cloud_has_more_in_it
 // test: a_write_refused_for_an_item_removed_meanwhile_ends_the_step_as_rows_changed
 // A `CloudError::ItemChanged` is answered `ItemChanged` and waits for a listing to write the
@@ -126,7 +127,7 @@ use std::sync::Arc;
 
 use k1drive_cloud::transfer_pool::{Class, TransferPool};
 use k1drive_cloud::{CloudDrive, CloudError, CloudItemId, ItemMove, WriteKind, WritePrecondition};
-use k1drive_tree::{ActivityKind, ConfirmedItem, Item, ItemPlace, ItemVersions, LocalItemId, CloudItemReference, CloudStep, RecordedRequest, RequestRecord, RowRefusal, RowRefusalReason, StepCommitOutcome, Store, TemporaryName, TreeError, TreeStore};
+use k1drive_tree::{ConfirmedItem, Item, ItemPlace, ItemVersions, LocalItemId, CloudItemReference, CloudStep, RecordedRequest, RequestRecord, RowRefusal, RowRefusalReason, StepCommitOutcome, Store, TemporaryName, TreeError, TreeStore};
 
 use crate::cloud_drives::CloudDrives;
 use crate::mount::{ItemContentFiles, LocalContentFile};
@@ -188,6 +189,17 @@ impl CloudAccess {
         self.drives.own()
     }
 
+    /// What a `NoSpace` of a request into the drive `drive_id`, for content of `size` bytes,
+    /// answers: in the account's own drive, what `cloud_space` reads of its quota
+    /// (`CloudSpace::refuse_for_space`); in another — a folder shared with the account —,
+    /// `StepRefusal::OwnerFull`, with no read: the owner's quota is not the account's.
+    pub(crate) async fn refuse_for_space(&self, cloud_space: &CloudSpace, drive_id: &k1drive_tree::DriveId, size: u64) -> StepRefusal {
+        if *drive_id != self.drive_id {
+            return StepRefusal::OwnerFull;
+        }
+        cloud_space.refuse_for_space(self.own_drive().as_ref(), size, (self.clock)()).await
+    }
+
     /// Whether the steps send requests about an item of the drive `id`: the account's own, or one
     /// the folder opened.
     pub(crate) fn is_reached(&self, id: &k1drive_tree::DriveId) -> bool {
@@ -224,11 +236,6 @@ fn to_outcome(trouble: StepTrouble) -> StepOutcome {
         StepTrouble::Obstacle(obstacle) => StepOutcome::NotRun(obstacle),
         StepTrouble::Failure(failure) => StepOutcome::Failed(failure),
     }
-}
-
-/// The one event of a written step.
-fn describe_written(kind: ActivityKind, path: Option<PathBuf>, former_path: Option<PathBuf>) -> StepOutcome {
-    StepOutcome::Written { events: vec![StepEvent { kind, path: path.unwrap_or_default(), former_path }] }
 }
 
 /// The place the step memory names for what `item` sends under `name`: the directory of
@@ -297,6 +304,7 @@ impl CloudSteps {
             CloudStep::SendMove { item, parent, name } => self.run_send_move(item, parent, name).await,
             CloudStep::SendFileRemoval { item } => self.run_send_file_removal(item).await,
             CloudStep::SendDirectoryRemoval { item, below } => self.run_send_directory_removal(item, below).await,
+            CloudStep::SendShortcutRemoval { item } => self.run_send_shortcut_removal(item).await,
         }
     }
 
@@ -413,11 +421,12 @@ impl CloudSteps {
     }
 
     /// What a refusal that needs no second look leaves a step that sends no content to
-    /// answer; the record goes. A `NoSpace` reads the quota, with a size of 0.
-    async fn refuse_plainly(&self, item: &ItemVersions, error: &CloudError, not_found: StepRefusal) -> StepOutcome {
+    /// answer; the record goes. A `NoSpace` of the drive `drive_id` the request went to is
+    /// `CloudAccess::refuse_for_space`, with a size of 0.
+    async fn refuse_plainly(&self, item: &ItemVersions, drive_id: &k1drive_tree::DriveId, error: &CloudError, not_found: StepRefusal) -> StepOutcome {
         let refusal = match decide_refusal(error) {
             RefusedRequest::NotFound => not_found,
-            RefusedRequest::NoSpace => self.cloud_space.refuse_for_space(self.cloud.own_drive().as_ref(), 0, (self.cloud.clock)()).await,
+            RefusedRequest::NoSpace => self.cloud.refuse_for_space(&self.cloud_space, drive_id, 0).await,
             RefusedRequest::Settled(refusal) => refusal,
             RefusedRequest::NameExists | RefusedRequest::Changed | RefusedRequest::SessionGone | RefusedRequest::AnswerLost { .. } | RefusedRequest::ContentNotRead(_) => decide_plain_refusal(error),
         };
@@ -495,7 +504,7 @@ impl CloudSteps {
             Err(error) => match decide_refusal(&error) {
                 RefusedRequest::NameExists => self.follow_explained_refusal(item, request, Some(name), "nothing holds the name of the new directory in the cloud any more").await,
                 RefusedRequest::AnswerLost { detail } => self.follow_lost_answer(item, request, Some(name), detail).await,
-                _ => Err(self.refuse_plainly(item, &error, StepRefusal::DirectoryGone).await),
+                _ => Err(self.refuse_plainly(item, &parent.drive_id, &error, StepRefusal::DirectoryGone).await),
             },
         };
         let made = match made {
@@ -516,7 +525,7 @@ impl CloudSteps {
                     Ok(Err(error)) => tracing::warn!("the directory of item {} is not marked with its item id: {error}", item.local_item_id),
                     Err(error) => tracing::warn!("the marking of the directory of item {} ended: {error}", item.local_item_id),
                 }
-                describe_written(ActivityKind::Uploaded, committed.path_after, None)
+                StepOutcome::Written { events: vec![StepEvent::DirectoryUploaded { path: committed.path_after.unwrap_or_default() }] }
             }
             StepCommitOutcome::RowsChanged => StepOutcome::RowsChanged(self.made_items.follow_up_new_item(item, &made).await),
         }
@@ -630,7 +639,7 @@ impl CloudSteps {
         match committed.outcome {
             StepCommitOutcome::Written => {
                 self.mark_sent_content(item, &file, &sent).await;
-                describe_written(ActivityKind::Uploaded, committed.path_after, None)
+                StepOutcome::Written { events: vec![StepEvent::FileUploaded { path: committed.path_after.unwrap_or_default(), size: file.size() }] }
             }
             StepCommitOutcome::RowsChanged => StepOutcome::RowsChanged(self.made_items.follow_up_new_item(item, &sent.item).await),
         }
@@ -675,7 +684,7 @@ impl CloudSteps {
         match committed.outcome {
             StepCommitOutcome::Written => {
                 self.mark_sent_content(item, &file, &sent).await;
-                describe_written(ActivityKind::Uploaded, committed.path_after, None)
+                StepOutcome::Written { events: vec![StepEvent::FileUploaded { path: committed.path_after.unwrap_or_default(), size: file.size() }] }
             }
             StepCommitOutcome::RowsChanged => StepOutcome::RowsChanged(RowsChangedFollowUp::CycleWanted),
         }
@@ -776,7 +785,7 @@ impl CloudSteps {
                     }
                     RefusedRequest::Changed => self.follow_explained_refusal(item, request, None, "the item changed in the cloud").await,
                     RefusedRequest::AnswerLost { detail } => self.follow_lost_answer(item, request, None, detail).await,
-                    _ => Err(self.refuse_plainly(item, &error, StepRefusal::ItemGone).await),
+                    _ => Err(self.refuse_plainly(item, &parent.drive_id, &error, StepRefusal::ItemGone).await),
                 },
             }
         };
@@ -791,7 +800,7 @@ impl CloudSteps {
             Err(outcome) => return outcome,
         };
         match committed.outcome {
-            StepCommitOutcome::Written => describe_written(ActivityKind::CloudMoved, committed.path_after, committed.path_before),
+            StepCommitOutcome::Written => StepOutcome::Written { events: vec![StepEvent::CloudMoved { path: committed.path_after.unwrap_or_default(), former_path: committed.path_before }] },
             StepCommitOutcome::RowsChanged => StepOutcome::RowsChanged(RowsChangedFollowUp::CycleWanted),
         }
     }
@@ -811,7 +820,10 @@ impl CloudSteps {
                 Some(_) => Err(self.refuse_for_certain(item, StepOutcome::Refused(StepRefusal::ItemChanged)).await),
             },
             RefusedRequest::Changed => Err(self.refuse_for_certain(item, StepOutcome::Refused(StepRefusal::ItemChanged)).await),
-            _ => Err(self.refuse_plainly(item, &error, StepRefusal::ItemGone).await),
+            _ => {
+                let drive_id = item.cloud_item.as_ref().map_or(&self.cloud.drive_id, |cloud_item| &cloud_item.drive_id);
+                Err(self.refuse_plainly(item, drive_id, &error, StepRefusal::ItemGone).await)
+            }
         }
     }
 
@@ -844,7 +856,7 @@ impl CloudSteps {
             Err(outcome) => return outcome,
         };
         match committed.outcome {
-            StepCommitOutcome::Written => describe_written(ActivityKind::CloudDeleted, committed.path_before, None),
+            StepCommitOutcome::Written => StepOutcome::Written { events: vec![StepEvent::CloudDeleted { path: committed.path_before.unwrap_or_default() }] },
             StepCommitOutcome::RowsChanged => StepOutcome::RowsChanged(RowsChangedFollowUp::CycleWanted),
         }
     }
@@ -928,7 +940,44 @@ impl CloudSteps {
             Err(outcome) => return outcome,
         };
         match committed.outcome {
-            StepCommitOutcome::Written => describe_written(ActivityKind::CloudDeleted, committed.path_before, None),
+            StepCommitOutcome::Written => StepOutcome::Written { events: vec![StepEvent::CloudDeleted { path: committed.path_before.unwrap_or_default() }] },
+            StepCommitOutcome::RowsChanged => StepOutcome::RowsChanged(RowsChangedFollowUp::CycleWanted),
+        }
+    }
+
+    /// `SendShortcutRemoval`: the removal of a shortcut is sent, with no guard: it removes
+    /// the shortcut from the account's files and nothing of the shared folder it points to
+    /// (`docs/design/shared-folders.md` §3.5).
+    ///
+    /// Request: `remove_directory` of the shortcut, in the account's drive, on record before it
+    /// leaves. `NotFound` is a confirmation. Commit: `commit_send_shortcut_removal(item)`,
+    /// which forgets what the rows say is below the shortcut. `RowsChanged`: a listing cycle
+    /// is asked for.
+    async fn run_send_shortcut_removal(&self, item: &ItemVersions) -> StepOutcome {
+        let id = item.local_item_id;
+        let Some(cloud_item) = item.cloud_item.clone() else {
+            return StepOutcome::Failed(StepFailure::AnswerUnreadable { detail: format!("item {id} has no item of the cloud to remove") });
+        };
+        if let Err(outcome) = self.check_drive(item, &cloud_item) {
+            return outcome;
+        }
+        if let Err(outcome) = self.remember_before_request(item, None, Some(RecordedRequest::SendShortcutRemoval)).await {
+            return outcome;
+        }
+        let answered = {
+            let _slot = self.cloud.pool.acquire(Class::Metadata).await;
+            self.cloud.drive_of(&cloud_item).remove_directory(&cloud_item.item_id).await
+        };
+        if let Err(outcome) = self.follow_removal_answer(item, answered).await {
+            return outcome;
+        }
+        let planned = item.clone();
+        let committed = match self.commit_step(item, move |store| store.item_store().commit_send_shortcut_removal(&planned)).await {
+            Ok(committed) => committed,
+            Err(outcome) => return outcome,
+        };
+        match committed.outcome {
+            StepCommitOutcome::Written => StepOutcome::Written { events: vec![StepEvent::CloudDeleted { path: committed.path_before.unwrap_or_default() }] },
             StepCommitOutcome::RowsChanged => StepOutcome::RowsChanged(RowsChangedFollowUp::CycleWanted),
         }
     }

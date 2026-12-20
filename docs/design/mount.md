@@ -160,6 +160,7 @@ The backing directory carries extended attributes, the marks:
 | Mark | On | Says |
 |---|---|---|
 | `user.k1drive.root`, `.drive` | the folder | its id and its account's drive |
+| `user.k1drive.cloud-file-system` | a shortcut's directory | the shared folder it shows, `<drive id>/<folder id>` ([shared-folders.md](shared-folders.md) §3.3) |
 | `user.k1drive.item-id` | OneDrive entries on disk | which OneDrive item it is |
 | `user.k1drive.state` = `hydrated` | a whole copy | it holds that item's content |
 | `user.k1drive.ctag` | a whole copy | which content |
@@ -171,7 +172,8 @@ the start-up check and a lost database (§7). Without the content tag, an old cl
 told from an edit.
 
 The attributes a program reads through the mount (`user.k1drive.item-id`, `.state`, `.pin`,
-`.sync`) are not these marks. The mount answers them from the row and the plan (`item_lookup.rs`).
+`.sync`, and `.shared` on a shortcut's directory) are not these marks. The mount answers them from
+the row, the plan and the shortcut's state (`item_lookup.rs`).
 A directory's `.state` and `.sync` describe what is below it ([desktop.md](desktop.md) §11.1).
 Dolphin's emblems read them.
 
@@ -203,7 +205,8 @@ truncation that wait on the runtime are kept by the request's number
 takes a signal, gives the wait up and answers `EINTR`; a download goes on, only its waiter is
 dropped. A program killed while it waits is let go at once. `fsyncdir` syncs the directory
 and the database log. Attributes come from one function (`item_attributes::to_item_attributes`):
-`0644` or `0755`, no write bit when read-only or for a web link, and the backing file's blocks. The kernel caches
+`0644` or `0755`, no write bit when read-only, for a web link or in a folder shared to view only,
+and the backing file's blocks. The kernel caches
 attributes and names for one second.
 
 **One content per handle.** A handle on a file not on disk reads only the content it was opened as
@@ -231,12 +234,13 @@ The trash is refused so that removals go to OneDrive's recycle bin.
 
 | A program gets | When |
 |---|---|
-| `EROFS` | a change when read-only, or after a take-down request |
+| `EROFS` | a change when read-only, in a folder shared to view only or whose changes are not listed ([F314](../limitations/F314.md)), or after a take-down request |
+| `EXDEV` | a rename between the account's files and a folder shared with it, or between two such folders ([F312](../limitations/F312.md)) |
 | `ESTALE` | the row is gone, or the handle's content is outdated (§5.5) |
 | `EEXIST` | the place is taken in the rows, on disk, or in OneDrive ([F304](../limitations/F304.md)) |
 | `ENOTEMPTY`, `ENOENT` | the database refuses a removal or a make ([F299](../limitations/F299.md)) |
 | `EACCES` | an open to write or a truncation of a web link ([F307](../limitations/F307.md)) |
-| `EPERM` | a rename onto a web link ([F307](../limitations/F307.md)) |
+| `EPERM` | a rename onto a web link ([F307](../limitations/F307.md)); a shared folder's own directory, or a directory of the account's that holds one, moved into another shared folder ([F312](../limitations/F312.md)) |
 | `EAGAIN` | OneDrive asks the account to wait (§5.6) |
 | `EINTR` | a wait for OneDrive interrupted by a signal the program takes (§4.1) |
 | `ENOSPC`, `EDQUOT` | out of space |
@@ -380,7 +384,8 @@ The row says not on disk first (`commit_freed_content`), then the copy is remove
 (§9). A crash between the two leaves a whole copy under a row that says not on disk; the start-up
 check reads it as a copy that landed before its row (§7.2). A directory is freed one file per job,
 so a program's change waits for at most one file. An open that finds a clean copy missing marks the
-row not on disk and reads from OneDrive.
+row not on disk and reads from OneDrive. A copy that was set aside and could not be removed is gone
+from the folder and not counted as freed: its space is taken until the next start removes it.
 
 Why: a copy changed here is the only one, and the row-first order makes a crash harmless.
 
@@ -439,11 +444,14 @@ held for them.
 
 ### 7.4 A lost database
 
-A lost database, or one of another layout, is made again ([D36](../limitations/D36.md)). The check
-then finds every entry without a row:
-- an entry marked with an item id no other entry carries is bound to that id;
+A lost database, or one of a layout that is not brought to today's in place, is made again
+([D36](../limitations/D36.md)). The check then finds every entry without a row:
+- an entry marked with an item id no other entry carries is bound to that id, in the drive the
+  nearest directory above it says (`user.k1drive.cloud-file-system` of a shortcut's directory, which
+  is the place of that shared folder again, else the folder's);
 - a whole copy with a content tag mark gets that content, and counts as clean once the full listing
-  the start asks for brings the cloud version and the plan compares the two;
+  the start asks for, of the cloud file system the entry is of, brings the cloud version and the plan
+  compares the two;
 - any other file is changed here, and an unmarked entry is a new item.
 
 Unsent removals and moves that left nothing on disk are lost.
@@ -563,6 +571,9 @@ announcement is extra requests through the mount.
   ([D36](../limitations/D36.md)).
 - An unfinished download does not survive a restart.
 - A row the start-up check held stays held while that mount is up.
+- A rename into or out of a folder shared with the account is `EXDEV`
+  ([F312](../limitations/F312.md)); `rm -r` of one shared to view only stops at its first file
+  ([F315](../limitations/F315.md)).
 - During a throttle, a read through the page cache fails with `EIO`, not `EAGAIN`; so an open is
   refused at once instead, which a program sees as `EAGAIN`.
 - A directory with nothing on disk shows the time the mount started.

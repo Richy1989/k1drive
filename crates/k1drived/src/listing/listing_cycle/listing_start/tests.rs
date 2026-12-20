@@ -1,5 +1,5 @@
 use k1drive_cloud::CloudError;
-use k1drive_tree::{ItemStore, ListingKind, ListingUnderWay, TreeStore};
+use k1drive_tree::{CloudFileSystemId, ItemStore, ListingKind, ListingUnderWay, TreeStore};
 
 use super::*;
 
@@ -8,7 +8,7 @@ fn listing_under_way(kind: ListingKind, next_page: Option<&str>) -> ListingUnder
     let mut store = TreeStore::in_memory().expect("a store");
     store.set_drive_id("d1").expect("the drive");
     let mut items: ItemStore<'_> = store.item_store();
-    let mut listing = items.begin_full_listing().expect("a full listing");
+    let mut listing = items.begin_full_listing(CloudFileSystemId::OWN).expect("a full listing");
     listing.kind = kind;
     listing.next_page = next_page.map(ChangeCursor::from);
     listing
@@ -37,7 +37,9 @@ fn no_change_cursor_and_nothing_under_way_begins_a_full_listing() {
 #[test]
 fn a_full_listing_under_way_goes_on_from_the_next_page_the_store_kept() {
     let listing = listing_under_way(ListingKind::Full, Some("next"));
-    assert_eq!(decide_listing_start(Some(&listing), None, false), ListingStart::GoOnWithFullListing { listing: listing.clone(), next_page: cursor("next") });
+    for change_cursor in [None, Some(&cursor("delta"))] {
+        assert_eq!(decide_listing_start(Some(&listing), change_cursor, false), ListingStart::GoOnWithFullListing { listing: listing.clone(), next_page: cursor("next") });
+    }
 }
 
 #[test]
@@ -49,8 +51,8 @@ fn a_full_listing_under_way_with_no_next_page_is_given_up_for_a_full_listing_beg
     assert_eq!(decide_listing_start(Some(&listing), Some(&cursor("delta")), false), ListingStart::BeginFullListing);
 }
 
-/// A case the store never gives (a listing of changes is begun only from a change cursor,
-/// and only a full listing forgets it): the function answers it all the same.
+/// A case the store never gives (a listing of changes is begun only from a change cursor, which
+/// stays): the function answers it all the same.
 #[test]
 fn a_listing_of_changes_under_way_with_no_change_cursor_begins_a_full_listing() {
     let stopped = listing_under_way(ListingKind::Delta, Some("next"));
@@ -78,14 +80,23 @@ fn a_full_listing_asked_for_wins_over_a_change_cursor_and_not_over_one_under_way
 #[test]
 fn an_expired_feed_begins_a_full_listing() {
     for origin in ORIGINS {
-        assert_eq!(decide_page_refusal(&CloudError::ChangeFeedExpired, origin, FullListingAllowance::Unused), AfterPageRefusal::BeginFullListing);
+        assert_eq!(decide_page_refusal(&CloudError::ChangeFeedExpired, origin, FullListingAllowance::Unused), AfterPageRefusal::BeginFullListing(CursorRefusal::FeedExpired));
     }
 }
 
 #[test]
 fn a_refused_next_page_the_store_kept_begins_a_full_listing() {
-    assert_eq!(decide_page_refusal(&CloudError::NotFound, PageCursorOrigin::KeptNextPage, FullListingAllowance::Unused), AfterPageRefusal::BeginFullListing);
-    assert_eq!(decide_page_refusal(&failed(), PageCursorOrigin::KeptNextPage, FullListingAllowance::Unused), AfterPageRefusal::BeginFullListing);
+    for error in [CloudError::NotFound, failed()] {
+        assert_eq!(decide_page_refusal(&error, PageCursorOrigin::KeptNextPage, FullListingAllowance::Unused), AfterPageRefusal::BeginFullListing(CursorRefusal::KeptPageRefused), "{error:?}");
+    }
+}
+
+/// The walk of a whole Google Drive goes on from the page it kept after a 403.
+#[test]
+fn a_kept_next_page_that_is_forbidden_is_kept() {
+    for error in [CloudError::Forbidden, CloudError::Unsupported] {
+        assert_eq!(decide_page_refusal(&error, PageCursorOrigin::KeptNextPage, FullListingAllowance::Unused), AfterPageRefusal::FailCycle, "{error:?}");
+    }
 }
 
 #[test]

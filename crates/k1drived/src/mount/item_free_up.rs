@@ -17,12 +17,15 @@
 // test: a_changed_row_that_says_on_disk_over_no_file_is_left_for_the_check_at_start
 // test: a_death_between_the_row_and_the_copys_going_leaves_a_copy_the_check_at_start_reads_as_landed
 // test: a_copy_that_cannot_be_removed_is_on_disk_in_its_row_again
+// test: a_copy_set_aside_that_cannot_be_removed_is_not_freed_space
 // test: a_freed_copy_and_a_mended_row_are_announced_and_what_is_left_is_not
 // test: the_decision_of_a_free_up_is_the_first_reason_that_holds
 //!
 //! **A copy that cannot be removed** after its row said not on disk is said on disk again
 //! (`ItemStore::commit_landed_content`): the row never says for long that content is not
-//! here which the disk holds under the item's name.
+//! here which the disk holds under the item's name. One that was set aside and could not
+//! be removed then is not in the folder any more, but takes its space until the next start
+//! removes it: it is not counted as freed ([`FreedCopy::NotRemoved`]).
 //!
 //! **Announced** (`ItemAnnouncement::ContentChanged`, by the item and its place) once a
 //! copy is gone and once a row is mended: the file's state goes from downloaded to not
@@ -39,7 +42,7 @@ use super::item_announcements::ItemAnnouncement;
 use super::item_download_states::ItemDownloadStates;
 use super::item_handles::ItemHandles;
 use super::item_inotify_bridge::ItemInotifyBridge;
-use super::place_changes::{PlaceChanges, RowPathStat};
+use super::place_changes::{PlaceChanges, PlaceUndo, RowPathStat};
 use crate::sync_parts::running_steps::RunningSteps;
 
 /// What a free-up does with `item`. Pure; the first reason that holds, in the order of
@@ -84,6 +87,9 @@ pub(super) fn find_clean_copy_content(item: &Item) -> Option<&ContentVersion> {
 pub(super) enum FreedCopy {
     /// The copy is gone: how many bytes it took on disk.
     Freed { bytes: u64 },
+    /// The file is not on disk in the folder, and its copy, set aside, could not be removed:
+    /// its space is taken until the next start removes it.
+    NotRemoved,
     /// It was left, and why.
     Left(FreeUpDecision),
     /// The row changed between the decision and the commit: left as it is.
@@ -178,11 +184,7 @@ impl ItemFreeUp {
         let set_aside = change.set_aside(&path, item);
         drop(change);
         match set_aside {
-            Ok(undo) => {
-                self.place_changes.discard(undo);
-                self.inotify_bridge.announce(vec![ItemAnnouncement::ContentChanged { item, place }]);
-                FreedCopy::Freed { bytes }
-            }
+            Ok(undo) => self.discard_freed_copy(item, place, bytes, undo),
             Err(refusal) => {
                 tracing::warn!("the copy of item {item} at {} could not be removed: {refusal:?}", path.display());
                 if let Err(error) = self.store.call_blocking(move |store| store.item_store().commit_landed_content(item, &content, None)) {
@@ -191,6 +193,14 @@ impl ItemFreeUp {
                 FreedCopy::RowsChanged
             }
         }
+    }
+
+    /// The copy of `item`, which `undo` kept set aside, goes for good, and the file's change is
+    /// announced: it is not on disk in the folder, whether its copy could be removed or not.
+    fn discard_freed_copy(&self, item: LocalItemId, place: ItemPlace, bytes: u64, undo: PlaceUndo) -> FreedCopy {
+        let is_removed = self.place_changes.discard(undo);
+        self.inotify_bridge.announce(vec![ItemAnnouncement::ContentChanged { item, place }]);
+        if is_removed { FreedCopy::Freed { bytes } } else { FreedCopy::NotRemoved }
     }
 
     /// The row of `item` says its content is on disk and an open found no file there:

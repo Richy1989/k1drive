@@ -198,7 +198,7 @@ fn a_change_of_the_mounts_access_mode_tells_the_desktop_on_the_bus_the_lifecycle
     fixture.show_cloud_directory("docs");
     fixture.runtime().block_on(async {
         let listener = bus.connect().await;
-        let rule = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).interface("org.kde.KDirNotify").unwrap().member("FilesAdded").unwrap().build();
+        let rule = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).interface("org.kde.KDirNotify").member("FilesAdded").build().unwrap();
         let mut told = zbus::MessageStream::for_match_rule(rule, &listener, None).await.unwrap();
 
         let lifecycle = crate::account_folder::testing::FolderFixture::new().with_folder_lifecycle(None, Some(bus.connect().await));

@@ -6,9 +6,23 @@ use crate::conditions::running::Hold;
 const INTERVAL: Duration = Duration::from_secs(60);
 const LIVE_INTERVAL: Duration = Duration::from_secs(300);
 const RETRY: [Duration; 2] = [Duration::from_secs(5), Duration::from_secs(15)];
+const SHARED_FOLDER_INTERVAL: Duration = Duration::from_secs(600);
 
 fn schedule() -> Schedule {
-    Schedule { interval: INTERVAL, retry: RETRY.to_vec(), live_interval: LIVE_INTERVAL, live: None }
+    Schedule { interval: INTERVAL, retry: RETRY.to_vec(), live_interval: LIVE_INTERVAL, live: None, shared_folder_interval: SHARED_FOLDER_INTERVAL }
+}
+
+#[test]
+fn a_shared_folders_next_cycle_is_due_after_its_interval_or_by_the_retry_schedule() {
+    assert_eq!(decide_shared_folder_wait(&schedule(), SharedFolderCycleEnd::Ended), Some(SHARED_FOLDER_INTERVAL));
+    assert_eq!(decide_shared_folder_wait(&schedule(), SharedFolderCycleEnd::Failed { failures_before: 0 }), Some(RETRY[0]));
+    assert_eq!(decide_shared_folder_wait(&schedule(), SharedFolderCycleEnd::Failed { failures_before: 1 }), Some(RETRY[1]));
+    assert_eq!(decide_shared_folder_wait(&schedule(), SharedFolderCycleEnd::Failed { failures_before: 2 }), Some(SHARED_FOLDER_INTERVAL));
+}
+
+#[test]
+fn a_shared_folder_whose_drive_lists_no_changes_is_not_listed_again_by_the_clock() {
+    assert_eq!(decide_shared_folder_wait(&schedule(), SharedFolderCycleEnd::ChangesNotListed), None);
 }
 
 #[test]

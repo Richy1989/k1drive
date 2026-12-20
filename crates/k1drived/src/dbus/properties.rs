@@ -27,7 +27,7 @@ use k1drive_dbus::rows;
 use k1drive_dbus::{CONFLICTS_INTERFACE_NAME, FOLDER_INTERFACE_NAME, LOCAL_SCAN_INTERFACE_NAME, TRANSFERS_INTERFACE_NAME, UPLOAD_QUEUE_INTERFACE_NAME};
 use tokio::sync::Mutex;
 use zbus::object_server::SignalEmitter;
-use zbus::zvariant::Value;
+use zbus::Variant;
 
 use crate::account::state::SignInState;
 use crate::status::overall;
@@ -90,10 +90,10 @@ pub(crate) trait EmittedProperty<S>: Sync {
     fn interface(&self) -> &'static str;
     fn name(&self) -> &'static str;
     /// The value in `new`, when it is not the one in `old`.
-    fn changed(&self, old: &S, new: &S) -> Option<Value<'static>>;
+    fn changed(&self, old: &S, new: &S) -> Option<Variant<'static>>;
 }
 
-impl<S, T: PartialEq + Into<Value<'static>>> EmittedProperty<S> for Property<S, T> {
+impl<S, T: PartialEq + Into<Variant<'static>>> EmittedProperty<S> for Property<S, T> {
     fn interface(&self) -> &'static str {
         self.interface
     }
@@ -102,14 +102,14 @@ impl<S, T: PartialEq + Into<Value<'static>>> EmittedProperty<S> for Property<S, 
         self.name
     }
 
-    fn changed(&self, old: &S, new: &S) -> Option<Value<'static>> {
+    fn changed(&self, old: &S, new: &S) -> Option<Variant<'static>> {
         let now = (self.read)(new);
         ((self.read)(old) != now).then(|| now.into())
     }
 }
 
 /// The properties that changed, by interface, then by name, with their values now.
-pub(crate) type Changed = BTreeMap<&'static str, HashMap<&'static str, Value<'static>>>;
+pub(crate) type Changed = BTreeMap<&'static str, HashMap<&'static str, Variant<'static>>>;
 
 /// Finds the properties of `list` whose value in `new` is not the one in `old`. An interface
 /// with nothing changed is not there.
@@ -259,6 +259,8 @@ properties! {
     ITEMS_LISTED: u64 = FOLDER, "ItemsListed", |s| s.snapshot.cycle.items_listed;
     ITEMS_PLACED: u64 = FOLDER, "ItemsPlaced", |s| s.snapshot.cycle.items_placed;
     SKIPPED_COUNT: u64 = FOLDER, "SkippedCount", |s| s.snapshot.cycle.skipped_count;
+    /// The folders shared with the account, at their shortcuts' places.
+    SHARED_FOLDERS: Vec<rows::SharedFolder> = FOLDER, "SharedFolders", |s| s.snapshot.cycle.shared_folders.clone();
     /// Unix seconds of the last cycle that succeeded; 0 for never.
     LAST_CHECKED: i64 = FOLDER, "LastChecked", |s| s.snapshot.cycle.last_checked;
     LOCAL_BYTES: u64 = FOLDER, "LocalBytes", |s| s.snapshot.local.local_bytes;
@@ -275,6 +277,8 @@ properties! {
     PENDING_BYTES: u64 = QUEUE, "PendingBytes", |s| s.snapshot.upload_queue.pending_bytes;
     /// Changes that need the user to go up.
     BLOCKED_COUNT: u32 = QUEUE, "BlockedCount", |s| s.snapshot.upload_queue.blocked_count;
+    /// The shared folders with removals made here that wait for the person's answer.
+    REMOVALS_TO_CONFIRM: Vec<rows::RemovalsToConfirm> = QUEUE, "RemovalsToConfirm", |s| s.snapshot.upload_queue.removals_to_confirm.clone();
     QUOTA_WAITING_COUNT: u32 = QUEUE, "QuotaWaitingCount", |s| s.snapshot.upload_queue.space_waiting_count;
     QUOTA_WAITING_BYTES: u64 = QUEUE, "QuotaWaitingBytes", |s| s.snapshot.upload_queue.space_waiting_bytes;
     TOO_BIG_COUNT: u32 = QUEUE, "TooBigCount", |s| s.snapshot.upload_queue.too_big_count;

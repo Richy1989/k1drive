@@ -3,7 +3,7 @@ use crate::model::ItemKind;
 use crate::sync_plan::tests::{hashed_here, id, listed, made_directory, made_file, moved_here, moved_in_cloud, synced_file, with_content_here, written_here, ROOT};
 
 fn claim<'a>(claimant: &'a Item, holder: Option<NameHolder<'a>>) -> NameClaim<'a> {
-    NameClaim { claimant, is_left_here: false, holder, has_earlier_rival: false, is_answered_taken: false, holder_cannot_be_shown: false, has_the_name_in_cloud: false, is_listing_under_way: false }
+    NameClaim { claimant, is_left_here: false, holder, has_earlier_rival: false, is_answered_taken: false, holder_cannot_be_shown: false, holder_is_shortcut: false, has_the_name_in_cloud: false, is_listing_under_way: false }
 }
 
 #[test]
@@ -45,6 +45,16 @@ fn two_new_directories_and_two_new_files_of_one_hash_are_one_item() {
     let longer = with_content_here(made_file(2, ROOT, "a.txt"), crate::model::ContentVersion::ChangedHere { size: 4, mtime: 200, mtime_nsec: 0, change_count: 1 });
     assert_eq!(decide_name_contest(&claim(&longer, stays)), NameContestOutcome::StepsAside, "another size is another content, with no hash");
     assert_eq!(decide_name_contest(&claim(&made_directory(2, ROOT, "a.txt"), stays)), NameContestOutcome::StepsAside, "a directory and a file");
+}
+
+/// What is in a shortcut is its owner's: what the user made is not put there for having the
+/// shortcut's name (`docs/design/shared-folders.md` §3.3).
+#[test]
+fn a_new_directory_steps_aside_for_a_shortcut_and_is_one_with_an_ordinary_directory() {
+    let ordinary = listed(3, ItemKind::Directory, ROOT, "Trips");
+    let new = made_directory(2, ROOT, "Trips");
+    assert_eq!(decide_name_contest(&NameClaim { holder_is_shortcut: true, ..claim(&new, Some(NameHolder::Stays(&ordinary))) }), NameContestOutcome::StepsAside);
+    assert_eq!(decide_name_contest(&claim(&new, Some(NameHolder::Stays(&ordinary)))), NameContestOutcome::MergesWith(id(3)));
 }
 
 #[test]

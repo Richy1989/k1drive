@@ -26,7 +26,7 @@ impl AccountId {
     pub fn fresh<'a>(taken: impl IntoIterator<Item = &'a AccountId> + Clone) -> Self {
         loop {
             let mut bytes = [0u8; 6];
-            getrandom::getrandom(&mut bytes).expect("the OS random number generator failed");
+            getrandom::fill(&mut bytes).expect("the OS random number generator failed");
             let id = Self(bytes.iter().map(|b| format!("{b:02x}")).collect());
             if !taken.clone().into_iter().any(|t| *t == id) {
                 return id;

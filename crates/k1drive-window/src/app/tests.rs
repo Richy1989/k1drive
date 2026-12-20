@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use k1drive_dbus::overall::{Reason, State};
 use k1drive_dbus::rows::Conflict;
-use zbus::zvariant::{OwnedObjectPath, Value};
+use zbus::{OwnedObjectPath, Variant};
 
 use k1drive_text::CloudService;
 
@@ -21,7 +21,7 @@ fn path(text: &str) -> OwnedObjectPath {
 
 fn listed(paths: &[&str]) -> Message {
     let list: Vec<OwnedObjectPath> = paths.iter().map(|text| path(text)).collect();
-    Message::Bus(Event::Daemon(DaemonEvent::Fetched(Ok(of([("List", Value::from(list))])))))
+    Message::Bus(Event::Daemon(DaemonEvent::Fetched(Ok(of([("List", Variant::from(list))])))))
 }
 
 /// An app whose accounts answer, each with a folder that syncs.
@@ -692,6 +692,52 @@ fn issues_reads_the_skipped_list_again_a_second_after_its_count_moves() {
 }
 
 #[test]
+fn space_reads_the_folder_when_shown_again_for_another_account_and_not_on_the_clock() {
+    let mut app = app(&[FIRST, SECOND]);
+    let start = Instant::now();
+    let commands = app.action(Action::ShowPage("space".into()), start);
+    assert_eq!(calls(&commands), vec![AccountCall::SpaceBreakdown { read: 1, path: "/home/u/aaaa".into() }]);
+    assert!(calls(&app.tick(start + Duration::from_secs(5))).is_empty(), "the clock reads nothing");
+    let commands = app.action(Action::SelectAccount(1), start);
+    assert_eq!(calls(&commands), vec![AccountCall::SpaceBreakdown { read: 1, path: "/home/u/bbbb".into() }]);
+    app.action(Action::ShowPage("status".into()), start);
+    let commands = app.action(Action::ShowPage("space".into()), start);
+    assert_eq!(calls(&commands), vec![AccountCall::SpaceBreakdown { read: 2, path: "/home/u/bbbb".into() }], "each showing reads anew");
+}
+
+/// The quota may be told after the folder was read: the parts of it beside the files come then.
+#[test]
+fn space_reads_the_folder_again_when_the_quota_is_told() {
+    let mut app = app(&[FIRST]);
+    let start = Instant::now();
+    app.action(Action::ShowPage("space".into()), start);
+    let told = |used: u64| {
+        Message::Bus(Event::Account(
+            path(FIRST),
+            AccountEvent::Changed {
+                interface: k1drive_dbus::ACCOUNT_INTERFACE_NAME.into(),
+                properties: of([("QuotaUsed", Variant::from(used)), ("QuotaTotal", Variant::from(10_000_u64))]),
+                invalidated: false,
+            },
+        ))
+    };
+    let answered = |read| Message::Bus(Event::Account(path(FIRST), AccountEvent::SpaceRead { read, answer: Ok(Default::default()) }));
+    app.message(answered(1), start);
+    assert_eq!(calls(&app.message(told(300), start)), vec![AccountCall::SpaceBreakdown { read: 2, path: "/home/u/aaaa".into() }]);
+    app.message(answered(2), start);
+    assert!(calls(&app.message(told(301), start)).is_empty(), "a file uploaded moves the quota and reads nothing");
+
+    // Told while the folder is read: that reading takes it.
+    app.list.record_mut(FIRST).unwrap().account.quota_total = 0;
+    app.list.record_mut(FIRST).unwrap().account.quota_used = 0;
+    app.action(Action::ShowPage("status".into()), start);
+    app.action(Action::ShowPage("space".into()), start);
+    assert!(calls(&app.message(told(302), start)).is_empty(), "one reading at a time");
+    assert!(calls(&app.message(answered(3), start)).is_empty());
+    assert_eq!(app.current().unwrap().space.folder_reading.map(|reading| reading.quota.used), Some(302));
+}
+
+#[test]
 fn a_dialog_acts_on_its_account_and_closes_when_another_is_shown() {
     let mut app = app(&[FIRST, SECOND]);
     let commands = app.action(Action::OpenDialog("disconnect".into()), Instant::now());
@@ -712,7 +758,7 @@ fn the_question_before_leaving_the_folder_reads_what_is_not_uploaded_again() {
     let now = Instant::now();
     let unsent = AccountCall::UnsentCount(UnsentPurpose::Prompt);
     let queue = || {
-        let properties = of([("PendingCount", Value::from(2u32))]);
+        let properties = of([("PendingCount", Variant::from(2u32))]);
         Message::Bus(Event::Account(path(FIRST), AccountEvent::Changed { interface: k1drive_dbus::UPLOAD_QUEUE_INTERFACE_NAME.into(), properties, invalidated: false }))
     };
     assert!(!calls(&app.message(queue(), now)).contains(&unsent));
@@ -770,7 +816,7 @@ fn rename_is_ready_for_another_name_that_breaks_no_rule() {
             path(SECOND),
             AccountEvent::Changed {
                 interface: k1drive_dbus::ACCOUNT_INTERFACE_NAME.into(),
-                properties: of([("Label", Value::from("Home"))]),
+                properties: of([("Label", Variant::from("Home"))]),
                 invalidated: false,
             },
         )),
@@ -808,7 +854,7 @@ fn the_windows_own_settings_are_kept() {
 }
 
 fn release_said(version: &str, page: &str) -> Message {
-    let newer = Value::from(zbus::zvariant::Structure::from((version, page)));
+    let newer = Variant::from(zbus::Structure::from((version, page)));
     let properties = of([("NewerRelease", newer)]);
     Message::Bus(Event::Daemon(DaemonEvent::Changed { properties, invalidated: false }))
 }
@@ -962,4 +1008,117 @@ fn a_notice_opens_its_account_at_its_section() {
     // An account gone in the meantime: the one shown stays, at the notice's place.
     app.show_account(Some(&path("/io/github/kartas39/K1Drive/Accounts/cccccccccccc")), "status", now);
     assert_eq!((app.page, app.current_path()), (STATUS, Some(path(FIRST))));
+}
+
+/// A shared folder's removals that stand are asked about in a notification; its button answers
+/// for the folder in its own account, whichever is shown.
+#[test]
+fn a_notice_asks_about_removals_and_its_button_answers() {
+    let mut app = app(&[FIRST, SECOND]);
+    let start = Instant::now();
+    let trips = "/home/u/OneDrive/Trips";
+    app.list.record_mut(SECOND).unwrap().queue.removals_to_confirm = vec![k1drive_dbus::rows::RemovalsToConfirm { path: trips.into(), count: 2 }];
+    let changes = |commands: &[Command]| commands.iter().filter(|command| matches!(command, Command::ChangeNotice(_))).count();
+    assert_eq!(changes(&app.tick(start)), 0);
+    assert_eq!(changes(&app.tick(start + Duration::from_secs(2))), 1);
+    assert_eq!(app.current_path(), Some(path(FIRST)));
+    let commands = app.answer_removals(&path(SECOND), trips, RemovalsAnswer::Restore);
+    assert_eq!(calls(&commands), vec![AccountCall::AnswerRemovals { shared_folder: trips.into(), answer: RemovalsAnswer::Restore }]);
+
+    // Its own click leads to the list on Issues.
+    app.show_account(Some(&path(SECOND)), "removedFromShared", start);
+    assert_eq!((app.page, app.section.as_str()), (ISSUES, "removedFromShared"));
+}
+
+/// Free Up Space of the whole folder on Space asks first, as on Status, and leaves the pins; what
+/// it did is said on Space, which reads the folder again.
+#[test]
+fn space_frees_up_the_whole_folder_as_status_does() {
+    use k1drive_dbus::rows::{FreedSpace, SpaceBreakdown, SpaceUsage};
+    let mut app = app(&[FIRST]);
+    let start = Instant::now();
+    app.action(Action::ShowPage("space".into()), start);
+    let account = |event| Message::Bus(Event::Account(path(FIRST), event));
+    let usage = SpaceUsage { cloud_bytes: 10, device_bytes: 10, cloud_files: 1, device_files: 1 };
+    app.message(account(AccountEvent::SpaceRead { read: 1, answer: Ok(SpaceBreakdown { usage, entries: Vec::new() }) }), start);
+    assert!(calls(&app.action(Action::Space(SpaceAction::FreeUp), start)).is_empty(), "asked first");
+    assert_eq!(app.dialog.as_ref().map(|dialog| dialog.kind.as_str()), Some("freeUp"));
+    assert_eq!(calls(&app.action(Action::AcceptDialog, start)), vec![AccountCall::FreeUpSpace]);
+    let commands = app.message(account(AccountEvent::FreedUp(Ok(FreedSpace { files: 1, bytes: 10 }))), start);
+    assert_eq!(calls(&commands), vec![AccountCall::SpaceBreakdown { read: 2, path: "/home/u/aaaa".into() }]);
+    assert_eq!(app.current().unwrap().space.note, "aaaa: freed 1 file (10 bytes).");
+
+    // Another folder takes the place of the one being freed: nothing is said of it.
+    app.action(Action::OpenDialog("freeUp".into()), start);
+    app.action(Action::AcceptDialog, start);
+    let moved = of([("Path", Variant::from("/home/u/other"))]);
+    let commands = app.message(account(AccountEvent::Changed { interface: k1drive_dbus::FOLDER_INTERFACE_NAME.into(), properties: moved, invalidated: false }), start);
+    let read = calls(&commands).into_iter().find_map(|call| match call {
+        AccountCall::SpaceBreakdown { read, .. } => Some(read),
+        _ => None,
+    });
+    app.message(account(AccountEvent::SpaceRead { read: read.expect("the other folder is read"), answer: Ok(SpaceBreakdown { usage, entries: Vec::new() }) }), start);
+    assert!(calls(&app.message(account(AccountEvent::FreedUp(Ok(FreedSpace { files: 1, bytes: 10 }))), start)).is_empty());
+    assert_eq!(app.current().unwrap().space.note, "");
+}
+
+/// While Space is shown it follows the folder: its size on this device, each check with the
+/// cloud and where the shared folders are read it again. On another page nothing is read for them.
+#[test]
+fn space_follows_the_changes_of_the_folder_while_it_is_shown() {
+    let mut app = app(&[FIRST]);
+    let start = Instant::now();
+    let account = |event| Message::Bus(Event::Account(path(FIRST), event));
+    let changed = |name: &'static str, value: Variant<'static>| {
+        account(AccountEvent::Changed { interface: k1drive_dbus::FOLDER_INTERFACE_NAME.into(), properties: of([(name, value)]), invalidated: false })
+    };
+    let reads = |commands: &[Command]| calls(commands).iter().filter(|call| matches!(call, AccountCall::SpaceBreakdown { .. })).count();
+    assert_eq!(reads(&app.message(changed("LocalBytes", Variant::from(1_u64)), start)), 0, "Status is shown");
+    app.action(Action::ShowPage("space".into()), start);
+    let answered = |read| account(AccountEvent::SpaceRead { read, answer: Ok(Default::default()) });
+    app.message(answered(1), start);
+    assert_eq!(reads(&app.message(changed("LocalBytes", Variant::from(2_u64)), start)), 1);
+    assert_eq!(reads(&app.message(changed("LastChecked", Variant::from(7_i64)), start)), 0, "one reading at a time");
+    assert_eq!(reads(&app.message(answered(2), start)), 1, "and one more for what came meanwhile");
+    app.message(answered(3), start);
+    assert_eq!(reads(&app.message(changed("LastChecked", Variant::from(8_i64)), start)), 1);
+    app.message(answered(4), start);
+    let shared = |state: &str| {
+        let folder = k1drive_dbus::rows::SharedFolder { path: "/home/me/OneDrive/Trips".into(), owner: "Ada".into(), access: "write".into(), state: state.into() };
+        changed("SharedFolders", Variant::from(vec![folder]))
+    };
+    assert_eq!(reads(&app.message(shared("syncing"), start)), 1);
+    app.message(answered(5), start);
+    assert_eq!(reads(&app.message(shared("unreachable"), start)), 0, "it is where it was");
+
+    // Closed to the tray, the window reads nothing, and all of it once when it is back.
+    assert_eq!(reads(&app.set_window_shown(false, start)), 0);
+    assert_eq!(reads(&app.message(changed("LocalBytes", Variant::from(3_u64)), start)), 0);
+    assert_eq!(reads(&app.set_window_shown(true, start)), 1);
+}
+
+/// The menu of the whole folder frees it as the button does, and a menu goes with its page.
+#[test]
+fn the_menu_of_space_asks_before_it_frees_the_whole_folder_and_goes_with_the_page() {
+    use crate::item_menu::ItemMenuEntry;
+    use k1drive_dbus::rows::{SpaceBreakdown, SpaceEntry, SpaceUsage, SPACE_FILE};
+    let mut app = app(&[FIRST, SECOND]);
+    let start = Instant::now();
+    app.action(Action::ShowPage("space".into()), start);
+    let usage = SpaceUsage { cloud_bytes: 10, device_bytes: 10, cloud_files: 1, device_files: 1 };
+    let entries = vec![SpaceEntry { parent: 0, name: "a.txt".into(), kind: SPACE_FILE.into(), items: 0, usage }];
+    app.message(Message::Bus(Event::Account(path(FIRST), AccountEvent::SpaceRead { read: 1, answer: Ok(SpaceBreakdown { usage, entries }) })), start);
+
+    app.action(Action::Space(SpaceAction::AskMenu(0)), start);
+    let commands = app.action(Action::Space(SpaceAction::Choose(ItemMenuEntry::ShowInFileManager)), start);
+    assert_eq!(commands, [Command::OpenFolder("/home/u/aaaa".into())]);
+    app.action(Action::Space(SpaceAction::AskMenu(0)), start);
+    assert!(calls(&app.action(Action::Space(SpaceAction::Choose(ItemMenuEntry::FreeUp)), start)).is_empty(), "asked first");
+    assert_eq!(app.dialog.as_ref().map(|dialog| dialog.kind.as_str()), Some("freeUp"));
+    app.action(Action::CloseDialog, start);
+
+    let asked = calls(&app.action(Action::Space(SpaceAction::AskMenu(1)), start));
+    assert_eq!(asked, [AccountCall::ItemMenu { number: 3, path: "/home/u/aaaa/a.txt".into() }]);
+    app.action(Action::SelectAccount(1), start);
+    assert_eq!(app.list.record(FIRST).unwrap().space.menu, None);
 }

@@ -45,7 +45,7 @@ use k1drive_cloud::reachability::Reachability;
 use k1drive_cloud::transfer_pool::{Class, TransferPool};
 use k1drive_cloud::{Thumbnail, ThumbnailSize};
 use request_start::{decide_request_start, ListingProgress, RequestFacts, RequestStart, RequestWait, ASKED_AGAIN_AFTER};
-use k1drive_tree::{LocalItemId, Store, ThumbnailCandidate as Wanted};
+use k1drive_tree::{CloudFileSystemId, ListingKind, LocalItemId, Store, ThumbnailCandidate as Wanted};
 
 /// How often the timer starts a drain, however often the nudges come: in case one was
 /// missed, and to look into the cache.
@@ -170,11 +170,11 @@ impl ThumbnailFiller {
     /// the throttle, the opens and what waits from the account's transfer pool. A store
     /// that cannot be read says the listing has not ended: no request starts.
     async fn read_request_facts(&self, requests_under_way: usize) -> RequestFacts {
-        let read = self.store.call(|store| Ok((store.change_cursor()?.is_some(), store.item_store().find_listing_under_way()?.is_some()))).await;
+        let read = self.store.call(|store| Ok((store.change_cursor(CloudFileSystemId::OWN)?.is_some(), store.item_store().find_listing_under_way(CloudFileSystemId::OWN)?.map(|listing| listing.kind)))).await;
         let listing = match read {
-            Ok((true, false)) => ListingProgress::Ended,
-            Ok((true, true)) => ListingProgress::UnderWay,
-            Ok((false, _)) => ListingProgress::FullNotEnded,
+            Ok((true, None)) => ListingProgress::Ended,
+            Ok((true, Some(ListingKind::Delta))) => ListingProgress::UnderWay,
+            Ok((true, Some(ListingKind::Full)) | (false, _)) => ListingProgress::FullNotEnded,
             Err(e) => {
                 tracing::warn!("cannot read how far the listing is, no thumbnail is asked for: {e}");
                 ListingProgress::FullNotEnded
@@ -501,7 +501,8 @@ fn find_cached_sizes(cache: &Path, file: &Path) -> std::io::Result<Vec<&'static 
 /// The name of the file at `file`'s thumbnail in the directory of each size: the MD5 of
 /// its URI ([`file_uri`]), as KIO names it (`docs/design/desktop.md` §8).
 fn thumbnail_name(file: &Path) -> String {
-    format!("{:x}.png", md5::Md5::digest(file_uri(file).as_bytes()))
+    let hash: String = md5::Md5::digest(file_uri(file).as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect();
+    format!("{hash}.png")
 }
 
 /// Decodes `jpeg` (any format `image` recognises, under the decode limits),

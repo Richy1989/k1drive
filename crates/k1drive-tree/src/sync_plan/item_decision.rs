@@ -11,8 +11,9 @@ use std::collections::{HashMap, HashSet};
 
 use k1drive_reason::Reason;
 
-use super::removed_directory::{decide_directory_removal, is_directory_removed_here, DirectoryRemovalOutcome, ItemBelowRemovedDirectory};
+use super::removed_directory::{decide_directory_removal, decide_shortcut_removal, is_directory_removed_here, DirectoryRemovalOutcome, ItemBelowRemovedDirectory};
 use super::sending_obstacle::{find_sending_obstacle, SentPart, SendingConditions, SendingObstacle};
+use super::shared_removal::{decide_shared_removal, SharedRemoval, SharedRemovalCase};
 use super::side_change::{compare_local_content, is_same_content_but_for_time, ContentChange, PlaceChange, SideChange};
 use super::sync_step::{FolderStep, ItemVersions, CloudStep, RowStep, SyncStep};
 use super::{ExclusionReason, PlanFault, WaitReason};
@@ -223,6 +224,12 @@ pub(crate) struct ItemCase<'a> {
     /// A listing is being written: what the rows say the cloud removed, or the folder
     /// cannot show, a later page may take back.
     pub(crate) is_listing_under_way: bool,
+    /// The item is of a shared folder, and a full listing of that one or of another in its drive,
+    /// asked for or under way, may say the owner has it there (`docs/design/shared-folders.md`
+    /// §3.4). Only what the plan would do because the cloud no longer has the item waits for it.
+    pub(crate) may_be_in_full_listing: bool,
+    /// A shared folder is shown at the item.
+    pub(crate) is_shortcut: bool,
     /// What the plan folds names by: the store's rule.
     pub(crate) name_rule: k1drive_cloud::NameRule,
     pub(crate) has_running_step: bool,
@@ -256,6 +263,9 @@ pub(crate) struct ItemCase<'a> {
     /// For a directory that was removed here: what the rows and the caller say of each item
     /// the cloud has below it, at any depth. What its removal is decided from.
     pub(crate) below_in_cloud: Vec<ItemBelowRemovedDirectory>,
+    /// For an item that was removed here: the case in which its removal is sent to the owner of
+    /// the folder it is in, or waits ([`shared_removal`](super::shared_removal)).
+    pub(crate) removal: SharedRemovalCase,
     pub(crate) sending: SendingConditions,
 }
 
@@ -272,13 +282,38 @@ impl ItemCase<'_> {
         if !is_directory_removed_here(self.item) || find_hold(self).is_some() || !self.is_given_with_all_in_it || self.cloud_directory_not_given.is_some() {
             return None;
         }
-        Some(decide_directory_removal(self.is_listing_under_way, &self.below_in_cloud))
+        Some(self.decide_directory_removal())
+    }
+
+    /// What becomes of the removal of the item, a directory that was removed here: that of a
+    /// shortcut ([`decide_shortcut_removal`]) or of a directory ([`decide_directory_removal`]),
+    /// from what is below it.
+    fn decide_directory_removal(&self) -> DirectoryRemovalOutcome {
+        if self.is_shortcut {
+            decide_shortcut_removal(&self.below_in_cloud)
+        } else {
+            decide_directory_removal(self.is_listing_under_way, &self.below_in_cloud)
+        }
+    }
+
+    /// Whether the cloud's having the item no more is not known yet: a listing may say it has it,
+    /// one under way, one asked for, or the next one of a shared folder that was not listed to its
+    /// end or cannot be read now.
+    pub(crate) fn may_be_listed_yet(&self) -> bool {
+        self.is_listing_under_way || self.may_be_in_full_listing || self.sending.shared_folder_hold.is_some_and(|hold| !hold.is_folder_listed())
     }
 
     /// Whether the item is a directory that was removed here whose removal is of the folder
     /// alone: nothing is sent for it, and nothing below it waits for a removal.
     pub(crate) fn is_removal_of_folder_alone(&self) -> bool {
         self.find_directory_removal_outcome() == Some(DirectoryRemovalOutcome::IsOfFolderAlone)
+    }
+
+    /// Whether the item is a directory that was removed here in a shared folder and that could
+    /// be sent, but waits for the person's answer, its own or that of an item below it: each item
+    /// below it waits by itself.
+    pub(crate) fn waits_for_answer(&self) -> bool {
+        matches!(self.find_directory_removal_outcome(), Some(DirectoryRemovalOutcome::IsSent { .. })) && decide_shared_removal(self.removal) != SharedRemoval::IsSent
     }
 }
 
@@ -289,10 +324,10 @@ fn row_fault(case: &ItemCase<'_>) -> ItemDecision {
 }
 
 /// What the rows say of the item of `case` in the cloud cannot be judged yet: it waits for the
-/// listing that is under way, and with none, the rows are at fault and a full listing mends
-/// them.
+/// listing that is under way or asked for, and with none, the rows are at fault and a full
+/// listing mends them.
 fn wait_for_listing(case: &ItemCase<'_>) -> ItemDecision {
-    if case.is_listing_under_way {
+    if case.may_be_listed_yet() {
         ItemDecision::Wait(WaitReason::Listing)
     } else {
         ItemDecision::Fault(PlanFault::FullListingNeeded(case.item.local_item_id))
@@ -407,7 +442,7 @@ pub(crate) fn decide_existence(case: &ItemCase<'_>, here: SideChange, in_cloud: 
         (IsThere { .. }, NeverWas) if case.item.cloud_item.is_some() => decide_bound_item_cloud_never_listed(case),
         (IsThere { .. }, NeverWas) => decide_new_here(case),
         (Removed, IsThere { content, .. }) => decide_removed_here(case, content),
-        (Removed, Removed) if case.is_listing_under_way => ItemDecision::Wait(WaitReason::Listing),
+        (Removed, Removed) if case.may_be_listed_yet() => ItemDecision::Wait(WaitReason::Listing),
         (Removed, Removed) => row_step(RowStep::AgreeOnRemoval { item: case.versions() }),
         // What an upload of this folder left there is no item another made: it is not
         // shown, whatever a listing under way may yet say of it.
@@ -428,7 +463,8 @@ fn remove_item_here(case: &ItemCase<'_>) -> ItemDecision {
     }
 }
 
-/// Is there here, removed in the cloud. Nothing is done while a listing is under way.
+/// Is there here, removed in the cloud. Nothing is done while a listing is under way, or another
+/// shared folder of the drive may have the item.
 ///
 /// - A file neither moved nor changed here goes, its clean copy with it.
 /// - A file whose content was changed here is sent again as a new item.
@@ -436,7 +472,7 @@ fn remove_item_here(case: &ItemCase<'_>) -> ItemDecision {
 ///   when it is not.
 /// - A directory goes, moved here or not, once the folder shows nothing in it.
 fn decide_removed_in_cloud(case: &ItemCase<'_>, place: PlaceChange, content: ContentChange) -> ItemDecision {
-    if case.is_listing_under_way {
+    if case.may_be_listed_yet() {
         return ItemDecision::Wait(WaitReason::Listing);
     }
     match (case.item.kind, place, content, case.item.content_presence) {
@@ -453,7 +489,7 @@ fn decide_removed_in_cloud(case: &ItemCase<'_>, place: PlaceChange, content: Con
 /// its row. A listing under way will say; with none, the cloud does not have the item, and
 /// it is sent as a new one.
 fn decide_bound_item_cloud_never_listed(case: &ItemCase<'_>) -> ItemDecision {
-    if case.is_listing_under_way {
+    if case.may_be_listed_yet() {
         return ItemDecision::Wait(WaitReason::Listing);
     }
     row_step(RowStep::GiveUpBinding { item: case.versions() })
@@ -469,7 +505,24 @@ fn find_decision_not_to_send(case: &ItemCase<'_>, sent_part: SentPart) -> Option
         SendingObstacle::QuietTime { until } => ItemDecision::Wait(WaitReason::Time { until, reason: Reason::QuietTime }),
         SendingObstacle::Refused(reason) => ItemDecision::Wait(WaitReason::User(reason)),
         SendingObstacle::TriedAgainLater { until, reason } => ItemDecision::Wait(WaitReason::Time { until, reason }),
+        SendingObstacle::SharedFolderHeld(reason) => ItemDecision::Wait(WaitReason::User(reason)),
+        // The shared folder's first listing says what it holds: under way, it is waited for;
+        // not begun yet, the daemon begins it by itself.
+        SendingObstacle::SharedFolderNotListed if case.is_listing_under_way => ItemDecision::Wait(WaitReason::Listing),
+        SendingObstacle::SharedFolderNotListed => ItemDecision::Wait(WaitReason::User(Reason::BeingChecked)),
     })
+}
+
+/// What keeps the removal of the item from being sent, as the plan answers it; `None` when it
+/// is sent. Of an item of a shared folder the person's answer is waited for first, whatever
+/// holds the folder: until then the item can be brought back. A directory that was answered for
+/// waits for what was removed with it and was not.
+fn find_decision_not_to_remove(case: &ItemCase<'_>) -> Option<ItemDecision> {
+    match decide_shared_removal(case.removal) {
+        SharedRemoval::WaitsForAnswer => Some(ItemDecision::Wait(WaitReason::User(Reason::RemovalNotConfirmed))),
+        SharedRemoval::WaitsForAnswerOf(below) => Some(ItemDecision::Wait(WaitReason::AnotherItem(below))),
+        SharedRemoval::IsSent => find_decision_not_to_send(case, SentPart::Removal),
+    }
 }
 
 /// A step towards the cloud that sends the item into the directory the folder shows it in,
@@ -516,6 +569,8 @@ fn decide_new_here(case: &ItemCase<'_>) -> ItemDecision {
 ///   it is a file whose content the cloud changed since, waits while something of it is
 ///   shown or held back or a listing is under way, and is otherwise of the folder alone —
 ///   what was agreed on of the directory is forgotten ([`decide_directory_removal`]).
+/// - A removal that is to be sent to the owner of a shared folder waits for the person's answer
+///   first ([`find_decision_not_to_remove`]).
 ///
 /// No removal is planned for an item given without the directories above it in the cloud:
 /// one of them may be removed here too, and then the removal is that one's.
@@ -529,15 +584,16 @@ fn decide_removed_here(case: &ItemCase<'_>, cloud_content: ContentChange) -> Ite
             comes_back => comes_back,
         },
         (ItemKind::File, ContentChange::Same, _) | (ItemKind::File, _, CloudContentOrigin::OwnUpload) => {
-            find_decision_not_to_send(case, SentPart::Removal).unwrap_or_else(|| cloud_step(CloudStep::SendFileRemoval { item: case.versions() }))
+            find_decision_not_to_remove(case).unwrap_or_else(|| cloud_step(CloudStep::SendFileRemoval { item: case.versions() }))
         }
-        (ItemKind::Directory, _, _) => match decide_directory_removal(case.is_listing_under_way, &case.below_in_cloud) {
+        (ItemKind::Directory, _, _) => match case.decide_directory_removal() {
             DirectoryRemovalOutcome::WaitsForListing => ItemDecision::Wait(WaitReason::Listing),
             DirectoryRemovalOutcome::WaitsFor(kept) => ItemDecision::Wait(WaitReason::AnotherItem(kept)),
             DirectoryRemovalOutcome::IsOfFolderAlone => row_step(RowStep::ForgetSyncedVersion { item: case.versions() }),
             DirectoryRemovalOutcome::IsSent { removed_with_it } => {
-                find_decision_not_to_send(case, SentPart::Removal).unwrap_or_else(|| cloud_step(CloudStep::SendDirectoryRemoval { item: case.versions(), below: removed_with_it }))
+                find_decision_not_to_remove(case).unwrap_or_else(|| cloud_step(CloudStep::SendDirectoryRemoval { item: case.versions(), below: removed_with_it }))
             }
+            DirectoryRemovalOutcome::IsShortcutRemoval => find_decision_not_to_remove(case).unwrap_or_else(|| cloud_step(CloudStep::SendShortcutRemoval { item: case.versions() })),
         },
     }
 }
@@ -615,8 +671,15 @@ fn decide_item_on_both_sides(case: &ItemCase<'_>, here: (PlaceChange, ContentCha
     content
 }
 
-/// The step that sends the item's place here to the cloud.
+/// The step that sends the item's place here to the cloud. A move into a directory of
+/// another drive is a fault: the cloud moves nothing across drives, and the mount refuses
+/// such a rename (`docs/design/shared-folders.md` §3.5).
 fn send_move(case: &ItemCase<'_>) -> ItemDecision {
+    if let (LocalDirectoryBinding::Bound(directory), Some(binding)) = (&case.local_directory, &case.item.cloud_item) {
+        if directory.drive_id != binding.drive_id {
+            return ItemDecision::Fault(PlanFault::MoveAcrossDrives(case.item.local_item_id));
+        }
+    }
     let item = case.versions();
     find_decision_not_to_send(case, SentPart::Place).unwrap_or_else(|| send_into_local_directory(case, |parent, name| CloudStep::SendMove { item, parent, name }))
 }
@@ -743,7 +806,6 @@ pub(crate) fn decide_content(case: &ItemCase<'_>, here: ContentChange, in_cloud:
         // What an upload of this folder left in the cloud, and the content here is the one agreed on (the user put it back after the upload): the row is not unsent, so nothing of a sending can be kept for it.
         (ContentChange::Same, ContentChange::Changed | ContentChange::NotKnownWithoutHash, CloudContentOrigin::OwnUpload) if item.unsent_since.is_none() => match find_agreed_content_here(item) {
             AgreedContentHere::CleanCopy => row_step(RowStep::HashLocalContent { item: case.versions() }),
-            // TODO: two rows that a hash cannot make unsent are sent as they are, from a row with no stamp, for which the store keeps no upload session (`StepMemory::remember_upload_session` answers `Abandoned`): a content that is not empty is then never sent, and the step waits longer after every try. One whose content is not on disk (its space was freed up after the user put the agreed content back) has nothing to hash or to send: check whether such a file is to take what the cloud has, which the rule "an own upload's content is no change of OneDrive's" forbids today, and fix if needed. One whose content here carries no content tag and is the one agreed on (two new files that were merged) stays as it is when hashed: check whether a merge can leave such a row with an own upload's content in the cloud, and fix if needed.
             AgreedContentHere::NotOnDisk | AgreedContentHere::HashedHere => find_decision_not_to_send(case, SentPart::Content).unwrap_or_else(|| cloud_step(CloudStep::SendContent { item: case.versions() })),
         },
         (ContentChange::Changed | ContentChange::NotKnownWithoutHash, ContentChange::Same, _) | (_, ContentChange::Changed | ContentChange::NotKnownWithoutHash, CloudContentOrigin::OwnUpload) => {

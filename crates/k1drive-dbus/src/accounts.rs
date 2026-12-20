@@ -25,7 +25,7 @@
 //! The same object as `Accounts` serves `org.freedesktop.DBus.ObjectManager`:
 //! `zbus::fdo::ObjectManagerProxy` at [`ACCOUNTS_PATH`](crate::ACCOUNTS_PATH).
 
-use zbus::zvariant::{ObjectPath, OwnedObjectPath};
+use zbus::{ObjectPath, OwnedObjectPath};
 
 use crate::rows::{Change, Conflict, Event, Freed, FreedSpace, KeptBack, KeptBackFiles, KeptBackReason, NotInFolder, Transfer};
 
@@ -33,8 +33,7 @@ use crate::rows::{Change, Conflict, Event, Freed, FreedSpace, KeptBack, KeptBack
 #[zbus::proxy(
     interface = "io.github.kartas39.K1Drive.Accounts",
     default_service = "io.github.kartas39.K1Drive.Daemon",
-    default_path = "/io/github/kartas39/K1Drive/Accounts",
-    gen_blocking = false
+    default_path = "/io/github/kartas39/K1Drive/Accounts"
 )]
 pub trait Accounts {
     /// Starts a sign-in for a new account with the app registration `client_id` at
@@ -145,8 +144,7 @@ pub trait Accounts {
 #[zbus::proxy(
     interface = "io.github.kartas39.K1Drive.Files",
     default_service = "io.github.kartas39.K1Drive.Daemon",
-    default_path = "/io/github/kartas39/K1Drive/Accounts",
-    gen_blocking = false
+    default_path = "/io/github/kartas39/K1Drive/Accounts"
 )]
 pub trait Files {
     fn hydrate(&self, path: &str) -> zbus::Result<()>;
@@ -178,14 +176,18 @@ pub trait Files {
     /// `dbus/io.github.kartas39.K1Drive.Files.xml`: `paths`, `always-keep`, `free-up`, `free-up-why`,
     /// `open-online`, `open-online-path` and `revision-history`. Changes nothing, opens no
     /// file, and is never refused for a path it does not take.
-    fn menu(&self, paths: &[&str]) -> zbus::Result<std::collections::HashMap<String, zbus::zvariant::OwnedValue>>;
+    fn menu(&self, paths: &[&str]) -> zbus::Result<std::collections::HashMap<String, zbus::OwnedVariant>>;
+    /// What the space below the directory at `path` is made of, down to `levels` levels: its
+    /// first level whole, below it what is at least `smallest_share` of it in the cloud or on
+    /// this device, the rest of each directory as smaller items. Read from the store, changes
+    /// nothing.
+    fn space_breakdown(&self, path: &str, levels: u32, smallest_share: f64) -> zbus::Result<crate::rows::SpaceBreakdown>;
 }
 
 /// `/io/github/kartas39/K1Drive/Accounts/<id>`: one Microsoft account.
 #[zbus::proxy(
     interface = "io.github.kartas39.K1Drive.Account",
-    default_service = "io.github.kartas39.K1Drive.Daemon",
-    gen_blocking = false
+    default_service = "io.github.kartas39.K1Drive.Daemon"
 )]
 pub trait Account {
     fn begin_sign_in(&self) -> zbus::Result<String>;
@@ -293,8 +295,7 @@ pub trait Account {
 /// `/io/github/kartas39/K1Drive/Accounts/<id>`: that account's folder.
 #[zbus::proxy(
     interface = "io.github.kartas39.K1Drive.Folder",
-    default_service = "io.github.kartas39.K1Drive.Daemon",
-    gen_blocking = false
+    default_service = "io.github.kartas39.K1Drive.Daemon"
 )]
 pub trait Folder {
     /// Refused `Overlaps` for a folder that is, is inside, or contains
@@ -383,6 +384,9 @@ pub trait Folder {
     /// read-only although its account is read-write (`LastError` says why).
     #[zbus(property)]
     fn writable(&self) -> zbus::Result<bool>;
+    /// The folders shared with the account that it added to its files.
+    #[zbus(property)]
+    fn shared_folders(&self) -> zbus::Result<Vec<crate::rows::SharedFolder>>;
     /// How changes made in OneDrive arrive: `connected`, `connecting` or `off`.
     #[zbus(property)]
     fn live_changes(&self) -> zbus::Result<String>;
@@ -391,8 +395,7 @@ pub trait Folder {
 /// `/io/github/kartas39/K1Drive/Accounts/<id>`: what that account's folder moves now.
 #[zbus::proxy(
     interface = "io.github.kartas39.K1Drive.Transfers",
-    default_service = "io.github.kartas39.K1Drive.Daemon",
-    gen_blocking = false
+    default_service = "io.github.kartas39.K1Drive.Daemon"
 )]
 pub trait Transfers {
     /// Downloads under way.
@@ -471,8 +474,7 @@ pub trait Transfers {
 /// to be uploaded, and what is kept back.
 #[zbus::proxy(
     interface = "io.github.kartas39.K1Drive.UploadQueue",
-    default_service = "io.github.kartas39.K1Drive.Daemon",
-    gen_blocking = false
+    default_service = "io.github.kartas39.K1Drive.Daemon"
 )]
 pub trait UploadQueue {
     /// The changes waiting to be uploaded, oldest first, at most `limit` (0 for all).
@@ -488,6 +490,10 @@ pub trait UploadQueue {
     /// The files kept back for `reason` (as the summary names it), at most
     /// `limit` (0 for all), each with its reason as stored; and how many there are.
     fn not_uploaded_files(&self, reason: &str, limit: u32) -> zbus::Result<KeptBackFiles>;
+    /// What was removed here in the shared folder at `path` and waits for an answer is removed
+    /// in its owner's drive too, or shown here again: how many items.
+    fn delete_removed(&self, path: &str) -> zbus::Result<u32>;
+    fn restore_removed(&self, path: &str) -> zbus::Result<u32>;
 
     /// Changes waiting to be uploaded, and the size of what they send.
     #[zbus(property)]
@@ -497,6 +503,9 @@ pub trait UploadQueue {
     /// Changes that need the user before they can go up.
     #[zbus(property)]
     fn blocked_count(&self) -> zbus::Result<u32>;
+    /// The shared folders with removals made here that wait for the person's answer.
+    #[zbus(property)]
+    fn removals_to_confirm(&self) -> zbus::Result<Vec<crate::rows::RemovalsToConfirm>>;
     /// OneDrive is full: no content goes up until a quota read finds space.
     #[zbus(property)]
     fn quota_full(&self) -> zbus::Result<bool>;
@@ -513,8 +522,7 @@ pub trait UploadQueue {
 /// `/io/github/kartas39/K1Drive/Accounts/<id>`: the local versions that account's folder kept.
 #[zbus::proxy(
     interface = "io.github.kartas39.K1Drive.Conflicts",
-    default_service = "io.github.kartas39.K1Drive.Daemon",
-    gen_blocking = false
+    default_service = "io.github.kartas39.K1Drive.Daemon"
 )]
 pub trait Conflicts {
     fn list(&self) -> zbus::Result<Vec<Conflict>>;
@@ -530,8 +538,7 @@ pub trait Conflicts {
 /// `/io/github/kartas39/K1Drive/Accounts/<id>`: the start-up check of that account's folder.
 #[zbus::proxy(
     interface = "io.github.kartas39.K1Drive.LocalScan",
-    default_service = "io.github.kartas39.K1Drive.Daemon",
-    gen_blocking = false
+    default_service = "io.github.kartas39.K1Drive.Daemon"
 )]
 pub trait LocalScan {
     /// `running`, `idle`, or `none` for a read-only folder.
@@ -553,8 +560,7 @@ pub trait LocalScan {
 /// `/io/github/kartas39/K1Drive/Accounts/<id>`: what happened in that account's folder.
 #[zbus::proxy(
     interface = "io.github.kartas39.K1Drive.ActivityLog",
-    default_service = "io.github.kartas39.K1Drive.Daemon",
-    gen_blocking = false
+    default_service = "io.github.kartas39.K1Drive.Daemon"
 )]
 pub trait ActivityLog {
     /// The last `limit` events, newest first.
@@ -592,12 +598,12 @@ impl FolderProxies<'static> {
         cache: zbus::proxy::CacheProperties,
     ) -> zbus::Result<Self> {
         Ok(Self {
-            folder: FolderProxy::builder(conn).path(path.clone())?.cache_properties(cache).build().await?,
-            transfers: TransfersProxy::builder(conn).path(path.clone())?.cache_properties(cache).build().await?,
-            queue: UploadQueueProxy::builder(conn).path(path.clone())?.cache_properties(cache).build().await?,
-            conflicts: ConflictsProxy::builder(conn).path(path.clone())?.cache_properties(cache).build().await?,
-            scan: LocalScanProxy::builder(conn).path(path.clone())?.cache_properties(cache).build().await?,
-            activity: ActivityLogProxy::builder(conn).path(path)?.cache_properties(cache).build().await?,
+            folder: FolderProxy::builder(conn).path(path.clone()).cache_properties(cache).build().await?,
+            transfers: TransfersProxy::builder(conn).path(path.clone()).cache_properties(cache).build().await?,
+            queue: UploadQueueProxy::builder(conn).path(path.clone()).cache_properties(cache).build().await?,
+            conflicts: ConflictsProxy::builder(conn).path(path.clone()).cache_properties(cache).build().await?,
+            scan: LocalScanProxy::builder(conn).path(path.clone()).cache_properties(cache).build().await?,
+            activity: ActivityLogProxy::builder(conn).path(path).cache_properties(cache).build().await?,
         })
     }
 }
@@ -605,8 +611,7 @@ impl FolderProxies<'static> {
 /// `/io/github/kartas39/K1Drive/Accounts/<id>`: development only.
 #[zbus::proxy(
     interface = "io.github.kartas39.K1Drive.TokenExport",
-    default_service = "io.github.kartas39.K1Drive.Daemon",
-    gen_blocking = false
+    default_service = "io.github.kartas39.K1Drive.Daemon"
 )]
 pub trait TokenExport {
     /// An access token of this account that can change nothing, whatever
@@ -622,8 +627,7 @@ pub trait TokenExport {
 #[zbus::proxy(
     interface = "io.github.kartas39.K1Drive.DevTools",
     default_service = "io.github.kartas39.K1Drive.Daemon",
-    default_path = "/io/github/kartas39/K1Drive/Accounts",
-    gen_blocking = false
+    default_path = "/io/github/kartas39/K1Drive/Accounts"
 )]
 pub trait DevTools {
     /// Adds a signed-out, read-only account with no folder under `label`, which never has

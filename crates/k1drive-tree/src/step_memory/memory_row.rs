@@ -14,6 +14,7 @@ use rusqlite::{Connection, OptionalExtension};
 use super::item_memory::{FailedTries, ItemMemory, MismatchedItem, Refusal, RefusedVersion, SpaceRefusal, TakenName, TemporaryName, UploadSessionRecord, UploadSessionAddress, UploadTag};
 use crate::model::{ContentVersion, DriveId, ItemPlace, ItemVersion, LocalItemId, CloudItemId, CloudItemReference};
 use crate::path_column::{path_from, path_value};
+use crate::schema::{added_columns, COLUMNS_OF_36};
 use crate::{FoldedName, TreeError};
 
 /// The columns of a content, after the word that says whose it is, as `items` has them.
@@ -53,6 +54,10 @@ fn columns() -> Vec<(String, &'static str)> {
     .concat()
 }
 
+/// The column of a confirmed removal, 1 or null, after [`columns`]: of the columns version 36
+/// added ([`COLUMNS_OF_36`]), whose definition stands there.
+const REMOVAL_CONFIRMED: &str = "is_removal_confirmed";
+
 /// The table `step_memory`: one row per item by its local item id, every fact in columns of
 /// its own and null while it is not remembered. `unsent_since` is the stamp the facts of an
 /// unsent change were learnt under, and none of them is kept without it. A refusal with a
@@ -65,11 +70,12 @@ fn columns() -> Vec<(String, &'static str)> {
 /// sessions in it; a session is found by its address, and the item an upload left by its
 /// id.
 pub(super) fn schema() -> String {
-    let columns: String = columns().iter().map(|(name, kind)| format!("{name} {kind}, ")).collect();
+    let columns = columns().iter().map(|(name, kind)| format!("{name} {kind}").trim_end().to_owned()).collect::<Vec<_>>().join(", ");
+    let columns = format!("{columns}{}", added_columns(&COLUMNS_OF_36, "step_memory"));
     format!(
         "CREATE TABLE step_memory (
              local_item_id INTEGER PRIMARY KEY,
-             {columns}
+             {columns},
              CHECK (unsent_since IS NOT NULL OR (session_address IS NULL AND tries_count IS NULL AND space_refusal_size IS NULL
                 AND refusal_reason IS NULL AND taken_parent_id IS NULL)),
              CHECK ((session_address IS NULL) = (session_next_offset IS NULL) AND (session_address IS NULL) = (session_size IS NULL)),
@@ -166,7 +172,7 @@ impl RowReader<'_, '_> {
     }
 }
 
-/// An [`ItemMemory`] read from a query that selects [`columns`], from the column `first`.
+/// An [`ItemMemory`] read from a query that selects [`column_names`], from the column `first`.
 fn memory_from(row: &rusqlite::Row<'_>, first: usize) -> rusqlite::Result<ItemMemory> {
     let mut read = RowReader { row, at: first };
     let unsent_since = read.next::<Option<i64>>()?.map(|unsent_since| unsent_since.max(0) as u64);
@@ -198,7 +204,8 @@ fn memory_from(row: &rusqlite::Row<'_>, first: usize) -> rusqlite::Result<ItemMe
     let (place, holder_name) = (read.place()?, read.name()?);
     read.next::<Value>()?;
     let taken_name = place.zip(holder_name).map(|(place, holder_name)| TakenName { place, holder_name });
-    Ok(ItemMemory { unsent_since, upload_session, mismatched_item, temporary_name, failed_tries, space_refusal, refusal, taken_name })
+    let is_removal_confirmed = read.next::<Option<bool>>()?.unwrap_or(false);
+    Ok(ItemMemory { unsent_since, upload_session, mismatched_item, temporary_name, failed_tries, space_refusal, refusal, taken_name, is_removal_confirmed })
 }
 
 /// The item an upload left, as two tables keep it: its drive, its id, and the tag of the
@@ -242,7 +249,7 @@ fn optional<T: Into<Value>>(value: Option<T>) -> Value {
     value.map_or(Value::Null, Into::into)
 }
 
-/// The values of [`columns`], in their order, names folded by `rule`.
+/// The values of [`column_names`], in their order, names folded by `rule`.
 fn values_of(memory: &ItemMemory, rule: NameRule) -> Vec<Value> {
     let mut values: Vec<Value> = vec![optional(memory.unsent_since.map(|unsent_since| unsent_since as i64))];
     let session = memory.upload_session.as_ref();
@@ -279,11 +286,14 @@ fn values_of(memory: &ItemMemory, rule: NameRule) -> Vec<Value> {
     values.extend(place_values(taken.map(|taken| &taken.place)));
     values.push(taken.map_or(Value::Null, |taken| name_value(&taken.holder_name)));
     values.push(taken.map_or(Value::Null, |taken| folded_name_value(&taken.holder_name, rule)));
+    values.push(optional(memory.is_removal_confirmed.then_some(1)));
     values
 }
 
+/// The names of every column after the key, in the order of [`columns`], [`REMOVAL_CONFIRMED`]
+/// last.
 fn column_names() -> String {
-    columns().iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>().join(", ")
+    columns().iter().map(|(name, _)| name.as_str()).chain([REMOVAL_CONFIRMED]).collect::<Vec<_>>().join(", ")
 }
 
 /// What is kept of `item`, whether its row still says it or not; nothing when no row is

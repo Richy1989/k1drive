@@ -41,11 +41,13 @@ use async_trait::async_trait;
 use k1drive_cloud::{CloudError, KnownChild, KnownFolder, KnownFolders, KnownRoot, LeftOut, ServerState};
 use rusqlite::{params, Connection, OptionalExtension};
 
+use super::cloud_file_systems::find_own_drive;
 use super::cloud_versions::ListingUnderWay;
 use super::server_state::compare_server_state;
 use super::item_row::{find_bound_item, find_item, list_below_in_cloud, list_in_cloud};
-use crate::model::{CloudItemId, CloudItemReference, DriveId, Item, ItemKind, ItemTag, LocalItemId};
-use crate::{meta, name_in_cloud, Store, TreeError};
+use crate::cloud_file_system::CloudFileSystemId;
+use crate::model::{CloudItemId, CloudItemReference, Item, ItemKind, ItemTag, LocalItemId};
+use crate::{name_in_cloud, Store, TreeError};
 
 /// More names than any path of a service has.
 const MAX_NAMES: usize = 10_000;
@@ -102,7 +104,7 @@ fn listed_tag(conn: &Connection, folder: LocalItemId) -> Result<Option<ItemTag>,
 
 /// The row of the own drive's item `id`.
 fn find_row(conn: &Connection, id: &CloudItemId) -> Result<Option<Item>, TreeError> {
-    match meta::get(conn, meta::DRIVE_ID)?.and_then(DriveId::new) {
+    match find_own_drive(conn)? {
         Some(drive_id) if !id.as_str().is_empty() => find_bound_item(conn, &CloudItemReference { drive_id, item_id: id.clone() }),
         _ => Ok(None),
     }
@@ -180,7 +182,7 @@ fn list_known_children(conn: &Connection, folder: &CloudItemId) -> Result<Vec<Kn
 
 fn find_tag_known_whole(conn: &Connection, folder: &CloudItemId) -> Result<Option<ItemTag>, TreeError> {
     let Some(folder) = find_row(conn, folder)? else { return Ok(None) };
-    if ListingUnderWay::find(conn)?.is_some() {
+    if ListingUnderWay::find(conn, CloudFileSystemId::OWN)?.is_some() {
         return Ok(None);
     }
     for below in list_below_in_cloud(conn, folder.local_item_id)? {

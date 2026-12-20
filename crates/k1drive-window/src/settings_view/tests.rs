@@ -1,4 +1,4 @@
-use zbus::zvariant::{OwnedObjectPath, Value};
+use zbus::{OwnedObjectPath, Variant};
 
 use k1drive_text::CloudService;
 
@@ -12,7 +12,7 @@ const PATH: &str = "/io/github/kartas39/K1Drive/Accounts/0123456789ab";
 fn list() -> AccountList {
     let mut list = AccountList::new(String::new(), "1", "c");
     let path = OwnedObjectPath::try_from(PATH).unwrap();
-    list.apply_daemon(DaemonEvent::Fetched(Ok(of([("List", Value::from(vec![path]))]))));
+    list.apply_daemon(DaemonEvent::Fetched(Ok(of([("List", Variant::from(vec![path]))]))));
     let record = list.record_mut(PATH).unwrap();
     record.account_available = true;
     record.sync_available = true;

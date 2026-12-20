@@ -30,7 +30,7 @@ impl ContentHasher for Sha1Hasher {
     }
 
     fn finish(&self) -> ContentHash {
-        ContentHash::new(format!("{:x}", self.sha1.clone().finalize()))
+        ContentHash::new(self.sha1.clone().finalize().iter().map(|byte| format!("{byte:02x}")).collect::<String>())
     }
 
     /// Never called: Nextcloud's hash takes no part (`content_hasher_at` gives none).

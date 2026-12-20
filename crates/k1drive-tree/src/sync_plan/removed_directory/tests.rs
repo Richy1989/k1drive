@@ -6,7 +6,7 @@ fn removed_with_the_directory(number: i64) -> ItemVersions {
 }
 
 use DirectoryRemovalOutcome::{IsOfFolderAlone, IsSent, WaitsFor, WaitsForListing};
-use ItemBelowRemovedDirectory::{ContentChangedInCloud, IsHeldBack, LeftByUpload, NeverShownHere, RemovedHere, ShownHere};
+use ItemBelowRemovedDirectory::{ContentChangedInCloud, InSharedFolder, IsHeldBack, LeftByUpload, NeverShownHere, RemovedHere, ShownAtShortcut, ShownHere};
 
 /// A directory removed here with everything below it removed here too is one removal
 /// (`docs/design/sync.md` §6.4): the positive condition. An empty directory is the same.
@@ -84,7 +84,7 @@ fn an_item_below_a_removed_directory_is_told_by_its_row_and_by_whether_it_is_hel
         ("never shown", &never_shown, false, NeverShownHere(id(3))),
         ("never shown, and held back", &never_shown, true, IsHeldBack(id(3))),
     ] {
-        assert_eq!(ItemBelowRemovedDirectory::of(row, is_held_back, false, false), is, "{what}");
+        assert_eq!(ItemBelowRemovedDirectory::of(row, BelowRemovedDirectoryFacts { is_held_back, ..Default::default() }), is, "{what}");
     }
 }
 
@@ -119,8 +119,48 @@ fn an_item_below_a_removed_directory_is_told_by_what_an_upload_left() {
         ("removed here, its content the own upload, and held back", &changed, true, false, true, IsHeldBack(id(3))),
         ("never shown: the own upload is of a file the folder had", &never_shown, false, false, true, NeverShownHere(id(3))),
     ] {
-        assert_eq!(ItemBelowRemovedDirectory::of(row, is_held_back, is_left_by_upload, is_content_own_upload), is, "{what}");
+        let facts = BelowRemovedDirectoryFacts { is_held_back, is_left_by_upload, is_content_own_upload, is_in_shared_folder: false };
+        assert_eq!(ItemBelowRemovedDirectory::of(row, facts), is, "{what}");
     }
+}
+
+/// What is in a shared folder whose shortcut is below the directory: the owner's, of which the
+/// removal takes nothing. What is never shown of it, or changed by the owner, keeps no removal
+/// from being sent; what the folder shows or holds back does, as everywhere.
+#[test]
+fn what_is_in_a_shared_folder_below_the_directory_is_not_taken_and_keeps_nothing_back() {
+    let (shown, removed, never_shown) = (synced_file(3, id(2), "a"), removed_here(synced_file(3, id(2), "a")), listed(3, ItemKind::File, id(2), "a"));
+    let changed = with_content_in_cloud(removed.clone(), hashed("theirs"));
+    for (what, row, is_held_back, is) in [
+        ("never shown", &never_shown, false, InSharedFolder(id(3))),
+        ("never shown, and held back", &never_shown, true, IsHeldBack(id(3))),
+        ("removed here, its content changed by the owner", &changed, false, RemovedHere(ItemVersions::of(&changed))),
+        ("shown", &shown, false, ShownHere(id(3))),
+    ] {
+        assert_eq!(ItemBelowRemovedDirectory::of(row, BelowRemovedDirectoryFacts { is_held_back, is_in_shared_folder: true, ..Default::default() }), is, "{what}");
+    }
+    assert_eq!(decide_directory_removal(false, &[RemovedHere(removed_with_the_directory(3)), InSharedFolder(id(4))]), IsSent { removed_with_it: vec![removed_with_the_directory(3)] });
+    assert_eq!(decide_directory_removal(false, &[InSharedFolder(id(4)), NeverShownHere(id(5))]), IsOfFolderAlone);
+}
+
+/// A folder below the directory that is shown at a shortcut of its own is the owner's still: the
+/// removal is of the folder alone, also where the folder showed it below the directory before. But
+/// what is in a shared folder whose own shortcut is below the directory is not taken at all.
+#[test]
+fn a_removal_is_of_the_folder_alone_when_a_folder_below_the_directory_is_shown_at_its_own_shortcut() {
+    let at_shortcut = |row: Item| Item { placement: crate::model::Placement::Skipped(crate::model::SkipReason::ShownAtShortcut), ..row };
+    let (shown, removed, never_shown) = (at_shortcut(synced_directory(3, id(2), "b")), at_shortcut(removed_here(synced_directory(3, id(2), "b"))), at_shortcut(listed(3, ItemKind::Directory, id(2), "b")));
+    for (what, row, is_held_back, is_in_shared_folder, is) in [
+        ("never shown here", &never_shown, false, false, ShownAtShortcut(id(3))),
+        ("shown here before and removed", &removed, false, false, ShownAtShortcut(id(3))),
+        ("held back", &removed, true, false, IsHeldBack(id(3))),
+        ("shown here still", &shown, false, false, ShownHere(id(3))),
+        ("in a shared folder below the directory", &never_shown, false, true, InSharedFolder(id(3))),
+    ] {
+        assert_eq!(ItemBelowRemovedDirectory::of(row, BelowRemovedDirectoryFacts { is_held_back, is_in_shared_folder, ..Default::default() }), is, "{what}");
+    }
+    assert_eq!(decide_directory_removal(false, &[RemovedHere(removed_with_the_directory(4)), ShownAtShortcut(id(3))]), IsOfFolderAlone);
+    assert_eq!(decide_directory_removal(false, &[ShownAtShortcut(id(3)), ShownHere(id(4))]), WaitsFor(id(4)));
 }
 
 /// Of what is below a removed directory, what is inside its files is left out at any depth but

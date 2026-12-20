@@ -9,7 +9,7 @@ use std::time::Duration;
 use k1drive_dbus::testing::TestBus;
 use k1drivectl::text::refusals::unanswered_text;
 use k1drivectl::ANSWER_LIMIT;
-use zbus::zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 /// `io.github.kartas39.K1Drive.Accounts` of a daemon that never answers what it is asked.
 struct SilentAccounts;
@@ -66,9 +66,7 @@ async fn a_daemon_that_does_not_answer_fails_the_command_after_the_limit() {
     let _fake = bus
         .builder()
         .serve_at(k1drive_dbus::ACCOUNTS_PATH, SilentAccounts)
-        .unwrap()
         .name(k1drive_dbus::SERVICE_NAME)
-        .unwrap()
         .build()
         .await
         .unwrap();
@@ -85,11 +83,8 @@ async fn a_download_is_waited_for_past_the_limit() {
     let _fake = bus
         .builder()
         .serve_at(k1drive_dbus::ACCOUNTS_PATH, NoAccounts)
-        .unwrap()
         .serve_at(k1drive_dbus::ACCOUNTS_PATH, SlowFiles)
-        .unwrap()
         .name(k1drive_dbus::SERVICE_NAME)
-        .unwrap()
         .build()
         .await
         .unwrap();
@@ -109,9 +104,7 @@ async fn a_switch_of_the_secret_store_is_waited_for_past_the_limit() {
     let _fake = bus
         .builder()
         .serve_at(k1drive_dbus::ACCOUNTS_PATH, SlowSecretStore)
-        .unwrap()
         .name(k1drive_dbus::SERVICE_NAME)
-        .unwrap()
         .build()
         .await
         .unwrap();

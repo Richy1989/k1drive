@@ -11,7 +11,10 @@ use fuser::Errno;
 /// `EAGAIN` was chosen for its message, "Resource temporarily unavailable", which is what
 /// a program shows the person. What programs do on it — whether one asks again in a loop
 /// — was not measured.
-// TODO: check in the VM that the kernel hands this errno of a read through the page cache to the program as it is (`file_reads.sh`, `read_while_onedrive_asks_to_wait_fails_at_once_and_works_after`) and fix if needed
+///
+/// An errno of an open reaches the program as it is. One of a read through the page cache
+/// reaches it as `EIO`, whatever the mount answered (seen in the VM), so an open to read is
+/// refused during the wait too (`ItemKernelRequests::answer_open_to_read`).
 pub(super) const THROTTLE_WAIT_ERRNO: i32 = libc::EAGAIN;
 
 /// The errno a program is answered when it opens a file that needs content of the cloud while

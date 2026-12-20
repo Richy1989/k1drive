@@ -25,7 +25,7 @@
 //!   [`item_attributes`] and [`errno`]; what programs hold open is [`item_handles`]'.
 //! - A change a program makes: [`item_write_operations`], on the one
 //!   [`write_operation_thread`], while the [`access_mode_switch`] says the folder takes
-//!   changes.
+//!   changes and [`shared_folder_writability`] the folder shared with the account it is made in.
 //! - A file that is not on disk: [`item_read_origin`] says where its bytes are read from,
 //!   [`item_range_fetcher`] fetches ranges ([`range_readers`] holds the files being read so),
 //!   [`item_downloader`] downloads a file whole, by [`item_download_states`], and
@@ -51,6 +51,7 @@ mod plain_folder;
 mod range_readers;
 mod stale_mount;
 mod upload_rules;
+mod shared_folder_writability;
 mod write_operation_thread;
 mod item_announcements;
 mod fuse_connection;
@@ -83,7 +84,7 @@ pub(crate) use access_mode_switch::AccessMode;
 pub(crate) use backing_directory::restore_write_bits;
 pub(crate) use item_announcements::ItemAnnouncement;
 pub(crate) use item_content_files::{ItemContentFiles, LocalContentFile};
-pub(crate) use item_files_interface::{FilesRefusal, ItemPathStatus};
+pub(crate) use item_files_interface::{FilesRefusal, ItemPathStatus, RemovalsAnswer};
 pub(crate) use item_free_up::FreeUpDecision;
 pub(crate) use item_handles::ItemHandles;
 pub(crate) use item_mount::{ItemMount, ItemMountError, ItemMountSetup};

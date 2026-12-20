@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use k1drive_dbus::ACCOUNTS_PATH;
-use zbus::zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 use zbus::Connection;
 
 use crate::daemon::manager::AccountManager;

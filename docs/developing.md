@@ -184,6 +184,8 @@ icon and start it again from the launcher.
 | Structure | The rules of CONTRIBUTING.md | `scripts/check-structure.sh` | Yes |
 | Doc comments | rustdoc's warnings and broken links | Below | Yes |
 | Dead code | What nothing in `k1drived` calls | `scripts/check-dead-code.sh` | Yes |
+| GNOME Keyring | The secret store against a keyring of the test's own | `tests/gnome-keyring/run.sh`, in a container | Yes |
+| KWallet | The secret store against a wallet of the test's own | `tests/kwallet/run.sh --vm`, in a VM | Yes |
 | Secret store | Your real KWallet or GNOME Keyring | Below | No |
 | VM suite | A mounted folder | [Below](#the-vm-suite) | No |
 | Upload harness | OneDrive itself, on a test account | [Below](#the-guarded-upload-harness) | No |
@@ -223,9 +225,11 @@ tests/fuse-probe/run.sh kio_trash                      # by name only; needs Qt 
 ```
 
 - **Groups:** `service`, `mounted_folder`, `file_writes`, `file_reads`, `daemon_restarts`,
-  `google_drive`, `nextcloud_drive` and `cli`. `service` prints the daemon's answers for a person and checks nothing.
+  `shared_folders`, `google_drive`, `nextcloud_drive` and `cli`. `shared_folders` runs a folder shared
+  with the account from a second drive of the fake OneDrive. `service` prints the daemon's answers for a person and checks nothing.
   `google_drive` runs Google Drive's own cases over a fake Google Drive (`fake-google-drive`),
-  and `nextcloud_drive` Nextcloud's over a fake Nextcloud (`fake-nextcloud`); the other groups run over the fake OneDrive. `cli` runs `k1drivectl`'s tests of a mounted folder.
+  and `nextcloud_drive` Nextcloud's over a fake Nextcloud (`fake-nextcloud`); the
+  other groups run over the fake OneDrive. `cli` runs `k1drivectl`'s tests of a mounted folder.
 - **A failure:** the run fails when a scenario fails that `tests/fuse-probe/expected-to-fail.txt`
   does not name. `SERVICE_LOG=warn,k1drive=debug,fuser=info` sets the filter of the daemon's log
   (its own default otherwise), and `EVIDENCE_LOG_LINES=400` how much of it a failed scenario

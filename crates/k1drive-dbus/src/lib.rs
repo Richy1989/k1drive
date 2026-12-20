@@ -14,16 +14,19 @@
 //! No name carries a version: the daemon and every client of it ship together.
 //!
 //! Their proxies are in [`accounts`], and the rows they answer with in [`rows`]. How a transfer
-//! ended is a [`TransferOutcome`], and why a download did not land a [`DownloadFailure`]. The rule of an
-//! account's label, which `Account.SetLabel` takes, is in [`account_label`], and that of an app
-//! registration, which `Accounts.SignIn` and `Account.SetAppRegistration` take, in
-//! [`app_registration`]. Nothing is served at `/io/github/kartas39/K1Drive/Daemon`, the single-account object
-//! of earlier versions.
+//! ended is a [`TransferOutcome`], why a download did not land a [`DownloadFailure`], what keeps a
+//! directory that cannot be removed here a [`RemovalObstacle`], and what holds a name that cannot be
+//! given here a [`NameObstacle`]. The rule of an account's label, which `Account.SetLabel` takes, is in
+//! [`account_label`], and that of an app registration, which `Accounts.SignIn` and
+//! `Account.SetAppRegistration` take, in [`app_registration`]. Nothing is served at
+//! `/io/github/kartas39/K1Drive/Daemon`, the single-account object of earlier versions.
 
 pub mod account_label;
 pub mod accounts;
 pub mod app_registration;
 mod download_failure;
+mod name_obstacle;
+mod removal_obstacle;
 pub mod overall;
 mod refusal;
 pub mod rows;
@@ -32,9 +35,12 @@ pub mod testing;
 mod transfer_outcome;
 pub mod version;
 
-use zbus::zvariant::OwnedObjectPath;
+use zbus::names::ErrorName;
+use zbus::OwnedObjectPath;
 
 pub use download_failure::DownloadFailure;
+pub use name_obstacle::NameObstacle;
+pub use removal_obstacle::RemovalObstacle;
 pub use refusal::{Refusal, RefusalValues};
 pub use transfer_outcome::TransferOutcome;
 
@@ -98,12 +104,42 @@ pub const ERROR_PREFIX: &str = "io.github.kartas39.K1Drive.Error";
 
 /// The D-Bus error name a failed call carries, if it carries one.
 ///
-/// `zbus::Error::MethodError` keeps the name and the message apart; matching
-/// on the message is what a named error exists to replace.
-pub fn error_name(error: &zbus::Error) -> Option<&str> {
+/// zbus keeps the name and the message ([`error_message`]) apart; matching on the message is
+/// what a named error exists to replace. A name of the bus's own comes as
+/// `zbus::Error::FDO`, any other, the daemon's among them, as `zbus::Error::MethodError`.
+pub fn error_name(error: &zbus::Error) -> Option<ErrorName<'_>> {
+    use zbus::DBusError;
     match error {
-        zbus::Error::MethodError(name, _, _) => Some(name.as_str()),
+        zbus::Error::MethodError(name, _, _) => Some(name.as_ref()),
+        zbus::Error::FDO(inner) => match inner.as_ref() {
+            zbus::fdo::Error::ZBus(inner) => error_name(inner),
+            named => Some(named.name()),
+        },
         _ => None,
+    }
+}
+
+/// The message beside the [name](error_name) a failed call carries, if it carries one.
+pub fn error_message(error: &zbus::Error) -> Option<&str> {
+    use zbus::DBusError;
+    match error {
+        zbus::Error::MethodError(_, message, _) => message.as_deref(),
+        zbus::Error::FDO(inner) => match inner.as_ref() {
+            zbus::fdo::Error::ZBus(inner) => error_message(inner),
+            // An answer with no message comes as one whose message is empty.
+            named => named.description().filter(|message| !message.is_empty()),
+        },
+        _ => None,
+    }
+}
+
+/// What a failed call says, for a person: its [message](error_message) alone; its
+/// [name](error_name) where it has none; what zbus says of an error that is no answer.
+pub fn error_text(error: &zbus::Error) -> String {
+    match (error_message(error), error_name(error)) {
+        (Some(message), _) => message.to_owned(),
+        (None, Some(name)) => name.to_string(),
+        (None, None) => error.to_string(),
     }
 }
 
@@ -112,10 +148,7 @@ pub fn error_name(error: &zbus::Error) -> Option<&str> {
 /// treats the value as absent.
 pub fn is_unknown_property(error: &zbus::Error) -> bool {
     const NAME: &str = "org.freedesktop.DBus.Error.UnknownProperty";
-    match error {
-        zbus::Error::FDO(inner) => matches!(inner.as_ref(), zbus::fdo::Error::UnknownProperty(_)),
-        other => error_name(other) == Some(NAME),
-    }
+    error_name(error).is_some_and(|name| name == NAME)
 }
 
 #[cfg(test)]

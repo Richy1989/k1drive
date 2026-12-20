@@ -227,7 +227,7 @@ impl FolderFixture<()> {
                 Some(cloud) => Arc::clone(cloud.connection.reachability()),
                 None => k1drive_cloud::reachability::Reachability::new(),
             };
-            let drives = wiring.cloud.as_ref().map(|cloud| crate::cloud_drives::CloudDrives::new(cloud.connection.open()));
+            let drives = wiring.cloud.as_ref().map(|cloud| crate::cloud_drives::CloudDrives::of_connection(&cloud.connection));
             let sync_settings = SyncSettings::new(base.span.clone(), base.account_section.clone(), base.state.clone(), Arc::clone(&base.pool), base.published_folder.subscribe(), Arc::clone(&wiring.clock));
             FolderLifecycle::new(super::folder_lifecycle::FolderLifecycleInput {
                 span: base.span.clone(),
@@ -274,7 +274,7 @@ pub(in crate::account_folder) fn make_file_calls(drive: Option<k1drive_onedrive:
         FileCalls::new(super::file_calls::FileCallsInput {
             span: base.span.clone(),
             account_section: base.account_section.clone(),
-            drives: drive.map(|drive| crate::cloud_drives::CloudDrives::new(DriveConnection::new(drive).open())),
+            drives: drive.map(|drive| crate::cloud_drives::CloudDrives::of_connection(&DriveConnection::new(drive))),
             report: base.report.clone(),
             state: base.state.clone(),
             restore_requests: Arc::new(crate::sync_parts::restore_requests::RestoreRequests::new()),

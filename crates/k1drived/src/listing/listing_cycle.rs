@@ -36,6 +36,19 @@
 //!    the thumbnail filler nudged, `last_checked` written. The folder's counts on the bus
 //!    are not the cycle's: the plan's task, woken after every page, is their one writer.
 //!
+//! **A shared folder's cycle** ([`run_shared_folder`](ListingCycle::run_shared_folder),
+//! `docs/design/shared-folders.md` §3.4) lists a folder shared with the account in the same turn:
+//! no check of the account (the account's cycle checks it); the folder's drive opened
+//! (`CloudDrives::open`); the person's access read when it is due
+//! (`SharedFolderStates::is_access_due`, `CloudDrive::read_access`; a read that fails leaves the
+//! access as it was); then steps 2 to 5 for its file system, its pages read with
+//! `CloudDrive::read_folder_changes` and its items read again in its drive. A refusal that says
+//! something of the folder (`shared_folder_states::decide_shared_folder_trouble`) is its trouble,
+//! and its listing is given up, so that nothing waits for one that may never end; a page the cloud
+//! gives of it clears the trouble. Neither is the account's trouble, and no `last_checked` is written.
+//! The account's cycle keeps the shortcuts its pages wrote, for the poller
+//! ([`take_shortcuts_written`](ListingCycle::take_shortcuts_written)).
+//!
 //! A page the store refuses because its listing is not the one under way any more is
 //! dropped, and the cycle ends there with no fault ([`is_listing_given_up`]). A full
 //! listing is begun for a refused cursor once in a cycle ([`FullListingAllowance`]), and
@@ -72,14 +85,23 @@
 // test: an_item_read_again_is_given_back_under_the_id_that_was_asked
 // test: a_drive_another_account_has_recorded_is_not_listed_into_this_folder
 // test: the_first_cycle_records_the_accounts_drive_in_config_toml
+// test: a_shared_folders_cycle_lists_it_at_its_shortcut_and_reads_its_access
+// test: a_shared_folder_that_refuses_its_listing_is_its_own_trouble_and_its_listing_is_given_up
+// test: a_shared_folders_refused_cursor_asks_a_full_listing_of_the_others_in_its_drive
+// test: a_kept_page_the_account_is_forbidden_is_gone_on_from
+// test: the_accounts_cycle_keeps_the_shortcuts_its_pages_wrote
+// test: a_folder_of_the_account_stays_where_it_is_while_a_shared_folder_holds_a_shortcut_to_it
 
-use std::sync::Arc;
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
 
-use k1drive_cloud::{ChangeFeedFrom, CloudDrive, CloudError, KnownFolders};
-use k1drive_tree::{ChangePageEnd, CloudChange, CloudItemId, CloudItemState, ListedChangeOutcome, ListedPageOutcome, ListingId, ListingKind, ListingUnderWay, RowsOfStore, Store, TreeError};
+use k1drive_cloud::{ChangeFeedFrom, CloudDrive, CloudError, ItemAccess, KnownFolders};
+use k1drive_tree::{ChangePageEnd, CloudChange, CloudFileSystem, CloudFileSystemId, CloudItemId, CloudItemReference, CloudItemState, ListedChangeOutcome, ListedPageOutcome, ListingId, ListingKind, ListingUnderWay, RowsOfStore, Store, TreeError};
 use tokio_util::sync::CancellationToken;
 
+use crate::cloud_drives::CloudDrives;
 use crate::listing::folder_placement::place_in_folder;
+use crate::sync_parts::shared_folder_states::{decide_shared_folder_trouble, SharedFolderStates, SharedFolderTrouble};
 use crate::sync_parts::sync_plan_wake::{SyncPlanWake, WakeCause};
 use crate::status::report::Report;
 use crate::status::snapshot::SyncStateHandle;
@@ -94,7 +116,7 @@ mod unsent_contents;
 
 use drive_check::{decide_drive_check, DriveCheck};
 use unsent_contents::{confirm_unsent_contents, ConfirmError};
-pub(crate) use listing_start::{decide_listing_start, decide_page_refusal, AfterPageRefusal, FullListingAllowance, ListingStart, PageCursorOrigin};
+pub(crate) use listing_start::{decide_listing_start, decide_page_refusal, AfterPageRefusal, CursorRefusal, FullListingAllowance, ListingStart, PageCursorOrigin};
 
 /// One page as it was fetched: what it says, what followed it, and the count of
 /// confirmations read before the request left.
@@ -170,6 +192,19 @@ async fn cancellable<T>(cancel: &CancellationToken, request: impl std::future::F
     cancel.run_until_cancelled(request).await.ok_or(CycleError::Cancelled)
 }
 
+/// The targets of the shortcuts among `changes`, with their places in the page, when they are of
+/// the account's own `file_system`: what its listing writes of a shortcut. Pure.
+fn list_shortcut_targets(file_system: CloudFileSystemId, changes: &[CloudChange]) -> Vec<(usize, CloudItemReference)> {
+    if file_system != CloudFileSystemId::OWN {
+        return Vec::new();
+    }
+    let target = |change: &CloudChange| match change {
+        CloudChange::Present(state) => state.shortcut_target.clone(),
+        CloudChange::Root(_) | CloudChange::Removed(_) | CloudChange::Unread(_) | CloudChange::Listed { .. } => None,
+    };
+    changes.iter().enumerate().filter_map(|(index, change)| Some((index, target(change)?))).collect()
+}
+
 /// Trouble with the cloud as a cycle says it.
 fn describe_cloud_error(error: CloudError) -> CycleError {
     match error {
@@ -188,6 +223,31 @@ impl Drop for FullListingShown<'_> {
     }
 }
 
+/// What one cycle lists: a cloud file system, and how its drive is asked for it.
+struct ListingSource {
+    file_system: CloudFileSystemId,
+    drive: Arc<dyn CloudDrive>,
+    /// The shared folder, whose changes are read with `CloudDrive::read_folder_changes`;
+    /// `None`: the account's own drive, from its root, with `CloudDrive::read_changes`.
+    folder: Option<CloudItemId>,
+}
+
+impl ListingSource {
+    /// Whether it is the account's own drive.
+    fn is_own(&self) -> bool {
+        self.file_system == CloudFileSystemId::OWN
+    }
+}
+
+/// How a listing begins ([`ListingCycle::begin`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BeginningCause {
+    /// A cycle begins: what the store kept says how ([`decide_listing_start`]).
+    CycleBegan,
+    /// The cloud refused the cursor the listing under way went on with: a full listing begins.
+    CursorRefused(CursorRefusal),
+}
+
 /// What one cycle did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ListingCycleReport {
@@ -201,7 +261,10 @@ pub(crate) struct ListingCycleReport {
 
 /// The listing of one folder.
 pub(crate) struct ListingCycle {
-    drive: Arc<dyn CloudDrive>,
+    drives: CloudDrives,
+    shared_folder_states: Arc<SharedFolderStates>,
+    /// The targets of the shortcuts the account's pages wrote since the poller last took them.
+    shortcuts_written: Mutex<HashSet<CloudItemReference>>,
     store: Store,
     /// What the rows know of the drive, for a service that finds its changes by comparing: the drive
     /// holds it weakly, so that the store closes when the cycle has ended.
@@ -221,7 +284,8 @@ pub(crate) struct ListingCycle {
 
 /// What a listing cycle is made with.
 pub(crate) struct ListingCycleSetup {
-    pub(crate) drive: Arc<dyn CloudDrive>,
+    pub(crate) drives: CloudDrives,
+    pub(crate) shared_folder_states: Arc<SharedFolderStates>,
     pub(crate) store: Store,
     pub(crate) sync_plan_wake: Arc<SyncPlanWake>,
     pub(crate) state: SyncStateHandle,
@@ -235,15 +299,57 @@ impl ListingCycle {
     /// Made by the folder's start (`sync_tasks::start_order::start_sync_tasks`) and
     /// given to its poller (`listing_poller::ListingPoller::start`).
     pub fn new(setup: ListingCycleSetup) -> Arc<Self> {
-        let ListingCycleSetup { drive, store, sync_plan_wake, state, drive_record, neighbours, report, after_listing } = setup;
+        let ListingCycleSetup { drives, shared_folder_states, store, sync_plan_wake, state, drive_record, neighbours, report, after_listing } = setup;
         let known: Arc<dyn KnownFolders> = Arc::new(RowsOfStore::new(store.clone()));
-        drive.compare_with(Arc::downgrade(&known));
-        Arc::new(ListingCycle { drive, store, _known: known, sync_plan_wake, state, drive_record, neighbours, report, after_listing, turn: tokio::sync::Mutex::new(()) })
+        drives.own().compare_with(Arc::downgrade(&known));
+        Arc::new(ListingCycle { drives, shared_folder_states, shortcuts_written: Mutex::default(), store, _known: known, sync_plan_wake, state, drive_record, neighbours, report, after_listing, turn: tokio::sync::Mutex::new(()) })
     }
 
     /// The account's drive, for the live task the poller starts beside the cycle.
     pub(super) fn drive(&self) -> &Arc<dyn CloudDrive> {
-        &self.drive
+        self.drives.own()
+    }
+
+    /// The states of the shared folders, for the poller: every access is read again at a refresh.
+    pub(super) fn shared_folder_states(&self) -> &Arc<SharedFolderStates> {
+        &self.shared_folder_states
+    }
+
+    /// The store, for the poller's reading of the shared folders.
+    pub(super) fn store(&self) -> &Store {
+        &self.store
+    }
+
+    /// The targets of the shortcuts the account's pages wrote since the last call, which a
+    /// change inside may have made Graph write (`docs/design/shared-folders.md` §3.4): the
+    /// poller lists them next.
+    pub(super) fn take_shortcuts_written(&self) -> HashSet<CloudItemReference> {
+        std::mem::take(&mut *crate::panic::lock(&self.shortcuts_written))
+    }
+
+    /// Publishes the folders shared with the account that the rows have, as their states leave them
+    /// (`Folder.SharedFolders`): each at its shortcut's full path here. One whose path the rows do
+    /// not say is left out; rows that cannot be read publish nothing new.
+    pub(super) async fn publish_shared_folders(&self) {
+        let read = self.store.read_items(|items| items.read_cloud_file_systems()?.list_shared_folders().map(|shared| Ok((shared.id, items.find_path(shared.shown_at)?))).collect::<Result<Vec<_>, TreeError>>());
+        let paths = match read.await {
+            Ok(paths) => paths,
+            Err(error) => return tracing::warn!("the paths of the folders shared with the account could not be read: {error}"),
+        };
+        let root = std::path::PathBuf::from(self.state.get().folder.root_path);
+        let folders = paths
+            .into_iter()
+            .filter_map(|(id, path)| {
+                let (owner, access, state) = self.shared_folder_states.describe(id);
+                Some(k1drive_dbus::rows::SharedFolder {
+                    path: root.join(path?).to_string_lossy().into_owned(),
+                    owner: owner.unwrap_or_default(),
+                    access: access.unwrap_or(ItemAccess::Unknown).as_str().to_owned(),
+                    state: state.as_str().to_owned(),
+                })
+            })
+            .collect();
+        self.state.update_if_changed(|state| state.cycle.shared_folders = folders);
     }
 
     /// The folder's published state, for the live task and the poller's stop.
@@ -267,33 +373,80 @@ impl ListingCycle {
         result
     }
 
-    /// [`run`](Self::run) without what it publishes: the turn taken, then the cycle.
+    /// [`run`](Self::run) without what it publishes: the turn taken, the account checked,
+    /// then the drive listed.
     async fn run_in_turn(&self, cancel: &CancellationToken) -> Result<ListingCycleReport, CycleError> {
         let _turn = cancellable(cancel, self.turn.lock()).await?;
         self.check_account(cancel).await?;
-        let (mut listing, mut from, mut origin) = self.begin(false).await?;
-        let _shown = FullListingShown(&self.state);
+        let source = ListingSource { file_system: CloudFileSystemId::OWN, drive: Arc::clone(self.drives.own()), folder: None };
+        self.list(&source, cancel).await
+    }
+
+    /// One cycle of the listing of `shared`, a folder shared with the account: its drive opened,
+    /// its access read when due, then its changes. Called by `ListingPoller` when its listing is
+    /// due. What it met of the folder is the folder's state (`SharedFolderStates::set_trouble`):
+    /// cleared by a page the cloud gives of it, set by a refusal that says it, left by any other
+    /// failure.
+    pub(crate) async fn run_shared_folder(&self, shared: &CloudFileSystem, cancel: &CancellationToken) -> Result<ListingCycleReport, CycleError> {
+        let _turn = cancellable(cancel, self.turn.lock()).await?;
+        let Some(drive) = self.drives.open(&shared.folder.drive_id) else {
+            return Err(CycleError::Apply("the service reaches no drive of a folder shared with the account".into()));
+        };
+        self.read_access_when_due(shared, drive.as_ref(), cancel).await?;
+        let source = ListingSource { file_system: shared.id, drive, folder: Some(shared.folder.item_id.clone()) };
+        self.list(&source, cancel).await
+    }
+
+    /// The account's access to `shared`, read in its `drive` when it is due
+    /// (`SharedFolderStates::is_access_due`) and kept in its state. A read that fails leaves the
+    /// access as it was: the listing says whether the folder is reached.
+    async fn read_access_when_due(&self, shared: &CloudFileSystem, drive: &dyn CloudDrive, cancel: &CancellationToken) -> Result<(), CycleError> {
+        if !self.shared_folder_states.is_access_due(shared.id) {
+            return Ok(());
+        }
+        match cancellable(cancel, drive.read_access(&shared.folder.item_id)).await? {
+            Ok(access) => self.shared_folder_states.set_access(shared.id, access),
+            Err(error) => tracing::info!("the access to the shared folder {} could not be read: {error}", shared.id),
+        }
+        Ok(())
+    }
+
+    /// Lists `source` from how the store says to begin to the listing's end or the first
+    /// failure: the steps 2 to 5 of the module.
+    async fn list(&self, source: &ListingSource, cancel: &CancellationToken) -> Result<ListingCycleReport, CycleError> {
+        let (mut listing, mut from, mut origin) = self.begin(source.file_system, BeginningCause::CycleBegan).await?;
+        let _shown = source.is_own().then(|| FullListingShown(&self.state));
         let mut report = ListingCycleReport { kind: listing.kind, pages: 0, changes: 0, read_again: 0 };
         let mut allowance = FullListingAllowance::Unused;
         loop {
-            self.state.update_if_changed(|state| state.cycle.listing = listing.kind == ListingKind::Full);
-            let page = match self.fetch_page(&from, cancel).await {
+            if source.is_own() {
+                self.state.update_if_changed(|state| state.cycle.listing = listing.kind == ListingKind::Full);
+            }
+            let page = match self.fetch_page(source, &from, cancel).await {
                 Ok(page) => page,
                 Err(PageFetchError::Cancelled) => return Err(CycleError::Cancelled),
                 Err(PageFetchError::Store(error)) => return Err(error.into()),
                 Err(PageFetchError::Cloud(error)) => match decide_page_refusal(&error, origin, allowance) {
-                    AfterPageRefusal::BeginFullListing => {
-                        tracing::info!("the cloud would not go on with the listing ({error}); listing the drive again from the start");
+                    AfterPageRefusal::BeginFullListing(refusal) => {
+                        tracing::info!("the cloud would not go on with the listing ({error}); listing it again from the start");
                         allowance = FullListingAllowance::Used;
-                        (listing, from, origin) = self.begin(true).await?;
+                        (listing, from, origin) = self.begin(source.file_system, BeginningCause::CursorRefused(refusal)).await?;
                         report.kind = listing.kind;
                         continue;
                     }
-                    AfterPageRefusal::FailCycle => return Err(describe_cloud_error(error)),
+                    AfterPageRefusal::FailCycle => {
+                        if let Some(trouble) = decide_shared_folder_trouble(&error).filter(|_| !source.is_own()) {
+                            self.give_up_shared_folder(source.file_system, trouble).await?;
+                        }
+                        return Err(describe_cloud_error(error));
+                    }
                 },
             };
+            if !source.is_own() {
+                self.shared_folder_states.set_trouble(source.file_system, None);
+            }
             let (change_count, end) = (page.changes.len(), page.end.clone());
-            match self.write_page(listing.id, page, cancel).await? {
+            match self.write_page(source, listing.id, page, cancel).await? {
                 PageWrite::CursorWritten { read_again } => report.read_again += read_again,
                 PageWrite::ListingGivenUp => {
                     tracing::info!("the listing {} was given up for a later one; its page is dropped", listing.id);
@@ -309,11 +462,21 @@ impl ListingCycle {
                 // The listing ended in the store with this page: that is told before
                 // anything that may fail is read.
                 ChangePageEnd::UpToDate(_) => {
-                    self.end_cycle(&report).await?;
+                    self.end_cycle(source, &report).await?;
                     return Ok(report);
                 }
             }
         }
+    }
+
+    /// The cloud refused the listing of the shared folder `shared` for a cause of its own,
+    /// `trouble`: its state says it, and its listing is given up (`ItemStore::give_up_listing`).
+    /// What the plan held back for that listing waits no more: it is woken.
+    async fn give_up_shared_folder(&self, shared: CloudFileSystemId, trouble: SharedFolderTrouble) -> Result<(), CycleError> {
+        self.shared_folder_states.set_trouble(shared, Some(trouble));
+        self.store.call(move |store| store.item_store().give_up_listing(shared)).await?;
+        self.sync_plan_wake.wake(WakeCause::ListingGivenUp);
+        Ok(())
     }
 
     /// The drive the token reaches is the folder's (`docs/design/accounts.md` §6.1): asked of
@@ -326,7 +489,7 @@ impl ListingCycle {
     /// (`folder::root::mark_drive`) is not written here: the cycle does not know the
     /// folder's path.
     async fn check_account(&self, cancel: &CancellationToken) -> Result<(), CycleError> {
-        let id = cancellable(cancel, self.drive.read_drive_id()).await?.map_err(describe_cloud_error)?.as_str().to_owned();
+        let id = cancellable(cancel, self.drives.own().read_drive_id()).await?.map_err(describe_cloud_error)?.as_str().to_owned();
         let stored = self.store.call(|store| store.drive_id()).await?;
         let kept = self.drive_record.as_ref().and_then(|record| record.recorded.clone());
         let taken_by = self.drive_record.as_ref().and_then(|record| {
@@ -363,28 +526,32 @@ impl ListingCycle {
         Ok(())
     }
 
-    /// Reads from the store what [`decide_listing_start`] asks — the listing under way,
-    /// the change cursor, whether a full listing was asked for — in one job, decides, and
-    /// says the beginning to the store: `begin_full_listing`, `begin_delta_listing`, or
-    /// nothing for a full listing that goes on from its next page's cursor. Answers the
-    /// listing and where its first request goes: from the beginning only for a listing
-    /// begun here, under an id no page was written with. `start_over`: the cloud refused
-    /// the cursor the cycle began with, and a full listing begins whatever the store says.
-    async fn begin(&self, start_over: bool) -> Result<(ListingUnderWay, ChangeFeedFrom, PageCursorOrigin), CycleError> {
+    /// Begins a listing of `file_system`. As a cycle begins, reads from the store what
+    /// [`decide_listing_start`] asks of it — the listing under way, the change cursor, whether a
+    /// full listing was asked for — in one job, decides, and says the beginning to the store:
+    /// `begin_full_listing`, `begin_delta_listing`, or nothing for a full listing that goes on
+    /// from its next page's cursor. After a refused cursor a full listing begins whatever the
+    /// store says: for an expired feed by `begin_full_listing_after_refused_cursor`, which asks one of
+    /// the other shared folders in the drive too. Answers the listing and where its
+    /// first request goes: from the beginning only for a listing begun here, under an id no page
+    /// was written with.
+    async fn begin(&self, file_system: CloudFileSystemId, cause: BeginningCause) -> Result<(ListingUnderWay, ChangeFeedFrom, PageCursorOrigin), CycleError> {
         let begun = self
             .store
             .call(move |store| {
-                let start = match start_over {
-                    true => ListingStart::BeginFullListing,
-                    false => {
-                        let (under_way, is_full_listing_requested) = store.read_items(|reader| Ok((reader.find_listing_under_way()?, reader.is_full_listing_requested()?)))?;
-                        decide_listing_start(under_way.as_ref(), store.change_cursor()?.as_ref(), is_full_listing_requested)
-                    }
-                };
+                if let BeginningCause::CursorRefused(refusal) = cause {
+                    let listing = match refusal {
+                        CursorRefusal::FeedExpired => store.item_store().begin_full_listing_after_refused_cursor(file_system)?,
+                        CursorRefusal::KeptPageRefused => store.item_store().begin_full_listing(file_system)?,
+                    };
+                    return Ok((listing, ChangeFeedFrom::Beginning, PageCursorOrigin::GivenInThisCycle));
+                }
+                let (under_way, is_full_listing_requested) = store.read_items(|reader| Ok((reader.find_listing_under_way(file_system)?, reader.is_full_listing_requested(file_system)?)))?;
+                let start = decide_listing_start(under_way.as_ref(), store.change_cursor(file_system)?.as_ref(), is_full_listing_requested);
                 Ok(match start {
                     ListingStart::GoOnWithFullListing { listing, next_page } => (listing, ChangeFeedFrom::Cursor(next_page), PageCursorOrigin::KeptNextPage),
-                    ListingStart::BeginFullListing => (store.item_store().begin_full_listing()?, ChangeFeedFrom::Beginning, PageCursorOrigin::GivenInThisCycle),
-                    ListingStart::BeginDeltaListing { change_cursor } => (store.item_store().begin_delta_listing()?, ChangeFeedFrom::Cursor(change_cursor), PageCursorOrigin::KeptChangeCursor),
+                    ListingStart::BeginFullListing => (store.item_store().begin_full_listing(file_system)?, ChangeFeedFrom::Beginning, PageCursorOrigin::GivenInThisCycle),
+                    ListingStart::BeginDeltaListing { change_cursor } => (store.item_store().begin_delta_listing(file_system)?, ChangeFeedFrom::Cursor(change_cursor), PageCursorOrigin::KeptChangeCursor),
                 })
             })
             .await?;
@@ -392,12 +559,19 @@ impl ListingCycle {
     }
 
     /// Reads the count of confirmations (`ItemStore::confirmation_count`), then asks the
-    /// cloud for the page at `from` (`CloudDrive::read_changes`) and places its items in the
-    /// folder (`listing::folder_placement`). The count is read first: what a step confirms
-    /// while the request is under way is stamped later than the page.
-    async fn fetch_page(&self, from: &ChangeFeedFrom, cancel: &CancellationToken) -> Result<FetchedPage, PageFetchError> {
+    /// cloud for the page of `source` at `from` (`CloudDrive::read_changes`, or
+    /// `read_folder_changes` of a shared folder) and places its items in the folder
+    /// (`listing::folder_placement`). The count is read first: what a step confirms while the
+    /// request is under way is stamped later than the page.
+    async fn fetch_page(&self, source: &ListingSource, from: &ChangeFeedFrom, cancel: &CancellationToken) -> Result<FetchedPage, PageFetchError> {
         let fetch_began_at_count = self.read_confirmation_count().await.map_err(PageFetchError::Store)?;
-        let page = cancel.run_until_cancelled(self.drive.read_changes(from)).await.ok_or(PageFetchError::Cancelled)?.map_err(PageFetchError::Cloud)?;
+        let request = async {
+            match &source.folder {
+                None => source.drive.read_changes(from).await,
+                Some(folder) => source.drive.read_folder_changes(folder, from).await,
+            }
+        };
+        let page = cancel.run_until_cancelled(request).await.ok_or(PageFetchError::Cancelled)?.map_err(PageFetchError::Cloud)?;
         Ok(FetchedPage { changes: page.changes.into_iter().map(place_in_folder).collect(), end: page.end, fetch_began_at_count })
     }
 
@@ -414,13 +588,16 @@ impl ListingCycle {
     /// until the cursor is written. Wakes the plan after each call that wrote rows. Answers
     /// how many items were read again, or that the store gave the listing up
     /// ([`is_listing_given_up`]): the page is dropped then, with no fault. The store is
-    /// one job per call: no lock of the folder is held.
-    async fn write_page(&self, listing: ListingId, page: FetchedPage, cancel: &CancellationToken) -> Result<PageWrite, CycleError> {
+    /// one job per call: no lock of the folder is held. Of the account's pages, the targets of
+    /// the shortcuts written are kept ([`take_shortcuts_written`](Self::take_shortcuts_written)).
+    async fn write_page(&self, source: &ListingSource, listing: ListingId, page: FetchedPage, cancel: &CancellationToken) -> Result<PageWrite, CycleError> {
         let FetchedPage { mut changes, end, mut fetch_began_at_count } = page;
         let mut read_again = 0;
+        let file_system = source.file_system;
         for round in 0..=READ_AGAIN_ROUNDS {
+            let shortcuts = list_shortcut_targets(file_system, &changes);
             // After the count was read: what a step confirms meanwhile is stamped later than it.
-            let confirmed = cancellable(cancel, confirm_unsent_contents(&self.store, self.drive.as_ref(), std::mem::take(&mut changes))).await?;
+            let confirmed = cancellable(cancel, confirm_unsent_contents(&self.store, source.drive.as_ref(), std::mem::take(&mut changes))).await?;
             let given = confirmed.map_err(|error| match error {
                 ConfirmError::Store(error) => CycleError::from(error),
                 ConfirmError::Cloud(error) => describe_cloud_error(error),
@@ -430,7 +607,7 @@ impl ListingCycle {
                 .store
                 .call(move |store| match store.item_store().write_listed_changes(listing, &given, fetch_began_at_count, &end_given) {
                     Ok(outcome) => Ok(Some(outcome)),
-                    Err(TreeError::Refused(refusal)) => match is_listing_given_up(listing, store.item_store().find_listing_under_way()?.map(|under_way| under_way.id)) {
+                    Err(TreeError::Refused(refusal)) => match is_listing_given_up(listing, store.item_store().find_listing_under_way(file_system)?.map(|under_way| under_way.id)) {
                         true => Ok(None),
                         false => Err(TreeError::Refused(refusal)),
                     },
@@ -438,6 +615,8 @@ impl ListingCycle {
                 })
                 .await?;
             let Some(outcome) = written else { return Ok(PageWrite::ListingGivenUp) };
+            let written_shortcuts = shortcuts.into_iter().filter(|(index, _)| outcome.changes.get(*index) == Some(&ListedChangeOutcome::Written));
+            crate::panic::lock(&self.shortcuts_written).extend(written_shortcuts.map(|(_, target)| target));
             if outcome.is_cursor_written() || outcome.changes.contains(&ListedChangeOutcome::Written) {
                 self.sync_plan_wake.wake(WakeCause::ListingPageWritten);
             }
@@ -448,7 +627,7 @@ impl ListingCycle {
                 break;
             }
             read_again += outcome.outdated_items.len();
-            (changes, fetch_began_at_count) = self.read_items_again(&outcome.outdated_items, cancel).await?;
+            (changes, fetch_began_at_count) = self.read_items_again(source.drive.as_ref(), &outcome.outdated_items, cancel).await?;
         }
         Err(CycleError::Apply(format!("what the cloud has of some items changed {READ_AGAIN_ROUNDS} times while they were read again")))
     }
@@ -458,11 +637,11 @@ impl ListingCycle {
     /// which the next call of `write_listed_changes` is given with them and the page's
     /// own cursor. Every item asked is answered, as there or as gone, and under the id
     /// that was asked ([`name_by_asked_id`]): the store answers again one that is not.
-    async fn read_items_again(&self, items: &[CloudItemId], cancel: &CancellationToken) -> Result<(Vec<CloudChange>, u64), CycleError> {
+    async fn read_items_again(&self, drive: &dyn CloudDrive, items: &[CloudItemId], cancel: &CancellationToken) -> Result<(Vec<CloudChange>, u64), CycleError> {
         let read_began_at_count = self.read_confirmation_count().await?;
         let mut changes = Vec::with_capacity(items.len());
         for item in items {
-            changes.push(match cancellable(cancel, self.drive.reread_listed_item(item)).await? {
+            changes.push(match cancellable(cancel, drive.reread_listed_item(item)).await? {
                 Ok(read) => name_by_asked_id(place_in_folder(change_of_read(read)), item),
                 Err(CloudError::NotFound) => CloudChange::Removed(item.clone()),
                 Err(error) => return Err(describe_cloud_error(error)),
@@ -471,16 +650,20 @@ impl ListingCycle {
         Ok((changes, read_began_at_count))
     }
 
-    /// The listing ended: the plan woken with `WakeCause::ListingEnded`, the thumbnail
-    /// filler nudged (`after_listing`), `last_checked` written
-    /// (`TreeStore::set_last_checked`), the conflicts on record looked over (through
+    /// The listing of `source` ended: the plan woken with `WakeCause::ListingEnded`, the
+    /// thumbnail filler nudged (`after_listing`); and for the account's own, `last_checked` written
+    /// (`TreeStore::set_last_checked`) and the conflicts on record looked over (through
     /// `report`). Called as soon as the store ended the listing.
     /// The wake and the nudge come first, and nothing that can fail stands before them:
     /// the listing ended in the store whatever becomes of the rest.
-    async fn end_cycle(&self, report: &ListingCycleReport) -> Result<(), CycleError> {
+    async fn end_cycle(&self, source: &ListingSource, report: &ListingCycleReport) -> Result<(), CycleError> {
         self.sync_plan_wake.wake(WakeCause::ListingEnded);
         if let Some(after_listing) = &self.after_listing {
             after_listing.notify_one();
+        }
+        if !source.is_own() {
+            tracing::debug!("a {:?} listing of the shared folder {} ended: {} pages, {} changes", report.kind, source.file_system, report.pages, report.changes);
+            return Ok(());
         }
         self.state.update_if_changed(|state| state.cycle.listing = false);
         let now = crate::clock::unix_now();

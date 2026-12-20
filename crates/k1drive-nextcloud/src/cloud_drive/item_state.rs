@@ -46,6 +46,7 @@ pub(crate) fn to_item_state(entry: &DavEntry, drive: &DriveId, parent: Option<&s
         child_count: None,
         created_at: None,
         web_link_extension: None,
+        shortcut_target: None,
     }
 }
 

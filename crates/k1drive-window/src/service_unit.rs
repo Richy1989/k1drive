@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use k1drive_text::{fill, service};
-use zbus::zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 pub const UNIT: &str = "k1drived.service";
 /// How long a start is waited for before the window goes by what the bus says.
@@ -29,10 +29,10 @@ pub async fn start(connection: &zbus::Connection) -> Result<(), String> {
     let rule = zbus::MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
         .sender(SYSTEMD)
-        .and_then(|rule| rule.interface(MANAGER))
-        .and_then(|rule| rule.member("JobRemoved"))
-        .map_err(|error| error.to_string())?
-        .build();
+        .interface(MANAGER)
+        .member("JobRemoved")
+        .build()
+        .map_err(|error| error.to_string())?;
     let mut removed = zbus::MessageStream::for_match_rule(rule, connection, None).await.map_err(|error| error.to_string())?;
     let call = |method: &'static str| async move {
         connection.call_method(Some(SYSTEMD), MANAGER_PATH, Some(MANAGER), method, &()).await
@@ -45,7 +45,7 @@ pub async fn start(connection: &zbus::Connection) -> Result<(), String> {
         .call_method(Some(SYSTEMD), MANAGER_PATH, Some(MANAGER), "StartUnit", &(UNIT, "replace"))
         .await
         .and_then(|reply| reply.body().deserialize())
-        .map_err(|error| fill(service::NOT_STARTED, &[("detail", &crate::daemon_connection::error_text(&error))]))?;
+        .map_err(|error| fill(service::NOT_STARTED, &[("detail", &k1drive_dbus::error_text(&error))]))?;
     let ended = async {
         while let Some(Ok(message)) = removed.next().await {
             let Ok((_, path, unit, result)) = message.body().deserialize::<(u32, OwnedObjectPath, String, String)>() else { continue };

@@ -23,14 +23,29 @@
 //!
 //! **The migration steps**, in one transaction:
 //!
-//! - version 36.nextcloud.1, this fork's, adds the table `listed_folders` with its triggers, empty:
-//!   every directory is to be listed, which is so of a store that was never told of one;
-//! - version 36 makes the index of web links and the triggers of a row's parents anew: the cloud
-//!   may have items below a file. A OneNote notebook is a file from then on, a web link, which a
-//!   listing of changes says only with the notebook's next change. A store that holds one as a
-//!   directory (a row placed `skipped:onenote`) has it as one of a kind the folder cannot show,
-//!   and asks for one full listing, which makes the row a file
-//!   ([`FullListingCause::NotebooksAsDirectories`](crate::FullListingCause::NotebooksAsDirectories));
+//! - version 36.nextcloud.2, this fork's, is the released version 36 with the table `listed_folders`
+//!   and its triggers, empty in a store that had none: every directory is to be listed, which is so
+//!   of a store that was never told of one. The number 36 names two shapes, as does 36.nextcloud.1:
+//!   builds from before the release of 0.5.0 wrote it without the shared folders. So what a store of
+//!   either lacks is told by its tables (`bring_to_fork`), and not by the number;
+//! - version 36, to a store of version 31, 33, 34 or 35. For the folders shared with the account
+//!   (`docs/design/shared-folders.md` §3.3) it adds the columns [`COLUMNS_OF_36`] of `items` and
+//!   `step_memory` and the index of a cloud file system's rows, the table `cloud_file_systems`, and
+//!   the drive of every pin. Every row is of the account's own file system, whose row in the table
+//!   takes what `meta` kept of it: the drive, the change cursor, the listing under way and the full
+//!   listing asked for; its root is the one row 1 is bound to.
+//!   `pins` is made anew, each pin with the drive of its binding's row, as a store before 36 has
+//!   one drive; a pin of no row was of nothing and goes. A personal drive's id of 15 digits, which
+//!   Graph gave without its leading zero, is given it in every column that names a drive and in
+//!   `meta`, as `DriveId` spells it from 36 on. For the OneNote notebooks, which are files from
+//!   then on (`docs/design/cloud-services.md` §6.4), it makes the index of web links and the
+//!   triggers of a row's parents anew: the cloud may have items below a file; and a notebook the
+//!   store holds as a directory (a row placed `skipped:onenote`) is one of a kind the folder
+//!   cannot show. And a OneDrive store asks for one full listing
+//!   ([`FullListingCause::MissingCloudFacts`](crate::FullListingCause::MissingCloudFacts)), which writes
+//!   the two kinds of rows an older build wrote otherwise, as a listing of changes names neither
+//!   while it does not change: a shortcut, a file skipped as shared there, is a directory with
+//!   its target, and a notebook a file;
 //! - version 35 adds the columns [`COLUMNS_OF_35`] of `items` and `request_records`, for
 //!   Google Drive: the duplicate number and the web link extension of a cloud name, and the
 //!   id a new item was asked to be made with, to a store of version 31, 33 or 34. A
@@ -55,6 +70,9 @@
 // test: a_store_being_migrated_when_the_daemon_dies_is_as_it_was
 // test: a_store_before_36_that_holds_a_notebook_as_a_directory_has_it_as_a_file_after_one_full_listing
 // test: a_column_of_a_store_before_34_is_named_as_the_clouds_and_any_other_keeps_its_name
+// test: a_shortcut_an_older_build_skipped_as_shared_is_written_with_its_target_after_the_step_to_36
+// test: a_personal_drive_id_stored_without_its_leading_zero_is_given_it_by_the_step_to_36
+// test: the_cursor_and_the_listing_under_way_meta_kept_are_the_own_file_systems_after_the_step_to_36
 // test: a_store_of_an_unknown_version_is_rebuilt
 // test: a_file_that_is_no_database_is_rebuilt
 // test: a_store_that_cannot_be_read_for_another_reason_is_left_alone
@@ -66,20 +84,26 @@ use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension};
 
-use super::{at_version, cloud_indexes, parent_triggers, web_links_index, COLUMNS_OF_35, PARENT_TRIGGERS, SCHEMA_VERSION};
-use crate::item_store::{ask_full_listing, count_below_anew, counts_below_schema, listed_folders_schema, FullListingCause, COUNTS_BELOW_COLUMNS, COUNTS_BELOW_TRIGGERS, NOT_PLACED};
-use crate::model::{encode_placement, Placement, SkipReason};
+use k1drive_cloud::NameRule;
+
+use super::{at_version, cloud_indexes, parent_kept_trigger, parent_triggers, web_links_index, CLOUD_FILE_SYSTEM_INDEX, COLUMNS_OF_35, COLUMNS_OF_36, PARENT_TRIGGERS, PINS_TABLE, SCHEMA_VERSION};
+use crate::item_store::{ask_full_listing, cloud_file_systems_schema, count_below_anew, counts_below_schema, listed_folders_schema, FullListingCause, COUNTS_BELOW_COLUMNS, COUNTS_BELOW_TRIGGERS, NOT_PLACED};
+use crate::model::{encode_placement, LocalItemId, Placement, SkipReason};
 use crate::{meta, TreeError};
 
 /// The versions before this build's: those a store is brought from in place ([`migrate`]).
-const MIGRATED_VERSIONS: [&str; 5] = ["31", "33", "34", "35", "36"];
+const MIGRATED_VERSIONS: [&str; 6] = ["31", "33", "34", "35", "36", "36.nextcloud.1"];
 
 /// The indexes of `items` whose names said `onedrive` before version 34, dropped by
 /// [`migrate`] and made anew under today's names (`schema::cloud_indexes`).
 const INDEXES_BEFORE_34: [&str; 4] = ["items_onedrive_item", "items_onedrive_place", "items_onedrive_folded_place", "items_changed_in_onedrive"];
 
 /// The keys of `meta` version 34 renamed: (before, from 34 on).
-const META_KEYS_BEFORE_34: [(&str, &str); 2] = [("delta_link", meta::CHANGE_CURSOR), ("listing_next_link", meta::LISTING_NEXT_PAGE)];
+const META_KEYS_BEFORE_34: [(&str, &str); 2] = [("delta_link", "change_cursor"), ("listing_next_link", "listing_next_page")];
+
+/// The keys of `meta` before version 36 that say of the account's drive what its own row of
+/// `cloud_file_systems` says from then on.
+const META_KEYS_BEFORE_36: [&str; 8] = ["drive_id", "root_item_id", "change_cursor", "listing_under_way", "full_listing_under_way", "listing_began_at_count", "listing_next_page", "full_listing_requested"];
 
 /// What a column of a store before version 34 is named from 34 on, or `None` where its name
 /// stays: OneDrive's words for the cloud's side become the cloud's — `onedrive_*` is
@@ -156,16 +180,15 @@ pub fn decide_old_store(stored: &StoredVersion) -> OldStoreDecision {
 /// Brings the store behind `conn`, which is of `stored`, one of [`MIGRATED_VERSIONS`], to
 /// this build's version: before 34, version 34's renames ([`rename_for_34`]) and the counts
 /// below each directory ([`count_below_for_33`]); before 35, version 35's columns
-/// ([`COLUMNS_OF_35`]); then version 36's step
-/// ([`let_files_hold_items_for_36`]); then this fork's table (`listed_folders`). One transaction with the version's number: a crash or an
-/// error leaves the store at the version it had.
+/// ([`COLUMNS_OF_35`]); then what the store lacks of version 36 and of this fork
+/// (`bring_to_fork`). One transaction with the version's number: a crash or an error leaves the
+/// store at the version it had.
 fn migrate(conn: &Connection, stored: &StoredVersion) -> Result<(), TreeError> {
     let version = match stored {
         StoredVersion::Version(version) => version.as_str(),
-        _ => "",
+        StoredVersion::NoStore | StoredVersion::NoVersion | StoredVersion::NotADatabase => "",
     };
-    let is_before_36 = version != "36";
-    let is_before_35 = is_before_36 && version != "35";
+    let is_before_35 = !matches!(version, "35" | "36" | "36.nextcloud.1");
     let is_before_34 = is_before_35 && version != "34";
     at_version(conn, SCHEMA_VERSION, |tx| {
         if is_before_34 {
@@ -173,29 +196,124 @@ fn migrate(conn: &Connection, stored: &StoredVersion) -> Result<(), TreeError> {
             count_below_for_33(tx)?;
         }
         if is_before_35 {
-            let columns: String = COLUMNS_OF_35.iter().map(|(table, column)| format!("ALTER TABLE {table} ADD COLUMN {column};")).collect();
-            tx.execute_batch(&columns)?;
+            add_columns(tx, &COLUMNS_OF_35)?;
         }
-        if is_before_36 {
-            let_files_hold_items_for_36(tx)?;
-        }
-        Ok(tx.execute_batch(&listed_folders_schema())?)
+        bring_to_fork(tx)
     })
 }
 
-/// Version 36's step in the store behind `tx`: the index of web links, and the triggers of a
-/// row's parents, which let the cloud have items below a file. A OneNote notebook's directory
-/// keeps its version in the cloud and is one the folder cannot show (`skipped:unsupported`)
-/// until the full listing asked for here says it is a file; so the removal of a directory that
-/// holds it is sent no sooner than the folder showed it.
+/// Adds the columns `columns`, each to its table.
+fn add_columns(tx: &Connection, columns: &[(&str, &str)]) -> Result<(), TreeError> {
+    let batch: String = columns.iter().map(|(table, column)| format!("ALTER TABLE {table} ADD COLUMN {column};")).collect();
+    Ok(tx.execute_batch(&batch)?)
+}
+
+/// What the store behind `tx` lacks of version 36 ([`bring_to_36`]), and the table `listed_folders`:
+/// each told by whether its table is there.
+fn bring_to_fork(tx: &Connection) -> Result<(), TreeError> {
+    if !has_table(tx, "cloud_file_systems")? {
+        bring_to_36(tx)?;
+    }
+    if !has_table(tx, "listed_folders")? {
+        tx.execute_batch(&listed_folders_schema())?;
+    }
+    Ok(())
+}
+
+/// Version 36's step in the store behind `tx`: what the shared folders ([`add_cloud_file_systems_for_36`])
+/// and the OneNote notebooks ([`let_files_hold_items_for_36`]) need, and in a OneDrive store,
+/// which alone has either, the drive ids as they are spelled now and the full listing that names
+/// every shortcut with its target and every notebook as a file.
+fn bring_to_36(tx: &Connection) -> Result<(), TreeError> {
+    let is_onedrive = meta::name_rule(tx)? != NameRule::NotUnique;
+    if is_onedrive {
+        give_drive_ids_their_zero_for_36(tx)?;
+    }
+    add_cloud_file_systems_for_36(tx)?;
+    let_files_hold_items_for_36(tx)?;
+    if is_onedrive {
+        ask_full_listing(tx, FullListingCause::MissingCloudFacts)?;
+    }
+    Ok(())
+}
+
+/// The cloud file system of every row and its index, the table of the file systems with what
+/// `meta` kept of the account's own, the trigger that keeps the row one is shown at, the column of
+/// a confirmed removal, and the pins by the drive of their binding's row: part of version 36's
+/// step.
+fn add_cloud_file_systems_for_36(tx: &Connection) -> Result<(), TreeError> {
+    add_columns(tx, &COLUMNS_OF_36)?;
+    let kept = |key: &str| format!("(SELECT value FROM meta WHERE key = '{key}')");
+    let is_under_way = format!("{} IS NOT NULL", kept("listing_under_way"));
+    Ok(tx.execute_batch(&format!(
+        "DROP INDEX items_seen_in_full_listing;
+         {CLOUD_FILE_SYSTEM_INDEX}
+         {cloud_file_systems}
+         DROP TRIGGER items_parent_kept;
+         {parent_kept}
+         UPDATE cloud_file_systems SET
+             drive_id = COALESCE((SELECT cloud_drive_id FROM items WHERE local_item_id = {root}), {drive}),
+             folder_id = (SELECT cloud_item_id FROM items WHERE local_item_id = {root}),
+             change_cursor = {change_cursor},
+             listing_id = CAST({listing} AS INTEGER),
+             is_listing_full = CASE WHEN {is_under_way} THEN {full_listing} IS NOT NULL END,
+             listing_began_at_count = CASE WHEN {is_under_way} THEN COALESCE(CAST({began_at_count} AS INTEGER), 0) END,
+             listing_next_page = CASE WHEN {is_under_way} THEN {next_page} END,
+             full_listing_requested = {requested};
+         DELETE FROM meta WHERE key IN ({moved_keys});
+         ALTER TABLE pins RENAME TO pins_of_35;
+         {PINS_TABLE}
+         INSERT INTO pins (drive_id, id, is_kept) SELECT items.cloud_drive_id, pins_of_35.id, pins_of_35.is_kept FROM pins_of_35 JOIN items ON items.cloud_item_id = pins_of_35.id;
+         DROP TABLE pins_of_35;",
+        cloud_file_systems = cloud_file_systems_schema(),
+        parent_kept = parent_kept_trigger(),
+        root = LocalItemId::ROOT,
+        drive = kept("drive_id"),
+        change_cursor = kept("change_cursor"),
+        listing = kept("listing_under_way"),
+        full_listing = kept("full_listing_under_way"),
+        began_at_count = kept("listing_began_at_count"),
+        next_page = kept("listing_next_page"),
+        requested = kept("full_listing_requested"),
+        moved_keys = META_KEYS_BEFORE_36.map(|key| format!("'{key}'")).join(", "),
+    ))?)
+}
+
+/// The index of web links, and the triggers of a row's parents, which let the cloud have items
+/// below a file: part of version 36's step. A OneNote notebook's directory keeps its version in
+/// the cloud and is one the folder cannot show (`skipped:unsupported`) until the full listing
+/// says it is a file; so the removal of a directory that holds it is sent no sooner than the
+/// folder showed it.
 fn let_files_hold_items_for_36(tx: &Connection) -> Result<(), TreeError> {
     let drops: String = PARENT_TRIGGERS.iter().map(|trigger| format!("DROP TRIGGER {trigger};")).collect();
-    tx.execute_batch(&format!("{drops} {} {}", parent_triggers(), web_links_index()))?;
+    tx.execute_batch(&format!("{drops} DROP INDEX IF EXISTS items_web_links; {} {}", parent_triggers(), web_links_index()))?;
     let unsupported = encode_placement(Placement::Skipped(SkipReason::Unsupported));
-    let notebooks = tx.execute(&format!("UPDATE items INDEXED BY items_not_placed SET placement = ?1 WHERE {NOT_PLACED} AND placement = 'skipped:onenote'"), [unsupported])?;
-    if notebooks > 0 {
-        ask_full_listing(tx, FullListingCause::NotebooksAsDirectories)?;
+    tx.execute(&format!("UPDATE items INDEXED BY items_not_placed SET placement = ?1 WHERE {NOT_PLACED} AND placement = 'skipped:onenote'"), [unsupported])?;
+    Ok(())
+}
+
+/// The columns a store before 36 names a drive in, each by its table.
+const DRIVE_COLUMNS_BEFORE_36: [(&str, &str); 5] = [
+    ("items", "cloud_drive_id"),
+    ("request_records", "cloud_drive_id"),
+    ("request_records", "parent_drive_id"),
+    ("step_memory", "mismatched_drive_id"),
+    ("mismatched_item_removals", "cloud_drive_id"),
+];
+
+/// Gives a personal drive's id of 15 hexadecimal digits, as Graph gave it with its leading zero
+/// dropped, that zero, in each of [`DRIVE_COLUMNS_BEFORE_36`] the OneDrive store behind `tx` has
+/// and in `meta`: `DriveId::new` spells it so from 36 on. Part of version 36's step, before its
+/// tables take an id from there.
+fn give_drive_ids_their_zero_for_36(tx: &Connection) -> Result<(), TreeError> {
+    const DROPPED_ZERO: &str = "length({c}) = 15 AND {c} NOT GLOB '*[^0-9a-fA-F]*'";
+    for (table, column) in DRIVE_COLUMNS_BEFORE_36 {
+        let has: bool = tx.query_row("SELECT EXISTS (SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)", [table, column], |row| row.get(0))?;
+        if has {
+            tx.execute(&format!("UPDATE {table} SET {column} = '0' || lower({column}) WHERE {}", DROPPED_ZERO.replace("{c}", column)), [])?;
+        }
     }
+    tx.execute(&format!("UPDATE meta SET value = '0' || lower(value) WHERE key = 'drive_id' AND {}", DROPPED_ZERO.replace("{c}", "value")), [])?;
     Ok(())
 }
 

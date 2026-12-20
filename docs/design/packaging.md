@@ -557,8 +557,9 @@ file system is not there during the move keeps its old marks, and the daemon ref
 
 - **The script's tests,** `tests/move-from-konedrive/run.sh`: a test for each case of each step,
   each on a home of its own, with GNOME Keyring on a session bus of the tests' own; the programs
-  that would reach out of the home are stand-ins. `tests.yml` runs them on the runner, whose
-  `/bin/sh` is dash.
+  that would reach out of the home are stand-ins. `wallet_relay.py` there, which the upgrade
+  check below uses too, keeps GNOME Keyring from losing a caller's first call, a bug of its own.
+  `tests.yml` runs them on the runner, whose `/bin/sh` is dash.
 - **`scripts/check-packages.sh --upgrade`,** in the release for apt, dnf and zypper (§4):
   KOneDrive 0.3.x from its release page, a user whose home is as KOneDrive leaves it, with its
   daemon running, the 0.4.0 release notes' commands, and then nothing of KOneDrive's names left in

@@ -35,6 +35,23 @@ fn a_failed_read_is_the_cloud_error_of_its_answer() {
 }
 
 #[test]
+fn a_failed_read_of_a_shared_folder_says_its_right_and_a_feed_the_drive_has_not() {
+    let not_supported = Detail::answered("not supported", Status::new(400), "notSupported");
+    let table = [
+        (DriveError::Failed(answered(403)), CloudError::Forbidden),
+        (DriveError::Transient(answered(501)), CloudError::Unsupported),
+        (DriveError::Failed(not_supported), CloudError::Unsupported),
+        (DriveError::NotFound, CloudError::NotFound),
+        (DriveError::Failed(answered(400)), CloudError::Failed("Graph returned 400".into())),
+        (DriveError::Transient(answered(503)), CloudError::Transient("Graph returned 503".into())),
+    ];
+    for (error, expected) in table {
+        let shown = format!("{error:?}");
+        assert_eq!(folder_read_error(error), expected, "{shown}");
+    }
+}
+
+#[test]
 fn a_failed_write_is_the_cloud_error_of_its_answer() {
     let wait = Some(Duration::from_secs(7));
     let table = [

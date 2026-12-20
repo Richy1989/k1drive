@@ -73,6 +73,10 @@ pub(crate) enum StepRefusal {
     /// `CloudError::NoSpace`: no space for this content. `free_space` is what the quota read after
     /// it said, when it could be read: with space left, the file alone is too big.
     NoSpace { free_space: Option<u64> },
+    /// `CloudError::NoSpace` of a request into another drive than the account's: a folder shared
+    /// with the account, whose owner's drive is full. Tried again with the growing wait; the
+    /// account's `CloudSpace` is not told, and the owner's quota is not read.
+    OwnerFull,
     /// `CloudError::Throttled`: all sending waits, until the time the cloud named or one chosen.
     Throttled { retry_after: Option<Duration> },
     /// `CloudError::Locked`: the item is locked in the cloud. Tried again later.
@@ -141,14 +145,53 @@ pub(crate) enum StepFailure {
     RunnerPanicked { detail: String },
 }
 
-/// One thing a step did, as the activity log says it.
+/// One thing a step did, with what the activity log says of it
+/// (`step_settlement::make_activity_row`). Every path is relative to the folder's root, as
+/// the rows said it when the step was committed.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct StepEvent {
-    pub(crate) kind: ActivityKind,
-    /// Relative to the folder's root, as the rows said it when the step was committed.
-    pub(crate) path: PathBuf,
-    /// For a move: where it was.
-    pub(crate) former_path: Option<PathBuf>,
+pub(crate) enum StepEvent {
+    /// An item of the cloud is shown here.
+    Added { path: PathBuf },
+    /// A file here takes the content the cloud has.
+    Updated { path: PathBuf },
+    /// An item the cloud removed is shown here no more.
+    Removed { path: PathBuf },
+    /// An item was moved here as in the cloud; `former_path` is where it was.
+    Moved { path: PathBuf, former_path: PathBuf },
+    /// An item of this computer gave its name up to the cloud's: `path` is where it was,
+    /// `kept_copy` where it is now.
+    Conflict { path: PathBuf, kept_copy: PathBuf },
+    /// A move made here was taken back (`FolderStep::TakeMoveBack`): `path` is where the
+    /// item is again.
+    MoveTakenBack { path: PathBuf },
+    /// The content of a file kept on this device was downloaded, `size` bytes.
+    Downloaded { path: PathBuf, size: u64 },
+    /// The content of a file was sent to the cloud, `size` bytes.
+    FileUploaded { path: PathBuf, size: u64 },
+    /// A directory made here was made in the cloud.
+    DirectoryUploaded { path: PathBuf },
+    /// A move made here was sent to the cloud; `former_path` is where the item was.
+    CloudMoved { path: PathBuf, former_path: Option<PathBuf> },
+    /// A removal made here was sent to the cloud.
+    CloudDeleted { path: PathBuf },
+}
+
+impl StepEvent {
+    /// The kind the activity log has it under.
+    pub(crate) fn kind(&self) -> ActivityKind {
+        match self {
+            StepEvent::Added { .. } => ActivityKind::Added,
+            StepEvent::Updated { .. } => ActivityKind::Updated,
+            StepEvent::Removed { .. } => ActivityKind::Removed,
+            StepEvent::Moved { .. } => ActivityKind::Moved,
+            StepEvent::Conflict { .. } => ActivityKind::Conflict,
+            StepEvent::MoveTakenBack { .. } => ActivityKind::Restored,
+            StepEvent::Downloaded { .. } => ActivityKind::Downloaded,
+            StepEvent::FileUploaded { .. } | StepEvent::DirectoryUploaded { .. } => ActivityKind::Uploaded,
+            StepEvent::CloudMoved { .. } => ActivityKind::CloudMoved,
+            StepEvent::CloudDeleted { .. } => ActivityKind::CloudDeleted,
+        }
+    }
 }
 
 /// Why a part of a step did not get to its end, when it is one of the two that are no

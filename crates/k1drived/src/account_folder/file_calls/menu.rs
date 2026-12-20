@@ -196,8 +196,8 @@ pub fn decide(paths: &[String], parts: &[(Vec<usize>, Part)], account_folder: Op
             menu.open_online_path = only.clone();
         }
         // The cloud keeps revisions of files alone, once it has them, and none of a web link,
-        // which is no file of its own; Google Drive's are not shown yet
-        // (`docs/design/google-drive.md` §14, decision 6).
+        // which is no file of its own; Google Drive's are not shown
+        // (`docs/design/google-drive.md` §3).
         menu.revision_history = match taken.as_slice() {
             [(_, item)] if item.is_dir || item.is_web_link || menu.service != Some(CloudService::OneDrive) => Offer::Hidden,
             [_] => Offer::Enabled,

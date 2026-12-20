@@ -279,7 +279,7 @@ private Q_SLOTS:
     void iconNamesExistInBreeze()
     {
         QFETCH(QString, theme);
-        const QStringList names{QString::fromLatin1(AlwaysKeepIcon), QString::fromLatin1(FreeUpSpaceIcon)};
+        const QStringList names{QString::fromLatin1(AlwaysKeepIcon), QString::fromLatin1(FreeUpSpaceIcon), QStringLiteral("emblem-shared"), QStringLiteral("emblem-readonly")};
         // The installed themes (XDG_DATA_DIRS/icons), not the copy of Breeze
         // some KDE libraries compile in under :/icons.
         QIcon::setThemeSearchPaths(QStandardPaths::locateAll(QStandardPaths::GenericDataLocation, QStringLiteral("icons"), QStandardPaths::LocateDirectory));
@@ -362,6 +362,33 @@ private Q_SLOTS:
         QVERIFY(testsupport::pin(tree.path(QStringLiteral("OneDrive/doc.bin"))));
         OverlayEngine engine;
         QCOMPARE(engine.overlays(url(tree.path(QStringLiteral("OneDrive/doc.bin")))), Syncing);
+    }
+
+    /// A folder shared with the account draws the theme's shared emblem beside its state, and
+    /// the read-only one too while it is shared to view only; the access read later is
+    /// followed live. A file never draws them.
+    void sharedFolderDrawsTheSharedEmblemAndTheReadOnlyOneForViewOnly()
+    {
+        Tree tree;
+        QVERIFY(tree.root(QStringLiteral("OneDrive")));
+        QVERIFY(tree.dir(QStringLiteral("OneDrive/Trips")));
+        QVERIFY(tree.file(QStringLiteral("OneDrive/doc.bin"), "hydrated"));
+        const QString trips = tree.path(QStringLiteral("OneDrive/Trips"));
+        const QString doc = tree.path(QStringLiteral("OneDrive/doc.bin"));
+        QVERIFY(setAttribute(trips, SharedAttribute, QByteArrayLiteral("unknown")));
+        QVERIFY(setAttribute(doc, SharedAttribute, QByteArrayLiteral("read")));
+        const QStringList shared{QStringLiteral("emblem-shared")};
+        const QStringList viewOnly{QStringLiteral("emblem-shared"), QStringLiteral("emblem-readonly")};
+        OverlayEngine engine;
+        QCOMPARE(engine.overlays(url(trips)), shared);
+        QCOMPARE(engine.overlays(url(doc)), CheckOutline);
+
+        QSignalSpy changed(&engine, &OverlayEngine::overlaysChanged);
+        QVERIFY(setAttribute(trips, SharedAttribute, QByteArrayLiteral("read")));
+        QTRY_COMPARE(changedOverlaysFor(changed, url(trips)), viewOnly);
+        changed.clear();
+        QVERIFY(setAttribute(trips, SharedAttribute, QByteArrayLiteral("write")));
+        QTRY_COMPARE(changedOverlaysFor(changed, url(trips)), shared);
     }
 };
 

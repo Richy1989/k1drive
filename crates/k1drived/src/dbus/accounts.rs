@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use zbus::object_server::SignalEmitter;
-use zbus::zvariant::{ObjectPath, OwnedObjectPath};
+use zbus::{ObjectPath, OwnedObjectPath};
 use zbus::{interface, Connection};
 
 use crate::conditions::running::HoldSettings;

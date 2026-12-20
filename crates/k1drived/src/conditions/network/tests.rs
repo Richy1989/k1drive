@@ -28,9 +28,7 @@ async fn coming_back_online_asks_for_a_cycle_once() {
     let server = bus
         .builder()
         .name("org.freedesktop.NetworkManager")
-        .unwrap()
         .serve_at("/org/freedesktop/NetworkManager", FakeNetworkManager { state: 20 })
-        .unwrap()
         .build()
         .await
         .unwrap();
@@ -60,7 +58,7 @@ async fn coming_back_online_asks_for_a_cycle_once() {
 async fn told_of(first: u32, states: &[u32], leaves: bool) -> Vec<bool> {
     let bus = TestBus::start();
     let path = "/org/freedesktop/NetworkManager";
-    let server = bus.builder().name("org.freedesktop.NetworkManager").unwrap().serve_at(path, FakeNetworkManager { state: first }).unwrap().build().await.unwrap();
+    let server = bus.builder().name("org.freedesktop.NetworkManager").serve_at(path, FakeNetworkManager { state: first }).build().await.unwrap();
     let client = bus.connect().await;
     let told = Arc::new(std::sync::Mutex::new(Vec::new()));
     let kept = Arc::clone(&told);

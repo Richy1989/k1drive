@@ -21,7 +21,7 @@ use k1drived::config::Paths;
 use serde_json::json;
 use wiremock::matchers::{body_string_contains, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
-use zbus::zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 /// What a `SignInFinished` said: the sign-in's number, the outcome, the message, the account.
 type Finished = (u32, String, String, String);
@@ -97,7 +97,6 @@ impl Setup {
     async fn account(&self, path: &str) -> AccountProxy<'static> {
         AccountProxy::builder(&self.client)
             .path(path.to_owned())
-            .unwrap()
             .cache_properties(zbus::proxy::CacheProperties::No)
             .build()
             .await
@@ -154,7 +153,7 @@ fn id_of(path: &str) -> k1drived::config::AccountId {
 async fn a_sign_in_that_succeeds_makes_the_account_under_its_email() {
     let mut s = setup(Duration::from_secs(10)).await;
     // Everything `Accounts` says, in the order it is said.
-    let rule = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).path(ACCOUNTS_PATH).unwrap().build();
+    let rule = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).path(ACCOUNTS_PATH).build().unwrap();
     let mut said = zbus::MessageStream::for_match_rule(rule, &s.client, None).await.unwrap();
     let (sign_in, url) = s.manager.sign_in("", "", "read-only").await.unwrap();
     assert!(url.contains("prompt=select_account"), "Microsoft's account picker: {url}");
@@ -177,7 +176,7 @@ async fn a_sign_in_that_succeeds_makes_the_account_under_its_email() {
         match message.header().member().map(|member| member.as_str().to_owned()).as_deref() {
             Some("SignInFinished") => break,
             Some("PropertiesChanged") => {
-                let (_, changed, _): (String, std::collections::HashMap<String, zbus::zvariant::OwnedValue>, Vec<String>) = message.body().deserialize().unwrap();
+                let (_, changed, _): (String, std::collections::HashMap<String, zbus::OwnedVariant>, Vec<String>) = message.body().deserialize().unwrap();
                 is_listed_first |= changed.contains_key("List");
             }
             _ => {}
@@ -411,7 +410,7 @@ async fn a_sign_in_with_an_own_registration_makes_an_account_that_keeps_it() {
     let written = std::fs::read_to_string(Paths::in_dir(s.dir.path()).config_file).unwrap();
     assert!(written.contains(&format!("client_id = \"{CLIENT_ID}\"")) && written.contains("tenant = \"contoso.onmicrosoft.com\""), "{written}");
     assert_eq!(entry.app_registration().own_client_id(), CLIENT_ID);
-    let proxy = AccountProxy::builder(&s.client).path(account).unwrap().build().await.unwrap();
+    let proxy = AccountProxy::builder(&s.client).path(account).build().await.unwrap();
     assert_eq!(proxy.client_id().await.unwrap(), CLIENT_ID);
     assert_eq!(proxy.tenant().await.unwrap(), "contoso.onmicrosoft.com");
 }
@@ -426,20 +425,11 @@ async fn sign_in_refuses_what_is_not_a_registration() {
         (CLIENT_ID, "a/b", k1drived::config::INVALID_TENANT),
         ("", "consumers", k1drived::config::TENANT_WITHOUT_CLIENT_ID),
     ] {
-        match s.manager.sign_in(client_id, tenant, "read-only").await {
-            Err(zbus::Error::MethodError(name, Some(message), _)) => {
-                assert_eq!((name.as_str(), message.as_str()), ("org.freedesktop.DBus.Error.InvalidArgs", said));
-            }
-            other => panic!("{client_id:?} {tenant:?}: {other:?}"),
-        }
+        let refused = s.manager.sign_in(client_id, tenant, "read-only").await.unwrap_err();
+        assert_eq!(name_and_message(&refused), (Some(INVALID_ARGS.to_owned()), Some(said)), "{client_id:?} {tenant:?}: {refused:?}");
     }
-    match s.manager.sign_in("", "", "two-way").await {
-        Err(zbus::Error::MethodError(name, Some(message), _)) => {
-            assert_eq!(name.as_str(), "org.freedesktop.DBus.Error.InvalidArgs");
-            assert_eq!(message, "\"two-way\" is not a mode: read-only or read-write");
-        }
-        other => panic!("a mode that is none: {other:?}"),
-    }
+    let refused = s.manager.sign_in("", "", "two-way").await.unwrap_err();
+    assert_eq!(name_and_message(&refused), (Some(INVALID_ARGS.to_owned()), Some("\"two-way\" is not a mode: read-only or read-write")), "a mode that is none: {refused:?}");
     s.no_more_finished().await;
     s.there_are(0).await;
 }
@@ -593,6 +583,12 @@ async fn a_device_code_microsoft_does_not_give_is_refused() {
 /// The client ID of the tests' OAuth client of Google's.
 const GOOGLE_CLIENT: &str = "1-a.apps.googleusercontent.com";
 
+/// The secret of [`GOOGLE_CLIENT`], and the one it is changed to. The test looks for it where it
+/// must not be, in an address with random base64url strings among others: it is long enough not to
+/// come up there by chance, and has only characters an address keeps as they are.
+const GOOGLE_CLIENT_SECRET: &str = "first-google-client-secret";
+const SECOND_GOOGLE_CLIENT_SECRET: &str = "second-google-client-secret";
+
 /// Google played by the same wiremock: `code` exchanged with the client secret `secret`
 /// gives the refresh token `refresh_token` of `ann@gmail.com`, whose My Drive is `0AGroot`.
 async fn mock_google(server: &MockServer, code: &str, secret: &str, refresh_token: &str) {
@@ -624,9 +620,15 @@ async fn mock_google(server: &MockServer, code: &str, secret: &str, refresh_toke
         .await;
 }
 
+/// The name and the message of the answer `error` is.
+fn name_and_message(error: &zbus::Error) -> (Option<String>, Option<&str>) {
+    (k1drive_dbus::error_name(error).map(|name| name.to_string()), k1drive_dbus::error_message(error))
+}
+
 /// Whether `error` is the bus's `name`, saying `words`.
 fn refused_as(error: &zbus::Error, name: &str, words: &str) -> bool {
-    matches!(error, zbus::Error::MethodError(error_name, Some(message), _) if error_name.as_str() == name && message.contains(words))
+    let (error_name, message) = name_and_message(error);
+    error_name.as_deref() == Some(name) && message.is_some_and(|message| message.contains(words))
 }
 
 const INVALID_ARGS: &str = "org.freedesktop.DBus.Error.InvalidArgs";
@@ -639,11 +641,11 @@ const INVALID_ARGS: &str = "org.freedesktop.DBus.Error.InvalidArgs";
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_google_drive_account_is_added_with_its_own_client_and_secret() {
     let mut s = setup(Duration::from_secs(10)).await;
-    mock_google(&s.server, "google-code", "S1", "GRT1").await;
+    mock_google(&s.server, "google-code", GOOGLE_CLIENT_SECRET, "GRT1").await;
     for (service, client_id, secret, words) in [
-        ("dropbox", GOOGLE_CLIENT, "S1", "no cloud service"),
-        ("onedrive", GOOGLE_CLIENT, "S1", "Accounts.SignIn"),
-        ("google-drive", CLIENT_ID, "S1", "invalid client ID"),
+        ("dropbox", GOOGLE_CLIENT, GOOGLE_CLIENT_SECRET, "no cloud service"),
+        ("onedrive", GOOGLE_CLIENT, GOOGLE_CLIENT_SECRET, "Accounts.SignIn"),
+        ("google-drive", CLIENT_ID, GOOGLE_CLIENT_SECRET, "invalid client ID"),
         ("google-drive", GOOGLE_CLIENT, " ", "client secret is empty"),
     ] {
         let refused = s.manager.sign_in_to_service(service, client_id, secret, "read-only").await.unwrap_err();
@@ -651,10 +653,10 @@ async fn a_google_drive_account_is_added_with_its_own_client_and_secret() {
     }
     s.no_more_finished().await;
 
-    let (sign_in, url) = s.manager.sign_in_to_service("google-drive", GOOGLE_CLIENT, "S1", "read-only").await.unwrap();
+    let (sign_in, url) = s.manager.sign_in_to_service("google-drive", GOOGLE_CLIENT, GOOGLE_CLIENT_SECRET, "read-only").await.unwrap();
     assert!(url.starts_with(&format!("{}/authorize?", s.server.uri())), "Google's address: {url}");
     assert!(url.contains("prompt=select_account") && url.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A"), "{url}");
-    assert!(!url.contains("S1"), "the secret is in no URL: {url}");
+    assert!(!url.contains(GOOGLE_CLIENT_SECRET), "the secret is in no URL: {url}");
     assert_eq!(scope_of(&url), "https://www.googleapis.com/auth/drive.readonly");
     assert_eq!(simulate_browser(&url, "code=google-code").await.status(), 200);
     let (ended, outcome, message, path) = s.next_finished().await;
@@ -665,13 +667,13 @@ async fn a_google_drive_account_is_added_with_its_own_client_and_secret() {
     assert_eq!(account.tenant().await.unwrap(), "");
     let config = s.config_text();
     assert!(config.contains("service = \"google-drive\"") && config.contains(&format!("client_id = \"{GOOGLE_CLIENT}\"")), "{config}");
-    assert!(!config.contains("S1") && !config.contains("tenant"), "{config}");
+    assert!(!config.contains(GOOGLE_CLIENT_SECRET) && !config.contains("tenant"), "{config}");
     let id = id_of(&path);
     let secrets = |s: &Setup| {
         let (token, secret) = (SecretId::AccountToken(id.clone()), SecretId::AccountClientSecret(id.clone()));
         (s.secret_store.current(&token), s.secret_store.current(&secret))
     };
-    assert_eq!(secrets(&s), (Some("GRT1".into()), Some("S1".into())));
+    assert_eq!(secrets(&s), (Some("GRT1".into()), Some(GOOGLE_CLIENT_SECRET.into())));
 
     // Microsoft's ways are refused, saying what to call.
     let refused = account.set_app_registration(CLIENT_ID, "").await.unwrap_err();
@@ -682,11 +684,11 @@ async fn a_google_drive_account_is_added_with_its_own_client_and_secret() {
     // The same client with another secret signs in again, and the secret is the new one. The
     // change's caller sees it by AppRegistrationChanges alone: ClientId stays.
     let changes_before = account.app_registration_changes().await.unwrap();
-    mock_google(&s.server, "google-code-2", "S2", "GRT2").await;
-    let url = account.set_app_registration_with_secret(GOOGLE_CLIENT, "S2").await.unwrap();
+    mock_google(&s.server, "google-code-2", SECOND_GOOGLE_CLIENT_SECRET, "GRT2").await;
+    let url = account.set_app_registration_with_secret(GOOGLE_CLIENT, SECOND_GOOGLE_CLIENT_SECRET).await.unwrap();
     assert!(!url.is_empty(), "the client it has, signed in with again");
     assert_eq!(simulate_browser(&url, "code=google-code-2").await.status(), 200);
-    eventually("the new secret", || async { secrets(&s) == (Some("GRT2".into()), Some("S2".into())) }).await;
+    eventually("the new secret", || async { secrets(&s) == (Some("GRT2".into()), Some(SECOND_GOOGLE_CLIENT_SECRET.into())) }).await;
     eventually("the change counted", || async { account.app_registration_changes().await.unwrap() == changes_before + 1 }).await;
     assert_eq!(account.client_id().await.unwrap(), GOOGLE_CLIENT);
 

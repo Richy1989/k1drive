@@ -65,6 +65,7 @@ use super::write_operation_thread::WriteOperationThread;
 use crate::sync_parts::published_plan::PublishedPlan;
 use crate::folder::root::SyncRoot;
 use crate::sync_parts::running_steps::RunningSteps;
+use crate::sync_parts::shared_folder_states::SharedFolderStates;
 use crate::sync_parts::sync_plan_wake::SyncPlanWake;
 use crate::content_source::source::{ContentSource, Share};
 use crate::local::SharedIgnore;
@@ -94,6 +95,8 @@ pub(crate) struct ItemMountSetup {
     pub(crate) ignore: SharedIgnore,
     /// Woken after every row a write operation writes.
     pub(crate) sync_plan_wake: Arc<SyncPlanWake>,
+    /// Which folders shared with the account take no change, and where a removal is noted.
+    pub(crate) shared_folder_states: Arc<SharedFolderStates>,
     /// Read for the sync mark and by `make`.
     pub(crate) running_steps: Arc<RunningSteps>,
     pub(crate) published_plan: Arc<PublishedPlan>,
@@ -222,7 +225,7 @@ impl ItemMount {
         let filesystem = KernelRequests::new(kernel_requests, Arc::clone(&self.backing_directory), Arc::clone(&self.access_mode_switch), Arc::clone(&interruptible_requests), runtime);
         let mut config = fuser::Config::default();
         let mut bytes = [0; 16];
-        getrandom::getrandom(&mut bytes).map_err(|error| std::io::Error::other(error.to_string()))?;
+        getrandom::fill(&mut bytes).map_err(|error| std::io::Error::other(error.to_string()))?;
         let session_id = u128::from_ne_bytes(bytes);
         config.mount_options = vec![fuser::MountOption::FSName(FuseConnection::source(session_id)), fuser::MountOption::Subtype("k1drive".into()), fuser::MountOption::NoSuid, fuser::MountOption::NoDev];
         config.n_threads = Some(SESSION_THREADS);

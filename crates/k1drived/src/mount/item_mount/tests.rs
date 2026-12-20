@@ -1,11 +1,12 @@
 //! The mount's build and its holder, over the fixture's folder: built, never served.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use k1drive_tree::{ItemPlace, LocalItemId, PlaceChangeRecord, TreeError};
+use k1drive_tree::{CloudFileSystemId, ItemPlace, LocalItemId, PlaceChangeRecord, TreeError};
 use tokio::sync::oneshot;
 
 use super::{ItemMount, ItemMountError};
@@ -64,7 +65,7 @@ fn the_check_at_start_runs_before_any_part_reads_the_rows() {
 
     let (mount, _kernel_requests) = build(&fixture);
 
-    assert_eq!(mount.start_check_findings().bound_by_mark_count, 1);
+    assert_eq!(mount.start_check_findings().bound_by_mark_in, BTreeSet::from([CloudFileSystemId::OWN]));
     // The first read of a part of the mount sees the row the check made.
     let rows = mount.parts_to_stop.read_connections.read(|reader| reader.list_children(LocalItemId::ROOT)).unwrap();
     let names: Vec<_> = rows.iter().filter_map(|row| row.local.as_ref().and_then(|local| local.place.as_ref())).map(|place| place.name.to_string_lossy().into_owned()).collect();

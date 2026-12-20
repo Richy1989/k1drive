@@ -100,14 +100,14 @@ fn the_files_are_written_only_where_and_when_they_must_be() {
 
 #[test]
 fn a_bookmarks_file_that_cannot_be_read_is_left_alone() {
-    use zbus::zvariant::{OwnedObjectPath, Value};
+    use zbus::{OwnedObjectPath, Variant};
     let dir = tempfile::tempdir().unwrap();
     let mut places = PlacesEntries::at(dir.path().join("user-places.xbel"), dir.path().join("gtk-3.0/bookmarks"), "folder-cloud");
     let mut list = AccountList::new(String::new(), "1", "c");
     list.service_available = true;
     let path = "/io/github/kartas39/K1Drive/Accounts/aaaaaaaaaaaa";
     let paths = vec![OwnedObjectPath::try_from(path).unwrap()];
-    list.apply_daemon(crate::daemon_connection::DaemonEvent::Fetched(Ok(crate::properties::testing::of([("List", Value::from(paths))]))));
+    list.apply_daemon(crate::daemon_connection::DaemonEvent::Fetched(Ok(crate::properties::testing::of([("List", Variant::from(paths))]))));
     let record = list.record_mut(path).unwrap();
     record.account_available = true;
     record.sync_available = true;

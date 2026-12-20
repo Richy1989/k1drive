@@ -72,6 +72,7 @@ pub(crate) fn find_step_name(step: &SyncStep) -> String {
         SyncStep::Cloud(CloudStep::SendMove { .. }) => "SendMove".to_owned(),
         SyncStep::Cloud(CloudStep::SendFileRemoval { .. }) => "SendFileRemoval".to_owned(),
         SyncStep::Cloud(CloudStep::SendDirectoryRemoval { .. }) => "SendDirectoryRemoval".to_owned(),
+        SyncStep::Cloud(CloudStep::SendShortcutRemoval { .. }) => "SendShortcutRemoval".to_owned(),
         SyncStep::Folder(step) => format!("{:?}", step.kind()),
         SyncStep::Row(step) => format!("{:?}", step.kind()),
     }

@@ -41,13 +41,14 @@ export struct AccountSummary {
 // The window as a whole: the page shown, the account shown, the app's version, the dialog open
 // over the page.
 export struct WindowData {
-    // signIn, status, issues, accountSettings or settings.
+    // signIn, status, issues, space, accountSettings or settings.
     page: string,
     // The K1Drive service answers.
     has-service: bool,
     // The pages that have something to show now.
     show-status: bool,
     show-issues: bool,
+    show-space: bool,
     show-account-settings: bool,
     // The account shown, at its place in the accounts; or none yet.
     has-current: bool,
@@ -100,7 +101,7 @@ export struct WindowData {
     registration-client-id: string,
     registration-tenant: string,
     // A part of the page to bring to the top, each time `section-request` changes: history,
-    // cantUpload, keptBothVersions or notInFolder.
+    // removedFromShared, cantUpload, keptBothVersions or notInFolder.
     section: string,
     section-request: int,
 }
@@ -193,6 +194,24 @@ export struct StatusData {
     nothing-found: string,
     search-text: string,
     folder-tooltip: string,
+}
+
+// A folder shared with the account, on Status: its name, whose it is and the access, and the
+// line of what keeps it from syncing (empty while it syncs).
+export struct SharedFolderRow {
+    name: string,
+    description: string,
+    line: string,
+}
+
+// What was removed here in a folder shared with the account and waits for the person's answer, on
+// Issues.
+export struct RemovedRow {
+    path: string,
+    name: string,
+    text: string,
+    // The first of the items, a line each, and how many more there are.
+    items: string,
 }
 
 // A reason one action fixes, on Issues.
@@ -311,6 +330,120 @@ export struct SignInData {
     adding: bool,
 }
 
+// One sector of the Space page's chart: its outline in the chart's 1000 × 1000 box, its colour,
+// what the line under the chart says of it, and whether a click on it opens a folder.
+export struct SpaceSector {
+    commands: string,
+    tint: color,
+    line: string,
+    opens: bool,
+}
+
+// A name written on a sector of the chart's first ring: its centre and its width, as shares of
+// the chart's side; and its size.
+export struct SpaceLabel {
+    x: float,
+    y: float,
+    width: float,
+    name: string,
+    size: string,
+}
+
+// A folder of the path above the chart, and how many names below the account's folder it is; -1
+// for the folders left out in the middle of a deep path, which open nothing.
+export struct SpaceCrumb {
+    name: string,
+    depth: int,
+}
+
+// A row of the Space page's table: the item, its icon's Fluent name, its name and figures, its
+// share of the folder in the cloud; a part of the quota that is not the folder's files is
+// dimmed; a folder opens on a double click.
+export struct SpaceRow {
+    item: int,
+    icon: string,
+    name: string,
+    cloud: string,
+    device: string,
+    cloud-files: string,
+    device-files: string,
+    share: float,
+    quota-part: bool,
+    opens: bool,
+}
+
+// The item picked on the Space page, or the folder shown, and what its buttons can do.
+export struct SpaceFacts {
+    icon: string,
+    title: string,
+    path: string,
+    kind: string,
+    cloud: string,
+    device: string,
+    cloud-files: string,
+    device-files: string,
+    // The four figures in one line.
+    line: string,
+    can-open: bool,
+    can-free-up: bool,
+    // It is the account's folder itself: freeing it up asks first.
+    whole-folder: bool,
+}
+
+// The context menu of an item on the Space page.
+export struct SpaceMenu {
+    // Another number than 0 and the one before: the menu is shown.
+    number: int,
+    // Always Keep on This Device is in it, and a pin holds for the item.
+    keep-offered: bool,
+    kept: bool,
+    free-up-offered: bool,
+    can-free-up: bool,
+    // It is the account's folder itself: freeing it up asks first.
+    whole-folder: bool,
+}
+
+// The Space page of the account shown: how it shows the folder, what it read, and the quota bar.
+export struct SpaceData {
+    // The table in place of the chart; sizes on this device in place of those in the cloud.
+    table: bool,
+    device: bool,
+    // Something was read; it is being read again; why the last reading failed.
+    read: bool,
+    reading: bool,
+    failure: string,
+    // The layout drawn: a new one is drawn anew.
+    layout: int,
+    centre-title: string,
+    centre-size: string,
+    can-go-up: bool,
+    // The item picked, and its row in the table, or -1.
+    picked: int,
+    picked-row: int,
+    // Why the rings have no folder shared with the account; empty when nothing is to be said.
+    shared-folders-note: string,
+    facts: SpaceFacts,
+    menu: SpaceMenu,
+    // What the last Free Up Space or Always Keep on This Device did.
+    note: string,
+    // The table's order: a column from the left, 0 to 4.
+    sort-column: int,
+    sort-descending: bool,
+    // The quota bar: each part's share of the quota, and its size; empty for a part not there.
+    has-quota: bool,
+    quota-text: string,
+    files-part: float,
+    recycle-bin-part: float,
+    other-services-part: float,
+    versions-part: float,
+    files-text: string,
+    recycle-bin-name: string,
+    recycle-bin-text: string,
+    other-services-text: string,
+    versions-text: string,
+    free-text: string,
+}
+
 // What the dialog of an app registration says of what is typed in it.
 export struct RegistrationCheck {
     client-id-problem: string,
@@ -326,13 +459,16 @@ export global Store {
 
     in property <StatusData> status;
     in property <[string]> waiting-lines;
+    in property <[SharedFolderRow]> shared-folders;
     in property <[HistoryRow]> history;
 
     in property <IssuesData> issues;
+    in property <[RemovedRow]> removals-to-confirm;
     in property <[ReasonRow]> one-action;
     in property <[PerFileRow]> per-file;
     in property <[ConflictRow]> conflicts;
     in property <[FileRow]> skipped;
+    in property <[FileRow]> unreadable-shared-folders;
 
     in property <AccountSettingsData> account-settings;
     in property <[string]> patterns;
@@ -408,6 +544,40 @@ export global Store {
     callback open-on-web();
     callback show-both(string, string);
     callback dismiss-conflict(string);
+    callback delete-removed(string);
+    callback restore-removed(string);
+
+    // Space.
+    in property <SpaceData> space;
+    in property <[SpaceSector]> space-sectors;
+    in property <[SpaceLabel]> space-labels;
+    in property <[SpaceCrumb]> space-crumbs;
+    in property <[SpaceRow]> space-rows;
+    callback space-show-table(bool);
+    callback space-show-device(bool);
+    callback space-sort-by(int);
+    // A click on a point of the chart, in its 1000 × 1000 box.
+    callback space-chart-clicked(int, int);
+    // What lies under a point of the chart, in its box: a sector's place, -2 for the centre, -1
+    // for nothing.
+    pure callback space-sector-at(int, int) -> int;
+    callback space-go-up();
+    callback space-open-crumb(int);
+    callback space-pick(int);
+    callback space-open-item(int);
+    // The keys in the table: the row under the one picked, the row over it, and opening it.
+    callback space-pick-next-row();
+    callback space-pick-previous-row();
+    callback space-open-picked();
+    callback space-show-in-file-manager();
+    callback space-free-up();
+    // A right click on a point of the chart, in its box, and on an item of the table.
+    callback space-ask-menu-at(int, int);
+    callback space-ask-menu(int);
+    // The entries of the menu shown.
+    callback space-menu-always-keep();
+    callback space-menu-free-up();
+    callback space-menu-show-in-file-manager();
 
     // Account Settings.
     callback refresh-account-info();

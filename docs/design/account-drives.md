@@ -2,8 +2,7 @@
 
 An account signs in once and reaches more than its own drive: folders other people share with it
 are in their owners' drives (#51), and an organization's SharePoint libraries are drives of their
-own (#70). This piece, #422, is the base both build on. It changes nothing a person sees in
-syncing; it gives the daemon:
+own (#70). For both the daemon has:
 
 1. a Graph client and a `CloudDrive` for any drive the account's token reaches, on the account's
    one sign-in, token, transfer pool and reachability (§2);
@@ -12,27 +11,25 @@ syncing; it gives the daemon:
 3. a consent of its own to the wider permission a work or school account needs to reach other
    people's files, asked only when the person asks for it (§4).
 
-Not here: where another drive's items are stored, listed and shown. #51 keeps a shared folder in
-the account's own folder and store; #70 gives each library a folder and a store of its own
-([cloud-services.md](cloud-services.md) §8.2).
+Where the items of a folder shared with the account are stored, listed and shown is in
+[shared-folders.md](shared-folders.md). Libraries are not synced (#70).
 
 ## 1. What Microsoft does
 
 - Graph reaches any drive by its id: `/drives/{drive-id}/items/{item-id}` and the other forms of
   `/me/drive/…` under `/drives/{drive-id}/…`
-  (<https://learn.microsoft.com/en-us/graph/api/resources/drive?view=graph-rest-1.0>). The
-  account's own drive stays `me/drive`, as today. A drive's `driveType` is `personal` (a personal
-  account's OneDrive), `business` (a work or school account's) or `documentLibrary` (a SharePoint
-  library).
+  (<https://learn.microsoft.com/en-us/graph/api/resources/drive?view=graph-rest-1.0>). The account's
+  own drive is `me/drive`. A drive's `driveType` is `personal` (a personal account's OneDrive),
+  `business` (a work or school account's) or `documentLibrary` (a SharePoint library).
 - Throttling is per app and user: a `429` or `503` with `Retry-After` on one drive's request holds
   the others too (<https://learn.microsoft.com/en-us/graph/throttling>). So every drive of the
-  account reports into one transfer pool (`k1drive-cloud`'s `transfer_pool`), which already halves
+  account reports into one transfer pool (`k1drive-cloud`'s `transfer_pool`), which halves
   and waits on a throttle of any request, and into one reachability.
 - **Permissions.** `Files.Read` and `Files.ReadWrite` reach the signed-in user's own files; for a
   personal account they "also grant access to files shared with the signed-in user". A work or
   school account reaches other people's files only with `Files.Read.All` or `Files.ReadWrite.All`
-  (<https://learn.microsoft.com/en-us/graph/permissions-reference>). Measured on a work tenant for
-  #70: without them, a library's drive, its files and its delta answer `403 accessDenied`, and the
+  (<https://learn.microsoft.com/en-us/graph/permissions-reference>). Measured on a work tenant:
+  without them, a library's drive, its files and its delta answer `403 accessDenied`, and the
   list of a site's drives answers `200` with an empty list (#70, 2026-12-18).
 - **Consent.** Graph marks those permissions "Admin consent required: No", but the tenant's
   consent policy decides. "Let Microsoft manage your consent settings"
@@ -49,7 +46,7 @@ the account's own folder and store; #70 gives each library a folder and a store 
 - A refresh asks for what was granted, never more (`writes.md` §2.1): the wider permission is had
   only through a sign-in that asks for it. A refresh that asks for less may still be answered with
   a token valid for all that was granted ([F66](../limitations/F66.md)).
-- Google Drive's scopes (`drive.readonly`, `drive`) already reach every file the person can open.
+- Google Drive's scopes (`drive.readonly`, `drive`) reach every file the person can open.
 
 ## 2. A drive by its id
 
@@ -59,13 +56,13 @@ the account's own folder and store; #70 gives each library a folder and a store 
 
 | Case | Path |
 |---|---|
-| `Own` | `me/drive`: the default, today's |
+| `Own` | `me/drive`: the default |
 | `ById(DriveId)` | `drives/{id}`, the id one path segment whatever it holds (a business id holds `!`) |
 
-`DriveClient` (`drive/mod.rs`) gains the field `address: DriveAddress`, `Own` from `new`, and
+`DriveClient` (`drive/mod.rs`) has the field `address: DriveAddress`, `Own` from `new`, and
 `with_drive(id: DriveId) -> DriveClient`, beside `with_pool` and `with_reachability`: the client
-at `ById(id)`, its `http`, `tokens`, `retry`, `pool` and `reachability` the same. Every path that
-says `me/drive` today is built from the address instead:
+at `ById(id)`, its `http`, `tokens`, `retry`, `pool` and `reachability` the same. Every path in a
+drive is built from the address:
 
 - `drive_id` (`?$select=id`), `quota` (`?$select=quota`), `delta`'s first page (`root/delta`),
   `root_item` (`root`);
@@ -74,45 +71,42 @@ says `me/drive` today is built from the address instead:
 - the notification socket's endpoint (`drive/socket.rs`, `root/subscriptions/socketIo`).
 
 Links Graph hands out (next pages, delta links, download and upload session addresses) are
-followed as they are, through `same_host` as today. `me` (who signed in) is the account's, never a
-drive's. A move's body names the new parent by its id alone, as today: it moves an item within its
-own drive.
+followed as they are, through `same_host`. `me` (who signed in) is the account's, never a
+drive's. A move's body names the new parent by its id alone: it moves an item within its own drive.
 
 **`OneDrive`** (`cloud_drive.rs`) of a `ById` client knows its drive from the start: `drive_id` is
 set when it is made, so `known_drive` makes no request. `read_drive_id` still asks Graph
 (`drives/{id}?$select=id`): that one request tells whether the token reaches the drive (a `403`
 is `CloudError::Failed`, as any read's refusal). `read_quota` is that drive's quota. Its capabilities are
-the own drive's. "The account's own" in the type's comment becomes "one drive the account's token
-reaches".
+the own drive's.
 
-**The kind of account.** `CloudIdentity` (`k1drive-cloud`'s `drive_account`) gains `kind:
+**The kind of account.** `CloudIdentity` (`k1drive-cloud`'s `drive_account`) has `kind:
 Option<AccountKind>`, `AccountKind` being `Personal` or `Organization` (a work or school
 account), where the service says it. OneDrive's `read_identity` asks `GET /me` and, once it answered,
 `GET me/drive?$select=driveType`, the account's own drive whatever the client's address (after it,
-not beside it: a `/me` that fails sends no other request, so a rejected token is renewed no more
-often than before):
+not beside it: a `/me` that fails sends no other request, so a rejected token is renewed once):
 `personal` is `Personal`, `business` `Organization`, any other word says nothing. Google Drive's
 says nothing: no scope of it needs a consent of its own.
 
 ### 2.2 The account's connection: `k1drived`'s `cloud_service`
 
-`DriveConnection` (`cloud_service.rs`) is what an account's drives are opened with. Today an enum of
-the service's client, it becomes a struct: the client (`ServiceClient`, the enum, `OneDrive` or
-`GoogleDrive`), the account's **one transfer pool and one reachability**. `connect` makes both with
-the client, so every drive opened from the connection, in every folder of the account, reports
-into them: a `429` from any of them holds them all, and Microsoft being out of reach is one state.
+`DriveConnection` (`cloud_service.rs`) is what an account's drives are opened with: the client
+(`ServiceClient`, an enum, `OneDrive` or `GoogleDrive`), the account's **one transfer pool and one
+reachability**. `connect` makes both with the client, so every drive opened from the connection, in
+every folder of the account, reports into them: a `429` from any of them holds them all, and
+Microsoft being out of reach is one state.
 
 | Operation | Answers |
 |---|---|
-| `open()` | the account's own drive, reporting into the pool and the reachability. It took them as arguments; the folder took its own |
-| `open_drive(id)` | `Option<Arc<dyn CloudDrive>>`: another drive the account's token reaches, into the same pool and reachability. `Some` for OneDrive (`OneDrive::new(client.with_drive(id))`), `None` for Google Drive, which opens no drive but its own until its shared drives are a piece of their own ([google-drive.md](google-drive.md) §8) |
-| `open_alone()` | as today: the own drive with a pool and a reachability of its own, for the account's own questions, where a throttle is answered at once |
-| `pool()`, `reachability()` | the account's, for what shows them and sets the pool's limits: the folder (`SyncService::new`), which set its own pool's observer and limits the same way |
+| `open()` | the account's own drive, reporting into the pool and the reachability |
+| `open_drive(id)` | `Option<Arc<dyn CloudDrive>>`: another drive the account's token reaches, into the same pool and reachability. `Some` for OneDrive (`OneDrive::new(client.with_drive(id))`), `None` for Google Drive, which opens no drive but its own ([google-drive.md](google-drive.md) §8) |
+| `open_alone()` | the own drive with a pool and a reachability of its own, for the account's own questions, where a throttle is answered at once |
+| `pool()`, `reachability()` | the account's, for what shows them and sets the pool's limits: the folder (`SyncService::new`) |
 
-The account (`AccountService`) makes its connection once, as today, and gives a clone to its
-folder; a clone shares the pool and the reachability. A connection made on a token alone (the
-sign-in's check of who signed in, `attempt::confirm`, `drive_of_token`) opens only `open_alone`
-drives: its pool and reachability are never asked for.
+The account (`AccountService`) makes its connection once, and gives a clone to its folder; a clone
+shares the pool and the reachability. A connection made on a token alone (the sign-in's check of who
+signed in, `attempt::confirm`, `drive_of_token`) opens only `open_alone` drives: its pool and
+reachability are never asked for.
 
 ## 3. The folder's drives
 
@@ -120,27 +114,26 @@ drives: its pool and reachability are never asked for.
 
 | | |
 |---|---|
-| State | the own drive (today's `drive`, `DriveConnection::open`); the drives opened since, by `DriveId`, behind a `Mutex`, shared by every clone |
+| State | the own drive (`DriveConnection::open`); the drives opened since, by `DriveId`, behind a `Mutex`, shared by every clone |
 | Changed by | `open(&DriveConnection, DriveId)` alone, which adds a drive; nothing is removed while the folder lives |
 | Answers | `own()`; `of(&DriveId)`: the drive opened for that id, else the own drive; `open`: opens it once (`DriveConnection::open_drive`) and answers it, `None` where the service opens no other drive; `is_opened(&DriveId)` |
 | Tested alone | `of` before and after `open`; a second `open` answers the same drive; Google's `open` is `None`. That a drive opened reports into the account's pool is `DriveConnection`'s test (a `429` from it narrows the pool the own drive takes its slots from) |
 
-It is made where the folder opens its drive today (`account_folder/mod.rs`), from the account's
-connection, and takes the place of `drive` in every part that names a cloud item. `CloudAccess`
-(`cloud_steps/mod.rs`) gains `drive_of(&CloudItemReference)`, `own_drive()` and `is_reached(&DriveId)`
-(the own drive's id, or a drive opened):
+It is made in `account_folder/mod.rs`, from the account's connection, and every part that names a
+cloud item has it. `CloudAccess` (`cloud_steps/mod.rs`) has `drive_of(&CloudItemReference)`,
+`own_drive()` and `is_reached(&DriveId)` (the own drive's id, or a drive opened):
 
 - **Item requests take `drives.of(&reference.drive_id)`**, where `reference` is the item's binding
   (the row's `CloudItemReference`, or the step's `ItemVersions` and `parent`): the cloud steps
   (`cloud_steps/`: `mod.rs`, `content_upload.rs`, `session_cancellations.rs`, `name_holders.rs`,
   `made_items.rs`, `lost_answers.rs`), `sync_plan_task/row_steps.rs` and `plan_input.rs`, the
-  content source (`content_source/cloud_source.rs`: `ContentSource` takes the item's reference
-  where it took its id), the file calls (`account_folder/file_calls/`: `mod.rs`,
-  `file_revisions.rs`) and thumbnails (`desktop/thumbs.rs`). About 40 calls. An upload goes to the
-  drive of its target: the new file's directory, or the item. A read of a lost answer goes to the
-  drive of what it reads (the directory a new item was made in, else the item), and what it finds
-  is referenced in that drive. `refuse_name`, `content_hasher` and `meets_precondition` are the
-  service's and are asked of the drive the item is in, where a step has one.
+  content source (`content_source/cloud_source.rs`: `ContentSource` takes the item's reference), the
+  file calls (`account_folder/file_calls/`: `mod.rs`, `file_revisions.rs`) and thumbnails
+  (`desktop/thumbs.rs`). An upload goes to the drive of its target: the new file's directory, or the
+  item. A read of a lost answer goes to the drive of what it reads (the directory a new item was
+  made in, else the item), and what it finds is referenced in that drive. `refuse_name`,
+  `content_hasher` and `meets_precondition` are the service's and are asked of the drive the item is
+  in, where a step has one.
 - **What is the own drive's keeps `drives.own()`**: the listing (`listing/listing_cycle.rs`,
   `listing/live.rs`, `listing/listing_poller.rs`), the drive's check at start
   (`sync_tasks/start_order.rs`), the quota (`quota_reader`, and the read after a refusal for space,
@@ -150,17 +143,16 @@ connection, and takes the place of `drive` in every part that names a cloud item
   (`plan_input::find_name_refusal`) and the hash of a local content (`row_steps.rs`).
   `cancel_upload` names a session by its whole address, which the client of any drive of the
   service cancels: the own drive's.
-- **A step about another drive.** `CloudAccess::check_drive` (`cloud_steps/mod.rs`) refuses today a
-  reference of another drive than the folder's. It accepts a reference of a drive `is_reached`,
-  and so do the upload's checks (`content_upload.rs`) and the clean-up of what an upload left
-  (`session_cancellations.rs`); `to_confirmed_item` (`cloud_steps/confirmed_item.rs`) keeps an
-  answer's reference in its own drive. A move whose item and new parent are of two drives is
-  refused (`AnswerUnreadable`, nothing sent): Graph moves nothing across drives.
+- **A step about another drive.** `CloudAccess::check_drive` (`cloud_steps/mod.rs`) accepts a
+  reference of a drive `is_reached` and refuses any other, and so do the upload's checks
+  (`content_upload.rs`) and the clean-up of what an upload left (`session_cancellations.rs`);
+  `to_confirmed_item` (`cloud_steps/confirmed_item.rs`) keeps an answer's reference in its own
+  drive. A move whose item and new parent are of two drives is refused (`AnswerUnreadable`, nothing
+  sent): Graph moves nothing across drives.
 
-**Nothing changes while no drive is opened**: `of` answers the own drive for every id, which is
-what every request reaches today, and the steps refuse what they refuse today. In this piece
-nothing calls `open` but tests, and it is `#[cfg(test)]` (`scripts/check-dead-code.sh`); #51
-opens a shared folder's drive, #70 opens a library's.
+While no drive is opened, `of` answers the own drive for every id, and the steps refuse any other
+drive's items. A shortcut's listing opens its target's drive
+([shared-folders.md](shared-folders.md) §3.4).
 
 ## 4. The consent to reach all files
 
@@ -182,7 +174,7 @@ account reach those with the scopes they have.
 
 ### 4.2 The scopes
 
-`AccessScopes` (`k1drive-oauth/src/access_scopes.rs`), a service's values, gains `all_files:
+`AccessScopes` (`k1drive-oauth/src/access_scopes.rs`), a service's values, has `all_files:
 Option<AllFilesScopes>`: `None` for a service whose scopes reach all files already (Google Drive).
 `AllFilesScopes` (same module) has the scope of each mode with the wider permission, and the
 reading of a granted scope:
@@ -196,11 +188,11 @@ reading of a granted scope:
 `for_grant(read_write, is_all_files_granted)` joins `for_mode(read_write)`: the mode's scope, or
 its all-files scope; a sign-in still asks `for_mode`'s. The two strings are written by one macro
 (`all_files_scope!`) that puts the permissions both modes ask beside the mode's `Files….All`, so
-adding `Sites.Read.All` there, as #70's measurements may ask, is one line. `is_granted` reads every
-`.All` permission of the mode's string from the grant, so a grant of before then lacks it, the
-refresh asks the mode's scope as before, and the person is asked the consent again.
+one for both is added in one place. `is_granted` reads every `.All` permission of the mode's string
+from the grant, so a grant from before one was added lacks it: the refresh then asks the mode's
+scope, and the person is asked the consent again.
 
-`grants_writes` and `is_read_only` already read the `.All` permissions.
+`grants_writes` and `is_read_only` read the `.All` permissions too.
 
 ### 4.3 The account: `AllFilesConsent`
 
@@ -230,15 +222,15 @@ after the switch to read-only of an account given it read-write: its refresh wou
   `AccountSnapshot::all_files_consent`.
   Only the account changes them.
 - **The scope a refresh asks** is `for_grant(mode == ReadWrite, consent == Given)`, set where the
-  mode's is set today (`update_with_mode`). A new account's sign-in, signing in again and the
-  switch to read-write ask the mode's scope, as today: the wider permission is asked only by its
+  mode's is set (`update_with_mode`). A new account's sign-in, signing in again and the
+  switch to read-write ask the mode's scope: the wider permission is asked only by its
   own consent (§4.4). Microsoft may answer them with it all the same (F66); it is then given.
 
 ### 4.4 Asking for it: `GrantRequest`
 
 The switch to read-write (`account/mode.rs`) is a sign-in pinned to the account that asks a wider
 grant, is taken only for the account's own drive, and changes nothing but `LastError` when it is
-refused. The consent is the same, with another scope and another commit, so the two become one:
+refused. The consent is the same, with another scope and another commit, so the two are one:
 
 **`GrantRequest`** (`k1drived/src/account/grant_request.rs`): `Writes`, `AllFiles`.
 
@@ -251,11 +243,11 @@ refused. The consent is the same, with another scope and another commit, so the 
 | Pinned to the account | yes (`Files.ReadWrite` asked) | yes (`authorize_url` pins the all-files scope too) |
 
 The sign-in, its generation and its cancel, the check that the token reaches the account's own
-drive, the refresh token stored and the token cached under the refresh lock move from `mode.rs`
-to `grant_request.rs` (`begin_grant_request`, `finish_…`, `commit_…`, `abort_…`), once for
-both. `ReadWriteFailure` becomes `GrantFailure`, and `AccountTrouble::ReadWrite` becomes
-`AccountTrouble::Grant { request, failure }`, its sentence by the request. The switch to read-only
-and the wish for it stay in `mode.rs`.
+drive, the refresh token stored and the token cached under the refresh lock are in
+`grant_request.rs` (`begin_grant_request`, `finish_…`, `commit_…`, `abort_…`), once for both. Why
+one failed is a `GrantFailure`, and the account's trouble `AccountTrouble::Grant { request,
+failure }`, its sentence by the request. The switch to read-only and the wish for it are in
+`mode.rs`.
 
 Why a consent did not go through, in `LastError`:
 
@@ -263,7 +255,7 @@ Why a consent did not go through, in `LastError`:
 |---|---|
 | Refused in the browser or on the device (`access_denied`, a code declined), or a token without it | "Microsoft did not give K1Drive access to files shared with you and your organization's libraries. If it said "Need admin approval", your organization's administrator must approve K1Drive first. Nothing changed: the account syncs as before." |
 | The browser or the code timed out: Microsoft's "Need admin approval" page goes no further, so this is what a person who met it sees | "Timed out waiting for the sign-in. If it said "Need admin approval", your organization's administrator must approve K1Drive first. Nothing changed: the account syncs as before." |
-| Another account signed in, the token not stored, `config.toml` unreadable, any other failure of the sign-in | as the switch to read-write says them, the tail "the account stays read-only." becoming "nothing changed: the account syncs as before." |
+| Another account signed in, the token not stored, `config.toml` unreadable, any other failure of the sign-in | as the switch to read-write says them, with the tail "nothing changed: the account syncs as before." in place of "the account stays read-only." |
 | A cancel | nothing, as for every sign-in |
 
 The browser's page says what any sign-in refused there says ("Access was denied in the browser.");
@@ -282,12 +274,12 @@ The account keeps syncing through all of it, with the token it has.
 - **`k1drivectl account consent [--device-code]`**, for the account `--account` names: begins the
   consent, prints the sign-in page's address and opens it as `account mode read-write` does, waits
   for `AllFilesConsent` to read `given` or for `LastError`, and says which: "Allowed: K1Drive
-  reaches the files shared with this account and its organization's libraries.", or the sentence
-  of §4.4 with exit status 1. Where none is needed it says so ("Already allowed: …" or "Nothing to
-  allow: …") and changes nothing, but `--device-code` on a Google Drive account, which has no
-  such sign-in, is refused before that, as `account mode … --device-code` is; refused, it says why ("cannot allow access to all files for
-  <account>: …", with `login` for one not signed in). It is an action; nothing new
-  is shown by `status` or `account list` (`desktop.md` §1: a view has no command).
+  reaches the files shared with this account and its organization's libraries.", or the sentence of
+  §4.4 with exit status 1. Where none is needed it says so ("Already allowed: …" or "Nothing to
+  allow: …") and changes nothing, but `--device-code` on a Google Drive account, which has no such
+  sign-in, is refused before that, as `account mode … --device-code` is. Refused, it says why
+  ("cannot allow access to all files for <account>: …", with `login` for one not signed in).
+  `status` and `account list` do not show the consent.
 - **The window**, Account Settings, the Account card: a row "Files shared with you" while the
   consent is `not-given` or `given`, never for one that needs none:
   - `given`: "K1Drive can reach files shared with you and your organization's libraries.";
@@ -299,16 +291,13 @@ The account keeps syncing through all of it, with the token it has.
   - refused: `LastError` at the top of the page, as for the switch to read-write, and the row
     stays `not-given`.
 
-  No visible item is removed.
-
 ## 5. Tests
 
 - **`k1drive-onedrive`, wiremock**: a `ById` client sends every request under `drives/{id}/`:
   quota, delta's first page, root, item, child, content, upload session, move, removal,
   thumbnails, versions, web page, the socket's endpoint; an id with `!` stays one segment; a
   `ById` drive makes no request to know its drive; its `read_drive_id`'s `403` is a refusal; the
-  identity's kind from each `driveType`. The own drive's tests stand unchanged. `DriveAddress`'s
-  path of each case, alone.
+  identity's kind from each `driveType`. `DriveAddress`'s path of each case, alone.
 - **`k1drive-oauth` and the services' `sign_in`**: each mode and grant asks its scope;
   `is_granted` of each spelling and each mode, `ReadWrite.All` never reading as `Read.All`.
 - **`k1drived`**:
@@ -316,43 +305,11 @@ The account keeps syncing through all of it, with the token it has.
     `Retry-After` from one holds the other's next request) and the reachability; `open_alone`
     shares neither;
   - `CloudDrives` per §3; a step about an opened drive is sent to it, one of an unopened other
-    drive refused as today, a move across drives refused;
+    drive refused, a move across drives refused;
   - `decide_all_files_consent` per case; the refresh's scope per mode and consent;
-  - `GrantRequest`: the read-write switch's tests stand, moved with it; `AllFiles` granted, not
-    granted, refused in the browser, cancelled, for another account, not needed; nothing in
-    `config.toml` changes;
+  - `GrantRequest`: the switch to read-write; `AllFiles` granted, not granted, refused in the
+    browser, cancelled, for another account, not needed; nothing in `config.toml` changes;
   - the account's kind read at a start and at a sign-in, and kept in `account.json`;
   - the bus's `AllFilesConsent` and the two methods.
 - **`k1drivectl`**: `account consent` and its sentences, against the test daemon.
 - **The window**: the account record's consent row per case, its waiting and its cancel.
-- Today's whole test suite, and the VM suite once at the end (`tests/fuse-probe/run.sh`, every
-  group but `kio_trash`): nothing of the own drive may change.
-
-## 6. Documents
-
-- This document; `docs/design/README.md` links it, and its words go to the glossary (drive
-  address, all-files consent).
-- `cloud-services.md`: §3.1 `read_identity`'s kind; §7 `DriveConnection` with the account's pool and
-  reachability; §8.2 what is built now, and what stays #70's (a folder and a store per library).
-- `accounts.md`: §2 the account's kind; §3.1 the connection; §10 the refresh's scope with the
-  consent, and the consent itself.
-- `writes.md` §2.1: the refresh asks the all-files scope where the grant has it.
-- `desktop.md`: `Account.AllFilesConsent`, `BeginAllFilesConsent…`, the Account Settings row.
-- `docs/command-line.md`, "Accounts": `account consent`.
-- `docs/user-guide.md`: where the access mode is explained, a paragraph: what the consent asks,
-  that an organization may require its administrator's approval, that personal accounts and Google
-  Drive need none of it.
-- No release-notes line: nothing changes in what syncs until #51 or #70 uses it, and their lines
-  name it.
-
-## 7. Size and order
-
-About 3,500 changed lines, half of them tests, in one branch and one pull request from main:
-
-1. This document.
-2. `k1drive-cloud` and `k1drive-onedrive`: `DriveAddress`, `with_drive`, the `ById` drive,
-   `AccountKind` from `driveType`, with their tests.
-3. `k1drived`: `DriveConnection` with the account's pool and reachability, `CloudDrives`, every
-   call site of §3.
-4. The scopes, `AllFilesConsent`, `GrantRequest`, the bus, `k1drivectl`, the window, the texts.
-5. The documents of §6; the whole checks; the VM suite once.

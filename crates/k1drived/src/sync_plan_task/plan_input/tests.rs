@@ -15,6 +15,7 @@ fn facts() -> DaemonFacts {
         left_by_start_up_check: BTreeSet::new(),
         local_step_tries: LocalStepTries::default(),
         is_pinned_files_reader_asked: true,
+        shared_folder_holds: BTreeMap::new(),
         settings: PlanSettings { computer_name: "here".into(), quiet_time: 0, items_read_at_once: 100 },
     }
 }

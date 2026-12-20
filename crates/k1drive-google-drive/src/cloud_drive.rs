@@ -312,9 +312,12 @@ impl CloudDrive for GoogleDrive {
     async fn read_quota(&self) -> Result<Quota, CloudError> {
         let quota = self.client.about().await.map_err(to_cloud_error)?.storage_quota;
         let used = quota.usage.unwrap_or(0);
+        let in_recycle_bin = quota.usage_in_drive_trash;
+        // Gmail and Google Photos: what the account uses beyond Drive.
+        let in_other_services = quota.usage_in_drive.map(|in_drive| used.saturating_sub(in_drive));
         Ok(match quota.limit {
-            Some(limit) => Quota { total: limit, used, remaining: Some(limit.saturating_sub(used)), state: QuotaState::NotSaid },
-            None => Quota { total: 0, used, remaining: None, state: QuotaState::Unlimited },
+            Some(limit) => Quota { total: limit, used, remaining: Some(limit.saturating_sub(used)), state: QuotaState::NotSaid, in_recycle_bin, in_other_services },
+            None => Quota { total: 0, used, remaining: None, state: QuotaState::Unlimited, in_recycle_bin, in_other_services },
         })
     }
 

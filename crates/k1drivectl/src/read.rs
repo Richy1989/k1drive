@@ -6,7 +6,7 @@ use k1drive_text::CloudService;
 use k1drivectl::text::accounts::AccountRow;
 use k1drivectl::text::status::{AccountStatus, FolderStatus, LocalScan};
 use k1drivectl::text::transfers::{QueueTotals, TransferSummary};
-use zbus::zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 use crate::daemon::Daemon;
 
@@ -130,6 +130,7 @@ pub(crate) async fn folder_status(daemon: &Daemon, path: &OwnedObjectPath) -> zb
         scan,
         pending: both(queue.pending_count(), queue.pending_bytes()).await?,
         blocked: said(queue.blocked_count()).await?,
+        removals_to_confirm: said(queue.removals_to_confirm()).await?,
         quota_full: said(queue.quota_full()).await?,
         quota_waiting: said(queue.quota_waiting_count()).await?,
         quota_waiting_bytes: said(queue.quota_waiting_bytes()).await?,

@@ -1,4 +1,4 @@
-//! Google's guards, each shown to refuse (`docs/design/google-drive.md` §9.4): against wiremock
+//! Google's guards, each shown to refuse (`docs/developing.md`): against wiremock
 //! standing in for the Drive API, and on the guard itself. Nothing here reaches Google.
 
 use clap::Parser;

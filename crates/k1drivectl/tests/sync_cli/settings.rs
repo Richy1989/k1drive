@@ -3,8 +3,9 @@ use super::*;
 // --- the upload queue on the bus: the upload queue on the command line -----
 
 /// `sync pause`, `sync resume`, `sync ignore`, `sync upload-queue` and `sync not-uploaded`,
-/// end to end through the binary on a OneDrive folder; and a
-/// duration that is none is a usage error (exit status 2).
+/// end to end through the binary on a OneDrive folder; a duration that is none is a usage error
+/// (exit status 2); and `sync delete-removed` and `sync restore-removed` of a folder that is not
+/// shared with the account are refused in words.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "mounts a filesystem: run in the VM"]
 async fn binary_pauses_resumes_and_keeps_the_ignore_list() {
@@ -57,6 +58,14 @@ async fn binary_pauses_resumes_and_keeps_the_ignore_list() {
 
     assert_eq!(out_text(&run(addr, &["sync", "upload-queue"])).trim(), "Uploading:    0 now, 0 B/s\nNothing is waiting to upload.");
     assert_eq!(out_text(&run(addr, &["sync", "not-uploaded"])).trim(), "Everything here is uploaded or waits to be.");
+
+    let docs = root.join("docs");
+    for answer in ["delete-removed", "restore-removed"] {
+        let refused = run(addr, &["sync", answer, docs.to_str().unwrap()]);
+        assert!(!refused.status.success(), "{refused:?}");
+        let said = err_text(&refused);
+        assert!(said.contains(&format!("{} is not a folder shared with you", docs.display())), "{said}");
+    }
 }
 
 /// `sync thumbnails` prints the setting without an argument and changes it with

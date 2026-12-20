@@ -117,12 +117,13 @@ use k1drive_dbus::TransferOutcome;
 use k1drive_cloud::CloudDrive;
 use k1drive_cloud::Quota as CloudQuota;
 use k1drive_cloud::transfer_pool::TransferPool;
-use k1drive_tree::{FolderStep, FullListingCause, LocalItemId, Reason, Store, SyncPlan, SyncStep, WaitReason};
+use k1drive_tree::{CloudFileSystemId, FolderStep, FullListingCause, LocalItemId, Reason, Store, SyncPlan, SyncStep, WaitReason};
 use tokio_util::sync::CancellationToken;
 
 use crate::sync_parts::published_plan::{decide_marks_changed, list_shown_blocked, ItemAnswer, PublishedPlan};
 use crate::sync_parts::running_steps::{RunningStep, RunningSteps, StepClass, WithdrawalCause};
 use crate::sync_parts::step_outcome::{StepFailure, StepObstacle, StepOutcome, StepRefusal};
+use crate::sync_parts::shared_folder_states::SharedFolderStates;
 use crate::sync_parts::sync_plan_wake::{SyncPlanWake, WakeCause};
 use crate::mount::StartCheckFindings;
 use crate::listing::listing_poller::ListingPollHandle;
@@ -169,6 +170,9 @@ use step_settlement::{CycleRequest, StepSettlement};
 pub(crate) struct SyncPlanTaskParts {
     pub(crate) store: Store,
     pub(crate) sync_plan_wake: Arc<SyncPlanWake>,
+    /// What holds back each shared folder (`SharedFolderStates::list_holds`); every access is
+    /// read again after a step refused `Forbidden`.
+    pub(crate) shared_folder_states: Arc<SharedFolderStates>,
     /// What runs the steps: the three runners behind one seam, or the tests' stand-in.
     pub(crate) step_runners: StepRunners,
     pub(crate) session_cancellations: SessionCancellations,
@@ -588,8 +592,8 @@ impl SyncPlanTask {
             self.note_first_filling(FirstFillingFact::ListingEnded).await;
             self.logged_since_listing_ended.store(0, Ordering::SeqCst);
             // A request the store still keeps has not begun: the listing that ended is not the one asked for.
-            match parts.store.read_items(|items| items.is_full_listing_requested()).await {
-                Ok(is_full_listing_requested) => crate::panic::lock(&self.plan_faults).note_listing_ended(is_full_listing_requested),
+            match parts.store.read_items(|items| items.list_full_listings_requested()).await {
+                Ok(requested) => crate::panic::lock(&self.plan_faults).note_listing_ended(&requested, &parts.shared_folder_states.list_holds()),
                 Err(error) => tracing::warn!("cannot read whether a full listing is asked for: {error}"),
             }
         }
@@ -728,14 +732,16 @@ impl SyncPlanTask {
     fn gather_daemon_facts(&self) -> DaemonFacts {
         let parts = &self.parts;
         // The running steps; the plan's reading adds the requests on record whose answer was never committed (`k1drive_tree::CallerFacts::items_with_running_step`, `ItemReader::list_request_records`), which no step runs for any more.
+        let now = (parts.clock)();
         DaemonFacts {
             items_with_running_step: parts.running_steps.list_items(),
             destinations_of_running_steps: parts.running_steps.list_destinations(),
             is_cloud_full: parts.cloud_space.is_full(),
-            now: (parts.clock)(),
+            now,
             left_by_start_up_check: parts.start_check.held_items.clone(),
             local_step_tries: crate::panic::lock(&self.local_step_tries).clone(),
             is_pinned_files_reader_asked: self.missing_pinned_files.is_reader_asked(),
+            shared_folder_holds: parts.shared_folder_states.list_holds(),
             settings: parts.settings.clone(),
         }
     }
@@ -986,7 +992,12 @@ impl SyncPlanTask {
                 parts.sending_holds.pass();
             }
         }
-        if settled.iter().any(|(_, settlement)| settlement.cycle == CycleRequest::Changes) {
+        // A folder shared with the account may have been made view-only: every access is read again, at the cycle asked here.
+        let is_forbidden = ended.iter().any(|(step, outcome)| matches!((step, outcome), (SyncStep::Cloud(_), StepOutcome::Refused(StepRefusal::Forbidden))));
+        if is_forbidden {
+            parts.shared_folder_states.ask_access_again();
+        }
+        if is_forbidden || settled.iter().any(|(_, settlement)| settlement.cycle == CycleRequest::Changes) {
             parts.poll.refresh();
         }
         // An upload `Transfers.Uploads` listed ends as its step does, under the path it was listed with last; one never listed ends unsaid.
@@ -1007,7 +1018,8 @@ impl SyncPlanTask {
     /// `PublishedPlan::publish`), the marks that turned with them
     /// (`published_plan::decide_marks_changed`, and the directories above the items shown
     /// blocked, `list_shown_blocked`, `find_directories_above_blocked`,
-    /// `PublishedPlan::publish_blocked_below`), the folder's counts
+    /// `PublishedPlan::publish_blocked_below`; and the directories of the shared folders whose
+    /// access changed, `SharedFolderStates::take_access_changes`), the folder's counts
     /// (`PlannedRound::item_counts`, of the plan's own reading), the pinned files still to
     /// download (`PinnedFilesReading::find_total`, of the same) and the note
     /// (`upload_queue::decide_queue_note`) on the bus, in ONE update of `state`; the faults
@@ -1030,6 +1042,8 @@ impl SyncPlanTask {
         }
         parts.published_plan.publish(answers);
         parts.published_plan.publish_unsent_not_to_send_count(round.unsent_not_to_send_count);
+        // A shared folder whose access changed: its directory's `user.k1drive.shared` with it. The listing that read it woke this round.
+        marks_changed.extend(find_directories_of(&parts.store, parts.shared_folder_states.take_access_changes()).await);
         if !marks_changed.is_empty() {
             (parts.marks_announcer)(marks_changed);
         }
@@ -1118,6 +1132,21 @@ async fn find_directories_above_blocked(store: &Store, blocked: Vec<LocalItemId>
         Ok(directories)
     });
     read.await.inspect_err(|error| tracing::warn!("the folders above the blocked items could not be read: {error}")).ok()
+}
+
+/// The directories `shared_folders` are shown at, in one read of the rows; none to read for none,
+/// and none when the rows cannot be read.
+async fn find_directories_of(store: &Store, shared_folders: Vec<CloudFileSystemId>) -> Vec<LocalItemId> {
+    if shared_folders.is_empty() {
+        return Vec::new();
+    }
+    match store.read_items(|reader| reader.read_cloud_file_systems()).await {
+        Ok(file_systems) => shared_folders.into_iter().filter_map(|shared| file_systems.find(shared)).map(|shared| shared.shown_at).collect(),
+        Err(error) => {
+            tracing::warn!("the folders whose access changed could not be read: {error}");
+            Vec::new()
+        }
+    }
 }
 
 #[cfg(test)]

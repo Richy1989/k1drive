@@ -2,7 +2,7 @@ use k1drive_text::CloudService;
 use k1drive_dbus::rows::{Change, KeptBack, KeptBackFiles, KeptBackReason};
 use k1drive_reason::{Group, Reason};
 
-use super::{not_uploaded_text, upload_queue_text, quota_text, space_waiting_text, upload_reason_text};
+use super::{not_uploaded_text, quota_text, removals_deleted_text, removals_restored_text, space_waiting_text, upload_queue_text, upload_reason_text};
 
 #[test]
 fn upload_queue_lines_say_what_waits_and_why() {
@@ -48,7 +48,7 @@ fn not_uploaded_says_a_refresh_tries_again_what_onedrive_did_not_allow() {
     let text = not_uploaded_text(&summary, &[], "k1drivectl", CloudService::OneDrive);
     assert_eq!(
         text,
-        "Needs you: one action fixes them all:\n  2: OneDrive does not allow this change, for example in a folder shared with you to view only: a refresh tries it again.\n"
+        "Needs you: one action fixes them all:\n  2: OneDrive does not allow this change, for example in a folder shared with you to view only: `sync refresh` tries it again.\n"
     );
     assert!(!text.to_lowercase().contains("sign in"), "{text}");
 }
@@ -150,6 +150,10 @@ fn spelled(reason: &Reason) -> (&'static str, bool) {
         Reason::Failed => ("upload-error", true),
         Reason::WaitingForSpace => ("waiting-for-space", true),
         Reason::TooBig(_) => ("too-big", true),
+        Reason::SharedReadOnly => ("shared-read-only", true),
+        Reason::NotGranted => ("not-granted", true),
+        Reason::OwnerFull => ("owner-full", true),
+        Reason::RemovalNotConfirmed => ("removal-not-confirmed", true),
         Reason::Other(_) => unreachable!("not a spelling of its own"),
     }
 }
@@ -161,7 +165,7 @@ fn spelled(reason: &Reason) -> (&'static str, bool) {
 /// stored where it has no sentence yet. A reworded key fails here.
 #[test]
 fn every_reason_is_stored_under_its_spelling_and_is_worded() {
-    assert_eq!(Reason::ALL.len(), 30);
+    assert_eq!(Reason::ALL.len(), 34);
     let mut seen = std::collections::BTreeSet::new();
     for reason in Reason::ALL {
         let (spelling, worded) = spelled(&reason);
@@ -192,4 +196,16 @@ fn every_reason_is_stored_under_its_spelling_and_is_worded() {
     assert_eq!(upload_reason_text("too-big:03:1", CloudService::OneDrive), "Too big: needs 3 B, 1 B free.");
     let groups: Vec<&str> = Group::ALL.iter().map(|g| g.as_str()).collect();
     assert_eq!(groups, ["one-action", "per-file", "waiting"]);
+}
+
+/// What the two answers for a shared folder's removals say when they are done, and when
+/// nothing waited.
+#[test]
+fn an_answer_for_what_was_removed_says_how_many_items_it_was_for() {
+    let (path, service) = ("/f/Trips", CloudService::OneDrive);
+    assert_eq!(removals_deleted_text(12, path, service), "12 items of /f/Trips removed here will be deleted in the owner's OneDrive too.");
+    assert_eq!(removals_restored_text(1, path, service), "1 item of /f/Trips will be shown here again, files as online-only: their content is in OneDrive alone.");
+    for said in [removals_deleted_text(0, path, service), removals_restored_text(0, path, service)] {
+        assert_eq!(said, "Nothing removed in /f/Trips waits for an answer.");
+    }
 }

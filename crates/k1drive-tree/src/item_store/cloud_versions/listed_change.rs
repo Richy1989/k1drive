@@ -2,13 +2,23 @@
 //! left because it may be older than what the cloud confirmed, or refused because no row can
 //! say it. The decision is made here from what the listing says and from the rows it is
 //! about, which the entry finds first; nothing here reads or writes the store.
+//!
+//! **Tested without the rest:**
+// test: a_listed_version_is_outdated_for_a_row_stamped_later_unless_it_is_what_was_confirmed
+// test: a_listed_removal_is_outdated_for_a_row_stamped_later_that_cloud_has
+// test: a_listed_item_is_written_outdated_or_refused_by_what_it_says_and_the_rows_it_is_about
+// test: a_web_link_listed_of_a_directory_the_folder_has_is_a_directory_it_cannot_show
+// test: a_listed_removal_is_written_outdated_or_refused_by_the_row_it_is_about
+// test: a_listed_root_is_written_or_refused_by_the_row_that_has_its_id
+// test: a_listed_item_is_of_the_file_system_inside_its_directory_and_the_inner_folders_is_left_to_it
 
 use std::ffi::OsString;
 
 use k1drive_cloud::web_link::strip_extension;
 
 use super::listing_under_way::LeftToReadAgain;
-use crate::model::{ContentVersion, Item, ItemKind, ItemTag, LocalItemId, Placement, SkipReason};
+use crate::cloud_file_system::{CloudFileSystemId, CloudFileSystems};
+use crate::model::{CloudItemReference, ContentVersion, Item, ItemKind, ItemTag, LocalItemId, Placement, SkipReason};
 
 /// What became of one change of a listing given to the store
 /// ([`ItemStore::write_listed_changes`](crate::ItemStore::write_listed_changes)).
@@ -23,6 +33,9 @@ pub enum ListedChangeOutcome {
     /// the item is in was confirmed after that fetch began: nothing is written of the item,
     /// and it is read again with the directory.
     Outdated,
+    /// The item is in a shared folder inside the listed one, whose own listing writes its row:
+    /// nothing was written of it ([`decide_file_system`]).
+    LeftToInnerListing,
     /// No row can say what the listing said of the item: nothing was written of it, and
     /// nothing is to be read again.
     Refused(ListedChangeRefusal),
@@ -47,6 +60,10 @@ pub enum ListedChangeRefusal {
     /// The id the listing gives as the root's is that of a file, or of an item the folder
     /// shows: such a row is not the root.
     RootIdOfAnotherItem,
+    /// A shared folder's listing names a drive's root: what it lists is in the folder.
+    RootOutsideFolder,
+    /// A shared folder's listing names an item of another drive than the folder's.
+    OtherDrive,
 }
 
 /// What a listing says the cloud has of one item that is not the root, in the store's own
@@ -66,6 +83,29 @@ pub(super) struct ListedItem {
     pub(super) placement: Placement,
     /// The web link extension `name` ends with, of a web link (`CloudItemState::web_link_extension`).
     pub(super) web_link_extension: Option<String>,
+    /// The folder a shortcut of the account's points to, of a directory
+    /// (`CloudItemState::shortcut_target`).
+    pub(super) shortcut_target: Option<CloudItemReference>,
+}
+
+/// The cloud file system the item of `row` is of from a page on that says it is in the directory of
+/// `parent_row`, the page being of the listing of `listed`; `None` where the page leaves the item
+/// to the listing of the file system it is in (`docs/design/shared-folders.md` §3.3). The first that
+/// holds:
+///
+/// - *no row has the directory yet*: the listed one, whose directory it is made as;
+/// - *the file system inside the directory is the listed one*: that one;
+/// - *it is that of a folder inside the listed one, and the item is of it already*: left. The inner
+///   folder's own listing says everything of it, and the outer one may be behind it, after a stop
+///   between two pages;
+/// - *otherwise* the one inside the directory: the item is new, or came there from another; or the
+///   directory is one the owner moved here from a shared folder beside this one, which no page has
+///   named yet.
+pub(super) fn decide_file_system(file_systems: &CloudFileSystems, listed: CloudFileSystemId, row: Option<&Item>, parent_row: Option<&Item>) -> Option<CloudFileSystemId> {
+    let Some(parent_row) = parent_row else { return Some(listed) };
+    let inside = file_systems.find_inside(parent_row);
+    let is_left = inside != listed && row.is_some_and(|row| row.cloud_file_system == inside) && file_systems.is_inside(inside, listed);
+    (!is_left).then_some(inside)
 }
 
 /// Whether what a page says `item` is — a version with the item tag `listed_item_tag` — may be
@@ -171,7 +211,8 @@ pub(super) fn decide_listed_root(root_item_id: &str, holder: Option<&Item>) -> L
 /// rows say the cloud has below it, met a row left to be read again (`left_below`). The
 /// first that holds: refused for no id and for the root; outdated when the row may hold
 /// something newer; outdated when a row below is left, as a removal is written whole or
-/// not at all; `Written` otherwise, also when there is no row.
+/// not at all; `Written` otherwise, also when there is no row. Of a shared folder itself there is
+/// none, and `left_below` is what is in it.
 pub(super) fn decide_listed_removal(item_id: &str, row: Option<&Item>, fetch_began_at_count: u64, left_below: LeftToReadAgain) -> ListedChangeOutcome {
     if item_id.is_empty() {
         return ListedChangeOutcome::Refused(ListedChangeRefusal::NoItemId);
@@ -179,7 +220,7 @@ pub(super) fn decide_listed_removal(item_id: &str, row: Option<&Item>, fetch_beg
     match (row, left_below) {
         (Some(row), _) if row.local_item_id == LocalItemId::ROOT => ListedChangeOutcome::Refused(ListedChangeRefusal::RootListedGone),
         (Some(row), _) if is_listed_removal_outdated(row, fetch_began_at_count) => ListedChangeOutcome::Outdated,
-        (Some(_), LeftToReadAgain::Something) => ListedChangeOutcome::Outdated,
+        (_, LeftToReadAgain::Something) => ListedChangeOutcome::Outdated,
         _ => ListedChangeOutcome::Written,
     }
 }

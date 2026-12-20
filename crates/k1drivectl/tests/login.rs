@@ -20,7 +20,6 @@ async fn login_reports_a_sign_in_cancelled_elsewhere_promptly() {
     let path = daemon.manager.add("Personal", &daemon.connection).await.unwrap().path.clone();
     let account = AccountProxy::builder(&driver)
         .path(path)
-        .unwrap()
         .cache_properties(zbus::proxy::CacheProperties::No)
         .build()
         .await

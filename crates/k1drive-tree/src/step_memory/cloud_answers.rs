@@ -13,7 +13,8 @@ use rusqlite::Connection;
 use super::memory_row::{self, read_memory};
 use super::mismatched_item_removals::{find_removal, list_files_of};
 use super::{change_kept_memory, forget_mismatched_item};
-use crate::item_store::list_web_links_by_name_in_cloud;
+use crate::cloud_file_system::CloudFileSystemId;
+use crate::item_store::{find_inside, list_web_links_by_name_in_cloud};
 use crate::model::{CloudItemReference, ContentTag, ItemPlace, ItemTag, LocalItemId};
 use crate::path_column::path_from;
 use crate::{FoldedName, TreeError};
@@ -54,14 +55,15 @@ pub(super) fn taken_name_triggers() -> String {
     )
 }
 
-/// A listing ended: in its transaction. A taken name is forgotten when no row says that
-/// the cloud has an item under the holder's name, as the cloud compares names, in that
-/// directory: the listing is the cloud's answer about the directory, and the item that held
-/// the name was never listed there, or left before any listing named it. While a listing
-/// is under way nothing is asked: its later pages may still name the holder. A web link holds
+/// A listing of `file_system` ended: in its transaction. A taken name in a directory of it is
+/// forgotten when no row says that the cloud has an item under the holder's name, as the cloud
+/// compares names, in that directory: the listing is the cloud's answer about the directory, and
+/// the item that held the name was never listed there, or left before any listing named it. While
+/// its listing is under way nothing is asked: its later pages may still name the holder. The end of
+/// another file system's listing says nothing of the directory. A web link holds
 /// the name the cloud itself has it under, which is not the one its row says
 /// (`list_web_links_by_name_in_cloud`).
-pub(crate) fn forget_taken_names_cloud_lacks(conn: &Connection) -> Result<(), TreeError> {
+pub(crate) fn forget_taken_names_cloud_lacks(conn: &Connection, file_system: CloudFileSystemId) -> Result<(), TreeError> {
     // The items whose taken name no row but a web link's says, with that name: the web links are asked below.
     let with_no_holder = "SELECT local_item_id, taken_parent_id, taken_holder_name FROM step_memory WHERE taken_parent_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM items
           WHERE cloud_parent_id = step_memory.taken_parent_id AND cloud_folded_name = step_memory.taken_holder_folded_name AND cloud_web_link_extension IS NULL AND items.local_item_id != step_memory.local_item_id)";
@@ -72,6 +74,9 @@ pub(crate) fn forget_taken_names_cloud_lacks(conn: &Connection) -> Result<(), Tr
     };
     let rule = crate::meta::name_rule(conn)?;
     for (item, directory, holder_name) in found {
+        if find_inside(conn, directory)? != file_system {
+            continue;
+        }
         let web_links = list_web_links_by_name_in_cloud(conn, directory, &FoldedName::of(&holder_name, rule))?;
         if web_links.iter().all(|web_link| web_link.local_item_id == item) {
             conn.prepare_cached(&format!("UPDATE step_memory SET {} WHERE local_item_id = ?1", memory_row::TAKEN_NAME_CLEARED))?.execute([item.as_i64()])?;
@@ -102,15 +107,15 @@ pub(crate) fn forget_temporary_name_unless_at(conn: &Connection, item: LocalItem
     change_kept_memory(conn, item, |memory| memory.forget_temporary_name_unless_at(place))
 }
 
-/// The temporary name of every item the rows say the cloud does not have is forgotten: after
-/// a listing, or a step, wrote that the cloud removed items, however many, in its
-/// transaction. One statement, by the index of the temporary names.
-pub(crate) fn forget_temporary_names_of_items_cloud_lacks(conn: &Connection) -> Result<(), TreeError> {
+/// The temporary name of every item of `file_system` the rows say the cloud does not have is
+/// forgotten: after a listing of it, or a step in it, wrote that the cloud removed items, however
+/// many, in its transaction. One statement, by the index of the temporary names.
+pub(crate) fn forget_temporary_names_of_items_cloud_lacks(conn: &Connection, file_system: CloudFileSystemId) -> Result<(), TreeError> {
     conn.prepare_cached(
         "UPDATE step_memory INDEXED BY step_memory_temporary_name SET temporary_name = NULL, temporary_toward_parent_id = NULL, temporary_toward_name = NULL
           WHERE temporary_name IS NOT NULL
-            AND EXISTS (SELECT 1 FROM items WHERE items.local_item_id = step_memory.local_item_id AND cloud_item_id IS NOT NULL AND cloud_parent_id IS NULL AND items.local_item_id != 1)",
+            AND EXISTS (SELECT 1 FROM items WHERE items.local_item_id = step_memory.local_item_id AND cloud_item_id IS NOT NULL AND cloud_parent_id IS NULL AND items.local_item_id != 1 AND items.cloud_file_system_id = ?1)",
     )?
-    .execute([])?;
+    .execute([file_system.as_i64()])?;
     Ok(())
 }

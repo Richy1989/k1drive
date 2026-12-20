@@ -363,6 +363,20 @@ pub(crate) enum FolderCmd {
         #[arg(long)]
         all: bool,
     },
+    /// Delete in the owner's cloud too what you removed here in a folder shared with you
+    ///
+    /// What you remove in such a folder stays in the owner's cloud until you say so; `sync
+    /// status` names the folders where something waits for your answer. It is deleted for
+    /// everyone the folder is shared with.
+    DeleteRemoved {
+        /// The shared folder's path on this computer
+        path: String,
+    },
+    /// Show here again what you removed in a folder shared with you, its files as online-only
+    RestoreRemoved {
+        /// The shared folder's path on this computer
+        path: String,
+    },
     /// List your changed versions that were kept when the file changed or was
     /// removed in the cloud: moved out of the way, or kept as a copy beside it
     Conflicts,
@@ -421,7 +435,7 @@ pub(crate) enum PathCmd {
         print: bool,
     },
     /// List the versions OneDrive keeps of a file, newest first: the first is its current
-    /// content. The path decides the account; a Google Drive file's are not shown yet
+    /// content. The path decides the account; a Google Drive file's are not shown
     // A revision is what OneDrive, and every text here, calls a version: `version` names a
     // version of an item in the store.
     #[command(name = "versions")]

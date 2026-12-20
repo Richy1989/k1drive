@@ -123,7 +123,8 @@ impl Dead {
         let mut results = Vec::new();
         {
             let cycle = ListingCycle::new(ListingCycleSetup {
-                drive: DriveConnection::new(self.client.clone()).open(),
+                drives: crate::cloud_drives::CloudDrives::new(DriveConnection::new(self.client.clone()).open()),
+                shared_folder_states: Arc::new(crate::sync_parts::shared_folder_states::SharedFolderStates::new(Arc::new(crate::clock::unix_now))),
                 store: store.clone(),
                 sync_plan_wake: Arc::new(SyncPlanWake::new()),
                 state: SyncStateHandle::new(SyncSnapshot::default()),
@@ -278,7 +279,7 @@ async fn a_daemon_killed_at_any_point_of_its_first_listing_ends_with_what_the_dr
 async fn a_daemon_killed_at_any_point_of_a_full_listing_asked_for_ends_with_what_the_drive_has() {
     let make = || async {
         let dead = Dead::listed().await;
-        dead.write(|store| store.item_store().request_full_listing(FullListingCause::BoundByMarkAtStart));
+        dead.write(|store| store.item_store().request_full_listing(FullListingCause::BoundByMarkAtStart(k1drive_tree::CloudFileSystemId::OWN)));
         dead
     };
     run_cases(CHANGES.iter().flat_map(|change| [(*change, CHANGES[0]), (CHANGES[0], *change)]).collect(), make).await;
@@ -386,7 +387,7 @@ async fn a_refused_folder_stays_as_it_was_over_restarts_until_it_can_be_listed()
 async fn a_full_listing_asked_for_finds_what_no_tag_told() {
     let dead = Dead::listed().await;
     dead.fake.change(|files| files.remove_unseen("a/f.txt"));
-    dead.write(|store| store.item_store().request_full_listing(FullListingCause::BoundByMarkAtStart));
+    dead.write(|store| store.item_store().request_full_listing(FullListingCause::BoundByMarkAtStart(k1drive_tree::CloudFileSystemId::OWN)));
     dead.live().await.unwrap();
     assert_eq!(dead.rows(), dead.drive());
 }
@@ -404,7 +405,7 @@ async fn a_server_put_back_from_a_backup_takes_nothing_away() {
             files.say_restored("after the backup");
         });
         if is_full {
-            dead.write(|store| store.item_store().request_full_listing(FullListingCause::BoundByMarkAtStart));
+            dead.write(|store| store.item_store().request_full_listing(FullListingCause::BoundByMarkAtStart(k1drive_tree::CloudFileSystemId::OWN)));
         }
         for _ in 0..3 {
             let error = dead.live().await.unwrap_err();

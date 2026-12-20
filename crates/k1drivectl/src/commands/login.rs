@@ -44,7 +44,7 @@ pub(crate) async fn login(daemon: &Daemon, option: Option<&str>, device_code: bo
     // An uncached proxy: the wait loop polls `State` directly rather than watching
     // `StateChanged`, so it never misses a transition the signal stream coalesced away.
     let wait_proxy = AccountProxy::builder(&daemon.connection)
-        .path(chosen.path.clone())?
+        .path(chosen.path.clone())
         .cache_properties(zbus::proxy::CacheProperties::No)
         .build()
         .await?;

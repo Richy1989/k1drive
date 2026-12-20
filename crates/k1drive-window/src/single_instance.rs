@@ -5,13 +5,13 @@
 use std::collections::HashMap;
 
 use zbus::fdo::{RequestNameFlags, RequestNameReply};
-use zbus::zvariant::OwnedValue;
+use zbus::OwnedVariant;
 
 pub const NAME: &str = "io.github.kartas39.K1Drive";
 pub const PATH: &str = "/io/github/kartas39/K1Drive";
 
 /// The token a start or an `Activate` carries, for the window it shows.
-fn token(platform_data: &HashMap<String, OwnedValue>) -> Option<String> {
+fn token(platform_data: &HashMap<String, OwnedVariant>) -> Option<String> {
     ["activation-token", "desktop-startup-id"]
         .iter()
         .find_map(|key| platform_data.get(*key).and_then(|value| String::try_from(value.try_clone().ok()?).ok()))
@@ -25,15 +25,15 @@ struct Application {
 
 #[zbus::interface(name = "org.freedesktop.Application")]
 impl Application {
-    fn activate(&self, platform_data: HashMap<String, OwnedValue>) {
+    fn activate(&self, platform_data: HashMap<String, OwnedVariant>) {
         (self.activate)(token(&platform_data));
     }
 
-    fn open(&self, _uris: Vec<String>, platform_data: HashMap<String, OwnedValue>) {
+    fn open(&self, _uris: Vec<String>, platform_data: HashMap<String, OwnedVariant>) {
         (self.activate)(token(&platform_data));
     }
 
-    fn activate_action(&self, _action_name: String, _parameter: Vec<OwnedValue>, _platform_data: HashMap<String, OwnedValue>) {}
+    fn activate_action(&self, _action_name: String, _parameter: Vec<OwnedVariant>, _platform_data: HashMap<String, OwnedVariant>) {}
 }
 
 /// What a start found.
@@ -46,8 +46,8 @@ pub enum Claim {
 
 /// Takes the name on the bus `bus` connects to; activations go to `activate`.
 pub async fn claim(bus: zbus::connection::Builder<'static>, activate: fn(Option<String>)) -> zbus::Result<Claim> {
-    let connection = bus.serve_at(PATH, Application { activate })?.build().await?;
-    match connection.request_name_with_flags(NAME, RequestNameFlags::DoNotQueue.into()).await {
+    let connection = bus.serve_at(PATH, Application { activate }).build().await?;
+    match connection.request_name_with_flags(NAME, RequestNameFlags::DO_NOT_QUEUE).await {
         Ok(RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner) => Ok(Claim::Owner(connection)),
         Ok(_) | Err(zbus::Error::NameTaken) => Ok(Claim::Taken),
         Err(error) => Err(error),
@@ -56,7 +56,7 @@ pub async fn claim(bus: zbus::connection::Builder<'static>, activate: fn(Option<
 
 /// Asks the program that runs on `connection`'s bus to show its window, with this start's token.
 pub async fn activate_running(connection: &zbus::Connection) -> zbus::Result<()> {
-    let mut platform_data: HashMap<&str, zbus::zvariant::Value<'_>> = HashMap::new();
+    let mut platform_data: HashMap<&str, zbus::Variant<'_>> = HashMap::new();
     for variable in ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"] {
         if let Some(token) = std::env::var(variable).ok().filter(|token| !token.is_empty()) {
             platform_data.insert("activation-token", token.clone().into());

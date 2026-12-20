@@ -32,6 +32,6 @@ async fn a_second_start_finds_the_first_and_asks_it_for_its_window() {
 fn the_token_is_read_from_either_key() {
     let mut data = HashMap::new();
     assert_eq!(token(&data), None);
-    data.insert("desktop-startup-id".to_owned(), OwnedValue::try_from(zbus::zvariant::Value::from("abc")).unwrap());
+    data.insert("desktop-startup-id".to_owned(), OwnedVariant::try_from(zbus::Variant::from("abc")).unwrap());
     assert_eq!(token(&data).as_deref(), Some("abc"));
 }

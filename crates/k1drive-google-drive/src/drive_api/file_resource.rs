@@ -125,6 +125,12 @@ pub struct StorageQuota {
     pub limit: Option<u64>,
     #[serde(default, deserialize_with = "number_or_text")]
     pub usage: Option<u64>,
+    /// What the files in Drive take of `usage`, the trash among them.
+    #[serde(default, deserialize_with = "number_or_text")]
+    pub usage_in_drive: Option<u64>,
+    /// What the files in Drive's trash take.
+    #[serde(default, deserialize_with = "number_or_text")]
+    pub usage_in_drive_trash: Option<u64>,
 }
 
 /// A number Google writes as text, or as a number.

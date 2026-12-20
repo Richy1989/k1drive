@@ -4,7 +4,7 @@
 //! icon, and decides nothing.
 
 use serde::{Deserialize, Serialize};
-use zbus::zvariant::{OwnedValue, Type, Value};
+use zbus::{OwnedVariant, Type, Variant};
 
 /// The state of an account as a whole: what a tray icon shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,7 +65,8 @@ pub enum Reason {
     QuotaFull,
     /// Files are too big for the space left.
     TooBig,
-    /// Changes cannot be uploaded.
+    /// Changes made here wait for the person: they cannot be uploaded, or were removed in a shared
+    /// folder and wait for an answer.
     Blocked,
     /// Any other trouble that does not stop the folder; `Folder.Trouble` says it.
     Trouble,
@@ -151,7 +152,7 @@ impl Reason {
 }
 
 /// `Folder.Overall` as it is on the bus, `(ss)`: the state and the reason, spelled.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, Value, OwnedValue)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, Variant, OwnedVariant)]
 pub struct Overall {
     /// One of [`State`]'s spellings.
     pub state: String,

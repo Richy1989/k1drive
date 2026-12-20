@@ -108,7 +108,7 @@ enum Group {
     /// has too.
     FileOperation(Operation),
     /// What reads or steers the upload queue: `upload-queue`, `pause`, `resume`, `ignore`,
-    /// `not-uploaded`, the large delete.
+    /// `not-uploaded`, `delete-removed`, `restore-removed`.
     Uploads,
     /// `thumbnails`, `free-space`, `anyway`.
     Settings,
@@ -132,7 +132,7 @@ fn group(action: SyncAction<'_>) -> Group {
         Open(_) => Group::FileOperation(Operation::OpenOnline),
         Revisions(_) => Group::FileOperation(Operation::RevisionHistory),
         RestoreRevision(_) => Group::FileOperation(Operation::RestoreRevision),
-        UploadQueue | Pause | Resume | Ignore | NotUploaded => Group::Uploads,
+        UploadQueue | Pause | Resume | Ignore | NotUploaded | AnswerRemovals(_) => Group::Uploads,
         Settings | Anyway => Group::Settings,
         Skipped | Activity | Conflicts | Dismiss(_) => Group::Lists,
     }
@@ -520,10 +520,17 @@ fn file_operation(told: &Told<'_>, operation: Operation, refusal: &Refusal) -> S
     told.catalogue(operation, refusal).unwrap_or_else(|| shared(told, refusal))
 }
 
-/// `sync upload-queue`, `pause`, `resume`, `ignore`, `not-uploaded` and the large delete.
+/// `sync upload-queue`, `pause`, `resume`, `ignore`, `not-uploaded`, `delete-removed` and
+/// `restore-removed`.
 fn uploads(told: &Told<'_>, refusal: &Refusal) -> String {
     match refusal {
         Refusal::Unsupported => format!("this folder is not connected to {}, so nothing is uploaded from it", told.service.name()),
+        Refusal::InvalidArgs | Refusal::OutsideRoot | Refusal::NotManaged if matches!(told.action, SyncAction::AnswerRemovals(_)) => format!(
+            "{} is not a folder shared with you{}. `{} sync status` names those in which something removed waits for your answer",
+            told.path(),
+            told.folder(),
+            told.prefix
+        ),
         // A pattern that can match no name (`sync ignore add`): the daemon's message is the
         // pattern and what is wrong with it.
         Refusal::InvalidArgs if matches!(told.action, SyncAction::Ignore) => format!("the ignore list was not changed: {}", told.detail),

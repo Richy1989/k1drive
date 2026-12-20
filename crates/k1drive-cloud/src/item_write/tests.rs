@@ -17,6 +17,7 @@ fn found(item_tag: Option<&str>, content_tag: Option<&str>) -> CloudItemState {
         child_count: None,
         created_at: None,
         web_link_extension: None,
+        shortcut_target: None,
     }
 }
 

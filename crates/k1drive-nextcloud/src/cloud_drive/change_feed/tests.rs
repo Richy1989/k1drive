@@ -44,7 +44,7 @@ impl Reader {
 
     async fn begin(&self) -> (ListingId, ChangeFeedFrom) {
         let (is_full, from) = (self.cursor.is_none(), self.cursor.clone().map_or(ChangeFeedFrom::Beginning, ChangeFeedFrom::Cursor));
-        let listing = self.store.call(move |store| if is_full { store.item_store().begin_full_listing() } else { store.item_store().begin_delta_listing() }).await.unwrap();
+        let listing = self.store.call(move |store| if is_full { store.item_store().begin_full_listing(k1drive_tree::CloudFileSystemId::OWN) } else { store.item_store().begin_delta_listing(k1drive_tree::CloudFileSystemId::OWN) }).await.unwrap();
         (listing.id, from)
     }
 

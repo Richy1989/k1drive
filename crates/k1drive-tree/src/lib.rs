@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use rusqlite::Connection;
 
 mod activity;
+mod cloud_file_system;
 mod conflicts;
 mod duplicate_number;
 mod folded_name;
@@ -33,14 +34,16 @@ pub use activity::{ActivityKind, ActivityRow, ACTIVITY_KEPT};
 pub use conflicts::ConflictRow;
 pub use duplicate_number::name_in_cloud;
 pub use folded_name::FoldedName;
+pub use cloud_file_system::{CloudFileSystem, CloudFileSystemId, CloudFileSystems};
 pub use item_store::{name_in_store_of, ConfirmedItem, ConfirmedCloudVersion, ItemStore, ListedChangeOutcome, ListedChangeRefusal, ListedPageOutcome, ListingId, ListingKind, ListingUnderWay, StepCommitOutcome};
 pub use step_memory::{
     is_content_of, EmptyFileSession, FactStanding, FailedTries, FailedTryStanding, ItemMemory, ItemMemoryParts, ItemRefusalReason, ItemTakenName, MismatchedItem, MismatchedItemStanding, MismatchedItemUpload, OpeningTry, OpeningWindow, RecordedRequest, Refusal, RefusedVersion, RequestRecord,
     SpaceFit, SpaceRefusal, StepMemory, TakenName, TemporaryName, TimedWait, UploadSessionRecord, UploadSessionAddress, UploadSessionStanding, UploadTag,
     UPLOAD_SESSION_OPENING_KEPT,
 };
-pub use item_store::{OwnUploadContent, PinChange, RowsOfStore};
+pub use item_store::{OwnUploadContent, PinChange, RemovalToConfirm, RowsOfStore};
 pub use item_store::{MadeEntryOwner, PlaceChangeRecord, PlaceChangeRecordId, PlaceChangeRowWrite};
+pub use item_store::{SpaceBreakdown, SpaceEntry, SpaceEntryKind, SpaceQuestion, SpaceUsage};
 pub use item_store::{CountsBelow, CountsBelowWatcher, FullListingCause, ItemCounts, ItemNotShown, ItemReader, ItemsNeverShown, PinnedDownloadTotal, PinnedTotal, ThumbnailCandidate, ThumbnailMark, UnsentTotal};
 pub use model::{
     usable_id, ChangeCursor, ChangePageEnd, CloudChange, CloudContent, CloudItemId, CloudItemKind, CloudItemReference, CloudItemState, ContentHash, ContentPresence, ContentTag, ContentVersion, DriveId,
@@ -57,7 +60,7 @@ pub use schema::SCHEMA_VERSION;
 pub use schema::{decide_old_store, find_stored_version, OldStoreDecision, StoreOrigin, StoredVersion};
 pub use shared::{Store, QUEUE};
 pub use sync_plan::{
-    make_sync_plan, make_temporary_name, ExclusionReason, FolderStep, FolderStepKind, ItemExclusion, ItemVersions, ItemWait, NextTry, CloudStep, PlanFault, RowStep, RowStepKind, SyncPlan, SyncPlanInput, SyncStep, TriedStep, TEMPORARY_NAME_PREFIX,
+    make_sync_plan, make_temporary_name, ExclusionReason, FolderStep, FolderStepKind, ItemExclusion, ItemVersions, ItemWait, NextTry, CloudStep, PlanFault, RowStep, RowStepKind, SharedFolderHold, SyncPlan, SyncPlanInput, SyncStep, TriedStep, TEMPORARY_NAME_PREFIX,
     WaitReason, READ_ONLY_FOLDER,
 };
 pub use sync_plan_reading::{find_wait_end, plan_next_steps, CallerFacts, ItemFacts, PinnedFilesReading, SyncPlanReading};
@@ -137,6 +140,9 @@ pub struct TreeStore {
     /// Who is told of the directories whose count below turned to or from 0
     /// ([`TreeStore::watch_counts_below`]); `None` until one is given.
     counts_below_watcher: Option<CountsBelowWatcher>,
+    /// What is below each directory, as this connection last counted it: kept by the one that
+    /// reads the space, `None` in every other.
+    directory_usages: Option<item_store::DirectoryUsages>,
 }
 
 impl TreeStore {

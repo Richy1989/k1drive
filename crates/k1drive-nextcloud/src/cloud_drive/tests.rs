@@ -43,7 +43,7 @@ impl Rows {
     /// One listing, as the folder does every minute; what it told of items.
     pub(super) async fn list(&mut self, drive: &NextcloudDrive) -> Vec<CloudChange> {
         let (is_full, mut from) = (self.cursor.is_none(), self.cursor.clone().map_or(ChangeFeedFrom::Beginning, ChangeFeedFrom::Cursor));
-        let listing = self.store.call(move |store| if is_full { store.item_store().begin_full_listing() } else { store.item_store().begin_delta_listing() }).await.unwrap();
+        let listing = self.store.call(move |store| if is_full { store.item_store().begin_full_listing(k1drive_tree::CloudFileSystemId::OWN) } else { store.item_store().begin_delta_listing(k1drive_tree::CloudFileSystemId::OWN) }).await.unwrap();
         let mut told = Vec::new();
         loop {
             let page = drive.read_changes(&from).await.unwrap();

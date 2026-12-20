@@ -96,10 +96,11 @@ impl Counter {
 /// What is left to download, as (files, bytes): the pinned files with no content here,
 /// less what the downloads of pinned files under way have received; and each file being
 /// opened that is downloaded now, with what it has still to receive. A download of a
-/// pinned file is of one of `pinned`: the plan gives a step to no other. Pure.
+/// pinned file is of one of `pinned`: the plan gives a step to no other. A pinned file that a
+/// program opens before its step ran is of both, and counted twice while it downloads (#455).
+/// Pure.
 pub(crate) fn count_downloads_left(pinned: PinnedDownloadTotal, transfers: &BTreeMap<u64, Transfer>) -> (u32, u64) {
     let (opened, of_pins): (Vec<&Transfer>, Vec<&Transfer>) = transfers.values().partition(|t| t.open);
-    // TODO: check whether a pinned file a program opens before its step ran (it is then a file being opened, and among `pinned` too) is worth telling apart, and fix if needed: it is counted twice while it downloads.
     let count = pinned.count.saturating_add(opened.len() as u64);
     let received_of_pins: u64 = of_pins.iter().map(|t| t.done.min(t.total)).sum();
     let left_of_opened: u64 = opened.iter().map(|t| t.total.saturating_sub(t.done)).sum();

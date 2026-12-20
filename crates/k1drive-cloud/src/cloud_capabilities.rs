@@ -1,5 +1,5 @@
 //! What a service declares of itself ([`CloudCapabilities`]), as typed cases the common code
-//! decides by (`docs/design/cloud-services.md` §4). §12 there says which cases are built.
+//! decides by (`docs/design/cloud-services.md` §4).
 //!
 //! **State owned:** none; a service's constant.
 //!

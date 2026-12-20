@@ -115,7 +115,7 @@ async fn account_mode(daemon: &Daemon, option: Option<&str>, mode: Option<&str>,
         // Not refused while changes are unsent: the account says whether it switched or waits.
         // Uncached, as `login`'s: what the account says now, not what it said before the call.
         let after = AccountProxy::builder(&daemon.connection)
-            .path(chosen.account.path.clone())?
+            .path(chosen.account.path.clone())
             .cache_properties(zbus::proxy::CacheProperties::No)
             .build()
             .await?;
@@ -130,7 +130,7 @@ async fn account_mode(daemon: &Daemon, option: Option<&str>, mode: Option<&str>,
     print!("{told}");
     // Uncached, as `login`'s: the wait polls `Mode` directly.
     let wait_proxy = AccountProxy::builder(&daemon.connection)
-        .path(chosen.account.path.clone())?
+        .path(chosen.account.path.clone())
         .cache_properties(zbus::proxy::CacheProperties::No)
         .build()
         .await?;
@@ -175,7 +175,7 @@ async fn account_consent(daemon: &Daemon, option: Option<&str>, device_code: boo
     let (label, tag, prefix, service) = (chosen.account.label.clone(), chosen.tag(), chosen.prefix(), chosen.account.service);
     // Uncached: the wait polls `AllFilesConsent` and `LastError` directly.
     let proxy = AccountProxy::builder(&daemon.connection)
-        .path(chosen.account.path.clone())?
+        .path(chosen.account.path.clone())
         .cache_properties(zbus::proxy::CacheProperties::No)
         .build()
         .await?;
@@ -230,7 +230,7 @@ async fn app_registration(daemon: &Daemon, option: Option<&str>, asked: Option<(
     let (label, tag, service) = (chosen.account.label.clone(), chosen.tag(), chosen.account.service);
     // Uncached: the wait polls `AppRegistrationChanges` and `LastError` directly.
     let proxy = AccountProxy::builder(&daemon.connection)
-        .path(chosen.account.path.clone())?
+        .path(chosen.account.path.clone())
         .cache_properties(zbus::proxy::CacheProperties::No)
         .build()
         .await?;

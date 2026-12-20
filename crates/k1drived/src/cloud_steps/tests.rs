@@ -244,19 +244,18 @@ async fn each_case_sends_the_request_of_its_planned_versions_and_commits_the_ans
 
 #[tokio::test]
 async fn each_written_step_answers_its_event_with_the_path_of_its_commit() {
-    use k1drive_tree::ActivityKind::{CloudDeleted, CloudMoved, Uploaded};
+    use StepEvent::{CloudDeleted, CloudMoved, DirectoryUploaded, FileUploaded};
     let cases = [
-        (StagedStep::MakeDirectory, Uploaded, "new", None),
-        (StagedStep::SendEmptyNewFile, Uploaded, "empty.txt", None),
-        (StagedStep::SendEmptyContent, Uploaded, "a.txt", None),
-        (StagedStep::SendMove, CloudMoved, "b.txt", Some("a.txt")),
-        (StagedStep::SendFileRemoval, CloudDeleted, "a.txt", None),
-        (StagedStep::SendDirectoryRemoval, CloudDeleted, "docs", None),
+        (StagedStep::MakeDirectory, DirectoryUploaded { path: "new".into() }),
+        (StagedStep::SendEmptyNewFile, FileUploaded { path: "empty.txt".into(), size: 0 }),
+        (StagedStep::SendEmptyContent, FileUploaded { path: "a.txt".into(), size: 0 }),
+        (StagedStep::SendMove, CloudMoved { path: "b.txt".into(), former_path: Some("a.txt".into()) }),
+        (StagedStep::SendFileRemoval, CloudDeleted { path: "a.txt".into() }),
+        (StagedStep::SendDirectoryRemoval, CloudDeleted { path: "docs".into() }),
     ];
-    for (staged, kind, path, former_path) in cases {
+    for (staged, event) in cases {
         let (folder, step) = stage(staged).await;
-        let expected = StepEvent { kind, path: path.into(), former_path: former_path.map(Into::into) };
-        assert_eq!(folder.run(step).await, StepOutcome::Written { events: vec![expected] }, "{staged:?}");
+        assert_eq!(folder.run(step).await, StepOutcome::Written { events: vec![event] }, "{staged:?}");
     }
 }
 
@@ -440,6 +439,7 @@ async fn a_record_whose_request_never_left_goes_and_the_step_is_sent_again() {
             CloudStep::SendMove { parent, name, .. } => RecordedRequest::SendMove { parent: parent.clone(), name: name.clone() },
             CloudStep::SendFileRemoval { .. } => RecordedRequest::SendFileRemoval,
             CloudStep::SendDirectoryRemoval { .. } => RecordedRequest::SendDirectoryRemoval,
+            CloudStep::SendShortcutRemoval { .. } => RecordedRequest::SendShortcutRemoval,
         };
         let record = RequestRecord { item: step.item().local_item_id, cloud_item: step.item().cloud_item.clone(), request, sent_at: folder.fixture.now.load(Ordering::SeqCst) };
         folder.fixture.write_rows(move |store| store.step_memory().remember_request_record(&record));
@@ -695,16 +695,72 @@ async fn a_step_about_a_drive_the_folder_opened_goes_to_it_and_nothing_moves_acr
 
     let (folder, step) = stage(StagedStep::MakeDirectory).await;
     let CloudStep::MakeDirectory { item, name, .. } = step else { unreachable!() };
-    folder.steps.cloud.drives.open(&crate::cloud_service::DriveConnection::new(folder.graph.client()), other.clone()).expect("OneDrive opens a drive by its id");
+    folder.steps.cloud.drives.open_with(&crate::cloud_service::DriveConnection::new(folder.graph.client()), &other).expect("OneDrive opens a drive by its id");
     folder.run(CloudStep::MakeDirectory { item, parent: in_other.clone(), name }).await;
     assert_eq!((folder.count("POST", "drives/b!D1/items/R/children"), folder.count("POST", "me/drive")), (1, 0));
 
     let (folder, step) = stage(StagedStep::SendMove).await;
     let CloudStep::SendMove { item, name, .. } = step else { unreachable!() };
-    folder.steps.cloud.drives.open(&crate::cloud_service::DriveConnection::new(folder.graph.client()), other).expect("OneDrive opens a drive by its id");
+    folder.steps.cloud.drives.open_with(&crate::cloud_service::DriveConnection::new(folder.graph.client()), &other).expect("OneDrive opens a drive by its id");
     let outcome = folder.run(CloudStep::SendMove { item, parent: in_other, name }).await;
     assert!(matches!(outcome, StepOutcome::Failed(StepFailure::AnswerUnreadable { .. })), "{outcome:?}");
     assert_eq!((folder.count("PATCH", ""), folder.records()), (0, vec![]));
+}
+
+/// A new file made in a folder of another drive, a shared folder, goes up in one session to that
+/// drive, and the session's answer, an item of that drive in the shortcut's target, is the
+/// commit: the file is bound in that drive, below the shortcut's row, and nothing is sent again.
+/// So too when the answer of the last part is lost: the session is kept, and the next try finds
+/// it ended and reads the file where it was sent (`docs/design/shared-folders.md` §3.3, §3.5).
+#[tokio::test]
+async fn a_new_file_in_a_shared_folder_goes_up_in_one_session_and_its_answer_or_its_read_is_committed() {
+    for is_answer_lost in [false, true] {
+        let fixture = ItemFixture::new();
+        let shortcut = fixture.show_cloud_directory("shared").local_item_id;
+        fixture.show_shared_folder(shortcut, "d2", "T");
+        let made = fixture.make_own_file("shared/trip.txt", b"some bytes").local_item_id;
+        let item = fixture.versions_of(made);
+        let folder = StepsFolder::start(fixture).await;
+        folder.graph.with(|cloud| {
+            let shared = cloud.other_drive("d2");
+            shared.add(crate::fake_onedrive::FakeItem { id: "T".into(), parent: Some("R".into()), name: "Trips".into(), folder: true, content: Vec::new(), hash: None, size: 0, item_tag: "e-T".into(), content_tag: "c-T".into(), mtime: 0 });
+            if is_answer_lost {
+                cloud.lose_answers("PUT", "drives/d2/upload", 1);
+            }
+        });
+        let other = k1drive_tree::DriveId::new("d2").expect("a drive id");
+        folder.steps.cloud.drives.open_with(&crate::cloud_service::DriveConnection::new(folder.graph.client()), &other).expect("OneDrive opens a drive by its id");
+        let parent = CloudItemReference { drive_id: other.clone(), item_id: k1drive_tree::CloudItemId::new("T") };
+
+        let step = CloudStep::SendNewFile { item, parent, name: "trip.txt".into() };
+        if is_answer_lost {
+            let outcome = folder.run(step.clone()).await;
+            assert!(matches!(outcome, StepOutcome::Refused(StepRefusal::Transient { .. })), "the session is kept: {outcome:?}");
+        }
+        let outcome = folder.run(step).await;
+        assert!(matches!(outcome, StepOutcome::Written { .. }), "answer lost {is_answer_lost}: {outcome:?}");
+        assert_eq!((folder.count("POST", "createUploadSession"), folder.count("PUT", "drives/d2/upload")), (1, 1), "answer lost {is_answer_lost}: nothing is sent twice");
+        let row = folder.fixture.read_rows(move |items| items.find_item(made)).expect("the row");
+        assert_eq!(row.cloud_item.map(|bound| bound.drive_id), Some(other), "answer lost {is_answer_lost}: bound in the shared folder's drive");
+        let cloud_parent = row.cloud.and_then(|cloud| cloud.place).map(|place| place.parent_local_item_id);
+        assert_eq!(cloud_parent, Some(shortcut), "answer lost {is_answer_lost}: the cloud has it in the shortcut's row");
+    }
+}
+
+/// A `NoSpace` of a drive shared with the account is the owner's drive full: the account's quota
+/// is not read, and its cloud is not full (`docs/design/shared-folders.md` §3.5).
+#[tokio::test]
+async fn a_full_drive_of_a_folder_shared_with_the_account_is_the_owners_and_not_the_accounts() {
+    let other = k1drive_tree::DriveId::new("b!D1").expect("a drive id");
+    let in_other = CloudItemReference { drive_id: other.clone(), item_id: k1drive_tree::CloudItemId::new("R") };
+    let (folder, step) = stage(StagedStep::MakeDirectory).await;
+    let CloudStep::MakeDirectory { item, name, .. } = step else { unreachable!() };
+    folder.steps.cloud.drives.open_with(&crate::cloud_service::DriveConnection::new(folder.graph.client()), &other).expect("OneDrive opens a drive by its id");
+    folder.refuse("POST", "drives/b!D1/items/R/children", 507, 1);
+    let quota_reads = folder.count("GET", "me/drive");
+
+    assert_eq!(folder.run(CloudStep::MakeDirectory { item, parent: in_other, name }).await, StepOutcome::Refused(StepRefusal::OwnerFull));
+    assert_eq!((folder.count("GET", "me/drive"), folder.fixture.cloud_space.is_full(), folder.records()), (quota_reads, false, vec![]));
 }
 
 /// The directory removal's check before its request leaves: a request on record that

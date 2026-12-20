@@ -109,8 +109,8 @@ async fn an_absent_store_holds_the_accounts_until_it_is_there() {
 
     let path = d.manager.list().await.unwrap().remove(0);
     let account = d.daemon.manager.account(&path.as_ref()).unwrap();
-    let on_bus = AccountProxy::builder(&d._client).path(path.clone()).unwrap().cache_properties(zbus::proxy::CacheProperties::No).build().await.unwrap();
-    let folder = FolderProxy::builder(&d._client).path(path.clone()).unwrap().cache_properties(zbus::proxy::CacheProperties::No).build().await.unwrap();
+    let on_bus = AccountProxy::builder(&d._client).path(path.clone()).cache_properties(zbus::proxy::CacheProperties::No).build().await.unwrap();
+    let folder = FolderProxy::builder(&d._client).path(path.clone()).cache_properties(zbus::proxy::CacheProperties::No).build().await.unwrap();
     assert_eq!(on_bus.state().await.unwrap(), "waiting-for-secret-service");
     assert_eq!(folder.overall().await.unwrap(), Reason::WaitingForSecretService.into());
     let refusals = [
@@ -163,7 +163,7 @@ async fn an_account_with_a_folder_waits_and_shows_what_its_cache_kept() {
     let info = k1drived::account::cache::AccountInfo {
         display_name: "Ann".into(),
         email: "ann@outlook.com".into(),
-        quota: k1drived::account::quota::QuotaFigures { used: 1, total: 2, remaining: 1, state: "normal".into(), read_at: 100 },
+        quota: k1drived::account::quota::QuotaFigures { used: 1, total: 2, remaining: 1, state: "normal".into(), read_at: 100, ..Default::default() },
         ..Default::default()
     };
     let cache = k1drived::config::Paths::in_dir(dir.path()).account(&AccountId::new(ACCOUNT)).unwrap().account_cache;
@@ -173,8 +173,8 @@ async fn an_account_with_a_folder_waits_and_shows_what_its_cache_kept() {
 
     let path = d.manager.list().await.unwrap().remove(0);
     let account = d.daemon.manager.account(&path.as_ref()).unwrap();
-    let on_bus = AccountProxy::builder(&d._client).path(path.clone()).unwrap().cache_properties(zbus::proxy::CacheProperties::No).build().await.unwrap();
-    let on_folder = FolderProxy::builder(&d._client).path(path.clone()).unwrap().cache_properties(zbus::proxy::CacheProperties::No).build().await.unwrap();
+    let on_bus = AccountProxy::builder(&d._client).path(path.clone()).cache_properties(zbus::proxy::CacheProperties::No).build().await.unwrap();
+    let on_folder = FolderProxy::builder(&d._client).path(path.clone()).cache_properties(zbus::proxy::CacheProperties::No).build().await.unwrap();
     assert_eq!(on_bus.state().await.unwrap(), "waiting-for-secret-service");
     assert_eq!((on_bus.display_name().await.unwrap(), on_bus.email().await.unwrap()), ("Ann".to_owned(), "ann@outlook.com".to_owned()));
     assert_eq!((on_bus.quota_used().await.unwrap(), on_bus.quota_total().await.unwrap()), (1, 2));
@@ -218,7 +218,7 @@ async fn a_store_with_no_default_collection_defers_the_restore_of_the_accounts_s
     let d = Daemon::start_in(signed_in_and_never(), ServiceEndpoints::real(), service.clone(), files).await;
 
     let paths = d.manager.list().await.unwrap();
-    let on_bus = AccountProxy::builder(&d._client).path(paths[0].clone()).unwrap().cache_properties(zbus::proxy::CacheProperties::No).build().await.unwrap();
+    let on_bus = AccountProxy::builder(&d._client).path(paths[0].clone()).cache_properties(zbus::proxy::CacheProperties::No).build().await.unwrap();
     let (signed_in, never) = (d.daemon.manager.account(&paths[0].as_ref()).unwrap(), d.daemon.manager.account(&paths[1].as_ref()).unwrap());
     assert_eq!(on_bus.state().await.unwrap(), "signed-out");
     assert_eq!(on_bus.email().await.unwrap(), "", "nothing of the cache is shown");
@@ -244,7 +244,7 @@ async fn a_store_with_no_default_collection_lets_a_sign_in_make_it() {
     let d = Daemon::start_in(signed_in_and_never(), endpoints(&server), service.clone(), files).await;
 
     let paths = d.manager.list().await.unwrap();
-    let on_bus = AccountProxy::builder(&d._client).path(paths[0].clone()).unwrap().cache_properties(zbus::proxy::CacheProperties::No).build().await.unwrap();
+    let on_bus = AccountProxy::builder(&d._client).path(paths[0].clone()).cache_properties(zbus::proxy::CacheProperties::No).build().await.unwrap();
     let signed_in = d.daemon.manager.account(&paths[0].as_ref()).unwrap();
     let (number, _url) = d.manager.sign_in("", "", "read-only").await.unwrap();
     assert!(d.manager.cancel_sign_in(number).await.unwrap());
@@ -334,7 +334,7 @@ async fn a_switch_of_the_secret_store_moves_no_secret() {
     let said = d.manager.set_secret_store("files").await.unwrap();
     assert_eq!(said, "K1Drive's secrets are kept in files only you can read already.");
     let refused = d.manager.set_secret_store("keyring").await.unwrap_err();
-    assert_eq!(error_name(&refused), Some("org.freedesktop.DBus.Error.InvalidArgs"), "{refused}");
+    assert_eq!(error_name(&refused).as_deref(), Some("org.freedesktop.DBus.Error.InvalidArgs"), "{refused}");
 }
 
 /// A sign-out that asks no store signs an account out though the new store refuses every call
@@ -676,7 +676,7 @@ async fn a_password_is_kept_in_no_file() {
     files.store(&token, "label", "password").await.unwrap();
     let d = Daemon::start(Some(&format!("secret_store = \"files\"\n{account}")), service.clone(), files.clone()).await;
     let client = d.manager.inner().connection().clone();
-    let account = AccountProxy::builder(&client).path(d.manager.list().await.unwrap().remove(0)).unwrap().build().await.unwrap();
+    let account = AccountProxy::builder(&client).path(d.manager.list().await.unwrap().remove(0)).build().await.unwrap();
     assert_ne!(account.state().await.unwrap(), "signed-in");
     // Going back takes it from the files.
     d.manager.set_secret_store("secret-service").await.unwrap();

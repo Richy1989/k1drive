@@ -10,9 +10,9 @@ this computer, or free up its space again. It works on KDE Plasma, GNOME and oth
 Dolphin, KDE's file manager, every file shows whether it is downloaded, and its menu keeps it on
 this computer or frees its space.
 
-| Status | Issues | Account Settings |
-| --- | --- | --- |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/status-dark.png"><img src="docs/screenshots/status.png" width="1024" alt="Status page"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/issues-dark.png"><img src="docs/screenshots/issues.png" width="1024" alt="Issues page"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/account-settings-dark.png"><img src="docs/screenshots/account-settings.png" width="1024" alt="Account Settings page"></picture> |
+| Status | Issues | Space | Account Settings |
+| --- | --- | --- | --- |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/status-dark.png"><img src="docs/screenshots/status.png" width="1024" alt="Status page"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/issues-dark.png"><img src="docs/screenshots/issues.png" width="1024" alt="Issues page"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/space-dark.png"><img src="docs/screenshots/space.png" width="1024" alt="Space page"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/account-settings-dark.png"><img src="docs/screenshots/account-settings.png" width="1024" alt="Account Settings page"></picture> |
 
 ## Features
 
@@ -21,6 +21,7 @@ this computer or frees its space.
 - **Two-way sync or read-only**, chosen for each account.
 - **Several accounts**, OneDrive personal or work and school, and Google Drive, each with its own
   folder.
+- **Folders shared with you**, once added to your OneDrive files, sync as your own.
 - **No lost changes.** A file changed in two places is kept twice.
 - **A window and a tray icon**: what is moving, what needs your attention, and why.
 - **Dolphin emblems and menu**:
@@ -40,7 +41,6 @@ this computer or frees its space.
 
 ## Not supported
 
-- Folders other people shared with you, even when added to your files. They are not shown.
 - The Personal Vault. It is not shown. A OneNote notebook is a file that opens it in OneNote for
   the web.
 - Google Drive's shared drives. Google Docs, Sheets and Slides are links that open them in the

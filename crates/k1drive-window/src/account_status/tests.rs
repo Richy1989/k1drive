@@ -1,7 +1,7 @@
 use k1drive_dbus::overall::{Reason, State};
 use k1drive_dbus::rows::Transfer;
 use k1drive_text::CloudService;
-use zbus::zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 use super::*;
 use crate::account_record::{AccountRecord, READ_WRITE};
@@ -253,4 +253,17 @@ fn a_google_drive_account_names_google_drive() {
     let mut full = google(Reason::QuotaFull);
     full.queue.space_waiting_count = 2;
     assert_eq!(AccountStatus::of(&full, NOW).attention, "Google Drive is full: 2 files wait for space");
+}
+
+/// The removals that wait for an answer are said as what they are, beside what can't upload.
+#[test]
+fn removals_that_wait_are_said_apart_from_what_cannot_upload() {
+    let mut record = record(Reason::Blocked);
+    record.queue.blocked_count = 12;
+    record.queue.removals_to_confirm = vec![k1drive_dbus::rows::RemovalsToConfirm { path: "/h/OneDrive/Trips".into(), count: 12 }];
+    let status = AccountStatus::of(&record, NOW);
+    assert_eq!((status.attention.as_str(), status.issues_line.as_str()), ("12 items removed in shared folders wait for your answer", "12 items removed in shared folders wait for your answer"));
+    record.queue.blocked_count = 13;
+    let status = AccountStatus::of(&record, NOW);
+    assert_eq!(status.issues_line, "1 change can't upload · 12 items removed in shared folders wait for your answer");
 }

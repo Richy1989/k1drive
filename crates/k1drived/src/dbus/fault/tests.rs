@@ -38,6 +38,7 @@ fn every_refusal_of_the_folder_goes_out_under_its_name() {
         SyncError::RestoreRefused(RestoreRefusal::Paused),
         SyncError::RestoreRefused(RestoreRefusal::Throttled { seconds_left: 30 }),
         SyncError::RestoreRefused(RestoreRefusal::OpenForWriting),
+        SyncError::RestoreRefused(RestoreRefusal::SharedFolderReadOnly),
         SyncError::RestoreRefused(RestoreRefusal::ModifiedHere),
     ];
     for error in all {
@@ -67,6 +68,7 @@ fn every_refusal_of_the_folder_goes_out_under_its_name() {
             SyncError::RestoreRefused(RestoreRefusal::ReadOnly) => ("io.github.kartas39.K1Drive.Error.ModeNotGranted", said.clone()),
             SyncError::RestoreRefused(RestoreRefusal::Paused) => ("io.github.kartas39.K1Drive.Error.Paused", said.clone()),
             SyncError::RestoreRefused(RestoreRefusal::OpenForWriting) => ("io.github.kartas39.K1Drive.Error.InUse", said.clone()),
+            SyncError::RestoreRefused(RestoreRefusal::SharedFolderReadOnly) => ("io.github.kartas39.K1Drive.Error.NotAllowed", said.clone()),
             SyncError::RestoreRefused(RestoreRefusal::ModifiedHere) => ("io.github.kartas39.K1Drive.Error.ModifiedLocally", said.clone()),
             SyncError::Config(_)
             | SyncError::Store(_)
@@ -146,7 +148,7 @@ async fn a_refusal_reaches_a_client_with_its_message_and_its_values() {
         }
     }
     let bus = k1drive_dbus::testing::TestBus::start();
-    let _server = bus.builder().name("io.github.kartas39.K1Drive.Test").unwrap().serve_at("/t", Refusing).unwrap().build().await.unwrap();
+    let _server = bus.builder().name("io.github.kartas39.K1Drive.Test").serve_at("/t", Refusing).build().await.unwrap();
     let client = bus.connect().await;
     let call = |method: &'static str| {
         let client = client.clone();

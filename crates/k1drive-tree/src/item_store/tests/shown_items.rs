@@ -6,16 +6,17 @@ use std::path::Path;
 
 use super::listed_drive::{listed_directory, listed_file, listed_root, reference, write_listing_of_changes};
 use super::row_rules::find_broken_rule;
+use crate::item_store::cloud_file_systems::row_rules::find_row_of_another_file_system;
 use crate::item_store::counts_below::counted_anew;
 use crate::model::{ContentVersion, Item, LocalItemId};
 use crate::sync_plan::ItemVersions;
-use crate::{ChangePageEnd, StepCommitOutcome, TreeStore};
+use crate::{ChangePageEnd, CloudFileSystemId, StepCommitOutcome, TreeStore};
 
 /// `store` knows its drive, `d1`, and a full listing told of the drive's root, `R`, and
 /// ended.
 pub(crate) fn write_listed_root(store: &mut TreeStore) {
     store.set_drive_id("d1").unwrap();
-    let listing = store.item_store().begin_full_listing().unwrap();
+    let listing = store.item_store().begin_full_listing(CloudFileSystemId::OWN).unwrap();
     let outcome = store.item_store().write_listed_changes(listing.id, &[listed_root()], listing.began_at_count, &ChangePageEnd::UpToDate("link-0".into())).unwrap();
     assert!(outcome.is_cursor_written());
 }
@@ -63,10 +64,12 @@ pub(crate) fn listed_content(hash: &str) -> ContentVersion {
     ContentVersion::Hashed { size: 3, mtime: 1000, mtime_nsec: 0, hash: Some(hash.into()), content_tag: Some(format!("c-{hash}").into()) }
 }
 
-/// The rows keep their rules, with no listing under way, and each directory counts what is
-/// below it as the rows say it.
+/// The rows keep their rules, with no listing under way, each is of the cloud file system inside
+/// its directory, and each directory counts what is below it as the rows say it.
 pub(crate) fn assert_rules_hold(store: &mut TreeStore) {
-    assert_eq!(find_broken_rule(&store.item_store().list_items().unwrap(), false), None);
+    let (rows, file_systems) = (store.item_store().list_items().unwrap(), store.item_store().reader().read_cloud_file_systems().unwrap());
+    assert_eq!(find_broken_rule(&rows, false), None);
+    assert_eq!(find_row_of_another_file_system(&rows, &file_systems), None);
     assert_counts_below_hold(store);
 }
 

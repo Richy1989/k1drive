@@ -285,8 +285,8 @@ private Q_SLOTS:
     }
 
     /// A folder a pin holds for gets the filled check, same as a pinned
-    /// hydrated file (review #5); one excepted from the pin of the folder
-    /// above it gets none, though that folder is pinned.
+    /// hydrated file; one excepted from the pin of the folder above it gets
+    /// none, though that folder is pinned.
     void pinnedFolderGetsTheFilledCheck()
     {
         Tree tree;

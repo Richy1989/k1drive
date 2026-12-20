@@ -25,9 +25,13 @@ pub(crate) enum WakeCause {
     ListingPageWritten,
     /// A listing ended: what waited for it can be judged.
     ListingEnded,
+    /// The listing of a shared folder was given up: the cloud does not let the folder be read,
+    /// and what waited for that listing waits for it no more.
+    ListingGivenUp,
     /// A step finished, whatever came of it.
     StepFinished,
-    /// The user answered: a pin set or taken off.
+    /// The user answered: a pin set or taken off, or what was removed in a folder shared with
+    /// the account is to be deleted or restored.
     UserAnswered,
     /// A refresh was asked for (`Folder.Refresh`): every next try is due, and what
     /// the cloud refused as not allowed is tried again.

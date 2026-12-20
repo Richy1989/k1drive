@@ -241,5 +241,15 @@
     <property name="QuotaTotal" type="t" access="read"/>
     <property name="QuotaRemaining" type="t" access="read"/>
     <property name="QuotaState" type="s" access="read"/>
+    <!-- What of QuotaUsed the files in the recycle bin take (OneDrive's
+         quota.deleted, Google Drive's usageInDriveTrash), and what the
+         account's other services take (Google Drive's usage less
+         usageInDrive: Gmail and Google Photos; 0 for OneDrive, which does
+         not say). Bytes, read with the quota; 0 until read, and the
+         recycle bin's when a read does not say it; kept across
+         restarts. The window's Space page shows them as items of the
+         drive's root. -->
+    <property name="QuotaInRecycleBin" type="t" access="read"/>
+    <property name="QuotaInOtherServices" type="t" access="read"/>
   </interface>
 </node>

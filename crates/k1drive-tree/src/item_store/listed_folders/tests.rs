@@ -2,7 +2,7 @@ use crate::item_store::tests::listed_drive::{listed_directory, listed_file, list
 use crate::item_store::tests::shown_items::bound;
 use crate::item_store::tests::{make_directory, reference};
 use crate::model::{ChangePageEnd, CloudChange, CloudItemId, ItemPlace, ItemVersion, LocalItemId};
-use crate::{ConfirmedCloudVersion, RowsOfStore, Store, TreeStore};
+use crate::{CloudFileSystemId, ConfirmedCloudVersion, RowsOfStore, Store, TreeStore};
 use k1drive_cloud::{KnownFolders, LeftOut, Placement};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -75,7 +75,7 @@ fn a_folder_with_no_row_is_not_kept_as_listed() {
 #[test]
 fn no_folder_of_a_page_with_an_outdated_item_is_kept_as_listed() {
     let mut store = store_with_listed_folders();
-    let listing = store.item_store().begin_delta_listing().unwrap();
+    let listing = store.item_store().begin_delta_listing(CloudFileSystemId::OWN).unwrap();
     let (moved, root) = (bound(&mut store, "F"), LocalItemId::ROOT);
     let version = ItemVersion { place: Some(ItemPlace { parent_local_item_id: root, name: "moved".into() }), content: moved.cloud.unwrap().content };
     store.item_store().confirm_cloud_version(moved.local_item_id, &ConfirmedCloudVersion::Present { version, item_tag: "ours".into(), web_link_extension: None }).unwrap();
@@ -88,7 +88,7 @@ fn no_folder_of_a_page_with_an_outdated_item_is_kept_as_listed() {
 #[test]
 fn a_full_listing_begins_with_no_folder_listed_and_goes_on_with_those_it_listed() {
     let mut store = store_with_listed_folders();
-    let listing = store.item_store().begin_full_listing().unwrap();
+    let listing = store.item_store().begin_full_listing(CloudFileSystemId::OWN).unwrap();
     assert!(kept(&store).is_empty());
     let write = |store: &mut TreeStore, changes: &[CloudChange], end: ChangePageEnd| store.item_store().write_listed_changes(listing.id, changes, listing.began_at_count, &end).unwrap();
     write(&mut store, &[listed_root(), directory("D", "R"), directory("E", "R"), listed("R", "6")], ChangePageEnd::NextPage("2".into()));
@@ -137,7 +137,7 @@ fn a_folder_is_listed_again_after_an_item_in_it_was_confirmed_or_left_it() {
 #[test]
 fn a_listing_older_than_what_was_confirmed_in_the_folder_is_not_kept() {
     let mut store = store_with_listed_folders();
-    let listing = store.item_store().begin_delta_listing().unwrap();
+    let listing = store.item_store().begin_delta_listing(CloudFileSystemId::OWN).unwrap();
     confirm_in(&mut store, "F", "E");
     // The page does not know of the file, as one that was asked for before it was sent.
     let outcome = store.item_store().write_listed_changes(listing.id, &[listed("E", "5"), listed("D", "6")], listing.began_at_count, &ChangePageEnd::UpToDate("next".into())).unwrap();
@@ -181,7 +181,7 @@ async fn a_folder_is_known_whole_only_with_every_folder_below_it_and_no_listing_
     write_listing_of_changes(&mut store, &[to_list_again("D")]);
     assert_eq!(whole(store).await, None, "it is to be listed itself");
     let mut store = store_with_listed_folders();
-    store.item_store().begin_delta_listing().unwrap();
+    store.item_store().begin_delta_listing(CloudFileSystemId::OWN).unwrap();
     assert_eq!(whole(store).await, None, "a listing is under way");
 }
 
@@ -202,7 +202,7 @@ fn a_folder_is_not_kept_as_listed_while_an_item_in_it_is_refused() {
     for id in ["D", "E", "F"] {
         crate::item_store::tests::shown_items::show(&mut store, id);
     }
-    let listing = store.item_store().begin_delta_listing().unwrap();
+    let listing = store.item_store().begin_delta_listing(CloudFileSystemId::OWN).unwrap();
     let changes = [directory("F", "E"), file("G", "D"), listed("D", "4"), listed("E", "5")];
     let outcome = store.item_store().write_listed_changes(listing.id, &changes, listing.began_at_count, &ChangePageEnd::UpToDate("link".into())).unwrap();
     assert!(matches!(outcome.changes[0], crate::ListedChangeOutcome::Refused(_)) && outcome.is_cursor_written());
@@ -219,7 +219,7 @@ fn a_full_listing_preserves_a_refused_item_and_its_children() {
     }
     let file_id = bound(&mut store, "F").local_item_id;
     store.item_store().set_item_pin(file_id, true).unwrap();
-    let listing = store.item_store().begin_full_listing().unwrap();
+    let listing = store.item_store().begin_full_listing(CloudFileSystemId::OWN).unwrap();
     let changes = [listed_root(), directory("D", "R"), file("E", "D"), listed("D", "4")];
     let outcome = store.item_store().write_listed_changes(listing.id, &changes, listing.began_at_count, &ChangePageEnd::NextPage("more".into())).unwrap();
     assert!(matches!(outcome.changes[2], crate::ListedChangeOutcome::Refused(_)));

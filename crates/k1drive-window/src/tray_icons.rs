@@ -4,7 +4,7 @@
 
 use k1drive_dbus::overall::State;
 use k1drive_text::CloudService;
-use zbus::zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 use crate::account_list::AccountList;
 use crate::account_status::AccountStatus;
@@ -351,7 +351,7 @@ async fn host_registered(connection: &zbus::Connection) -> bool {
         .await;
     answer
         .ok()
-        .and_then(|reply| reply.body().deserialize::<zbus::zvariant::OwnedValue>().ok())
+        .and_then(|reply| reply.body().deserialize::<zbus::OwnedVariant>().ok())
         .and_then(|value| bool::try_from(value).ok())
         .unwrap_or(false)
 }
@@ -359,7 +359,7 @@ async fn host_registered(connection: &zbus::Connection) -> bool {
 /// Tells `send` whether there is a tray to come back from, now and whenever that changes.
 pub async fn watch_host(connection: zbus::Connection, send: fn(bool)) -> zbus::Result<()> {
     use futures_util::StreamExt;
-    let rule = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).interface(WATCHER)?.build();
+    let rule = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).interface(WATCHER).build()?;
     let mut hosts = zbus::MessageStream::for_match_rule(rule, &connection, None).await?;
     let bus = zbus::fdo::DBusProxy::new(&connection).await?;
     let mut owners = bus.receive_name_owner_changed_with_args(&[(0, WATCHER)]).await?;

@@ -46,7 +46,14 @@ pub const REASONS: &[ReasonText] = &[
     bare("name-not-utf8", "A name that is not valid UTF-8: rename it to upload it."),
     bare("too-large", "Larger than {service} takes."),
     bare("quota-exceeded", "{service} is full: free some space in {service}."),
-    bare("forbidden", "{service} does not allow this change, for example in a folder shared with you to view only: a refresh tries it again."),
+    ReasonText {
+        key: "forbidden",
+        bare: Some(Each {
+            desktop: "{service} does not allow this change, for example in a folder shared with you to view only: Sync Now tries it again.",
+            command_line: "{service} does not allow this change, for example in a folder shared with you to view only: `sync refresh` tries it again.",
+        }),
+        detailed: None,
+    },
     detailed("refused", "Refused by {service}.", "{service} refused it: {detail}"),
     bare("locked", "Locked in {service} (open for co-authoring): tried again later."),
     bare("not-found", "{service} could not find the item or its destination folder, so K1Drive will check for changes."),
@@ -73,16 +80,34 @@ pub const REASONS: &[ReasonText] = &[
     ReasonText {
         key: "waiting-for-space",
         // The window says what to do, with its button; the command line only what is waited for.
-        bare: Some(Each { desktop: "{service} is full: free up space in {service}, then Refresh.", command_line: "Waiting for space: {service} is full." }),
+        bare: Some(Each { desktop: "{service} is full: free up space in {service}, then choose Sync Now.", command_line: "Waiting for space: {service} is full." }),
         detailed: None,
     },
     ReasonText {
         key: "too-big",
         bare: Some(Each {
-            desktop: "Too big for the space left in {service}: free up space there, then Refresh.",
+            desktop: "Too big for the space left in {service}: free up space there, then choose Sync Now.",
             command_line: "Too big for the space left in {service}: free up space there, then `sync refresh`.",
         }),
         detailed: Some(Same("Too big: needs {needs}, {free} free.")),
+    },
+    bare("shared-read-only", "In a folder shared with you to view only: it goes up if the owner lets you edit."),
+    ReasonText {
+        key: "not-granted",
+        bare: Some(Each {
+            desktop: "In a folder shared with you, which K1Drive may not reach yet: Allow Access… on the Account card.",
+            command_line: "In a folder shared with you, which K1Drive may not reach yet: allow it with `account consent`.",
+        }),
+        detailed: None,
+    },
+    bare("owner-full", "The owner's {service} is full: tried again later."),
+    ReasonText {
+        key: "removal-not-confirmed",
+        bare: Some(Each {
+            desktop: "Removed here, in a folder shared with you: it is still in the owner's {service} and waits for your answer.",
+            command_line: "The owner's, waiting for your answer: `sync delete-removed` deletes it in the owner's {service} too, `sync restore-removed` brings it back here.",
+        }),
+        detailed: None,
     },
 ];
 
@@ -93,7 +118,7 @@ const GOOGLE_DRIVE: &[ReasonText] = &[
     ReasonText {
         key: "waiting-for-space",
         bare: Some(Each {
-            desktop: "The Google account's storage is full: free up space in it, then Refresh.",
+            desktop: "The Google account's storage is full: free up space in it, then choose Sync Now.",
             command_line: "Waiting for space: the Google account's storage is full.",
         }),
         detailed: None,
@@ -101,7 +126,7 @@ const GOOGLE_DRIVE: &[ReasonText] = &[
     ReasonText {
         key: "too-big",
         bare: Some(Each {
-            desktop: "Too big for the space left in the Google account's storage: free up space there, then Refresh.",
+            desktop: "Too big for the space left in the Google account's storage: free up space there, then choose Sync Now.",
             command_line: "Too big for the space left in the Google account's storage: free up space there, then `sync refresh`.",
         }),
         detailed: Some(Same("Too big: needs {needs}, {free} free.")),

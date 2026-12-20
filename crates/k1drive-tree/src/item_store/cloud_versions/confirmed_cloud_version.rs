@@ -5,6 +5,7 @@
 use crate::model::{ItemTag};
 use rusqlite::{Connection, Transaction};
 
+use crate::item_store::cloud_file_systems::{find_inside, take_below, Seen};
 use crate::item_store::item_pins::forget_pin_of_binding;
 use crate::item_store::item_row::{find_item, shown_cloud_version, write_item};
 use crate::item_store::{refuse, ItemStore};
@@ -60,6 +61,9 @@ pub(in crate::item_store) fn read_confirmation_count(conn: &Connection) -> Resul
 /// one the row had is taken away: the cloud tells it from the name and the content, either
 /// of which the step may have changed. The next listing names the item and writes it.
 ///
+/// The item is of the cloud file system inside the directory it was confirmed to be in, with what
+/// is below it; one that was removed stays of the one it was of.
+///
 /// Inside the caller's transaction; on any error the caller drops it. Refused, with nothing
 /// written and no count raised, for what the cloud cannot have confirmed: of an id with no
 /// row or an item with no binding; a removal of the root or of an item the folder shows; a
@@ -70,9 +74,13 @@ pub(crate) fn confirm_cloud_version(tx: &Transaction<'_>, item: LocalItemId, con
     let Some(binding) = row.cloud_item.clone() else {
         return Err(refuse(format!("item {item} has no binding: the cloud confirms nothing of it")));
     };
+    let file_system_before = row.cloud_file_system;
     match confirmed {
         ConfirmedCloudVersion::Present { version, item_tag, web_link_extension } => {
             check_confirmed_version(tx, &row, version)?;
+            if let Some(place) = &version.place {
+                row.cloud_file_system = find_inside(tx, place.parent_local_item_id)?;
+            }
             let web_link_extension = web_link_extension.clone().filter(|_| row.kind == ItemKind::File);
             let (shown, duplicate_number) = shown_cloud_version(Some(&row), version, web_link_extension.as_deref());
             row.cloud = Some(shown);
@@ -99,6 +107,9 @@ pub(crate) fn confirm_cloud_version(tx: &Transaction<'_>, item: LocalItemId, con
     let count = read_confirmation_count(tx)? + 1;
     row.confirmed_at_count = count;
     write_item(tx, &row)?;
+    if row.cloud_file_system != file_system_before {
+        take_below(tx, item, row.cloud_file_system, Seen::AsItWas)?;
+    }
     meta::set(tx, meta::CONFIRMATION_COUNT, Some(&count.to_string()))?;
     Ok(count)
 }

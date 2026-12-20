@@ -2,7 +2,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Mutex;
 
 use k1drive_dbus::rows::Transfer;
-use zbus::zvariant::Value;
+use zbus::Variant;
 
 use super::*;
 use crate::status::transfers::Transfers as Downloads;
@@ -24,10 +24,10 @@ async fn a_hundred_changes_in_a_second_are_at_most_five_messages() {
         std::future::ready(true)
     }));
     // What a client that applies every message holds.
-    let held = |sent: &[Changed]| -> BTreeMap<&'static str, Value<'static>> {
+    let held = |sent: &[Changed]| -> BTreeMap<&'static str, Variant<'static>> {
         sent.iter().flat_map(|message| message.values().flatten()).map(|(name, value)| (*name, value.try_clone().unwrap())).collect()
     };
-    let downloads = |list: Vec<Transfer>| Value::from(list);
+    let downloads = |list: Vec<Transfer>| Variant::from(list);
 
     let entry = transfers.start("/r/f.bin".into(), 1000);
     for step in 1..=100u64 {
@@ -43,7 +43,7 @@ async fn a_hundred_changes_in_a_second_are_at_most_five_messages() {
     tokio::time::sleep(COALESCE * 2).await;
     let last = held(&sent.lock().unwrap());
     assert_eq!(last["Downloads"], downloads(vec![Transfer { id: 0, path: "/r/f.bin".into(), done: 1000, total: 1000 }]));
-    assert_eq!(last["ItemsListed"], Value::from(100u64));
+    assert_eq!(last["ItemsListed"], Variant::from(100u64));
 
     drop(entry);
     tokio::time::sleep(COALESCE * 2).await;
@@ -77,7 +77,7 @@ async fn the_overall_state_is_sent_when_it_changes_and_not_again_when_it_does_no
     // decided properties it carries. The counters sent ahead of an `Overall`, and what is
     // sent at once with it, are other tests'.
     let mut read = 0;
-    let mut since = |sent: &Mutex<Vec<Changed>>| -> Vec<Vec<(&'static str, Value<'static>)>> {
+    let mut since = |sent: &Mutex<Vec<Changed>>| -> Vec<Vec<(&'static str, Variant<'static>)>> {
         let sent = sent.lock().unwrap();
         let new = sent[read..]
             .iter()
@@ -93,8 +93,8 @@ async fn the_overall_state_is_sent_when_it_changes_and_not_again_when_it_does_no
         new
     };
     let settle = || tokio::time::sleep(Duration::from_millis(10));
-    let overall = |reason: Reason| ("Overall", Value::from(Overall::from(reason)));
-    let sync = |reason: Reason| ("SyncReason", Value::from(reason.as_str()));
+    let overall = |reason: Reason| ("Overall", Variant::from(Overall::from(reason)));
+    let sync = |reason: Reason| ("SyncReason", Variant::from(reason.as_str()));
 
     // Signed out, with no folder: a folder coming up changes nothing of the whole.
     state.update(|s| {
@@ -139,10 +139,10 @@ async fn the_overall_state_is_sent_when_it_changes_and_not_again_when_it_does_no
     let trouble = |detail: &str| Some(SyncTrouble::Cycle(CycleError::Offline(detail.into())));
     state.update(|s| s.cycle.sync_trouble = trouble("timed out"));
     settle().await;
-    assert_eq!(since(&sent), [vec![overall(Reason::Unreachable), ("Trouble", Value::from("cannot reach OneDrive (timed out); trying again"))]]);
+    assert_eq!(since(&sent), [vec![overall(Reason::Unreachable), ("Trouble", Variant::from("cannot reach OneDrive (timed out); trying again"))]]);
     state.update(|s| s.cycle.sync_trouble = trouble("refused"));
     settle().await;
-    assert_eq!(since(&sent), [vec![("Trouble", Value::from("cannot reach OneDrive (refused); trying again"))]]);
+    assert_eq!(since(&sent), [vec![("Trouble", Variant::from("cannot reach OneDrive (refused); trying again"))]]);
 
     // Back to what it was, each change by itself.
     state.update(|s| s.cycle.sync_trouble = None);
@@ -151,7 +151,7 @@ async fn the_overall_state_is_sent_when_it_changes_and_not_again_when_it_does_no
     settle().await;
     assert_eq!(
         since(&sent),
-        [vec![overall(Reason::Transferring), ("Trouble", Value::from(""))], vec![overall(Reason::UpToDate), sync(Reason::UpToDate)]]
+        [vec![overall(Reason::Transferring), ("Trouble", Variant::from(""))], vec![overall(Reason::UpToDate), sync(Reason::UpToDate)]]
     );
 }
 
@@ -191,7 +191,7 @@ async fn a_reason_is_not_sent_ahead_of_the_count_it_speaks_of() {
     }));
     let settle = || tokio::time::sleep(Duration::from_millis(10));
     // Where in the log the messages that carry `name` of `interface` are, with its value.
-    let carrying = |interface: &str, name: &str| -> Vec<(usize, Value<'static>)> {
+    let carrying = |interface: &str, name: &str| -> Vec<(usize, Variant<'static>)> {
         let sent = sent.lock().unwrap();
         sent.iter().enumerate().filter_map(|(at, message)| Some((at, message.get(interface)?.get(name)?.try_clone().unwrap()))).collect()
     };
@@ -199,22 +199,22 @@ async fn a_reason_is_not_sent_ahead_of_the_count_it_speaks_of() {
     // A counter goes out, and the coalescing task waits.
     state.update(|s| s.cycle.items_listed = 1);
     settle().await;
-    assert_eq!(carrying(FOLDER_INTERFACE_NAME, "ItemsListed"), [(0, Value::from(1u64))]);
+    assert_eq!(carrying(FOLDER_INTERFACE_NAME, "ItemsListed"), [(0, Variant::from(1u64))]);
 
     // The first conflict, well inside that wait.
     state.update(|s| s.local.conflict_count = 1);
     settle().await;
     let count = carrying(CONFLICTS_INTERFACE_NAME, "Count");
     let reason = carrying(FOLDER_INTERFACE_NAME, "Overall");
-    assert_eq!(count, [(1, Value::from(1u32))], "the count, at once");
-    assert_eq!(reason, [(2, Value::from(Overall::from(Reason::Conflicts)))], "the reason, after its count");
+    assert_eq!(count, [(1, Variant::from(1u32))], "the count, at once");
+    assert_eq!(reason, [(2, Variant::from(Overall::from(Reason::Conflicts)))], "the reason, after its count");
 
     tokio::time::sleep(COALESCE * 2).await;
     assert_eq!(carrying(CONFLICTS_INTERFACE_NAME, "Count").len(), 1, "not again when the wait is over");
     // A second conflict changes no reason: its count waits its turn as before.
     state.update(|s| s.local.conflict_count = 2);
     settle().await;
-    assert_eq!(carrying(CONFLICTS_INTERFACE_NAME, "Count").last(), Some(&(3, Value::from(2u32))));
+    assert_eq!(carrying(CONFLICTS_INTERFACE_NAME, "Count").last(), Some(&(3, Variant::from(2u32))));
     assert_eq!(carrying(FOLDER_INTERFACE_NAME, "Overall").len(), 1);
 }
 
@@ -247,17 +247,17 @@ async fn what_a_change_says_of_the_folder_and_of_the_whole_goes_out_in_one_messa
     }));
     let settle = || tokio::time::sleep(Duration::from_millis(10));
     // The folder's part of each message sent since the last call.
-    let taken = || -> Vec<HashMap<&'static str, Value<'static>>> {
+    let taken = || -> Vec<HashMap<&'static str, Variant<'static>>> {
         std::mem::take(&mut *sent.lock().unwrap()).into_iter().map(|mut message| message.remove(FOLDER_INTERFACE_NAME).unwrap_or_default()).collect()
     };
-    let names = |message: &HashMap<&'static str, Value<'static>>| message.keys().copied().collect::<BTreeSet<_>>();
+    let names = |message: &HashMap<&'static str, Variant<'static>>| message.keys().copied().collect::<BTreeSet<_>>();
 
     state.update(|s| s.pause.paused_until = Some(0));
     settle().await;
     let paused = taken();
     assert_eq!(paused.len(), 1, "{paused:?}");
-    assert_eq!((&paused[0]["Paused"], &paused[0]["Overall"]), (&Value::from(true), &Value::from(Overall::from(Reason::Paused))));
-    assert_eq!(paused[0]["SyncReason"], Value::from("paused"));
+    assert_eq!((&paused[0]["Paused"], &paused[0]["Overall"]), (&Variant::from(true), &Variant::from(Overall::from(Reason::Paused))));
+    assert_eq!(paused[0]["SyncReason"], Variant::from("paused"));
 
     state.update(|s| {
         s.pause.paused_until = None;
@@ -267,7 +267,7 @@ async fn what_a_change_says_of_the_folder_and_of_the_whole_goes_out_in_one_messa
     let failed = taken();
     assert_eq!(failed.len(), 1, "{failed:?}");
     assert!(names(&failed[0]).is_superset(&BTreeSet::from(["Paused", "LastError", "Overall", "Trouble"])), "{failed:?}");
-    assert_eq!(failed[0]["Overall"], Value::from(Overall::from(Reason::Unreachable)));
+    assert_eq!(failed[0]["Overall"], Variant::from(Overall::from(Reason::Unreachable)));
 
     // A pause while a conflict needs the person: the account stays in its reason, and only
     // what its sync is doing goes out with `Paused`.
@@ -282,7 +282,7 @@ async fn what_a_change_says_of_the_folder_and_of_the_whole_goes_out_in_one_messa
     let paused = taken();
     assert_eq!(paused.len(), 1, "{paused:?}");
     assert_eq!(names(&paused[0]), BTreeSet::from(["Paused", "SyncReason"]), "{paused:?}");
-    assert_eq!(paused[0]["SyncReason"], Value::from("paused"));
+    assert_eq!(paused[0]["SyncReason"], Variant::from("paused"));
 }
 
 /// Each end of a transfer goes out at once, as `Transfers.DownloadEnded` or `UploadEnded`
@@ -297,7 +297,7 @@ async fn the_end_of_a_transfer_is_sent_at_once_as_the_signal_of_its_list() {
 
     let bus = k1drive_dbus::testing::TestBus::start();
     let (sender, listener) = (bus.connect().await, bus.connect().await);
-    let rule = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).interface(k1drive_dbus::TRANSFERS_INTERFACE_NAME).unwrap().build();
+    let rule = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).interface(k1drive_dbus::TRANSFERS_INTERFACE_NAME).build().unwrap();
     let mut heard = zbus::MessageStream::for_match_rule(rule, &listener, None).await.unwrap();
     let ends = TransferEnds::default();
     let emitter = SignalEmitter::new(&sender, "/io/github/kartas39/K1Drive/Account/a").unwrap().into_owned();

@@ -36,11 +36,12 @@ fn package_state() -> CloudItemState {
         child_count: Some(2),
         created_at: Some(1_700_000_000),
         web_link_extension: None,
+        shortcut_target: None,
     }
 }
 
 #[test]
-fn a_notebook_of_the_drives_own_is_a_web_link_and_no_other_item_is() {
+fn a_notebook_is_a_web_link_and_no_other_item_is() {
     assert!(is_notebook(&notebook(Some(PAGE))));
     assert_eq!(page_of(&notebook(Some(PAGE))), Some(PAGE));
     for page in [None, Some("")] {
@@ -48,7 +49,7 @@ fn a_notebook_of_the_drives_own_is_a_web_link_and_no_other_item_is() {
         assert_eq!(page_of(&notebook(page)), None);
     }
     let shared = item(json!({"id": "S", "name": "Shared notes", "package": {"type": "oneNote"}, "remoteItem": {"id": "x"}, "webUrl": PAGE}));
-    assert!(!is_notebook(&shared), "a notebook shared with the account is the shared folders' (#51)");
+    assert!(!is_notebook(&shared), "a shortcut to a notebook is decided as a shortcut");
     let other = item(json!({"id": "P", "name": "Album", "package": {"type": "album"}, "webUrl": PAGE}));
     assert!(!is_notebook(&other), "a package of another type");
     let folder = item(json!({"id": "F", "name": "Notes", "folder": {"childCount": 0}, "webUrl": PAGE}));

@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use i_slint_backend_testing::ElementHandle;
 use slint::ComponentHandle;
-use zbus::zvariant::{OwnedObjectPath, Value};
+use zbus::{OwnedObjectPath, Variant};
 
 use k1drive_dbus::overall::{Reason, State};
 use k1drive_text::CloudService;
@@ -38,6 +38,10 @@ impl Handler for Recorder {
 
     fn rename_problem(&self, _label: &str) -> String {
         String::new()
+    }
+
+    fn space_sector_at(&self, _x: i32, _y: i32) -> i32 {
+        -1
     }
 
     fn rename_ready(&self, _label: &str) -> bool {
@@ -84,7 +88,7 @@ fn one_account() -> App {
     let mut list = AccountList::new(String::new(), "1", "c");
     let paths = vec![OwnedObjectPath::try_from(PATH).unwrap()];
     list.apply_daemon(DaemonEvent::OwnerChanged(true));
-    list.apply_daemon(DaemonEvent::Fetched(Ok(of([("List", Value::from(paths))]))));
+    list.apply_daemon(DaemonEvent::Fetched(Ok(of([("List", Variant::from(paths))]))));
     let record = list.record_mut(PATH).unwrap();
     record.account_available = true;
     record.sync_available = true;
@@ -103,7 +107,7 @@ fn one_account() -> App {
 fn two_accounts() -> App {
     let mut app = one_account();
     let paths = vec![OwnedObjectPath::try_from(PATH).unwrap(), OwnedObjectPath::try_from(SECOND).unwrap()];
-    app.list.apply_daemon(DaemonEvent::Fetched(Ok(of([("List", Value::from(paths))]))));
+    app.list.apply_daemon(DaemonEvent::Fetched(Ok(of([("List", Variant::from(paths))]))));
     let first = app.list.record_mut(PATH).unwrap();
     first.account.quota_used = 412 << 30;
     first.account.quota_total = 1 << 40;
@@ -234,7 +238,7 @@ fn the_manual_proxy_fields_come_with_manual() {
 #[test]
 fn with_no_account_the_page_that_adds_one_signs_in() {
     let mut list = AccountList::new(String::new(), "1", "c");
-    list.apply_daemon(DaemonEvent::Fetched(Ok(of([("List", Value::from(Vec::<OwnedObjectPath>::new()))]))));
+    list.apply_daemon(DaemonEvent::Fetched(Ok(of([("List", Variant::from(Vec::<OwnedObjectPath>::new()))]))));
     let mut app = App::new(list, DesktopSettings::default(), "/home/u".into());
     app.show_page("signIn");
     let (window, recorder) = show(&app);
@@ -265,6 +269,10 @@ impl Handler for Live {
 
     fn rename_problem(&self, label: &str) -> String {
         self.app.borrow().rename_problem(label)
+    }
+
+    fn space_sector_at(&self, x: i32, y: i32) -> i32 {
+        self.app.borrow().space_sector_at(x, y)
     }
 
     fn rename_ready(&self, label: &str) -> bool {
@@ -944,8 +952,8 @@ fn an_account_chosen_over_settings_shows_its_status() {
 }
 
 /// Tab reaches the accounts first, then Add Account, Settings and the lines of the foot, then
-/// the buttons of the head and the tabs; Return or Space does what a click does: Add Account's menu
-/// opens, a page is shown.
+/// the buttons of the head and the tabs, Status, Issues, Space and Account Settings; Return or
+/// Space does what a click does: Add Account's menu opens, a page is shown.
 #[test]
 fn the_keyboard_reaches_the_sidebar_the_head_and_the_tabs() {
     use slint::platform::Key;
@@ -964,10 +972,13 @@ fn the_keyboard_reaches_the_sidebar_the_head_and_the_tabs() {
     }
     press(&window, Key::Return);
     assert_eq!(live.app.borrow().page, "issues");
-    press(&window, Key::Tab);
-    window.window().dispatch_event(slint::platform::WindowEvent::KeyPressed { text: " ".into() });
-    window.window().dispatch_event(slint::platform::WindowEvent::KeyReleased { text: " ".into() });
-    assert_eq!(live.app.borrow().page, "accountSettings");
+    // Space, then Account Settings.
+    for page in ["space", "accountSettings"] {
+        press(&window, Key::Tab);
+        window.window().dispatch_event(slint::platform::WindowEvent::KeyPressed { text: " ".into() });
+        window.window().dispatch_event(slint::platform::WindowEvent::KeyReleased { text: " ".into() });
+        assert_eq!(live.app.borrow().page, page);
+    }
 }
 
 /// A row that is a button, as Start Service, is reached with Tab and done with Return.
@@ -1048,7 +1059,7 @@ fn a_folder_refused_is_said_in_a_message_that_offers_another() {
     use crate::app::{Command, Message};
     use crate::daemon_connection::Event;
     use k1drive_dbus::RefusalValues;
-    let path = || zbus::zvariant::OwnedObjectPath::try_from(PATH).unwrap();
+    let path = || zbus::OwnedObjectPath::try_from(PATH).unwrap();
     let refused = |name: &str, why: Option<&str>| CallError {
         name: format!("{}.{name}", k1drive_dbus::ERROR_PREFIX),
         message: "the service's own words".into(),
@@ -1210,4 +1221,239 @@ fn a_failed_sign_in_offers_to_try_again() {
     });
     assert_eq!(live.calls(), [again]);
     assert!(!labelled(&window, "Sign In in Your Browser").is_empty());
+}
+
+/// Issues lists what was removed in a shared folder, and its two buttons answer for the folder.
+#[test]
+fn the_buttons_of_a_shared_folders_removals_answer_for_it() {
+    let mut app = one_account();
+    app.show_page("issues");
+    app.list.record_mut(PATH).unwrap().queue.removals_to_confirm = vec![k1drive_dbus::rows::RemovalsToConfirm { path: "/home/u/OneDrive/Trips".into(), count: 2 }];
+    let (window, recorder) = show(&app);
+    window.window().set_size(slint::LogicalSize::new(900.0, 3000.0));
+    assert!(!labelled(&window, "2 items removed here are still in the owner's OneDrive").is_empty());
+    click(&window, "Delete for Everyone");
+    click(&window, "Restore");
+    let answered = |answer| Action::AnswerRemovals("/home/u/OneDrive/Trips".into(), answer);
+    assert_eq!(*recorder.actions.borrow(), [answered(RemovalsAnswer::Delete), answered(RemovalsAnswer::Restore)]);
+}
+
+/// `one_account` on its Space page, with the folder read: Photos, of 900 bytes, and notes.txt.
+fn space_read() -> App {
+    use k1drive_dbus::rows::{SpaceBreakdown, SpaceEntry, SpaceUsage, SPACE_DIRECTORY, SPACE_FILE};
+    let mut app = one_account();
+    app.action(Action::ShowPage("space".into()), std::time::Instant::now());
+    let usage = |cloud_bytes| SpaceUsage { cloud_bytes, device_bytes: 0, cloud_files: 1, device_files: 0 };
+    let entry = |name: &str, kind: &str, bytes| SpaceEntry { parent: 0, name: name.into(), kind: kind.into(), items: 0, usage: usage(bytes) };
+    let answer = Ok(SpaceBreakdown { usage: usage(1000), entries: vec![entry("Photos", SPACE_DIRECTORY, 900), entry("notes.txt", SPACE_FILE, 100)] });
+    app.list.record_mut(PATH).unwrap().apply(crate::account_connection::AccountEvent::SpaceRead { read: 1, answer });
+    app
+}
+
+/// Tab reaches the choice of chart and table and the table's rows: the arrows pick a row, Return
+/// opens its folder.
+#[test]
+fn the_space_page_is_used_from_the_keyboard() {
+    use slint::platform::Key;
+    let (window, live) = live(space_read());
+    let is_table = || live.app.borrow().list.record(PATH).unwrap().space.display == crate::space_page::SpaceDisplay::Table;
+    // Up to the tabs, then Space's own controls.
+    for _ in 0..13 {
+        press(&window, Key::Tab);
+    }
+    for _ in 0..6 {
+        press(&window, Key::Tab);
+        if labelled(&window, "Table").iter().any(|tab| tab.accessible_item_selected() == Some(false)) {
+            press(&window, Key::Return);
+        }
+        if is_table() {
+            break;
+        }
+    }
+    assert!(is_table(), "Tab never reached Table");
+    live.calls();
+    for _ in 0..7 {
+        press(&window, Key::Tab);
+        press(&window, Key::DownArrow);
+        if live.app.borrow().list.record(PATH).unwrap().space.picked.is_some() {
+            press(&window, Key::Return);
+            let opened = crate::account_connection::AccountCall::SpaceBreakdown { read: 2, path: "/home/u/OneDrive/Photos".into() };
+            assert_eq!(live.calls(), [account_call(opened)]);
+            return;
+        }
+    }
+    panic!("Tab never reached the rows");
+}
+
+/// At the window's usual size every column and the buttons are inside it; in a wide one the
+/// panel is beside the table.
+#[test]
+fn the_space_table_fits_the_window_at_its_usual_size() {
+    let mut app = space_read();
+    app.action(Action::Space(crate::space_page::SpaceAction::ShowDisplay(crate::space_page::SpaceDisplay::Table)), std::time::Instant::now());
+    let (window, live) = live(app);
+    let button = |label: &str| {
+        let found = labelled(&window, label).into_iter().find(|element| element.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Button));
+        let found = found.unwrap_or_else(|| panic!("nothing is labelled {label}"));
+        let (at, size) = (found.absolute_position(), found.size());
+        (at.x, at.y, at.x + size.width, at.y + size.height)
+    };
+    for width in [1024.0, 1440.0] {
+        window.window().set_size(slint::LogicalSize::new(width, 800.0));
+        live.show();
+        let (head, open) = (button("Files on This Device"), button("Open in File Manager"));
+        assert!(head.2 <= width, "at {width} the last column ends at {}", head.2);
+        assert!(open.2 <= width && open.3 <= 800.0, "at {width} the button ends at {}, {}", open.2, open.3);
+        assert_eq!(open.0 >= head.2, width == 1440.0, "the panel is beside the table in a wide window alone");
+    }
+}
+
+/// Where the choice Table ends in a window of the usual width, with the directory `wanted` open.
+fn table_choice_end(wanted: Vec<String>) -> f32 {
+    let mut app = space_read();
+    let record = app.list.record_mut(PATH).unwrap();
+    record.space.wanted = wanted;
+    let crate::account_connection::AccountCall::SpaceBreakdown { read, .. } = record.space.read("/home/u/OneDrive") else { panic!("a reading") };
+    record.apply(crate::account_connection::AccountEvent::SpaceRead { read, answer: Ok(Default::default()) });
+    let (window, live) = live(app);
+    window.window().set_size(slint::LogicalSize::new(1024.0, 800.0));
+    live.show();
+    let table = labelled(&window, "Table").into_iter().find(|element| element.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Tab)).expect("the choice Table");
+    table.absolute_position().x + table.size().width
+}
+
+#[test]
+fn long_names_leave_the_choices_of_the_space_page_in_the_window() {
+    let end = table_choice_end(vec!["long name ".repeat(20), "another ".repeat(20)]);
+    assert!(end <= 1024.0, "Table ends at {end}");
+}
+
+#[test]
+fn a_deep_path_leaves_the_choices_of_the_space_page_in_the_window() {
+    let end = table_choice_end(vec!["folder".to_owned(); 60]);
+    assert!(end <= 1024.0, "Table ends at {end}");
+}
+
+/// The Space page as `display` shows it, with the menu of Photos asked by `ask` and answered: the
+/// calls its first entry makes, and the second.
+fn menu_calls(display: crate::space_page::SpaceDisplay, ask: impl Fn(&MainWindow, &Live)) -> Vec<Vec<crate::daemon_connection::Call>> {
+    use crate::account_connection::{AccountCall, AccountEvent};
+    use crate::item_menu::{AlwaysKeep, FreeUpOffer, MenuOffers};
+    use slint::platform::Key;
+    let mut app = space_read();
+    app.action(Action::Space(crate::space_page::SpaceAction::ShowDisplay(display)), std::time::Instant::now());
+    let (window, live) = live(app);
+    (1..=2)
+        .map(|entry| {
+            live.calls();
+            ask(&window, &live);
+            let asked = AccountCall::ItemMenu { number: entry, path: "/home/u/OneDrive/Photos".into() };
+            assert_eq!(live.calls(), [account_call(asked)]);
+            let offers = MenuOffers { always_keep: AlwaysKeep::On, free_up: FreeUpOffer::Enabled };
+            live.app.borrow_mut().list.record_mut(PATH).unwrap().apply(AccountEvent::ItemMenuRead { number: entry, answer: Ok(offers) });
+            live.show();
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(1));
+            for _ in 0..entry {
+                press(&window, Key::DownArrow);
+            }
+            press(&window, Key::Return);
+            live.calls()
+        })
+        .collect()
+}
+
+/// What the entries of the menu of Photos, which a pin holds, ask of the service.
+fn photos_menu_calls() -> Vec<Vec<crate::daemon_connection::Call>> {
+    use crate::account_connection::AccountCall;
+    let photos = || "/home/u/OneDrive/Photos".to_owned();
+    vec![vec![account_call(AccountCall::SetAlwaysKeep { path: photos(), keep: false })], vec![account_call(AccountCall::FreeUp(photos()))]]
+}
+
+/// A right click in the middle of what is labelled Photos and has this role.
+fn right_click_photos(window: &MainWindow, role: i_slint_backend_testing::AccessibleRole) {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let photos = labelled(window, "Photos").into_iter().find(|element| element.accessible_role() == Some(role)).expect("Photos");
+    let (at, size) = (photos.absolute_position(), photos.size());
+    let position = slint::LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0);
+    window.window().dispatch_event(WindowEvent::PointerPressed { position, button: PointerEventButton::Right });
+    window.window().dispatch_event(WindowEvent::PointerReleased { position, button: PointerEventButton::Right });
+}
+
+#[test]
+fn a_right_click_on_a_row_of_the_space_table_opens_its_menu() {
+    let calls = menu_calls(crate::space_page::SpaceDisplay::Table, |window, _| right_click_photos(window, i_slint_backend_testing::AccessibleRole::ListItem));
+    assert_eq!(calls, photos_menu_calls());
+}
+
+#[test]
+fn a_right_click_on_a_sector_of_the_space_chart_opens_its_menu() {
+    let calls = menu_calls(crate::space_page::SpaceDisplay::Chart, |window, _| right_click_photos(window, i_slint_backend_testing::AccessibleRole::Text));
+    assert_eq!(calls, photos_menu_calls());
+}
+
+#[test]
+fn the_menu_key_opens_the_menu_of_the_row_picked() {
+    use slint::platform::Key;
+    let calls = menu_calls(crate::space_page::SpaceDisplay::Table, |window, live| {
+        for _ in 0..40 {
+            if live.app.borrow().list.record(PATH).unwrap().space.picked.is_some() {
+                return press(window, Key::Menu);
+            }
+            press(window, Key::Tab);
+            press(window, Key::DownArrow);
+        }
+        panic!("Tab never reached the rows");
+    });
+    assert_eq!(calls, photos_menu_calls());
+}
+
+/// With all a Google account's legend and a long path, the choices, the buttons and every entry of
+/// the legend are inside the window at any width it can have.
+#[test]
+fn the_space_page_fits_a_narrow_window() {
+    use crate::account_connection::{AccountCall, AccountEvent};
+    use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+    let mut app = space_read();
+    let record = app.list.record_mut(PATH).unwrap();
+    record.account.service = CloudService::GoogleDrive;
+    record.account.quota_used = 10 << 30;
+    record.account.quota_total = 100 << 30;
+    record.account.quota_in_recycle_bin = 1 << 30;
+    record.account.quota_in_other_services = 2 << 30;
+    let AccountCall::SpaceBreakdown { read, .. } = record.space.read("/home/u/OneDrive") else { panic!("a reading") };
+    record.apply(AccountEvent::SpaceRead { read, answer: Ok(Default::default()) });
+    record.space.wanted = vec!["a long name".to_owned(); 8];
+    record.space.read("/home/u/OneDrive");
+    record.apply(AccountEvent::SpaceRead { read: read + 1, answer: Ok(Default::default()) });
+    let (window, live) = live(app);
+    let of_role = |label: &str, role| labelled(&window, label).into_iter().filter(|element| element.accessible_role() == Some(role)).collect::<Vec<_>>();
+    let ends = |element: &ElementHandle| (element.absolute_position().x + element.size().width, element.absolute_position().y + element.size().height);
+    // Where the choices go under the path, and the legend takes another line, depends on the font:
+    // widths all along. And each side of those where the panel goes under the chart or the table,
+    // and where the sidebar is folded.
+    let mut widths: Vec<f32> = (320..=1440).step_by(48).map(|width| width as f32).collect();
+    widths.extend([639.0, 640.0, 671.0, 672.0, 895.0, 896.0, 1439.0, 1440.0]);
+    for table in [false, true] {
+        let display = if table { crate::space_page::SpaceDisplay::Table } else { crate::space_page::SpaceDisplay::Chart };
+        live.act(Action::Space(crate::space_page::SpaceAction::ShowDisplay(display)));
+        for &width in &widths {
+            window.window().set_size(slint::LogicalSize::new(width, 800.0));
+            live.show();
+            let legend: Vec<_> = ElementHandle::find_by_element_type_name(&window, "LegendEntry").collect();
+            assert_eq!(legend.len(), 5, "at {width}");
+            let mut choices = of_role("Table", AccessibleRole::Tab);
+            let basis = of_role("On This Device", AccessibleRole::Tab);
+            assert_eq!(basis.is_empty(), table, "the table has both sizes");
+            choices.extend(basis);
+            let free_up = of_role("Free Up Space", AccessibleRole::Button);
+            assert!(!choices.is_empty() && !free_up.is_empty(), "at {width}");
+            for element in legend.iter().chain(&choices).chain(&free_up) {
+                let (right, bottom) = ends(element);
+                assert!(element.absolute_position().x >= 0.0 && right <= width && bottom <= 800.0, "table {table}, at {width}: {:?} ends at {right}, {bottom}", element.accessible_label());
+            }
+            // The lines of the legend push what is under it down.
+            let legend_ends = legend.iter().map(|entry| ends(entry).1).fold(0.0, f32::max);
+            assert!(choices.iter().all(|choice| choice.absolute_position().y >= legend_ends), "table {table}, at {width}: the legend ends at {legend_ends}");
+        }
+    }
 }

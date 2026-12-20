@@ -1,4 +1,4 @@
-use zbus::zvariant::{OwnedObjectPath, Value};
+use zbus::{OwnedObjectPath, Variant};
 
 use k1drive_dbus::overall::{Reason, State};
 
@@ -12,7 +12,7 @@ const SECOND: &str = "/io/github/kartas39/K1Drive/Accounts/bbbbbbbbbbbb";
 fn list(paths: &[&str]) -> AccountList {
     let mut list = AccountList::new(String::new(), "1", "c");
     let listed: Vec<OwnedObjectPath> = paths.iter().map(|path| OwnedObjectPath::try_from(*path).unwrap()).collect();
-    list.apply_daemon(DaemonEvent::Fetched(Ok(of([("List", Value::from(listed))]))));
+    list.apply_daemon(DaemonEvent::Fetched(Ok(of([("List", Variant::from(listed))]))));
     for path in paths {
         let record = list.record_mut(path).unwrap();
         record.account_available = true;

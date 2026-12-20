@@ -5,7 +5,7 @@ use k1drive_tree::{ContentVersion, FileSyncState};
 use super::*;
 use crate::mount::item_fixture::{cloud_id_of, ItemFixture};
 use crate::mount::item_write_operations::tests::{bind, list_names_told_taken, make_row, operations_with_activity, take_off_disk, OperationPoint, OperationsFixture};
-use crate::mount::item_write_operations::{MadeKind, NotShownReason};
+use crate::mount::item_write_operations::{HolderOwner, MadeKind, NotShownReason};
 use crate::mount::mount_take_down::TakeDownCause;
 
 /// The rename of `moved`, which is on disk, into a directory the folder shows, to a name
@@ -70,7 +70,7 @@ fn each_case_of_a_rename_is_decided() {
         assert_eq!(decide_rename(&RenameCase { mode: RenameMode::NoReplace, ..over(moved, displaced) }), Err(Errno::EEXIST), "the mode keeps what is there");
     }
     // A new name the cloud holds with an item the folder cannot show: in every mode, nothing shown being there to replace.
-    let not_shown = |name_match| Some(HolderNotShown { item: LocalItemId::new(9), reason: NotShownReason::ShownAsWebLink, name_match });
+    let not_shown = |name_match| Some(HolderNotShown { item: LocalItemId::new(9), reason: NotShownReason::ShownAsWebLink, name_match, owner: HolderOwner::Account });
     for moved in [&file, &directory] {
         let item = moved.local_item_id;
         for mode in [RenameMode::Replace, RenameMode::NoReplace] {

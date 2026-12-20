@@ -8,7 +8,7 @@ use std::path::Path;
 use rusqlite::Connection;
 
 use crate::step_memory::schema as step_memory_schema;
-use crate::item_store::{counts_below_schema, listed_folders_schema, own_upload_contents_schema, place_change_records_schema, thumbnail_marks_schema, left_here, COUNTS_BELOW_COLUMNS, unsent, unsent_columns, BINDING_ALONE, CHANGED_IN_CLOUD, HAS_THUMBNAIL_TYPE, NOT_PLACED, SHOWN_AGAINST_PLACEMENT};
+use crate::item_store::{counts_below_schema, listed_folders_schema, own_upload_contents_schema, place_change_records_schema, cloud_file_systems_schema, thumbnail_marks_schema, left_here, COUNTS_BELOW_COLUMNS, unsent, unsent_columns, BINDING_ALONE, CHANGED_IN_CLOUD, HAS_THUMBNAIL_TYPE, NOT_PLACED, SHOWN_AGAINST_PLACEMENT};
 use crate::model::{ItemKind, LocalItemId, NOT_ON_DISK, ON_DISK, PLACED};
 use crate::{meta, TreeError, TreeStore};
 
@@ -29,7 +29,7 @@ pub use old_store::{decide_old_store, find_stored_version, OldStoreDecision, Sto
 ///
 /// This is a fork's: its versions are the original's it is made from and a count of its own,
 /// `36.nextcloud.1`, so that neither takes a store of the other for its own.
-pub const SCHEMA_VERSION: &str = "36.nextcloud.1";
+pub const SCHEMA_VERSION: &str = "36.nextcloud.2";
 
 /// The columns version 35 added, each with its table, as the table is made with it and as
 /// a store of a version before is given it (`old_store`): of `items`, the duplicate number
@@ -42,11 +42,29 @@ pub(crate) const COLUMNS_OF_35: [(&str, &str); 3] = [
     ("request_records", "requested_item_id TEXT"),
 ];
 
-/// The columns of [`COLUMNS_OF_35`] of `table`, as they stand in its `CREATE TABLE`: after
-/// its last column and on its line, where SQLite writes a column a store was given.
-pub(crate) fn columns_of_35(table: &str) -> String {
-    COLUMNS_OF_35.iter().filter(|(of, _)| *of == table).map(|(_, column)| format!(", {column}")).collect()
+/// The columns version 36 added, each with its table, as the table is made with them and as a
+/// store of a version before is given them (`old_store`): the cloud file system a row is of
+/// (`docs/design/shared-folders.md` §3.3), the account's own (1) where nothing else is said, and
+/// that a removal in a shared folder was confirmed (§3.11), under a stamp as every fact of an
+/// unsent change.
+pub(crate) const COLUMNS_OF_36: [(&str, &str); 2] = [
+    ("items", "cloud_file_system_id INTEGER NOT NULL DEFAULT 1"),
+    ("step_memory", "is_removal_confirmed INTEGER CHECK (is_removal_confirmed IS NULL OR (is_removal_confirmed = 1 AND unsent_since IS NOT NULL))"),
+];
+
+/// The columns of `added` of `table`, as they stand in its `CREATE TABLE`: after its last
+/// column and on its line, where SQLite writes a column a store was given.
+pub(crate) fn added_columns(added: &[(&str, &str)], table: &str) -> String {
+    added.iter().filter(|(of, _)| *of == table).map(|(_, column)| format!(", {column}")).collect()
 }
+
+/// The index of the rows of a cloud file system, by the full listing that saw each: made with the
+/// schema, and by version 36's step (`old_store`), in place of one by the full listing alone.
+pub(crate) const CLOUD_FILE_SYSTEM_INDEX: &str = "CREATE INDEX items_cloud_file_system ON items(cloud_file_system_id, seen_in_full_listing);";
+
+/// The table of the pins, by the binding a pin follows: made with the schema, and by version
+/// 36's step (`old_store`), which gives each pin the drive of its binding.
+pub(crate) const PINS_TABLE: &str = "CREATE TABLE pins (drive_id TEXT NOT NULL, id TEXT NOT NULL, is_kept INTEGER NOT NULL DEFAULT 1, PRIMARY KEY (drive_id, id));";
 
 /// Every table and index of a store at [`SCHEMA_VERSION`]: what a new store
 /// is created with.
@@ -84,10 +102,11 @@ pub(crate) fn columns_of_35(table: &str) -> String {
 ///   count of confirmations at which the cloud last confirmed something of the row (0: never), the
 ///   stamp of the guard against an outdated listing; `seen_in_full_listing` the id of the full
 ///   listing that last listed the item ([`crate::item_store`]'s `cloud_versions`).
+///   `cloud_file_system_id` is the cloud file system the item is of, whose listing says it is gone.
 ///   `items_changed_in_cloud` holds the rows whose cloud place or content is not the synced one, a
 ///   content's time left out, `items_binding_alone` those that are a binding and nothing else, by
-///   their stamp, and `items_seen_in_full_listing` what the cloud has, by the full listing that saw
-///   it: none of the three is found by reading every row. `items_shown_against_placement` holds the
+///   their stamp, and `items_cloud_file_system` the rows of each cloud file system, by the full
+///   listing that saw them: none of the three is found by reading every row. `items_shown_against_placement` holds the
 ///   rows the folder shows whose own placement says it cannot: a listing changed the placement of
 ///   an item both sides agree on, which is in neither index of what differs. `items_not_placed`
 ///   holds every row whose own placement says so, shown or not: what the folder cannot show is
@@ -118,8 +137,9 @@ pub(crate) fn columns_of_35(table: &str) -> String {
 ///   that is a row: what the cloud has below a file is the file's inside (the triggers
 ///   [`PARENT_TRIGGERS`], asked per row, at one read by the key for each side: a directory's row is
 ///   written before what is in it). A row is not deleted while another names it as its local, its
-///   cloud or its synced parent, and row 1 never (the trigger `items_parent_kept`, asked per row:
-///   what is in a directory is deleted before the directory).
+///   cloud or its synced parent or a cloud file system is shown at it, and row 1 never (the
+///   trigger `items_parent_kept`, asked per row: what is in a directory is deleted before the
+///   directory).
 /// - `step_memory`, `upload_session_openings`, `upload_session_cancellations`,
 ///   `mismatched_item_removals`, `request_records`: what the steps remember beyond the versions, and the
 ///   trigger `step_memory_item_gone` that takes it with an item's row
@@ -140,11 +160,15 @@ pub(crate) fn columns_of_35(table: &str) -> String {
 ///   each had then, by local item id, the triggers `listed_folders_…` that take a row of it, and the index
 ///   `items_cloud_directories` ([`crate::item_store`]'s `listed_folders`,
 ///   which has its schema).
-/// - `pins`: the items that carry a mark of their own, by the cloud item id
+/// - `pins`: the items that carry a mark of their own, by the binding, drive and item id
 ///   ([`crate::item_store`]'s `item_pins`): a pin (`is_kept` 1), or an exception from the
 ///   pin of a directory above (`is_kept` 0).
-/// - `meta` keeps, beside what is named above, `full_listing_requested` while a full
-///   listing was asked for and has not begun.
+/// - `cloud_file_systems`: the file systems in the cloud that the account syncs, its own (1, made
+///   here) and the folders shared with it: which folder each is, where it is shown, its change
+///   cursor, its listing under way and the full listing asked for, and the trigger
+///   `cloud_file_systems_kept` ([`crate::item_store`]'s `cloud_file_systems`, which has its
+///   schema).
+/// - `meta` keeps, beside what is named above, the counts of listings and of confirmations.
 fn schema() -> String {
     // The next stamp of the store's one counter, given to the row a trigger is run for.
     let give_unsent_since = format!(
@@ -171,7 +195,7 @@ fn schema() -> String {
              seen_in_full_listing INTEGER NOT NULL DEFAULT 0,
              unsent_since INTEGER,
              is_executable INTEGER NOT NULL DEFAULT 0,
-             {counts_below_columns}{columns_of_35},
+             {counts_below_columns}{columns_of_35}{columns_of_36},
              CHECK (kind IN ('{file}', '{directory}')),
              CHECK ((cloud_drive_id IS NULL) = (cloud_item_id IS NULL)),
              CHECK (cloud_drive_id != '' AND cloud_item_id != ''),
@@ -197,16 +221,11 @@ fn schema() -> String {
          {web_links_index}
          CREATE INDEX items_binding_alone ON items(confirmed_at_count) WHERE {binding_alone};
          CREATE INDEX items_shown_against_placement ON items(local_item_id) WHERE {shown_against_placement};
-         CREATE INDEX items_seen_in_full_listing ON items(seen_in_full_listing) WHERE cloud_parent_id IS NOT NULL;
          CREATE INDEX items_unsent ON items(unsent_since) WHERE unsent_since IS NOT NULL AND NOT {left_here};
          CREATE INDEX items_not_placed ON items(local_item_id) WHERE {not_placed};
          CREATE INDEX items_thumbnail_type ON items(local_item_id) WHERE {has_thumbnail_type};
-         CREATE TRIGGER items_parent_kept BEFORE DELETE ON items
-             WHEN OLD.local_item_id = {root}
-               OR EXISTS (SELECT 1 FROM items WHERE local_parent_id = OLD.local_item_id)
-               OR EXISTS (SELECT 1 FROM items WHERE cloud_parent_id = OLD.local_item_id)
-               OR EXISTS (SELECT 1 FROM items WHERE synced_parent_id = OLD.local_item_id)
-             BEGIN SELECT RAISE(ABORT, 'items: the root''s row and a row that is another row''s parent are not deleted'); END;
+         {cloud_file_system_index}
+         {parent_kept_trigger}
          {parent_triggers}
          {counts_below}
          INSERT INTO items (local_item_id, kind) VALUES ({root}, '{directory}');
@@ -215,7 +234,8 @@ fn schema() -> String {
          {own_upload_contents}
          {thumbnail_marks}
          {listed_folders}
-         CREATE TABLE pins (id TEXT PRIMARY KEY, is_kept INTEGER NOT NULL DEFAULT 1);
+         {cloud_file_systems}
+         {pins}
          CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
          INSERT INTO meta (key, value) VALUES ('{last_unsent_since}', '0');
          CREATE TRIGGER items_unsent_since_insert AFTER INSERT ON items
@@ -231,7 +251,12 @@ fn schema() -> String {
                                 path TEXT NOT NULL, detail TEXT NOT NULL);
          CREATE TABLE conflicts (kept_copy TEXT PRIMARY KEY, at INTEGER NOT NULL, original TEXT NOT NULL);",
         counts_below_columns = COUNTS_BELOW_COLUMNS.map(|(_, column)| column).join(", "),
-        columns_of_35 = columns_of_35("items"),
+        columns_of_35 = added_columns(&COLUMNS_OF_35, "items"),
+        columns_of_36 = added_columns(&COLUMNS_OF_36, "items"),
+        cloud_file_system_index = CLOUD_FILE_SYSTEM_INDEX,
+        parent_kept_trigger = parent_kept_trigger(),
+        cloud_file_systems = cloud_file_systems_schema(),
+        pins = PINS_TABLE,
         counts_below = counts_below_schema(),
         step_memory = step_memory_schema(),
         place_change_records = place_change_records_schema(),
@@ -280,6 +305,21 @@ fn cloud_indexes() -> String {
 /// the schema, and by the migration to version 36 (`old_store`).
 fn web_links_index() -> &'static str {
     "CREATE INDEX items_web_links ON items(cloud_parent_id) WHERE cloud_web_link_extension IS NOT NULL;"
+}
+
+/// The trigger that keeps a row while another row or a cloud file system names it: made with the
+/// schema, and anew by the migration to version 36 (`old_store`), which has the file systems.
+fn parent_kept_trigger() -> String {
+    format!(
+        "CREATE TRIGGER items_parent_kept BEFORE DELETE ON items
+             WHEN OLD.local_item_id = {root}
+               OR EXISTS (SELECT 1 FROM items WHERE local_parent_id = OLD.local_item_id)
+               OR EXISTS (SELECT 1 FROM items WHERE cloud_parent_id = OLD.local_item_id)
+               OR EXISTS (SELECT 1 FROM items WHERE synced_parent_id = OLD.local_item_id)
+               OR EXISTS (SELECT 1 FROM cloud_file_systems WHERE shown_at_id = OLD.local_item_id)
+             BEGIN SELECT RAISE(ABORT, 'items: the root''s row, a row that is another row''s parent and one a cloud file system is shown at are not deleted'); END;",
+        root = LocalItemId::ROOT
+    )
 }
 
 /// The triggers that ask of a written row's parents what [`parent_triggers`] says.
@@ -364,7 +404,7 @@ impl TreeStore {
         let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.set_prepared_statement_cache_capacity(64);
-        Ok(Self { conn, path: None, counts_below_watcher: None })
+        Ok(Self { conn, path: None, counts_below_watcher: None, directory_usages: None })
     }
 
     /// A number that changes whenever another connection commits to the store: what a
@@ -393,7 +433,7 @@ impl TreeStore {
         }
         // The point queries run thousands of times.
         conn.set_prepared_statement_cache_capacity(64);
-        Ok(Self { conn, path: None, counts_below_watcher: None })
+        Ok(Self { conn, path: None, counts_below_watcher: None, directory_usages: None })
     }
 }
 

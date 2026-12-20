@@ -1,7 +1,7 @@
-# The guarded harness for the test accounts (`docs/design/writes.md` §8.1, `docs/design/google-drive.md`
-# §9.4). It writes to a real OneDrive or Google Drive, so it is never run by `cargo test`: only its
-# guards' tests are, against wiremock. How to run it: docs/developing.md, "The guarded upload
-# harness".
+# The guarded harness for the test accounts (`docs/design/writes.md` §8.1). It writes to a real
+# OneDrive or Google Drive, so it is never run by `cargo test`: only its guards' tests are, against
+# wiremock. How to run it: docs/developing.md, "The guarded upload harness" and "Google Drive's test
+# account".
 [package]
 name = "k1drive-write-test"
 version.workspace = true

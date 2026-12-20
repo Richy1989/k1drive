@@ -5,7 +5,9 @@
 use super::unsent_change::{show, store_with_docs};
 use super::*;
 use crate::item_store::tests::listed_drive::{listed_file, listed_gone, listed_notebook, reference, write_listing_of_changes};
+use crate::item_store::tests::shared_folder::SharedFolder;
 use crate::sync_plan::tests::convergence::plan_input::{plan_next_steps, CallerFacts};
+use crate::ChangePageEnd;
 
 /// The steps the plan made now has for `item`, each by its direction and its kind, when
 /// a program holds `open` open for writing. The plan's reading tells it the names the
@@ -95,6 +97,30 @@ fn a_taken_name_is_void_once_a_listing_ends_with_no_item_under_the_name() {
     write_listing_of_changes(&mut store, &[listed_file("O", "D", "other", (1, "h-O"), "e-O")]);
     assert_eq!((taken_names(&mut store, docs), kept(&store, file).taken_name), (vec![], None));
     assert_eq!(planned_steps(&mut store, &[], file), ["Cloud(SendNewFile"]);
+}
+
+/// A name is found taken in a shared folder: the end of the account's listing says nothing of it,
+/// nor a page of the folder's own that another follows; that one's end does. And the other way: the
+/// end of the folder's listing says nothing of a directory of the account's own.
+#[test]
+fn a_taken_name_is_void_by_the_end_of_the_listing_of_its_own_file_system_alone() {
+    let mut shared = SharedFolder::listed();
+    let file = make_file(&mut shared.store, shared.shortcut, "report");
+    let own_file = make_file(&mut shared.store, LocalItemId::ROOT, "minutes");
+    let is_taken = |shared: &mut SharedFolder| [(shared.shortcut, file), (LocalItemId::ROOT, own_file)].map(|(directory, item)| taken_names(&mut shared.store, directory) == [item]);
+    let remember = |shared: &mut SharedFolder, item, taken_place, holder: &str| assert_eq!(remember_taken(&mut shared.store, item, &TakenName { place: taken_place, holder_name: holder.into() }), StillSaid);
+    let in_shared_folder = place(shared.shortcut, "report");
+    remember(&mut shared, file, in_shared_folder, "Report");
+    write_listing_of_changes(&mut shared.store, &[]);
+    remember(&mut shared, own_file, place(LocalItemId::ROOT, "minutes"), "Minutes");
+    assert_eq!(is_taken(&mut shared), [true, true], "the account's listing ended");
+
+    let listing = shared.store.item_store().begin_delta_listing(shared.id).unwrap();
+    shared.store.item_store().write_listed_changes(listing.id, &[], listing.began_at_count, &ChangePageEnd::NextPage("page-2".into())).unwrap();
+    assert_eq!(is_taken(&mut shared), [true, true], "a later page may name the holder");
+    shared.store.item_store().write_listed_changes(listing.id, &[], listing.began_at_count, &ChangePageEnd::UpToDate("folder-link-2".into())).unwrap();
+    assert_eq!(is_taken(&mut shared), [false, true]);
+    assert_eq!(planned_steps(&mut shared.store, &[], file), ["Cloud(SendNewFile"]);
 }
 
 /// A OneNote notebook holds its own name in the cloud, which no row says, as the folder shows

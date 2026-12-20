@@ -512,6 +512,17 @@ to `files` is refused while there is such an account, and adding one is refused 
 `config.toml` edited by hand to say both, the account's secret is neither stored in the files nor read
 from them.
 
+**The Secret Service is spoken to over one connection** to the session bus, the store's own, made by
+the first operation and kept (`SecretServiceStore`). Every operation starts by reading the service's
+`Collections` and goes on only once that is answered (`account::secret::reach_secret_service`):
+GNOME Keyring may take a program's first call before it has made the program its client, and that
+call, unless it needs no client, crashes the keyring or is answered that there is no collection.
+`tests/gnome-keyring/run.sh` makes that happen every time, and puts each operation through it;
+`tests/kwallet/run.sh` puts each through KWallet. A plain session, in which secrets go over the bus,
+is opened by each operation that reads, stores or deletes one, and closed with it. On KeePassXC, an
+answer remembered in its access dialog holds while both the daemon and KeePassXC run: KeePassXC
+keeps it for the connection.
+
 The daemon never chooses by itself: a machine without a desktop, which as a rule has no Secret
 Service, is switched to files once, before its first sign-in
 ([the user guide](../user-guide.md#without-a-desktop)). Each secret is looked for in the store
@@ -560,8 +571,13 @@ change the app registration with the same client ID and secret.
 *This configuration's secrets* are the token of every account it runs, `config.toml` has or keeps
 a directory of, and the manual proxy's password. They are deleted by name, never searched for,
 like the tokens no account owns (§4.4); from the files, which are this configuration's alone,
-every proxy password goes as well, of whatever login. No unlock is asked and no prompt shown, and
-a store that does not answer in 10 s keeps them.
+every proxy password goes as well, of whatever login. Nobody is asked for a password: a locked
+store keeps them, and so does one that does not answer in 10 s. KWallet before 6.30 says of a wallet
+that the login opened that it is locked, so KWallet's own `isOpen` is asked too, and such a wallet
+counts as open (`account::secret::kwallet`). If the person has turned that question on, KWallet then
+asks whether to allow the access; it names KDE, not K1Drive. The question stays on the screen after
+the 10 s, and an answer that allows it lets the next delete through. KWallet 6.29 has no `isOpen`:
+there the wallet counts as locked until a program has asked for it to be opened.
 
 **The store not in use holds none of them.** What a switch could not delete from the store it
 left, or a stop in the middle of one left there, every start deletes, beside the clean-up of the
@@ -665,8 +681,10 @@ The account's side (`account/mode.rs`):
   reaches every file the person can open. `Account.AllFilesConsent` says where it stands, from the
   kind, the mode and the grant; `Account.BeginAllFilesConsent` asks for it with a sign-in pinned to
   the account, as the switch to read-write (`account/grant_request.rs`), and only its grant for the
-  account's own drive is taken. Nothing of it is written to `config.toml`. Refused ("Need admin
-  approval"), the account syncs as before. Personal accounts and Google Drive accounts need none.
+  account's own drive is taken. Nothing of it is written to `config.toml`. Given, the folders
+  shared with the account and added to its files sync ([shared-folders.md](shared-folders.md)
+  §3.10); refused ("Need admin approval"), the account syncs as before, and its shared folders say
+  `not-granted`. Personal accounts and Google Drive accounts need none.
 - **To read-write**, `Account.SetMode` answers the URL of a sign-in pinned to the account: the
   password asked again, the email filled in. `SetModeWithDeviceCode` answers a device code
   instead, which cannot be pinned; the drive checks refuse another account (§8.4). Only a grant of `Files.ReadWrite` for the account's own

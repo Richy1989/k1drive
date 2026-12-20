@@ -419,6 +419,7 @@ check_both_versions_kept() {
     check_folder_holds "$1$2" "$3"
     check_sent
     check_holds "the conflict is listed" "$(daemon conflicts)" "$copy"
+    check_holds "the conflict's event names the file, and the copy that was kept" "$(daemon activity)" "kind: Conflict, path: \"$F/$1$2\", detail: \"$F/$copy\""
     check "OneDrive holds what the folder holds" "$(onedrive paths)" "$(listing)"
 }
 

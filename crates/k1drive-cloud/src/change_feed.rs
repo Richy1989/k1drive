@@ -8,9 +8,7 @@
 
 use crate::cloud_item::{CloudItemId, CloudItemState, ItemTag};
 
-/// One entry of the feed: an item as it is now, or one that is gone. An implementation whose
-/// service gives events rather than states reads each item's state itself
-/// (`docs/design/cloud-services.md` §6.1).
+/// One entry of the feed: an item as it is now, or one that is gone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CloudChange {
     /// The drive's root.
@@ -40,7 +38,7 @@ impl CloudChange {
 }
 
 /// The service's own token of a place in the feed, kept as text: Graph's link, Google's page
-/// token, Dropbox's cursor, Box's stream position.
+/// token or the place in its walk of My Drive.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangeCursor(String);
 

@@ -145,7 +145,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use fuser::{Errno, FileAttr};
-use k1drive_tree::{Item, ItemKind, LocalItemId, Store, TreeError};
+use k1drive_tree::{CloudFileSystemId, Item, ItemKind, LocalItemId, Store, TreeError};
 use tokio::sync::oneshot;
 
 use super::access_mode_switch::AccessModeSwitch;
@@ -365,9 +365,14 @@ impl WriteReplyAttributes {
         self.store.call_blocking(move |store| store.item_store().reader().find_path(node))
     }
 
+    /// The cloud file system inside `directory`, read through the writer.
+    fn find_file_system_inside(&self, directory: LocalItemId) -> Result<CloudFileSystemId, TreeError> {
+        self.store.call_blocking(move |store| super::shared_folder_writability::find_file_system_inside(&store.item_store().reader(), directory))
+    }
+
     /// The attributes of `item`, a row the folder shows; `ESTALE` for one it does not.
     fn describe(&self, item: Item) -> Result<ShownEntry, Errno> {
-        self.lookup.describe_through(item, &|node| self.find_path(node))
+        self.lookup.describe_through(item, &|node| self.find_path(node), &|directory| self.find_file_system_inside(directory))
     }
 
     /// The attributes of `node` after a truncation or a time set on it, as getattr
@@ -379,7 +384,7 @@ impl WriteReplyAttributes {
             tracing::warn!("the row of item {node} could not be read for the attributes of a reply: {error}");
             Errno::EIO
         })?;
-        self.lookup.describe_node(to_node_row(row), node, fh, &|node| self.find_path(node))
+        self.lookup.describe_node(to_node_row(row), node, fh, &|node| self.find_path(node), &|directory| self.find_file_system_inside(directory))
     }
 }
 

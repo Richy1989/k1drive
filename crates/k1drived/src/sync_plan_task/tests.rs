@@ -71,6 +71,7 @@ impl TaskFixture {
         let task = SyncPlanTask::new(SyncPlanTaskParts {
             store: fixture.store.clone(),
             sync_plan_wake: Arc::clone(&fixture.sync_plan_wake),
+            shared_folder_states: Arc::clone(&fixture.shared_folder_states),
             step_runners: fixture.step_runners_stand_in(),
             session_cancellations: SessionCancellations::new(graph.clone(), LostAnswers::new(graph, Arc::clone(&fixture.tree_lock)), Arc::clone(&fixture.running_steps)),
             running_steps: Arc::clone(&fixture.running_steps),
@@ -81,7 +82,7 @@ impl TaskFixture {
             pool: Arc::clone(&fixture.pool),
             state: state.clone(),
             settings: PlanSettings { computer_name: "here".into(), quiet_time: 0, items_read_at_once: 100 },
-            start_check: StartCheckFindings { held_items: BTreeSet::new(), has_unread_part: false, unresolved_path_count: 0, bound_by_mark_count: 0 },
+            start_check: StartCheckFindings { held_items: BTreeSet::new(), has_unread_part: false, unresolved_path_count: 0, bound_by_mark_in: BTreeSet::new() },
             folder: fixture.folder(),
             clock: fixture.clock(),
             quota_reader: {
@@ -290,8 +291,8 @@ fn the_pinned_files_to_download_are_published_with_the_plan_that_counted_them() 
     plan_and_publish();
     assert_eq!(pinned_download(), PinnedDownloadTotal::default(), "nothing is pinned");
 
-    let cloud_id = directory.cloud_item.as_ref().expect("bound").item_id.as_str().to_owned();
-    fixture.write_rows(move |store| store.set_pin(&cloud_id, true));
+    let cloud_item = directory.cloud_item.clone().expect("bound");
+    fixture.write_rows(move |store| store.set_pin(&cloud_item, true));
     task.missing_pinned_files.note_wake_causes(&[WakeCause::UserAnswered].into());
     plan_and_publish();
     assert_eq!(pinned_download(), PinnedDownloadTotal { count: 2, bytes: 16 }, "both, though no step ran");
@@ -335,7 +336,7 @@ fn what_a_settlement_wrote_is_announced_and_the_conflicts_counted_again_unless_t
     assert!(futures_util::FutureExt::now_or_never(task_fixture.after_folder_steps.notified()).is_none() && task_fixture.marks_calls.lock().unwrap().is_empty(), "no step was settled: no mark, no nudge");
 
     // A conflict was written: `Conflicts.Count` says it when the call returns.
-    let conflict = event(fixture, ActivityKind::Conflict, "report (copy 1).txt");
+    let conflict = ActivityRow { detail: fixture.disk_path("report (copy 1).txt").display().to_string(), ..event(fixture, ActivityKind::Conflict, "report.txt") };
     run.block_on(task.announce_settled_steps(&[], &[conflict.clone()]));
     assert_eq!((announced.try_recv().ok(), conflict_count()), (Some(conflict.clone()), 1));
 
@@ -537,8 +538,8 @@ fn the_download_of_a_file_no_pin_holds_is_given_up_and_that_of_a_pinned_one_goes
     let directory = fixture.show_cloud_directory("kept");
     let pinned = fixture.show_cloud_file("kept/a.txt", b"theirs").local_item_id;
     let unpinned = fixture.show_cloud_file("b.txt", b"theirs too").local_item_id;
-    let cloud_id = directory.cloud_item.as_ref().expect("bound").item_id.as_str().to_owned();
-    fixture.write_rows(move |store| store.set_pin(&cloud_id, true));
+    let cloud_item = directory.cloud_item.clone().expect("bound");
+    fixture.write_rows(move |store| store.set_pin(&cloud_item, true));
     for item in [pinned, unpinned] {
         assert!(fixture.running_steps.begin(TaskFixture::running_step(item, StepClass::Download, 0, 6)));
     }

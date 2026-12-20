@@ -62,7 +62,7 @@ static CAPABILITIES: CloudCapabilities = CloudCapabilities {
 /// 16 random digits, for a name no other has.
 fn random_name() -> Result<String, CloudError> {
     let mut random = [0u8; 8];
-    getrandom::getrandom(&mut random).map_err(|e| CloudError::Failed(format!("no random number: {e}")))?;
+    getrandom::fill(&mut random).map_err(|e| CloudError::Failed(format!("no random number: {e}")))?;
     Ok(format!("{:016x}", u64::from_le_bytes(random)))
 }
 
@@ -197,8 +197,8 @@ impl CloudDrive for NextcloudDrive {
     async fn read_quota(&self) -> Result<Quota, CloudError> {
         let user = self.client.read_user().await?;
         Ok(match user.limit {
-            Some(limit) => Quota { total: limit, used: user.used, remaining: Some(limit.saturating_sub(user.used)), state: QuotaState::NotSaid },
-            None => Quota { total: 0, used: user.used, remaining: None, state: QuotaState::Unlimited },
+            Some(limit) => Quota { total: limit, used: user.used, remaining: Some(limit.saturating_sub(user.used)), state: QuotaState::NotSaid, in_recycle_bin: None, in_other_services: None },
+            None => Quota { total: 0, used: user.used, remaining: None, state: QuotaState::Unlimited, in_recycle_bin: None, in_other_services: None },
         })
     }
 

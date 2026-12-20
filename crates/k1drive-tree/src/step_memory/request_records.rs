@@ -52,6 +52,8 @@ pub enum RecordedRequest {
     SendFileRemoval,
     /// The removal of a directory with all the cloud has in it.
     SendDirectoryRemoval,
+    /// The removal of a shortcut, which takes nothing of the shared folder it points to.
+    SendShortcutRemoval,
 }
 
 impl RecordedRequest {
@@ -60,7 +62,7 @@ impl RecordedRequest {
     pub fn destination(&self) -> Option<&CloudItemReference> {
         match self {
             RecordedRequest::MakeDirectory { parent, .. } | RecordedRequest::SendNewFile { parent, .. } | RecordedRequest::SendMove { parent, .. } => Some(parent),
-            RecordedRequest::SendContent { .. } | RecordedRequest::SendFileRemoval | RecordedRequest::SendDirectoryRemoval => None,
+            RecordedRequest::SendContent { .. } | RecordedRequest::SendFileRemoval | RecordedRequest::SendDirectoryRemoval | RecordedRequest::SendShortcutRemoval => None,
         }
     }
 
@@ -72,6 +74,7 @@ impl RecordedRequest {
             RecordedRequest::SendMove { .. } => "send-move",
             RecordedRequest::SendFileRemoval => "send-file-removal",
             RecordedRequest::SendDirectoryRemoval => "send-directory-removal",
+            RecordedRequest::SendShortcutRemoval => "send-shortcut-removal",
         }
     }
 }
@@ -99,7 +102,7 @@ pub(super) fn schema() -> String {
              sent_at INTEGER NOT NULL{columns_of_35},
              CHECK ((cloud_drive_id IS NULL) = (cloud_item_id IS NULL)),
              CHECK ((parent_drive_id IS NULL) = (parent_item_id IS NULL)));",
-        columns_of_35 = crate::schema::columns_of_35("request_records"),
+        columns_of_35 = crate::schema::added_columns(&crate::schema::COLUMNS_OF_35, "request_records"),
     )
 }
 
@@ -119,7 +122,7 @@ pub(super) fn remember_record(conn: &Connection, record: &RequestRecord) -> Resu
         RecordedRequest::SendMove { parent, name } => (Some(parent), Some(name), None, None),
         RecordedRequest::SendNewFile { parent, name, sent_hash, requested_id } => (Some(parent), Some(name), Some(sent_hash.as_str()), requested_id.as_ref()),
         RecordedRequest::SendContent { sent_hash } => (None, None, Some(sent_hash.as_str()), None),
-        RecordedRequest::SendFileRemoval | RecordedRequest::SendDirectoryRemoval => (None, None, None, None),
+        RecordedRequest::SendFileRemoval | RecordedRequest::SendDirectoryRemoval | RecordedRequest::SendShortcutRemoval => (None, None, None, None),
     };
     conn.prepare_cached(
         "INSERT OR REPLACE INTO request_records (local_item_id, kind, cloud_drive_id, cloud_item_id, parent_drive_id, parent_item_id, name, sent_hash, sent_at, requested_item_id)
@@ -177,6 +180,7 @@ fn record_from(row: &rusqlite::Row<'_>) -> rusqlite::Result<Option<RequestRecord
         ("send-move", Some(parent), Some(name), _) => RecordedRequest::SendMove { parent, name },
         ("send-file-removal", ..) => RecordedRequest::SendFileRemoval,
         ("send-directory-removal", ..) => RecordedRequest::SendDirectoryRemoval,
+        ("send-shortcut-removal", ..) => RecordedRequest::SendShortcutRemoval,
         _ => return Ok(None),
     };
     Ok(Some(RequestRecord { item: LocalItemId::new(row.get(0)?), cloud_item, request, sent_at: row.get(8)? }))

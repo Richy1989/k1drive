@@ -6,13 +6,13 @@ use k1drive_dbus::Refusal;
 use k1drivectl::choice::{self, AccountInfo, Source};
 use k1drivectl::{ACCOUNT_VARIABLE, ANSWER_LIMIT};
 use zbus::proxy::CacheProperties;
-use zbus::zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
 /// A connection to the session bus on which a call that got no answer within
 /// [`ANSWER_LIMIT`] fails (`text::refusals::is_unanswered`), so that no command waits for
 /// ever for a daemon that does not answer.
 pub(crate) async fn connect_with_answer_limit() -> zbus::Result<zbus::Connection> {
-    zbus::connection::Builder::session()?.method_timeout(ANSWER_LIMIT).build().await
+    zbus::connection::Builder::session().method_timeout(ANSWER_LIMIT).build().await
 }
 
 /// The daemon: the accounts manager, and each account's objects.
@@ -51,7 +51,7 @@ impl Daemon {
 
     /// The `Folder` of the account at `path` on the [unlimited connection](Self::unlimited_connection).
     pub(crate) async fn unlimited_folder(&self, path: &OwnedObjectPath) -> anyhow::Result<FolderProxy<'static>> {
-        Ok(FolderProxy::builder(self.unlimited_connection().await?).path(path.clone())?.build().await?)
+        Ok(FolderProxy::builder(self.unlimited_connection().await?).path(path.clone()).build().await?)
     }
 
     /// The accounts manager on the [unlimited connection](Self::unlimited_connection).
@@ -60,7 +60,7 @@ impl Daemon {
     }
 
     pub(crate) async fn account(&self, path: &OwnedObjectPath) -> zbus::Result<AccountProxy<'static>> {
-        AccountProxy::builder(&self.connection).path(path.clone())?.cache_properties(CacheProperties::No).build().await
+        AccountProxy::builder(&self.connection).path(path.clone()).cache_properties(CacheProperties::No).build().await
     }
 
     pub(crate) async fn sync(&self, path: &OwnedObjectPath) -> zbus::Result<FolderProxies<'static>> {

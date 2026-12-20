@@ -21,6 +21,13 @@
 //! had, and the plan that the change woke publishes the next. Every list is by local item
 //! id, so no item is in one answer twice.
 //!
+//! **Which removals wait for the person's answer** in the shared folders the rows alone say
+//! (`ItemReader::list_removals_to_confirm`), never the plan's answers: the plan may not have been
+//! given the item yet, or have answered before the person did, or say first what else the
+//! removal waits for. An entry's answer is made so as it is read ([`decide_entry_answer`]), so
+//! the rows, the lists, `BlockedCount` and `RemovalsToConfirm` count the same removals, and the
+//! blocked less the removals are the changes that can't upload.
+//!
 //! **Answers for:** the members of `io.github.kartas39.K1Drive.UploadQueue` as `dbus/` defines them,
 //! their row types (`k1drive_dbus::rows`) and every word they carry.
 //!
@@ -32,8 +39,9 @@
 //! the folder is under way) the answers are read from the store alone: the published
 //! answers and the running steps are empty, and what holds sending and whether the cloud
 //! is full are not known ([`describe_stopped_sync`]). Every unsent item is then an entry
-//! that reads `waiting`, but what the memory keeps as refused, which reads `blocked`;
-//! the properties are empty, as the stop published them ([`publish_stopped_queue`]).
+//! that reads `waiting`, but what the memory keeps as refused and the removals that wait for
+//! the person's answer, which read `blocked`; the properties are empty, as the stop
+//! published them ([`publish_stopped_queue`]).
 //!
 //! **Called from below and from above.** The plan's task publishes the properties
 //! ([`publish_queue_status`], with its parts as [`UploadQueueParts`]: this directory is
@@ -46,7 +54,8 @@
 //! plan was given. `PendingCount`/`Bytes` begin as one sum of the store (`count_unsent`);
 //! what the steps remember as refused for good or for space is counted from the memory's
 //! own lists, over every item; what the plan alone knows (a name the cloud cannot hold, a
-//! wait for space while the cloud is full, an item it leaves out) from the answers. An
+//! wait for space while the cloud is full, an item it leaves out) from the answers; the
+//! removals that wait for the person's answer from the rows, given to the plan or not. An
 //! item is counted once: an answered
 //! item the memory lists too is the memory's. An item beyond the plan's reach counts as
 //! pending until the plan reaches it; the plan is given the unsent items oldest first, so
@@ -55,9 +64,10 @@
 //! **Cost.** `Changes(limit)`: `limit` rows by the index of what is unsent, with a keyed
 //! read of the memory and a path each; `Changes(0)` reads every unsent row. The
 //! counts: one sum over that index, the memory's two lists of refusals whole (an index
-//! each, as many rows as are refused), and a keyed read of the row and the memory per
-//! item the last plan was given — no path. They are read once per plan, not per call of
-//! the bus. The summaries: the same without the sum, and the paths of the files listed.
+//! each, as many rows as are refused), the removals that wait for an answer (the walk of
+//! `ItemReader::list_removals_to_confirm`, which every reader here makes once), and a keyed
+//! read of the row and the memory per item the last plan was given — no path. They are read
+//! once per plan, not per call of the bus. The summaries: the same without the sum, and the paths of the files listed.
 //!
 //! **Tested without the rest**, a test per state and per word (`k1drivectl`'s
 //! `text/uploads/tests.rs` hold the words too):
@@ -95,13 +105,18 @@
 // test: the_properties_are_written_by_the_one_writer_and_emptied_at_a_stop
 // test: the_note_is_that_of_a_throttle_or_of_an_account_that_may_not_write
 // test: the_queues_status_is_published_from_the_rows_the_answers_and_the_running_uploads
+// test: the_removals_that_wait_for_an_answer_are_published_by_shared_folder
+// test: a_removal_waits_for_the_answer_as_the_rows_say_whatever_the_plan_answered
+// test: right_after_a_start_the_removals_to_answer_are_counted_beside_what_is_blocked
+// test: removals_below_a_directory_that_waits_for_an_item_still_shown_are_counted_beside_what_is_blocked
+// test: a_confirmed_directory_above_a_removal_to_answer_is_not_counted_as_blocked
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use k1drive_dbus::rows::{Change, KeptBack, KeptBackFiles, KeptBackReason, NotInFolder, Transfer};
-use k1drive_tree::{ContentVersion, Group, Item, ItemKind, ItemMemory, ItemNotShown, ItemReader, LocalItemId, Reason, Store, TreeError, UnsentTotal, WaitReason, WaitsFor, READ_ONLY_FOLDER};
+use k1drive_dbus::rows::{Change, KeptBack, KeptBackFiles, KeptBackReason, NotInFolder, RemovalsToConfirm, Transfer};
+use k1drive_tree::{ContentVersion, Group, Item, ItemKind, ItemMemory, ItemNotShown, ItemReader, LocalItemId, Reason, RemovalToConfirm, Store, TreeError, UnsentTotal, WaitReason, WaitsFor, READ_ONLY_FOLDER};
 
 use crate::sync_parts::published_plan::{decide_is_shown_blocked, ItemAnswer, PublishedPlan};
 use crate::sync_parts::running_steps::{RunningStep, RunningSteps, StepClass};
@@ -220,7 +235,8 @@ pub(crate) fn describe_stopped_sync() -> QueueConditions {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnsentEntry {
     pub(crate) item: Item,
-    /// `None` for an item the last plan was not given.
+    /// `None` for an item the last plan was not given. Of a removal that waits for the
+    /// person's answer, what the rows say ([`decide_entry_answer`]).
     pub(crate) answer: Option<ItemAnswer>,
     /// The step that runs for it, when one does: the step the item is of, or one that
     /// carries its row (`RunningStep::other_items`).
@@ -228,6 +244,21 @@ pub struct UnsentEntry {
     /// What the steps remember of it that its row still says
     /// (`ItemReader::find_item_memory`).
     pub(crate) memory: ItemMemory,
+}
+
+/// The answer of a removal that waits for the person's answer.
+const REMOVAL_TO_CONFIRM: ItemAnswer = ItemAnswer::Waiting(WaitReason::User(Reason::RemovalNotConfirmed));
+
+/// The answer an entry has, of `answer`, the last plan's, and `is_removal_to_confirm`, whether
+/// the rows say the item is a removal that waits for the person's answer. Pure. Such a removal
+/// waits for that answer, whatever the plan said of it. One of which the plan said so and the
+/// rows no more was answered since: it is as one the last plan was not given. Any other has the
+/// plan's.
+pub(crate) fn decide_entry_answer(answer: Option<ItemAnswer>, is_removal_to_confirm: bool) -> Option<ItemAnswer> {
+    if is_removal_to_confirm {
+        return Some(REMOVAL_TO_CONFIRM);
+    }
+    answer.filter(|answer| *answer != REMOVAL_TO_CONFIRM)
 }
 
 /// The state of one entry; `None` for an item the plan leaves out
@@ -293,6 +324,8 @@ pub(crate) fn decide_queue_state(entry: &UnsentEntry, sending: &QueueConditions)
 /// Pure. Nothing and 0 for `paused`, `running` and a `ready` that waits for no space.
 /// Otherwise, the first that holds:
 ///
+/// - a removal that waits for the person's answer (`Reason::RemovalNotConfirmed`): that, 0,
+///   whatever the memory keeps: it is not sent before the answer;
 /// - the memory keeps a refusal for good (`entry.memory.refusal`): its reason
 ///   (`Refusal::reason`), 0 — the reason the plan's answer carries too, when the item was
 ///   given;
@@ -315,7 +348,9 @@ pub(crate) fn decide_queue_reason(kind: UnsentKind, state: QueueState, entry: &U
     if matches!(state, QueueState::Paused | QueueState::Running) {
         return (None, 0);
     }
-    let said = if let Some(refusal) = &entry.memory.refusal {
+    let said = if entry.answer == Some(REMOVAL_TO_CONFIRM) {
+        (Some(Reason::RemovalNotConfirmed), 0)
+    } else if let Some(refusal) = &entry.memory.refusal {
         (Some(refusal.reason.clone()), 0)
     } else {
         match &entry.answer {
@@ -397,7 +432,11 @@ pub struct QueueTotals {
     /// (`ItemReader::list_space_refusal_reasons`, whole), each with the size of the
     /// content refused (`Reason::TooBig`'s first figure).
     pub(crate) refused_for_space: Vec<(LocalItemId, u64)>,
-    /// The unsent items the last plan was given, with their answers.
+    /// The removals that wait for the person's answer (`ItemReader::list_removals_to_confirm`),
+    /// whole: what `RemovalsToConfirm` counts by shared folder.
+    pub(crate) removals_to_confirm: Vec<RemovalToConfirm>,
+    /// The unsent items the last plan was given, with their answers, and the removals that wait
+    /// for the person's.
     pub(crate) answered: Vec<UnsentEntry>,
 }
 
@@ -405,7 +444,8 @@ pub struct QueueTotals {
 /// the size of its local content where its kind sends content:
 ///
 /// - `blocked`: the items refused for good by the memory, and the answered entries that
-///   are `blocked` and not among them;
+///   are `blocked` and not among them, the removals that wait for the person's answer
+///   among these;
 /// - `too_big`, `too_big_bytes`: the files refused for space by the memory, and their
 ///   sizes;
 /// - `space_waiting`, `space_waiting_bytes`: the answered entries whose reason is
@@ -662,15 +702,34 @@ pub(crate) fn read_queue_conditions(sending_holds: &SendingHolds, cloud_space: &
     QueueConditions { hold: sending_holds.find(now), is_cloud_full: cloud_space.is_full(), is_sync_running: true }
 }
 
-/// The entry of `item`: its memory (`ItemReader::find_item_memory`), its answer of
-/// `answers`, and of `running` the step that is of it or carries its row. Called inside
-/// `Store::read_items` by the readers below.
-fn read_unsent_entry(items: &ItemReader<'_>, item: Item, answers: &BTreeMap<LocalItemId, ItemAnswer>, running: &[RunningStep]) -> Result<UnsentEntry, TreeError> {
+/// What the entries are read with, of one answer of the bus: what the caller took before the
+/// read, and which removals the rows say wait for the person's answer.
+struct EntrySources<'a> {
+    answers: &'a BTreeMap<LocalItemId, ItemAnswer>,
+    running: &'a [RunningStep],
+    removals_to_confirm: BTreeSet<LocalItemId>,
+}
+
+impl<'a> EntrySources<'a> {
+    /// Called inside `Store::read_items`, once by each reader below.
+    fn read(items: &ItemReader<'_>, answers: &'a BTreeMap<LocalItemId, ItemAnswer>, running: &'a [RunningStep]) -> Result<Self, TreeError> {
+        Ok(Self::with_removals(&items.list_removals_to_confirm()?, answers, running))
+    }
+
+    fn with_removals(removals: &[RemovalToConfirm], answers: &'a BTreeMap<LocalItemId, ItemAnswer>, running: &'a [RunningStep]) -> Self {
+        Self { answers, running, removals_to_confirm: removals.iter().map(|removal| removal.item).collect() }
+    }
+}
+
+/// The entry of `item`: its memory (`ItemReader::find_item_memory`), its answer
+/// ([`decide_entry_answer`]), and the running step that is of it or carries its row. Called
+/// inside `Store::read_items` by the readers below.
+fn read_unsent_entry(items: &ItemReader<'_>, item: Item, sources: &EntrySources<'_>) -> Result<UnsentEntry, TreeError> {
     let id = item.local_item_id;
     Ok(UnsentEntry {
         memory: items.find_item_memory(id)?,
-        answer: answers.get(&id).cloned(),
-        running: running.iter().find(|step| step.item == id || step.other_items.contains(&id)).cloned(),
+        answer: decide_entry_answer(sources.answers.get(&id).cloned(), sources.removals_to_confirm.contains(&id)),
+        running: sources.running.iter().find(|step| step.item == id || step.other_items.contains(&id)).cloned(),
         item,
     })
 }
@@ -682,6 +741,7 @@ fn read_unsent_entry(items: &ItemReader<'_>, item: Item, answers: &BTreeMap<Loca
 /// before the read. Called inside `Store::read_items`: the rows and the memory
 /// are of one moment, and the bus waits for no writer.
 pub(crate) fn read_unsent_entries(items: &ItemReader<'_>, answers: &BTreeMap<LocalItemId, ItemAnswer>, running: &[RunningStep], limit: usize) -> Result<Vec<UnsentEntry>, TreeError> {
+    let sources = EntrySources::read(items, answers, running)?;
     let mut entries = Vec::new();
     let mut after = None;
     loop {
@@ -693,7 +753,7 @@ pub(crate) fn read_unsent_entries(items: &ItemReader<'_>, answers: &BTreeMap<Loc
             if limit != 0 && entries.len() >= limit {
                 break;
             }
-            entries.push(read_unsent_entry(items, item, answers, running)?);
+            entries.push(read_unsent_entry(items, item, &sources)?);
         }
         if limit != 0 && entries.len() >= limit {
             break;
@@ -733,33 +793,36 @@ pub(crate) fn read_entry_paths(items: &ItemReader<'_>, entries: &[&UnsentEntry])
 }
 
 /// What the counts are made of: `ItemReader::count_unsent`; the memory's two lists of
-/// refusals, whole; and for each item of `answers` its row (`ItemReader::find_item`) —
-/// left out when the row is gone, has no stamp `unsent_since` or is left here
-/// (`ItemReader::is_ignored`) — as [`read_unsent_entry`] reads it. Called inside
+/// refusals and the removals that wait for the person's answer, whole; and for each item of
+/// `answers` and of those removals its row (`ItemReader::find_item`) — left out when the row
+/// is gone, has no stamp `unsent_since` or is left here (`ItemReader::is_ignored`) — as
+/// [`read_unsent_entry`] reads it. Called inside
 /// `Store::read_items`, with `answers` and `running` taken before it.
 pub fn read_queue_totals(items: &ItemReader<'_>, answers: &BTreeMap<LocalItemId, ItemAnswer>, running: &[RunningStep]) -> Result<QueueTotals, TreeError> {
     let unsent = items.count_unsent()?;
     let refused_for_good = items.list_refusal_reasons(None, None, usize::MAX)?.into_iter().map(|refused| refused.item).collect();
     let refused_for_space = items.list_space_refusal_reasons(None, usize::MAX)?.into_iter().map(|refused| (refused.item, refused.reason.sizes().map_or(0, |(size, _)| size))).collect();
-    let answered = read_answered_entries(items, answers, running)?.into_values().collect();
-    Ok(QueueTotals { unsent, refused_for_good, refused_for_space, answered })
+    let removals_to_confirm = items.list_removals_to_confirm()?;
+    let answered = read_answered_entries(items, &EntrySources::with_removals(&removals_to_confirm, answers, running))?.into_values().collect();
+    Ok(QueueTotals { unsent, refused_for_good, refused_for_space, removals_to_confirm, answered })
 }
 
 /// The entries the summaries and the lists of what is kept back are made of, each item
-/// once, by local item id: the unsent items of `answers`, as [`read_queue_totals`] reads
-/// them, and the items the memory lists as refused for good or for space
-/// (`list_refusal_reasons(None, ..)`, `list_space_refusal_reasons`, both whole) that are
-/// not among them, read the same way. As many rows as the last plan was given and the
+/// once, by local item id: the unsent items of `answers` and the removals that wait for the
+/// person's answer, as [`read_queue_totals`] reads them, and the items the memory lists as
+/// refused for good or for space (`list_refusal_reasons(None, ..)`,
+/// `list_space_refusal_reasons`, both whole) that are not among them, read the same way. As many rows as the last plan was given and the
 /// memory refuses; no path. Called inside `Store::read_items`.
 pub(crate) fn read_kept_back_entries(items: &ItemReader<'_>, answers: &BTreeMap<LocalItemId, ItemAnswer>, running: &[RunningStep]) -> Result<Vec<UnsentEntry>, TreeError> {
-    let mut entries = read_answered_entries(items, answers, running)?;
+    let sources = EntrySources::read(items, answers, running)?;
+    let mut entries = read_answered_entries(items, &sources)?;
     let refused_for_good = items.list_refusal_reasons(None, None, usize::MAX)?;
     let refused_for_space = items.list_space_refusal_reasons(None, usize::MAX)?;
     for refused in refused_for_good.iter().chain(&refused_for_space) {
         if entries.contains_key(&refused.item) {
             continue;
         }
-        if let Some(entry) = read_entry_of(items, refused.item, answers, running)? {
+        if let Some(entry) = read_entry_of(items, refused.item, &sources)? {
             entries.insert(refused.item, entry);
         }
     }
@@ -801,6 +864,24 @@ pub(crate) fn read_items_not_shown(items: &ItemReader<'_>, answers: &BTreeMap<Lo
     Ok(rows)
 }
 
+/// `RemovalsToConfirm`: how many of `removals`, those that wait for the person's answer, are in
+/// each shared folder, at its shortcut's full path, by path. Called inside
+/// `Store::read_items`.
+fn read_removals_to_confirm(items: &ItemReader<'_>, removals: &[RemovalToConfirm], folder: &Path) -> Result<Vec<RemovalsToConfirm>, TreeError> {
+    let mut waiting = Vec::new();
+    for shared in items.read_cloud_file_systems()?.list_shared_folders() {
+        let count = removals.iter().filter(|removal| removal.shared_folder == shared.id).count();
+        if count == 0 {
+            continue;
+        }
+        if let Some(path) = items.find_path(shared.shown_at)? {
+            waiting.push(RemovalsToConfirm { path: describe_full_path(folder, &path), count: saturate(count as u64) });
+        }
+    }
+    waiting.sort_by(|one, other| one.path.cmp(&other.path));
+    Ok(waiting)
+}
+
 /// The parts of a folder's sync that the queue's status is read from and written into,
 /// borrowed for one publish ([`publish_queue_status`]): the plan's task gives its own.
 pub(crate) struct UploadQueueParts<'a> {
@@ -818,8 +899,8 @@ pub(crate) struct UploadQueueParts<'a> {
 }
 
 /// Publishes what the properties of the bus say of the queue, from ONE `Store::read_items`
-/// ([`read_queue_totals`], [`count_queue`], [`read_running_upload_paths`],
-/// [`describe_running_uploads`]) with the published answers, the running steps and
+/// ([`read_queue_totals`], [`count_queue`], [`read_removals_to_confirm`],
+/// [`read_running_upload_paths`], [`describe_running_uploads`]) with the published answers, the running steps and
 /// [`read_queue_conditions`] taken before it; the uploads published are noted in
 /// `listed_uploads`, whose ends the plan's task tells. With `is_counts_read` false only
 /// the bytes of the running uploads are published, with the counts as they were last
@@ -835,10 +916,15 @@ pub(crate) async fn publish_queue_status(parts: &UploadQueueParts<'_>, listed_up
     let answers = parts.published_plan.list_answers();
     let running = parts.running_steps.list_steps();
     let read = {
-        let running = running.clone();
+        let (running, folder) = (running.clone(), parts.folder.to_owned());
         move |items: &ItemReader<'_>| {
-            let totals = if is_counts_read { Some(read_queue_totals(items, &answers, &running)?) } else { None };
-            Ok((totals, read_running_upload_paths(items, &running)?))
+            let mut counted = None;
+            if is_counts_read {
+                let totals = read_queue_totals(items, &answers, &running)?;
+                let removals = read_removals_to_confirm(items, &totals.removals_to_confirm, &folder)?;
+                counted = Some((totals, removals));
+            }
+            Ok((counted, read_running_upload_paths(items, &running)?))
         }
     };
     let (totals, upload_paths) = match parts.store.read_items(read).await {
@@ -848,7 +934,7 @@ pub(crate) async fn publish_queue_status(parts: &UploadQueueParts<'_>, listed_up
             return;
         }
     };
-    let counts = totals.map(|totals| count_queue(&totals, &conditions));
+    let counts = totals.map(|(totals, removals)| (count_queue(&totals, &conditions), removals));
     // The bytes are those the steps said before the read: a step that began since is published with the next round.
     let uploads = describe_running_uploads(&running, &upload_paths, parts.folder);
     crate::panic::lock(listed_uploads).note(&uploads, &running);
@@ -857,16 +943,17 @@ pub(crate) async fn publish_queue_status(parts: &UploadQueueParts<'_>, listed_up
 
 /// Writes what the properties of the bus are read from, when it changed
 /// (`SyncStateHandle::update_if_changed`): `counts` into `SyncSnapshot::upload_queue`'s seven
-/// counts — `None` leaves them as they were last written —, `uploads` into its `uploads`
+/// counts and the removals that wait for an answer — `None` leaves them as they were last written —, `uploads` into its `uploads`
 /// (path, done, total) and `is_cloud_full` into its `quota_full`. The note there is the
 /// plan's task's and is left as it is. The one writer of these fields but the stop: the
 /// properties' change signals, the folder's overall state (`status::overall`) and what is
 /// left to upload (`status::totals`) follow from it. Called by
 /// [`publish_queue_status`] alone.
-fn write_queue_status(state: &SyncStateHandle, counts: Option<QueueCounts>, uploads: Vec<Transfer>, is_cloud_full: bool) {
+fn write_queue_status(state: &SyncStateHandle, counts: Option<(QueueCounts, Vec<RemovalsToConfirm>)>, uploads: Vec<Transfer>, is_cloud_full: bool) {
     state.update_if_changed(|snapshot| {
         let upload_queue = &mut snapshot.upload_queue;
-        if let Some(counts) = counts {
+        if let Some((counts, removals_to_confirm)) = counts {
+            upload_queue.removals_to_confirm = removals_to_confirm;
             upload_queue.pending_count = counts.pending;
             upload_queue.pending_bytes = counts.pending_bytes;
             upload_queue.blocked_count = counts.blocked;
@@ -892,6 +979,7 @@ pub fn publish_stopped_queue(state: &SyncStateHandle) {
         upload_queue.pending_count = 0;
         upload_queue.pending_bytes = 0;
         upload_queue.blocked_count = 0;
+        upload_queue.removals_to_confirm.clear();
         upload_queue.space_waiting_count = 0;
         upload_queue.space_waiting_bytes = 0;
         upload_queue.too_big_count = 0;
@@ -904,21 +992,23 @@ pub fn publish_stopped_queue(state: &SyncStateHandle) {
 /// The entry of the item `id`, as [`read_unsent_entry`] reads it; `None` when its row is
 /// gone, has no stamp `unsent_since` or is left here (`ItemReader::is_ignored`). Called
 /// inside `Store::read_items`.
-fn read_entry_of(items: &ItemReader<'_>, id: LocalItemId, answers: &BTreeMap<LocalItemId, ItemAnswer>, running: &[RunningStep]) -> Result<Option<UnsentEntry>, TreeError> {
+fn read_entry_of(items: &ItemReader<'_>, id: LocalItemId, sources: &EntrySources<'_>) -> Result<Option<UnsentEntry>, TreeError> {
     let Some(item) = items.find_item(id)? else { return Ok(None) };
     if item.unsent_since.is_none() || items.is_ignored(id)? {
         return Ok(None);
     }
-    read_unsent_entry(items, item, answers, running).map(Some)
+    read_unsent_entry(items, item, sources).map(Some)
 }
 
-/// The unsent items the last plan was given, by item: an entry ([`read_entry_of`]) per
-/// item of `answers` that has one. Called inside `Store::read_items`.
-fn read_answered_entries(items: &ItemReader<'_>, answers: &BTreeMap<LocalItemId, ItemAnswer>, running: &[RunningStep]) -> Result<BTreeMap<LocalItemId, UnsentEntry>, TreeError> {
+/// The unsent items the last plan was given and the removals that wait for the person's answer,
+/// by item: an entry ([`read_entry_of`]) per item that has one. Called inside
+/// `Store::read_items`.
+fn read_answered_entries(items: &ItemReader<'_>, sources: &EntrySources<'_>) -> Result<BTreeMap<LocalItemId, UnsentEntry>, TreeError> {
     let mut entries = BTreeMap::new();
-    for id in answers.keys() {
-        if let Some(entry) = read_entry_of(items, *id, answers, running)? {
-            entries.insert(*id, entry);
+    let answered: BTreeSet<LocalItemId> = sources.answers.keys().chain(&sources.removals_to_confirm).copied().collect();
+    for id in answered {
+        if let Some(entry) = read_entry_of(items, id, sources)? {
+            entries.insert(id, entry);
         }
     }
     Ok(entries)

@@ -1,6 +1,6 @@
 use std::fs;
 
-use k1drive_tree::Item;
+use k1drive_tree::{Item, LocalVersionChange};
 
 use super::*;
 use crate::mount::item_download_landing::ItemDownloadLanding;
@@ -24,7 +24,7 @@ fn make_files_interface(fixture: &ItemFixture) -> ItemFilesInterface {
         fixture.runtime(),
     ));
     let free_up = Arc::new(ItemFreeUp::new(Arc::clone(&fixture.place_changes), fixture.store.clone(), Arc::clone(&fixture.item_handles), Arc::clone(&fixture.download_states), Arc::clone(&fixture.running_steps), Arc::clone(&fixture.inotify_bridge)));
-    ItemFilesInterface::new(fixture.folder(), fixture.store.clone(), Arc::clone(&fixture.download_states), downloader, free_up, Arc::clone(&fixture.item_handles), Arc::clone(&fixture.write_operation_thread), Arc::clone(&fixture.sync_plan_wake), Arc::clone(&fixture.inotify_bridge), Arc::clone(&fixture.running_steps))
+    ItemFilesInterface::new(fixture.folder(), fixture.store.clone(), Arc::clone(&fixture.download_states), downloader, free_up, Arc::clone(&fixture.item_handles), Arc::clone(&fixture.write_operation_thread), Arc::clone(&fixture.sync_plan_wake), Arc::clone(&fixture.inotify_bridge), Arc::clone(&fixture.running_steps), Arc::clone(&fixture.backing_directory))
 }
 
 fn make_clean_copy(fixture: &ItemFixture, path: &str, content: &[u8]) -> Item {
@@ -184,6 +184,30 @@ fn a_pin_is_set_by_the_stores_job_and_the_plan_woken() {
     run.block_on(files.set_pin(&fixture.disk_path("docs"), false)).expect("the pin is taken off");
     assert_eq!(run.block_on(files.count_pins()), PinnedTotal::default());
     assert!(!run.block_on(files.find_path_status(&fixture.disk_path("docs/report.txt"))).expect("the status").is_pinned);
+}
+
+#[test]
+fn the_removals_of_a_shared_folder_are_answered_by_its_path_and_the_plan_woken() {
+    let fixture = ItemFixture::new();
+    fixture.show_shared_folder(fixture.show_cloud_directory("trips").local_item_id, "d2", "T");
+    let files_below = ["trips/a.txt", "trips/b.txt", "trips/c.txt"].map(|path| fixture.show_cloud_file(path, b"content").local_item_id);
+    let remove = |item| fixture.write_rows(move |store| store.item_store().apply(&LocalVersionChange::Removed { item }).map(drop));
+    let files = make_files_interface(&fixture);
+    let run = fixture.runtime();
+    let answer = |path: &str, answer| run.block_on(files.answer_removals(&fixture.disk_path(path), answer));
+    let [first, second, third] = files_below;
+
+    remove(first);
+    remove(second);
+    assert_eq!(answer("trips", RemovalsAnswer::Restore).expect("the answer"), 2);
+    assert_eq!(run.block_on(fixture.sync_plan_wake.wait()), [WakeCause::UserAnswered].into(), "the plan is woken: it shows them");
+    remove(third);
+    assert_eq!(answer("trips", RemovalsAnswer::Delete).expect("the answer"), 1);
+    assert_eq!(answer("trips", RemovalsAnswer::Delete).expect("the answer"), 0, "nothing waits any more");
+
+    fixture.show_cloud_directory("own");
+    assert!(matches!(answer("own", RemovalsAnswer::Delete), Err(FilesRefusal::NotSharedFolder(_))), "a folder of the account's own");
+    assert!(matches!(answer("nowhere", RemovalsAnswer::Delete), Err(FilesRefusal::NotInCloud)));
 }
 
 #[test]
@@ -389,4 +413,37 @@ fn a_download_asked_by_path_while_cloud_asks_to_wait_is_refused_with_the_time_le
     fixture.start_throttle_wait(0);
     fixture.runtime().block_on(files.download(&fixture.disk_path("report.txt"))).expect("the file is downloaded");
     assert_eq!(fixture.read_disk_file("report.txt").as_deref(), Some(&b"the report"[..]));
+}
+
+#[test]
+fn a_copy_that_still_takes_its_space_is_neither_freed_nor_kept() {
+    let freed = count_freed_copy(FreedSpace::default(), FreedCopy::Freed { bytes: 10 });
+    assert_eq!(freed, FreedSpace { files: 1, bytes: 10, kept: 0 });
+    assert_eq!(count_freed_copy(freed, FreedCopy::NotRemoved), freed);
+}
+
+/// The space below a path is the rows' (`Store::read_space_breakdown`), the folder itself
+/// being the root, and a file on disk takes whole blocks of the backing directory's filesystem;
+/// a path outside the folder and a name it does not show are refused.
+#[test]
+fn the_space_below_a_path_is_read_from_the_rows_with_the_block_of_the_backing_directory() {
+    let fixture = ItemFixture::new();
+    fixture.show_cloud_directory("docs");
+    let kept = make_clean_copy(&fixture, "docs/kept.txt", b"kept here");
+    fixture.show_cloud_file("docs/cloud.txt", b"in the cloud alone");
+    let files = make_files_interface(&fixture);
+    let run = fixture.runtime();
+    let block = fixture.backing_directory.measure_space().unwrap().f_frsize as u64;
+
+    let root = run.block_on(files.break_down_space(&fixture.folder(), 4, 0.0)).unwrap();
+    assert_eq!((root.usage.cloud_bytes, root.usage.device_bytes, root.usage.cloud_files, root.usage.device_files), (9 + 18, block, 2, 1));
+    let docs = run.block_on(files.break_down_space(&fixture.disk_path("docs"), 4, 0.0)).unwrap();
+    assert_eq!(docs.usage, root.usage);
+    let names: Vec<&str> = docs.entries.iter().map(|entry| entry.name.as_str()).collect();
+    assert!(names.contains(&"kept.txt") && names.contains(&"cloud.txt"), "{names:?}");
+    assert_eq!(presence_at(&fixture, "docs/kept.txt"), ContentPresence::OnDisk, "{kept:?}");
+
+    let outside = fixture.directory.path().join("elsewhere");
+    assert!(matches!(run.block_on(files.break_down_space(&outside, 4, 0.0)), Err(FilesRefusal::OutsideFolder(_))));
+    assert!(matches!(run.block_on(files.break_down_space(&fixture.disk_path("no such name"), 4, 0.0)), Err(FilesRefusal::NotInCloud)));
 }

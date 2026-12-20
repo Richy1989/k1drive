@@ -2,7 +2,7 @@ use std::ffi::OsStr;
 
 use super::{stderr_destination, DeviceAndInode, StderrDestination};
 
-/// The daemon's standard error on his machine: the journal's stream of its unit.
+/// The daemon's standard error under systemd: the journal's stream of its unit.
 const STREAM: DeviceAndInode = DeviceAndInode { device: 12, inode: 6_331_708 };
 
 #[test]

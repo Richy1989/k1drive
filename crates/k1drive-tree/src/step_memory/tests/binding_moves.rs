@@ -102,14 +102,14 @@ fn items_that_are_merged_drop_the_new_items_session_and_keep_the_openings_of_the
     let mut store = TreeStore::in_memory().unwrap();
     let local = make_file(&mut store, ROOT, "report");
     let before = remember_everything_of_a_shown_file(&mut store, local);
-    let cloud = store.item_store().make_cloud_item(&reference("A"), ItemKind::File).unwrap();
+    let cloud = store.item_store().make_cloud_item(&reference("A"), ItemKind::File, crate::CloudFileSystemId::OWN).unwrap();
     store.item_store().merge_items(local, cloud).unwrap();
     assert_eq!(kept(&store, local), ItemMemory::default());
     assert_eq!(store.step_memory().list_mismatched_item_removals(10).unwrap(), before.mismatched_item.into_iter().collect::<Vec<_>>());
     assert_eq!(abandoned(&mut store), [address("1")]);
 
     let local_directory = make_directory(&mut store, ROOT, "docs");
-    let cloud_directory = store.item_store().make_cloud_item(&reference("D"), ItemKind::Directory).unwrap();
+    let cloud_directory = store.item_store().make_cloud_item(&reference("D"), ItemKind::Directory, crate::CloudFileSystemId::OWN).unwrap();
     store.step_memory().remember_upload_session_opening(local, &place(cloud_directory, "x"), 10).unwrap();
     store.item_store().merge_items(local_directory, cloud_directory).unwrap();
     assert_eq!(windows(&mut store, &place(local_directory, "x")), [(10, 10)]);
@@ -121,7 +121,7 @@ fn items_that_are_merged_drop_the_new_items_session_and_keep_the_openings_of_the
 fn the_openings_in_a_row_that_had_the_roots_binding_are_in_the_root() {
     let mut store = TreeStore::in_memory().unwrap();
     let file = make_file(&mut store, ROOT, "report");
-    let listed_first = store.item_store().make_cloud_item(&reference("R"), ItemKind::Directory).unwrap();
+    let listed_first = store.item_store().make_cloud_item(&reference("R"), ItemKind::Directory, crate::CloudFileSystemId::OWN).unwrap();
     store.step_memory().remember_upload_session_opening(file, &place(listed_first, "report"), 10).unwrap();
     crate::item_store::bindings::bind_root(&store.conn, &reference("R")).unwrap();
     assert_eq!((store.item_store().find_item(listed_first).unwrap(), windows(&mut store, &place(ROOT, "report"))), (None, vec![(10, 10)]));

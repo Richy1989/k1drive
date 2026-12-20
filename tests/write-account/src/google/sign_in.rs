@@ -1,11 +1,11 @@
-//! The run's own sign-in to the test account (`docs/design/google-drive.md` §9.4, guard 5): the
-//! measurements come before the daemon can add a Google account, so the harness signs in by
-//! itself, with the test account's app registration, as the daemon will.
+//! The run's own sign-in to the test account (`docs/developing.md`, "Google Drive's test
+//! account"): the harness signs in by itself, with the test account's app registration, as the
+//! daemon does, and takes no token of the daemon's.
 //!
 //! The registration comes from the file Google Cloud's console downloads for a client of type
 //! "Desktop app" (`client_secret_….json`), kept private. The refresh token is kept in a private
 //! file the command line names: the first run signs in and writes it; the next runs refresh it.
-//! It is deleted by hand when the measurements are done.
+//! It is deleted by hand when no more runs are to come.
 
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;

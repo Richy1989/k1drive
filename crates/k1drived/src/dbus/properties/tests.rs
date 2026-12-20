@@ -70,12 +70,12 @@ fn a_change_of_the_account_is_found_with_every_property_it_changed() {
     let mut carried: Vec<_> = changed[ACCOUNT_INTERFACE_NAME].iter().map(|(name, value)| (*name, value.try_clone().unwrap())).collect();
     carried.sort_by_key(|(name, _)| *name);
     let expected = [
-        ("DisplayName", Value::from("")),
-        ("Email", Value::from("")),
-        ("Mode", Value::from("read-only")),
-        ("QuotaTotal", Value::from(0u64)),
-        ("QuotaUsed", Value::from(0u64)),
-        ("State", Value::from("signed-out")),
+        ("DisplayName", Variant::from("")),
+        ("Email", Variant::from("")),
+        ("Mode", Variant::from("read-only")),
+        ("QuotaTotal", Variant::from(0u64)),
+        ("QuotaUsed", Variant::from(0u64)),
+        ("State", Variant::from("signed-out")),
     ];
     assert_eq!(carried, expected);
     assert!(find_changed(account::PROPERTIES, &new, &new).is_empty());
@@ -93,13 +93,13 @@ fn what_changed_is_emitted_with_its_value_under_its_interface() {
 
     let coalesced = find_changed(COALESCED, &old, &new);
     assert_eq!(coalesced.keys().copied().collect::<Vec<_>>(), [FOLDER, QUEUE]);
-    assert_eq!(coalesced[FOLDER].get("ItemsListed"), Some(&Value::from(7u64)));
+    assert_eq!(coalesced[FOLDER].get("ItemsListed"), Some(&Variant::from(7u64)));
     assert_eq!(coalesced[FOLDER].len(), 1);
-    assert_eq!(coalesced[QUEUE].get("PendingCount"), Some(&Value::from(2u32)));
+    assert_eq!(coalesced[QUEUE].get("PendingCount"), Some(&Variant::from(2u32)));
 
     // A pause until resumed: `Paused` turns, `PausedUntil` stays 0 and is not sent.
     let at_once = find_changed(AT_ONCE, &old, &new);
-    assert_eq!(at_once[FOLDER].get("Paused"), Some(&Value::from(true)));
+    assert_eq!(at_once[FOLDER].get("Paused"), Some(&Variant::from(true)));
     assert_eq!(at_once[FOLDER].len(), 1);
     assert!(find_changed(AT_ONCE, &new, &new).is_empty() && find_changed(COALESCED, &new, &new).is_empty());
 }

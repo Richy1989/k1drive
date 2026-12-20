@@ -1,7 +1,7 @@
 use k1drive_dbus::overall::Reason;
 use k1drive_dbus::rows::{Event, KeptBackReason};
 use k1drive_text::CloudService;
-use zbus::zvariant::{OwnedObjectPath, Value};
+use zbus::{OwnedObjectPath, Variant};
 
 use super::*;
 use crate::account_list::AccountList;
@@ -15,7 +15,7 @@ const NOW: i64 = 1_765_000_000;
 fn list(reason: Reason) -> AccountList {
     let mut list = AccountList::new(String::new(), "1", "c");
     let path = OwnedObjectPath::try_from(PATH).unwrap();
-    list.apply_daemon(DaemonEvent::Fetched(Ok(of([("List", Value::from(vec![path]))]))));
+    list.apply_daemon(DaemonEvent::Fetched(Ok(of([("List", Variant::from(vec![path]))]))));
     let record = list.record_mut(PATH).unwrap();
     record.account_available = true;
     record.sync_available = true;
@@ -189,6 +189,16 @@ fn history_is_searched_by_path_and_says_what_happened() {
     assert_eq!(data(&searched).nothing_found, "Nothing matches “nothing”");
 }
 
+/// A moved item says in History where it was, whichever side moved it.
+#[test]
+fn a_moved_item_says_where_it_was() {
+    let said = |kind: &str, detail: &str| detail_text(&Event { at: NOW, kind: kind.into(), path: "/home/u/OneDrive/new.txt".into(), detail: detail.into() }, CloudService::OneDrive);
+    for kind in ["moved", "cloud-moved"] {
+        assert_eq!(said(kind, "/home/u/OneDrive/old.txt"), "was /home/u/OneDrive/old.txt", "{kind}");
+        assert_eq!(said(kind, ""), "", "{kind}");
+    }
+}
+
 /// A download that failed says why in History by the daemon's code, in the catalogue's
 /// sentence; one stored before codes, as it was.
 #[test]
@@ -198,6 +208,28 @@ fn a_failed_download_says_why_in_words() {
     assert_eq!(detail_text(&failed("not enough disk space"), CloudService::OneDrive), "not enough disk space");
 }
 
+/// A directory that could not be removed here says in History what keeps it, by the daemon's code,
+/// and in a folder shared with the account sends nobody to delete the owner's items.
+#[test]
+fn a_directory_that_was_not_removed_says_what_keeps_it() {
+    let said = |detail: &str| detail_text(&Event { at: NOW, kind: "not-removed-here".into(), path: "/home/u/OneDrive/Trips/plans".into(), detail: detail.into() }, CloudService::OneDrive);
+    assert_eq!(said(""), "It holds items that can't be shown in the folder. Remove it in OneDrive.");
+    assert_eq!(said("shared"), "It holds the owner's items that can't be shown in the folder. Deleting it in OneDrive deletes them for everyone.");
+    assert_eq!(
+        said("shown-at-shortcut: /home/u/OneDrive/Inner"),
+        "It holds a folder that is shown at its own shortcut, /home/u/OneDrive/Inner. Deleting it in OneDrive deletes that folder for everyone."
+    );
+}
+
+/// So does a name that could not be given here, whose holder in a shared folder is the owner's.
+#[test]
+fn a_name_that_is_taken_says_what_holds_it() {
+    let said = |detail: &str| detail_text(&Event { at: NOW, kind: "name-taken-in-onedrive".into(), path: "/home/u/OneDrive/Trips/IT".into(), detail: detail.into() }, CloudService::OneDrive);
+    let cannot_be_shown = "not shown under it in the folder. It is neither a file nor a folder K1Drive can show.";
+    assert_eq!(said("unsupported"), format!("OneDrive has an item of this name, {cannot_be_shown} Rename it in OneDrive to use the name."));
+    assert_eq!(said("in-shared-folder: unsupported"), format!("The owner has an item of this name, {cannot_be_shown} Renaming it in OneDrive renames it for everyone."));
+}
+
 /// Every kind of event the daemon sends (`ActivityKind`) has its words in History: a kind
 /// renamed on either side would show as its bare name, and fails here.
 #[test]
@@ -205,4 +237,21 @@ fn every_kind_of_event_the_daemon_sends_has_its_words() {
     for kind in k1drive_tree::ActivityKind::ALL {
         assert_ne!(what(kind.as_str(), CloudService::OneDrive), kind.as_str(), "History has no words for {kind:?}");
     }
+}
+
+/// Each shared folder by its name, whose and with what access; one that cannot sync with its
+/// line, a work or school account's pointing at Allow Access….
+#[test]
+fn a_shared_folder_says_whose_it_is_the_access_and_what_keeps_it_from_syncing() {
+    let mut list = list(Reason::UpToDate);
+    let shared = |path: &str, owner: &str, access: &str, state: &str| k1drive_dbus::rows::SharedFolder { path: path.into(), owner: owner.into(), access: access.into(), state: state.into() };
+    list.record_mut(PATH).unwrap().folder.shared_folders = vec![
+        shared("/home/u/OneDrive/Trips", "Ann", "write", "syncing"),
+        shared("/home/u/OneDrive/Plans", "", "unknown", "not-granted"),
+    ];
+    let rows = list_shared_folder_rows(list.record(PATH));
+    assert_eq!((rows[0].name.as_str(), rows[0].description.as_str(), rows[0].line.as_str()), ("Trips", "Shared by Ann · Can edit", ""));
+    assert_eq!((rows[1].name.as_str(), rows[1].description.as_str()), ("Plans", "Shared with you"));
+    assert!(rows[1].line.contains("Allow Access…"), "{}", rows[1].line);
+    assert!(list_shared_folder_rows(None).is_empty());
 }

@@ -10,8 +10,14 @@
 //! changed nothing (`CloudError::Failed`: any other `4xx`; for a write also a `401`; for a
 //! read a link or an answer that cannot be followed, which asked again fails the same).
 //!
+//! A read of a shared folder (`docs/design/shared-folders.md` §3.4, §3.9) says two answers
+//! more ([`folder_read_error`]): a `403` is the person's right to it (`CloudError::Forbidden`),
+//! and Graph's `notSupported` or a `501` is a drive that lists no folder's changes
+//! (`CloudError::Unsupported`).
+//!
 //! **Tested without the rest**, a table each:
 // test: a_failed_read_is_the_cloud_error_of_its_answer
+// test: a_failed_read_of_a_shared_folder_says_its_right_and_a_feed_the_drive_has_not
 // test: a_failed_write_is_the_cloud_error_of_its_answer
 
 use k1drive_cloud::CloudError;
@@ -32,6 +38,18 @@ pub(crate) fn read_error(error: DriveError) -> CloudError {
             Some(code) if (500..600).contains(&code) => CloudError::Transient(detail.message),
             _ => CloudError::Failed(detail.message),
         },
+    }
+}
+
+/// What a read of a shared folder, its changes or its rights, that failed with `error` leaves:
+/// as [`read_error`], but for a `403`, which is the person's right to it, and Graph's
+/// `notSupported` or a `501`, a drive that does not list a folder's changes.
+pub(crate) fn folder_read_error(error: DriveError) -> CloudError {
+    let status = error.status().map(|status| status.code());
+    match (status, error.code()) {
+        (Some(403), _) => CloudError::Forbidden,
+        (Some(501), _) | (_, Some("notSupported")) => CloudError::Unsupported,
+        _ => read_error(error),
     }
 }
 

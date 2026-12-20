@@ -1,5 +1,5 @@
 //! What every request must pass before the proxy forwards it to Google Drive
-//! (`docs/design/google-drive.md` §9.4, guards 3 and 4): [`GoogleGuard`]. As OneDrive's guard, it
+//! (`docs/developing.md`, guards 3 and 4): [`GoogleGuard`]. As OneDrive's guard, it
 //! knows which phase the run is in, which items lie inside the run's own folder, and how much of
 //! the run's budget is used; a request it refuses never leaves this machine, and after the first
 //! refusal it admits nothing but the cleanup.

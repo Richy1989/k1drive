@@ -2,7 +2,8 @@ use super::*;
 
 /// A hexadecimal personal drive's id is one `DriveId` however its letters' case is spelled:
 /// in a comparison, as a key, as text, and against a text spelled another way. Nothing but
-/// the case of ASCII letters is changed: a spelling of another length is another id.
+/// the case of ASCII letters is changed, and the leading zero a 16-digit id lost given back: a
+/// spelling of any other length is another id.
 #[test]
 fn a_drive_id_is_the_same_in_either_letter_case() {
     let (upper, lower) = (DriveId::new("AbC9D1E2").unwrap(), DriveId::new("abc9d1e2").unwrap());
@@ -14,6 +15,18 @@ fn a_drive_id_is_the_same_in_either_letter_case() {
     assert!(upper != "abc9d1e3");
     assert_ne!(DriveId::new("0abc9d1e2"), DriveId::new("abc9d1e2"), "a leading zero is not taken off");
     assert_eq!(DriveId::new(""), None);
+}
+
+/// Graph names a personal drive whose id begins with a zero now and then without it, in a
+/// shared folder's `driveId`: both spellings are one drive, in a comparison and against text.
+#[test]
+fn a_personal_drive_id_that_lost_its_leading_zero_is_the_same_drive() {
+    let (whole, dropped) = (DriveId::new("024470056F5C3E43").unwrap(), DriveId::new("24470056f5c3e43").unwrap());
+    assert_eq!(whole, dropped);
+    assert_eq!(dropped.as_str(), "024470056f5c3e43");
+    assert!(whole == "24470056F5C3E43" && whole == "024470056f5c3e43");
+    assert!(whole != "24470056f5c3e44" && whole != "4470056f5c3e43");
+    assert_ne!(DriveId::new("b!24470056f5c3e4"), DriveId::new("b!024470056f5c3e4"), "an opaque id is as it is spelled");
 }
 
 /// Business drive ids are opaque: lowercasing their base64 changes the identity.

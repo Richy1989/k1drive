@@ -254,6 +254,7 @@ Above the page are the account's **Sync Now**, **Pause** and **Open Folder**, an
 
 - **Status**: what the account does now: the space used, the transfers and the history.
 - **Issues**: what needs you, such as changes that **Can't Upload**, with what to do.
+- **Space**: what takes the space of your drive, in the cloud and on this computer.
 - **Account Settings**: the account's name, **Two-way sync**, its folder, previews, and the free
   space to keep.
 
@@ -286,10 +287,28 @@ account has its own icon, unless you turn off **Show a tray icon for each accoun
 
 ### Free up space
 
-Choose **Free Up Space** in Dolphin's menu for one item, or **Free Up Space…** on Status for
-everything not in use. The file stays in the folder, and only its copy on this computer goes. A
-file with changes not uploaded, or open for writing, is never freed. **Free Up Space…** also skips
-files always kept on this device. To free those too, choose **Unpin All…** first.
+Choose **Free Up Space** in Dolphin's menu, or in the menu on **Space**, for one item, or **Free Up
+Space…** on Status for everything not in use. The file stays in the folder, and only its copy on
+this computer goes. A file with changes not uploaded, or open for writing, is never freed. **Free Up
+Space…** also skips files always kept on this device. To free those too, choose **Unpin All…**
+first.
+
+### See what takes space
+
+![The Space page](screenshots/space.png)
+
+**Space** shows the folder as rings, like Filelight: its folders and files on the first ring, theirs
+on the next. Click a folder to open it, and the centre to go back up. **In the Cloud** and **On This
+Device** switch the size the rings show; **Table** lists the folder with both sizes and their
+numbers of files, and a click on a column's head sorts by it. Pick an item to see its figures, open
+it in the file manager or free up its space. Right-click one for the same menu as in Dolphin:
+**Always Keep on This Device** and **Free Up Space**. The figures follow the folder while the page
+is open. At the top of your drive are also the recycle bin, Gmail and Google Photos for a Google
+account, and the earlier versions of files: they take quota but are not in the folder.
+
+A folder someone shared with you takes its owner's storage, not yours, so the rings show it only
+**On This Device**, with what you have downloaded of it. **Table** lists it with a dash for its size
+in the cloud.
 
 ### Pause syncing
 
@@ -297,6 +316,39 @@ Choose **Pause** on Status, or **Pause Syncing** in the tray: for 2, 8 or 24 hou
 resume. Nothing uploads, and OneDrive is not asked for changes. Opening a file still downloads it.
 By default, syncing also pauses by itself on a metered connection, and on battery in power-saver
 mode. **Sync Anyway** syncs until the connection or the power changes.
+
+### Folders shared with you
+
+A folder someone shared with you shows in the folder once you add it to your files: on OneDrive on
+the web, open **Shared**, then the folder's **Add shortcut to My files** (**Add to My files** with
+a personal account). It appears where you put its shortcut, and syncs as your own files do: what
+you open downloads, and what you change goes to the owner's OneDrive, for everyone it is shared
+with. A work or school account needs **Allow Access…** first (see
+[Uploading and deleting](#uploading-and-deleting)).
+
+- **Status** lists them under **Shared With You**: whose each is, and whether you can edit or only
+  view it. Dolphin shows them with the shared emblem, and the read-only one beside it when you can
+  only view.
+- **A folder you can only view** takes no change: the files say "Read-only file system". Ask the
+  owner for Edit; what you could not save comes as it is once they give it.
+- **Rename it, or move it** within your files: only your shortcut changes. **Delete it** to take it
+  out of your files: only the shortcut goes, and the owner and the others keep everything. A
+  folder you can only view is taken out on the web, with **Remove shortcut**, since its files
+  cannot be deleted. Moving it out of the K1Drive folder copies it, and does the same.
+- **A folder of yours with the same name**, made here and not uploaded yet when the shared one
+  comes, stays yours: it is renamed, with this computer's name added, and uploads to your OneDrive.
+- **What you delete inside it** is the owner's, so K1Drive asks first. A notification and Issues,
+  under **Removed From Shared Folders**, say what is gone here and still in the owner's OneDrive.
+  **Delete for Everyone** deletes it there too, into the owner's recycle bin. **Restore** brings it
+  back here. It waits for as long as you like. [F315](limitations/F315.md)
+- **Changes made by others** come within five minutes. **Sync Now** on Status brings them at once.
+  [F313](limitations/F313.md)
+- **Moving a file into or out of a shared folder** copies it to the other OneDrive and deletes the
+  original, as between two accounts. A file moved out stays with the owner until you answer, as one
+  you delete. [F312](limitations/F312.md)
+- **A folder that cannot sync** is listed on Issues under **Shared Folders That Can't Sync**, with
+  what to do: the owner stopped sharing it or deleted it, or your organization has not allowed
+  K1Drive to reach it. `k1drivectl sync state <path>` says it of any file in it.
 
 ### Connect through a proxy
 
@@ -364,6 +416,9 @@ Right-click a file or folder. Under **OneDrive**, or **Google Drive**:
 - **Version History…** lists the earlier versions OneDrive keeps of one file, and restores one.
   It is not offered for a Google Drive file: see its versions on the web.
 
+A folder shared with you also carries the shared emblem, and the read-only one beside it when you
+can only view it ([Folders shared with you](#folders-shared-with-you)).
+
 Previews of images, videos, PDFs, office documents and EPUB books come from the cloud, and download
 nothing. This needs **Previews without downloading** on Account Settings, which is on at first.
 Other previews, and any at the largest zoom, download the file. To avoid that, turn previews off
@@ -401,7 +456,8 @@ the folder happens in OneDrive too.
 **Deleting.** What you delete here is deleted in OneDrive too, and goes to its recycle bin. There
 is no trash on this computer for the folder, and no question before a large delete. **Move to
 Trash** in Dolphin asks whether to delete instead. For older KDE versions, see
-[Known problems](#known-problems). [F302](limitations/F302.md)
+[Known problems](#known-problems). [F302](limitations/F302.md) In a folder shared with you, K1Drive
+asks first ([Folders shared with you](#folders-shared-with-you)).
 
 **Turning two-way sync off.** Turn off **Two-way sync** on Account Settings. Changes still
 waiting go up first, then the account switches by itself. **Switch Now** there switches at once.
@@ -414,8 +470,9 @@ organization's libraries. Many organizations let only their administrator allow 
 says "Need admin approval", and nothing changes until the administrator approves K1Drive. Your
 account syncs as before meanwhile. Turning two-way sync on or off may ask you to allow it again.
 A personal account and a Google Drive need none of it. From a
-terminal: `k1drivectl account consent`. What you are allowed to reach is not synced yet: later
-versions add it.
+terminal: `k1drivectl account consent`. Once it is allowed, the folders shared with you that you
+added to your files sync ([Folders shared with you](#folders-shared-with-you)); your
+organization's libraries are not synced yet.
 
 ## How do I…
 
@@ -461,17 +518,33 @@ open for writing goes up once the program closes it.
   folder. Run backups as yourself. [F301](limitations/F301.md)
 - **Moving a file to another account's folder is slow.** It downloads, goes to the first
   account's recycle bin, and uploads to the other as a new file. [F124](limitations/F124.md)
-- **Something in OneDrive is not in the folder**: the Personal Vault, folders shared with you,
-  very long names. Issues lists them. Use OneDrive on the web. [P7](limitations/P7.md)
+- **Something in OneDrive is not in the folder**: the Personal Vault, shortcuts to a shared file or
+  to a SharePoint library, very long names. Issues lists them. Use OneDrive on the web.
+  [P7](limitations/P7.md)
 - **A OneNote notebook is a file, `Notes.onenote.html`, that opens in the browser, and refuses
   changes.** It is a link to the notebook in OneNote for the web: its sections stay in OneDrive.
   Edit it there; rename, move or delete it here as any file, and the notebook follows.
   [P7](limitations/P7.md)
-- **A folder that looks empty will not delete: "Directory not empty".** It holds something the
-  folder cannot show. Delete it on the web. [F299](limitations/F299.md)
+- **A change made in a folder shared with you takes up to five minutes to come here.** **Sync Now**
+  on Status brings it at once. [F313](limitations/F313.md)
+- **Moving a file into or out of a folder shared with you is slow.** It is copied to the other
+  OneDrive and deleted from the first. [F312](limitations/F312.md)
+- **A file you deleted in a folder shared with you is still in the owner's OneDrive.** It waits for
+  your answer on Issues: **Delete for Everyone** or **Restore**. [F315](limitations/F315.md)
+- **`rm -r` of a folder shared with you to view only fails with "Read-only file system".** Take it
+  out of your files on the web, with **Remove shortcut**. [F315](limitations/F315.md)
+- **A folder shared with you stays empty, and Issues says its changes are not listed.** Its
+  owner's OneDrive does not list a folder's changes. Open it on the web.
+  [F314](limitations/F314.md)
+- **A folder that looks empty will not delete: "Directory not empty".** It holds items that can't
+  be shown in the folder; Issues lists them. Remove it in OneDrive. Don't in a folder shared with
+  you: there it holds the owner's items, or a folder that is shown at its own shortcut, and deleting
+  it in OneDrive deletes them for everyone. [F299](limitations/F299.md)
 - **"File exists" for a name you do not see.** OneDrive holds the name, in any letter case, with
   an item the folder cannot show, or with a OneNote notebook: `Notes.onenote.html` is `Notes`
-  there. Use another name. [F304](limitations/F304.md)
+  there. Use another name, or rename that item in OneDrive. Don't rename it in a folder shared with
+  you: there it is the owner's, and renaming it renames it for everyone.
+  [F304](limitations/F304.md)
 - **A Git checkout or a build fails in the folder.** It takes no links, device files, pipes,
   sockets or extended attributes. Work outside it. [F300](limitations/F300.md)
 - **`chmod` does nothing.** OneDrive keeps no permissions. Only the executable bit is kept, on

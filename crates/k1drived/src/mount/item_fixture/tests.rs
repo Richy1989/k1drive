@@ -3,7 +3,7 @@
 
 use std::sync::atomic::Ordering;
 
-use k1drive_tree::{ContentPresence, ContentVersion, FileSyncState, FolderStep, ItemKind, LocalItemId, CloudStep, SyncStep};
+use k1drive_tree::{ContentPresence, ContentVersion, FileSyncState, FolderStep, ItemKind, CloudFileSystemId, LocalItemId, CloudStep, SyncStep};
 
 use super::{make_stand_in_hash, cloud_id_of, ContentFetch, ContentRefusal, DiskMarksRead, ItemFixture, DRIVE_ID, CLOUD_MTIME, ROOT_CLOUD_ID, START_TIME};
 use crate::sync_parts::step_outcome::{RowsChangedFollowUp, StepOutcome, StepRefusal};
@@ -52,7 +52,7 @@ fn the_fixture_is_built_an_item_made_read_through_a_read_connection_and_the_chec
     assert_eq!(read, (Some(made), Some("a.txt".into())));
     let findings = fixture.run_start_check();
     assert!(findings.held_items.is_empty() && !findings.has_unread_part, "{findings:?}");
-    assert_eq!((findings.unresolved_path_count, findings.bound_by_mark_count), (0, 0));
+    assert_eq!((findings.unresolved_path_count, findings.bound_by_mark_in.len()), (0, 0));
     fixture.assert_rows_and_disk_agree();
 }
 
@@ -126,7 +126,7 @@ fn what_each_builder_makes_the_check_at_start_and_a_mounts_build_leave_as_it_is(
     let rows = fixture.list_items();
 
     let findings = fixture.run_start_check();
-    assert!(findings.held_items.is_empty() && !findings.has_unread_part && findings.unresolved_path_count == 0 && findings.bound_by_mark_count == 0, "{findings:?}");
+    assert!(findings.held_items.is_empty() && !findings.has_unread_part && findings.unresolved_path_count == 0 && findings.bound_by_mark_in.is_empty(), "{findings:?}");
     assert_eq!(fixture.list_items(), rows, "the check changed no row a builder made");
 
     let mount = fixture.build_mount();
@@ -375,9 +375,9 @@ async fn the_stores_change_cursor_is_the_fake_onedrives_and_a_listing_the_fixtur
     fixture.list_cloud_file("before.txt", b"listed before the fake began");
     let fake_onedrive = fixture.start_fake_onedrive().await;
 
-    let link = fixture.write_rows(|store| store.change_cursor()).expect("a change cursor");
+    let link = fixture.write_rows(|store| store.change_cursor(CloudFileSystemId::OWN)).expect("a change cursor");
     assert_eq!(Some(link.as_str()), fake_onedrive.with(|cloud| cloud.delta_body())["@odata.deltaLink"].as_str());
-    assert_eq!(fixture.read_rows(|reader| reader.find_listing_under_way()), None);
+    assert_eq!(fixture.read_rows(|reader| reader.find_listing_under_way(CloudFileSystemId::OWN)), None);
     // Asked from it, the cloud says nothing changed: the fake holds what the rows say.
     let k1drive_onedrive::drive::DeltaPage { items, .. } = fake_onedrive.client().delta(&k1drive_onedrive::drive::DeltaFrom::Link(link.as_str().to_owned())).await.expect("a page");
     assert!(items.is_empty());
@@ -386,5 +386,5 @@ async fn the_stores_change_cursor_is_the_fake_onedrives_and_a_listing_the_fixtur
     fixture.list_cloud_directory("after");
     fixture.list_cloud_move("after.txt", "after/moved.txt");
     fixture.list_cloud_removal("before.txt");
-    assert_eq!(fixture.write_rows(|store| store.change_cursor()), Some(link));
+    assert_eq!(fixture.write_rows(|store| store.change_cursor(CloudFileSystemId::OWN)), Some(link));
 }

@@ -39,16 +39,13 @@ impl zbus::DBusError for Fault {
         let name = self.name();
         match self {
             Fault::ZBus(error) => {
-                let said = match error {
-                    zbus::Error::MethodError(_, said, _) => said.clone(),
-                    _ => None,
-                };
-                Message::error(call, name)?.build(&said.unwrap_or_else(|| error.to_string()))
+                let said = k1drive_dbus::error_message(error).map_or_else(|| error.to_string(), str::to_owned);
+                Message::error(call, name).build(&said)
             }
             // The message alone when there is no value: `gdbus` reads it only from a body of
             // one string (`docs/design/desktop.md` §2.4).
-            Fault::Refused(_, message, values) if values.is_empty() => Message::error(call, name)?.build(message),
-            Fault::Refused(_, message, values) => Message::error(call, name)?.build(&(message, values)),
+            Fault::Refused(_, message, values) if values.is_empty() => Message::error(call, name).build(message),
+            Fault::Refused(_, message, values) => Message::error(call, name).build(&(message, values)),
         }
     }
 
@@ -125,6 +122,7 @@ impl From<SyncError> for Fault {
                 RestoreRefusal::Paused => Refusal::Paused,
                 RestoreRefusal::Throttled { .. } => Refusal::Throttled,
                 RestoreRefusal::OpenForWriting => Refusal::InUse,
+                RestoreRefusal::SharedFolderReadOnly => Refusal::NotAllowed,
                 RestoreRefusal::ModifiedHere => Refusal::ModifiedLocally,
             },
             SyncError::Config(_)

@@ -85,9 +85,8 @@ fn a_name_this_build_does_not_know_is_kept() {
 #[test]
 fn a_failed_call_is_read_by_its_name() {
     let named = |name: &'static str| {
-        let name = zbus::names::OwnedErrorName::try_from(name).unwrap();
-        let call = zbus::message::Message::method_call("/io/github/kartas39/K1Drive/Accounts", "Ping").unwrap().build(&()).unwrap();
-        zbus::Error::MethodError(name, Some("the message".to_owned()), call)
+        let call = zbus::message::Message::method_call("/io/github/kartas39/K1Drive/Accounts", "Ping").build(&()).unwrap();
+        zbus::Error::from(zbus::message::Message::error(&call.header(), name).build(&("the message",)).unwrap())
     };
     assert_eq!(Refusal::from_error(&named("io.github.kartas39.K1Drive.Error.NoRoot")), Some(Refusal::NoRoot));
     assert_eq!(Refusal::from_error(&named("org.freedesktop.DBus.Error.Failed")), Some(Refusal::BusFailed));
@@ -112,16 +111,16 @@ fn a_failed_call_is_read_by_its_name() {
 /// error that is no reply.
 #[test]
 fn a_refusals_values_are_read_beside_its_message() {
-    let call = zbus::message::Message::method_call("/io/github/kartas39/K1Drive/Accounts", "Dehydrate").unwrap().build(&("/f/a",)).unwrap();
+    let call = zbus::message::Message::method_call("/io/github/kartas39/K1Drive/Accounts", "Dehydrate").build(&("/f/a",)).unwrap();
     let refused = |reply: zbus::message::Message| zbus::Error::from(reply);
     let name = "io.github.kartas39.K1Drive.Error.NotAllowed";
     let sent = RefusalValues { path: Some("/f/a b.txt".to_owned()), why: None };
-    let with_values = refused(zbus::message::Message::error(&call.header(), name).unwrap().build(&("the message", &sent)).unwrap());
+    let with_values = refused(zbus::message::Message::error(&call.header(), name).build(&("the message", &sent)).unwrap());
     assert!(matches!(&with_values, zbus::Error::MethodError(_, Some(said), _) if said == "the message"), "{with_values:?}");
     assert_eq!(Refusal::from_error(&with_values), Some(Refusal::NotAllowed));
     assert_eq!(RefusalValues::from_error(&with_values), sent);
 
-    let alone = refused(zbus::message::Message::error(&call.header(), name).unwrap().build(&("the message",)).unwrap());
+    let alone = refused(zbus::message::Message::error(&call.header(), name).build(&("the message",)).unwrap());
     assert!(matches!(&alone, zbus::Error::MethodError(_, Some(said), _) if said == "the message"), "{alone:?}");
     assert_eq!(RefusalValues::from_error(&alone), RefusalValues::default());
     assert!(RefusalValues::from_error(&alone).is_empty());
@@ -129,6 +128,6 @@ fn a_refusals_values_are_read_beside_its_message() {
     assert_eq!(RefusalValues::from_error(&zbus::Error::InvalidReply), RefusalValues::default());
     assert!(!sent.is_empty());
     let why = RefusalValues { path: None, why: Some("the filesystem does not support sparse files".to_owned()) };
-    let with_why = refused(zbus::message::Message::error(&call.header(), "io.github.kartas39.K1Drive.Error.Unsupported").unwrap().build(&("/f: the filesystem does not support sparse files", &why)).unwrap());
+    let with_why = refused(zbus::message::Message::error(&call.header(), "io.github.kartas39.K1Drive.Error.Unsupported").build(&("/f: the filesystem does not support sparse files", &why)).unwrap());
     assert_eq!(RefusalValues::from_error(&with_why), why);
 }

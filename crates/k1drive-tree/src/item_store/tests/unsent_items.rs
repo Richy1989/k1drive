@@ -151,7 +151,7 @@ fn whether_an_item_is_left_here_is_what_the_rows_above_it_say_after_any_sequence
                 (4, Some((item, _, at)), _) => items.apply(&LocalVersionChange::Moved { item, place: at, is_name_ignored }).map(|_| ()),
                 (5, Some((item, _, _)), _) => items.bind_item(item, &reference(&format!("B{step}"))),
                 (6, Some((item, _, _)), _) => items.give_up_binding(item, is_name_ignored).map(|_| ()),
-                (7, Some((item, kind, _)), _) => items.make_cloud_item(&reference(&format!("M{step}")), kind).and_then(|listed| items.merge_items(item, listed)),
+                (7, Some((item, kind, _)), _) => items.make_cloud_item(&reference(&format!("M{step}")), kind, crate::CloudFileSystemId::OWN).and_then(|listed| items.merge_items(item, listed)),
                 (8, Some((first, _, _)), Some((second, _, _))) => items.exchange_local_places(first, second),
                 (_, Some((first, _, _)), Some((second, _, _))) if next(2) == 0 => items.apply(&LocalVersionChange::SavedOver { replacing: first, replaced: second }).map(|_| ()),
                 (_, Some((item, _, _)), _) => items.apply(&LocalVersionChange::Removed { item }).map(|_| ()),

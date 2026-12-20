@@ -4,10 +4,10 @@
 //! answers with [`Conflict`] and [`Event`], and with tuples of the same fields for the rest.
 
 use serde::{Deserialize, Serialize};
-use zbus::zvariant::{OwnedValue, Type, Value};
+use zbus::{OwnedVariant, Type, Variant};
 
 /// A download or an upload under way (`Transfers.Downloads`, `Transfers.Uploads`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, Value, OwnedValue)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, Variant, OwnedVariant)]
 pub struct Transfer {
     /// The transfer's own number, one way's alone, never given twice while the daemon runs:
     /// what `Transfers.DownloadEnded` and `UploadEnded` name it by. Its path may change while
@@ -18,6 +18,29 @@ pub struct Transfer {
     /// Bytes moved so far, and the file's size.
     pub done: u64,
     pub total: u64,
+}
+
+/// A folder shared with the account that it added to its files (`Folder.SharedFolders`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, Variant, OwnedVariant)]
+pub struct SharedFolder {
+    /// Its full path here: the shortcut's place.
+    pub path: String,
+    /// Its owner's name; empty until read.
+    pub owner: String,
+    /// `write`, `read` or `unknown`.
+    pub access: String,
+    /// `syncing`, `unreachable`, `not-granted` or `changes-not-listed`.
+    pub state: String,
+}
+
+/// What was removed here in a folder shared with the account and waits for the person's answer
+/// (`UploadQueue.RemovalsToConfirm`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, Variant, OwnedVariant)]
+pub struct RemovalsToConfirm {
+    /// The shared folder's full path here, as `Folder.SharedFolders` names it.
+    pub path: String,
+    /// How many files and folders of it wait.
+    pub count: u32,
 }
 
 /// A change waiting to be uploaded (`UploadQueue.Changes`).
@@ -137,6 +160,44 @@ pub struct FileRevision {
 pub struct FileRevisions {
     pub etag: String,
     pub revisions: Vec<FileRevision>,
+}
+
+/// What an item takes, or what is below a directory (`Files.SpaceBreakdown`): bytes and files,
+/// in the cloud and on this device.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct SpaceUsage {
+    pub cloud_bytes: u64,
+    pub device_bytes: u64,
+    pub cloud_files: u64,
+    pub device_files: u64,
+}
+
+/// [`SpaceEntry::kind`] of a file.
+pub const SPACE_FILE: &str = "file";
+/// [`SpaceEntry::kind`] of a directory.
+pub const SPACE_DIRECTORY: &str = "directory";
+/// [`SpaceEntry::kind`] of the items of a directory too small to be shown one by one.
+pub const SPACE_SMALLER_ITEMS: &str = "smaller-items";
+
+/// One entry of `Files.SpaceBreakdown`, after the entry it is in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct SpaceEntry {
+    /// The entry it is in, counted from 1 in the order of the answer; 0 for the directory asked.
+    pub parent: u32,
+    /// Empty for smaller items.
+    pub name: String,
+    /// [`SPACE_FILE`], [`SPACE_DIRECTORY`] or [`SPACE_SMALLER_ITEMS`].
+    pub kind: String,
+    /// How many smaller items; 0 for the rest.
+    pub items: u64,
+    pub usage: SpaceUsage,
+}
+
+/// What `Files.SpaceBreakdown` answers: what the directory takes, and its entries.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct SpaceBreakdown {
+    pub usage: SpaceUsage,
+    pub entries: Vec<SpaceEntry>,
 }
 
 /// What `Folder.FreeUpSpace` did.

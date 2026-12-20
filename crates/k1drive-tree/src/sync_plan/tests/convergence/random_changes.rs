@@ -167,7 +167,7 @@ impl RandomChanges {
             (92..94, Some(item), _) => {
                 // "Always keep on this device", on a file or on a directory with all in it.
                 if let Some(pinned) = &item.cloud_item {
-                    store.set_pin(pinned.item_id.as_str(), true).unwrap();
+                    store.set_pin(pinned, true).unwrap();
                     self.said.push(format!("here: pins {} ({})", item.local_item_id, name_here(item)));
                 }
                 return;

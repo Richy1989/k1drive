@@ -146,7 +146,7 @@ async fn signed_in(drive_type: &str) -> Setup {
     let client = bus.connect().await;
     let path = daemon.manager.add("Test", &daemon.connection).await.unwrap().path.clone();
     let id = AccountId::new(path.as_str().rsplit('/').next().unwrap());
-    let account = AccountProxy::builder(&client).path(path).unwrap().cache_properties(zbus::proxy::CacheProperties::No).build().await.unwrap();
+    let account = AccountProxy::builder(&client).path(path).cache_properties(zbus::proxy::CacheProperties::No).build().await.unwrap();
     let url = account.begin_sign_in().await.unwrap();
     assert_eq!(simulate_browser(&url, "code=good-code").await.status(), 200);
     let proxy = &account;
@@ -256,7 +256,7 @@ async fn a_consent_with_a_device_code_is_asked_only_of_a_signed_in_organizations
     assert_eq!(s.refresh_token().as_deref(), Some("RT6"));
     s.account.sign_out().await.unwrap();
     let refused = s.account.begin_all_files_consent().await.unwrap_err();
-    assert_eq!(error_name(&refused), Some("io.github.kartas39.K1Drive.Error.NotSignedIn"), "{refused:?}");
+    assert_eq!(error_name(&refused).as_deref(), Some("io.github.kartas39.K1Drive.Error.NotSignedIn"), "{refused:?}");
 
     let personal = signed_in("personal").await;
     personal.wait_for_consent("not-needed").await;
@@ -268,7 +268,7 @@ async fn a_consent_with_a_device_code_is_asked_only_of_a_signed_in_organizations
     let unknown = signed_in("").await;
     assert_eq!(unknown.account.all_files_consent().await.unwrap(), "");
     let refused = unknown.account.begin_all_files_consent().await.unwrap_err();
-    assert_eq!(error_name(&refused), Some("io.github.kartas39.K1Drive.Error.Failed"), "{refused:?}");
+    assert_eq!(error_name(&refused).as_deref(), Some("io.github.kartas39.K1Drive.Error.Failed"), "{refused:?}");
     assert!(refused.to_string().contains("work or school account"), "{refused:?}");
 }
 

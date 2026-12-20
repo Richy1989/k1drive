@@ -19,22 +19,23 @@ thread_local! {
     static OWNING: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
+/// Held by every handle of a store and by every thread that owns a connection of it, until that
+/// is closed: with the last one gone, the store is closed ([`Store::close`]).
+type OpenMark = tokio::sync::watch::Sender<()>;
+
 /// One thread that owns a connection and runs the jobs sent to it, one at a
 /// time, in the order they arrive.
 struct Owner {
     jobs: tokio::sync::mpsc::Sender<Job>,
     id: u64,
-    /// True once the thread has dropped its connection ([`Store::close`]).
-    closed: tokio::sync::watch::Receiver<bool>,
 }
 
 impl Owner {
-    /// Starts the thread. It ends, dropping the connection, once every
+    /// Starts the thread. It ends, dropping the connection and then `open`, once every
     /// sender is gone and the jobs already queued have run.
-    fn spawn(mut store: TreeStore, name: &str) -> Self {
+    fn spawn(mut store: TreeStore, name: &str, open: OpenMark) -> Self {
         let id = NEXT_OWNER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let (jobs, mut queue) = tokio::sync::mpsc::channel::<Job>(QUEUE);
-        let (closing, closed) = tokio::sync::watch::channel(false);
         // The thread's lines are in the span the store is opened in, as a task's started there.
         let span = tracing::Span::current();
         std::thread::Builder::new()
@@ -55,10 +56,10 @@ impl Owner {
                 }
                 // The connection is closed before anyone is told so.
                 drop(store);
-                let _ = closing.send(true);
+                drop(open);
             })
             .expect("the tree store's thread starts");
-        Owner { jobs, id, closed }
+        Owner { jobs, id }
     }
 
     /// A call from inside one of this owner's jobs would wait for itself:
@@ -109,24 +110,31 @@ fn failed() -> TreeError {
 /// its connection, and everyone else sends it jobs: `call` from
 /// async code, `call_blocking` from plain threads. Only that thread holds a
 /// read-write connection to the store; the bus's reads go to a second,
-/// read-only connection with a thread of its own.
+/// read-only connection with a thread of its own, and the reading of the space
+/// below a directory, which goes over every row there, to a third.
 #[derive(Clone)]
 pub struct Store {
     owner: std::sync::Arc<Owner>,
     /// The read-only connection's owner ([`Store::read`]), started when
     /// first used; `None` inside when it cannot be opened.
     reader: std::sync::Arc<std::sync::OnceLock<Option<Owner>>>,
+    /// As `reader`, for [`Store::read_space_breakdown`] alone.
+    space_reader: std::sync::Arc<std::sync::OnceLock<Option<Owner>>>,
     path: Option<PathBuf>,
+    open: OpenMark,
 }
 
 impl Store {
     pub fn new(store: TreeStore) -> Self {
         let path = store.path.clone();
-        let owner = Owner::spawn(store, "k1drive-store");
+        let open = OpenMark::default();
+        let owner = Owner::spawn(store, "k1drive-store", open.clone());
         Self {
             owner: std::sync::Arc::new(owner),
             reader: Default::default(),
+            space_reader: Default::default(),
             path,
+            open,
         }
     }
 
@@ -134,19 +142,13 @@ impl Store {
     /// until every other clone has been dropped too and the owner threads have ended. For
     /// whoever removes the store's files, which must not go while a connection is open:
     /// SQLite's last close removes the journal beside the database by name, and would
-    /// take a newer store's with it. The caller bounds the wait.
+    /// take a newer store's with it. A connection another clone opens after this call is
+    /// waited for too. The caller bounds the wait.
     pub fn close(self) -> impl std::future::Future<Output = ()> + Send + 'static {
-        let mut waits = vec![self.owner.closed.clone()];
-        if let Some(Some(reader)) = self.reader.get() {
-            waits.push(reader.closed.clone());
-        }
+        let mut open = self.open.subscribe();
         drop(self);
-        async move {
-            for mut closed in waits {
-                // An owner thread that ended without saying so has closed too.
-                let _ = closed.wait_for(|closed| *closed).await;
-            }
-        }
+        // Nothing is ever sent: it ends with the last mark gone.
+        async move { while open.changed().await.is_ok() {} }
     }
 
     /// Runs `f` on the store's thread and waits for its answer: for async
@@ -170,19 +172,25 @@ impl Store {
         self.owner.call_blocking(f)
     }
 
-    /// The read-only connection's owner, started when first asked for; `None`
-    /// for a store in memory, or one that cannot be opened for reading alone.
-    fn reader(&self) -> Option<&Owner> {
+    /// The owner in `reader` of a read-only connection, its thread named `name`, started
+    /// when first asked for; `None` for a store in memory, or one that cannot be opened for
+    /// reading alone.
+    fn start_reader<'a>(&self, reader: &'a std::sync::OnceLock<Option<Owner>>, name: &str) -> Option<&'a Owner> {
         let path = self.path.as_ref()?;
-        self.reader
+        reader
             .get_or_init(|| match TreeStore::open_read_only(path) {
-                Ok(opened) => Some(Owner::spawn(opened, "k1drive-store-read")),
+                Ok(opened) => Some(Owner::spawn(opened, name, self.open.clone())),
                 Err(e) => {
-                    tracing::warn!("the tree store cannot be opened for reading alone ({e}); it is read through its own thread");
+                    tracing::warn!("the tree store cannot be opened for reading alone ({e}): {name} is not started");
                     None
                 }
             })
             .as_ref()
+    }
+
+    /// The owner of the connection the bus and the plan read through.
+    fn reader(&self) -> Option<&Owner> {
+        self.start_reader(&self.reader, "k1drive-store-read")
     }
 
     /// Runs `job` on the thread of the store's read-only connection, which never waits for
@@ -201,6 +209,16 @@ impl Store {
         match self.reader() {
             Some(reader) => reader.call_blocking(job),
             None => self.call_blocking(job),
+        }
+    }
+
+    /// Runs `job` on the thread of the connection that reads the space alone, so that neither
+    /// the plan's reads nor the bus's wait for it; where there is none, as
+    /// [`call_reading_connection`](Self::call_reading_connection).
+    pub(crate) async fn call_space_reading_connection<T: Send + 'static>(&self, job: impl FnOnce(&mut TreeStore) -> Result<T, TreeError> + Send + 'static) -> Result<T, TreeError> {
+        match self.start_reader(&self.space_reader, "k1drive-store-space") {
+            Some(reader) => reader.call(job).await,
+            None => self.call_reading_connection(job).await,
         }
     }
 

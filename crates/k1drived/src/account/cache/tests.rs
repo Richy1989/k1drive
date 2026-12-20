@@ -4,7 +4,7 @@ fn info() -> AccountInfo {
     AccountInfo {
         display_name: "Ann".into(),
         email: "ann@example.com".into(),
-        quota: QuotaFigures { used: 1, total: 2, remaining: 1, state: "normal".into(), read_at: 3 },
+        quota: QuotaFigures { used: 1, total: 2, remaining: 1, state: "normal".into(), read_at: 3, ..QuotaFigures::default() },
         fetched_at: 3,
         granted_scopes: "Files.Read User.Read".into(),
         drive_id: "D1".into(),
@@ -33,7 +33,8 @@ fn remove_tolerates_a_missing_file() {
 
 /// What is saved loads again, in a directory made for it, the kind of account with it; and
 /// `account.json` as the installed versions wrote it still loads, with its keys where they were,
-/// and no kind. A file without one of them is no cache.
+/// no kind, and the recycle bin and the other services, which 0.4.0 did not keep, as not read. A
+/// file without one of the keys 0.4.0 kept is no cache.
 #[test]
 fn a_saved_file_and_a_file_of_an_installed_version_load() {
     let dir = tempfile::tempdir().unwrap();
@@ -51,6 +52,10 @@ fn a_saved_file_and_a_file_of_an_installed_version_load() {
     save(&file, &info()).unwrap();
     let written = std::fs::read_to_string(&file).unwrap();
     assert!(written.contains("\"quota_used\": 1") && written.contains("\"quota_read_at\": 3"), "{written}");
+    let mut parts = info();
+    (parts.quota.in_recycle_bin, parts.quota.in_other_services) = (4, 5);
+    save(&file, &parts).unwrap();
+    assert_eq!(load(&file), Some(parts));
 
     std::fs::write(&file, r#"{"display_name": "Ann", "email": "", "quota_used": 1, "quota_total": 2, "fetched_at": 3}"#).unwrap();
     assert_eq!(load(&file), None);

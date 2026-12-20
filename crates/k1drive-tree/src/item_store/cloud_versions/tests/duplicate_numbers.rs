@@ -2,9 +2,10 @@ use k1drive_cloud::NameRule;
 
 use super::{cloud_place, directory, file, listed, listed_store, next_link, store_of_drive, up_to_date, write, write_fetched_at, count, gone, root, ROOT};
 use crate::item_store::item_row::write_item;
-use crate::item_store::tests::listed_drive::listed_notebook;
+use crate::item_store::tests::listed_drive::{in_other_drive, listed_file, listed_notebook, write_listing_of_changes};
 use crate::item_store::tests::place;
-use crate::model::{CloudChange, ItemPlace};
+use crate::item_store::tests::shared_folder::SharedFolder;
+use crate::model::{ChangePageEnd, CloudChange, ItemPlace};
 use crate::TreeStore;
 
 /// A store of Google Drive's rule whose root, `R`, was listed by a full listing that ended.
@@ -44,6 +45,30 @@ fn a_second_item_of_one_name_is_shown_under_a_number_once_the_listing_ends() {
     assert_eq!((cloud_place(&mut store, "B"), number(&mut store, "B")), (Some(place(ROOT, "Report (2).docx")), Some(2)));
     assert_eq!(cloud_place(&mut store, "T"), Some(place(ROOT, "Budget (2).gsheet.html")), "before a web link's extension");
     assert_eq!(listed(&mut store, "T").cloud_web_link_extension.as_deref(), Some(".gsheet.html"));
+}
+
+/// Two names of a shared folder are swapped, and its listing stops between the page that names the
+/// one and the page that names the other: the end of the account's listing gives no number there. The
+/// end of the folder's own does.
+#[test]
+fn the_end_of_another_file_systems_listing_gives_no_number() {
+    let mut shared = SharedFolder::listed();
+    let file_in_it = |id: &str, name: &str| in_other_drive(listed_file(id, "T", name, (1, "h"), "e"));
+    shared.list(&[in_other_drive(listed_notebook("N", "T", "Notes")), file_in_it("H", "Plans.onenote.html")]);
+    let shown_as = |shared: &mut SharedFolder| {
+        let row = shared.find("N").expect("the notebook's row");
+        (row.cloud.and_then(|cloud| cloud.place).expect("a place in the cloud").name, row.duplicate_number)
+    };
+    let listing = shared.store.item_store().begin_delta_listing(shared.id).unwrap();
+    let page = |shared: &mut SharedFolder, change: CloudChange, end: &ChangePageEnd| shared.store.item_store().write_listed_changes(listing.id, &[change], listing.began_at_count, end).unwrap();
+    page(&mut shared, in_other_drive(listed_notebook("N", "T", "Plans")), &next_link("page-2"));
+    write_listing_of_changes(&mut shared.store, &[]);
+    assert_eq!(shown_as(&mut shared), ("Plans.onenote.html".into(), None));
+    page(&mut shared, file_in_it("H", "Notes.onenote.html"), &up_to_date("folder-link-2"));
+    assert_eq!(shown_as(&mut shared), ("Plans.onenote.html".into(), None), "each has its name alone");
+
+    shared.list(&[file_in_it("K", "Plans.onenote.html")]);
+    assert_eq!(shown_as(&mut shared), ("Plans (2).onenote.html".into(), Some(2)));
 }
 
 #[test]

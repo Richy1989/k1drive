@@ -114,7 +114,7 @@ pub async fn start_on(
 /// the daemon's other interfaces and objects, a call for one of those is answered with
 /// D-Bus's own "unknown" error.
 async fn connect(builder: zbus::connection::Builder<'_>) -> zbus::Result<Connection> {
-    builder.serve_at(ACCOUNTS_PATH, fdo::ObjectManager)?.build().await
+    builder.serve_at(ACCOUNTS_PATH, fdo::ObjectManager).build().await
 }
 
 /// Exports the manager and every account on `connection`, then claims `io.github.kartas39.K1Drive.Daemon`:

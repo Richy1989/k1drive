@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use k1drive_dbus::ACCOUNTS_PATH;
 use tokio::task::JoinHandle;
 use zbus::object_server::SignalEmitter;
-use zbus::zvariant::ObjectPath;
+use zbus::ObjectPath;
 use zbus::Connection;
 
 use crate::account::AccountService;

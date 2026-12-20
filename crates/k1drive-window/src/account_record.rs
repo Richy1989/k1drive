@@ -6,17 +6,19 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use k1drive_dbus::overall::{Reason, State};
-use k1drive_dbus::rows::{Conflict, Event, KeptBackFiles, KeptBackReason, Transfer};
-use k1drive_reason::Group;
+use k1drive_dbus::rows::{Conflict, Event, Freed, KeptBackFiles, KeptBackReason, RemovalsToConfirm, SharedFolder, Transfer};
+use k1drive_reason::{Group, Reason as UploadReason};
 use k1drive_text::CloudService;
-use zbus::zvariant::OwnedObjectPath;
+use zbus::OwnedObjectPath;
 
-use crate::account_connection::{AccountCall, AccountEvent, CallError, UnsentPurpose, ACTIVITY_ROWS, SYNC_INTERFACES};
+use crate::account_connection::{AccountCall, AccountEvent, CallError, RemovalsAnswer, UnsentPurpose, ACTIVITY_ROWS, SYNC_INTERFACES};
 use crate::app_registration::{self, AppRegistration};
 use crate::data_size;
 use crate::properties::{get, has, take, Properties};
 use crate::sign_in_wait::BrowserSignIn;
 use crate::skip_reason;
+use crate::quota_parts::QuotaReading;
+use crate::space_page::{SpaceAction, SpacePage};
 use crate::speed_history::SpeedHistory;
 
 /// How many conflicts Issues lists; the rest are counted.
@@ -79,6 +81,17 @@ pub struct AccountProperties {
     pub quota_total: u64,
     /// `QuotaState`: `unlimited` for a drive with no storage limit, which has no total.
     pub quota_state: String,
+    /// `QuotaInRecycleBin` and `QuotaInOtherServices`: what of `quota_used` the recycle bin and
+    /// the account's other services take.
+    pub quota_in_recycle_bin: u64,
+    pub quota_in_other_services: u64,
+}
+
+impl AccountProperties {
+    /// The quota as last told.
+    pub fn quota_reading(&self) -> QuotaReading {
+        QuotaReading { used: self.quota_used, total: self.quota_total, in_recycle_bin: self.quota_in_recycle_bin, in_other_services: self.quota_in_other_services }
+    }
 }
 
 impl Default for AccountProperties {
@@ -99,6 +112,8 @@ impl Default for AccountProperties {
             quota_used: 0,
             quota_total: 0,
             quota_state: String::new(),
+            quota_in_recycle_bin: 0,
+            quota_in_other_services: 0,
         }
     }
 }
@@ -130,6 +145,8 @@ pub struct FolderProperties {
     pub live_changes: String,
     pub thumbnails: bool,
     pub free_space_reserve: u64,
+    /// `SharedFolders`: the folders shared with the account, at their shortcuts' places.
+    pub shared_folders: Vec<SharedFolder>,
 }
 
 impl Default for FolderProperties {
@@ -156,6 +173,7 @@ impl Default for FolderProperties {
             live_changes: "off".to_owned(),
             thumbnails: true,
             free_space_reserve: 10,
+            shared_folders: Vec::new(),
         }
     }
 }
@@ -194,10 +212,24 @@ pub struct UploadQueueProperties {
     pub pending_count: u32,
     pub pending_bytes: u64,
     pub blocked_count: u32,
+    /// Of those, by shared folder, the removals that wait for the person's answer.
+    pub removals_to_confirm: Vec<RemovalsToConfirm>,
     pub quota_full: bool,
     pub space_waiting_count: u32,
     pub space_waiting_bytes: u64,
     pub too_big_count: u32,
+}
+
+impl UploadQueueProperties {
+    /// The removals that wait for the person's answer, in every shared folder.
+    pub fn removal_count(&self) -> u32 {
+        self.removals_to_confirm.iter().fold(0, |sum, removals| sum.saturating_add(removals.count))
+    }
+
+    /// The changes that can't upload until the user does something else than answer.
+    pub fn cant_upload_count(&self) -> u32 {
+        self.blocked_count.saturating_sub(self.removal_count())
+    }
 }
 
 /// `io.github.kartas39.K1Drive.LocalScan`'s properties.
@@ -230,7 +262,7 @@ pub struct NotUploaded {
     /// The bytes of what can't upload: the reasons one action fixes, and those each file needs
     /// something for.
     pub blocked_bytes: u64,
-    /// The files of each reason opened, at most [`PER_FILE_CAP`](crate::account_connection::PER_FILE_CAP).
+    /// The files of each reason opened, and of the removals that wait for an answer, at most [`PER_FILE_CAP`](crate::account_connection::PER_FILE_CAP).
     pub files: HashMap<String, KeptBackFiles>,
     /// The reasons whose files are shown.
     pub shown: HashSet<String>,
@@ -301,6 +333,8 @@ pub struct AccountRecord {
     pub skipped: Vec<SkippedRow>,
     pub not_uploaded: NotUploaded,
     pub freeing_up: bool,
+    /// The folder the last Free Up Space of all was asked for.
+    freed_folder: String,
     pub free_up_result: String,
     /// How many items wait to be sent, read for the question and for the card of a
     /// folder that stopped.
@@ -310,6 +344,8 @@ pub struct AccountRecord {
     /// that moves fast asks no more than one read at a time.
     unsent_reads: HashMap<UnsentPurpose, bool>,
     pub history: SpeedHistory,
+    /// The Space page: the directory shown and what was read of it.
+    pub space: SpacePage,
 }
 
 impl AccountRecord {
@@ -349,10 +385,12 @@ impl AccountRecord {
             skipped: Vec::new(),
             not_uploaded: NotUploaded::default(),
             freeing_up: false,
+            freed_folder: String::new(),
             free_up_result: String::new(),
             unsent: HashMap::new(),
             unsent_reads: HashMap::new(),
             history: SpeedHistory::default(),
+            space: SpacePage::default(),
         }
     }
 
@@ -369,6 +407,13 @@ impl AccountRecord {
     /// pages, the tray and the places name it.
     pub fn title(&self) -> String {
         format!("{} — {}", self.account.service.name(), self.label())
+    }
+
+    /// The drive a shared folder's items are in, at its `path` here: "Ann's OneDrive", or "the
+    /// owner's OneDrive" until the owner's name is read.
+    pub fn owners_drive(&self, path: &str) -> String {
+        let owner = self.folder.shared_folders.iter().find(|shared| shared.path == path).map_or("", |shared| shared.owner.as_str());
+        format!("{}'s {}", if owner.is_empty() { "the owner" } else { owner }, self.account.service.name())
     }
 
     /// Both the account and its folder answered.
@@ -763,13 +808,19 @@ impl AccountRecord {
             }
             AccountEvent::FreedUp(answer) => {
                 self.freeing_up = false;
-                self.free_up_result = match answer {
+                self.free_up_result = match &answer {
                     Err(error) => format!("Could not free up space: {error}"),
                     Ok(freed) if freed.files == 0 => "Nothing was freed up.".to_owned(),
                     Ok(freed) if freed.files == 1 => format!("Freed 1 file ({}).", data_size::text(freed.bytes)),
                     Ok(freed) => format!("Freed {} files ({}).", freed.files, data_size::text(freed.bytes)),
                 };
-                Effects::none()
+                // The Space page, once it read something, says it too and reads it again: not for
+                // a folder the account had before.
+                if self.space.layout.is_none() || self.freed_folder != self.folder.path {
+                    return Effects::none();
+                }
+                let answer = answer.map(|freed| Freed { files: freed.files, bytes: freed.bytes, pinned: 0 });
+                self.space.freed_up(&self.freed_folder, answer, &self.folder.path).map_or_else(Effects::none, Effects::call)
             }
             AccountEvent::NotUploadedSummary(answer) => {
                 // Refused for a folder not connected to OneDrive: nothing is shown as kept back.
@@ -791,6 +842,21 @@ impl AccountRecord {
                     self.not_uploaded.files.insert(reason, files);
                 }
                 Effects::none()
+            }
+            AccountEvent::SpaceRead { read, answer } => {
+                let next = self.space.answered(read, answer, &self.folder.path, &self.folder.shared_folders, self.account.quota_reading(), self.account.service);
+                next.map_or_else(Effects::none, Effects::call)
+            }
+            AccountEvent::ItemMenuRead { number, answer } => {
+                self.space.menu_answered(number, answer);
+                Effects::none()
+            }
+            AccountEvent::AlwaysKeepSet { path, keep, answer } => {
+                self.space.always_keep_set(&path, keep, answer, &self.folder.path);
+                Effects::none()
+            }
+            AccountEvent::ItemFreedUp { path, answer } => {
+                self.space.freed_up(&path, answer, &self.folder.path).map_or_else(Effects::none, Effects::call)
             }
             AccountEvent::WebUrl(answer) => match answer {
                 Ok(url) => Effects { calls: Vec::new(), open: Some(url) },
@@ -820,6 +886,8 @@ impl AccountRecord {
         take(properties, "QuotaUsed", &mut account.quota_used);
         take(properties, "QuotaTotal", &mut account.quota_total);
         take(properties, "QuotaState", &mut account.quota_state);
+        take(properties, "QuotaInRecycleBin", &mut account.quota_in_recycle_bin);
+        take(properties, "QuotaInOtherServices", &mut account.quota_in_other_services);
         take(properties, "ReadOnlyWanted", &mut account.read_only_wanted);
         take(properties, "UnsentBeforeReadOnly", &mut account.unsent_before_read_only);
         take(properties, "AllFilesConsent", &mut account.all_files_consent);
@@ -897,6 +965,7 @@ impl AccountRecord {
                 take(properties, "Writable", &mut folder.writable);
                 take(properties, "LiveChanges", &mut folder.live_changes);
                 take(properties, "Thumbnails", &mut folder.thumbnails);
+                take(properties, "SharedFolders", &mut folder.shared_folders);
                 let mut reserve = folder.free_space_reserve;
                 take(properties, "FreeSpaceReserve", &mut reserve);
                 folder.free_space_reserve = reserve.min(FREE_SPACE_RESERVE_LIMIT);
@@ -936,6 +1005,7 @@ impl AccountRecord {
                 take(properties, "PendingCount", &mut queue.pending_count);
                 take(properties, "PendingBytes", &mut queue.pending_bytes);
                 take(properties, "BlockedCount", &mut queue.blocked_count);
+                take(properties, "RemovalsToConfirm", &mut queue.removals_to_confirm);
                 take(properties, "QuotaFull", &mut queue.quota_full);
                 take(properties, "QuotaWaitingCount", &mut queue.space_waiting_count);
                 take(properties, "QuotaWaitingBytes", &mut queue.space_waiting_bytes);
@@ -949,9 +1019,11 @@ impl AccountRecord {
             }
             _ => {}
         }
-        // Registered or forgotten: what a call could not do was about the folder before.
+        // Registered or forgotten: what a call could not do was about the folder before, and so
+        // is what the Space page read.
         if self.folder.path != previous_root {
             self.sync_error.clear();
+            self.space.forget_folder();
         }
         // GetAll's own answer loads the lists; a change on the way loads them again.
         if !self.sync_available {
@@ -1174,6 +1246,38 @@ impl AccountRecord {
         Effects::call(AccountCall::Skipped)
     }
 
+    /// Reads the directory the Space page shows anew.
+    pub fn read_space(&mut self) -> Effects {
+        if self.folder.path.is_empty() {
+            return Effects::none();
+        }
+        Effects::call(self.space.read(&self.folder.path))
+    }
+
+    /// Reads it again after a change of the folder's files.
+    pub fn follow_space_changes(&mut self) -> Effects {
+        if self.folder.path.is_empty() {
+            return Effects::none();
+        }
+        self.space.follow_changes(&self.folder.path).map_or_else(Effects::none, Effects::call)
+    }
+
+    /// Reads it again for the quota, told for the first time.
+    pub fn take_first_quota_on_space(&mut self) -> Effects {
+        if self.folder.path.is_empty() {
+            return Effects::none();
+        }
+        self.space.take_first_quota(&self.folder.path).map_or_else(Effects::none, Effects::call)
+    }
+
+    /// Does `action` on the Space page.
+    pub fn act_on_space(&mut self, action: SpaceAction) -> Effects {
+        if self.folder.path.is_empty() {
+            return Effects::none();
+        }
+        self.space.act(action, &self.folder.path).map_or_else(Effects::none, Effects::call)
+    }
+
     pub fn open_on_web(&mut self) -> Effects {
         if self.folder.path.is_empty() {
             return Effects::none();
@@ -1198,11 +1302,17 @@ impl AccountRecord {
         self.sync_call(AccountCall::Dismiss(copy.to_owned()))
     }
 
+    /// Answers for what was removed here in the shared folder at `shared_folder`.
+    pub fn answer_removals(&mut self, shared_folder: &str, answer: RemovalsAnswer) -> Effects {
+        self.sync_call(AccountCall::AnswerRemovals { shared_folder: shared_folder.to_owned(), answer })
+    }
+
     pub fn free_up_space(&mut self) -> Effects {
         if self.freeing_up {
             return Effects::none();
         }
         self.freeing_up = true;
+        self.freed_folder = self.folder.path.clone();
         self.free_up_result.clear();
         Effects::call(AccountCall::FreeUpSpace)
     }
@@ -1262,6 +1372,10 @@ impl AccountRecord {
         }
         self.not_uploaded.last = Some(now);
         let mut calls = vec![AccountCall::NotUploadedSummary];
+        // What was removed in a shared folder is always listed: the answer is about it.
+        if !self.queue.removals_to_confirm.is_empty() {
+            calls.push(AccountCall::NotUploadedFiles(UploadReason::RemovalNotConfirmed.key().to_owned()));
+        }
         let mut shown: Vec<&String> = self.not_uploaded.shown.iter().collect();
         shown.sort();
         calls.extend(shown.into_iter().map(|reason| AccountCall::NotUploadedFiles(reason.clone())));

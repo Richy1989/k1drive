@@ -29,6 +29,7 @@ pub(in crate::cloud_steps) fn answered_item(id: &str, parent: Option<&str>, name
         child_count: None,
         created_at: None,
         web_link_extension: None,
+        shortcut_target: None,
     }
 }
 

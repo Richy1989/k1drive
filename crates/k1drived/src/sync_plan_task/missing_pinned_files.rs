@@ -75,7 +75,7 @@ pub(crate) fn decide_download_news(was_under_way: bool, reading: PinnedFilesRead
 pub(crate) fn can_cause_leave_pinned_file_missing(cause: WakeCause) -> bool {
     match cause {
         WakeCause::ListingPageWritten | WakeCause::ListingEnded | WakeCause::UserAnswered | WakeCause::RefreshAsked => true,
-        WakeCause::LocalVersionWritten | WakeCause::StepFinished | WakeCause::QuotaRead | WakeCause::SendingHoldChanged | WakeCause::RequestRecordSettled | WakeCause::NextCleaningTryChanged => false,
+        WakeCause::LocalVersionWritten | WakeCause::ListingGivenUp | WakeCause::StepFinished | WakeCause::QuotaRead | WakeCause::SendingHoldChanged | WakeCause::RequestRecordSettled | WakeCause::NextCleaningTryChanged => false,
     }
 }
 

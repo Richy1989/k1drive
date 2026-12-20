@@ -20,7 +20,7 @@ async fn the_bus_can_start_no_program() {
         .await
         .expect_err("nobody owns the daemon's name, and nothing is started to own it");
     assert!(
-        matches!(&refused, zbus::Error::MethodError(name, _, _) if name.as_str() == "org.freedesktop.DBus.Error.ServiceUnknown"),
+        matches!(&refused, zbus::Error::FDO(error) if matches!(**error, zbus::fdo::Error::ServiceUnknown(_))),
         "{refused:?}"
     );
 }

@@ -182,7 +182,7 @@ impl Race {
             };
             store.call_blocking(move |store| store.item_store().apply(&LocalVersionChange::Removed { item })).expect("the program's removal in the rows");
             change.end();
-            undo.into_iter().for_each(|undo| place_changes.discard(undo));
+            undo.into_iter().for_each(|undo| assert!(place_changes.discard(undo)));
         });
         self.own_contents.remove(&item);
     }

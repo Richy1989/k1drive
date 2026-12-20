@@ -522,6 +522,25 @@ async fn a_folder_with_something_no_listing_told_of_is_not_removed() {
     }
 }
 
+/// A folder that changed since it was listed is not taken for empty on one answer, which may
+/// lack what came: it is listed again first.
+#[tokio::test]
+async fn a_changed_folder_is_not_removed_for_one_answer_that_says_it_is_empty() {
+    let (fake, drive) = filled().await;
+    let mut rows = Rows::of(&drive).await;
+    fake.change(|files| {
+        files.remove("a/one");
+        files.file("a/new", "theirs");
+        files.hide(Some("a/new"));
+    });
+    let a = id(&fake, "a");
+    assert!(matches!(drive.remove_directory(&a).await, Err(CloudError::ItemChanged)));
+    assert_eq!(fake.change(|files| files.text("a/new")).as_deref(), Some("theirs"));
+    fake.change(|files| files.hide(None));
+    let told = rows.list(&drive).await;
+    assert!(told.iter().any(|change| change.item_id() == &id(&fake, "a/new")), "{told:?}");
+}
+
 #[tokio::test]
 async fn a_folder_that_changes_while_it_is_looked_through_is_not_removed() {
     let (fake, drive) = filled().await;

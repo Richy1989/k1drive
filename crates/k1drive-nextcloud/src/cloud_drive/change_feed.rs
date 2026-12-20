@@ -652,6 +652,11 @@ impl ChangeFeed {
         }
     }
 
+    /// The folder `folder` is listed again by the next listing, whatever tag it was listed at.
+    pub(crate) fn doubt(&self, folder: CloudItemId) {
+        crate::lock(&self.doubted).insert(folder);
+    }
+
     /// The folders in `folder`, at `path`, where the rows know all that is in it.
     async fn look_through(&self, client: &WebDavClient, drive: &DriveId, known: &dyn KnownFolders, folder: CloudItemId, path: String) -> Result<Vec<(CloudItemId, String)>, CloudError> {
         let listing = client.list_folder(&path).await.map_err(|error| if matches!(error, CloudError::NotFound) { CloudError::ItemChanged } else { error })?;
@@ -662,7 +667,7 @@ impl ChangeFeed {
             let is_known = children.get(&state.item.item_id).is_some_and(|child| child.item_tag == state.item_tag && child.placement == state.placement);
             if !is_known {
                 tracing::warn!("the folder {} has an item that no listing told of: it is not removed, and is listed again", folder.as_str());
-                crate::lock(&self.doubted).insert(folder);
+                self.doubt(folder);
                 return Err(CloudError::ItemChanged);
             }
             // What is in one that is not shown was never known.

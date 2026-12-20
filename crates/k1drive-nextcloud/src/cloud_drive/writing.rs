@@ -372,9 +372,15 @@ impl NextcloudDrive {
 
     pub(super) async fn remove_folder(&self, item: &CloudItemId) -> Result<(), CloudError> {
         let found = self.locate_for_write(item).await?;
-        if self.feed.listed_tag_of(item).await?.as_ref().map(|tag| tag.as_str()) == Some(found.entry.etag.as_str()) {
+        let listed = self.feed.listed_tag_of(item).await?;
+        if listed.as_ref().map(|tag| tag.as_str()) == Some(found.entry.etag.as_str()) {
             self.feed.check_known_whole(&self.client, &self.drive_id().await?, item, &found.path, &found.entry.etag).await?;
+        } else if listed.is_some() {
+            // Changed since it was listed: one answer that it is empty may lack what came.
+            self.feed.doubt(item.clone());
+            return Err(CloudError::ItemChanged);
         } else {
+            // Never listed whole, as one made here just now: empty on one answer.
             let listing = self.client.list_folder(&found.path).await?;
             if listing.folder.id != found.entry.id || !listing.children.is_empty() {
                 return Err(CloudError::ItemChanged);

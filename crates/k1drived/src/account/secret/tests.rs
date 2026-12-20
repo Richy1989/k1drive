@@ -89,6 +89,37 @@ async fn a_password_is_stored_in_no_file() {
     assert_eq!(files.count(), 0);
 }
 
+/// `server` changed by hand in `config.toml` sends the password of one server to no other.
+#[tokio::test]
+async fn a_password_is_given_to_the_server_it_was_made_at_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let (config, service, files, _) = one_account(dir.path());
+    let id = config.snapshot().accounts[0].id.clone();
+    let own = SecretId::AccountToken(id.clone());
+    let at = |server: &str| {
+        config
+            .update(|config| {
+                config.accounts[0].service = crate::cloud_service::CloudService::Nextcloud;
+                config.accounts[0].server = server.to_owned();
+                Ok::<_, crate::config::ConfigError>(())
+            })
+            .unwrap();
+        let stores = SecretStores { secret_service: Arc::clone(&service) as Arc<dyn SecretStore>, files: Arc::clone(&files) as Arc<dyn SecretStore> };
+        AccountSecrets::new(stores, Arc::clone(&config), &id)
+    };
+    at("https://one.example/").store("ann:password").await.unwrap();
+    assert_eq!(at("https://one.example").load().await.unwrap().as_deref(), Some("ann:password"), "the same address, written otherwise");
+    for other in ["https://two.example/", "https://one.example/cloud", "https://one.example:8443/", ""] {
+        assert_eq!(at(other).load().await.unwrap(), None, "{other}");
+    }
+    assert_eq!(at("https://one.example/").load().await.unwrap().as_deref(), Some("ann:password"), "it stays for its own");
+
+    // One kept before the server was kept with it is the server's it is first read for.
+    service.store(&own, "label", "ann:older").await.unwrap();
+    assert_eq!(at("https://one.example/").load().await.unwrap().as_deref(), Some("ann:older"));
+    assert_eq!(at("https://two.example/").load().await.unwrap(), None);
+}
+
 /// `docs/design/accounts.md` §9.1: a Secret Service whose name nobody owns, and that the bus
 /// cannot start, is missing; the wait for it ends when a program takes the name, and not before.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

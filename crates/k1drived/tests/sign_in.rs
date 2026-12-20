@@ -761,7 +761,7 @@ async fn a_nextcloud_account_is_added_at_its_own_server() {
     assert!(config.contains("service = \"nextcloud\"") && config.contains(&format!("server = \"{address}/\"")), "{config}");
     assert!(!config.contains("app-password") && !config.contains("client_id"), "{config}");
     let slot = SecretId::AccountToken(id_of(&path));
-    assert_eq!(s.secret_store.current(&slot), Some("ann:app-password-1".into()));
+    assert_eq!(s.secret_store.current(&slot), Some(format!("server={address}/\nann:app-password-1")));
 
     // Both ways of the mode, with nothing to open.
     let account = s.account(&path).await;
@@ -786,7 +786,7 @@ async fn a_nextcloud_account_is_added_at_its_own_server() {
     mock_nextcloud(&nextcloud, "app-password-2").await;
     assert_eq!(account.begin_sign_in().await.unwrap(), format!("{address}/login/v2/flow/page"));
     eventually("signed in again", || async { account.state().await.unwrap() == "signed-in" }).await;
-    assert_eq!(s.secret_store.current(&slot), Some("ann:app-password-2".into()));
+    assert_eq!(s.secret_store.current(&slot), Some(format!("server={address}/\nann:app-password-2")));
     assert_eq!(account.mode().await.unwrap(), "read-write", "as config.toml keeps it");
     s.there_are(1).await;
 }

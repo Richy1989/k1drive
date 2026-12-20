@@ -177,6 +177,15 @@ impl SecretStore for NoStore {
     }
 }
 
+/// Begins the secret of an account at a server of the person's own: the server's address and a line
+/// break stand before it.
+const SERVER: &str = "server=";
+
+/// The server `kept` was made at, and the secret; `None` where it does not say.
+fn split_server(kept: &str) -> Option<(&str, &str)> {
+    kept.strip_prefix(SERVER)?.split_once('\n')
+}
+
 /// The label of an account's token before its email is known.
 pub(super) const UNNAMED_LABEL: &str = "K1Drive refresh token";
 
@@ -187,13 +196,16 @@ pub(crate) struct AccountSecrets {
     stores: SecretStores,
     config: Arc<ConfigStore>,
     id: AccountId,
+    /// The server the account signs in at, where it has one of its own: the one its requests go to.
+    server: Option<String>,
     /// The email the token belongs to, for the item's label; empty until known.
     email: Mutex<String>,
 }
 
 impl AccountSecrets {
     pub fn new(stores: SecretStores, config: Arc<ConfigStore>, id: &AccountId) -> Self {
-        Self { stores, config, id: id.clone(), email: Mutex::new(String::new()) }
+        let server = config.account(id).and_then(|account| account.server_address()).map(|server| server.as_url().to_string());
+        Self { stores, config, id: id.clone(), server, email: Mutex::new(String::new()) }
     }
 
     /// The store the token is in now. A password opens the whole account and ends only when the
@@ -240,12 +252,34 @@ impl RefreshTokenStore for AccountSecrets {
         self.current_store().exists(&self.slot()).await
     }
 
+    /// A password is given to the server it was made at alone: with another in `config.toml`, there
+    /// is none, and the person signs in again.
     async fn load(&self) -> Result<Option<String>, SecretError> {
-        self.current_store().load(&self.slot()).await
+        let Some(kept) = self.current_store().load(&self.slot()).await? else { return Ok(None) };
+        let secret = match (split_server(&kept), &self.server) {
+            (Some((made_at, secret)), Some(server)) if made_at == server => Some(secret.to_owned()),
+            (Some(_), _) => {
+                tracing::warn!("the password kept for this account was made at another server than config.toml names: it is not used");
+                None
+            }
+            // Kept by a version that did not say where it was made.
+            (None, Some(_)) => {
+                if let Err(error) = self.store(&kept).await {
+                    tracing::warn!("cannot keep with the password which server it is for: {error}");
+                }
+                Some(kept)
+            }
+            (None, None) => Some(kept),
+        };
+        Ok(secret)
     }
 
     async fn store(&self, refresh_token: &str) -> Result<(), SecretError> {
-        self.current_store().store(&self.slot(), &self.label(), refresh_token).await
+        let kept = match &self.server {
+            Some(server) => format!("{SERVER}{server}\n{refresh_token}"),
+            None => refresh_token.to_owned(),
+        };
+        self.current_store().store(&self.slot(), &self.label(), &kept).await
     }
 
     async fn delete(&self) -> Result<(), SecretError> {

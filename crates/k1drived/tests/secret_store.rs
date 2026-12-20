@@ -669,7 +669,8 @@ async fn a_password_is_kept_in_no_file() {
     let d = Daemon::start(Some(&account), service.clone(), files.clone()).await;
     let refused = d.manager.set_secret_store("files").await.unwrap_err();
     assert!(refused.to_string().contains(why), "{refused:?}");
-    assert_eq!((service.current(&token).as_deref(), files.count()), (Some("password"), 0));
+    // Kept with no server by an earlier version, it is its server's from the first read on.
+    assert_eq!((service.current(&token).as_deref(), files.count()), (Some("server=http://127.0.0.1:9/\npassword"), 0));
     assert!(!d.config().contains("secret_store"), "{}", d.config());
 
     let (service, files) = (Arc::new(SecretMemoryStore::default()), Arc::new(SecretMemoryStore::default()));

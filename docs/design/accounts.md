@@ -510,7 +510,9 @@ An account whose secret is a password, a Nextcloud account's app password, is ke
 Service only: a password opens the whole account and ends only when the person withdraws it. A switch
 to `files` is refused while there is such an account, and adding one is refused with `files`. With a
 `config.toml` edited by hand to say both, the account's secret is neither stored in the files nor read
-from them.
+from them. With the password the address of the server it was made at is kept: where `config.toml` names
+another, the password is not used, and the person signs in again. One kept by a version that did not
+keep the address gets that of the server it is first read for.
 
 **The Secret Service is spoken to over one connection** to the session bus, the store's own, made by
 the first operation and kept (`SecretServiceStore`). Every operation starts by reading the service's

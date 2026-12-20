@@ -22,16 +22,21 @@
 //! does not come to rest ends a read of changes all the same, with what is there and nothing gone;
 //! a full listing it fails.
 //!
-//! A folder the server refuses to list (403) is left as it was last known, with all below it, and
-//! asked for again at every read; the rest goes on. A full listing says it is unread.
+//! A folder the server does not list is left as it was last known, with all below it, and asked for
+//! again at every read; the rest goes on. It refuses to (403), or fails at it and answers for the
+//! rest. A full listing says it is unread.
+//!
+//! **A busy server.** What was answered beside a request that failed is kept, so every page goes on
+//! by something or the read fails. A server that asks to wait (429) is asked nothing until then, and
+//! the read goes on from the rows.
 //!
 //! **A server put back from a backup** lacks files nobody deleted. It says another data fingerprint
 //! then, which is read with the root: at the beginning of every read, a full listing too, and before
 //! anything is said to be gone. The read fails, and no row is written.
 //!
 //! **State owned:** where the read under way stands: what it listed in this pass, what it missed,
-//! what was refused. All of it can be lost: without it the read begins again from what the store
-//! keeps. A request that fails loses it.
+//! what is not listed. All of it can be lost: without it the read begins again from what the store
+//! keeps. A read that fails loses it.
 //!
 //! **Answers for:** a cursor says only whether a full listing is under way. What a page is compared
 //! with is read from the store before the page is asked of the server, so that an item a step made
@@ -60,10 +65,14 @@
 // test: a_folder_moved_with_its_old_tag_is_listed_where_it_is
 // test: many_items_gone_at_once_are_each_looked_for
 // test: a_root_of_another_id_fails_the_read
+// test: a_request_that_fails_loses_no_answer_beside_it
+// test: a_folder_that_cannot_be_read_stops_nothing_else
+// test: a_server_that_asks_to_wait_is_asked_nothing_until_then
 // test: a_server_put_back_from_a_backup_fails_every_read
 // test: a_server_put_back_while_it_is_read_makes_nothing_gone
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
 use futures_util::{StreamExt, TryStreamExt};
@@ -88,12 +97,25 @@ const IDS_PER_SEARCH: usize = 50;
 const MAX_PASSES: u32 = 20;
 const MAX_PASSES_OF_CHANGES: u32 = 3;
 
+/// How often a folder that fails is asked for in a pass, while others beside it are answered.
+const TRIES: u32 = 2;
+
 /// What became of the listing of one folder.
 enum FolderAnswer {
     Listed(FolderListing),
     /// It was not at its path.
     NotThere,
-    Refused,
+    /// The server does not list it: it refuses to, or fails at it and not at the rest.
+    Unlisted,
+}
+
+/// What became of asking for a folder.
+enum Answer {
+    Given(Asked),
+    /// The request failed, for a reason that may pass.
+    Failed(KnownFolder, CloudError),
+    /// Not asked for: a request before it failed.
+    NotAsked,
 }
 
 /// A folder asked for, with what was known to be in it before.
@@ -130,8 +152,10 @@ struct Reading {
     asked: Arc<HashSet<CloudItemId>>,
     /// The folders that were not at their path, with those above them.
     not_there: BTreeMap<CloudItemId, Vec<CloudItemId>>,
-    /// The folders the server refuses to list.
-    refused: BTreeSet<CloudItemId>,
+    /// The folders the server does not list.
+    unlisted: BTreeSet<CloudItemId>,
+    /// How often this pass asked in vain for a folder that may be answered yet.
+    failures: BTreeMap<CloudItemId, u32>,
     /// What was in a folder, is not in its listing and was found nowhere else, by the folder.
     missing: BTreeMap<CloudItemId, BTreeSet<CloudItemId>>,
 }
@@ -155,7 +179,8 @@ impl Reading {
             is_root_fresh: false,
             asked: Arc::default(),
             not_there: BTreeMap::new(),
-            refused: BTreeSet::new(),
+            unlisted: BTreeSet::new(),
+            failures: BTreeMap::new(),
             missing: BTreeMap::new(),
         }
     }
@@ -165,6 +190,7 @@ impl Reading {
         self.root_tag = None;
         self.asked = Arc::default();
         self.not_there.clear();
+        self.failures.clear();
         // A folder that missed something has no tag: it is listed again, and misses it again.
         self.missing.clear();
     }
@@ -174,9 +200,9 @@ impl Reading {
     }
 
     /// The folders this pass does not ask for: each is asked for once; and what is below one that
-    /// was refused, not there or missing has no path to ask at.
+    /// is not listed, not there or missing has no path to ask at.
     fn left_out(&self) -> LeftOut {
-        let with_all_below = self.refused.iter().chain(self.not_there.keys()).chain(self.missing_items()).cloned().collect();
+        let with_all_below = self.unlisted.iter().chain(self.not_there.keys()).chain(self.missing_items()).cloned().collect();
         LeftOut { folders: Arc::clone(&self.asked), with_all_below: Arc::new(with_all_below) }
     }
 
@@ -194,7 +220,7 @@ impl Reading {
             Arc::make_mut(&mut self.asked).insert(id.clone());
             match answer {
                 FolderAnswer::Listed(listing) => {
-                    self.refused.remove(&id);
+                    self.unlisted.remove(&id);
                     self.missing.remove(&id);
                     tags.insert(id.clone(), Some(listing.folder.etag.clone()));
                     for (_, entry) in &listing.children {
@@ -207,9 +233,9 @@ impl Reading {
                 FolderAnswer::NotThere => {
                     self.not_there.insert(id, folder.above);
                 }
-                FolderAnswer::Refused => {
-                    if self.refused.insert(id.clone()) {
-                        tracing::warn!("Nextcloud refuses to list the folder {}: what is in it is left as it was", id.as_str());
+                FolderAnswer::Unlisted => {
+                    if self.unlisted.insert(id.clone()) {
+                        tracing::warn!("Nextcloud does not list the folder {}: what is in it is left as it was", id.as_str());
                         if self.is_full {
                             unread.push(CloudChange::Unread(id));
                         }
@@ -292,6 +318,7 @@ fn no_folder() -> CloudError {
 /// The root as it is now, of a server in the state the rows are of: one that was put back from a
 /// backup fails the read.
 async fn read_root(client: &WebDavClient, known: &dyn KnownFolders) -> Result<DavEntry, CloudError> {
+    client.check_wait()?;
     let root = client.read_entry("").await.map_err(root_not_read)?;
     match known.compare_server_state(root.data_fingerprint.as_deref()).await? {
         ServerState::Same => Ok(root),
@@ -333,7 +360,9 @@ impl Reader<'_> {
     /// Lists `folders`.
     async fn list(&self, reading: &mut Reading, folders: Vec<KnownFolder>) -> Result<Found, CloudError> {
         reading.is_root_fresh = false;
-        let mut answers: Vec<Asked> = futures_util::stream::iter(folders).map(|folder| self.ask(folder)).buffered(FOLDERS_AT_ONCE).try_collect().await?;
+        let has_failed = AtomicBool::new(false);
+        let answers: Vec<Answer> = futures_util::stream::iter(folders).map(|folder| self.ask(folder, &has_failed)).buffered(FOLDERS_AT_ONCE).try_collect().await?;
+        let mut answers = self.take_failures(reading, answers).await?;
         if let Some(Asked { folder, answer: FolderAnswer::Listed(listing), .. }) = answers.first_mut() {
             if folder.path.is_empty() {
                 // It may have moved since it was read alone: what was listed is what counts.
@@ -343,20 +372,73 @@ impl Reader<'_> {
         Ok(Found { changes: reading.take_answers(answers, self.drive), is_end: false })
     }
 
-    async fn ask(&self, folder: KnownFolder) -> Result<Asked, CloudError> {
+    /// The answers of a page, without those that failed: what was answered beside them is kept, and
+    /// they are asked for again by the next page. One that fails again, or with nothing answered
+    /// beside it while the server answers for the root, is a folder the server does not list, as one
+    /// on another storage that is down. Where the server does not answer at all, or asks to wait and
+    /// answered nothing, the read fails.
+    async fn take_failures(&self, reading: &mut Reading, answers: Vec<Answer>) -> Result<Vec<Asked>, CloudError> {
+        let (mut given, mut failed) = (Vec::new(), Vec::new());
+        for answer in answers {
+            match answer {
+                Answer::Given(asked) => given.push(asked),
+                Answer::Failed(folder, error) => failed.push((folder, error)),
+                Answer::NotAsked => {}
+            }
+        }
+        let is_any_given = !given.is_empty();
+        if !is_any_given {
+            if let Some((_, wait)) = failed.iter().find(|(_, error)| matches!(error, CloudError::Throttled { .. })) {
+                return Err(wait.clone());
+            }
+            read_root(self.client, &*self.known).await?;
+        }
+        for (folder, error) in failed {
+            if matches!(error, CloudError::Throttled { .. }) {
+                continue;
+            }
+            let failures = reading.failures.entry(folder.item_id.clone()).or_default();
+            *failures += 1;
+            if !is_any_given || *failures >= TRIES {
+                tracing::info!("the folder {} cannot be listed: {error}", folder.item_id.as_str());
+                given.push(Asked { folder, known: HashMap::new(), answer: FolderAnswer::Unlisted });
+            }
+        }
+        Ok(given)
+    }
+
+    /// Asks for `folder`, unless a request of its page failed before (`has_failed`): a server that is
+    /// down or busy is not asked for the rest.
+    async fn ask(&self, folder: KnownFolder, has_failed: &AtomicBool) -> Result<Answer, CloudError> {
+        if has_failed.load(Ordering::Relaxed) {
+            return Ok(Answer::NotAsked);
+        }
+        let answer = self.ask_for(folder).await;
+        if !matches!(answer, Ok(Answer::Given(_))) {
+            has_failed.store(true, Ordering::Relaxed);
+        }
+        answer
+    }
+
+    async fn ask_for(&self, folder: KnownFolder) -> Result<Answer, CloudError> {
         // Before the request: what a step makes while it is under way is not missed in its answer.
         let known = self.known.list_children(&folder.item_id).await?.into_iter().map(|child| (child.item_id.clone(), child)).collect();
         let is_root = folder.path.is_empty();
-        let answer = match self.client.list_folder(&folder.path.join("/")).await {
+        let listing = match self.client.check_wait() {
+            Ok(()) => self.client.list_folder(&folder.path.join("/")).await,
+            Err(wait) => Err(wait),
+        };
+        let answer = match listing {
             // Another folder may have come to that path.
             Ok(listing) if listing.folder.id == folder.item_id.as_str() => FolderAnswer::Listed(listing),
             // The root is the whole drive: it is no folder to go on without.
             Ok(_) | Err(CloudError::NotFound) if is_root => return Err(root_not_read(CloudError::NotFound)),
             Ok(_) | Err(CloudError::NotFound) => FolderAnswer::NotThere,
-            Err(CloudError::Forbidden) if !is_root => FolderAnswer::Refused,
+            Err(CloudError::Forbidden) if !is_root => FolderAnswer::Unlisted,
+            Err(error @ (CloudError::Transient(_) | CloudError::Throttled { .. })) if !is_root => return Ok(Answer::Failed(folder, error)),
             Err(error) => return Err(error),
         };
-        Ok(Asked { folder, known, answer })
+        Ok(Answer::Given(Asked { folder, known, answer }))
     }
 
     /// After a pass, the root read again: the read's end, or another pass.
@@ -365,8 +447,8 @@ impl Reader<'_> {
             let root = read_root(self.client, &*self.known).await?;
             reading.root_tag.as_ref() == Some(&root.etag)
         };
-        // One below a folder that was refused or is missing is not looked for.
-        let hidden: BTreeSet<&CloudItemId> = reading.refused.iter().chain(reading.missing_items()).collect();
+        // One below a folder that is not listed or is missing is not looked for.
+        let hidden: BTreeSet<&CloudItemId> = reading.unlisted.iter().chain(reading.missing_items()).collect();
         let not_found: Vec<&Vec<CloudItemId>> = reading.not_there.values().filter(|above| !above.iter().any(|above| hidden.contains(above))).collect();
         if is_at_rest && not_found.is_empty() {
             return Ok(Found { changes: self.tell_missing(reading).await?, is_end: true });

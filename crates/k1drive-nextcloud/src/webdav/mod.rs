@@ -7,7 +7,8 @@
 //! password goes to the person's server and nowhere else. A password the server refuses is told
 //! to its [`TokenSource`] and not sent again: the server slows down whoever keeps trying.
 //!
-//! **State owned:** who the account is at the server, once read.
+//! **State owned:** who the account is at the server, once read; and until when the server asked to
+//! wait, which whoever asks without being waited for goes by ([`WebDavClient::check_wait`]).
 //!
 //! **Tested without the rest**, against the fake server:
 // test: a_refused_password_is_sent_once
@@ -21,7 +22,7 @@ pub mod multistatus;
 pub(crate) mod writes;
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use futures_util::TryStreamExt;
@@ -53,6 +54,9 @@ const UPLOAD_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// The longest a body waits for its next piece.
 const STALL_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// How long to wait where the server asks to and does not say how long.
+const WAIT_NOT_SAID: Duration = Duration::from_secs(30);
 
 /// The longest an error answer is read: enough for the server's own sentence.
 const MAX_ERROR_BYTES: usize = 64 * 1024;
@@ -99,11 +103,12 @@ pub struct WebDavClient {
     pool: Arc<TransferPool>,
     reachability: Arc<Reachability>,
     user: Arc<OnceLock<String>>,
+    quiet_until: Arc<Mutex<Option<Instant>>>,
 }
 
 impl WebDavClient {
     pub fn new(server: ServerAddress, credentials: Arc<dyn TokenSource>, http: &HttpClient) -> Self {
-        Self { http: http.clone(), server, credentials, pool: TransferPool::new(DEFAULT_CEILING), reachability: Reachability::new(), user: Arc::default() }
+        Self { http: http.clone(), server, credentials, pool: TransferPool::new(DEFAULT_CEILING), reachability: Reachability::new(), user: Arc::default(), quiet_until: Arc::default() }
     }
 
     /// This client reports into `pool`, the account's.
@@ -124,6 +129,16 @@ impl WebDavClient {
 
     pub fn server(&self) -> &ServerAddress {
         &self.server
+    }
+
+    /// Refused while the time the server asked to wait for is not over: what nobody waits for is not
+    /// asked then.
+    pub(crate) fn check_wait(&self) -> Result<(), CloudError> {
+        let left = crate::lock(&self.quiet_until).map(|until| until.saturating_duration_since(Instant::now())).filter(|left| !left.is_zero());
+        match left {
+            Some(left) => Err(CloudError::Throttled { retry_after: Some(left) }),
+            None => Ok(()),
+        }
     }
 
     /// Who is signed in, and how full their drive is.
@@ -352,6 +367,7 @@ impl WebDavClient {
             300..=399 => CloudError::Failed("the server sends requests on to another address: use that address for the account".into()),
             429 => {
                 self.pool.throttled(retry_after);
+                *crate::lock(&self.quiet_until) = Some(Instant::now() + retry_after.unwrap_or(WAIT_NOT_SAID));
                 CloudError::Throttled { retry_after }
             }
             403 => CloudError::Forbidden,

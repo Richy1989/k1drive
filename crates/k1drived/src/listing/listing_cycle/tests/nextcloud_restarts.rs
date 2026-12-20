@@ -387,6 +387,26 @@ async fn a_server_put_back_before_the_first_listing_ended_takes_nothing_away() {
     assert_eq!(dead.rows(), known);
 }
 
+/// A cycle that comes too early asks nothing, not even whose drive it is.
+#[tokio::test]
+async fn a_server_that_asked_to_wait_hears_nothing_of_the_cycles_until_then() {
+    let dead = Dead::listed().await;
+    let known = dead.rows();
+    dead.fake.change(|files| {
+        files.remove("a/f.txt");
+        files.fail_with(Some(ResponseTemplate::new(429).insert_header("retry-after", "2")));
+    });
+    assert!(matches!(dead.live().await, Err(CycleError::Offline(_))));
+    dead.fake.requests().await;
+    assert!(matches!(dead.live().await, Err(CycleError::Offline(_))));
+    assert_eq!(dead.fake.requests().await, Vec::<String>::new());
+    assert_eq!(dead.rows(), known);
+    tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
+    dead.fake.change(|files| files.fail_with(None));
+    dead.live().await.unwrap();
+    assert_eq!(dead.rows(), dead.drive());
+}
+
 #[tokio::test]
 async fn a_daemon_started_again_lists_only_what_changed() {
     let dead = Dead::listed().await;

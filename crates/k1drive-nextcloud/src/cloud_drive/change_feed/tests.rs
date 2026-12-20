@@ -615,3 +615,88 @@ async fn a_server_put_back_while_it_is_read_makes_nothing_gone() {
     let rows = reader.store.call(|store| store.item_store().list_items()).await.unwrap();
     assert!(rows.iter().any(|row| row.cloud.as_ref().and_then(|cloud| cloud.place.as_ref()).is_some_and(|place| place.name == "a.txt")), "it is not gone");
 }
+
+/// A busy server that refuses a request now and then: the answers beside it are kept, and the
+/// folder is asked for again.
+#[tokio::test]
+async fn a_request_that_fails_loses_no_answer_beside_it() {
+    const FOLDERS: usize = 100;
+    let fake = FakeNextcloud::start().await;
+    fake.change(|files| files.fill((0..FOLDERS).map(|number| (format!("d{number:03}"), None))));
+    let mut number = 0;
+    fake.on_request(move |files, _, path| {
+        number += 1;
+        files.fail_with((!path.is_empty() && number % 10 == 0).then(|| ResponseTemplate::new(503)));
+    });
+    let mut reader = Reader::of(&fake).await;
+    let asked = fake.change(|files| files.count("LIST", ""));
+    assert!((FOLDERS + 1..FOLDERS * 5 / 4).contains(&asked), "{asked} listings of {FOLDERS} folders");
+    fake.on_request(|files, _, _| files.fail_with(None));
+    reader.read().await.unwrap();
+    assert_eq!(reader.paths().await.len(), FOLDERS);
+    let unlisted = reader.known.list_unlisted(LeftOut::default(), 10).await.unwrap();
+    assert_eq!(unlisted, []);
+}
+
+/// As one on another storage that is down. It keeps what it had, and is asked for again at the next
+/// read.
+#[tokio::test]
+async fn a_folder_that_cannot_be_read_stops_nothing_else() {
+    for is_full in [false, true] {
+        let fake = filled().await;
+        let mut reader = Reader::of(&fake).await;
+        if is_full {
+            reader.cursor = None;
+        }
+        fake.change(|files| {
+            files.remove("a/deep/one");
+            files.file("b/new", "n");
+        });
+        fake.on_request(|files, _, path| files.fail_with((path == "a/deep").then(|| ResponseTemplate::new(503))));
+        for _ in 0..2 {
+            let before = fake.change(|files| files.count("LIST", "a/deep"));
+            reader.read().await.unwrap();
+            assert_eq!(reader.paths().await, ["a", "a/deep", "a/deep/one", "b", "b/new", "b/two", "three"]);
+            let asked = fake.change(|files| files.count("LIST", "a/deep")) - before;
+            assert!((1..=2).contains(&asked), "{asked}");
+            reader.start_again();
+        }
+        fake.on_request(|files, _, _| files.fail_with(None));
+        reader.read().await.unwrap();
+        assert_eq!(reader.paths().await, ["a", "a/deep", "b", "b/new", "b/two", "three"]);
+    }
+}
+
+#[tokio::test]
+async fn a_server_that_asks_to_wait_is_asked_nothing_until_then() {
+    const FOLDERS: usize = 60;
+    let fake = FakeNextcloud::start().await;
+    fake.change(|files| files.fill((0..FOLDERS).map(|number| (format!("d{number:03}"), None))));
+    let mut number = 0;
+    fake.on_request(move |files, _, _| {
+        number += 1;
+        files.fail_with((number > 20).then(|| ResponseTemplate::new(429).insert_header("retry-after", "2")));
+    });
+    let reader = Reader::new(&fake).await;
+    let (listing, mut from) = reader.begin().await;
+    let error = loop {
+        match reader.read_page(listing, &from).await {
+            Ok(ChangePage { end: ChangePageEnd::NextPage(next), .. }) => from = ChangeFeedFrom::Cursor(next),
+            Ok(_) => panic!("it ended"),
+            Err(error) => break error,
+        }
+    };
+    assert!(matches!(error, CloudError::Throttled { .. }), "{error:?}");
+    let asked_for = fake.requests().await.len();
+    assert!(matches!(reader.read_page(listing, &from).await, Err(CloudError::Throttled { retry_after: Some(_) })));
+    assert_eq!(fake.requests().await, Vec::<String>::new(), "nothing after {asked_for} requests");
+    tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
+    fake.on_request(|files, _, _| files.fail_with(None));
+    let before = fake.change(|files| files.count("LIST", ""));
+    while let ChangePageEnd::NextPage(next) = reader.read_page(listing, &from).await.unwrap().end {
+        from = ChangeFeedFrom::Cursor(next);
+    }
+    let again = fake.change(|files| files.count("LIST", "")) - before;
+    assert!(again < FOLDERS, "{again}: what was listed before the wait is not listed again");
+    assert_eq!(reader.paths().await.len(), FOLDERS);
+}

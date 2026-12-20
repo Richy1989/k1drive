@@ -176,6 +176,8 @@ impl CloudDrive for NextcloudDrive {
 
     /// The server and the user on it: a server gives its drives no id of their own.
     async fn read_drive_id(&self) -> Result<DriveId, CloudError> {
+        // The first request of every cycle of the listing.
+        self.client.check_wait()?;
         let user = self.client.read_user().await?;
         let id = DriveId::new(format!("{}/{}", self.client.server().name(), user.id)).ok_or_else(|| CloudError::Failed("Nextcloud did not say whose files these are".into()))?;
         let _ = self.id.set(id.clone());

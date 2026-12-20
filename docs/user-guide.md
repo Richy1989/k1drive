@@ -643,7 +643,7 @@ secret.
 
 ## Nextcloud
 
-### Deleting a folder
+### Deleting or moving a folder
 
 A folder you delete here is deleted on the server with everything in it. K1Drive first looks through
 the folder on the server, and deletes it only if it knows everything in it. But Nextcloud cannot be
@@ -653,6 +653,9 @@ the check and the deletion is deleted too.** In a large folder the check takes l
 Look in **Deleted files** on the Nextcloud website to get it back, if that is turned on there. In a
 folder where others are working, delete the files one by one instead: a file that changed on the server
 is never deleted.
+
+Moving or renaming a folder has such a moment too. If someone else puts another folder in its place
+just then, that one is moved. Nothing is deleted or replaced: move it back.
 
 ### After the server was restored from a backup
 

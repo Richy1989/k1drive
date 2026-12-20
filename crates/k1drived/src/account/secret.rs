@@ -218,6 +218,12 @@ impl AccountSecrets {
         }
     }
 
+    /// The server the account's password is for: none for an account whose service, as
+    /// `config.toml` says now, signs in at a provider's own.
+    fn own_server(&self) -> Option<&String> {
+        self.server.as_ref().filter(|_| self.service().signs_in_with_password())
+    }
+
     fn service(&self) -> crate::cloud_service::CloudService {
         self.config.account(&self.id).map(|account| account.service).unwrap_or_default()
     }
@@ -252,30 +258,32 @@ impl RefreshTokenStore for AccountSecrets {
         self.current_store().exists(&self.slot()).await
     }
 
-    /// A password is given to the server it was made at alone: with another in `config.toml`, there
-    /// is none, and the person signs in again.
+    /// A password is given to the server it was made at alone, and to an account that signs in
+    /// with one: with another server or service in `config.toml`, there is none, and the person
+    /// signs in again.
     async fn load(&self) -> Result<Option<String>, SecretError> {
         let Some(kept) = self.current_store().load(&self.slot()).await? else { return Ok(None) };
-        let secret = match (split_server(&kept), &self.server) {
+        let secret = match (split_server(&kept), self.own_server()) {
             (Some((made_at, secret)), Some(server)) if made_at == server => Some(secret.to_owned()),
             (Some(_), _) => {
-                tracing::warn!("the password kept for this account was made at another server than config.toml names: it is not used");
+                tracing::warn!("the password kept for this account was made at another server, or for another service, than config.toml names: it is not used");
                 None
             }
-            // Kept by a version that did not say where it was made.
-            (None, Some(_)) => {
-                if let Err(error) = self.store(&kept).await {
-                    tracing::warn!("cannot keep with the password which server it is for: {error}");
+            // Kept by a version that did not say where it was made: given once that is kept with it.
+            (None, Some(_)) => match self.store(&kept).await {
+                Ok(()) => Some(kept),
+                Err(error) => {
+                    tracing::warn!("cannot keep with the password which server it is for, so it is not used: {error}");
+                    None
                 }
-                Some(kept)
-            }
+            },
             (None, None) => Some(kept),
         };
         Ok(secret)
     }
 
     async fn store(&self, refresh_token: &str) -> Result<(), SecretError> {
-        let kept = match &self.server {
+        let kept = match self.own_server() {
             Some(server) => format!("{SERVER}{server}\n{refresh_token}"),
             None => refresh_token.to_owned(),
         };

@@ -511,8 +511,9 @@ Service only: a password opens the whole account and ends only when the person w
 to `files` is refused while there is such an account, and adding one is refused with `files`. With a
 `config.toml` edited by hand to say both, the account's secret is neither stored in the files nor read
 from them. With the password the address of the server it was made at is kept: where `config.toml` names
-another, the password is not used, and the person signs in again. One kept by a version that did not
-keep the address gets that of the server it is first read for.
+another server, or a service that does not sign in with a password, the password is not used, and the
+person signs in again. One kept by a version that did not keep the address gets that of the server it
+is first read for, and is used only once the store kept the address with it.
 
 **The Secret Service is spoken to over one connection** to the session bus, the store's own, made by
 the first operation and kept (`SecretServiceStore`). Every operation starts by reading the service's

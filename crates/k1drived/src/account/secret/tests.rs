@@ -120,6 +120,62 @@ async fn a_password_is_given_to_the_server_it_was_made_at_alone() {
     assert_eq!(at("https://two.example/").load().await.unwrap(), None);
 }
 
+/// A password is given to an account that signs in with one alone: one whose service became
+/// another in `config.toml`, the server line kept, gets none, and a password kept before the
+/// server was kept with it is not given while which server it is for cannot be kept.
+#[tokio::test]
+async fn a_password_is_given_to_no_other_service_and_none_unbound() {
+    use crate::cloud_service::CloudService;
+    let dir = tempfile::tempdir().unwrap();
+    let (config, service, files, _) = one_account(dir.path());
+    let id = config.snapshot().accounts[0].id.clone();
+    let of = |kind: CloudService, stores: SecretStores| {
+        config
+            .update(|config| {
+                config.accounts[0].service = kind;
+                config.accounts[0].server = "https://one.example/".to_owned();
+                Ok::<_, crate::config::ConfigError>(())
+            })
+            .unwrap();
+        AccountSecrets::new(stores, Arc::clone(&config), &id)
+    };
+    let stores = || SecretStores { secret_service: Arc::clone(&service) as Arc<dyn SecretStore>, files: Arc::clone(&files) as Arc<dyn SecretStore> };
+    of(CloudService::Nextcloud, stores()).store("ann:password").await.unwrap();
+    for other in [CloudService::OneDrive, CloudService::GoogleDrive] {
+        assert_eq!(of(other, stores()).load().await.unwrap(), None, "{other:?}");
+    }
+    assert_eq!(of(CloudService::Nextcloud, stores()).load().await.unwrap().as_deref(), Some("ann:password"));
+
+    // An older one, in a store that keeps nothing new.
+    service.store(&SecretId::AccountToken(id.clone()), "label", "ann:older").await.unwrap();
+    let read_only = Arc::new(ReadOnly(Arc::clone(&service)));
+    let unbindable = SecretStores { secret_service: read_only as Arc<dyn SecretStore>, files: Arc::clone(&files) as Arc<dyn SecretStore> };
+    assert_eq!(of(CloudService::Nextcloud, unbindable).load().await.unwrap(), None);
+    assert_eq!(service.current(&SecretId::AccountToken(id.clone())).as_deref(), Some("ann:older"));
+}
+
+/// A store that reads and keeps nothing new.
+struct ReadOnly(Arc<SecretMemoryStore>);
+
+#[async_trait]
+impl SecretStore for ReadOnly {
+    async fn exists(&self, slot: &SecretId) -> Result<bool, SecretError> {
+        self.0.exists(slot).await
+    }
+    async fn load(&self, slot: &SecretId) -> Result<Option<String>, SecretError> {
+        self.0.load(slot).await
+    }
+    async fn store(&self, _: &SecretId, _: &str, _: &str) -> Result<(), SecretError> {
+        Err(SecretError::Other("read only".into()))
+    }
+    async fn delete(&self, _: &SecretId) -> Result<(), SecretError> {
+        Err(SecretError::Other("read only".into()))
+    }
+    async fn delete_while_open(&self, _: &SecretId) -> Result<(), SecretError> {
+        Err(SecretError::Other("read only".into()))
+    }
+}
+
 /// `docs/design/accounts.md` §9.1: a Secret Service whose name nobody owns, and that the bus
 /// cannot start, is missing; the wait for it ends when a program takes the name, and not before.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

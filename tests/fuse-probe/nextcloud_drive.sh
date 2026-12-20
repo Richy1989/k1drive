@@ -223,6 +223,62 @@ a_daemon_started_again_lists_only_what_changed() {
     check "the folder that changed and the one above it were listed" "$(($(nextcloud listed) - before))" 2
 }
 
+# The way on after it: the folder is forgotten, which leaves what is on disk as plain files; a new,
+# empty one is registered; and what it lacks is copied into it, over nothing that is there.
+a_server_restored_from_a_backup_takes_nothing_away_and_a_new_folder_goes_on() {
+    begin_folder nextcloud
+    nextcloud folder docs > /dev/null
+    put_there same.txt 'as it was'
+    put_there docs/lost.txt 'made after the backup'
+    put_there docs/changed.txt 'changed after the backup'
+    put_there docs/only-there.txt 'never downloaded'
+    register_folder
+    download same.txt; download docs/lost.txt; download docs/changed.txt
+    daemon pause > /dev/null
+    user "printf 'never sent' > unsent.txt"
+    nextcloud remove docs/lost.txt > /dev/null
+    nextcloud remove docs/only-there.txt > /dev/null
+    put_there docs/changed.txt 'as in the backup'
+    put_there deleted-since.txt 'is back'
+    nextcloud restored after-the-backup > /dev/null
+    daemon resume > /dev/null
+    refresh
+    says_so() { daemon status | grep -q 'restored from a backup'; }
+    check_within 20 "the folder says what happened" says_so
+    check "nothing is taken away" "$(listing)" "docs docs/changed.txt docs/lost.txt docs/only-there.txt same.txt unsent.txt"
+    check_folder_holds docs/changed.txt 'changed after the backup'
+    daemon dehydrate "$F/docs/lost.txt" > /dev/null
+    check "a copy that may be the only one is not freed" "$(state_of docs/lost.txt)" hydrated
+    kill_service
+    start_service
+    wait_for 20 mounted "$F"
+    check_within 20 "it says so after a restart" says_so
+    check_folder_holds docs/lost.txt 'made after the backup'
+
+    check "the folder is forgotten" "$(daemon forget)" forgotten
+    check "what was on disk is plain files" "$(listing)" "docs docs/changed.txt docs/lost.txt same.txt unsent.txt"
+    check_folder_holds docs/lost.txt 'made after the backup'
+    check_folder_holds unsent.txt 'never sent'
+    local old=$F
+    F=$WORLD/New
+    $U mkdir "$F"
+    daemon register "$F" > /dev/null
+    wait_for_folder
+    check "the new folder has what the server has" "$(listing)" "deleted-since.txt docs docs/changed.txt same.txt"
+    check "what differs is found" "$($U diff -rq "$old" "$F" | grep -c '^Files .*docs/changed.txt')" 1
+    user "cp -r --update=none '$old/.' ."
+    check_nextcloud_holds docs/lost.txt 'made after the backup'
+    check_nextcloud_holds unsent.txt 'never sent'
+    check_sent
+    check_nextcloud_holds docs/changed.txt 'as in the backup'
+    check "the newer one is in the old folder still" "$($U cat "$old/docs/changed.txt")" 'changed after the backup'
+    check "there is no conflict" "$(daemon conflicts)" ""
+    check "nothing was removed there" "$(nextcloud trashed)" ""
+    refresh
+    sleep 2
+    check "the folder goes on" "$(listing)" "deleted-since.txt docs docs/changed.txt docs/lost.txt same.txt unsent.txt"
+}
+
 nextcloud_drive() {
     echo "==== Nextcloud's own cases ===="
     ip link set lo up
@@ -236,7 +292,8 @@ nextcloud_drive() {
         what_changed_in_nextcloud_while_the_daemon_was_dead_is_shown_once_it_is_back \
         a_folder_nextcloud_refuses_to_list_keeps_what_is_in_it \
         a_server_in_maintenance_takes_nothing_away \
-        a_daemon_started_again_lists_only_what_changed; do
+        a_daemon_started_again_lists_only_what_changed \
+        a_server_restored_from_a_backup_takes_nothing_away_and_a_new_folder_goes_on; do
         folder_scenario $name
     done
 }

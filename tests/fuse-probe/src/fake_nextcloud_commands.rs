@@ -12,7 +12,7 @@
 //!
 //! How it answers: `lose <method> <times>` (done, and answered `504`), `delay <method> <ms>
 //! <times>`, `refuse <path>|none` (a folder it does not list, `403`), `maintenance on|off` (every
-//! request answered `503`).
+//! request answered `503`), `restored <mark>` (it was put back from a backup, and says so).
 
 use std::time::Duration;
 
@@ -59,6 +59,7 @@ impl FakeNextcloudCommands {
             ["delay", method, ms, times] => done(files.delay(method, Duration::from_millis(ms.parse().unwrap()), times.parse().unwrap())),
             ["refuse", "none"] => done(files.refuse_to_list(None)),
             ["refuse", path] => done(files.refuse_to_list(Some(path))),
+            ["restored", mark] => done(files.say_restored(mark)),
             ["maintenance", "on"] => done(files.fail_with(Some(ResponseTemplate::new(503)))),
             ["maintenance", "off"] => done(files.fail_with(None)),
             _ => "not a command".into(),

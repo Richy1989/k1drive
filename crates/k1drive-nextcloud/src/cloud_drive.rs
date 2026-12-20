@@ -8,7 +8,8 @@
 //!
 //! **Answers for:** the server is asked by path, and the folder knows items by id. A path is
 //! believed only when the item there has the id asked for; else the item is looked for by its id
-//! ([`locate`](NextcloudDrive::locate)). Bytes are given only of the content that was asked for,
+//! ([`locate`](NextcloudDrive::locate)). Only the search by its id says that it is not there: one
+//! that moves while it is looked for is asked for again later. Bytes are given only of the content that was asked for,
 //! by its tag.
 //!
 //! **Tested without the rest**, against the fake server:
@@ -19,6 +20,8 @@
 // test: a_content_is_read_with_what_tells_it
 // test: pieces_of_a_file_are_read_from_where_it_is_now
 // test: a_small_picture_is_read_where_the_server_makes_one
+// test: an_item_that_moves_as_it_is_read_is_not_gone
+// test: an_item_is_not_read_from_a_server_put_back_from_a_backup
 
 mod change_feed;
 mod item_state;
@@ -61,6 +64,11 @@ fn random_name() -> Result<String, CloudError> {
     Ok(format!("{:016x}", u64::from_le_bytes(random)))
 }
 
+/// The item is at the server, and not where the server just said it is.
+fn moving() -> CloudError {
+    CloudError::Transient("the item moved at the server while it was read".into())
+}
+
 /// How many files read a piece at a time are kept in mind.
 const MAX_OPEN_READS: usize = 256;
 
@@ -101,7 +109,7 @@ impl NextcloudDrive {
             }
         }
         match self.client.find_path(id).await? {
-            Some(path) => self.read_at(path, id).await?.ok_or(CloudError::NotFound),
+            Some(path) => self.read_at(path, id).await?.ok_or_else(moving),
             None => Err(CloudError::NotFound),
         }
     }
@@ -122,7 +130,7 @@ impl NextcloudDrive {
             return Ok(to_item_state(&found.entry, &drive, None, ""));
         }
         let (folder, name) = found.path.rsplit_once('/').unwrap_or(("", &found.path));
-        let folder = self.client.read_entry(folder).await?;
+        let folder = self.client.read_entry(folder).await.map_err(|error| if matches!(error, CloudError::NotFound) { moving() } else { error })?;
         Ok(to_item_state(&found.entry, &drive, Some(&folder.id), name))
     }
 
@@ -202,8 +210,23 @@ impl CloudDrive for NextcloudDrive {
     }
 
     async fn read_item(&self, item: &CloudItemId) -> Result<CloudItemState, CloudError> {
-        let found = self.locate(item).await?;
-        self.state_of(&found).await
+        // What a server put back from a backup has, or lacks, is not the item as it is.
+        match self.locate(item).await {
+            Ok(found) => {
+                self.feed.check_server_state(&self.client, Some(&found.entry)).await?;
+                self.state_of(&found).await
+            }
+            Err(CloudError::NotFound) => {
+                self.feed.check_server_state(&self.client, None).await?;
+                Err(CloudError::NotFound)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The server keeps the hash a client told it, and checks nothing.
+    async fn confirm_content(&self, found: CloudItemState) -> Result<CloudItemState, CloudError> {
+        self.with_own_hash(found).await
     }
 
     async fn read_child(&self, parent: &CloudItemId, name: &str) -> Result<Option<CloudItemState>, CloudError> {
@@ -214,8 +237,18 @@ impl CloudDrive for NextcloudDrive {
         let folder = self.locate(parent).await?;
         let path = if folder.path.is_empty() { name.to_owned() } else { format!("{}/{name}", folder.path) };
         match self.client.read_entry(&path).await {
-            Ok(entry) => Ok(Some(to_item_state(&entry, &self.drive_id().await?, Some(&folder.entry.id), name))),
-            Err(CloudError::NotFound) => Ok(None),
+            Ok(entry) => {
+                self.feed.check_server_state(&self.client, Some(&entry)).await?;
+                Ok(Some(to_item_state(&entry, &self.drive_id().await?, Some(&folder.entry.id), name)))
+            }
+            // Not there, unless it was the folder that went elsewhere.
+            Err(CloudError::NotFound) => match self.read_at(folder.path, parent.as_str()).await? {
+                Some(folder) => {
+                    self.feed.check_server_state(&self.client, Some(&folder.entry)).await?;
+                    Ok(None)
+                }
+                None => Err(moving()),
+            },
             Err(error) => Err(error),
         }
     }

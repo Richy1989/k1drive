@@ -14,7 +14,15 @@
 //! **An upload** of one part is one request, and its session is nothing at the server: asked where
 //! it stands, it has ended, and the step looks for its content. A larger one goes in chunks to a
 //! folder of its own, and takes its place in one step. With each content goes its SHA-1,
-//! which the server keeps: a lost answer is settled by it.
+//! which the server keeps, and does not check: where an answer was lost, it is asked to take the
+//! hash of what it has.
+//!
+//! **Not covered:** what another client puts into a folder between that check and the removal goes with
+//! it: the server has no condition for a folder. It goes to the server's trash, where that is on.
+//!
+//! A listing tells the hash as the server keeps it. A content damaged on its way, whose
+//! answer was lost because the daemon was killed just then, is taken for the one here when the next
+//! listing comes before the step asks.
 //!
 //! **State owned:** none.
 //!
@@ -35,6 +43,9 @@
 // test: a_folder_is_removed_only_with_what_was_listed_in_it
 // test: the_root_is_never_removed_or_moved
 // test: an_item_written_here_is_told_by_the_next_listing
+// test: a_hash_is_not_kept_for_a_content_that_came_as_the_item_moved
+// test: a_write_done_in_part_is_not_done
+// test: a_hash_the_server_was_told_is_taken_of_its_bytes_where_that_counts
 
 use k1drive_cloud::{CloudError, CloudItemId, CloudItemKind, CloudItemState, ContentHash, ItemMove, UploadPart, UploadPartAnswer, UploadProgress, UploadSession, UploadTarget, WriteKind, WritePrecondition};
 
@@ -161,10 +172,37 @@ impl NextcloudDrive {
         if taken.etag.is_none() || content.content_tag.as_ref().map(|tag| tag.as_str()) != taken.etag.as_deref() {
             return Err(CloudError::Transient("the file changed right after it was sent".into()));
         }
-        if let Some(sha1) = taken.sha1 {
-            content.hash = Some(ContentHash::new(sha1));
+        match taken.sha1 {
+            Some(sha1) => content.hash = Some(ContentHash::new(sha1)),
+            // The hash kept is the one sent along: it says nothing of what arrived.
+            None => return self.with_own_hash(state).await,
         }
         Ok(state)
+    }
+
+    /// `found` with the hash the server takes of its content now; with none where it takes none. No
+    /// bytes have one hash only.
+    pub(super) async fn with_own_hash(&self, mut found: CloudItemState) -> Result<CloudItemState, CloudError> {
+        let Some(content) = &mut found.content else { return Ok(found) };
+        let is_empty = content.size == 0;
+        content.hash = is_empty.then(|| Sha1Hasher::new().finish());
+        if is_empty {
+            return Ok(found);
+        }
+        let changed = || CloudError::Transient("the file changed at the server while its hash was asked for".into());
+        let at = self.locate(&found.item.item_id).await?;
+        let tag = found.content.as_ref().and_then(|content| content.content_tag.as_ref()).map(|tag| tag.as_str());
+        if tag != Some(at.entry.etag.as_str()) {
+            return Err(changed());
+        }
+        let sha1 = self.client.take_sha1(&at.path, &at.entry.etag).await.map_err(|error| match error {
+            CloudError::ItemChanged | CloudError::NotFound => changed(),
+            error => error,
+        })?;
+        if let Some(content) = &mut found.content {
+            content.hash = sha1.map(ContentHash::new);
+        }
+        Ok(found)
     }
 
     pub(super) async fn send_empty(&self, target: &UploadTarget, mtime: i64) -> Result<CloudItemState, CloudError> {
@@ -266,6 +304,7 @@ impl NextcloudDrive {
         if path != found.path {
             self.client.move_entry(&found.path, &path, etag).await?;
         }
+        let mut new_mtime = None;
         if let (Some(mtime), Some(etag)) = (to.mtime, etag) {
             if before.content.as_ref().is_some_and(|content| content.mtime != mtime) {
                 // After a move its fate is read whatever came of this.
@@ -273,15 +312,22 @@ impl NextcloudDrive {
                     true => error,
                     false => CloudError::Transient(format!("the item moved, and its time was not set: {error}")),
                 })?;
+                new_mtime = Some(mtime);
             }
         }
+        let found_tag = found.entry.etag.clone();
         let mut state = self.written_state(path).await?;
         if state.item != before.item {
             return Err(CloudError::Transient("another item took the place of the one that was moved".into()));
         }
-        // The server forgets the hash with a new time. The content is the one held to its tag above.
+        // The server forgets the hash with a new time. The content is still the one held to its tag
+        // above while it has that tag, or, with the new one the new time gave it, that time.
         if let (Some(content), Some(known)) = (&mut state.content, &before.content) {
-            if content.hash.is_none() && content.size == known.size {
+            let is_same = match new_mtime {
+                Some(mtime) => content.mtime == mtime && content.size == known.size,
+                None => content.content_tag.as_ref().map(|tag| tag.as_str()) == Some(found_tag.as_str()),
+            };
+            if content.hash.is_none() && is_same {
                 content.hash = known.hash.clone();
             }
         }

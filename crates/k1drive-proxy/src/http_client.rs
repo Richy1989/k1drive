@@ -68,7 +68,16 @@ impl HttpClient {
 
     /// The client a request to `url` is sent with now: the one of the way its host goes.
     pub async fn client_for(&self, url: &Url) -> reqwest::Result<reqwest::Client> {
-        let proxy = self.inner.resolver.proxy_for(url).await;
+        self.client_of(self.inner.resolver.proxy_for(url).await)
+    }
+
+    /// The client that goes through no proxy, whatever is chosen: for a request that must not leave
+    /// this computer.
+    pub fn direct_client(&self) -> reqwest::Result<reqwest::Client> {
+        self.client_of(HostProxy::Direct)
+    }
+
+    fn client_of(&self, proxy: HostProxy) -> reqwest::Result<reqwest::Client> {
         let setting = self.inner.resolver.setting();
         let mut built = lock(&self.inner.built);
         if built.under != setting {

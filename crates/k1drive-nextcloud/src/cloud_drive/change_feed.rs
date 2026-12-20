@@ -32,7 +32,8 @@
 //!
 //! **A server put back from a backup** lacks files nobody deleted. It says another data fingerprint
 //! then, which is read with the root: at the beginning of every read, a full listing too, and before
-//! anything is said to be gone. The read fails, and no row is written.
+//! anything is said to be gone. Every folder's listing says it too, and is told only if it is the
+//! same: what is older there would replace what is newer here. The read fails, and no row is written.
 //!
 //! **State owned:** where the read under way stands: what it listed in this pass, what it missed,
 //! what is not listed. All of it can be lost: without it the read begins again from what the store
@@ -70,6 +71,9 @@
 // test: a_server_that_asks_to_wait_is_asked_nothing_until_then
 // test: a_server_put_back_from_a_backup_fails_every_read
 // test: a_server_put_back_while_it_is_read_makes_nothing_gone
+// test: nothing_older_is_told_of_a_server_put_back_while_it_is_read
+// test: an_answer_that_does_not_say_where_an_item_is_makes_nothing_gone
+// test: an_item_found_by_its_id_and_not_read_stays_in_a_full_listing
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -320,10 +324,24 @@ fn no_folder() -> CloudError {
 async fn read_root(client: &WebDavClient, known: &dyn KnownFolders) -> Result<DavEntry, CloudError> {
     client.check_wait()?;
     let root = client.read_entry("").await.map_err(root_not_read)?;
-    match known.compare_server_state(root.data_fingerprint.as_deref()).await? {
-        ServerState::Same => Ok(root),
+    compare_state(known, root.data_fingerprint.as_deref()).await?;
+    Ok(root)
+}
+
+async fn compare_state(known: &dyn KnownFolders, fingerprint: Option<&str>) -> Result<(), CloudError> {
+    match known.compare_server_state(fingerprint).await? {
+        ServerState::Same => Ok(()),
         ServerState::Another => Err(CloudError::ServerRestored),
         ServerState::NotSaid => Err(CloudError::Transient("Nextcloud does not say any more whether it was restored from a backup".into())),
+    }
+}
+
+/// Refuses `entry` where the server it is of is not in the state the rows are of. One that does not
+/// say it is held to the root.
+async fn check_state_of(client: &WebDavClient, known: &dyn KnownFolders, entry: &DavEntry) -> Result<(), CloudError> {
+    match &entry.data_fingerprint {
+        Some(fingerprint) => compare_state(known, Some(fingerprint)).await,
+        None => read_root(client, known).await.map(drop),
     }
 }
 
@@ -430,7 +448,10 @@ impl Reader<'_> {
         };
         let answer = match listing {
             // Another folder may have come to that path.
-            Ok(listing) if listing.folder.id == folder.item_id.as_str() => FolderAnswer::Listed(listing),
+            Ok(listing) if listing.folder.id == folder.item_id.as_str() => {
+                check_state_of(self.client, &*self.known, &listing.folder).await?;
+                FolderAnswer::Listed(listing)
+            }
             // The root is the whole drive: it is no folder to go on without.
             Ok(_) | Err(CloudError::NotFound) if is_root => return Err(root_not_read(CloudError::NotFound)),
             Ok(_) | Err(CloudError::NotFound) => FolderAnswer::NotThere,
@@ -479,22 +500,36 @@ impl Reader<'_> {
             }
             // A step may have written since where one is.
             let still: HashSet<CloudItemId> = self.known.list_children(folder).await?.into_iter().map(|child| child.item_id).collect();
-            missing.extend(items.iter().filter(|id| still.contains(id)));
+            missing.extend(items.iter().filter(|id| still.contains(id)).map(|id| (folder, id)));
         }
         let mut changes = Vec::new();
-        for ids in missing.chunks(IDS_PER_SEARCH) {
-            let ids: Vec<&str> = ids.iter().map(|id| id.as_str()).collect();
+        let mut unread = BTreeSet::new();
+        for missing in missing.chunks(IDS_PER_SEARCH) {
+            let ids: Vec<&str> = missing.iter().map(|(_, id)| id.as_str()).collect();
             let found = self.client.find_paths(&ids).await?;
-            for id in ids {
+            for (folder, id) in missing {
+                let id = id.as_str();
                 match found.get(id) {
                     None => changes.push(CloudChange::Removed(CloudItemId::new(id))),
                     Some(path) => {
                         tracing::info!("the item {id} is in no folder that was listed, and Nextcloud has it: it is not gone");
-                        changes.extend(self.read_at(path, id).await?.map(CloudChange::Present));
+                        match self.read_at(path, id).await? {
+                            Some(state) => changes.push(CloudChange::Present(state)),
+                            // It stays where it was known to be, for the next read to say.
+                            None if reading.is_full => {
+                                unread.insert((*folder).clone());
+                            }
+                            None => {}
+                        }
                     }
                 }
             }
         }
+        if !missing.is_empty() {
+            read_root(self.client, &*self.known).await?;
+        }
+        // The end of a full listing takes what it did not see for gone.
+        changes.extend(unread.into_iter().map(CloudChange::Unread));
         Ok(changes)
     }
 
@@ -550,6 +585,16 @@ impl ChangeFeed {
         }
         *kept = Some(reading);
         Ok(ChangePage { changes: found.changes, end: ChangePageEnd::NextPage(next) })
+    }
+
+    /// Refuses a server that was put back from a backup since the rows were listed, as `entry`, just
+    /// read, says it, or as the root does.
+    pub(crate) async fn check_server_state(&self, client: &WebDavClient, entry: Option<&DavEntry>) -> Result<(), CloudError> {
+        match (self.known(), entry) {
+            (Some(known), Some(entry)) => check_state_of(client, &*known, entry).await,
+            (Some(known), None) => read_root(client, &*known).await.map(drop),
+            (None, _) => Ok(()),
+        }
     }
 
     /// The tag the folder `id` had when it was listed with everything below it; `None` while a

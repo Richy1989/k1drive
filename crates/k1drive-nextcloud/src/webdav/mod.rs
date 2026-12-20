@@ -12,11 +12,13 @@
 //!
 //! **Tested without the rest**, against the fake server:
 // test: a_refused_password_is_sent_once
+// test: a_sign_in_the_server_sends_back_is_in_no_error
 // test: the_signed_in_user_is_read_from_every_form_of_the_answer
 // test: each_answer_of_the_server_is_its_cloud_error
 // test: a_redirect_is_refused_and_not_followed
 // test: a_content_is_read_whole_and_in_part
 // test: a_content_is_not_waited_for_as_long_as_a_listing
+// test: a_server_on_this_computer_is_asked_through_no_proxy
 
 pub mod multistatus;
 pub(crate) mod writes;
@@ -39,7 +41,7 @@ use url::Url;
 
 use crate::server_address::ServerAddress;
 use crate::sign_in::Credentials;
-use multistatus::{decoded_path, read_etag, read_multistatus, DavEntry, DavKind, NAMESPACES, PROPERTIES, ROOT_PROPERTIES};
+use multistatus::{decoded_path, is_all_done, read_etag, read_multistatus, DavEntry, DavKind, NAMESPACES, PROPERTIES, PROPERTIES_AND_STATE};
 
 /// The longest a request waits for its answer: the first listing of a large folder takes the
 /// server a while.
@@ -172,7 +174,7 @@ impl WebDavClient {
     pub async fn read_entry(&self, path: &str) -> Result<DavEntry, CloudError> {
         let url = self.file_url(path).await?;
         let wanted = decoded_path(&url);
-        let entries = self.propfind(CONTENT_ANSWER_TIMEOUT, &url, "0", if path.is_empty() { ROOT_PROPERTIES } else { PROPERTIES }).await?;
+        let entries = self.propfind(CONTENT_ANSWER_TIMEOUT, &url, "0", PROPERTIES_AND_STATE).await?;
         entries.into_iter().find(|entry| Some(&entry.path) == wanted.as_ref()).ok_or_else(|| CloudError::Transient("Nextcloud's answer does not hold the item asked for".into()))
     }
 
@@ -182,7 +184,7 @@ impl WebDavClient {
         let url = self.file_url(path).await?;
         let at = decoded_path(&url).unwrap_or_default();
         let (mut folder, mut children) = (None, Vec::new());
-        for entry in self.propfind(ANSWER_TIMEOUT, &url, "1", PROPERTIES).await? {
+        for entry in self.propfind(ANSWER_TIMEOUT, &url, "1", PROPERTIES_AND_STATE).await? {
             if entry.path == at {
                 folder = Some(entry);
                 continue;
@@ -207,11 +209,13 @@ impl WebDavClient {
     }
 
     /// Where each of `ids` is now, in one request; one the person has none of is left out. Of an item
-    /// that is in two places, one.
+    /// that is in two places, one. An answer that does not fit the question is refused: it says
+    /// nothing of what it leaves out.
     pub async fn find_paths(&self, ids: &[&str]) -> Result<HashMap<String, String>, CloudError> {
-        // An id is a number: anything else is none of the server's, and stays out of the request.
-        let is_number = |id: &&&str| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit());
-        let asked: Vec<String> = ids.iter().filter(is_number).map(|id| format!("<d:eq><d:prop><oc:fileid/></d:prop><d:literal>{id}</d:literal></d:eq>")).collect();
+        if let Some(id) = ids.iter().find(|id| id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit())) {
+            return Err(CloudError::Failed(format!("{id:?} is no id of an item of Nextcloud")));
+        }
+        let asked: Vec<String> = ids.iter().map(|id| format!("<d:eq><d:prop><oc:fileid/></d:prop><d:literal>{id}</d:literal></d:eq>")).collect();
         let condition = match &asked[..] {
             [] => return Ok(HashMap::new()),
             [one] => one.clone(),
@@ -228,11 +232,13 @@ impl WebDavClient {
         );
         let entries = self.read_entries(ANSWER_TIMEOUT, &url, method("SEARCH"), None, body).await?;
         let asked: HashSet<&str> = ids.iter().copied().collect();
-        Ok(entries
-            .into_iter()
-            .filter(|entry| asked.contains(entry.id.as_str()))
-            .filter_map(|entry| Some((entry.id, entry.path.strip_prefix(&root)?.trim_start_matches('/').to_owned())))
-            .collect())
+        let mut paths = HashMap::new();
+        for entry in entries {
+            let path = entry.path.strip_prefix(&root).filter(|path| path.is_empty() || path.starts_with('/')).filter(|_| asked.contains(entry.id.as_str()));
+            let path = path.ok_or_else(|| CloudError::Transient("Nextcloud's answer holds an item that was not looked for".into()))?.trim_start_matches('/').to_owned();
+            paths.insert(entry.id, path);
+        }
+        Ok(paths)
     }
 
     /// The bytes of the file at `path` from `from` up to `end` (not included), or to its end.
@@ -313,6 +319,20 @@ impl WebDavClient {
         read_multistatus(answer, url).map_err(|e| CloudError::Transient(format!("unreadable answer of Nextcloud: {e}")))
     }
 
+    /// Whether the write answered with `response` is done: a server may carry out a part of it, and
+    /// says so in an answer that is a success by its status.
+    async fn finish(&self, response: Response) -> Result<(), CloudError> {
+        if response.status() != StatusCode::MULTI_STATUS {
+            return check_done(response.status());
+        }
+        let answer = self.read_body(response).await?;
+        match is_all_done(&String::from_utf8_lossy(&answer)) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(CloudError::Transient("Nextcloud did not do all that was asked".into())),
+            Err(e) => Err(CloudError::Transient(format!("unreadable answer of Nextcloud: {e}"))),
+        }
+    }
+
     /// [`send_within`](Self::send_within) the time a question takes.
     async fn send(&self, url: &Url, request: impl FnOnce(&reqwest::Client) -> reqwest::RequestBuilder) -> Result<Response, CloudError> {
         self.send_within(ANSWER_TIMEOUT, url, request).await
@@ -321,7 +341,7 @@ impl WebDavClient {
     /// Sends what `request` makes, once, with the account's name and password, its answer within
     /// `limit`. Anything but a success is its [`CloudError`].
     async fn send_within(&self, limit: Duration, url: &Url, request: impl FnOnce(&reqwest::Client) -> reqwest::RequestBuilder) -> Result<Response, CloudError> {
-        let client = self.http.client_for(url).await.map_err(|e| CloudError::Transient(format!("cannot make an HTTP client: {}", e.without_url())))?;
+        let client = ServerAddress::client_for(&self.http, url).await.map_err(|e| CloudError::Transient(format!("cannot make an HTTP client: {}", e.without_url())))?;
         let secret = self.credentials.access_token().await.map_err(|e| match e {
             AuthError::SignedOut => CloudError::SignedOut,
             AuthError::Locked => CloudError::Transient("the secret storage is locked".into()),
@@ -354,14 +374,15 @@ impl WebDavClient {
             self.credentials.reject(&secret).await;
             return Err(CloudError::SignedOut);
         }
-        Err(self.refusal(response).await)
+        Err(self.refusal(response, credentials.password()).await)
     }
 
-    /// What an answer that is no success says.
-    async fn refusal(&self, response: Response) -> CloudError {
+    /// What an answer that is no success says. A sentence with the sign-in in it, as a server or a
+    /// proxy may send the request back, is not repeated: an error is shown and logged.
+    async fn refusal(&self, response: Response, password: &str) -> CloudError {
         let status = response.status().as_u16();
         let retry_after = response.headers().get(header::RETRY_AFTER).and_then(|value| value.to_str().ok()).and_then(|value| read_retry_after(value, SystemTime::now()));
-        let message = read_message(response).await.unwrap_or_else(|| format!("status {status}"));
+        let message = read_message(response).await.filter(|message| !tells_sign_in(message, password)).unwrap_or_else(|| format!("status {status}"));
         let said = format!("Nextcloud answered {status}: {message}");
         match status {
             300..=399 => CloudError::Failed("the server sends requests on to another address: use that address for the account".into()),
@@ -409,6 +430,12 @@ fn stalling(response: Response) -> impl futures_util::Stream<Item = std::io::Res
     })
 }
 
+/// Whether `message` has the password in it, or the header that carries it.
+fn tells_sign_in(message: &str, password: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    message.contains(password) || lower.contains("authorization") || lower.contains("basic ")
+}
+
 /// The server's own sentence in an error answer (`s:message`), where it has one.
 async fn read_message(mut response: Response) -> Option<String> {
     let mut body = Vec::new();
@@ -427,6 +454,14 @@ async fn read_message(mut response: Response) -> Option<String> {
 fn content_range_start(response: &Response) -> Option<u64> {
     let value = response.headers().get(header::CONTENT_RANGE)?.to_str().ok()?;
     value.strip_prefix("bytes ")?.split('-').next()?.trim().parse().ok()
+}
+
+/// Whether `status`, a success, says of itself that a write is done.
+fn check_done(status: StatusCode) -> Result<(), CloudError> {
+    match status {
+        StatusCode::OK | StatusCode::CREATED | StatusCode::NO_CONTENT => Ok(()),
+        _ => Err(CloudError::Transient(format!("Nextcloud answered a write with status {}", status.as_u16()))),
+    }
 }
 
 /// A method of WebDAV, which `reqwest` has no constant for.

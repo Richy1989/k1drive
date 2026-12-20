@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use k1drive_cloud::{CloudChange, CloudDrive, ContentTag, ItemTag, UploadContent};
+use wiremock::ResponseTemplate;
 
 use super::*;
 use crate::cloud_drive::tests::Rows;
@@ -383,4 +384,62 @@ async fn an_item_written_here_is_told_by_the_next_listing() {
     let told = rows.list(&drive).await;
     assert!(matches!(&told[..], [CloudChange::Present(told)] if told.item == state.item), "{told:?}");
     assert_eq!(rows.list(&drive).await, []);
+}
+
+#[tokio::test]
+async fn a_hash_is_not_kept_for_a_content_that_came_as_the_item_moved() {
+    for mtime in [None, Some(1_600_000_000)] {
+        let (fake, drive) = filled().await;
+        let sent = send(&drive, &new_file(&fake, "a", "mine"), &Bytes::from("mine")).await.unwrap();
+        let before = known(&fake, &drive, "a/mine").await;
+        let mut is_moved = false;
+        fake.on_request(move |files, method, path| {
+            if is_moved && method == "PROPFIND" && path == "b/moved" {
+                // As long as the other, and with no hash.
+                files.file("b/moved", "ours");
+                is_moved = false;
+            }
+            is_moved |= method == if mtime.is_some() { "PROPPATCH" } else { "MOVE" };
+        });
+        let to = ItemMove { name: Some("moved".into()), parent: Some(id(&fake, "b")), mtime };
+        let moved = drive.move_item(&sent.item.item_id, &to, &before).await.unwrap();
+        assert_eq!(moved.content.unwrap().hash, None, "{mtime:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_write_done_in_part_is_not_done() {
+    let (fake, drive) = filled().await;
+    let failed = |inside: &str| ResponseTemplate::new(207).set_body_string(format!(r#"<d:multistatus xmlns:d="DAV:"><d:response><d:href>/x</d:href>{inside}</d:response></d:multistatus>"#));
+    let answers = [
+        failed("<d:status>HTTP/1.1 423 Locked</d:status>"),
+        failed("<d:propstat><d:prop/><d:status>HTTP/1.1 200 OK</d:status></d:propstat><d:propstat><d:prop/><d:status>HTTP/1.1 403 Forbidden</d:status></d:propstat>"),
+        failed(""),
+        ResponseTemplate::new(207),
+    ];
+    for answer in answers {
+        let before = known(&fake, &drive, "a/one").await;
+        fake.on_request(move |files, method, _| files.fail_with(matches!(method, "DELETE" | "PROPPATCH").then(|| answer.clone())));
+        assert!(matches!(drive.remove_item(&id(&fake, "a/one"), &before).await, Err(CloudError::Transient(_))));
+        let to = ItemMove { name: None, parent: None, mtime: Some(5) };
+        assert!(matches!(drive.move_item(&id(&fake, "a/one"), &to, &before).await, Err(CloudError::Transient(_))));
+        fake.on_request(|files, _, _| files.fail_with(None));
+    }
+}
+
+/// The server keeps the hash a client told it, whatever bytes it has.
+#[tokio::test]
+async fn a_hash_the_server_was_told_is_taken_of_its_bytes_where_that_counts() {
+    let (fake, drive) = filled().await;
+    let (content, target) = (Bytes::from("mine"), new_file(&fake, "b", "f"));
+    fake.change(|files| files.damages = true);
+    send(&drive, &target, &content).await.unwrap();
+    let told = drive.read_item(&id(&fake, "b/f")).await.unwrap();
+    assert_eq!(told.content.as_ref().unwrap().hash, Some(sha1(&content)));
+    let damaged = fake.change(|files| files.content("b/f").unwrap().to_vec());
+    let confirmed = drive.confirm_content(told.clone()).await.unwrap();
+    assert_eq!(confirmed.content.unwrap().hash, Some(sha1(&damaged)));
+    // It is another content by now.
+    fake.change(|files| files.file("b/f", "ours"));
+    assert!(matches!(drive.confirm_content(told).await, Err(CloudError::Transient(_))));
 }

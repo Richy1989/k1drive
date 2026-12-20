@@ -4,13 +4,15 @@
 //! **State owned:** none: a pure function.
 //!
 //! **Answers for:** an answer is read whole or not at all. An entry that lacks what tells it
-//! (its id, its tag, a file's size) refuses the whole answer: an entry left out in silence would
-//! be taken for one that was deleted.
+//! (its id, its tag, a file's size) refuses the whole answer, and so does anything in it that is no
+//! entry: an entry left out in silence would be taken for one that was deleted.
 //!
 //! **Tested without the rest:**
 // test: the_entries_of_an_answer_are_read_with_their_properties
 // test: a_sha1_is_read_in_either_case
 // test: an_answer_that_lacks_something_is_refused_whole
+// test: an_answer_with_something_unknown_in_it_is_refused_whole
+// test: an_answer_to_a_write_says_whether_all_of_it_was_done
 // test: an_empty_fingerprint_is_told_from_none
 // test: a_tag_is_read_without_its_quotes_and_marks
 
@@ -23,12 +25,13 @@ const DAV: &str = "DAV:";
 const OWNCLOUD: &str = "http://owncloud.org/ns";
 const NEXTCLOUD: &str = "http://nextcloud.org/ns";
 
-/// The properties every entry is asked for, as the body of a request holds them.
+/// The properties a search asks for, as the body of a request holds them.
 pub(crate) const PROPERTIES: &str = "<d:prop><d:resourcetype/><d:getetag/><d:getlastmodified/><d:getcontentlength/><d:getcontenttype/>\
      <oc:fileid/><oc:checksums/><nc:is-encrypted/></d:prop>";
 
-/// [`PROPERTIES`] and the one only the root has.
-pub(crate) const ROOT_PROPERTIES: &str = "<d:prop><d:resourcetype/><d:getetag/><d:getlastmodified/><d:getcontentlength/><d:getcontenttype/>\
+/// [`PROPERTIES`] with the data fingerprint, which every item says: so each answer tells by itself
+/// which state of the server it is of.
+pub(crate) const PROPERTIES_AND_STATE: &str = "<d:prop><d:resourcetype/><d:getetag/><d:getlastmodified/><d:getcontentlength/><d:getcontenttype/>\
      <oc:fileid/><oc:checksums/><nc:is-encrypted/><oc:data-fingerprint/></d:prop>";
 
 /// The namespaces [`PROPERTIES`] is written with.
@@ -46,7 +49,7 @@ pub struct DavEntry {
     /// When the content was last modified, Unix seconds; 0 where the server did not say it.
     pub mtime: i64,
     pub kind: DavKind,
-    /// `oc:data-fingerprint`, which the root alone has: another one than before says that the server
+    /// `oc:data-fingerprint`, the server's: another one than before says that the server
     /// was put back from a backup. Most often empty, which is a value too; `None` where it is not said.
     pub data_fingerprint: Option<String>,
 }
@@ -73,6 +76,8 @@ pub enum UnreadableAnswer {
     NotXml(String),
     #[error("it is no multi-status answer")]
     NotMultiStatus,
+    #[error("it holds something unknown")]
+    Unexpected,
     #[error("an entry has no readable address")]
     NoAddress,
     #[error("an entry has no {0}")]
@@ -86,7 +91,27 @@ pub(crate) fn read_multistatus(answer: &str, base: &Url) -> Result<Vec<DavEntry>
     if !root.has_tag_name((DAV, "multistatus")) {
         return Err(UnreadableAnswer::NotMultiStatus);
     }
-    root.children().filter(|node| node.has_tag_name((DAV, "response"))).map(|response| read_entry(response, base)).collect()
+    let mut entries = Vec::new();
+    for node in root.children() {
+        if node.has_tag_name((DAV, "response")) {
+            entries.push(read_entry(node, base)?);
+        } else if node.is_element() && !node.has_tag_name((DAV, "responsedescription")) || node.is_text() && !node.text().unwrap_or_default().trim().is_empty() {
+            return Err(UnreadableAnswer::Unexpected);
+        }
+    }
+    Ok(entries)
+}
+
+/// Whether `answer` to a write says that all of it was done: one that says nothing does not.
+pub(crate) fn is_all_done(answer: &str) -> Result<bool, UnreadableAnswer> {
+    let document = Document::parse(answer).map_err(|e| UnreadableAnswer::NotXml(e.to_string()))?;
+    let root = document.root_element();
+    if !root.has_tag_name((DAV, "multistatus")) {
+        return Err(UnreadableAnswer::NotMultiStatus);
+    }
+    let mut statuses = root.descendants().filter(|node| node.has_tag_name((DAV, "status"))).peekable();
+    let is_any = statuses.peek().is_some();
+    Ok(is_any && statuses.all(|status| status.text().and_then(|text| text.split_whitespace().nth(1)).is_some_and(|code| code.len() == 3 && code.starts_with('2'))))
 }
 
 /// The last name of each address of `answer` that has a size, with the size.
@@ -129,7 +154,8 @@ fn read_entry(response: Node<'_, '_>, base: &Url) -> Result<DavEntry, Unreadable
     };
     Ok(DavEntry {
         path,
-        id: text(OWNCLOUD, "fileid").ok_or(UnreadableAnswer::Lacks("id"))?.to_owned(),
+        // A number, always: another is looked for by none.
+        id: text(OWNCLOUD, "fileid").filter(|id| id.bytes().all(|b| b.is_ascii_digit())).ok_or(UnreadableAnswer::Lacks("id"))?.to_owned(),
         etag: text(DAV, "getetag").and_then(read_etag).ok_or(UnreadableAnswer::Lacks("tag"))?,
         mtime: text(DAV, "getlastmodified").and_then(read_http_time).unwrap_or(0),
         kind,
@@ -157,7 +183,7 @@ pub(crate) fn read_etag(text: &str) -> Option<String> {
 }
 
 /// The SHA-1 among checksums as clients write them: `SHA1:… MD5:… ADLER32:…`, in either case.
-fn read_sha1(text: &str) -> Option<String> {
+pub(crate) fn read_sha1(text: &str) -> Option<String> {
     let sum = text.split_whitespace().filter_map(|sum| sum.split_once(':')).find(|(kind, _)| kind.eq_ignore_ascii_case("sha1"))?.1;
     (sum.len() == 40 && sum.bytes().all(|b| b.is_ascii_hexdigit())).then(|| sum.to_ascii_lowercase())
 }

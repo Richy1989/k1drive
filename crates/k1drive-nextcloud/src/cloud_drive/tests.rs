@@ -3,6 +3,7 @@ use std::sync::Arc;
 use k1drive_cloud::{ChangeCursor, ChangePageEnd, CloudChange, CloudItemKind};
 use k1drive_tree::{RowsOfStore, Store, TreeStore};
 use tokio::io::AsyncReadExt;
+use wiremock::ResponseTemplate;
 
 use super::*;
 use crate::fake_nextcloud::FakeNextcloud;
@@ -173,4 +174,26 @@ async fn a_small_picture_is_read_where_the_server_makes_one() {
     let (fake, drive) = filled().await;
     assert_eq!(drive.read_thumbnail(&id(&fake, "a/one"), ThumbnailSize { pixels: 64 }).await.unwrap(), Thumbnail::Image(b"picture".to_vec()));
     assert_eq!(drive.read_thumbnail(&id(&fake, "a"), ThumbnailSize { pixels: 64 }).await.unwrap(), Thumbnail::None);
+}
+
+/// One that moves as it is read is not there for a moment: only a search by its id says that it is
+/// gone.
+#[tokio::test]
+async fn an_item_that_moves_as_it_is_read_is_not_gone() {
+    let (fake, drive) = filled().await;
+    let one = id(&fake, "a/one");
+    for missing in ["a", "a/one"] {
+        fake.on_request(move |files, method, path| files.fail_with((method == "PROPFIND" && path == missing).then(|| ResponseTemplate::new(404))));
+        assert!(matches!(drive.read_item(&one).await, Err(CloudError::Transient(_))), "{missing}");
+    }
+}
+
+#[tokio::test]
+async fn an_item_is_not_read_from_a_server_put_back_from_a_backup() {
+    let (fake, drive) = filled().await;
+    let _rows = Rows::of(&drive).await;
+    let one = id(&fake, "a/one");
+    drive.read_item(&one).await.unwrap();
+    fake.change(|files| files.say_restored("after the backup"));
+    assert!(matches!(drive.read_item(&one).await, Err(CloudError::ServerRestored)));
 }

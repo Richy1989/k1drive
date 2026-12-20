@@ -152,6 +152,10 @@ pub trait CloudDrive: Send + Sync {
     async fn read_item(&self, item: &CloudItemId) -> Result<CloudItemState, CloudError>;
     async fn read_child(&self, parent: &CloudItemId, name: &str) -> Result<Option<CloudItemState>, CloudError>;
 
+    /// `found`, whose hash is that of a content whose answer was lost, with the hash the service
+    /// takes of the bytes it has. The default is `found`: the service takes every hash itself.
+    async fn confirm_content(&self, found: CloudItemState) -> Result<CloudItemState, CloudError> { Ok(found) }
+
     // Bytes: a download, and a program's read of a piece, as cheaply as the service serves it.
     async fn read_content(&self, item: &CloudItemId, range: ByteRange) -> Result<ContentRead, CloudError>;
     async fn read_content_range(&self, item: &CloudItemId, range: ByteRange) -> Result<ContentRead, CloudError>;
@@ -185,6 +189,7 @@ pub trait CloudDrive: Send + Sync {
 | `read_quota` | `GET /me/drive` quota | the account, `CloudSpace` |
 | `read_changes` | `GET …/delta` | the listing cycle |
 | `read_item`, `read_child` | `GET /items/{id}`, `GET /items/{parent}:/{name}` | lost answers, name holders, the listing's re-read |
+| `confirm_content` | none: OneDrive takes the hash itself. Nextcloud keeps the one a client told it, and is asked to take it again | lost answers, name holders, an upload that did not match |
 | `read_content` | item metadata, then the download URL with `Range` | downloads |
 | `read_content_range`, `forget_content_range` | the download URL, kept for 30 minutes, with `Range` | the mount's read of a file not on disk |
 | `make_directory` | `POST …/children` | `MakeDirectory` |

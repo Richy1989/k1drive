@@ -334,13 +334,23 @@ impl Files {
                 if !self.parent_is_there(&to) {
                     return ResponseTemplate::new(409);
                 }
-                if self.items.contains_key(&to) {
+                if self.items.contains_key(&to) && header("overwrite") == Some("F") {
                     return ResponseTemplate::new(412);
                 }
+                self.take(&to);
                 let etag = self.items[&path].etag;
                 self.rename(&path, &to);
                 self.items.get_mut(&to).unwrap().etag = etag;
                 ResponseTemplate::new(201)
+            }
+            "PATCH" if header("x-recalculate-hash") == Some("sha1") => {
+                let item = self.items.get_mut(&path).unwrap();
+                let Some(content) = &item.content else { return ResponseTemplate::new(501) };
+                let mut hasher = Sha1Hasher::new();
+                hasher.update(content);
+                let sha1 = hasher.finish().as_str().to_owned();
+                item.sha1 = Some(sha1.clone());
+                ResponseTemplate::new(204).insert_header("oc-checksum", format!("SHA1:{sha1}"))
             }
             "PROPPATCH" => {
                 let body = String::from_utf8_lossy(&request.body).into_owned();
@@ -348,7 +358,7 @@ impl Files {
                 self.touch(&path);
                 let item = self.items.get_mut(&path).unwrap();
                 (item.mtime, item.sha1) = (mtime, None);
-                ResponseTemplate::new(207)
+                ResponseTemplate::new(207).set_body_string(r#"<d:multistatus xmlns:d="DAV:"><d:response><d:href>/x</d:href><d:propstat><d:prop><d:lastmodified/></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>"#)
             }
             _ => ResponseTemplate::new(405),
         }
@@ -368,7 +378,7 @@ impl Files {
             httpdate(item.mtime),
             item.id,
             item.sha1.as_ref().map(|sha1| format!("SHA1:{sha1}")).unwrap_or_default(),
-            if path.is_empty() { format!("<oc:data-fingerprint>{}</oc:data-fingerprint>", self.data_fingerprint) } else { String::new() }
+            format!("<oc:data-fingerprint>{}</oc:data-fingerprint>", self.data_fingerprint)
         )
     }
 

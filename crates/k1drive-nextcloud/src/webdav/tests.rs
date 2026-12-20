@@ -124,3 +124,31 @@ async fn a_content_is_not_waited_for_as_long_as_a_listing() {
         assert!(said.contains(&format!("did not answer in {limit}")), "{limit}: {said}");
     }
 }
+
+/// A password that goes to this computer unencrypted goes nowhere else.
+#[tokio::test]
+async fn a_server_on_this_computer_is_asked_through_no_proxy() {
+    use k1drive_proxy::proxy_resolver::ProxyResolver;
+    use k1drive_proxy::proxy_setting::{ProxyServer, ProxySetting};
+    let (fake, proxy) = (FakeNextcloud::start().await, wiremock::MockServer::start().await);
+    let resolver = ProxyResolver::direct();
+    resolver.set_setting(ProxySetting::Manual(ProxyServer::parse(&proxy.uri(), "", "", None).unwrap()));
+    let http = HttpClient::new(&resolver, "test");
+    let client = WebDavClient::new(fake.client().server().clone(), Arc::new(Password::default()), &http);
+    client.read_user().await.unwrap();
+    let _ = crate::sign_in::LoginFlow::begin(client.server(), &http).await;
+    assert_eq!(proxy.received_requests().await.unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn a_sign_in_the_server_sends_back_is_in_no_error() {
+    let fake = FakeNextcloud::start().await;
+    let client = fake.client();
+    for (status, told) in [(400, PASSWORD), (500, PASSWORD), (405, PASSWORD), (400, "Authorization: Basic bWU6eA=="), (500, "not taken: basic bWU6eA==")] {
+        let said = format!(r#"<?xml version="1.0"?><d:error xmlns:d="DAV:" xmlns:s="http://sabredav.org/ns"><s:message>Got {told}</s:message></d:error>"#);
+        fake.change(|files| files.fail_with(Some(ResponseTemplate::new(status).set_body_string(said))));
+        let error = client.read_entry("").await.unwrap_err();
+        let shown = format!("{error:?} {error}");
+        assert!(!shown.contains(told) && shown.contains(&format!("status {status}")), "{shown}");
+    }
+}

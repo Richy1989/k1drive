@@ -700,3 +700,66 @@ async fn a_server_that_asks_to_wait_is_asked_nothing_until_then() {
     assert!(again < FOLDERS, "{again}: what was listed before the wait is not listed again");
     assert_eq!(reader.paths().await.len(), FOLDERS);
 }
+
+#[tokio::test]
+async fn nothing_older_is_told_of_a_server_put_back_while_it_is_read() {
+    let fake = FakeNextcloud::start().await;
+    fake.change(|files| {
+        files.folder("d");
+        files.file("d/a.txt", "the newest");
+    });
+    let mut reader = Reader::of(&fake).await;
+    let before = reader.items().await;
+    fake.change(|files| files.file("d/b.txt", "b"));
+    let mut is_restored = false;
+    fake.on_request(move |files, method, path| {
+        if method == "PROPFIND" && path == "d" && !std::mem::replace(&mut is_restored, true) {
+            files.file("d/a.txt", "of the backup");
+            files.say_restored("after the backup");
+        }
+    });
+    assert_eq!(reader.read().await.unwrap_err(), CloudError::ServerRestored);
+    let id = fake.id("d/a.txt");
+    assert_eq!(reader.items().await[&id].cloud, before[&id].cloud, "the copy here would go for the older one");
+}
+
+#[tokio::test]
+async fn an_answer_that_does_not_say_where_an_item_is_makes_nothing_gone() {
+    let fake = filled().await;
+    let mut reader = Reader::of(&fake).await;
+    fake.change(|files| {
+        files.hide(Some("b/two"));
+        files.file("b/new", "n");
+    });
+    for said in ["<d:error/>", "<response/>", r#"<d:response><d:href>/elsewhere</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype><d:getetag>"e"</d:getetag><oc:fileid>ID</oc:fileid></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>"#] {
+        let said = said.replace("ID", &fake.id("b/two"));
+        let answer = ResponseTemplate::new(207).set_body_string(format!(r#"<d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">{said}</d:multistatus>"#));
+        fake.on_request(move |files, method, _| files.fail_with((method == "SEARCH").then(|| answer.clone())));
+        assert!(matches!(reader.read().await, Err(CloudError::Transient(_))), "{said}");
+        assert!(reader.paths().await.contains(&"b/two".to_owned()), "{said}");
+    }
+}
+
+/// The end of a full listing takes what it did not see for gone: an item the server has, and that
+/// could not be read where it is said to be, is not among them.
+#[tokio::test]
+async fn an_item_found_by_its_id_and_not_read_stays_in_a_full_listing() {
+    let fake = filled().await;
+    let mut reader = Reader::of(&fake).await;
+    let before = reader.paths().await;
+    for hidden in ["b/two", "a/deep"] {
+        fake.change(|files| files.hide(Some(hidden)));
+        fake.on_request(move |files, method, path| files.fail_with((method == "PROPFIND" && path == hidden).then(|| ResponseTemplate::new(404))));
+        reader.cursor = None;
+        reader.read().await.unwrap();
+        assert_eq!(reader.paths().await, before, "{hidden}");
+    }
+    // It is asked about again, and told once it is gone.
+    fake.on_request(|files, _, _| files.fail_with(None));
+    fake.change(|files| {
+        files.hide(None);
+        files.remove("b/two");
+    });
+    reader.read().await.unwrap();
+    assert!(!reader.paths().await.contains(&"b/two".to_owned()));
+}

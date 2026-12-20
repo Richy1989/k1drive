@@ -72,3 +72,31 @@ fn an_empty_fingerprint_is_told_from_none() {
     assert_eq!(read("<oc:data-fingerprint/>").as_deref(), Some(""));
     assert_eq!(read("<oc:data-fingerprint>abc</oc:data-fingerprint>").as_deref(), Some("abc"));
 }
+
+/// What is asked for and not there is told by its absence: an answer with anything in it that is not
+/// understood tells nothing.
+#[test]
+fn an_answer_with_something_unknown_in_it_is_refused_whole() {
+    let read = |inside: &str| read_multistatus(&format!("<d:multistatus {NAMESPACES}>{inside}</d:multistatus>"), &base());
+    assert_eq!(read(""), Ok(Vec::new()));
+    assert_eq!(read(" <d:responsedescription>fine</d:responsedescription> "), Ok(Vec::new()));
+    for unknown in ["<d:error/>", "<response/>", "<oc:response/>", "Maintenance"] {
+        assert_eq!(read(unknown), Err(UnreadableAnswer::Unexpected), "{unknown}");
+    }
+    let id = |id: &str| read_multistatus(&ANSWER.replacen("<oc:fileid>8</oc:fileid>", &format!("<oc:fileid>{id}</oc:fileid>"), 1), &base());
+    assert!(id("88").is_ok());
+    assert_eq!(id("8a"), Err(UnreadableAnswer::Lacks("id")));
+}
+
+#[test]
+fn an_answer_to_a_write_says_whether_all_of_it_was_done() {
+    let read = |statuses: &[&str]| {
+        let groups: String = statuses.iter().map(|status| format!("<d:propstat><d:prop/><d:status>HTTP/1.1 {status}</d:status></d:propstat>")).collect();
+        is_all_done(&format!(r#"<d:multistatus xmlns:d="DAV:"><d:response><d:href>/x</d:href>{groups}</d:response></d:multistatus>"#))
+    };
+    assert_eq!(read(&["200 OK"]), Ok(true));
+    for statuses in [&[][..], &["403 Forbidden"], &["200 OK", "424 Failed Dependency"], &["2"], &[""]] {
+        assert_eq!(read(statuses), Ok(false), "{statuses:?}");
+    }
+    assert_eq!(is_all_done("<html/>"), Err(UnreadableAnswer::NotMultiStatus));
+}

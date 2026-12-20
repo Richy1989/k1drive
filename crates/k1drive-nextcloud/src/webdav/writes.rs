@@ -20,8 +20,8 @@ use k1drive_cloud::{CloudError, ContentHasher, UploadPart};
 use reqwest::{header, RequestBuilder, Response, StatusCode};
 use url::Url;
 
-use super::multistatus::{read_etag, read_sizes};
-use super::{method, WebDavClient, ANSWER_TIMEOUT, UPLOAD_TIMEOUT};
+use super::multistatus::{read_etag, read_sha1, read_sizes};
+use super::{check_done, method, WebDavClient, ANSWER_TIMEOUT, UPLOAD_TIMEOUT};
 use crate::sha1_hasher::Sha1Hasher;
 
 /// The bound on putting the chunks of a large file together, which the server does before it
@@ -83,7 +83,7 @@ impl WebDavClient {
     pub(crate) async fn make_folder(&self, path: &str) -> Result<(), CloudError> {
         let url = self.file_url(path).await?;
         match self.send(&url, |client| client.request(method("MKCOL"), url.clone())).await {
-            Ok(_) => Ok(()),
+            Ok(response) => self.finish(response).await,
             // `405`, for a name that is taken and for a server that takes no new folder.
             Err(CloudError::Failed(message)) => match self.read_entry(path).await {
                 Ok(_) => Err(CloudError::NameTaken),
@@ -106,7 +106,7 @@ impl WebDavClient {
             })
             .await;
         match moved {
-            Ok(_) => Ok(()),
+            Ok(response) => self.finish(response).await,
             // One status for both: the item changed, or the name is taken.
             Err(CloudError::ItemChanged) => match self.read_entry(to).await {
                 Ok(_) => Err(CloudError::NameTaken),
@@ -121,11 +121,26 @@ impl WebDavClient {
     pub(crate) async fn set_mtime(&self, path: &str, etag: &str, mtime: i64) -> Result<(), CloudError> {
         let url = self.file_url(path).await?;
         let body = format!(r#"<?xml version="1.0"?><d:propertyupdate xmlns:d="DAV:"><d:set><d:prop><d:lastmodified>{mtime}</d:lastmodified></d:prop></d:set></d:propertyupdate>"#);
-        self.send(&url, |client| {
+        let request = |client: &reqwest::Client| {
             client.request(method("PROPPATCH"), url.clone()).header(header::CONTENT_TYPE, "text/xml; charset=utf-8").header(header::IF_MATCH, quoted(etag)).body(body)
-        })
-        .await?;
-        Ok(())
+        };
+        let response = self.send(&url, request).await?;
+        self.finish(response).await
+    }
+
+    /// The SHA-1 of the file at `path`, while its tag is `etag`, which the server takes of the bytes
+    /// it has and keeps in place of the one a client told it. `None` where it takes none: an older
+    /// server, or a file that may only be read.
+    pub(crate) async fn take_sha1(&self, path: &str, etag: &str) -> Result<Option<String>, CloudError> {
+        let url = self.file_url(path).await?;
+        let answer = self
+            .send_within(ASSEMBLY_TIMEOUT, &url, |client| client.request(method("PATCH"), url.clone()).header(header::IF_MATCH, quoted(etag)).header("X-Recalculate-Hash", "sha1"))
+            .await;
+        match answer {
+            Ok(response) => Ok(response.headers().get("oc-checksum").and_then(|value| value.to_str().ok()).and_then(read_sha1)),
+            Err(CloudError::Forbidden | CloudError::Refused(_) | CloudError::Failed(_)) => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 
     /// The file at `path`, while its tag is `etag`, goes to the trash. A folder goes with all that
@@ -135,29 +150,29 @@ impl WebDavClient {
             return Err(CloudError::Failed("the root of the drive is never removed".into()));
         }
         let url = self.file_url(path).await?;
-        self.send(&url, |client| match etag {
-            Some(etag) => client.delete(url.clone()).header(header::IF_MATCH, quoted(etag)),
-            None => client.delete(url.clone()),
-        })
-        .await?;
-        Ok(())
+        let response = self
+            .send(&url, |client| match etag {
+                Some(etag) => client.delete(url.clone()).header(header::IF_MATCH, quoted(etag)),
+                None => client.delete(url.clone()),
+            })
+            .await?;
+        self.finish(response).await
     }
 
     /// Opens the upload `name` of a content that goes to `path`.
     pub(crate) async fn open_chunks(&self, name: &str, path: &str) -> Result<(), CloudError> {
         let (url, destination) = (self.chunks_url(name, None).await?, self.file_url(path).await?);
-        self.send(&url, |client| client.request(method("MKCOL"), url.clone()).header("Destination", destination.as_str())).await?;
-        Ok(())
+        let response = self.send(&url, |client| client.request(method("MKCOL"), url.clone()).header("Destination", destination.as_str())).await?;
+        self.finish(response).await
     }
 
     /// The chunk `number`, from 1, of the upload `name` of `size` bytes that go to `path`.
     pub(crate) async fn put_chunk(&self, name: &str, number: u64, path: &str, size: u64, part: &UploadPart) -> Result<(), CloudError> {
         let (url, destination) = (self.chunks_url(name, Some(&format!("{number:05}"))).await?, self.file_url(path).await?);
-        self.send_within(UPLOAD_TIMEOUT, &url, |client| {
-            self.with_body(client.put(url.clone()).header("Destination", destination.as_str()).header("OC-Total-Length", size), Some(part))
-        })
-        .await?;
-        Ok(())
+        let response = self
+            .send_within(UPLOAD_TIMEOUT, &url, |client| self.with_body(client.put(url.clone()).header("Destination", destination.as_str()).header("OC-Total-Length", size), Some(part)))
+            .await?;
+        self.finish(response).await
     }
 
     /// The size of each chunk the upload `name` has, by its number.
@@ -197,7 +212,8 @@ impl WebDavClient {
     pub(crate) async fn drop_chunks(&self, name: &str) -> Result<(), CloudError> {
         let url = self.chunks_url(name, None).await?;
         match self.send_within(ANSWER_TIMEOUT, &url, |client| client.delete(url.clone())).await {
-            Ok(_) | Err(CloudError::NotFound) => Ok(()),
+            Ok(response) => self.finish(response).await,
+            Err(CloudError::NotFound) => Ok(()),
             Err(error) => Err(error),
         }
     }
@@ -226,6 +242,7 @@ fn taken(answer: Result<Response, CloudError>, place: Place<'_>) -> Result<Taken
         (Err(CloudError::ItemChanged), Place::Free) => return Err(CloudError::NameTaken),
         (Err(error), _) => return Err(error),
     };
+    check_done(response.status())?;
     let text = |name: &str| response.headers().get(name).and_then(|value| value.to_str().ok());
     Ok(TakenContent { etag: text("oc-etag").or(text("etag")).and_then(read_etag), sha1: text("x-hash-sha1").map(str::to_ascii_lowercase) })
 }

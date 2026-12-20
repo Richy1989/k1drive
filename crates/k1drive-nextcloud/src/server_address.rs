@@ -8,6 +8,7 @@
 // test: an_address_is_read_as_a_person_types_it
 // test: an_address_a_password_must_not_go_to_is_refused
 
+use k1drive_proxy::http_client::HttpClient;
 use url::{Host, Url};
 
 /// Why an address is not taken.
@@ -61,6 +62,16 @@ impl ServerAddress {
 
     pub fn as_url(&self) -> &Url {
         &self.0
+    }
+
+    /// The client a request to `url`, an address of a server, is sent with. Without encryption a
+    /// server is asked only on this computer, and what goes there goes through no proxy, which
+    /// would read the password.
+    pub(crate) async fn client_for(http: &HttpClient, url: &Url) -> reqwest::Result<reqwest::Client> {
+        match url.scheme() {
+            "https" => http.client_for(url).await,
+            _ => http.direct_client(),
+        }
     }
 
     /// The address of `segments` under the server's root, each escaped.

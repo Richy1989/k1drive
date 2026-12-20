@@ -14,12 +14,12 @@ use crate::mount::backing_directory::BackingDirectory;
 use crate::mount::upload_rules::tests::rules;
 use crate::mount::upload_rules::UploadRules;
 
+mod changes_made_by_hand;
 mod convergence;
 mod cost;
 mod own_marks;
 mod place_change_deaths;
 mod rebuilt_store;
-mod review_musts;
 mod table_rows;
 mod unread_parts;
 

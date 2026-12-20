@@ -428,7 +428,7 @@ pub(crate) enum PathCmd {
         print: bool,
     },
     /// List the versions OneDrive keeps of a file, newest first: the first is its current
-    /// content. The path decides the account; a Google Drive file's are not shown yet
+    /// content. The path decides the account; a Google Drive file's are not shown
     // A revision is what OneDrive, and every text here, calls a version: `version` names a
     // version of an item in the store.
     #[command(name = "versions")]

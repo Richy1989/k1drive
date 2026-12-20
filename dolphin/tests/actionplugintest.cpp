@@ -966,8 +966,7 @@ private Q_SLOTS:
         QTest::addColumn<bool>("daemonWordsShown");
         // False only for NotAllowed: the message is the daemon's own words
         // alone, naming the actual refused path -- not a file name of ours
-        // in front of it, which could be the wrong path in the batch
-        // (review #18).
+        // in front of it, which could be the wrong path in the batch.
         QTest::addColumn<bool>("fileNameShown");
 
         const QString decoy = QStringLiteral("DAEMON-OWN-WORDS");

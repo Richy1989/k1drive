@@ -157,15 +157,15 @@ fn upload_retry_and_destination_reasons_have_their_sentence() {
 #[test]
 fn the_clients_differ_only_in_their_own_controls() {
     let differing: Vec<&str> = REASONS.iter().filter(|entry| said(entry.key, Client::Desktop) != said(entry.key, Client::CommandLine)).map(|entry| entry.key).collect();
-    assert_eq!(differing, ["waiting-for-space", "too-big", "not-granted", "removal-not-confirmed"]);
+    assert_eq!(differing, ["forbidden", "waiting-for-space", "too-big", "not-granted", "removal-not-confirmed"]);
     assert_eq!(said("not-granted", Client::CommandLine), "In a folder shared with you, which K1Drive may not reach yet: allow it with `account consent`.");
     assert_eq!(said("removal-not-confirmed", Client::Desktop), "Removed here, in a folder shared with you: it is still in the owner's OneDrive and waits for your answer.");
-    assert_eq!(said("waiting-for-space", Client::Desktop), "OneDrive is full: free up space in OneDrive, then Refresh.");
+    assert_eq!(said("waiting-for-space", Client::Desktop), "OneDrive is full: free up space in OneDrive, then choose Sync Now.");
     assert_eq!(said("waiting-for-space", Client::CommandLine), "Waiting for space: OneDrive is full.");
     assert_eq!(said("too-big", Client::CommandLine), "Too big for the space left in OneDrive: free up space there, then `sync refresh`.");
     let differing: Vec<&str> =
         REASONS.iter().filter(|entry| said_of_google(entry.key, Client::Desktop) != said_of_google(entry.key, Client::CommandLine)).map(|entry| entry.key).collect();
-    assert_eq!(differing, ["waiting-for-space", "too-big", "not-granted", "removal-not-confirmed"]);
+    assert_eq!(differing, ["forbidden", "waiting-for-space", "too-big", "not-granted", "removal-not-confirmed"]);
 }
 
 /// A Google Drive account's reasons name Google Drive, and the storage that is full is the Google

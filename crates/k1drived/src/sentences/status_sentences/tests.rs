@@ -47,20 +47,20 @@ fn each_trouble_of_a_folder_names_the_folder_and_what_to_do() {
     }
 }
 
-/// A folder a fault took down names the folder, the file the fault was about and what the
-/// user can do; each cause has a sentence of its own.
+/// A folder a fault took down names the folder, the file the fault was about and that it
+/// starts again by itself; each cause has a sentence of its own.
 #[test]
-fn a_take_down_names_the_folder_the_cause_and_what_the_user_can_do() {
+fn a_take_down_names_the_folder_the_cause_and_that_it_starts_again_by_itself() {
     let said = [
         (
             TakeDownCause::UndoFailed { path: PathBuf::from("/home/u/OneDrive/a.txt") },
             "the sync folder /home/u/OneDrive was stopped: a change of /home/u/OneDrive/a.txt could not be recorded and could \
-             not be undone; K1Drive checks the folder and starts it again by itself, and a refresh tries at once",
+             not be undone; K1Drive checks the folder and starts it again by itself",
         ),
         (
             TakeDownCause::BackingFileBehindRow { path: PathBuf::from("/home/u/OneDrive/b.txt") },
             "the sync folder /home/u/OneDrive was stopped: /home/u/OneDrive/b.txt could not be made or cut on disk after the \
-             change was recorded; K1Drive checks the folder and starts it again by itself, and a refresh tries at once",
+             change was recorded; K1Drive checks the folder and starts it again by itself",
         ),
     ];
     for (cause, sentence) in said {

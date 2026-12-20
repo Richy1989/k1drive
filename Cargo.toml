@@ -2,7 +2,7 @@
 resolver = "2"
 members = ["crates/k1drive-dbus", "crates/k1drived", "crates/k1drivectl", "crates/k1drive-cloud", "crates/k1drive-fs", "crates/k1drive-google-drive", "crates/k1drive-logging", "crates/k1drive-onedrive", "crates/k1drive-oauth", "crates/k1drive-proxy", "crates/k1drive-reason", "crates/k1drive-text", "crates/k1drive-tree", "crates/k1drive-window", "tests/write-account"]
 # The test-account harness is built only when asked for (`-p k1drive-write-test`, or
-# `--workspace`): a plain `cargo build --release` builds what ships (safety review m11).
+# `--workspace`): a plain `cargo build --release` builds what ships.
 default-members = ["crates/k1drive-dbus", "crates/k1drived", "crates/k1drivectl", "crates/k1drive-cloud", "crates/k1drive-fs", "crates/k1drive-google-drive", "crates/k1drive-logging", "crates/k1drive-onedrive", "crates/k1drive-oauth", "crates/k1drive-proxy", "crates/k1drive-reason", "crates/k1drive-text", "crates/k1drive-tree", "crates/k1drive-window"]
 
 [workspace.package]

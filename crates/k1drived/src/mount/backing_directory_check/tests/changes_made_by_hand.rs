@@ -21,12 +21,10 @@ fn check_removing_and_moving_nothing_of_cloud(f: &mut Folder) -> Vec<(DiskFindin
     found(&findings)
 }
 
-// ---- Review 1 ----
-
 /// `mv top.txt secret/ ; chmod 000 secret`. The row of the user's own file goes; the
 /// file is a new item at the next start that can read.
 #[test]
-fn review_1_m1_a_a_file_of_the_users_own_moved_into_a_directory_that_cannot_be_read() {
+fn a_file_of_the_users_own_moved_into_a_directory_that_cannot_be_read() {
     if is_root() {
         return;
     }
@@ -43,9 +41,9 @@ fn review_1_m1_a_a_file_of_the_users_own_moved_into_a_directory_that_cannot_be_r
 }
 
 /// An edited, unsent file of the cloud and a directory with a clean copy in it, moved
-/// into a directory that cannot be read. Two removals were to be sent; none is.
+/// into a directory that cannot be read. No removal is sent for either.
 #[test]
-fn review_1_m1_b_items_of_cloud_moved_into_a_directory_that_cannot_be_read() {
+fn items_of_cloud_moved_into_a_directory_that_cannot_be_read() {
     if is_root() {
         return;
     }
@@ -77,7 +75,7 @@ fn review_1_m1_b_items_of_cloud_moved_into_a_directory_that_cannot_be_read() {
 
 /// `mv docs docs2 ; chmod 000 docs2`.
 #[test]
-fn review_1_m1_c_a_directory_of_cloud_renamed_and_made_unreadable() {
+fn a_directory_of_cloud_renamed_and_made_unreadable() {
     if is_root() {
         return;
     }
@@ -93,7 +91,7 @@ fn review_1_m1_c_a_directory_of_cloud_renamed_and_made_unreadable() {
 /// A file of the cloud that is not downloaded, in a directory of the user's own that
 /// is renamed by hand.
 #[test]
-fn review_1_m2_a_a_directory_of_the_users_own_renamed_with_a_file_of_cloud_not_on_disk_in_it() {
+fn a_directory_of_the_users_own_renamed_with_a_file_of_cloud_not_on_disk_in_it() {
     let mut f = folder_of_each();
     f.own_directory("new");
     f.move_through_the_mount("docs/remote.bin", "new/remote.bin");
@@ -108,7 +106,7 @@ fn review_1_m2_a_a_directory_of_the_users_own_renamed_with_a_file_of_cloud_not_o
 /// A file saved at the name of a directory of the cloud that has nothing on disk: the
 /// whole tree was removed in the cloud.
 #[test]
-fn review_1_m2_b_a_file_at_the_name_of_a_directory_of_cloud_that_has_none_on_disk() {
+fn a_file_at_the_name_of_a_directory_of_cloud_that_has_none_on_disk() {
     let mut f = folder();
     let notes = f.make_row("Notes", ItemKind::Directory, None);
     f.agree(notes, "N");
@@ -128,7 +126,7 @@ fn review_1_m2_b_a_file_at_the_name_of_a_directory_of_cloud_that_has_none_on_dis
 
 /// `mkdir report` where `report` is a file that is not downloaded.
 #[test]
-fn review_1_m2_c_a_directory_made_at_the_name_of_a_file_that_is_not_downloaded() {
+fn a_directory_made_at_the_name_of_a_file_that_is_not_downloaded() {
     let mut f = folder();
     let report = f.not_downloaded("report", 9, "R");
     f.make_directory("report");
@@ -139,7 +137,7 @@ fn review_1_m2_c_a_directory_made_at_the_name_of_a_file_that_is_not_downloaded()
 
 /// One item id in two drives, nothing touched by hand.
 #[test]
-fn review_1_m3_one_item_id_in_two_drives_with_nothing_touched() {
+fn one_item_id_in_two_drives_with_nothing_touched() {
     for is_first_on_disk in [false, true] {
         let mut f = folder();
         f.directory_of_drive("shared", "d2", "S");
@@ -154,7 +152,7 @@ fn review_1_m3_one_item_id_in_two_drives_with_nothing_touched() {
 
 /// A copy bound by its mark in a rebuilt store, gone before a listing agreed on it.
 #[test]
-fn review_1_m4_a_copy_bound_by_its_mark_that_is_gone_before_the_plan_compared_it() {
+fn a_copy_bound_by_its_mark_that_is_gone_before_the_plan_compared_it() {
     let mut f = folder();
     f.write("lost.txt", b"lost");
     f.mark_copy("lost.txt", "Z");
@@ -166,12 +164,10 @@ fn review_1_m4_a_copy_bound_by_its_mark_that_is_gone_before_the_plan_compared_it
     assert_eq!((row.local.clone(), row.cloud_item.clone(), row.unsent_since), (None, Some(reference("d1", "Z")), None));
 }
 
-// ---- Review 2 ----
-
 /// One item id in two drives; one twin is saved by an editor that renames a new file
-/// over it. Its removal was sent.
+/// over it. It is the same item, with its content changed.
 #[test]
-fn review_2_m1_a_twin_saved_by_rename() {
+fn a_twin_saved_by_rename() {
     for marks_alone_taken_off in [false, true] {
         let mut f = folder();
         f.directory_of_drive("shared", "d2", "S");
@@ -195,9 +191,9 @@ fn review_2_m1_a_twin_saved_by_rename() {
 }
 
 /// The whole copy of d1!X comes to be in the root while the folder shows no row of it;
-/// d2!X, which is not downloaded, was moved to it and had its content replaced.
+/// d2!X, which is not downloaded, stays where it is and as it is.
 #[test]
-fn review_2_m2_a_marked_file_is_never_taken_as_the_other_drives_item() {
+fn a_marked_file_is_never_taken_as_the_other_drives_item() {
     for has_unshown_row in [false, true] {
         let mut f = folder();
         f.directory_of_drive("shared", "d2", "S");
@@ -216,9 +212,9 @@ fn review_2_m2_a_marked_file_is_never_taken_as_the_other_drives_item() {
 }
 
 /// `cp -a docs docs-copy` without a.txt; `cp -a docs/a.txt a-copy.txt`; `chmod 000 docs`.
-/// The item, which nobody touched, was moved to the copy.
+/// The item, which nobody touched, is not moved to a copy.
 #[test]
-fn review_2_m3_an_untouched_item_in_a_directory_that_cannot_be_read_and_copies_of_it() {
+fn an_untouched_item_in_a_directory_that_cannot_be_read_and_copies_of_it() {
     if is_root() {
         return;
     }
@@ -240,12 +236,10 @@ fn review_2_m3_an_untouched_item_in_a_directory_that_cannot_be_read_and_copies_o
     f.assert_settled();
 }
 
-// ---- Review 3 ----
-
 /// A file saved by rename gets the id of its item as its mark; trashed and restored, it
-/// had no row, was not shown and was never sent.
+/// is shown, and sent as a new file.
 #[test]
-fn review_3_m1_a_file_the_check_marked_trashed_and_restored() {
+fn a_file_the_check_marked_trashed_and_restored() {
     let mut f = folder_of_each();
     let trash = tempfile::tempdir_in(f.disk("").parent().unwrap()).unwrap();
     f.write("docs/a.txt", b"saved by rename");
@@ -272,7 +266,7 @@ fn review_3_m1_a_file_the_check_marked_trashed_and_restored() {
 
 /// `ln docs/a.txt a-link.txt`, start after start, and then `mv docs/a.txt docs/b.txt`.
 #[test]
-fn review_3_m2_a_hard_link_and_then_a_rename() {
+fn a_hard_link_and_then_a_rename() {
     let mut f = folder_of_each();
     let a = f.id("docs/a.txt");
     f.link("docs/a.txt", "a-link.txt");
@@ -289,9 +283,9 @@ fn review_3_m2_a_hard_link_and_then_a_rename() {
 }
 
 /// Both in one stop: `ln docs/a.txt a-link.txt ; mv docs/a.txt docs/b.txt`. The item
-/// was moved to the link.
+/// is not moved to the link.
 #[test]
-fn review_3_m2_a_hard_link_and_a_rename_in_one_stop() {
+fn a_hard_link_and_a_rename_in_one_stop() {
     let mut f = folder_of_each();
     let a = f.id("docs/a.txt");
     f.link("docs/a.txt", "a-link.txt");
@@ -304,7 +298,7 @@ fn review_3_m2_a_hard_link_and_a_rename_in_one_stop() {
 /// Two items made one file (`ln -f docs/a.txt docs/b.txt`), which a check that followed
 /// the marks would have read as one id and then the other at each start.
 #[test]
-fn review_3_m2_two_items_on_one_file() {
+fn two_items_on_one_file() {
     let mut f = folder_of_each();
     let b = f.copy("docs/b.txt", b"bbb", "B");
     fs::remove_file(f.disk("docs/b.txt")).unwrap();
@@ -329,10 +323,10 @@ fn review_3_m2_two_items_on_one_file() {
     f.assert_settled();
 }
 
-/// `cp -a p/a.txt a-copy.txt ; mv x/q q2 ; mv p q2/p`. The item was moved to the copy,
-/// out of its directory.
+/// `cp -a p/a.txt a-copy.txt ; mv x/q q2 ; mv p q2/p`. The item is not moved
+/// to the copy, out of its directory.
 #[test]
-fn review_3_m3_an_item_in_a_moved_directory_and_a_copy_of_it_nearer_the_root() {
+fn an_item_in_a_moved_directory_and_a_copy_of_it_nearer_the_root() {
     let mut f = folder();
     let p = f.cloud_directory("p", "P");
     let a = f.copy("p/a.txt", b"aaa", "A");
@@ -354,10 +348,10 @@ fn review_3_m3_an_item_in_a_moved_directory_and_a_copy_of_it_nearer_the_root() {
     f.assert_settled();
 }
 
-/// `mv docs old ; mkdir docs ; mv old docs/old ; echo new > docs/new.txt`. Everything in
-/// docs was left for good, said as "may be unread".
+/// `mv docs old ; mkdir docs ; mv old docs/old ; echo new > docs/new.txt`. The new
+/// docs is the item, and nothing in it is left as unread.
 #[test]
-fn review_3_m4_a_directory_of_cloud_put_into_a_new_directory_of_its_own_name() {
+fn a_directory_of_cloud_put_into_a_new_directory_of_its_own_name() {
     let mut f = folder_of_each();
     let docs = f.id("docs");
     f.rename("docs", "old");

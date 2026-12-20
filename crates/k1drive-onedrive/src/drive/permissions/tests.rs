@@ -7,9 +7,9 @@ use super::*;
 #[test]
 fn each_permission_gives_its_roles_and_the_people_it_names() {
     let sent = json!({"roles": ["write"], "link": {"scope": "anonymous", "type": "edit"},
-        "grantedToIdentitiesV2": [{"siteUser": {"displayName": "K", "email": "kartasdrive@outlook.com", "id": "122"}}],
-        "grantedToIdentities": [{"user": {"displayName": "K", "email": "kartasdrive@outlook.com", "id": "122"}}]});
-    assert_eq!(permission_of(&sent), Permission { roles: vec!["write".into()], addresses: vec!["kartasdrive@outlook.com".into()], names: vec!["K".into()] }, "named twice, kept once");
+        "grantedToIdentitiesV2": [{"siteUser": {"displayName": "K", "email": "person@outlook.com", "id": "122"}}],
+        "grantedToIdentities": [{"user": {"displayName": "K", "email": "person@outlook.com", "id": "122"}}]});
+    assert_eq!(permission_of(&sent), Permission { roles: vec!["write".into()], addresses: vec!["person@outlook.com".into()], names: vec!["K".into()] }, "named twice, kept once");
     let owner = json!({"roles": ["owner"], "grantedToV2": {"siteUser": {"email": "owner@outlook.com", "displayName": "Owner"}}, "grantedTo": {"user": {"email": "owner@outlook.com"}}});
     assert_eq!((permission_of(&owner).addresses, permission_of(&owner).names), (vec!["owner@outlook.com".to_owned()], vec!["Owner".to_owned()]));
     let anyone = json!({"roles": ["read"], "link": {"scope": "anonymous", "type": "view"}});

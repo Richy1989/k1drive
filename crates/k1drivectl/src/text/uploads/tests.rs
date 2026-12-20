@@ -48,7 +48,7 @@ fn not_uploaded_says_a_refresh_tries_again_what_onedrive_did_not_allow() {
     let text = not_uploaded_text(&summary, &[], "k1drivectl", CloudService::OneDrive);
     assert_eq!(
         text,
-        "Needs you: one action fixes them all:\n  2: OneDrive does not allow this change, for example in a folder shared with you to view only: a refresh tries it again.\n"
+        "Needs you: one action fixes them all:\n  2: OneDrive does not allow this change, for example in a folder shared with you to view only: `sync refresh` tries it again.\n"
     );
     assert!(!text.to_lowercase().contains("sign in"), "{text}");
 }

@@ -41,8 +41,7 @@ impl ForService for FolderTrouble {
             }
             FolderTrouble::TakenDown { path, cause } => write!(
                 f,
-                "the sync folder {} was stopped: {cause}; K1Drive checks the folder and starts it again by itself, and a \
-                 refresh tries at once",
+                "the sync folder {} was stopped: {cause}; K1Drive checks the folder and starts it again by itself",
                 path.display()
             ),
         }

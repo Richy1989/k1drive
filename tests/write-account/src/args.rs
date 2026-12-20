@@ -22,7 +22,7 @@ use crate::harness::{Options, GRAPH};
 /// With --service google-drive it checks Google Drive's test account in the same way: the drive
 /// is --google-test-drive, the id of its My Drive root; every write stays in the run's own folder
 /// under k1drive-write-test in My Drive, which the run deletes at the end. The run signs in by
-/// itself the first time. See docs/design/google-drive.md §9.4.
+/// itself the first time. See docs/developing.md, "Google Drive's test account".
 #[derive(Debug, Parser)]
 #[command(name = "k1drive-write-test")]
 pub struct Args {

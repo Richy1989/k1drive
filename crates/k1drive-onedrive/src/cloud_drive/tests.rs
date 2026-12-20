@@ -427,7 +427,7 @@ async fn a_folders_feed_is_its_delta_with_the_shortcuts_header() {
 async fn an_items_access_is_what_the_permissions_naming_the_person_allow() {
     let server = MockServer::start().await;
     Mock::given(method("GET")).and(path("/me"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "displayName": "K", "userPrincipalName": "KartasDrive@outlook.com" })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "displayName": "K", "userPrincipalName": "Person@outlook.com" })))
         .mount(&server).await;
     let entries = |roles: &str, email: Option<&str>| match email {
         Some(email) => json!({ "roles": [roles], "grantedToIdentitiesV2": [{ "siteUser": { "email": email } }] }),
@@ -435,8 +435,8 @@ async fn an_items_access_is_what_the_permissions_naming_the_person_allow() {
     };
     let owner = json!({ "roles": ["owner"], "grantedToV2": { "siteUser": { "email": "owner@outlook.com", "displayName": "Owner" } } });
     for (item, permissions, access) in [
-        ("W", vec![entries("write", Some("kartasdrive@outlook.com")), owner.clone()], ItemAccess::Write),
-        ("R", vec![entries("read", Some("kartasdrive@outlook.com")), owner.clone()], ItemAccess::Read),
+        ("W", vec![entries("write", Some("person@outlook.com")), owner.clone()], ItemAccess::Write),
+        ("R", vec![entries("read", Some("person@outlook.com")), owner.clone()], ItemAccess::Read),
         ("U", vec![entries("read", None), owner.clone()], ItemAccess::Unknown),
     ] {
         Mock::given(method("GET")).and(path(format!("/drives/b!D1/items/{item}/permissions")))

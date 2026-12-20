@@ -53,9 +53,23 @@ pub struct LeftOut {
     pub with_all_below: Arc<HashSet<CloudItemId>>,
 }
 
+/// What the server says of its own state, beside what it said when the rows were first listed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServerState {
+    /// It is the one the rows are of.
+    Same,
+    /// The server was put back to an older state since.
+    Another,
+    /// It said one before, and does not now.
+    NotSaid,
+}
+
 /// The folder's store, as it was last written. Every answer is of one moment.
 #[async_trait]
 pub trait KnownFolders: Send + Sync {
+    /// Compares the mark the server gives its state with the one the rows are of; the first is kept.
+    /// Asked before anything is compared with the rows or told of the drive.
+    async fn compare_server_state(&self, mark: Option<&str>) -> Result<ServerState, CloudError>;
     /// The root; `None` before a listing named it.
     async fn find_root(&self) -> Result<Option<KnownRoot>, CloudError>;
     /// At most `limit` of the folders to be listed, but for the root and those `left_out`.

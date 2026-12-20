@@ -90,6 +90,7 @@ mod pinned_items;
 /// The changes of the backing directory's names the daemon is about to make, on record.
 mod place_change_records;
 /// What a step of the sync plan writes into the rows once it is done.
+mod server_state;
 mod step_commit;
 /// A full listing that was asked for and has not begun.
 mod full_listing_request;

@@ -170,6 +170,7 @@ async fn cancellable<T>(cancel: &CancellationToken, request: impl std::future::F
 fn describe_cloud_error(error: CloudError) -> CycleError {
     match error {
         CloudError::SignedOut => CycleError::SignedOut,
+        CloudError::ServerRestored => CycleError::ServerRestored,
         other => CycleError::Offline(other.to_string()),
     }
 }

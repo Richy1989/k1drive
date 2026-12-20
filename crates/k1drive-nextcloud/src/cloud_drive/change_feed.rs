@@ -25,6 +25,10 @@
 //! A folder the server refuses to list (403) is left as it was last known, with all below it, and
 //! asked for again at every read; the rest goes on. A full listing says it is unread.
 //!
+//! **A server put back from a backup** lacks files nobody deleted. It says another data fingerprint
+//! then, which is read with the root: at the beginning of every read, a full listing too, and before
+//! anything is said to be gone. The read fails, and no row is written.
+//!
 //! **State owned:** where the read under way stands: what it listed in this pass, what it missed,
 //! what was refused. All of it can be lost: without it the read begins again from what the store
 //! keeps. A request that fails loses it.
@@ -56,17 +60,20 @@
 // test: a_folder_moved_with_its_old_tag_is_listed_where_it_is
 // test: many_items_gone_at_once_are_each_looked_for
 // test: a_root_of_another_id_fails_the_read
+// test: a_server_put_back_from_a_backup_fails_every_read
+// test: a_server_put_back_while_it_is_read_makes_nothing_gone
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Weak};
 
 use futures_util::{StreamExt, TryStreamExt};
 use k1drive_cloud::{
-    ChangeCursor, ChangeFeedFrom, ChangePage, ChangePageEnd, CloudChange, CloudError, CloudItemId, CloudItemKind, CloudItemState, DriveId, ItemTag, KnownChild, KnownFolder, KnownFolders, LeftOut, Placement,
+    ChangeCursor, ChangeFeedFrom, ChangePage, ChangePageEnd, CloudChange, CloudError, CloudItemId, CloudItemKind, CloudItemState, DriveId, ItemTag, KnownChild, KnownFolder, KnownFolders, LeftOut, Placement, ServerState,
 };
 use tokio::sync::Mutex;
 
 use super::item_state::to_item_state;
+use crate::webdav::multistatus::DavEntry;
 use crate::webdav::{FolderListing, WebDavClient};
 
 /// How many folders a page lists, and how many of them at once.
@@ -278,6 +285,21 @@ fn root_not_read(error: CloudError) -> CloudError {
     }
 }
 
+fn no_folder() -> CloudError {
+    CloudError::Failed("there is no folder to compare the drive with".into())
+}
+
+/// The root as it is now, of a server in the state the rows are of: one that was put back from a
+/// backup fails the read.
+async fn read_root(client: &WebDavClient, known: &dyn KnownFolders) -> Result<DavEntry, CloudError> {
+    let root = client.read_entry("").await.map_err(root_not_read)?;
+    match known.compare_server_state(root.data_fingerprint.as_deref()).await? {
+        ServerState::Same => Ok(root),
+        ServerState::Another => Err(CloudError::ServerRestored),
+        ServerState::NotSaid => Err(CloudError::Transient("Nextcloud does not say any more whether it was restored from a backup".into())),
+    }
+}
+
 /// What a read needs: the server, the rows and the drive.
 struct Reader<'a> {
     client: &'a WebDavClient,
@@ -290,7 +312,7 @@ impl Reader<'_> {
     async fn read_page(&self, reading: &mut Reading) -> Result<Found, CloudError> {
         if reading.root_tag.is_none() {
             let root = self.known.find_root().await?.ok_or(CloudError::ChangeFeedExpired)?;
-            let entry = self.client.read_entry("").await.map_err(root_not_read)?;
+            let entry = read_root(self.client, &*self.known).await?;
             if entry.id != root.item_id.as_str() {
                 return Err(CloudError::Failed("the root of the Nextcloud drive is another folder than it was: nothing is compared with it".into()));
             }
@@ -340,7 +362,7 @@ impl Reader<'_> {
     /// After a pass, the root read again: the read's end, or another pass.
     async fn end_pass(&self, reading: &mut Reading) -> Result<Found, CloudError> {
         let is_at_rest = reading.is_root_fresh || {
-            let root = self.client.read_entry("").await.map_err(root_not_read)?;
+            let root = read_root(self.client, &*self.known).await?;
             reading.root_tag.as_ref() == Some(&root.etag)
         };
         // One below a folder that was refused or is missing is not looked for.
@@ -423,7 +445,8 @@ impl ChangeFeed {
         let reading = kept.take();
         let (mut reading, found) = match from {
             ChangeFeedFrom::Beginning => {
-                let root = to_item_state(&client.read_entry("").await.map_err(root_not_read)?, drive, None, "");
+                let known = self.known().ok_or_else(no_folder)?;
+                let root = to_item_state(&read_root(client, &*known).await?, drive, None, "");
                 (Reading::begin(true), Found { changes: vec![CloudChange::Root(root)], is_end: false })
             }
             ChangeFeedFrom::Cursor(cursor) => {
@@ -431,7 +454,7 @@ impl ChangeFeed {
                 if !is_full && !cursor.as_str().starts_with(CHANGES) {
                     return Err(CloudError::ChangeFeedExpired);
                 }
-                let known = self.known().ok_or_else(|| CloudError::Failed("there is no folder to compare the drive with".into()))?;
+                let known = self.known().ok_or_else(no_folder)?;
                 let mut reading = reading.filter(|reading| reading.awaited == *cursor).unwrap_or_else(|| Reading::begin(is_full));
                 let found = Reader { client, known, drive }.read_page(&mut reading).await?;
                 (reading, found)

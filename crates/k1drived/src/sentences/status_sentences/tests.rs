@@ -83,6 +83,11 @@ fn each_failure_of_a_cycle_says_what_happened() {
             CycleError::DriveTaken("Home".into()),
             "this account is signed in to the Microsoft account already connected as 'Home'; sign it out, or remove one of the two",
         ),
+        (
+            CycleError::ServerRestored,
+            "the OneDrive server was restored from a backup: files may be missing or older there. Nothing was changed in this \
+             folder, and changes on the server are not taken over",
+        ),
         (CycleError::Offline("timed out".into()), "cannot reach OneDrive (timed out); trying again"),
         (CycleError::Store("the tree store: disk I/O error".into()), "the tree store: disk I/O error"),
         (CycleError::Apply("a name repeats".into()), "the folder could not be brought up to date: a name repeats"),

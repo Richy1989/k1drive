@@ -577,3 +577,41 @@ async fn a_large_drive_is_measured() {
         println!("{what}: {took:?}, {} requests, {pages} pages, {changes} changes, {largest} in the largest page; memory {} MiB, {before} before", fake.requests().await.len(), memory());
     }
 }
+
+#[tokio::test]
+async fn a_server_put_back_from_a_backup_fails_every_read() {
+    let fake = FakeNextcloud::start().await;
+    fake.change(|files| files.file("a.txt", "a"));
+    let mut reader = Reader::of(&fake).await;
+    fake.change(|files| {
+        files.remove("a.txt");
+        files.say_restored("after the backup");
+    });
+    for _ in 0..2 {
+        assert_eq!(reader.read().await.unwrap_err(), CloudError::ServerRestored);
+        reader.start_again();
+    }
+    reader.cursor = None;
+    assert_eq!(reader.read().await.unwrap_err(), CloudError::ServerRestored, "a full listing too");
+}
+
+#[tokio::test]
+async fn a_server_put_back_while_it_is_read_makes_nothing_gone() {
+    let fake = FakeNextcloud::start().await;
+    fake.change(|files| {
+        files.folder("d");
+        files.file("d/a.txt", "a");
+    });
+    let mut reader = Reader::of(&fake).await;
+    fake.change(|files| files.file("d/b.txt", "b"));
+    let mut is_restored = false;
+    fake.on_request(move |files, method, path| {
+        if method == "PROPFIND" && path == "d" && !std::mem::replace(&mut is_restored, true) {
+            files.remove("d/a.txt");
+            files.say_restored("after the backup");
+        }
+    });
+    assert_eq!(reader.read().await.unwrap_err(), CloudError::ServerRestored);
+    let rows = reader.store.call(|store| store.item_store().list_items()).await.unwrap();
+    assert!(rows.iter().any(|row| row.cloud.as_ref().and_then(|cloud| cloud.place.as_ref()).is_some_and(|place| place.name == "a.txt")), "it is not gone");
+}

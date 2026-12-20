@@ -18,6 +18,9 @@ pub(crate) enum CycleError {
     /// (`docs/design/accounts.md` §6.1); that account's label. Two folders of one drive would
     /// download everything twice.
     DriveTaken(String),
+    /// The server was put back from a backup since the folder was listed: nothing of the older state
+    /// is taken over.
+    ServerRestored,
     /// The cloud cannot be reached: what the request ran into.
     Offline(String),
     /// A failure of the tree store, in its own words ("the tree store: …"), that ends
@@ -33,7 +36,7 @@ impl CycleError {
     pub(crate) fn blocking(&self) -> bool {
         matches!(
             self,
-            CycleError::SignedOut | CycleError::OtherAccount(_) | CycleError::DriveTaken(_) | CycleError::Store(_)
+            CycleError::SignedOut | CycleError::OtherAccount(_) | CycleError::DriveTaken(_) | CycleError::ServerRestored | CycleError::Store(_)
         )
     }
 

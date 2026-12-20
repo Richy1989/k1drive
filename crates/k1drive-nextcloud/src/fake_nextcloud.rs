@@ -363,12 +363,12 @@ impl Files {
         };
         format!(
             "<d:response><d:href>{href}</d:href><d:propstat><d:prop>{kind}<d:getetag>&quot;{}&quot;</d:getetag><d:getlastmodified>{}</d:getlastmodified>\
-             <oc:fileid>{}</oc:fileid><oc:checksums><oc:checksum>{}</oc:checksum></oc:checksums><oc:data-fingerprint>{}</oc:data-fingerprint></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>",
+             <oc:fileid>{}</oc:fileid><oc:checksums><oc:checksum>{}</oc:checksum></oc:checksums>{}</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>",
             item.etag,
             httpdate(item.mtime),
             item.id,
             item.sha1.as_ref().map(|sha1| format!("SHA1:{sha1}")).unwrap_or_default(),
-            self.data_fingerprint
+            if path.is_empty() { format!("<oc:data-fingerprint>{}</oc:data-fingerprint>", self.data_fingerprint) } else { String::new() }
         )
     }
 

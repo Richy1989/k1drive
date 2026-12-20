@@ -345,20 +345,46 @@ async fn a_full_listing_asked_for_finds_what_no_tag_told() {
     assert_eq!(dead.rows(), dead.drive());
 }
 
-/// The older state is no change somebody made: nothing here is taken for deleted.
+/// The older state is no change somebody made: nothing here is taken for deleted, by a listing of
+/// changes or a full one, over restarts too. Once the server is at its state again, the folder goes on.
 #[tokio::test]
-#[ignore = "not built yet: the data fingerprint is not read"]
 async fn a_server_put_back_from_a_backup_takes_nothing_away() {
-    let dead = Dead::listed().await;
+    for is_full in [false, true] {
+        let dead = Dead::listed().await;
+        let (known, unsent) = (dead.rows(), dead.unsent());
+        dead.fake.change(|files| {
+            files.remove("a/sub");
+            files.file("b/h.txt", "older");
+            files.say_restored("after the backup");
+        });
+        if is_full {
+            dead.write(|store| store.item_store().request_full_listing(FullListingCause::BoundByMarkAtStart));
+        }
+        for _ in 0..3 {
+            let error = dead.live().await.unwrap_err();
+            assert_eq!(error, CycleError::ServerRestored, "it is said, over a restart too");
+            assert!(error.blocking());
+            assert_eq!((dead.rows(), dead.unsent()), (known.clone(), unsent.clone()));
+        }
+        dead.fake.change(|files| files.say_restored(""));
+        dead.live().await.unwrap();
+        assert_eq!(dead.rows(), dead.drive());
+    }
+}
+
+/// So too where the first listing was cut short.
+#[tokio::test]
+async fn a_server_put_back_before_the_first_listing_ended_takes_nothing_away() {
+    let dead = Dead::unlisted().await;
+    assert!(dead.live_until_request(6).await);
     let known = dead.rows();
+    assert!(!known.is_empty());
     dead.fake.change(|files| {
-        files.remove("a/sub");
+        files.remove("a");
         files.say_restored("after the backup");
     });
-    for _ in 0..2 {
-        assert!(dead.live().await.is_err(), "it is said, over a restart too");
-        assert_eq!(dead.rows(), known);
-    }
+    assert_eq!(dead.live().await.unwrap_err(), CycleError::ServerRestored);
+    assert_eq!(dead.rows(), known);
 }
 
 #[tokio::test]

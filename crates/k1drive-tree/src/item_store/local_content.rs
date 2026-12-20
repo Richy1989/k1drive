@@ -27,10 +27,12 @@
 // test: a_landing_of_content_the_row_no_longer_has_writes_nothing
 // test: a_copy_is_freed_in_the_row_only_while_its_content_is_the_synced_one
 // test: a_copy_that_was_changed_since_it_was_asked_about_is_not_freed
+// test: no_copy_is_freed_while_the_server_is_at_another_state
 use rusqlite::Connection;
 
 use super::item_row::{find_item, set_content_presence, write_item};
 use super::place_change_records::{forget_place_change_record, forget_place_change_record_when_written};
+use super::server_state::is_server_restored;
 use super::step_commit::commit_show_item;
 use super::{apply_change, make, refuse, ItemStore, PlaceChangeRecordId, StepCommitOutcome};
 use crate::model::{ContentPresence, ContentVersion, Item, ItemKind, ItemPlace, LocalItemId, LocalVersionChange};
@@ -162,7 +164,7 @@ impl ItemStore<'_> {
 
     /// The copy of the file `item` is to go from the backing directory: the row says
     /// `NotOnDisk` when the item's local content is `content` and is the synced one, and
-    /// no writer holds it; otherwise nothing is written
+    /// no writer holds it, and the server was not put back from a backup; otherwise nothing is written
     /// ([`StepCommitOutcome::RowsChanged`]). Of a copy the row already says is not on disk
     /// it is written again. Written before the file goes
     /// (`docs/design/mount.md` §6: the row says `NotOnDisk` first, then the file goes).
@@ -172,10 +174,11 @@ impl ItemStore<'_> {
     pub fn commit_freed_content(&mut self, item: LocalItemId, content: &ContentVersion) -> Result<StepCommitOutcome, TreeError> {
         self.write(|tx| {
             let is_clean = find_shown_file(tx, item)?.is_some_and(|(row, local_content)| local_content == *content && row.synced_content.as_ref() == Some(content) && row.content_before_write.is_none());
-            if is_clean {
+            let is_freed = is_clean && !is_server_restored(tx)?;
+            if is_freed {
                 set_content_presence(tx, item, ContentPresence::NotOnDisk)?;
             }
-            Ok(outcome_of(is_clean))
+            Ok(outcome_of(is_freed))
         })
     }
 

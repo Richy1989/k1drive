@@ -19,13 +19,14 @@ fn the_entries_of_an_answer_are_read_with_their_properties() {
     assert_eq!(
         entries,
         [
-            DavEntry { path: "/nc/remote.php/dav/files/me/My Files".into(), id: "7".into(), etag: "e1".into(), mtime: 784_111_777, kind: DavKind::Folder { is_encrypted: false } },
+            DavEntry { path: "/nc/remote.php/dav/files/me/My Files".into(), id: "7".into(), etag: "e1".into(), mtime: 784_111_777, kind: DavKind::Folder { is_encrypted: false }, data_fingerprint: None },
             DavEntry {
                 path: "/nc/remote.php/dav/files/me/My Files/ü 100%.txt".into(),
                 id: "8".into(),
                 etag: "e2".into(),
                 mtime: 784_111_777,
                 kind: DavKind::File { size: 3, mime: Some("text/plain".into()), sha1: Some("a9993e364706816aba3e25717850c26c9cd0d89d".into()) },
+                data_fingerprint: None,
             },
         ]
     );
@@ -57,4 +58,17 @@ fn a_tag_is_read_without_its_quotes_and_marks() {
         assert_eq!(read_etag(text).as_deref(), Some("abc"), "{text}");
     }
     assert_eq!(read_etag("\"\""), None);
+}
+
+#[test]
+fn an_empty_fingerprint_is_told_from_none() {
+    let read = |property: &str| {
+        let answer = format!(
+            r#"<d:multistatus {NAMESPACES}><d:response><d:href>/r/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype><d:getetag>"e"</d:getetag><oc:fileid>1</oc:fileid>{property}</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>"#
+        );
+        read_multistatus(&answer, &base()).unwrap().remove(0).data_fingerprint
+    };
+    assert_eq!(read(""), None);
+    assert_eq!(read("<oc:data-fingerprint/>").as_deref(), Some(""));
+    assert_eq!(read("<oc:data-fingerprint>abc</oc:data-fingerprint>").as_deref(), Some("abc"));
 }

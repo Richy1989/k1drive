@@ -43,6 +43,12 @@ pub(crate) const LAST_UNSENT_SINCE: &str = "last_unsent_since";
 /// (`item_store::full_listing_request`, which alone reads and writes it).
 pub(crate) const FULL_LISTING_REQUESTED: &str = "full_listing_requested";
 
+/// The mark of the state of the server the rows are of; may be empty. Read and written, as the key
+/// after it, by `item_store::server_state` alone.
+pub(crate) const SERVER_MARK: &str = "server_mark";
+/// Set while the server says another mark.
+pub(crate) const SERVER_RESTORED: &str = "server_restored";
+
 /// How the cloud of the tree tells names of one directory apart: what every name the store
 /// folds is folded by ([`crate::FoldedName`]). Written by the daemon from its service at
 /// every start of the folder's sync, before the mount writes a row; the same each time, a

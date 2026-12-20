@@ -70,7 +70,7 @@ pub(crate) fn decide_refusal(error: &CloudError) -> RefusedRequest {
         CloudError::SignedOut => RefusedRequest::Settled(StepRefusal::SignedOut),
         CloudError::Transient(detail) => RefusedRequest::AnswerLost { detail: remove_addresses(detail) },
         CloudError::Failed(detail) => RefusedRequest::Settled(StepRefusal::Transient { detail: remove_addresses(detail) }),
-        CloudError::ChangeFeedExpired | CloudError::Unsupported => RefusedRequest::Settled(StepRefusal::Transient { detail: error.to_string() }),
+        CloudError::ChangeFeedExpired | CloudError::ServerRestored | CloudError::Unsupported => RefusedRequest::Settled(StepRefusal::Transient { detail: error.to_string() }),
         CloudError::UploadPartNotRead(why) => RefusedRequest::ContentNotRead(*why),
     }
 }

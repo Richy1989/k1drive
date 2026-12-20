@@ -54,7 +54,7 @@ pub use content_read::{ByteRange, ContentHasher, ContentRead};
 pub use drive_account::{AccountKind, CloudIdentity, Quota, QuotaState};
 pub use item_extras::{FileRevision, PushChannel, PushHeard, RevisionId, Thumbnail, ThumbnailSize};
 pub use item_write::{ItemMove, UploadPartAnswer, UploadProgress, UploadSession, UploadTarget, WriteGuard, WriteKind, WritePrecondition};
-pub use known_folders::{KnownChild, KnownFolder, KnownFolders, KnownRoot, LeftOut};
+pub use known_folders::{KnownChild, KnownFolder, KnownFolders, KnownRoot, LeftOut, ServerState};
 pub use name_refusal::NameRefusal;
 pub use upload_part::{ContentNotRead, UploadContent, UploadPart};
 

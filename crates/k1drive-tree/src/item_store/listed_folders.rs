@@ -36,10 +36,11 @@
 use std::collections::HashMap;
 
 use async_trait::async_trait;
-use k1drive_cloud::{CloudError, KnownChild, KnownFolder, KnownFolders, KnownRoot, LeftOut};
+use k1drive_cloud::{CloudError, KnownChild, KnownFolder, KnownFolders, KnownRoot, LeftOut, ServerState};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use super::cloud_versions::ListingUnderWay;
+use super::server_state::compare_server_state;
 use super::item_row::{find_bound_item, find_item, list_below_in_cloud, list_in_cloud};
 use crate::model::{CloudItemId, CloudItemReference, DriveId, Item, ItemKind, ItemTag, LocalItemId};
 use crate::{meta, name_in_cloud, Store, TreeError};
@@ -204,6 +205,11 @@ impl RowsOfStore {
 
 #[async_trait]
 impl KnownFolders for RowsOfStore {
+    async fn compare_server_state(&self, mark: Option<&str>) -> Result<ServerState, CloudError> {
+        let mark = mark.map(str::to_owned);
+        self.0.call(move |store| compare_server_state(&store.conn, mark.as_deref())).await.map_err(|error| CloudError::Failed(error.to_string()))
+    }
+
     async fn find_root(&self) -> Result<Option<KnownRoot>, CloudError> {
         self.read(|conn| {
             let root = find_item(conn, LocalItemId::ROOT)?.and_then(|root| root.cloud_item);

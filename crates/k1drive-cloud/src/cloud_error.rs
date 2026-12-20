@@ -59,6 +59,10 @@ pub enum CloudError {
     /// beginning.
     #[error("the change feed has expired and the drive must be listed again")]
     ChangeFeedExpired,
+    /// The server was put back from a backup since the drive was listed: what it lacks was not
+    /// deleted, and nothing is taken over from it.
+    #[error("the server was restored from a backup")]
+    ServerRestored,
     /// The service has no such operation (an optional one of `CloudDrive`).
     #[error("the service offers no such operation")]
     Unsupported,

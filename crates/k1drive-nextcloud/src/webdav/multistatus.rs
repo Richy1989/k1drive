@@ -11,6 +11,7 @@
 // test: the_entries_of_an_answer_are_read_with_their_properties
 // test: a_sha1_is_read_in_either_case
 // test: an_answer_that_lacks_something_is_refused_whole
+// test: an_empty_fingerprint_is_told_from_none
 // test: a_tag_is_read_without_its_quotes_and_marks
 
 use k1drive_cloud::timestamps::parse_http_date;
@@ -25,6 +26,10 @@ const NEXTCLOUD: &str = "http://nextcloud.org/ns";
 /// The properties every entry is asked for, as the body of a request holds them.
 pub(crate) const PROPERTIES: &str = "<d:prop><d:resourcetype/><d:getetag/><d:getlastmodified/><d:getcontentlength/><d:getcontenttype/>\
      <oc:fileid/><oc:checksums/><nc:is-encrypted/></d:prop>";
+
+/// [`PROPERTIES`] and the one only the root has.
+pub(crate) const ROOT_PROPERTIES: &str = "<d:prop><d:resourcetype/><d:getetag/><d:getlastmodified/><d:getcontentlength/><d:getcontenttype/>\
+     <oc:fileid/><oc:checksums/><nc:is-encrypted/><oc:data-fingerprint/></d:prop>";
 
 /// The namespaces [`PROPERTIES`] is written with.
 pub(crate) const NAMESPACES: &str = r#"xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns" xmlns:nc="http://nextcloud.org/ns""#;
@@ -41,6 +46,9 @@ pub struct DavEntry {
     /// When the content was last modified, Unix seconds; 0 where the server did not say it.
     pub mtime: i64,
     pub kind: DavKind,
+    /// `oc:data-fingerprint`, which the root alone has: another one than before says that the server
+    /// was put back from a backup. Most often empty, which is a value too; `None` where it is not said.
+    pub data_fingerprint: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -125,6 +133,7 @@ fn read_entry(response: Node<'_, '_>, base: &Url) -> Result<DavEntry, Unreadable
         etag: text(DAV, "getetag").and_then(read_etag).ok_or(UnreadableAnswer::Lacks("tag"))?,
         mtime: text(DAV, "getlastmodified").and_then(read_http_time).unwrap_or(0),
         kind,
+        data_fingerprint: child(found, OWNCLOUD, "data-fingerprint").map(|node| node.text().unwrap_or_default().trim().to_owned()),
     })
 }
 

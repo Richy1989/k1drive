@@ -38,7 +38,7 @@ use url::Url;
 
 use crate::server_address::ServerAddress;
 use crate::sign_in::Credentials;
-use multistatus::{decoded_path, read_etag, read_multistatus, DavEntry, DavKind, NAMESPACES, PROPERTIES};
+use multistatus::{decoded_path, read_etag, read_multistatus, DavEntry, DavKind, NAMESPACES, PROPERTIES, ROOT_PROPERTIES};
 
 /// The longest a request waits for its answer: the first listing of a large folder takes the
 /// server a while.
@@ -157,7 +157,7 @@ impl WebDavClient {
     pub async fn read_entry(&self, path: &str) -> Result<DavEntry, CloudError> {
         let url = self.file_url(path).await?;
         let wanted = decoded_path(&url);
-        let entries = self.propfind(CONTENT_ANSWER_TIMEOUT, &url, "0").await?;
+        let entries = self.propfind(CONTENT_ANSWER_TIMEOUT, &url, "0", if path.is_empty() { ROOT_PROPERTIES } else { PROPERTIES }).await?;
         entries.into_iter().find(|entry| Some(&entry.path) == wanted.as_ref()).ok_or_else(|| CloudError::Transient("Nextcloud's answer does not hold the item asked for".into()))
     }
 
@@ -167,7 +167,7 @@ impl WebDavClient {
         let url = self.file_url(path).await?;
         let at = decoded_path(&url).unwrap_or_default();
         let (mut folder, mut children) = (None, Vec::new());
-        for entry in self.propfind(ANSWER_TIMEOUT, &url, "1").await? {
+        for entry in self.propfind(ANSWER_TIMEOUT, &url, "1", PROPERTIES).await? {
             if entry.path == at {
                 folder = Some(entry);
                 continue;
@@ -275,8 +275,8 @@ impl WebDavClient {
         Ok(self.server.under(["remote.php", "dav", "files", &user].into_iter().chain(path.split('/').filter(|name| !name.is_empty()))))
     }
 
-    async fn propfind(&self, limit: Duration, url: &Url, depth: &'static str) -> Result<Vec<DavEntry>, CloudError> {
-        let body = format!(r#"<?xml version="1.0"?><d:propfind {NAMESPACES}>{PROPERTIES}</d:propfind>"#);
+    async fn propfind(&self, limit: Duration, url: &Url, depth: &'static str, properties: &str) -> Result<Vec<DavEntry>, CloudError> {
+        let body = format!(r#"<?xml version="1.0"?><d:propfind {NAMESPACES}>{properties}</d:propfind>"#);
         self.read_entries(limit, url, method("PROPFIND"), Some(depth), body).await
     }
 

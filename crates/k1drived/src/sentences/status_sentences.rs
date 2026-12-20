@@ -75,6 +75,11 @@ impl ForService for CycleError {
                 "this account is signed in to the {company} account already connected as '{label}'; sign it out, or remove one \
                  of the two"
             ),
+            CycleError::ServerRestored => write!(
+                f,
+                "the {name} server was restored from a backup: files may be missing or older there. Nothing was changed in \
+                 this folder, and changes on the server are not taken over"
+            ),
             CycleError::Offline(detail) => write!(f, "cannot reach {name} ({detail}); trying again"),
             CycleError::Store(detail) => write!(f, "{detail}"),
             CycleError::Apply(detail) => write!(f, "the folder could not be brought up to date: {detail}"),

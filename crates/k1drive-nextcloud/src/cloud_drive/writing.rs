@@ -12,6 +12,9 @@
 //! the tag does not tell: the folder is looked through once more, and goes only when the rows know
 //! all that is in it. A folder never listed is removed only when it is empty.
 //!
+//! **A removal answered with nothing at the item's path** is done only where the server has nothing
+//! of its id either: the item may have moved away just then.
+//!
 //! **A server that was put back from a backup** is written nothing, and what it lacks is not gone:
 //! every write first holds the item it found, or its folder, to the state the rows are of.
 //!
@@ -57,6 +60,7 @@
 // test: nothing_is_written_to_a_server_put_back_from_a_backup
 // test: a_file_that_took_the_place_of_a_made_folder_is_not_taken_for_it
 // test: a_removal_the_server_refuses_is_not_one_that_is_done
+// test: an_item_moved_away_as_it_is_removed_is_not_taken_for_removed
 
 use k1drive_cloud::{CloudError, CloudItemId, CloudItemKind, CloudItemState, ContentHash, ItemMove, UploadPart, UploadPartAnswer, UploadProgress, UploadSession, UploadTarget, WriteKind, WritePrecondition};
 
@@ -364,13 +368,19 @@ impl NextcloudDrive {
 
     pub(super) async fn remove(&self, item: &CloudItemId, precondition: &WritePrecondition) -> Result<(), CloudError> {
         let (found, state) = self.find_for_write(item, precondition, WriteKind::Item).await?;
-        match state.kind {
+        let removed = match state.kind {
             CloudItemKind::File => self.client.delete(&found.path, Some(&found.entry.etag)).await,
-            CloudItemKind::Directory => self.remove_folder(item).await,
-        }
+            CloudItemKind::Directory => self.remove_folder_found(item).await,
+        };
+        self.gone_by_id(item, removed).await
     }
 
     pub(super) async fn remove_folder(&self, item: &CloudItemId) -> Result<(), CloudError> {
+        let removed = self.remove_folder_found(item).await;
+        self.gone_by_id(item, removed).await
+    }
+
+    async fn remove_folder_found(&self, item: &CloudItemId) -> Result<(), CloudError> {
         let found = self.locate_for_write(item).await?;
         let listed = self.feed.listed_tag_of(item).await?;
         if listed.as_ref().map(|tag| tag.as_str()) == Some(found.entry.etag.as_str()) {
@@ -388,6 +398,20 @@ impl NextcloudDrive {
             }
         }
         self.client.delete(&found.path, None).await
+    }
+
+    /// `removed`, the answer of a removal of `item`. Nothing at its path tells nothing of the item,
+    /// which may have moved away just then: it is gone only where the server has nothing of its id,
+    /// and changed where it has.
+    async fn gone_by_id(&self, item: &CloudItemId, removed: Result<(), CloudError>) -> Result<(), CloudError> {
+        let Err(CloudError::NotFound) = removed else { return removed };
+        match self.client.find_path(item.as_str()).await? {
+            Some(_) => Err(CloudError::ItemChanged),
+            None => {
+                self.feed.check_server_state(&self.client, None).await?;
+                Err(CloudError::NotFound)
+            }
+        }
     }
 }
 

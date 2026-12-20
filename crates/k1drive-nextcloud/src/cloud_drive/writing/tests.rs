@@ -641,6 +641,48 @@ async fn a_file_that_took_the_place_of_a_made_folder_is_not_taken_for_it() {
     assert_eq!(fake.change(|files| files.text("b/new")).as_deref(), Some("theirs"));
 }
 
+/// A path where nothing is tells nothing of the item: one that moved away just before its removal
+/// is not taken for removed, a file or a folder, nor a folder never listed that moved before it
+/// was looked into.
+#[tokio::test]
+async fn an_item_moved_away_as_it_is_removed_is_not_taken_for_removed() {
+    for status in [404, 409] {
+        let (fake, drive) = filled().await;
+        fake.change(|files| files.folder("a/inner"));
+        let _rows = Rows::of(&drive).await;
+        let before = known(&fake, &drive, "a/one").await;
+        fake.on_request(move |files, method, _| {
+            if method == "DELETE" {
+                for (from, to) in [("a/one", "b/one"), ("a/inner", "b/inner")] {
+                    if files.has(from) {
+                        files.rename(from, to);
+                    }
+                }
+            }
+            files.fail_with((method == "DELETE").then(|| ResponseTemplate::new(status)));
+        });
+        let (file, folder) = (id(&fake, "a/one"), id(&fake, "a/inner"));
+        assert!(matches!(drive.remove_item(&file, &before).await, Err(CloudError::ItemChanged)), "{status}");
+        assert!(matches!(drive.remove_directory(&folder).await, Err(CloudError::ItemChanged)), "{status}");
+        assert!(fake.change(|files| files.has("b/one") && files.has("b/inner")));
+    }
+    let (fake, drive) = filled().await;
+    let _rows = Rows::of(&drive).await;
+    fake.change(|files| files.folder("new"));
+    let mut asked = 0;
+    fake.on_request(move |files, method, path| {
+        if method == "PROPFIND" && path == "new" {
+            asked += 1;
+            if asked == 2 {
+                files.rename("new", "b/new");
+            }
+        }
+    });
+    assert!(matches!(drive.remove_directory(&id(&fake, "new")).await, Err(CloudError::ItemChanged)));
+    assert!(fake.change(|files| files.has("b/new")));
+    assert_eq!(fake.change(|files| files.count("DELETE", "")), 0);
+}
+
 #[tokio::test]
 async fn a_removal_the_server_refuses_is_not_one_that_is_done() {
     for status in [404, 409] {

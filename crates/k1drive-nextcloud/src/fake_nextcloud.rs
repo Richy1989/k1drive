@@ -358,7 +358,8 @@ impl Files {
                 self.touch(&path);
                 let item = self.items.get_mut(&path).unwrap();
                 (item.mtime, item.sha1) = (mtime, None);
-                ResponseTemplate::new(207).set_body_string(r#"<d:multistatus xmlns:d="DAV:"><d:response><d:href>/x</d:href><d:propstat><d:prop><d:lastmodified/></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>"#)
+                let href = request.url.path();
+                ResponseTemplate::new(207).set_body_string(format!(r#"<d:multistatus xmlns:d="DAV:"><d:response><d:href>{href}</d:href><d:propstat><d:prop><d:lastmodified/></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>"#))
             }
             _ => ResponseTemplate::new(405),
         }

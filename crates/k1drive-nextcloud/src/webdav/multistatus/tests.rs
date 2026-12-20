@@ -53,11 +53,57 @@ fn an_answer_that_lacks_something_is_refused_whole() {
 }
 
 #[test]
-fn a_tag_is_read_without_its_quotes_and_marks() {
-    for text in ["\"abc\"", "abc", "W/\"abc\"", "\"abc-gzip\"", " \"abc\" "] {
+fn a_tag_is_read_without_its_quotes_and_a_weak_one_is_refused() {
+    for text in ["\"abc\"", "abc", " \"abc\" "] {
         assert_eq!(read_etag(text).as_deref(), Some("abc"), "{text}");
     }
-    assert_eq!(read_etag("\"\""), None);
+    // An ending is a part of the tag: it does not name the version without it.
+    assert_eq!(read_etag("\"abc-gzip\"").as_deref(), Some("abc-gzip"));
+    for text in ["W/\"abc\"", "w/\"abc\"", "\"\"", "\"a\", \"b\"", "\"abc"] {
+        assert_eq!(read_etag(text), None, "{text}");
+    }
+}
+
+/// The address a write in the tests of its answer is sent to.
+fn at_x() -> Url {
+    Url::parse("https://example.org/x").unwrap()
+}
+
+#[test]
+fn an_answer_to_a_write_of_another_item_or_without_its_property_is_not_done() {
+    let answer = |href: &str, property: &str| {
+        format!(r#"<d:multistatus xmlns:d="DAV:"><d:response><d:href>{href}</d:href><d:propstat><d:prop>{property}</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>"#)
+    };
+    let modified = [("DAV:", "lastmodified")];
+    assert_eq!(is_all_done(&answer("/x", "<d:lastmodified/>"), &at_x(), &modified), Ok(true));
+    assert_eq!(is_all_done(&answer("https://example.org/x/", "<d:lastmodified/>"), &at_x(), &modified), Ok(true));
+    for href in ["/y", "/x/y", "https://elsewhere.org/x", "/x?y", ""] {
+        assert_eq!(is_all_done(&answer(href, "<d:lastmodified/>"), &at_x(), &modified), Ok(false), "{href}");
+    }
+    for property in ["", "<d:getlastmodified/>", r#"<o:lastmodified xmlns:o="http://owncloud.org/ns"/>"#] {
+        assert_eq!(is_all_done(&answer("/x", property), &at_x(), &modified), Ok(false), "{property}");
+    }
+    let status_only = r#"<d:multistatus xmlns:d="DAV:"><d:response><d:href>/x</d:href><d:status>HTTP/1.1 200 OK</d:status></d:response></d:multistatus>"#;
+    assert_eq!(is_all_done(status_only, &at_x(), &[]), Ok(true));
+    assert_eq!(is_all_done(status_only, &at_x(), &modified), Ok(false));
+}
+
+#[test]
+fn a_kind_or_encryption_said_twice_or_unknown_is_refused() {
+    let folder = ANSWER.replacen("<nc:is-encrypted>0</nc:is-encrypted>", "", 1);
+    assert_eq!(read_multistatus(&folder, &base()).unwrap()[0].kind, DavKind::Folder { is_encrypted: false });
+    for (said, is_encrypted) in [("0", false), ("false", false), ("1", true), ("true", true)] {
+        let answer = ANSWER.replacen("<nc:is-encrypted>0</nc:is-encrypted>", &format!("<nc:is-encrypted>{said}</nc:is-encrypted>"), 1);
+        assert_eq!(read_multistatus(&answer, &base()).unwrap()[0].kind, DavKind::Folder { is_encrypted }, "{said}");
+    }
+    for replacement in [
+        "<nc:is-encrypted>yes</nc:is-encrypted>",
+        "<nc:is-encrypted>0</nc:is-encrypted><nc:is-encrypted>1</nc:is-encrypted>",
+        "<nc:is-encrypted>0</nc:is-encrypted><d:resourcetype/>",
+    ] {
+        let answer = ANSWER.replacen("<nc:is-encrypted>0</nc:is-encrypted>", replacement, 1);
+        assert!(read_multistatus(&answer, &base()).is_err(), "{replacement}");
+    }
 }
 
 #[test]
@@ -93,19 +139,19 @@ fn an_answer_with_something_unknown_in_it_is_refused_whole() {
 fn an_answer_to_a_write_says_whether_all_of_it_was_done() {
     let read = |statuses: &[&str]| {
         let groups: String = statuses.iter().map(|status| format!("<d:propstat><d:prop/><d:status>HTTP/1.1 {status}</d:status></d:propstat>")).collect();
-        is_all_done(&format!(r#"<d:multistatus xmlns:d="DAV:"><d:response><d:href>/x</d:href>{groups}</d:response></d:multistatus>"#))
+        is_all_done(&format!(r#"<d:multistatus xmlns:d="DAV:"><d:response><d:href>/x</d:href>{groups}</d:response></d:multistatus>"#), &at_x(), &[])
     };
     assert_eq!(read(&["200 OK"]), Ok(true));
     for statuses in [&[][..], &["403 Forbidden"], &["200 OK", "424 Failed Dependency"], &["2"], &["2xx"], &["202 Accepted"], &[""]] {
         assert_eq!(read(statuses), Ok(false), "{statuses:?}");
     }
-    assert_eq!(is_all_done("<html/>"), Err(UnreadableAnswer::NotMultiStatus));
+    assert_eq!(is_all_done("<html/>", &at_x(), &[]), Err(UnreadableAnswer::NotMultiStatus));
 }
 
 #[test]
 fn one_completed_write_does_not_cover_another_missing_status() {
     let answer = r#"<d:multistatus xmlns:d="DAV:"><d:response><d:href>/a</d:href><d:status>HTTP/1.1 200 OK</d:status></d:response><d:response><d:href>/b</d:href></d:response></d:multistatus>"#;
-    assert!(!matches!(is_all_done(answer), Ok(true)));
+    assert!(!matches!(is_all_done(answer, &Url::parse("https://example.org/a").unwrap(), &[]), Ok(true)));
 }
 
 #[test]

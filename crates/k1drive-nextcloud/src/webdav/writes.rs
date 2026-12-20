@@ -21,7 +21,7 @@ use reqwest::{header, RequestBuilder, Response, StatusCode};
 use url::Url;
 
 use super::multistatus::{read_etag, read_sha1, read_sizes};
-use super::{check_done, method, WebDavClient, ANSWER_TIMEOUT, UPLOAD_TIMEOUT};
+use super::{check_done, method, one_header, WebDavClient, ANSWER_TIMEOUT, UPLOAD_TIMEOUT};
 use crate::sha1_hasher::Sha1Hasher;
 
 /// The bound on putting the chunks of a large file together, which the server does before it
@@ -83,7 +83,7 @@ impl WebDavClient {
     pub(crate) async fn make_folder(&self, path: &str) -> Result<(), CloudError> {
         let url = self.file_url(path).await?;
         match self.send(&url, |client| client.request(method("MKCOL"), url.clone())).await {
-            Ok(response) => self.finish(response).await,
+            Ok(response) => self.finish(response, &url).await,
             // `405`, for a name that is taken and for a server that takes no new folder.
             Err(CloudError::Failed(message)) => match self.read_entry(path).await {
                 Ok(_) => Err(CloudError::NameTaken),
@@ -106,7 +106,7 @@ impl WebDavClient {
             })
             .await;
         match moved {
-            Ok(response) => self.finish(response).await,
+            Ok(response) => self.finish(response, &url).await,
             // One status for both: the item changed, or the name is taken.
             Err(CloudError::ItemChanged) => match self.read_entry(to).await {
                 Ok(_) => Err(CloudError::NameTaken),
@@ -125,7 +125,7 @@ impl WebDavClient {
             client.request(method("PROPPATCH"), url.clone()).header(header::CONTENT_TYPE, "text/xml; charset=utf-8").header(header::IF_MATCH, quoted(etag)).body(body)
         };
         let response = self.send(&url, request).await?;
-        self.finish(response).await
+        self.finish_setting(response, &url, &[("DAV:", "lastmodified")]).await
     }
 
     /// The SHA-1 of the file at `path`, while its tag is `etag`, which the server takes of the bytes
@@ -139,7 +139,7 @@ impl WebDavClient {
         match answer {
             Ok(response) => {
                 check_done(response.status())?;
-                Ok(response.headers().get("oc-checksum").and_then(|value| value.to_str().ok()).and_then(read_sha1))
+                Ok(one_header(&response, "oc-checksum").and_then(read_sha1))
             }
             Err(CloudError::Forbidden | CloudError::Refused(_) | CloudError::Failed(_)) => Ok(None),
             Err(error) => Err(error),
@@ -151,7 +151,7 @@ impl WebDavClient {
     pub(crate) async fn hash_download(&self, path: &str, etag: &str, size: u64) -> Result<String, CloudError> {
         let url = self.file_url(path).await?;
         let response = self.send_within(UPLOAD_TIMEOUT, &url, |client| client.get(url.clone()).header(header::IF_MATCH, quoted(etag))).await?;
-        let tag = response.headers().get(header::ETAG).and_then(|value| value.to_str().ok()).and_then(read_etag);
+        let tag = one_header(&response, header::ETAG).and_then(read_etag);
         if response.status() != StatusCode::OK || tag.as_deref() != Some(etag) {
             return Err(CloudError::Transient("Nextcloud did not return the version being verified".into()));
         }
@@ -172,7 +172,7 @@ impl WebDavClient {
             })
             .await;
         match answer {
-            Ok(response) => self.finish(response).await,
+            Ok(response) => self.finish(response, &url).await,
             // `409` reads so too, of an item that may still be there: not found is not gone.
             Err(CloudError::NotFound) => match self.read_entry(path).await {
                 Ok(_) => Err(CloudError::Transient("Nextcloud did not remove an item that it has".into())),
@@ -186,7 +186,7 @@ impl WebDavClient {
     pub(crate) async fn open_chunks(&self, name: &str, path: &str) -> Result<(), CloudError> {
         let (url, destination) = (self.chunks_url(name, None).await?, self.file_url(path).await?);
         let response = self.send(&url, |client| client.request(method("MKCOL"), url.clone()).header("Destination", destination.as_str())).await?;
-        self.finish(response).await
+        self.finish(response, &url).await
     }
 
     /// The chunk `number`, from 1, of the upload `name` of `size` bytes that go to `path`.
@@ -195,7 +195,7 @@ impl WebDavClient {
         let response = self
             .send_within(UPLOAD_TIMEOUT, &url, |client| self.with_body(client.put(url.clone()).header("Destination", destination.as_str()).header("OC-Total-Length", size), Some(part)))
             .await?;
-        self.finish(response).await
+        self.finish(response, &url).await
     }
 
     /// The size of each chunk the upload `name` has, by its number.
@@ -235,7 +235,7 @@ impl WebDavClient {
     pub(crate) async fn drop_chunks(&self, name: &str) -> Result<(), CloudError> {
         let url = self.chunks_url(name, None).await?;
         match self.send_within(ANSWER_TIMEOUT, &url, |client| client.delete(url.clone())).await {
-            Ok(response) => self.finish(response).await,
+            Ok(response) => self.finish(response, &url).await,
             Err(CloudError::NotFound) => Ok(()),
             Err(error) => Err(error),
         }
@@ -266,8 +266,11 @@ fn taken(answer: Result<Response, CloudError>, place: Place<'_>) -> Result<Taken
         (Err(error), _) => return Err(error),
     };
     check_done(response.status())?;
-    let text = |name: &str| response.headers().get(name).and_then(|value| value.to_str().ok());
-    Ok(TakenContent { etag: text("oc-etag").or(text("etag")).and_then(read_etag), sha1: text("x-hash-sha1").filter(|hash| hash.len() == 40 && hash.bytes().all(|b| b.is_ascii_hexdigit())).map(str::to_ascii_lowercase) })
+    // Every tag the answer says, under either name, must be the same one.
+    let mut tags = ["oc-etag", "etag"].into_iter().flat_map(|name| response.headers().get_all(name).iter()).map(|value| value.to_str().ok().and_then(read_etag));
+    let etag = tags.next().flatten().filter(|first| tags.all(|tag| tag.as_ref() == Some(first)));
+    let sha1 = one_header(&response, "x-hash-sha1").filter(|hash| hash.len() == 40 && hash.bytes().all(|b| b.is_ascii_hexdigit())).map(str::to_ascii_lowercase);
+    Ok(TakenContent { etag, sha1 })
 }
 
 /// There must be exactly the advertised number of bytes, including an actual EOF.

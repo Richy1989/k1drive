@@ -14,7 +14,9 @@
 // test: an_answer_with_something_unknown_in_it_is_refused_whole
 // test: an_answer_to_a_write_says_whether_all_of_it_was_done
 // test: an_empty_fingerprint_is_told_from_none
-// test: a_tag_is_read_without_its_quotes_and_marks
+// test: a_tag_is_read_without_its_quotes_and_a_weak_one_is_refused
+// test: an_answer_to_a_write_of_another_item_or_without_its_property_is_not_done
+// test: a_kind_or_encryption_said_twice_or_unknown_is_refused
 // test: one_completed_write_does_not_cover_another_missing_status
 // test: a_result_hidden_in_another_response_is_not_an_absent_item
 // test: a_list_of_tags_and_a_value_in_pieces_are_refused
@@ -110,8 +112,10 @@ pub(crate) fn read_multistatus(answer: &str, base: &Url) -> Result<Vec<DavEntry>
     Ok(entries)
 }
 
-/// Whether `answer` to a write says that all of it was done: one that says nothing does not.
-pub(crate) fn is_all_done(answer: &str) -> Result<bool, UnreadableAnswer> {
+/// Whether `answer` to a write of the item at `at` says that all of it was done: one that says
+/// nothing does not, nor one that speaks of another item, and each of `properties` set must be
+/// said to be done.
+pub(crate) fn is_all_done(answer: &str, at: &Url, properties: &[(&str, &str)]) -> Result<bool, UnreadableAnswer> {
     let document = Document::parse(answer).map_err(|e| UnreadableAnswer::NotXml(e.pos().to_string()))?;
     let root = document.root_element();
     if !root.has_tag_name((DAV, "multistatus")) {
@@ -119,7 +123,7 @@ pub(crate) fn is_all_done(answer: &str) -> Result<bool, UnreadableAnswer> {
     }
     let mut any = false;
     for response in root.children().filter(significant) {
-        if !response.has_tag_name((DAV, "response")) || !write_completed(response) {
+        if !response.has_tag_name((DAV, "response")) || !write_completed(response, at, properties) {
             return Ok(false);
         }
         any = true;
@@ -131,34 +135,42 @@ fn significant(node: &Node<'_, '_>) -> bool {
     node.is_element() || node.is_text() && !node.text().unwrap_or_default().trim().is_empty()
 }
 
-/// Each response needs its own status or a status for each group of properties.
-fn write_completed(response: Node<'_, '_>) -> bool {
-    let (mut href, mut status, mut properties) = (false, false, false);
+/// Each response needs its own status or a status for each group of properties, and is of the
+/// item at `at`.
+fn write_completed(response: Node<'_, '_>, at: &Url, properties: &[(&str, &str)]) -> bool {
+    let (mut href, mut status, mut groups) = (false, false, false);
+    let mut done = Vec::new();
     for node in response.children().filter(significant) {
-        if node.has_tag_name((DAV, "href")) && !href && node.text().is_some_and(|s| !s.trim().is_empty()) && !node.children().any(|c| c.is_element()) {
+        if node.has_tag_name((DAV, "href")) && !href && !node.children().any(|c| c.is_element()) && node.text().is_some_and(|text| is_at(text, at)) {
             href = true;
         } else if node.has_tag_name((DAV, "status")) && !status && completed_status(node) {
             status = true;
         } else if node.has_tag_name((DAV, "propstat")) {
-            let (mut prop, mut done) = (false, false);
+            let (mut prop, mut completed) = (None, false);
             for field in node.children().filter(significant) {
-                if field.has_tag_name((DAV, "prop")) && !prop {
-                    prop = true;
-                } else if field.has_tag_name((DAV, "status")) && !done && completed_status(field) {
-                    done = true;
+                if field.has_tag_name((DAV, "prop")) && prop.is_none() {
+                    prop = Some(field);
+                } else if field.has_tag_name((DAV, "status")) && !completed && completed_status(field) {
+                    completed = true;
                 } else {
                     return false;
                 }
             }
-            if !prop || !done {
-                return false;
-            }
-            properties = true;
+            let Some(prop) = prop.filter(|_| completed) else { return false };
+            done.extend(prop.children().filter(Node::is_element).map(|field| (field.tag_name().namespace().unwrap_or_default().to_owned(), field.tag_name().name().to_owned())));
+            groups = true;
         } else {
             return false;
         }
     }
-    href && status != properties
+    let is_each_done = properties.iter().all(|(namespace, name)| done.iter().any(|(ns, n)| ns == namespace && n == name));
+    href && status != groups && is_each_done
+}
+
+/// Whether `href`, as an answer writes it, names the item at `at`.
+fn is_at(href: &str, at: &Url) -> bool {
+    let Ok(address) = at.join(href.trim()) else { return false };
+    address.origin() == at.origin() && address.query().is_none() && address.fragment().is_none() && decoded_path(&address).is_some_and(|path| Some(path) == decoded_path(at))
 }
 
 fn completed_status(status: Node<'_, '_>) -> bool {
@@ -230,17 +242,27 @@ fn read_entry(response: Node<'_, '_>, base: &Url) -> Result<DavEntry, Unreadable
     let path = decoded_path(&address).ok_or(UnreadableAnswer::NoAddress)?;
     let found = properties.ok_or(UnreadableAnswer::Lacks("properties"))?;
     // Each is said once, as one text: the first piece of a text that is cut up is another value.
-    for (namespace, name) in [(OWNCLOUD, "fileid"), (OWNCLOUD, "data-fingerprint"), (DAV, "getetag"), (DAV, "getcontentlength")] {
+    for (namespace, name) in [(OWNCLOUD, "fileid"), (OWNCLOUD, "data-fingerprint"), (DAV, "getetag"), (DAV, "getcontentlength"), (NEXTCLOUD, "is-encrypted")] {
         let mut fields = found.children().filter(|node| node.has_tag_name((namespace, name)));
         if fields.next().is_some_and(|field| field.children().count() > 1 || field.children().any(|child| !child.is_text())) || fields.next().is_some() {
             return Err(UnreadableAnswer::Unexpected);
         }
     }
+    // What an item is, said once: the first of two would be a guess.
+    if found.children().filter(|node| node.has_tag_name((DAV, "resourcetype"))).count() > 1 {
+        return Err(UnreadableAnswer::Unexpected);
+    }
     let text = |namespace, name| child(found, namespace, name).and_then(|node| node.text()).map(str::trim).filter(|text| !text.is_empty());
 
     let is_folder = child(found, DAV, "resourcetype").is_some_and(|kind| child(kind, DAV, "collection").is_some());
     let kind = if is_folder {
-        DavKind::Folder { is_encrypted: matches!(text(NEXTCLOUD, "is-encrypted"), Some("1" | "true")) }
+        // A spelling not known here is no "no": what is encrypted is never read as plain.
+        let is_encrypted = match text(NEXTCLOUD, "is-encrypted") {
+            None | Some("0" | "false") => false,
+            Some("1" | "true") => true,
+            Some(_) => return Err(UnreadableAnswer::Unexpected),
+        };
+        DavKind::Folder { is_encrypted }
     } else {
         DavKind::File {
             size: text(DAV, "getcontentlength").and_then(|size| size.parse().ok()).ok_or(UnreadableAnswer::Lacks("size"))?,
@@ -269,13 +291,15 @@ pub(crate) fn decoded_path(url: &Url) -> Option<String> {
     Some(path.trim_end_matches('/').to_owned())
 }
 
-/// The tag `text` writes: with no quotes, no mark of a weak tag, and none of the endings a web
-/// server adds to the tag of an answer it compressed. `None` where it is not one tag: a write sent
-/// with a list of tags is held to any of them.
+/// The tag `text` writes, without its quotes. `None` where it is not one strong tag: a weak one
+/// (`W/`) is not held to one version, and a write sent with a list of tags is held to any of them.
+/// A tag is read as it is written: one with an ending that another lacks is another tag.
 pub(crate) fn read_etag(text: &str) -> Option<String> {
     let text = text.trim();
-    let text = text.strip_prefix("W/").unwrap_or(text).trim_matches('"');
-    let text = text.strip_suffix("-gzip").or_else(|| text.strip_suffix("-br")).unwrap_or(text);
+    if text.starts_with("W/") {
+        return None;
+    }
+    let text = text.strip_prefix('"').and_then(|text| text.strip_suffix('"')).unwrap_or(text);
     (!text.is_empty() && !text.contains('"')).then(|| text.to_owned())
 }
 

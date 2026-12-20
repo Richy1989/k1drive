@@ -21,6 +21,7 @@
 // test: a_server_on_this_computer_is_asked_through_no_proxy
 // test: a_reflected_value_is_not_in_a_profile_error
 // test: verifying_an_upload_requires_exactly_the_advertised_bytes
+// test: a_tag_or_hash_said_twice_in_a_write_answer_is_none
 
 pub mod multistatus;
 pub(crate) mod writes;
@@ -260,7 +261,7 @@ impl WebDavClient {
                 None => client.get(url.clone()),
             })
             .await?;
-        let etag = response.headers().get(header::ETAG).and_then(|value| value.to_str().ok()).and_then(read_etag);
+        let etag = one_header(&response, header::ETAG).and_then(read_etag);
         let is_part = response.status() == StatusCode::PARTIAL_CONTENT;
         let served_from = if is_part { content_range_start(&response).ok_or_else(|| CloudError::Transient("a partial answer without a readable Content-Range".into()))? } else { from };
         let mut stream = self.body(response);
@@ -322,15 +323,20 @@ impl WebDavClient {
         read_multistatus(answer, url).map_err(|e| CloudError::Transient(format!("unreadable answer of Nextcloud: {e}")))
     }
 
-    /// Whether the write answered with `response` is done: a server may carry out a part of it, and
-    /// says so in an answer that is a success by its status.
-    async fn finish(&self, response: Response) -> Result<(), CloudError> {
+    /// Whether the write of the item at `url` answered with `response` is done: a server may carry
+    /// out a part of it, and says so in an answer that is a success by its status.
+    async fn finish(&self, response: Response, url: &Url) -> Result<(), CloudError> {
+        self.finish_setting(response, url, &[]).await
+    }
+
+    /// [`finish`](Self::finish), where the write sets `properties`: each must be said to be set.
+    async fn finish_setting(&self, response: Response, url: &Url, properties: &[(&str, &str)]) -> Result<(), CloudError> {
         if response.status() != StatusCode::MULTI_STATUS {
             return check_done(response.status());
         }
         let answer = self.read_body(response).await?;
         let answer = std::str::from_utf8(&answer).map_err(|_| CloudError::Transient("unreadable write answer from Nextcloud".into()))?;
-        match is_all_done(answer) {
+        match is_all_done(answer, url, properties) {
             Ok(true) => Ok(()),
             Ok(false) => Err(CloudError::Transient("Nextcloud did not do all that was asked".into())),
             Err(e) => Err(CloudError::Transient(format!("unreadable answer of Nextcloud: {e}"))),
@@ -440,6 +446,13 @@ fn content_range_start(response: &Response) -> Option<u64> {
 }
 
 /// Whether `status`, a success, says of itself that a write is done.
+/// The field `name` of `response`, where it is said once and readable: two would be two answers.
+fn one_header(response: &Response, name: impl header::AsHeaderName) -> Option<&str> {
+    let mut values = response.headers().get_all(name).iter();
+    let value = values.next()?;
+    values.next().is_none().then(|| value.to_str().ok()).flatten()
+}
+
 fn check_done(status: StatusCode) -> Result<(), CloudError> {
     match status {
         StatusCode::OK | StatusCode::CREATED | StatusCode::NO_CONTENT => Ok(()),

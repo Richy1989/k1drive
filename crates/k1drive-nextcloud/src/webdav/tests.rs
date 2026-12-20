@@ -167,3 +167,26 @@ async fn verifying_an_upload_requires_exactly_the_advertised_bytes() {
     }
     assert_eq!(writes::hash_exact(&b"abc"[..], 3).await.unwrap(), "a9993e364706816aba3e25717850c26c9cd0d89d");
 }
+
+/// Two values of a field are two answers: a tag or a hash said twice, or two tags under the two
+/// names, are none.
+#[tokio::test]
+async fn a_tag_or_hash_said_twice_in_a_write_answer_is_none() {
+    const SHA1: &str = "a9993e364706816aba3e25717850c26c9cd0d89d";
+    let fake = FakeNextcloud::start().await;
+    let client = fake.client();
+    let answer = || ResponseTemplate::new(201).insert_header("x-hash-sha1", SHA1);
+    let cases = [
+        (answer().insert_header("oc-etag", "\"a\"").insert_header("etag", "\"a\""), Some("a"), Some(SHA1)),
+        (answer().insert_header("oc-etag", "\"a\"").append_header("oc-etag", "\"b\""), None, Some(SHA1)),
+        (answer().insert_header("oc-etag", "\"a\"").insert_header("etag", "\"b\""), None, Some(SHA1)),
+        (answer().insert_header("oc-etag", "W/\"a\""), None, Some(SHA1)),
+        (answer().insert_header("oc-etag", "\"a\"").append_header("x-hash-sha1", "b".repeat(40)), Some("a"), None),
+    ];
+    for (at, (answer, etag, sha1)) in cases.into_iter().enumerate() {
+        // Asked who the person is first: that is answered.
+        fake.on_request(move |files, method, _| files.fail_with((method == "PUT").then(|| answer.clone())));
+        let taken = client.put_file("new", writes::Place::Free, None, writes::ContentFacts { mtime: 1, sha1: SHA1 }).await.unwrap();
+        assert_eq!(taken, writes::TakenContent { etag: etag.map(str::to_owned), sha1: sha1.map(str::to_owned) }, "case {at}");
+    }
+}

@@ -294,6 +294,8 @@ first.
 
 ### See what takes space
 
+![The Space page](screenshots/space.png)
+
 **Space** shows the folder as rings, like Filelight: its folders and files on the first ring, theirs
 on the next. Click a folder to open it, and the centre to go back up. **In the Cloud** and **On This
 Device** switch the size the rings show; **Table** lists the folder with both sizes and their

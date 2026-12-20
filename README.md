@@ -10,9 +10,9 @@ this computer, or free up its space again. It works on KDE Plasma, GNOME and oth
 Dolphin, KDE's file manager, every file shows whether it is downloaded, and its menu keeps it on
 this computer or frees its space.
 
-| Status | Issues | Account Settings |
-| --- | --- | --- |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/status-dark.png"><img src="docs/screenshots/status.png" width="1024" alt="Status page"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/issues-dark.png"><img src="docs/screenshots/issues.png" width="1024" alt="Issues page"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/account-settings-dark.png"><img src="docs/screenshots/account-settings.png" width="1024" alt="Account Settings page"></picture> |
+| Status | Issues | Space | Account Settings |
+| --- | --- | --- | --- |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/status-dark.png"><img src="docs/screenshots/status.png" width="1024" alt="Status page"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/issues-dark.png"><img src="docs/screenshots/issues.png" width="1024" alt="Issues page"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/space-dark.png"><img src="docs/screenshots/space.png" width="1024" alt="Space page"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/account-settings-dark.png"><img src="docs/screenshots/account-settings.png" width="1024" alt="Account Settings page"></picture> |
 
 ## Features
 

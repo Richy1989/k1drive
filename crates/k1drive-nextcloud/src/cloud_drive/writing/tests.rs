@@ -559,6 +559,25 @@ async fn a_folder_that_changes_while_it_is_looked_through_is_not_removed() {
     assert_eq!(fake.change(|files| files.text("a/late")).as_deref(), Some("theirs"));
 }
 
+/// A server put back from a backup while a folder is looked through before its removal has it
+/// as the backup has it, which says nothing of what was listed: it is not removed.
+#[tokio::test]
+async fn a_folder_is_not_removed_from_a_server_put_back_while_it_is_looked_through() {
+    let (fake, drive) = filled().await;
+    fake.change(|files| files.folder("a/deep"));
+    let _rows = Rows::of(&drive).await;
+    let a = id(&fake, "a");
+    let mut is_done = false;
+    fake.on_request(move |files, method, path| {
+        if !is_done && method == "PROPFIND" && path == "a/deep" {
+            is_done = true;
+            files.say_restored("after the backup");
+        }
+    });
+    assert!(matches!(drive.remove_directory(&a).await, Err(CloudError::ServerRestored)));
+    assert!(fake.change(|files| files.has("a/one")));
+}
+
 /// Whoever put the server back may not be done: nothing is written to it, whether a listing met
 /// the restore before or not.
 #[tokio::test]

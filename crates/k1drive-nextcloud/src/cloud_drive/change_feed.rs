@@ -632,7 +632,8 @@ impl ChangeFeed {
 
     /// Refuses the folder `id`, at `path` with the tag `etag`, where the server has something in it
     /// that the rows do not know as it is: each folder in it is listed, and its tag read once more at
-    /// the end. One that is refused so is to be listed again.
+    /// the end. One that is refused so is to be listed again. Each answer is asked whether the
+    /// server was put back from a backup since the rows were listed.
     pub(crate) async fn check_known_whole(&self, client: &WebDavClient, drive: &DriveId, id: &CloudItemId, path: &str, etag: &str) -> Result<(), CloudError> {
         let known = self.known().ok_or_else(no_folder)?;
         let mut level = vec![(id.clone(), path.to_owned())];
@@ -646,6 +647,7 @@ impl ChangeFeed {
             level = looked_through.into_iter().flatten().collect();
         }
         let now = client.read_entry(path).await?;
+        self.check_server_state(client, Some(&now)).await?;
         match now.id == id.as_str() && now.etag == etag {
             true => Ok(()),
             false => Err(CloudError::ItemChanged),
@@ -660,6 +662,8 @@ impl ChangeFeed {
     /// The folders in `folder`, at `path`, where the rows know all that is in it.
     async fn look_through(&self, client: &WebDavClient, drive: &DriveId, known: &dyn KnownFolders, folder: CloudItemId, path: String) -> Result<Vec<(CloudItemId, String)>, CloudError> {
         let listing = client.list_folder(&path).await.map_err(|error| if matches!(error, CloudError::NotFound) { CloudError::ItemChanged } else { error })?;
+        // A server put back since says nothing of what was listed.
+        self.check_server_state(client, Some(&listing.folder)).await?;
         let children: HashMap<CloudItemId, KnownChild> = known.list_children(&folder).await?.into_iter().map(|child| (child.item_id.clone(), child)).collect();
         let mut folders = Vec::new();
         for (name, entry) in &listing.children {

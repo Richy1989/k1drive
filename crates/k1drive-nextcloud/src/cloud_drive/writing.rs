@@ -382,6 +382,7 @@ impl NextcloudDrive {
         } else {
             // Never listed whole, as one made here just now: empty on one answer.
             let listing = self.client.list_folder(&found.path).await?;
+            self.feed.check_server_state(&self.client, Some(&listing.folder)).await?;
             if listing.folder.id != found.entry.id || !listing.children.is_empty() {
                 return Err(CloudError::ItemChanged);
             }

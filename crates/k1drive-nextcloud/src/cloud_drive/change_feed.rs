@@ -615,14 +615,25 @@ impl ChangeFeed {
         Ok(ChangePage { changes: found.changes, end: ChangePageEnd::NextPage(next) })
     }
 
-    /// Refuses a server that was put back from a backup since the rows were listed, as `entry`, just
-    /// read, says it, or as the root does.
+    /// Refuses `entry`, or the root where there is none, of a server that is not in the state the
+    /// rows are of. With no rows, nothing is checked: a read only.
     pub(crate) async fn check_server_state(&self, client: &WebDavClient, entry: Option<&DavEntry>) -> Result<(), CloudError> {
+        self.hold_to_state(client, entry, false).await
+    }
+
+    /// [`check_server_state`](Self::check_server_state) before a write: with no rows to hold the
+    /// server to, as when the folder stops, nothing is written.
+    pub(crate) async fn check_server_state_to_write(&self, client: &WebDavClient, entry: Option<&DavEntry>) -> Result<(), CloudError> {
+        self.hold_to_state(client, entry, true).await
+    }
+
+    async fn hold_to_state(&self, client: &WebDavClient, entry: Option<&DavEntry>, is_write: bool) -> Result<(), CloudError> {
         // Serialize comparisons with the fresh root request that can lift a restore hold.
         let _reading = self.reading.lock().await;
         match (self.known(), entry) {
             (Some(known), Some(entry)) => check_state_of(client, &*known, entry).await,
             (Some(known), None) => read_root(client, &*known, false).await.map(drop),
+            (None, _) if is_write => Err(CloudError::Failed("there are no rows to hold the Nextcloud server's state to: nothing is written".into())),
             (None, _) => Ok(()),
         }
     }
@@ -653,7 +664,7 @@ impl ChangeFeed {
             level = looked_through.into_iter().flatten().collect();
         }
         let now = client.read_entry(path).await?;
-        self.check_server_state(client, Some(&now)).await?;
+        self.check_server_state_to_write(client, Some(&now)).await?;
         match now.id == id.as_str() && now.etag == etag {
             true => Ok(()),
             false => Err(CloudError::ItemChanged),
@@ -669,7 +680,7 @@ impl ChangeFeed {
     async fn look_through(&self, client: &WebDavClient, drive: &DriveId, known: &dyn KnownFolders, folder: CloudItemId, path: String) -> Result<Vec<(CloudItemId, String)>, CloudError> {
         let listing = client.list_folder(&path).await.map_err(|error| if matches!(error, CloudError::NotFound) { CloudError::ItemChanged } else { error })?;
         // A server put back since says nothing of what was listed.
-        self.check_server_state(client, Some(&listing.folder)).await?;
+        self.check_server_state_to_write(client, Some(&listing.folder)).await?;
         let children: HashMap<CloudItemId, KnownChild> = known.list_children(&folder).await?.into_iter().map(|child| (child.item_id.clone(), child)).collect();
         let mut folders = Vec::new();
         for (name, entry) in &listing.children {

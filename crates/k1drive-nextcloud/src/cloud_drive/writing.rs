@@ -69,6 +69,7 @@
 // test: a_folder_with_something_no_listing_told_of_is_not_removed
 // test: a_folder_that_changes_while_it_is_looked_through_is_not_removed
 // test: nothing_is_written_to_a_server_put_back_from_a_backup
+// test: a_second_write_is_not_sent_to_a_server_put_back_after_the_first
 // test: a_file_that_took_the_place_of_a_made_folder_is_not_taken_for_it
 // test: a_removal_the_server_refuses_is_not_one_that_is_done
 // test: an_item_moved_away_as_it_is_removed_is_not_taken_for_removed
@@ -144,8 +145,8 @@ impl NextcloudDrive {
     async fn locate_for_write(&self, id: &CloudItemId) -> Result<Located, CloudError> {
         let found = self.locate(id).await;
         match &found {
-            Ok(found) => self.feed.check_server_state(&self.client, Some(&found.entry)).await?,
-            Err(CloudError::NotFound) => self.feed.check_server_state(&self.client, None).await?,
+            Ok(found) => self.feed.check_server_state_to_write(&self.client, Some(&found.entry)).await?,
+            Err(CloudError::NotFound) => self.feed.check_server_state_to_write(&self.client, None).await?,
             Err(_) => {}
         }
         found
@@ -239,7 +240,11 @@ impl NextcloudDrive {
             return Ok(found);
         }
         let changed = || CloudError::Transient("the file changed at the server while its hash was asked for".into());
-        let at = self.locate(&found.item.item_id).await?;
+        // The server is asked to change the hash it keeps: a write.
+        let at = match by {
+            HashBy::Server => self.locate_for_write(&found.item.item_id).await?,
+            HashBy::Download => self.locate(&found.item.item_id).await?,
+        };
         let tag = found.content.as_ref().and_then(|content| content.content_tag.as_ref()).map(|tag| tag.as_str());
         if tag != Some(at.entry.etag.as_str()) {
             return Err(changed());
@@ -312,6 +317,8 @@ impl NextcloudDrive {
                 }
                 // The upload is gone: dropped by the server, or put together already.
                 let ended = |error| if matches!(error, CloudError::NotFound) { CloudError::UploadSessionEnded } else { error };
+                // Every part is a write, which a server put back from a backup is not sent.
+                self.feed.check_server_state_to_write(&self.client, None).await?;
                 self.client.put_chunk(&name, part.offset() / PART_SIZE + 1, &path, session.size, part).await.map_err(ended)?;
                 if !is_last {
                     return Ok(UploadPartAnswer::More(UploadProgress { next_offset: part.end(), expires_at: session.expires_at }));
@@ -340,7 +347,10 @@ impl NextcloudDrive {
 
     pub(super) async fn drop_session(&self, address: &str) -> Result<(), CloudError> {
         match Session::read(address) {
-            Some(Session::Chunks { name, .. }) => self.client.drop_chunks(&name).await,
+            Some(Session::Chunks { name, .. }) => {
+                self.feed.check_server_state_to_write(&self.client, None).await?;
+                self.client.drop_chunks(&name).await
+            }
             Some(Session::Whole { .. }) | None => Ok(()),
         }
     }
@@ -374,8 +384,13 @@ impl NextcloudDrive {
         let mut new_mtime = None;
         if let (Some(mtime), Some(etag)) = (to.mtime, etag) {
             if before.content.as_ref().is_some_and(|content| content.mtime != mtime) {
-                // After a move its fate is read whatever came of this.
-                self.client.set_mtime(&path, etag, mtime).await.map_err(|error| match path == found.path {
+                // After a move its fate is read whatever came of this. The second write is held
+                // to the server's state again: the first took a while.
+                let set = async {
+                    self.feed.check_server_state_to_write(&self.client, None).await?;
+                    self.client.set_mtime(&path, etag, mtime).await
+                };
+                set.await.map_err(|error| match path == found.path {
                     true => error,
                     false => CloudError::Transient(format!("the item moved, and its time was not set: {error}")),
                 })?;
@@ -419,7 +434,7 @@ impl NextcloudDrive {
         } else {
             // Never listed whole, as one made here just now: empty on one answer.
             let listing = self.client.list_folder(&found.path).await?;
-            self.feed.check_server_state(&self.client, Some(&listing.folder)).await?;
+            self.feed.check_server_state_to_write(&self.client, Some(&listing.folder)).await?;
             if listing.folder.id != found.entry.id || !listing.children.is_empty() {
                 return Err(CloudError::ItemChanged);
             }
@@ -435,7 +450,7 @@ impl NextcloudDrive {
         match self.client.find_path(item.as_str()).await? {
             Some(_) => Err(CloudError::ItemChanged),
             None => {
-                self.feed.check_server_state(&self.client, None).await?;
+                self.feed.check_server_state_to_write(&self.client, None).await?;
                 Err(CloudError::NotFound)
             }
         }

@@ -301,6 +301,9 @@ async fn a_content_that_arrived_damaged_is_not_the_one_sent_whatever_hash_the_se
     let nextcloud = Arc::new(k1drive_nextcloud::NextcloudDrive::new(fake.client()));
     let root = CloudItemReference { drive_id: nextcloud.read_drive_id().await.unwrap(), item_id: CloudItemId::new(fake.id("")) };
     let fixture = ItemFixture::new();
+    // As a step's drive, which the folder's listing cycle gave its rows.
+    let known: Arc<dyn k1drive_cloud::KnownFolders> = Arc::new(k1drive_tree::RowsOfStore::new(fixture.store.clone()));
+    nextcloud.compare_with(Arc::downgrade(&known));
     let cloud = CloudAccess {
         drives: crate::cloud_drives::CloudDrives::new(Arc::clone(&nextcloud) as Arc<dyn CloudDrive>),
         drive_id: root.drive_id.clone(),

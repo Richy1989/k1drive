@@ -487,6 +487,10 @@ async fn a_first_listing_that_was_killed_goes_on_where_it_stood() {
 async fn list_after_a_lost_upload(dead: &Dead, change: impl FnOnce(&mut Files)) -> ContentVersion {
     use k1drive_cloud::{CloudDrive, UploadPart, UploadTarget};
     let drive = k1drive_nextcloud::NextcloudDrive::new(dead.client.clone());
+    // As a step's drive, which the folder's listing cycle gave its rows.
+    let store = Store::new(TreeStore::open(&dead.store_path()).unwrap());
+    let known: Arc<dyn KnownFolders> = Arc::new(RowsOfStore::new(store.clone()));
+    drive.compare_with(Arc::downgrade(&known));
     let target = UploadTarget::NewFile { parent: CloudItemId::new(dead.fake.id("")), name: UNSENT.into(), requested_id: None };
     let session = drive.open_upload(&target, 3, 1).await.unwrap();
     dead.fake.change(|files| {
@@ -495,7 +499,8 @@ async fn list_after_a_lost_upload(dead: &Dead, change: impl FnOnce(&mut Files)) 
     });
     let part = UploadPart::new(Arc::new(bytes::Bytes::from("abc")), 0, 3).unwrap();
     assert!(matches!(drive.send_upload_part(&target, &session, &part).await, Err(CloudError::Transient(_))));
-    drop(drive);
+    drop((drive, known));
+    store.close().await;
     dead.live().await.unwrap();
     let cloud_id = CloudItemId::new(dead.fake.id(UNSENT));
     let rows = dead.write(|store| store.item_store().list_items());

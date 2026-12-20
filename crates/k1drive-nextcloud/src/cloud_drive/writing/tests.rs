@@ -72,6 +72,7 @@ fn large() -> Bytes {
 #[tokio::test]
 async fn a_new_file_is_sent_with_its_time_and_hash() {
     let (fake, drive) = filled().await;
+    let _rows = Rows::of(&drive).await;
     for content in ["hello", ""] {
         let name = format!("ü #{}%", content.len());
         let target = new_file(&fake, "a", &name);
@@ -91,6 +92,7 @@ async fn a_new_file_is_sent_with_its_time_and_hash() {
 #[tokio::test]
 async fn a_content_never_replaces_one_the_folder_did_not_know() {
     let (fake, drive) = filled().await;
+    let _rows = Rows::of(&drive).await;
     let content = Bytes::from("mine");
     // A new file under a name that is taken.
     assert!(matches!(send(&drive, &new_file(&fake, "a", "one"), &content).await, Err(CloudError::NameTaken)));
@@ -127,6 +129,7 @@ async fn a_content_never_replaces_one_the_folder_did_not_know() {
 #[tokio::test]
 async fn a_large_file_goes_in_chunks_and_takes_its_place_at_once() {
     let (fake, drive) = filled().await;
+    let _rows = Rows::of(&drive).await;
     let content = large();
     fake.on_request(|files, method, _| assert!(method != "PUT" || files.content_len("b/big").is_none(), "seen before it is whole"));
     let state = send(&drive, &new_file(&fake, "b", "big"), &content).await.unwrap();
@@ -144,6 +147,7 @@ async fn a_large_file_goes_in_chunks_and_takes_its_place_at_once() {
 #[tokio::test]
 async fn a_large_file_never_replaces_one_the_folder_did_not_know() {
     let (fake, drive) = filled().await;
+    let _rows = Rows::of(&drive).await;
     let content = large();
     assert!(matches!(drive.open_upload(&new_file(&fake, "a", "one"), content.len() as u64, 0).await, Err(CloudError::NameTaken)));
     // The name is taken, or the file changed, as the chunks are put together.
@@ -163,6 +167,7 @@ async fn a_large_file_never_replaces_one_the_folder_did_not_know() {
 #[tokio::test]
 async fn an_upload_goes_on_after_the_chunks_the_server_has() {
     let (fake, drive) = filled().await;
+    let _rows = Rows::of(&drive).await;
     let content = large();
     let target = new_file(&fake, "b", "big");
     let session = drive.open_upload(&target, content.len() as u64, 5).await.unwrap();
@@ -172,8 +177,9 @@ async fn an_upload_goes_on_after_the_chunks_the_server_has() {
     };
     assert_eq!(next(&drive).await, 0);
     drive.send_upload_part(&target, &session, &parts(&content, 0)[0]).await.unwrap();
-    // After a restart: another drive, with the session the step kept.
+    // After a restart: another drive, with the session the step kept, and the folder's rows.
     let drive = NextcloudDrive::new(fake.client());
+    let _rows = Rows::of(&drive).await;
     assert_eq!(next(&drive).await, PART_SIZE);
     // A chunk cut short is sent again, and so is all after it.
     let name = fake.change(|files| files.uploads.keys().next().unwrap().clone());
@@ -191,6 +197,7 @@ async fn an_upload_goes_on_after_the_chunks_the_server_has() {
 #[tokio::test]
 async fn an_upload_whose_place_moved_or_that_is_gone_has_ended() {
     let (fake, drive) = filled().await;
+    let _rows = Rows::of(&drive).await;
     let content = large();
     let target = new_file(&fake, "b", "big");
     let session = drive.open_upload(&target, content.len() as u64, 5).await.unwrap();
@@ -211,6 +218,7 @@ async fn an_upload_whose_place_moved_or_that_is_gone_has_ended() {
 #[tokio::test]
 async fn an_upload_given_up_leaves_nothing() {
     let (fake, drive) = filled().await;
+    let _rows = Rows::of(&drive).await;
     let session = drive.open_upload(&new_file(&fake, "b", "a:b"), PART_SIZE + 1, 5).await.unwrap();
     assert!(!fake.change(|files| files.uploads.is_empty()));
     for _ in 0..2 {
@@ -225,6 +233,7 @@ async fn an_upload_given_up_leaves_nothing() {
 #[tokio::test]
 async fn a_content_damaged_on_its_way_is_told_by_its_hash() {
     let (fake, drive) = filled().await;
+    let _rows = Rows::of(&drive).await;
     for content in [Bytes::from("hello"), large()] {
         let target = new_file(&fake, "b", &format!("f{}", content.len()));
         let session = drive.open_upload(&target, content.len() as u64, 5).await.unwrap();
@@ -242,6 +251,7 @@ async fn a_content_damaged_on_its_way_is_told_by_its_hash() {
 #[tokio::test]
 async fn a_content_changed_right_after_it_was_sent_is_read_again() {
     let (fake, drive) = filled().await;
+    let _rows = Rows::of(&drive).await;
     let target = existing(&fake, &drive, "a/one").await;
     let mut was_sent = false;
     fake.on_request(move |files, method, path| {
@@ -257,6 +267,7 @@ async fn a_content_changed_right_after_it_was_sent_is_read_again() {
 #[tokio::test]
 async fn a_folder_is_made_once() {
     let (fake, drive) = filled().await;
+    let _rows = Rows::of(&drive).await;
     let made = drive.make_directory(&id(&fake, "a"), "new", None).await.unwrap();
     assert_eq!((made.kind, made.item.item_id, made.parent.unwrap().item_id), (CloudItemKind::Directory, id(&fake, "a/new"), id(&fake, "a")));
     assert!(matches!(drive.make_directory(&id(&fake, "a"), "new", None).await, Err(CloudError::NameTaken)));
@@ -269,6 +280,7 @@ async fn a_folder_is_made_once() {
 #[tokio::test]
 async fn an_item_moves_only_while_it_is_what_was_known_and_to_a_free_name() {
     let (fake, drive) = filled().await;
+    let _rows = Rows::of(&drive).await;
     let one = id(&fake, "a/one");
     let to = |name: &str, parent: Option<&str>| ItemMove { name: Some(name.into()), parent: parent.map(|parent| id(&fake, parent)), mtime: None };
     let before = known(&fake, &drive, "a/one").await;
@@ -299,6 +311,7 @@ async fn an_item_moves_only_while_it_is_what_was_known_and_to_a_free_name() {
 #[tokio::test]
 async fn a_new_time_keeps_the_hash() {
     let (fake, drive) = filled().await;
+    let _rows = Rows::of(&drive).await;
     let sent = send(&drive, &new_file(&fake, "a", "timed"), &Bytes::from("x")).await.unwrap();
     for (name, path) in [(None, "a/timed"), (Some("renamed".to_owned()), "a/renamed")] {
         let from = if name.is_some() { "a/timed" } else { path };
@@ -315,6 +328,7 @@ async fn a_new_time_keeps_the_hash() {
 #[tokio::test]
 async fn a_file_is_removed_only_while_it_is_what_was_known() {
     let (fake, drive) = filled().await;
+    let _rows = Rows::of(&drive).await;
     let one = id(&fake, "a/one");
     let before = known(&fake, &drive, "a/one").await;
     fake.change(|files| files.file("a/one", "theirs"));
@@ -339,9 +353,16 @@ async fn a_file_is_removed_only_while_it_is_what_was_known() {
 async fn a_folder_is_removed_only_with_what_was_listed_in_it() {
     let (fake, drive) = filled().await;
     let a = id(&fake, "a");
-    // Never listed, and not empty.
-    assert!(matches!(drive.remove_directory(&a).await, Err(CloudError::ItemChanged)));
+    // With no rows to hold the server to, nothing is written.
+    assert!(matches!(drive.remove_directory(&a).await, Err(CloudError::Failed(_))));
     let mut rows = Rows::of(&drive).await;
+    // Never listed, and not empty.
+    fake.change(|files| {
+        files.folder("c");
+        files.file("c/x", "x");
+    });
+    assert!(matches!(drive.remove_directory(&id(&fake, "c")).await, Err(CloudError::ItemChanged)));
+    assert_eq!(fake.change(|files| files.text("c/x")).unwrap(), "x");
     fake.change(|files| {
         files.folder("a/deep");
         files.file("a/deep/new", "theirs");
@@ -390,6 +411,7 @@ async fn an_item_written_here_is_told_by_the_next_listing() {
 async fn a_hash_is_not_kept_for_a_content_that_came_as_the_item_moved() {
     for mtime in [None, Some(1_600_000_000), Some(784_111_777)] {
         let (fake, drive) = filled().await;
+        let _rows = Rows::of(&drive).await;
         let sent = send(&drive, &new_file(&fake, "a", "mine"), &Bytes::from("mine")).await.unwrap();
         let before = known(&fake, &drive, "a/mine").await;
         let mut is_moved = false;
@@ -410,6 +432,7 @@ async fn a_hash_is_not_kept_for_a_content_that_came_as_the_item_moved() {
 #[tokio::test]
 async fn a_write_done_in_part_is_not_done() {
     let (fake, drive) = filled().await;
+    let _rows = Rows::of(&drive).await;
     let failed = |inside: &str| ResponseTemplate::new(207).set_body_string(format!(r#"<d:multistatus xmlns:d="DAV:"><d:response><d:href>/x</d:href>{inside}</d:response></d:multistatus>"#));
     let answers = [
         failed("<d:status>HTTP/1.1 423 Locked</d:status>"),
@@ -431,6 +454,7 @@ async fn a_write_done_in_part_is_not_done() {
 #[tokio::test]
 async fn a_hash_the_server_was_told_is_taken_of_its_bytes_where_that_counts() {
     let (fake, drive) = filled().await;
+    let _rows = Rows::of(&drive).await;
     let (content, target) = (Bytes::from("mine"), new_file(&fake, "b", "f"));
     fake.change(|files| files.damages = true);
     send(&drive, &target, &content).await.unwrap();
@@ -447,6 +471,7 @@ async fn a_hash_the_server_was_told_is_taken_of_its_bytes_where_that_counts() {
 #[tokio::test]
 async fn a_missing_upload_hash_requires_proof_of_the_bytes() {
     let (fake, drive) = filled().await;
+    let _rows = Rows::of(&drive).await;
     let sent = send(&drive, &new_file(&fake, "a", "mine"), &Bytes::from("mine")).await.unwrap();
     let tag = sent.content.unwrap().content_tag.unwrap();
     let result = || drive.sent_state("a/mine".into(), TakenContent { item: None, etag: Some(tag.as_str().into()), sha1: None });
@@ -470,6 +495,7 @@ async fn a_missing_upload_hash_requires_proof_of_the_bytes() {
 #[tokio::test]
 async fn the_stored_digest_checks_downloads_without_proving_uploads() {
     let (fake, drive) = filled().await;
+    let _rows = Rows::of(&drive).await;
     fake.change(|files| files.damages = true);
     let sent = send(&drive, &new_file(&fake, "b", "damaged"), &Bytes::from("mine")).await.unwrap();
     let item = &sent.item.item_id;
@@ -482,6 +508,7 @@ async fn the_stored_digest_checks_downloads_without_proving_uploads() {
 #[tokio::test]
 async fn a_lost_assembly_answer_is_checked_against_the_stored_bytes() {
     let (fake, drive) = filled().await;
+    let _rows = Rows::of(&drive).await;
     let content = large();
     fake.change(|files| {
         files.damages = true;
@@ -598,6 +625,7 @@ async fn nothing_is_written_to_a_server_put_back_from_a_backup() {
             assert!(matches!(drive.read_changes(&ChangeFeedFrom::Beginning).await, Err(CloudError::ServerRestored)));
         }
         let before = fake.change(|files| files.paths());
+        let writes_before = writes(&fake);
         let content = Bytes::from("mine");
         let to = ItemMove { name: Some("moved".into()), parent: None, mtime: None };
         let mut chunks = Ok(());
@@ -622,12 +650,45 @@ async fn nothing_is_written_to_a_server_put_back_from_a_backup() {
             assert!(matches!(answer, Err(CloudError::ServerRestored)), "{index} {is_listed}: {answer:?}");
         }
         assert_eq!(fake.change(|files| (files.paths(), files.text("a/one"))), (before, Some("known".into())));
+        // Not even a part to where the parts of an upload wait, nor a hash or a time.
+        assert_eq!(writes(&fake), writes_before, "{is_listed}");
     }
+}
+
+/// How many requests that write the server had.
+fn writes(fake: &FakeNextcloud) -> usize {
+    fake.change(|files| ["PUT", "MKCOL", "MOVE", "DELETE", "PROPPATCH", "PATCH"].iter().map(|method| files.count(method, "")).sum())
+}
+
+/// The server is put back from a backup as an item is moved, or as its hash is asked for: the write
+/// that follows is not sent.
+#[tokio::test]
+async fn a_second_write_is_not_sent_to_a_server_put_back_after_the_first() {
+    let (fake, drive) = filled().await;
+    let mut rows = Rows::of(&drive).await;
+    let (one, before) = (id(&fake, "a/one"), known(&fake, &drive, "a/one").await);
+    fake.on_request(|files, method, _| {
+        if method == "MOVE" {
+            files.say_restored("after the backup");
+        }
+    });
+    let to = ItemMove { name: Some("moved".into()), parent: None, mtime: Some(1) };
+    assert!(drive.move_item(&one, &to, &before).await.is_err());
+    assert_eq!(fake.change(|files| files.count("PROPPATCH", "")), 0);
+    fake.on_request(|_, _, _| {});
+    // The server's state again: a listing lifts the hold.
+    fake.change(|files| files.say_restored(""));
+    rows.list(&drive).await;
+    let state = drive.read_item(&one).await.unwrap();
+    fake.change(|files| files.say_restored("after the backup"));
+    assert!(matches!(drive.with_own_hash(state, HashBy::Server).await, Err(CloudError::ServerRestored)));
+    assert_eq!(fake.change(|files| files.count("PATCH", "")), 0);
 }
 
 #[tokio::test]
 async fn a_file_that_took_the_place_of_a_made_folder_is_not_taken_for_it() {
     let (fake, drive) = filled().await;
+    let _rows = Rows::of(&drive).await;
     let mut is_made = false;
     fake.on_request(move |files, method, _| {
         if is_made && files.has("b/new") {

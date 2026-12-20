@@ -184,6 +184,7 @@ icon and start it again from the launcher.
 | Structure | The rules of CONTRIBUTING.md | `scripts/check-structure.sh` | Yes |
 | Doc comments | rustdoc's warnings and broken links | Below | Yes |
 | Dead code | What nothing in `k1drived` calls | `scripts/check-dead-code.sh` | Yes |
+| GNOME Keyring | The secret store against a keyring of the test's own | `tests/gnome-keyring/run.sh`, in a container | Yes |
 | Secret store | Your real KWallet or GNOME Keyring | Below | No |
 | VM suite | A mounted folder | [Below](#the-vm-suite) | No |
 | Upload harness | OneDrive itself, on a test account | [Below](#the-guarded-upload-harness) | No |

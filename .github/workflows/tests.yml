@@ -10,9 +10,10 @@
 #   real account: only its own tests run, against wiremock;
 # - the tests that need a mounted folder, ignored outside the VM suite
 #   (tests/fuse-probe/run.sh), which runs by hand;
-# - the other ignored tests: measurements, the long runs of the convergence
-#   test, and the round trip through the real secret store; each is run by
-#   name.
+# - the other ignored tests, but the one against GNOME Keyring
+#   (tests/gnome-keyring/run.sh): measurements, the long runs of the
+#   convergence test, and the round trip through the real secret store; each
+#   is run by name.
 #
 # The catalogue of sentences also has its own job in structure.yml.
 #
@@ -55,12 +56,13 @@ jobs:
           rustup default "$RUST_VERSION"
           rustc --version
 
-      # dbus-daemon for the tests' private buses. Setup only: the tests run
-      # without sudo.
+      # dbus-daemon for the tests' private buses; GNOME Keyring, and GLib's
+      # headers, for the test against it. Setup only: the tests run without
+      # sudo.
       - name: Set up the runner
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends dbus-daemon
+          sudo apt-get install -y -q --no-install-recommends dbus-daemon gnome-keyring libglib2.0-dev pkg-config
 
       - name: Cache the crates and the test build
         uses: actions/cache@v6
@@ -74,6 +76,10 @@ jobs:
 
       - name: Test the workspace but the window
         run: cargo test --locked --workspace --all-features --exclude k1drive-window
+
+      # One of the ignored tests, on a session bus and a keyring of its own.
+      - name: Test the secret store against GNOME Keyring
+        run: tests/gnome-keyring/run.sh
 
       # Nothing in the daemon that nothing calls (issue #262).
       - name: Check for dead code in the daemon

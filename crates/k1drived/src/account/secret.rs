@@ -264,6 +264,9 @@ impl RefreshTokenStore for AccountSecrets {
 
 /// The Secret Service over D-Bus: KWallet, GNOME Keyring. Deliberately has no file fallback:
 /// files are chosen, never fallen back to.
+///
+/// **State owned:** its connection to the session bus, which every operation goes over. Each
+/// reaches the service anew ([`reach_secret_service`]), and leaves nothing of its own there.
 pub struct SecretServiceStore {
     /// Every item's `application`.
     application: &'static str,
@@ -273,18 +276,59 @@ pub struct SecretServiceStore {
     client_secret_kind: &'static str,
     /// The proxy's password's `kind`.
     proxy_kind: &'static str,
+    /// The connection to the session bus: made by the first operation, and again by the next one
+    /// once the bus has closed it.
+    connection: tokio::sync::Mutex<Option<zbus::Connection>>,
 }
 
 impl SecretServiceStore {
     #[allow(clippy::new_without_default)]
     pub fn new() -> Self {
-        Self { application: "k1drive", account_kind: "account-refresh-token", client_secret_kind: "account-client-secret", proxy_kind: "proxy-password" }
+        Self {
+            application: "k1drive",
+            account_kind: "account-refresh-token",
+            client_secret_kind: "account-client-secret",
+            proxy_kind: "proxy-password",
+            connection: tokio::sync::Mutex::new(None),
+        }
     }
 
     /// Another `application` keeps test items apart from the real secrets.
     #[cfg(test)]
     pub(crate) fn for_tests() -> Self {
-        Self { application: "k1drive-test", account_kind: "account-refresh-token", client_secret_kind: "account-client-secret", proxy_kind: "proxy-password" }
+        Self { application: "k1drive-test", ..Self::new() }
+    }
+
+    /// [`for_tests`](Self::for_tests), on `connection` in place of the session bus.
+    #[cfg(test)]
+    fn for_tests_on(connection: zbus::Connection) -> Self {
+        Self { connection: tokio::sync::Mutex::new(Some(connection)), ..Self::for_tests() }
+    }
+
+    /// The connection every operation goes over.
+    async fn session_bus(&self) -> Result<zbus::Connection, SecretError> {
+        let mut kept = self.connection.lock().await;
+        if let Some(open) = kept.as_ref().filter(|connection| !connection.is_closed()) {
+            return Ok(open.clone());
+        }
+        let made = zbus::connection::Builder::session().method_timeout(CALL_ANSWER).build().await.map_err(unavailable)?;
+        *kept = Some(made.clone());
+        Ok(made)
+    }
+
+    /// The Secret Service, ready for the calls of one operation.
+    async fn service(&self) -> Result<oo7::dbus::api::Service, SecretError> {
+        reach_secret_service(&self.session_bus().await?).await.map_err(failed)
+    }
+
+    /// The Secret Service with a session of its own, in which secrets go over the bus: encrypted,
+    /// or plain with a service that has no encryption. Dropping it closes the session, if nothing
+    /// it gave is left by then: the operation keeps it in a variable made before any other. A
+    /// session left open would stay in the service as long as the store's connection.
+    async fn service_in_session(&self) -> Result<oo7::dbus::Service, SecretError> {
+        let connection = self.session_bus().await?;
+        reach_secret_service(&connection).await.map_err(failed)?;
+        oo7::dbus::Service::new_with_connection(&connection).await.map_err(failed)
     }
 
     fn attributes(&self, slot: &SecretId) -> HashMap<&'static str, String> {
@@ -324,6 +368,10 @@ const SECRET_SERVICE: &str = "org.freedesktop.secrets";
 const SECRET_SERVICE_PATH: &str = "/org/freedesktop/secrets";
 const SECRET_SERVICE_INTERFACE: &str = "org.freedesktop.Secret.Service";
 
+/// How long the Secret Service may take to answer one call. What a person answers a prompt is
+/// waited for with no bound: it comes as a signal.
+const CALL_ANSWER: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// How long the owner of the Secret Service's name may take to say what its default collection
 /// is, before it counts as there.
 const ALIAS_ANSWER: std::time::Duration = std::time::Duration::from_secs(5);
@@ -339,7 +387,7 @@ pub(crate) async fn secret_service_missing(connection: &zbus::Connection) -> Opt
     let Ok(bus) = zbus::fdo::DBusProxy::new(connection).await else { return None };
     let Ok(name) = zbus::names::BusName::try_from(SECRET_SERVICE) else { return None };
     if bus.name_has_owner(name).await.unwrap_or(true) {
-        let asked = async { oo7::dbus::api::Service::new(connection).await?.read_alias("default").await };
+        let asked = async { reach_secret_service(connection).await?.read_alias("default").await };
         return matches!(tokio::time::timeout(ALIAS_ANSWER, asked).await, Ok(Ok(None))).then_some(Missing::DefaultCollection);
     }
     let startable = bus.list_activatable_names().await.map_or(true, |names| names.iter().any(|name| name.as_str() == SECRET_SERVICE));
@@ -378,6 +426,26 @@ async fn secret_service_proxy(connection: &zbus::Connection) -> zbus::Result<zbu
         .await
 }
 
+/// The Secret Service on `connection`, which it takes for a client by now: every operation starts
+/// here, with a call that needs no client, and goes on only once that is answered.
+///
+/// GNOME Keyring makes a program on the bus its client in a main-loop task of its own, and may
+/// take the program's first call before it: `OpenSession` and a property of a collection or an
+/// item abort the keyring then, and `ReadAlias` answers that there is no collection
+/// (<https://gitlab.gnome.org/GNOME/gnome-keyring/-/work_items/206>; its fix,
+/// <https://gitlab.gnome.org/GNOME/gnome-keyring/-/merge_requests/119>, is in no release). The
+/// service's `Collections` needs no client, and by the time it is answered that task is queued
+/// before anything this connection sends next. It is read before each operation, not once for the
+/// connection: a keyring that was started again has no clients yet.
+///
+/// The connection itself is kept between operations ([`SecretServiceStore`]): a program that
+/// leaves the bus while a call of its own is still queued may abort the keyring too
+/// (<https://gitlab.gnome.org/GNOME/gnome-keyring/-/work_items/203>).
+async fn reach_secret_service(connection: &zbus::Connection) -> Result<oo7::dbus::api::Service, oo7::dbus::Error> {
+    let _: Vec<zbus::OwnedObjectPath> = secret_service_proxy(connection).await?.get_property("Collections").await?;
+    oo7::dbus::api::Service::new(connection).await
+}
+
 /// Whether the default collection of the Secret Service on `connection` has an item with
 /// `attributes`, locked or not, with no unlock asked ([`SecretStore::exists`]). No default
 /// collection keeps no item: the first secret stored makes it (`docs/design/accounts.md` §9.1).
@@ -388,9 +456,8 @@ async fn default_collection_has(connection: &zbus::Connection, attributes: &Hash
     // anywhere else would make this report signed-in for something `load()` can never read
     // and `delete()` can never remove. So the results are filtered down to items whose object
     // path lives under the default collection (found through the "default" alias, the one
-    // `load()`/`delete()` use via `Service::default_collection`), without unlocking or
-    // prompting.
-    let service = oo7::dbus::api::Service::new(connection).await.map_err(failed)?;
+    // `load()`/`delete()` use via `unlocked_collection`), without unlocking or prompting.
+    let service = reach_secret_service(connection).await.map_err(failed)?;
     let Some(default_collection) = service.read_alias("default").await.map_err(failed)? else {
         return Ok(false);
     };
@@ -419,13 +486,9 @@ fn failed(error: impl Into<oo7::dbus::Error>) -> SecretError {
     }
 }
 
-async fn session_bus() -> Result<zbus::Connection, SecretError> {
-    zbus::Connection::session().await.map_err(unavailable)
-}
-
-/// The default collection, unlocked: the user may be asked to unlock it.
-async fn unlocked_collection() -> Result<oo7::dbus::Collection, SecretError> {
-    let service = oo7::dbus::Service::new().await.map_err(failed)?;
+/// The default collection, made when there is none, and unlocked: the user may be asked for
+/// either.
+async fn unlocked_collection(service: &oo7::dbus::Service) -> Result<oo7::dbus::Collection, SecretError> {
     let collection = service.default_collection().await.map_err(failed)?;
     if collection.is_locked().await.map_err(failed)? {
         collection.unlock(None).await.map_err(|_| SecretError::Locked)?;
@@ -440,11 +503,12 @@ fn other(error: impl std::fmt::Display) -> SecretError {
 #[async_trait]
 impl SecretStore for SecretServiceStore {
     async fn exists(&self, slot: &SecretId) -> Result<bool, SecretError> {
-        default_collection_has(&session_bus().await?, &self.attributes(slot)).await
+        default_collection_has(&self.session_bus().await?, &self.attributes(slot)).await
     }
 
     async fn load(&self, slot: &SecretId) -> Result<Option<String>, SecretError> {
-        let collection = unlocked_collection().await?;
+        let service = self.service_in_session().await?;
+        let collection = unlocked_collection(&service).await?;
         let items = collection.search_items(&self.attributes(slot)).await.map_err(failed)?;
         let Some(item) = items.first() else {
             return Ok(None);
@@ -457,13 +521,15 @@ impl SecretStore for SecretServiceStore {
     }
 
     async fn store(&self, slot: &SecretId, label: &str, secret: &str) -> Result<(), SecretError> {
-        let collection = unlocked_collection().await?;
+        let service = self.service_in_session().await?;
+        let collection = unlocked_collection(&service).await?;
         collection.create_item(label, &self.attributes(slot), secret, true, None).await.map_err(failed)?;
         Ok(())
     }
 
     async fn delete(&self, slot: &SecretId) -> Result<(), SecretError> {
-        let collection = unlocked_collection().await?;
+        let service = self.service_in_session().await?;
+        let collection = unlocked_collection(&service).await?;
         for item in collection.search_items(&self.attributes(slot)).await.map_err(failed)? {
             item.delete(None).await.map_err(failed)?;
         }
@@ -473,23 +539,21 @@ impl SecretStore for SecretServiceStore {
     /// Its name on the session bus, and its default collection ([`secret_service_missing`]);
     /// with no session bus, the calls that follow say so.
     async fn missing(&self) -> Option<Missing> {
-        match zbus::Connection::session().await {
+        match self.session_bus().await {
             Ok(connection) => secret_service_missing(&connection).await,
             Err(_) => None,
         }
     }
 
     async fn wait_for(&self, missing: Missing) {
-        if let Ok(connection) = zbus::Connection::session().await {
+        if let Ok(connection) = self.session_bus().await {
             wait_for_secret_service(&connection, missing).await;
         }
     }
 
     /// Asks it for its default collection, as `exists` does: a call that unlocks nothing.
     async fn answers(&self) -> Result<(), SecretError> {
-        let connection = session_bus().await?;
-        let service = oo7::dbus::api::Service::new(&connection).await.map_err(failed)?;
-        service.read_alias("default").await.map_err(failed)?;
+        self.service().await?.read_alias("default").await.map_err(failed)?;
         Ok(())
     }
 
@@ -499,8 +563,7 @@ impl SecretStore for SecretServiceStore {
         // `Prompt` is called: one the store asks for is dismissed instead, unseen, and only
         // that item is refused — the store is open. The default collection is found as
         // `exists` finds it.
-        let connection = session_bus().await?;
-        let service = oo7::dbus::api::Service::new(&connection).await.map_err(failed)?;
+        let service = self.service().await?;
         let Some(collection) = service.read_alias("default").await.map_err(failed)? else {
             return Ok(());
         };
@@ -510,7 +573,7 @@ impl SecretStore for SecretServiceStore {
         for item in collection.search_items(&self.attributes(slot)).await.map_err(failed)? {
             let reply = item.inner().call_method("Delete", &()).await.map_err(failed)?;
             let prompt: zbus::OwnedObjectPath = reply.body().deserialize().map_err(other)?;
-            if let Some(prompt) = oo7::dbus::api::Prompt::new(&connection, prompt).await.map_err(failed)? {
+            if let Some(prompt) = oo7::dbus::api::Prompt::new(service.inner().connection(), prompt).await.map_err(failed)? {
                 if let Err(e) = prompt.dismiss().await {
                     tracing::debug!("cannot dismiss the Secret Service's prompt to delete an item: {e}");
                 }

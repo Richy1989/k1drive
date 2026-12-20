@@ -506,6 +506,17 @@ The refresh tokens (§4.4) and the manual proxy's password (§12) are kept in on
   and user name. Each file has mode `0600`, in a directory of mode `0700`, and is written through
   a temporary file and a rename: a crash leaves the secret before or after, never part of one.
 
+**The Secret Service is spoken to over one connection** to the session bus, the store's own, made
+by the first operation and kept (`SecretServiceStore`). Every operation starts by reading the
+service's `Collections` and goes on only once that is answered
+(`account::secret::reach_secret_service`): GNOME Keyring may take a program's first call before it
+has made the program its client, and that call, unless it needs no client, crashes the keyring or
+is answered that there is no collection. `tests/gnome-keyring/run.sh` makes that happen every
+time, and puts each operation through it. A session, in which secrets go over the bus, is opened
+by each operation that reads, stores or deletes one, and closed with it. On KeePassXC, an answer
+remembered in its access dialog holds while both the daemon and KeePassXC run: KeePassXC keeps it
+for the connection.
+
 The daemon never chooses by itself: a machine without a desktop, which as a rule has no Secret
 Service, is switched to files once, before its first sign-in
 ([the user guide](../user-guide.md#without-a-desktop)). Each secret is looked for in the store

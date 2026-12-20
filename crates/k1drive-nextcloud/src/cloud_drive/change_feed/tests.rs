@@ -529,6 +529,31 @@ async fn a_folder_moved_before_it_was_listed_is_listed_where_it_is_found_later()
     assert_eq!(reader.paths().await, ["a", "b", "b/deep", "b/deep/sub", "b/deep/sub/g"]);
 }
 
+/// A file is moved out of a folder that is then deleted, into one the server does not list now: the
+/// folder is gone, and the file is told where it is, not taken away with the folder.
+#[tokio::test]
+async fn an_item_moved_out_of_a_folder_that_is_gone_into_one_not_read_stays() {
+    for is_full in [false, true] {
+        let fake = filled().await;
+        let mut reader = Reader::of(&fake).await;
+        let (one, deep) = (fake.id("a/deep/one"), fake.id("a/deep"));
+        fake.change(|files| {
+            files.rename("a/deep/one", "b/one");
+            files.remove("a/deep");
+            files.refuse_to_list(Some("b"));
+        });
+        if is_full {
+            reader.cursor = None;
+        }
+        let pages = reader.read().await.unwrap();
+        if !is_full {
+            assert_eq!(gone(&pages), [deep.as_str()]);
+        }
+        assert!(reader.items().await.contains_key(&one), "{is_full}: {:?}", reader.paths().await);
+        assert_eq!(reader.paths().await, ["a", "b", "b/one", "b/two", "three"], "{is_full}");
+    }
+}
+
 #[tokio::test]
 async fn many_items_gone_at_once_are_each_looked_for() {
     const MANY: usize = 2 * IDS_PER_SEARCH + 10;

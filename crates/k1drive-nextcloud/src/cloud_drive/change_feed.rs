@@ -78,6 +78,7 @@
 // test: finding_a_folder_by_id_preserves_its_unlisted_children
 // test: an_old_folder_answer_cannot_lift_the_restore_hold
 // test: a_root_that_changed_during_search_requires_another_pass_before_removal
+// test: an_item_moved_out_of_a_folder_that_is_gone_into_one_not_read_stays
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -517,13 +518,14 @@ impl Reader<'_> {
         }
         let mut changes = Vec::new();
         let mut unread = BTreeSet::new();
+        let mut gone = Vec::new();
         for missing in missing.chunks(IDS_PER_SEARCH) {
             let ids: Vec<&str> = missing.iter().map(|(_, id)| id.as_str()).collect();
             let found = self.client.find_paths(&ids).await?;
             for (folder, id) in missing {
                 let id = id.as_str();
                 match found.get(id) {
-                    None => changes.push(CloudChange::Removed(CloudItemId::new(id))),
+                    None => gone.push(CloudItemId::new(id)),
                     Some(path) => {
                         tracing::info!("the item {id} is in no folder that was listed, and Nextcloud has it: it is not gone");
                         match self.read_at(path, id).await? {
@@ -545,6 +547,12 @@ impl Reader<'_> {
                 }
             }
         }
+        if !reading.unlisted.is_empty() {
+            // What was below a folder that is gone may have moved into one this pass did not
+            // read: told where it is before the folder goes, it does not go with it.
+            changes.extend(self.found_below(&gone).await?);
+        }
+        changes.extend(gone.into_iter().map(CloudChange::Removed));
         if !missing.is_empty() {
             let root = read_root(self.client, &*self.known, false).await?;
             if reading.root_tag.as_deref() != Some(root.etag.as_str()) {
@@ -553,6 +561,29 @@ impl Reader<'_> {
         }
         // The end of a full listing takes what it did not see for gone.
         changes.extend(unread.into_iter().map(CloudChange::Unread));
+        Ok(changes)
+    }
+
+    /// What the rows know below the folders `gone` that the server has elsewhere, where it is.
+    async fn found_below(&self, gone: &[CloudItemId]) -> Result<Vec<CloudChange>, CloudError> {
+        let mut below = Vec::new();
+        let mut folders: Vec<CloudItemId> = gone.to_vec();
+        while let Some(folder) = folders.pop() {
+            for child in self.known.list_children(&folder).await? {
+                folders.push(child.item_id.clone());
+                below.push(child.item_id);
+            }
+        }
+        let mut changes = Vec::new();
+        for ids in below.chunks(IDS_PER_SEARCH) {
+            let ids: Vec<&str> = ids.iter().map(CloudItemId::as_str).collect();
+            for (id, path) in self.client.find_paths(&ids).await? {
+                if let Some(state) = self.read_at(&path, &id).await? {
+                    tracing::info!("the item {id} was in a folder that is gone, and Nextcloud has it elsewhere: it is not gone");
+                    changes.push(CloudChange::Present(state));
+                }
+            }
+        }
         Ok(changes)
     }
 

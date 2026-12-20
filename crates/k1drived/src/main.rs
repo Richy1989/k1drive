@@ -22,6 +22,8 @@ const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const USAGE: &str = "Usage: k1drived [--version]\n";
 
 fn main() -> std::process::ExitCode {
+    // Before all else: a mount's helper is this program too, and nothing of the daemon.
+    k1drived::mount::announcing_helper::run_if_asked();
     // First, before the runtime and its threads: what a burst of transfers frees goes back to
     // the system (`daemon::allocator`).
     let is_allocator_set = k1drived::daemon::allocator::map_large_allocations();

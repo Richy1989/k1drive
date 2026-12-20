@@ -289,9 +289,9 @@ what_differs() {
 }
 is_as_nextcloud() { [ "$(what_differs)" = 0 ]; }
 
-# Kills the service. One killed while it tells the kernel of a change through its own mount
-# (`item_inotify_bridge`) waits for itself and never ends: its connection is then cut, as
-# `umount -f` does, and it counts in $NEVER_ENDED.
+# Kills the service, which ends, and the helper of its mount with it. One with a thread in a system
+# call in its own mount waits for itself and never ends: it counts in $NEVER_ENDED, and its
+# connection is cut, as `umount -f` does, for the scenario to go on.
 kill_for_good() {
     local connection
     connection=$(awk -v at="$F" '$5 == at { split($3, number, ":"); print number[2] }' /proc/self/mountinfo | tail -1)
@@ -304,6 +304,8 @@ kill_for_good() {
     fi
     wait "$SERVICE_PID" 2> /dev/null
     exec 8>&-
+    no_helper() { ! pgrep -f -- --announce-through-the-mount > /dev/null; }
+    wait_for 3 no_helper || HELPERS_LEFT=$((HELPERS_LEFT + 1))
 }
 
 # kill_often <name> <seconds…>: the service started and killed after each of the times, a file made
@@ -331,7 +333,7 @@ kill_often() {
 a_large_drive_is_whole_after_a_service_killed_over_and_over() {
     begin_folder nextcloud
     nextcloud fill 60 50 10 > /dev/null
-    MADE_HERE= NEVER_ENDED=0
+    MADE_HERE= NEVER_ENDED=0 HELPERS_LEFT=0
     start_service --read-write
     daemon register "$F" > /dev/null
     sleep 0.5
@@ -359,7 +361,10 @@ a_large_drive_is_whole_after_a_service_killed_over_and_over() {
     listed=$(nextcloud listed)
     restart_service
     check_within 90 "the folder has what Nextcloud has again" is_as_nextcloud
-    echo "    $(($(nextcloud listed) - listed)) listings after the last of 4 lives; $NEVER_ENDED kills in all had to be helped to their end"
+    echo "    $(($(nextcloud listed) - listed)) listings after the last of 4 lives"
+    check "every service that was killed ended" "$NEVER_ENDED" 0
+    check "and the helper of its mount with it" "$HELPERS_LEFT" 0
+    check "the one that runs has its helper" "$(pgrep -fc -- --announce-through-the-mount)" 1
     check_sent 60
     check "nothing was removed there" "$(nextcloud trashed)" ""
     local file lost=

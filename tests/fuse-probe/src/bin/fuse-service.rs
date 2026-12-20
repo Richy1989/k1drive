@@ -49,6 +49,8 @@ use k1drived::cloud_service::DriveConnection;
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 fn main() {
+    // As the daemon's `main`: the mount's helper is this program too.
+    k1drived::mount::announcing_helper::run_if_asked();
     // As the daemon's `main`, before the runtime and its threads: what a burst of transfers frees
     // goes back to the system.
     k1drived::daemon::allocator::map_large_allocations();

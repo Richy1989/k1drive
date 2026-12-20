@@ -948,10 +948,12 @@ fn the_bridges_own_lookup_is_answered_from_the_announcement_in_progress() {
     assert!(matches!(find(Some(changed), "kept.txt"), Ok(LookupAnswer::Shown(entry)) if entry.attributes.size == 4));
 }
 
-/// The kernel's id of the started thread of `bridge`.
+/// The kernel's id of the thread of the helper of `bridge`, a child of this process.
 fn find_thread_id(bridge: &ItemInotifyBridge) -> u32 {
-    let threads = std::fs::read_dir("/proc/self/task").unwrap().filter_map(|thread| thread.unwrap().file_name().to_str()?.parse::<u32>().ok());
-    threads.into_iter().find(|thread_id| bridge.is_own_thread(*thread_id)).expect("the bridge's thread runs")
+    let processes = std::fs::read_dir("/proc").unwrap().filter_map(|process| process.unwrap().file_name().to_str()?.parse::<u32>().ok());
+    // A process of another test may end meanwhile.
+    let mut threads = processes.filter_map(|process| std::fs::read_dir(format!("/proc/{process}/task")).ok()).flatten().filter_map(|thread| thread.ok()?.file_name().to_str()?.parse::<u32>().ok());
+    threads.find(|thread_id| bridge.is_own_thread(*thread_id)).expect("the bridge's helper runs")
 }
 
 #[test]

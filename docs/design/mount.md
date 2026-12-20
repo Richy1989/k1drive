@@ -508,9 +508,9 @@ kernel keeps its cache.
 The inotify bridge (`item_inotify_bridge.rs`) queues announcements by local item id and place:
 `Appeared`, `Vanished`, `ContentChanged` and `MarksChanged`. A move is a vanish and an appear.
 `Vanished` carries the former place, which the step takes before its commit. Its
-thread performs each one as a system call through the mount (`mknod`, `unlink`, `utimensat` and
-the like), so the kernel tells its watchers. The mount knows the bridge's requests by its thread id
-and answers them from the rows and the announcement, changing nothing. For `ContentChanged` the
+thread has each one performed as a system call through the mount (`mknod`, `unlink`, `utimensat` and
+the like), so the kernel tells its watchers. The mount knows the bridge's requests by the thread id
+they come from and answers them from the rows and the announcement, changing nothing. For `ContentChanged` the
 kernel's cached pages are dropped first (`FUSE_NOTIFY_INVAL_INODE`).
 
 `MarksChanged` makes a file manager re-read the attributes of §3.5: after a pin, after the plan
@@ -521,6 +521,14 @@ announced.
 A change is announced only once everything its attributes are answered from says it: the row is
 committed, and a download that ended runs no more in its states. A file manager reads the
 attributes again on the event, once; it must read the change's end, never `hydrating`.
+
+The system calls are made by a helper, a process of its own for each mount
+(`announcing_helper.rs`): `k1drived` again, started with an argument of its own, with a socket to the
+daemon and nothing else of it. A thread of the daemon that is in a system call in the daemon's own
+mount when the daemon is killed waits for itself. It cannot be ended, the connection is never cut, and
+the folder lets nobody in until the computer is started again. A helper is let go when the daemon is
+gone, and ends. One that dies is replaced; while there is none, changes are not announced, and the
+folder is served all the same.
 
 Why: file managers watch with inotify, and a row written by `k1drived` raises nothing. Cost: each
 announcement is extra requests through the mount.

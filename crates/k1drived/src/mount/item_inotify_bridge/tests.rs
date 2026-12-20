@@ -111,14 +111,14 @@ fn an_appearing_is_a_name_created_and_a_vanishing_a_name_removed_by_path() {
 }
 
 #[test]
-fn the_thread_is_started_once_told_by_its_id_and_ended_by_the_stop() {
+fn the_thread_is_started_once_its_helper_told_by_its_id_and_both_ended_by_the_stop() {
     let fixture = ItemFixture::new();
     let top = fixture.show_cloud_file("top.txt", b"hello").local_item_id;
     let (bridge, watched) = start_bridge(&fixture);
     // SAFETY: a system call that takes nothing and cannot fail.
     let own_id = unsafe { libc::gettid() } as u32;
-    let thread_id = *bridge.thread_id.get().expect("known when the start returns");
-    assert!(thread_id != own_id && bridge.is_own_thread(thread_id) && !bridge.is_own_thread(own_id), "the kernel's id of the bridge's thread, not of the starter's");
+    let thread_id = bridge.helper_thread_id.load(Ordering::SeqCst);
+    assert!(thread_id != 0 && thread_id != own_id && bridge.is_own_thread(thread_id) && !bridge.is_own_thread(own_id), "the kernel's id of the helper, known when the start returns, not of the starter");
     assert!(bridge.thread.lock().unwrap().is_some(), "kept for the stop to wait for");
     // A second start starts nothing.
     bridge.start(Arc::clone(&fixture.read_connections), None).unwrap();
@@ -128,6 +128,8 @@ fn the_thread_is_started_once_told_by_its_id_and_ended_by_the_stop() {
     // The stop ends the thread and waits for it: nothing is made by path after it.
     bridge.stop();
     assert!(bridge.thread.lock().unwrap().is_none(), "the thread was waited for");
+    assert!(!std::path::Path::new(&format!("/proc/{thread_id}")).exists(), "and its helper with it");
+    assert!(!bridge.is_own_thread(thread_id) && !bridge.is_own_thread(0), "no request is the bridge's any more");
     fs::remove_file(watched.path().join("top.txt")).unwrap();
     bridge.announce(vec![ItemAnnouncement::Appeared { item: top, place: place_in(LocalItemId::ROOT, "top.txt") }]);
     assert!(bridge.queued.lock().unwrap().is_empty() && bridge.find_in_progress().is_none());
@@ -142,7 +144,24 @@ fn the_thread_is_started_once_told_by_its_id_and_ended_by_the_stop() {
     never_started.stop();
     assert!(never_started.queued.lock().unwrap().is_empty() && never_started.wait_for_announcements().is_none());
     never_started.start(Arc::clone(&fixture.read_connections), None).unwrap();
-    assert!(never_started.thread.lock().unwrap().is_none() && never_started.thread_id.get().is_none());
+    assert!(never_started.thread.lock().unwrap().is_none() && never_started.helper_thread_id.load(Ordering::SeqCst) == 0);
+}
+
+#[test]
+fn a_helper_that_died_is_replaced_and_what_it_was_asked_is_asked_again() {
+    let fixture = ItemFixture::new();
+    let [first, second] = ["first.txt", "second.txt"].map(|name| fixture.show_cloud_file(name, b"hello").local_item_id);
+    let (bridge, watched) = start_bridge(&fixture);
+    let died = bridge.helper_thread_id.load(Ordering::SeqCst);
+    // SAFETY: a signal to the process of that thread, which the bridge has not waited for.
+    assert_eq!(unsafe { libc::kill(died as libc::pid_t, libc::SIGKILL) }, 0);
+    for (item, name) in [(first, "first.txt"), (second, "second.txt")] {
+        bridge.announce(vec![ItemAnnouncement::Appeared { item, place: place_in(LocalItemId::ROOT, name) }]);
+        wait_until("the name appears", || watched.path().join(name).exists());
+    }
+    let replaced_by = bridge.helper_thread_id.load(Ordering::SeqCst);
+    assert!(replaced_by != 0 && replaced_by != died && !bridge.is_own_thread(died));
+    bridge.stop();
 }
 
 /// An inotify watch of one directory: what the kernel told a watcher of it, in order.

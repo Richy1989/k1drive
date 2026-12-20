@@ -36,12 +36,13 @@
 //!   `crate::folder_steps` runs the sync plan's steps towards the folder, made of the parts
 //!   [`ItemMount::folder_step_parts`] hands out; what a step changed is
 //!   told to whoever watches the folder by the [`item_inotify_bridge`]
-//!   ([`item_announcements`]).
+//!   ([`item_announcements`]), through a process of its own ([`announcing_helper`]).
 //! - The mount's end: [`mount_take_down`] is how a part says the mount must be taken down;
 //!   [`stale_mount`] takes off the mount a daemon that died left, and [`plain_folder`] is
 //!   the folder on disk with no mount over it.
 
 mod access_mode_switch;
+pub mod announcing_helper;
 mod backing_directory;
 mod backing_directory_check;
 mod directories_with_downloads;

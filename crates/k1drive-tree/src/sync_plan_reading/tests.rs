@@ -84,14 +84,15 @@ fn the_pinned_to_download_are_read_while_the_reader_is_asked_and_not_otherwise()
     store.set_pin(&crate::item_store::tests::listed_drive::reference("P"), true).unwrap();
 
     let asked = plan(&mut store, &facts());
-    assert_eq!(asked.pinned_files_reading, PinnedFilesReading::SomeMissing(PinnedDownloadTotal { count: 1, bytes: 3 }), "with all that is missing, counted");
-    assert_eq!(asked.pinned_files_reading.find_total(), Some(PinnedDownloadTotal { count: 1, bytes: 3 }));
-    assert_eq!(PinnedFilesReading::NoneMissing.find_total(), Some(PinnedDownloadTotal::default()));
+    let missing = PinnedFilesToDownload { items: std::sync::Arc::new([pinned].into()), bytes: 3 };
+    assert_eq!(asked.pinned_files_reading, PinnedFilesReading::SomeMissing(missing.clone()), "with all that is missing, found");
+    assert_eq!(asked.pinned_files_reading.find_files_to_download(), Some(missing));
+    assert_eq!(PinnedFilesReading::NoneMissing.find_files_to_download(), Some(PinnedFilesToDownload::default()));
     assert!(matches!(step_of(&asked, pinned), Some(SyncStep::Folder(FolderStep::DownloadContent { .. }))), "{:?}", asked.plan);
 
     let not_asked = plan(&mut store, &CallerFacts { is_pinned_files_reader_asked: false, ..facts() });
     assert_eq!(not_asked.pinned_files_reading, PinnedFilesReading::NotAsked);
-    assert_eq!(not_asked.pinned_files_reading.find_total(), None, "nothing is known anew");
+    assert_eq!(not_asked.pinned_files_reading.find_files_to_download(), None, "nothing is known anew");
     assert_eq!(not_asked.plan.steps, Vec::new(), "the file agrees on everything, and nothing else gives it to a plan");
 }
 

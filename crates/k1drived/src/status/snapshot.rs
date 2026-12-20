@@ -234,9 +234,9 @@ pub struct TransferStatus {
     pub(crate) thumbnail_downloads: u32,
     /// The pinned files whose content is still to be downloaded, as the store had them at
     /// the last plan that asked. ONE writer: the plan's task, with every plan whose
-    /// reading counted them (`SyncPlanTask::publish_round`), and to none when it stops. On
+    /// reading found them (`SyncPlanTask::publish_round`), and to none when it stops. On
     /// the bus only through `queue`, which counts what is left to download from it.
-    pub pinned_download: k1drive_tree::PinnedDownloadTotal,
+    pub pinned_files_to_download: k1drive_tree::PinnedFilesToDownload,
     /// The downloads of pinned files that are not started because they would not leave
     /// the free space the account keeps on this computer's disk; `None` while none
     /// waits. ONE writer: the plan's task, each time it starts the steps of a plan

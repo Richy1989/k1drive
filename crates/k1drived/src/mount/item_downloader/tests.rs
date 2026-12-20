@@ -97,6 +97,7 @@ fn make_downloader_reporting_to(fixture: &ItemFixture, source: Arc<dyn ContentSo
         Arc::clone(&fixture.directories_with_downloads),
         Arc::clone(&landing),
         Arc::clone(&fixture.running_steps),
+        Arc::clone(&fixture.sync_plan_wake),
         Arc::clone(&fixture.inotify_bridge),
         Arc::clone(&fixture.write_operation_thread),
         source,
@@ -1256,7 +1257,7 @@ fn a_download_is_shown_from_its_slot_to_its_landing() {
     let (source, report) = (HeldSource::held(&fixture), make_report(&fixture));
     let (downloader, _) = make_downloader_reporting_to(&fixture, Arc::clone(&source) as Arc<dyn ContentSource>, report.clone());
     let path = fixture.folder().join("report.txt").display().to_string();
-    let entry = |done: u64, open: bool| vec![Transfer { path: path.clone(), done, total: 10, open }];
+    let entry = |done: u64, open: bool| vec![Transfer { item: shown.local_item_id, path: path.clone(), done, total: 10, open }];
     let held = || fixture.pool.held(Class::Open) + fixture.pool.held(Class::Download);
     let mut ends = report.transfer_ends.subscribe();
 
@@ -1285,6 +1286,50 @@ fn a_download_is_shown_from_its_slot_to_its_landing() {
     assert_eq!((held(), report.transfers.list()), (0, Vec::new()));
     assert_eq!(ends.try_recv().ok(), Some(TransferEnd { direction: Direction::Download, id, path, outcome: k1drive_dbus::TransferOutcome::Done, reason: String::new() }));
     assert!(ends.try_recv().is_err(), "told once");
+}
+
+/// The causes the plan was woken by since this was asked last; none when it was not.
+fn take_wake_causes(fixture: &ItemFixture) -> BTreeSet<WakeCause> {
+    let wake = Arc::clone(&fixture.sync_plan_wake);
+    fixture.runtime().block_on(async move { tokio::time::timeout(Duration::ZERO, wake.wait()).await.unwrap_or_default() })
+}
+
+/// A pinned file that lands for a program wakes the plan, an empty one too, which takes no
+/// slot; nothing else that ends does: a file no pin holds for, a download that fails, a
+/// landing as the plan's step, whose end wakes the plan.
+#[test]
+fn a_pinned_file_that_lands_for_a_program_wakes_the_plan() {
+    let fixture = ItemFixture::new();
+    let source = HeldSource::open(&fixture);
+    let downloader = make_downloader(&fixture, &source);
+    let show_pinned = |path: &str, content: &[u8]| {
+        let row = fixture.show_cloud_file(path, content);
+        let item = row.local_item_id;
+        fixture.write_rows(move |store| store.item_store().set_item_pin(item, true));
+        row
+    };
+    let landed_by_plan = show_pinned("by-plan.txt", b"by the plan");
+    let (read, empty, failed) = (show_pinned("read.txt", b"read"), show_pinned("empty.txt", b""), show_pinned("failed.txt", b"failed"));
+    let not_pinned = fixture.show_cloud_file("not-pinned.txt", b"not pinned");
+    take_wake_causes(&fixture);
+    let pinned_file_landed = BTreeSet::from([WakeCause::PinnedFileLanded]);
+
+    assert_eq!(hear(ask(&downloader, &read, DownloadAsker::Read)), Ok(()));
+    assert_eq!(take_wake_causes(&fixture), pinned_file_landed, "a pinned file a program read");
+    assert_eq!(hear(ask(&downloader, &empty, DownloadAsker::FilesInterface)), Ok(()));
+    assert_eq!(take_wake_causes(&fixture), pinned_file_landed, "an empty pinned file");
+
+    assert_eq!(hear(ask(&downloader, &not_pinned, DownloadAsker::Read)), Ok(()));
+    assert_eq!(take_wake_causes(&fixture), BTreeSet::new(), "a file no pin holds for");
+    source.refuse(Some(|| SourceError::SignedOut("401".into())));
+    assert_eq!(hear(ask(&downloader, &failed, DownloadAsker::Read)), Err(libc::EIO));
+    assert_eq!(take_wake_causes(&fixture), BTreeSet::new(), "a download that failed");
+    source.refuse(None);
+    begin_download_step(&fixture, &landed_by_plan);
+    let landed = fixture.runtime().block_on(downloader.download_and_land(to_download(&landed_by_plan), ItemVersions::of(&landed_by_plan)));
+    assert!(matches!(landed, Ok(ItemLandingOutcome::Landed { .. })), "{landed:?}");
+    assert_eq!(take_wake_causes(&fixture), BTreeSet::new(), "a landing as the plan's step");
+    assert_eq!([&read, &empty, &not_pinned, &landed_by_plan].map(|row| presence_of(&fixture, row)), [ContentPresence::OnDisk; 4]);
 }
 
 #[test]

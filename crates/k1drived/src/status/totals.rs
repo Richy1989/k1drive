@@ -7,13 +7,14 @@
 //!   `PendingBytes`; a move, a delete or a new folder is a change of no bytes), less the bytes
 //!   already sent of the uploads under way. Downloads, in files: the pinned files whose
 //!   content is not on this computer yet, as the store had them at the last plan
-//!   (`TransferStatus::pinned_download`: known from the moment a directory is pinned, and
-//!   fewer only as files land), and the files being opened that are downloaded now
-//!   (`Transfers`: files being read, `Hydrate`); less the bytes already received of the
-//!   downloads under way. No file being opened is queued ahead: it counts only while its
-//!   download runs. A download is under way from its slot of the pool to its landing
-//!   (`Transfers`): one whose bytes are all here and whose file is not in place yet is
-//!   still a file left, with no byte left.
+//!   (`TransferStatus::pinned_files_to_download`: known from the moment a directory is
+//!   pinned, and fewer only as files land), and each other file that is downloaded now
+//!   (`Transfers`: files being read, opened for writing, `Hydrate`), once however many
+//!   downloads it has; less the bytes already received of the downloads of pinned files
+//!   under way. No other file is queued ahead: it counts only while its download runs. A
+//!   download is under way from its slot of the pool to its landing (`Transfers`): one
+//!   whose bytes are all here and whose file is not in place yet is still a file left, with
+//!   no byte left.
 //!   What is kept back — blocked, waiting for space while the cloud is full, too big for
 //!   the space left — is not left: the Not Uploaded page counts it.
 //! - **Done.** The bytes moved that way (the transfer pool's count) since nothing was last
@@ -26,9 +27,9 @@
 //! [`PUBLISH_EVERY`](k1drive_cloud::transfer_pool::PUBLISH_EVERY), as the pool publishes its
 //! speeds, in the task a [`TotalsTask`] holds for as long as it lives.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use k1drive_tree::PinnedDownloadTotal;
+use k1drive_tree::{LocalItemId, PinnedFilesToDownload};
 
 use super::transfers::{Transfer, Transfers};
 use crate::status::snapshot::{SyncSnapshot, SyncStateHandle};
@@ -63,7 +64,7 @@ impl Counter {
     /// The totals now, from the published state `s` and the downloads under way.
     pub fn count(&mut self, s: &SyncSnapshot, transfers: &BTreeMap<u64, Transfer>) -> QueueTotals {
         let pool = s.transfers.throughput;
-        let down = count_downloads_left(s.transfers.pinned_download, transfers);
+        let down = count_downloads_left(&s.transfers.pinned_files_to_download, transfers);
         // `PendingCount` takes in the changes that wait for space and those too big for it:
         // kept back, not left.
         let sent: u64 = s.upload_queue.uploads.iter().map(|upload| upload.done).sum();
@@ -93,18 +94,37 @@ impl Counter {
     }
 }
 
-/// What is left to download, as (files, bytes): the pinned files with no content here,
-/// less what the downloads of pinned files under way have received; and each file being
-/// opened that is downloaded now, with what it has still to receive. A download of a
-/// pinned file is of one of `pinned`: the plan gives a step to no other. A pinned file that a
-/// program opens before its step ran is of both, and counted twice while it downloads (#455).
-/// Pure.
-pub(crate) fn count_downloads_left(pinned: PinnedDownloadTotal, transfers: &BTreeMap<u64, Transfer>) -> (u32, u64) {
-    let (opened, of_pins): (Vec<&Transfer>, Vec<&Transfer>) = transfers.values().partition(|t| t.open);
-    let count = pinned.count.saturating_add(opened.len() as u64);
-    let received_of_pins: u64 = of_pins.iter().map(|t| t.done.min(t.total)).sum();
-    let left_of_opened: u64 = opened.iter().map(|t| t.total.saturating_sub(t.done)).sum();
-    (u32::try_from(count).unwrap_or(u32::MAX), pinned.bytes.saturating_sub(received_of_pins).saturating_add(left_of_opened))
+/// What is left to download, as (files, bytes): the files of `pinned` and the other files
+/// that download now, each once. The bytes are `pinned`'s less what the downloads of its
+/// files have received, and what the downloads of the other files have still to receive.
+///
+/// A download is taken for a pinned file's by its file alone: neither the class of its slot
+/// nor who asked for it can say. The plan starts the downloads of only as many pinned files
+/// as the pool has slots and a few more (`step_choice::decide_step_limits`); one further
+/// down the queue that a program reads is downloaded in an open's slot with no step, and
+/// only the store's reading knows it is pinned. A pin set or taken off while a file
+/// downloads makes a plan, which publishes the new `pinned`.
+///
+/// One file can have two downloads for a while, of its old content and its new one: it is
+/// one file left. Of a pinned one only the latest download is taken off its size, which
+/// `pinned` holds once: an older one is of a content the file has no more, and what it
+/// received would be taken off the other files' bytes. Each download of another file has
+/// its bytes still to receive, and runs to its end. Pure.
+pub(crate) fn count_downloads_left(pinned: &PinnedFilesToDownload, transfers: &BTreeMap<u64, Transfer>) -> (u32, u64) {
+    // By id, oldest first: the download kept for a pinned file is its latest.
+    let mut latest_of_pinned: BTreeMap<LocalItemId, &Transfer> = BTreeMap::new();
+    let (mut others, mut left_of_others) = (BTreeSet::new(), 0u64);
+    for transfer in transfers.values() {
+        if pinned.items.contains(&transfer.item) {
+            latest_of_pinned.insert(transfer.item, transfer);
+        } else {
+            others.insert(transfer.item);
+            left_of_others = left_of_others.saturating_add(transfer.total.saturating_sub(transfer.done));
+        }
+    }
+    let received_of_pinned = latest_of_pinned.values().map(|t| t.done.min(t.total)).fold(0u64, u64::saturating_add);
+    let count = (pinned.items.len() as u64).saturating_add(others.len() as u64);
+    (u32::try_from(count).unwrap_or(u32::MAX), pinned.bytes.saturating_sub(received_of_pinned).saturating_add(left_of_others))
 }
 
 /// The task that counts the queue's totals into an account's state ([`run`]), for as long

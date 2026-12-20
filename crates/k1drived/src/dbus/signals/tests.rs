@@ -29,7 +29,7 @@ async fn a_hundred_changes_in_a_second_are_at_most_five_messages() {
     };
     let downloads = |list: Vec<Transfer>| Variant::from(list);
 
-    let entry = transfers.start("/r/f.bin".into(), 1000);
+    let entry = transfers.start(k1drive_tree::LocalItemId::new(1), "/r/f.bin".into(), 1000, false);
     for step in 1..=100u64 {
         entry.progress(step * 10, 1000);
         if step % 10 == 0 {
@@ -119,11 +119,11 @@ async fn the_overall_state_is_sent_when_it_changes_and_not_again_when_it_does_no
     assert!(since(&sent).is_empty());
 
     // A download: sent when the first starts, and not again while it moves or a second joins.
-    let first = transfers.start("/home/u/OneDrive/a".into(), 100);
+    let first = transfers.start(k1drive_tree::LocalItemId::new(1), "/home/u/OneDrive/a".into(), 100, false);
     settle().await;
     assert_eq!(since(&sent), [vec![overall(Reason::Transferring), sync(Reason::Transferring)]]);
     first.progress(50, 100);
-    let second = transfers.start("/home/u/OneDrive/b".into(), 100);
+    let second = transfers.start(k1drive_tree::LocalItemId::new(2), "/home/u/OneDrive/b".into(), 100, false);
     settle().await;
     drop(first);
     settle().await;

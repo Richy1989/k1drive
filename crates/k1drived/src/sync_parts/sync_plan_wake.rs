@@ -51,6 +51,22 @@ pub(crate) enum WakeCause {
     /// than the task's timer was set with. The task makes a plan, which sets its timer
     /// (`sync_plan_task::decide_next_wake`), and nothing else.
     NextCleaningTryChanged,
+    /// A download a program asked for — a read, `Files.Hydrate` — put a pinned file on the
+    /// disk (`ItemDownloader::run_download`): what is left to download is read again. The
+    /// task makes a plan, and nothing else.
+    ///
+    /// The pinned files missing are found only when a plan is made, and a download that a
+    /// program asked for ends no step. Without this, the file would stay among them, with
+    /// its whole size, until something else made a plan: during a pause or a hold of the
+    /// account's work, until that ends, as no step starts and no listing runs then. An open
+    /// for writing wakes the plan with `LocalVersionWritten`, and a landing for the plan's
+    /// own step with that step's end.
+    ///
+    /// A file that is not pinned changes nothing of what a plan reads or counts, and gives
+    /// none: a program that reads a thousand of them makes no plan. A thousand pinned ones
+    /// make no more plans than the plan's own downloads of them would: the causes given
+    /// while a plan is made are taken together.
+    PinnedFileLanded,
 }
 
 /// The wake of one folder's plan.

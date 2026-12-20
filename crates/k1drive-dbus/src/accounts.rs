@@ -437,7 +437,7 @@ pub trait Transfers {
     #[zbus(property)]
     fn retry_after_refusal(&self) -> zbus::Result<String>;
     /// The queue totals: files left to download (the pinned files whose content is not on
-    /// this computer yet, and each file being opened while its download runs) and changes
+    /// this computer yet, and each other file while its download runs) and changes
     /// left to upload, their bytes, the bytes done in this run, and the seconds left (0: unknown).
     #[zbus(property)]
     fn download_left_count(&self) -> zbus::Result<u32>;

@@ -6,7 +6,7 @@
 //! nothing outside `item_store` can.
 
 use crate::model::{encode_placement, ContentHash, ContentTag, ItemTag, SkipReason};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::ffi::OsStr;
 use std::path::Path;
 
@@ -866,13 +866,19 @@ pub(super) fn list_pinned_files_to_download(conn: &Connection, after: Option<Loc
     Ok(items)
 }
 
-/// [`ItemReader::count_pinned_files_to_download`](super::ItemReader::count_pinned_files_to_download):
-/// how many rows [`list_pinned_files_to_download`] would list with no limit, and the sum of
-/// the sizes of their contents; no row is read whole.
-pub(super) fn count_pinned_files_to_download(conn: &Connection) -> Result<(u64, u64), TreeError> {
-    let sql = format!("{HELD_BY_PIN} SELECT COUNT(*), COALESCE(SUM(cloud_size), 0) FROM items WHERE {}", pinned_file_to_download());
-    let (count, bytes): (i64, i64) = conn.prepare_cached(&sql)?.query_row([], |row| Ok((row.get(0)?, row.get(1)?)))?;
-    Ok((count.max(0) as u64, bytes.max(0) as u64))
+/// [`ItemReader::find_all_pinned_files_to_download`](super::ItemReader::find_all_pinned_files_to_download):
+/// the ids of the rows [`list_pinned_files_to_download`] would list with no limit, and the
+/// sum of the sizes of their contents, summed as they are read; no row is read whole.
+pub(super) fn find_all_pinned_files_to_download(conn: &Connection) -> Result<(BTreeSet<LocalItemId>, u64), TreeError> {
+    let sql = format!("{HELD_BY_PIN} SELECT local_item_id, cloud_size FROM items WHERE {}", pinned_file_to_download());
+    let mut statement = conn.prepare_cached(&sql)?;
+    let (mut items, mut bytes) = (BTreeSet::new(), 0u64);
+    for row in statement.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))? {
+        let (item, size) = row?;
+        items.insert(LocalItemId::new(item));
+        bytes = bytes.saturating_add(size.max(0) as u64);
+    }
+    Ok((items, bytes))
 }
 
 /// [`ItemReader::sum_pinned_file_sizes`](super::ItemReader::sum_pinned_file_sizes): the

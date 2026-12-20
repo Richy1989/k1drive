@@ -41,7 +41,7 @@ use std::ffi::OsString;
 use k1drive_reason::Reason;
 
 use crate::cloud_file_system::CloudFileSystemId;
-use crate::item_store::{is_differing, ItemReader, ListingKind, PinnedDownloadTotal};
+use crate::item_store::{is_differing, ItemReader, ListingKind, PinnedFilesToDownload};
 use crate::model::{FolderVisibility, Item, ItemKind, ItemPlace, LocalItemId};
 use crate::sync_plan::{is_directory_removed_here, list_conflict_copy_names, list_temporary_names, make_sync_plan, NextTry, SharedFolderHold, SyncPlan, SyncPlanInput, TriedStep, WaitReason};
 use crate::{ItemMemory, TreeError};
@@ -100,25 +100,25 @@ pub struct ItemFacts {
 }
 
 /// What a reading answers of the pinned files that are only to be downloaded.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PinnedFilesReading {
     /// The reader was not asked (`CallerFacts::is_pinned_files_reader_asked`).
     NotAsked,
     /// Asked, and no pinned file is missing its content.
     NoneMissing,
     /// Asked, and some are: a window of them was given to the plan, and this is all of
-    /// them (`ItemReader::count_pinned_files_to_download`, of the same reading).
-    SomeMissing(PinnedDownloadTotal),
+    /// them (`ItemReader::find_all_pinned_files_to_download`, of the same reading).
+    SomeMissing(PinnedFilesToDownload),
 }
 
 impl PinnedFilesReading {
     /// What is left to download of the pinned files as this reading knows it: nothing is
     /// known anew when the reader was not asked.
-    pub fn find_total(self) -> Option<PinnedDownloadTotal> {
+    pub fn find_files_to_download(&self) -> Option<PinnedFilesToDownload> {
         match self {
             PinnedFilesReading::NotAsked => None,
-            PinnedFilesReading::NoneMissing => Some(PinnedDownloadTotal::default()),
-            PinnedFilesReading::SomeMissing(total) => Some(total),
+            PinnedFilesReading::NoneMissing => Some(PinnedFilesToDownload::default()),
+            PinnedFilesReading::SomeMissing(files) => Some(files.clone()),
         }
     }
 }
@@ -404,7 +404,7 @@ fn read_differing_items(items: &ItemReader<'_>, window: ReadWindow, is_pinned_fi
     let pinned_files_reading = match (is_pinned_files_reader_asked, pinned.is_empty()) {
         (false, _) => PinnedFilesReading::NotAsked,
         (true, true) => PinnedFilesReading::NoneMissing,
-        (true, false) => PinnedFilesReading::SomeMissing(items.count_pinned_files_to_download()?),
+        (true, false) => PinnedFilesReading::SomeMissing(items.find_all_pinned_files_to_download()?),
     };
     let is_unsent_read_whole = unsent.len() < window.unsent;
     let is_all_read = is_unsent_read_whole && [changed.len(), cannot_be_shown.len(), pinned.len()].iter().all(|read| *read < read_at_once);

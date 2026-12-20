@@ -66,12 +66,12 @@
 //! **What wakes it** (`WakeCause`): a local version written by the mount; a listing's
 //! page written, a listing ended; a step finished; the user's answer; a refresh asked
 //! for; a quota read; what holds all sending changed; a request record settled; the
-//! cleaning's next try changed. And the time: the soonest of the plan's waits until a
-//! time (the step memory's next tries among them: the plan is told), the end of a
-//! throttle or a timed pause, the quota's next read (`CloudSpace::find_next_read_try`),
-//! the cleaning's next try, and, while a download waits for space on the disk, a minute
-//! after the plan (`disk_space::SPACE_CHECKED_EVERY`): nothing else says that space was
-//! freed.
+//! cleaning's next try changed; a pinned file that landed for a program. And the time: the
+//! soonest of the plan's waits until a time (the step memory's next tries among them: the
+//! plan is told), the end of a throttle or a timed pause, the quota's next read
+//! (`CloudSpace::find_next_read_try`), the cleaning's next try, and, while a download
+//! waits for space on the disk, a minute after the plan (`disk_space::SPACE_CHECKED_EVERY`):
+//! nothing else says that space was freed.
 //!
 //! **The stop.** When `stop` comes the loop itself ends its steps and then returns:
 //! `SendingHolds::set_stopping`; `RunningSteps::abort_requests` — the tasks of the steps
@@ -504,7 +504,7 @@ impl SyncPlanTask {
         // A stopped sync shows no count of its own: the task, the one writer, says so last.
         crate::upload_queue::publish_stopped_queue(&parts.state);
         parts.state.update_if_changed(|state| {
-            state.transfers.pinned_download = k1drive_tree::PinnedDownloadTotal::default();
+            state.transfers.pinned_files_to_download = k1drive_tree::PinnedFilesToDownload::default();
             state.transfers.disk_space_shortage = None;
         });
         // The task that cancels upload sessions heard the stop: it ends after the request it is at.
@@ -754,7 +754,7 @@ impl SyncPlanTask {
         let drive = Arc::clone(&self.parts.drive);
         let round = self.parts.store.read_items(move |items| plan_input::plan_round(items, &facts, drive.as_ref())).await?;
         *crate::panic::lock(&self.local_step_tries) = round.local_step_tries.clone();
-        missing_pinned_files::log_download_news(self.missing_pinned_files.note_reading(round.pinned_files_reading), &self.parts.folder);
+        missing_pinned_files::log_download_news(self.missing_pinned_files.note_reading(&round.pinned_files_reading), &self.parts.folder);
         Ok(round)
     }
 
@@ -1021,7 +1021,7 @@ impl SyncPlanTask {
     /// `PublishedPlan::publish_blocked_below`; and the directories of the shared folders whose
     /// access changed, `SharedFolderStates::take_access_changes`), the folder's counts
     /// (`PlannedRound::item_counts`, of the plan's own reading), the pinned files still to
-    /// download (`PinnedFilesReading::find_total`, of the same) and the note
+    /// download (`PinnedFilesReading::find_files_to_download`, of the same) and the note
     /// (`upload_queue::decide_queue_note`) on the bus, in ONE update of `state`; the faults
     /// of the plan in the journal, each once (`PlanFaults::note_plan`). The task is the one
     /// owner of the note (`UploadQueueStatus::note`): it writes it with every plan, also to
@@ -1052,8 +1052,10 @@ impl SyncPlanTask {
         let note = crate::upload_queue::decide_queue_note(hold);
         let counts = round.item_counts;
         parts.state.update_if_changed(|state| {
-            // A reading that did not ask the reader of pinned files knows nothing anew: the count stays.
-            state.transfers.pinned_download = round.pinned_files_reading.find_total().unwrap_or(state.transfers.pinned_download);
+            // A reading that did not ask the reader of pinned files knows nothing anew: the files stay.
+            if let Some(files) = round.pinned_files_reading.find_files_to_download() {
+                state.transfers.pinned_files_to_download = files;
+            }
             state.cycle.items_listed = counts.in_cloud;
             state.cycle.items_placed = counts.shown;
             state.cycle.skipped_count = counts.cannot_be_shown;

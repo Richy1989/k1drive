@@ -653,7 +653,7 @@ The action plugin adds "Always Keep on This Device", "Free Up Space", "Open in O
 ([pinning.md](pinning.md) §4) and "Version History…", under a heading of the service's name.
 `Files.Menu` answers the service of the selection's account (`service`): the heading and "Open in
 Google Drive" follow it, and "Version History…" is hidden for a Google Drive file
-([google-drive.md](google-drive.md) §14, decision 6).
+([google-drive.md](google-drive.md) §3).
 
 **The daemon decides.** For a selection inside a folder, the plugin makes one `Files.Menu` call
 and sets each entry from the answer. Elsewhere it makes no call.

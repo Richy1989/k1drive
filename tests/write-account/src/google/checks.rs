@@ -2,7 +2,7 @@
 //! (`docs/design/google-drive.md` §10). Writes go through k1drive's own `GoogleDrive` where it
 //! has the operation; what it has none for (a Google document, a change made by another client,
 //! a question of the feed) goes through the harness's own requests, by the proxy all the same.
-//! A `LOOK` line is a measurement to be read by hand and written into the design.
+//! A `LOOK` line is a measurement to be read by hand; what was measured is in that table.
 
 use std::sync::Arc;
 use std::time::Instant;

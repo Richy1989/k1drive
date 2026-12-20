@@ -1,24 +1,19 @@
 # Folders shared with the account
 
 Someone shares a folder with the person, who adds it to their files: "Add to my OneDrive" or "Add
-shortcut to My files". Until #51 the daemon skipped it ("shared", [P7](../limitations/P7.md)), so
-the folder and all in it were missing here. This document is the design of #51: the shared folder
-is shown at its place in the account's folder and syncs both ways, as the account's own files do,
-within what its owner allows.
+shortcut to My files". The shared folder is shown at its place in the account's folder and syncs both
+ways, as the account's own files do, within what its owner allows. A shortcut to a file is not shown
+([P7](../limitations/P7.md)).
 
-Stage 1 of #51: research and design. Section 9 holds the decisions that are the user's.
-
-#51 is built on #422, merged before it: a `CloudDrive` for any drive the account's token reaches
-(`DriveAddress::ById`, `DriveClient::with_drive`, `DriveConnection::open_drive`), the folder's
-drives (`CloudDrives`), and the consent to reach all files (`AllFilesConsent`,
-`Account.BeginAllFilesConsent`, `k1drivectl account consent`), as `account-drives.md` in main
-says. This document uses them and does not build them again.
+A `CloudDrive` for any drive the account's token reaches (`DriveAddress::ById`,
+`DriveClient::with_drive`, `DriveConnection::open_drive`), the folder's drives (`CloudDrives`) and the
+consent to reach all files (`AllFilesConsent`, `Account.BeginAllFilesConsent`, `k1drivectl account
+consent`) are in [account-drives.md](account-drives.md).
 
 ## 1. What OneDrive does
 
 Read on 2026-12-18. The sources are listed at the end of the section; each point names its source
-in brackets. What no source states is in §1.8, measured on test accounts before the code leans on
-it.
+in brackets. What no source states is in §1.8, measured on test accounts.
 
 ### 1.1 A shortcut in the account's drive
 
@@ -67,9 +62,9 @@ it.
 - **A work or school account hides its shortcuts into SharePoint libraries** by default: the
   account's `/children` and `delta` leave them out; they show by path, in `search` and in
   `/drive/list/items` [R16]. The issue was closed in 2023 without a fix; Microsoft's answer was the
-  undocumented header `Prefer: Include-Feature=AddToOneDrive` [R17]. Measured on the test tenant on
-  2026-12-18 [R18]: without the header neither `/children` nor `delta` of the account lists the
-  shortcut "Albumi - Documents"; with it both do, with `remoteItem.parentReference.driveType`
+  undocumented header `Prefer: Include-Feature=AddToOneDrive` [R17]. Measured on a work tenant on
+  2026-12-18 [R18]: without the header neither `/children` nor `delta` of the account lists a
+  shortcut to a site's library; with it both do, with `remoteItem.parentReference.driveType`
   `documentLibrary`. abraunegg closed its request as "Unable to Support" [R16].
 - **The same header lists shortcuts at all, on both account kinds.** abraunegg sends it on every
   `delta` and `/children` of a personal account: "From March 1st 2025, this needs to be added to
@@ -101,7 +96,7 @@ it.
 - A removal inside: the item goes "to the recycle bin of only the shared folder's owner", and
   "Only the owner of a shared folder can restore an item deleted from the folder" [R8].
 - **Into a SharePoint library** (the target's drive has `driveType` `documentLibrary`), measured on a
-  work tenant for #70 [R15]; nothing changes in a person's OneDrive for Business:
+  work tenant [R15]; a person's OneDrive for Business does none of it:
   - SharePoint rewrites a `.docx` and an `.xlsx` on every upload, and an `.html` when
     `fileSystemInfo` is sent; the upload's answer already holds the final size and hash. Text and
     PDF stay as sent. The daemon's check of the sent content against the answer would take the
@@ -125,7 +120,8 @@ it.
   shortcut, not Delete" [R9].
 - **The owner stops sharing**, or takes the person's permission away: "If a folder is no longer
   shared with you, it is removed from your OneDrive" [R8].
-- **The owner deletes or moves the folder**: no source says what the shortcut becomes. §1.8.
+- **The owner deletes or moves the folder**: no source says what the shortcut becomes. What a share
+  that ended leaves was measured (§1.8, item 3).
 - **The owner's own shortcut inside a folder they share**: Windows' sync app refuses it, "Unable to
   sync shortcut" [R9].
 - **A folder with a shortcut of its own inside another shared folder**: OneDrive does not let the
@@ -151,9 +147,8 @@ it.
   mid-August 2025 [R14]. An ordinary employee of such a tenant gets no consent page for the `.All`
   scopes, only a request for an administrator's approval, where the tenant has that workflow
   [R13]. The policy for verified publishers only (`microsoft-user-default-low`) allows no user
-  consent to an app of an unverified publisher at all [R13]; that is a question of sign-in as a
-  whole, not of #51.
-- The daemon asks `Files.Read` or `Files.ReadWrite` today (`k1drive-onedrive`'s `sign_in.rs`). A
+  consent to an app of an unverified publisher at all [R13].
+- The daemon's sign-in asks `Files.Read` or `Files.ReadWrite` (`k1drive-onedrive`'s `sign_in.rs`). A
   refresh may ask only what was granted, so a scope is never widened by a refresh: a new consent is
   a sign-in.
 
@@ -171,67 +166,48 @@ it.
 - **Windows' sync app** [R8, R9]: shows the shortcut as a folder in My files; Remove shortcut and
   Delete are two actions; moving a shared folder on the computer copies it and removes it.
 
-### 1.8 Measured on the test accounts before the code leans on it
+### 1.8 Measured on test accounts
 
-Two test accounts, one sharing with the other (§9, question 5). Reads with an exported token of the
-test account; writes through the guarded harness only.
+**On 2026-12-18** [R19], on a personal account, with a shortcut to a folder another personal account
+shared with Edit:
 
-1. Delta of a shared folder (`/drives/{d}/items/{id}/delta`) on a personal and on a work or school
-   account: does it answer, does its first page hold the folder itself, and the items' parents.
-2. An item the owner moves out of the shared folder, and one moved in: what the folder's delta says.
-3. The owner stops sharing, makes it view-only, deletes the folder, moves it: what the account's
-   delta and the folder's delta say, and when.
-4. `permissions` of the shared folder, for an editor and for a viewer.
-5. A write into a view-only folder: the status and code (expected `403`, `accessDenied`).
-6. A move across drives (`PATCH` with another drive's parent): the answer.
-7. A rename and a move of the shortcut itself, on each account kind.
-8. Whether a notification socket opens on a shared folder; whether the account's socket fires on a
-   change inside one.
-9. The 15-character drive id of §1.2, in `remoteItem` and in the folder's delta.
-10. On the personal test account: the account's `delta` and `/children` with and without
-    `Prefer: Include-Feature=AddToOneDrive`.
+1. **The shared folder's delta** (`/drives/{d}/items/{id}/delta`) answers. Its first page holds the
+   folder itself, whose parent is the owner's root, outside the share; the items' parents and paths
+   are the owner's (`/drives/{owner}/root:/shared_test/…`). A removed item comes with its id alone,
+   no name or parent.
+2. **An item moved out of the shared folder**: F6 below.
+3. **A share that ends.** The owner removed the edit link the folder was shared by. The account's
+   delta said nothing; the shortcut stayed, with its `remoteItem`; the folder and its delta answered
+   `404 itemNotFound`, not `403`. The owner shared it again by a view link: with no change to the
+   shortcut and nothing in the account's delta, the folder read again (`200`), now view-only. A
+   personal share by link cannot be turned from edit to view; it is removed and made anew.
+4. **`permissions`.** For an editor they hold the person's own entry (`grantedToIdentitiesV2` with
+   their email) with the role `write`, and the owner's `owner`. Under a view link "anyone with the
+   link" they hold the link (`read`) and the owner, and no entry names the person: their access is
+   unknown.
+5. **A write into a view-only folder.** Making a folder (`POST …/children`) and a new file's upload
+   session by path (`…:/name:/createUploadSession`, the daemon's request) answer `403 accessDenied`;
+   a `PUT` by path answers `404 itemNotFound`. A `PATCH` with a stale `If-Match` answers `412` before
+   any `403`. The folder's delta still answers.
+6. **A move across drives** (`PATCH` with another drive's parent) answers `401 unauthenticated`. It is
+   no fault of the sign-in; the plan never sends it (§3.5).
+7. **The shortcut itself.** Renaming it renames it alone; the owner's folder keeps its name. Moving it
+   into a folder of the account and back answers `200`, and it keeps `remoteItem`.
+8. **A notification socket.** `subscriptions/socketIo` of the shared folder answers `200` with a
+   notification address; whether it fires for a change inside is not measured.
+9. **The spelling of a drive id.** `remoteItem.parentReference.driveId` has 16 characters in lower
+   case (`f3c0…`), while the item ids and the parents in the owner's drive have it in upper case
+   (`F3C0…!s…`). Drive ids are compared without case.
+10. **`Prefer: Include-Feature=AddToOneDrive`.** The account's whole `delta` (32,410 items) lists the
+    shortcut with the header and without it. `/children` of the root lists it either way; without the
+    header it also lists "Personal Vault" as an item with `remoteItem`, with the header not.
 
-**Measured on 2026-12-18** [R19], on the personal test account, with a shortcut to a folder another
-personal account shared with Edit:
+Writes into the folder shared with Edit, as the daemon sends them: a folder made, a small file by
+`PUT`, a replace by `PUT` with `If-Match`, a replace by an upload session with `fileSystemInfo` and
+`If-Match` (the date kept), a rename, a removal: each answered `2xx`, as in the account's own drive.
 
-- 1: the folder's delta answers. Its first page holds the folder itself, whose parent is the
-  owner's root, outside the share; the items' parents and paths are the owner's
-  (`/drives/{owner}/root:/shared_test/…`). A removed item comes with its id alone, no name or
-  parent.
-- 4: as an editor, `permissions` hold the person's own entry (`grantedToIdentitiesV2` with their
-  email) with the role `write`, and the owner's `owner`.
-- 6: a move into another drive (`PATCH` with that drive's parent) answers `401 unauthenticated`.
-  It is no fault of the sign-in; the plan never sends it (§3.5).
-- 7: renaming the shortcut renames it alone; the owner's folder keeps its name. Moving the
-  shortcut into a folder of the account and back answers `200`, and it keeps `remoteItem`.
-- 8: `subscriptions/socketIo` of the shared folder answers `200` with a notification address;
-  whether it fires for a change inside is not measured.
-- 9: `remoteItem.parentReference.driveId` has 16 characters in lower case (`f3c0…`), while the
-  item ids and the parents in the owner's drive have it in upper case (`F3C0…!s…`). Drive ids are
-  compared without case.
-- Writes into it, as the daemon sends them: a folder made, a small file by `PUT`, a replace by `PUT`
-  with `If-Match`, a replace by an upload session with `fileSystemInfo` and `If-Match` (the date
-  kept), a rename, a removal: each answered `2xx`, as in the account's own drive.
-- 10: the account's whole `delta` (32,410 items) lists the shortcut with the header and without
-  it. `/children` of the root lists it either way; without the header it also lists "Personal
-  Vault" as an item with `remoteItem`, with the header not. The header is sent on personal
-  accounts too: it changes nothing there but the vault, and abraunegg found it needed from March
-  2025 [R11].
-
-- 3: the owner removed the edit link the folder was shared by. The account's delta said nothing;
-  the shortcut stayed, with its `remoteItem`; the folder and its delta answered `404
-  itemNotFound`, not `403`. The owner shared it again by a view link: with no change to the
-  shortcut and nothing in the account's delta, the folder read again (`200`), now view-only. A
-  personal share by link cannot be turned from edit to view; it is removed and made anew.
-- 4, again: under a view link "anyone with the link", `permissions` hold the link (`read`) and the
-  owner, and no entry names the person: their access is unknown.
-- 5: in the view-only folder, making a folder (`POST …/children`) and a new file's upload session
-  by path (`…:/name:/createUploadSession`, the daemon's request) answer `403 accessDenied`; a
-  `PUT` by path answers `404 itemNotFound`. A `PATCH` with a stale `If-Match` answers `412` before
-  any `403`. The folder's delta still answers.
-
-**Measured on 2026-12-20** [R19], on two personal accounts, with two folders A and B shared with Edit
-and a shortcut to each; the deltas read with the person's token:
+**On 2026-12-20** [R19], on two personal accounts, with two folders A and B shared with Edit and a
+shortcut to each; the deltas read with the person's token:
 
 - **F1, a directory moved between A and B**, by the owner or by the person: the deltas of both answer
   `410 resyncRequired`, and the account's own delta says nothing. Nothing names the directory gone. A
@@ -240,14 +216,12 @@ and a shortcut to each; the deltas read with the person's token:
   nothing. A's delta names B as a subfolder, an ordinary change; B's own answers `410`. A file then
   put into B comes in both deltas with the same id. B moved out again: both answer `410`. So one item
   can be in two shared folders at once.
-- **F6 (item 2), a file moved out of A to a place not shared**: A's delta names it gone by its id, with
+- **F6, a file moved out of A to a place not shared**: A's delta names it gone by its id, with
   its new parent's id, and no `410`.
 - A shortcut cannot be added through Graph on a personal account (`503`).
 
-A work pair (a second user in the test tenant) costs a licence, and the user does not buy one now
-(2026-12-18). The work case rests on the same mechanism as the personal one, abraunegg's support of
-business shared folders with the same header [R11], and the tests against wiremock and the fake
-OneDrive; items 1 and 4 on a work account wait for such a pair.
+**Not measured: two work or school accounts.** Their case rests on the same mechanism as the personal
+one and on abraunegg's support of business shared folders with the same header [R11].
 
 ### Sources
 
@@ -293,11 +267,11 @@ OneDrive; items 1 and 4 on a work account wait for such a pair.
   <https://github.com/abraunegg/onedrive/issues/1224>.
 - [R17] OneDrive/onedrive-api-docs#1674, the answer of 2023-04-03 "Prefer:
   Include-Feature=AddToOneDrive": <https://github.com/OneDrive/onedrive-api-docs/issues/1674>.
-- [R18] Measurements on the user's test tenant (a work account, a shortcut to a site's library),
+- [R18] Measurements on a work account of a test tenant, with a shortcut to a site's library,
   2026-12-18: the header of [R17]; the library's drive and its root's `delta` read with
   `Files.ReadWrite.All`; its `permissions` list the site's groups (Members `write`, Owners
   `owner`, Visitors `read`), not the person.
-- [R19] Measurements on the personal test account and test folders shared to it, 2026-12-18 and
+- [R19] Measurements on personal test accounts and test folders shared between them, 2026-12-18 and
   2026-12-20, read and written with the account's own token through Graph.
 
 ## 2. What a person sees
@@ -315,11 +289,11 @@ OneDrive; items 1 and 4 on a work account wait for such a pair.
 - When the share ends, the folder goes from here as a folder removed in OneDrive does; changes not
   uploaded stay (§3.9).
 - The window's Status page lists the shared folders: whose, whether they can edit, and what holds
-  one back; `k1drivectl sync state <path>` says it of one. A shared folder leaves the skipped list.
+  one back; `k1drivectl sync state <path>` says it of one.
 - The account's quota stays its own drive's: a shared folder takes the owner's space. The window's
   Space page shows it on this device alone (§3.8).
-- A SharePoint library added to My files is not synced here: it stays in the skipped list as "a
-  SharePoint library". Libraries are synced on their own (#70).
+- A SharePoint library added to My files is not synced: it stays in the skipped list as "a shortcut to
+  a SharePoint library" (§3.6).
 
 ## 3. The design
 
@@ -402,17 +376,18 @@ it names.
 | `listing_id`, `is_listing_full`, `listing_began_at_count`, `listing_next_page` | the listing under way, all null when none is |
 | `full_listing_requested` | why a full listing was asked for that has not begun |
 
-It takes the place of `meta`'s `drive_id` and its keys of the account's listing, so each fact is kept
-once; `meta` keeps the count the listing ids come from, and so a page's id names its file system too.
-The cursors are on disk as before: after a restart a listing asks what changed, a stopped first
+The account's drive and its listing are in this table too, so each fact is kept once; `meta` keeps the
+count the listing ids come from, and so a page's id names its file system too. The cursors are on disk:
+after a restart a listing asks what changed, a stopped first
 listing goes on from its next page, and a refused cursor begins a full one.
 
 **`items.cloud_file_system_id`, on every row.** One rule: **a row is of the file system that is
 inside its directory**: the one shown at the directory, else the directory's own. The directory is
-the one the cloud has the item in, and for a row the cloud does not have, the one the folder shows it
-in. That is one lookup when the row is written, and the reader then asks the row. Nothing walks the
-tree to learn it, so a listing that stopped between two pages, a directory named before it was
-listed, and an item no directory leads to are all rows with an answer.
+the one the cloud has the item in, and for a row the cloud does not have, the one the folder shows
+it in. That is one lookup when the row is written, and the reader then asks the row. Nothing walks
+the tree to learn it: a walk up to a shortcut's row breaks between two pages. So a listing that
+stopped between two pages, a directory named before it was listed, and an item no directory leads to
+are all rows with an answer.
 
 | Row | Written by | Of |
 |---|---|---|
@@ -476,6 +451,9 @@ shown at its own shortcut alone.
     seen by a full listing of the outer folder under way, whose earlier pages left it;
   - an item of the inner folder named by the outer listing with an older version: left as the inner
     listing wrote it.
+
+  An item new to the rows is written, though the inner listing would bring it too: to skip it, a page
+  would have to know whose a directory is that no listing has named yet.
 - This holds for a folder inside the listed one alone. Of two shared folders side by side, a page that
   names an item in a directory that is still the other's writes it: the owner moved that directory
   here, and a page may name what is in it first (F1).
@@ -518,20 +496,19 @@ of the directory with it), and the plan sees one directory the cloud moved, and 
 
 **The other tables.**
 
-- **`pins`** names an item by its id alone: it gains the drive, as every other table that names a
-  cloud item has it. In the account's own files a full listing's end takes the pin of what it did not
+- **`pins`** names an item by its drive and id, as every other table that names a cloud item does. In
+  the account's own files a full listing's end takes the pin of what it did not
   see. In a shared folder it does not: another shared folder may have the item, and say so later (F1).
   There the pin goes with the row, once the plan took the item off the folder and the next page of any
   listing is written. The pin of the directory a shared folder is shown at goes with the shared folder,
   not before: a shortcut removed and added again within one listing keeps it.
-- **The schema** goes from 35 to 36, in place (`schema/old_store`), in one step with what the
-  OneNote notebooks need ([cloud-services.md](cloud-services.md) §6.4.1): the table, with the
-  account's own file system made of what `meta` kept; the column, every row being the account's own, as
-  a store of 35 has no row of another drive; the drive of every pin; and in a OneDrive store one full
-  listing asked for, so that the shortcuts skipped until now are listed with their targets. An older
-  build wrote a shortcut as a file skipped `shared`; the listing makes that row a directory, as it may
-  of an item the folder has nothing of. A personal drive's id stored with 15 digits is given its
-  leading zero, as `DriveId` spells it from then on.
+- **An older store**, of a version before 36, is migrated in place (`schema/old_store`): the table,
+  with the account's own file system made of what `meta` kept; the column, every row being the
+  account's own, as such a store has no row of another drive; the drive of every pin; and in a OneDrive
+  store one full listing asked for, so that the shortcuts it has as skipped are listed with their
+  targets. Such a store has a shortcut as a file skipped `shared`; the listing makes that row a
+  directory, as it may of an item the folder has nothing of. A personal drive's id stored with 15
+  digits is given its leading zero, as `DriveId` spells it.
 - **A OneNote notebook in a shared folder** is what it is in the account's own files: one read-only
   file that opens it, its sections neither shown nor counted. Its removal waits for the person's
   answer as that of any item of the owner's (§3.11). A shortcut to a notebook is a shortcut to a
@@ -548,10 +525,11 @@ shortcut's first listing and the next start finds no mark there, and its entries
 account's drive, which has none of them: they are taken as the person's own and sent again as new
 ([F255](../limitations/F255.md)'s case).
 
-**The drive of a request** is #422's: every call that names a cloud item takes the drive of the
-item's binding from `CloudDrives`. #51 calls `CloudDrives::open` with a shortcut target's drive when
-the account's listing first writes that shortcut, so the target's drive is opened before any row
-of it exists; its requests share the folder's token, transfer pool and reachability.
+**The drive of a request.** Every call that names a cloud item takes the drive of the item's binding
+from `CloudDrives` ([account-drives.md](account-drives.md) §3). `CloudDrives::open` is called with a
+shortcut target's drive when the account's listing first writes that shortcut, so the target's drive
+is opened before any row of it exists; its requests share the folder's token, transfer pool and
+reachability.
 
 A drive id in an answer goes through `DriveId`'s spelling rule: a personal drive id is compared
 without case, and one of 15 digits is given back the leading zero Graph dropped (§1.2). Measured,
@@ -576,32 +554,32 @@ zero, so the measurement cannot rule the dropped zero out.
   `cloud_file_system_id` and `seen_in_full_listing`, two columns and one index. An item whose
   directory no page ever placed is a row of its file system like the others, and goes with them.
 
-**When it runs.** The poller runs the account's cycle as now, and after it each shared folder whose
-listing is due, one cycle at a time: every 5 minutes, and at once at the folder's start, on Refresh,
-when the account's listing writes the shortcut's row (Graph updates the pointer for some changes
-inside [R4]), and when a full listing of it was asked for. One whose last cycle failed is not run at
-once for such a request: it is on the retry schedule, so two folders whose cursors are refused time
-and again do not ask each other without a wait; one whose drive lists no changes waits for a refresh.
-No order is kept between two of them, and
-one that stopped between two pages holds no other back: it goes on from its next page at its own
-next cycle. A step sent into it needs no listing after it: its answer is the version confirmed, as in
-the account's drive. A shortcut gets no push channel (§1.8, item 8). Its first listing is a full one.
+**When it runs.** The poller runs the account's cycle, and after it each shared folder whose listing
+is due, one cycle at a time: every 5 minutes, and at once at the folder's start, on a refresh, when
+the account's listing writes the shortcut's row (Graph updates the pointer for some changes inside
+[R4]), and when a full listing of it was asked for. One whose last cycle failed is not run at once
+for such a request: it is on the retry schedule, so two folders whose cursors are refused time and
+again do not ask each other without a wait; one whose drive lists no changes waits for a refresh. No
+order is kept between two of them, and one that stopped between two pages holds no other back: it
+goes on from its next page at its own next cycle. A step sent into it needs no listing after it: its
+answer is the version confirmed, as in the account's drive. A shortcut gets no push channel (§1.8,
+item 8). Its first listing is a full one.
 
 **A folder the owner moves between two shared folders** (§1.8, F1). Both folders' cursors are
 refused (`410`), and neither names it gone. If the old one's full listing ends first, it takes the
 rows it did not see, and for the time until the new one's has ended they look removed by the owner:
-the plan would take the directory and its downloads away here, and send a file changed here and not
-sent yet again as new, in a directory made again at the old place. So a cursor refused so asks for a
-full listing of every other shared folder in the same drive, in one transaction with the beginning of
-its own (`CursorRefusal::FeedExpired`); a kept next page the cloud does not take for another cause
-begins that folder's own anew, and asks nothing of the others. And while one is asked for or under
-way, what the plan would do for an item of that drive because the cloud no longer has it waits (`WaitReason::Listing`), as it does for its own listing. Then the new
-folder's listing finds the rows by their bindings, and the plan moves the directory with all that is in
-it. Only what would be done because the cloud no longer has an item waits: uploads of new items and
-of changes in that drive go. A shared folder that cannot be read (§3.9) is not waited for: its
-listing is given up (`ItemStore::give_up_listing`), as it may never end; a full one that was not its
-first is asked for again in that transaction, for when the folder can be read. After a restart the
-requests stand.
+the plan would take the directory, its downloads and its pins away here, and send a file changed
+here and not sent yet again as new, in a directory made again at the old place. So a cursor refused
+so asks for a full listing of every other shared folder in the same drive, in one transaction with
+the beginning of its own (`CursorRefusal::FeedExpired`); a kept next page the cloud does not take
+for another cause begins that folder's own anew, and asks nothing of the others. And while one is
+asked for or under way, what the plan would do for an item of that drive because the cloud no longer
+has it waits (`WaitReason::Listing`), as it does for its own listing. Then the new folder's listing
+finds the rows by their bindings, and the plan moves the directory with all that is in it. Only what
+would be done because the cloud no longer has an item waits: uploads of new items and of changes in
+that drive go. A shared folder that cannot be read (§3.9) is not waited for: its listing is given up
+(`ItemStore::give_up_listing`), as it may never end; a full one that was not its first is asked for
+again in that transaction, for when the folder can be read. After a restart the requests stand.
 
 **A shared folder that was not read to its end** says nothing of what it does not have. While its
 first listing has not ended, a full listing of it is asked for or under way, or the cloud does not let
@@ -614,26 +592,26 @@ again; what was due then, a refresh too, is due still.
 
 **What it costs.** One request per shortcut every 5 minutes while nothing changes, 12 an hour, and
 one read of its rights an hour (§3.6). 100 shortcuts cost 1,300 requests an hour; Microsoft allows
-1,000 shortcuts [R8]. A pause that grows while a shortcut does not change is the step after this,
-if measured to be needed; it is not built.
+1,000 shortcuts [R8].
 
 **The account's own listing shows its shortcuts.** Every OneDrive account's `delta` and
 `/children` are sent with `Prefer: Include-Feature=AddToOneDrive` (§1.2, [R11, R17]). Without it
 Graph leaves shortcuts out: on a work account at least a shortcut into a library, which then never
 reaches the skipped list (§3.6); on a personal account abraunegg found it so from March 2025, and
-on 2026-12-18 the shortcut came either way (§1.8, item 10). A cursor taken without the header does not replay
-the shortcuts made before, so on its first run #51 lists such an account anew once, from no cursor.
-The header is undocumented: a test against the test tenant in the guarded harness says when it
-stops working.
+on 2026-12-18 the shortcut came either way (§1.8, item 10). A cursor taken without the header does not
+replay the shortcuts made before, so an older store's account is listed anew once (§3.3). The header is
+undocumented.
 
-**A drive that refuses delta of a folder** (§1.2, §9 question 3). The shortcut's directory stays
+**A drive that refuses delta of a folder** (§1.2). The shortcut's directory stays
 empty and has the state `changes-not-listed`. `sync state`, Issues and the Status group say "the
 owner's drive does not list this folder's changes; open it on the web". The directory has no
 write bits, and a change in it gets `EROFS`, as in a view-only share (§3.6). A file written into a
 folder whose content is unknown would meet names it cannot see, and its later changes would never
-come. A refused listing is tried again only on Refresh and at the folder's start, not every 5
+come. A refused listing is tried again only on a refresh and at the folder's start, not every 5
 minutes. Once the drive gives a page of it, the trouble is over, and a cycle that fails after that is
-tried again on the retry schedule as any. It is not walked with `/children`.
+tried again on the retry schedule as any. It is not walked with `/children`: that is one request per
+directory per cycle, thousands on a large library, and a second way to list for a rare drive
+([F314](../limitations/F314.md)).
 
 **The plan's input.** "A listing under way" is one per file system: an item waits for the listing of
 its own (and as above for those of its drive after a refused cursor), so the account's first listing
@@ -641,38 +619,12 @@ does not wait for the shared folders', nor theirs for it. The one thing of the a
 folder's item waits for is its shortcut: while the account's listing is under way and has named the
 shortcut gone or not yet, whether the folder can show the item is not known.
 
-### 3.4.1 What goes with this, and what stays
-
-Until 2026-12-20 a row did not say whose it was. The store worked it out by a walk up to a shortcut's
-row, and down from one, and every state between two pages broke the walk: four reviews in a row found
-a bug in that one place.
-
-| Goes | Because |
-|---|---|
-| `ListingRoot`, `find_listing_root`, `find_listing_root_within`, `walk_to_listing_root`, `RootStep` | the row has the answer |
-| `BELOW_SHORTCUT`, `BELOW_ANY_SHORTCUT`, `list_in_shared_folders`, the walk of `find_directories_in_shared_folders` on the Space page | a condition on the column |
-| `is_in_other_shortcut`, `is_other_shortcut`, the targets read for every page | the one rule of §3.3 |
-| `give_target_to_shortcut`, `move_children_in_cloud`, `list_left_by_shortcuts`, `LocalDirectoryBinding` of a folder shown elsewhere, the commit's `find_sent_directory` | the directory here stays one row |
-| the table `shortcut_listings`, its two triggers, `target_drive_id` and `target_item_id` with `items_shortcut` and `Item::shortcut_target` | `cloud_file_systems` |
-| the bound of the account's sweep by drive (`own_drive`) | the bound by file system |
-| the order of listings into one drive: `list_shortcuts_listed_in_part`, `is_listed_in_part`, what it holds back, its place in the retry schedule, the listing begun anew for a `403` on a kept page | nothing of one listing is decided by another's rows |
-| the wait for an item in no shared folder: `owner_drives_under_listing`, `is_in_no_shared_folder`, `take_what_is_in_no_shared_folder`, `list_owner_drives`, `clear_cloud_versions_in_no_shared_folder` | there is no such row |
-| the check that a shortcut points to the account's own drive | no shortcut a shared folder's listing names is shown |
-
-| Stays | Because |
-|---|---|
-| `seen_in_full_listing`, `confirmed_at_count` | what a full listing saw, and what is newer than a page: neither is about whose a row is |
-| the placement `shown-at-shortcut`, and `list_holding_shown_at_shortcut` up from it | F2 is real, and a removal of a directory above it would delete the folder for everyone |
-| `is_shortcut_shown_below`, up from the few shortcuts | `mv` of a directory of the account's that holds a shortcut into a shared folder is the person's own, whatever OneDrive allows; a copy would put one owner's files into another's folder |
-| `PlanFault::FullListingNeeded` | the account's own drive has it since before #51, for rows no listing under way explains |
-| `PlanFault::MoveAcrossDrives` | Graph moves nothing across drives |
-
 ### 3.5 Writes
 
 - **Into a shared folder.** A new item in the shortcut's directory is sent into the target:
   `LocalDirectoryBinding::Bound` of the directory a file system is shown at is that folder
   (`sync_plan/item_decision.rs`); below that, items are bound in the target's drive and every request goes to it. The guards, sessions,
-  name rule and request records are OneDrive's, unchanged.
+  name rule and request records are those of the account's own files.
 - **Moves across drives.** Graph moves nothing into a shared folder [R1]. The mount answers a
   rename from one cloud file system into another with `EXDEV` (`decide_rename_across`), so `mv` and
   file managers copy and remove, as between two accounts. The shortcut's own row is of the account's
@@ -684,10 +636,11 @@ a bug in that one place.
   plans a move across drives; a step that would is a plan fault, with a test.
 - **A removal inside** goes to the owner's recycle bin [R8], and not by itself, as other removals do
   ([F302](../limitations/F302.md)): it waits for the person's answer (§3.11).
-- **The removal of the shared folder itself removes the shortcut alone** (§9, question 2): the
-  shortcut's row removed here is sent as one unguarded `DELETE` of the shortcut, whatever the cloud
-  has below it, since that removal takes nothing of the owner's; what was removed below waits for
-  it and is forgotten with it, unanswered ([F315](../limitations/F315.md)).
+- **The removal of the shared folder itself removes the shortcut alone**, as abraunegg does [R11];
+  nothing of the owner's is deleted. The shortcut's row removed here is sent as one unguarded
+  `DELETE` of the shortcut, whatever the cloud has below it, since that removal takes nothing of the
+  owner's; what was removed below waits for it and is forgotten with it, unanswered
+  ([F315](../limitations/F315.md)).
 - **The owner's drive is full.** A `NoSpace` from another drive is no case of `CloudSpace`, which
   owns "the account's OneDrive is full": the step is refused `OwnerFull`
   (`CloudAccess::refuse_for_space`), a failed try of that file with the reason `owner-full`, tried
@@ -695,24 +648,24 @@ a bug in that one place.
 
 ### 3.6 A share to view only
 
-- **A shortcut into a SharePoint library is not synced by #51** (§9, question 4): #70 syncs a
-  library, read and write, in a folder of its own, and the same library must not be on disk twice.
-  `remoteItem.parentReference.driveType` `documentLibrary` comes with the shortcut, so no request
-  decides it. The shortcut is listed in `Folder.Skipped` with the kind `library` and the text "a
-  SharePoint library: K1Drive does not sync libraries through a shortcut". No drive is opened for
-  it.
+- **A shortcut into a SharePoint library is not synced.** Uploads there need rules of their own: no
+  `fileSystemInfo` in a replacing upload, dates by a `PATCH` after it, and the version SharePoint
+  returns taken as sent (§1.4). `remoteItem.parentReference.driveType` `documentLibrary` comes with
+  the shortcut, so no request decides it. The shortcut is listed in `Folder.Skipped` with the kind
+  `library` and the text "A shortcut to a SharePoint library: K1Drive does not sync libraries
+  through a shortcut." No drive is opened for it.
 - **Its rights** are read with `CloudDrive::read_access(target)` (OneDrive: `permissions`, `Write`
-  when a role is `write` or `owner` [R6]): at the shortcut's first listing in a run, on Refresh,
+  when a role is `write` or `owner` [R6]): at the shortcut's first listing in a run, on a refresh,
   after a step in it is refused `Forbidden`, and once an hour. The same read gives the owner's
   name: the first `displayName` of the entry with the role `owner`, kept in memory only.
-  `SharedFolderStates` keeps them; an unknown access counts as `Write`, and Graph's `403` is then the
-  answer.
+  `SharedFolderStates` keeps them, in memory and in no column: they say nothing of what was read. An
+  access unknown after a start counts as `Write` until the first read, and Graph's `403` is then the
+  answer: a change is kept and waits, rather than refused by what was true yesterday.
 - **The mount**: an item in a view-only shared folder has no write bits, and every change in it or
-  into it gets `EROFS`, checked in the job on the write-operation thread, after the account's
-  access mode (`decide_item_writability`).
-  The shortcut's own row stays the account's: it can be renamed and moved. An `rm -r` of the
-  folder itself is refused with its first child: the folder is removed from the files on the web
-  (a limitation entry says it).
+  into it gets `EROFS`, checked in the job on the write-operation thread, after the account's access
+  mode (`decide_item_writability`). The shortcut's own row is the account's: it can be renamed and
+  moved. An `rm -r` of the folder itself is refused with its first child: the folder is removed from
+  the files on the web (a limitation entry says it).
 - **What was unsent there** when the share turned view-only waits under the hold
   `SharedFolderHold::ReadOnly`, shown as `waiting` with the reason `shared-read-only`, and is sent if
   the owner gives Edit back. Nothing is dropped, as with a read-only account (`writes.md` §2.3).
@@ -734,8 +687,8 @@ All as in the account's own files, by the item's drive:
 
 ### 3.8 Quota
 
-A shared folder takes the owner's space [R8]. The window's quota bar and `Account.Quota*` stay the
-account's own drive. The owner's full drive holds only that file (§3.5).
+A shared folder takes the owner's space [R8]. The window's quota bar and `Account.Quota*` are the
+account's own drive's. The owner's full drive holds only that file (§3.5).
 
 So the window's Space page has no shared folder in its rings by the size in the cloud, which are
 what the account's quota is used by, and has it in those by the size on this device, with what is
@@ -768,8 +721,10 @@ page shows.
 
 Work or school accounts need `Files.Read.All` / `Files.ReadWrite.All` to read a shared folder;
 personal accounts do not (§1.6), and their shared folders sync with no step of the person's. The
-consent is #422's: the ordinary sign-in asks what it asks today, and the person allows access to
-all files (`k1drivectl account consent`, or Allow Access… on the Account card). #51 adds:
+ordinary sign-in does not ask the `.All` scope: under Microsoft's default consent policy an ordinary
+employee could then not sign in at all (§1.6). It is a consent of its own
+([account-drives.md](account-drives.md) §4): the person allows access to all files (`k1drivectl account
+consent`, or Allow Access… on the Account card). Refused, the account syncs as before.
 
 - A shortcut whose target answers `403` while the account's `AllFilesConsent` is `NotGiven` is no
   trouble of the account: the account syncs as before, and the shortcut is listed with the state
@@ -777,33 +732,35 @@ all files (`k1drivectl account consent`, or Allow Access… on the Account card)
   (`k1drivectl account consent`).
 - The same `403` with the consent `Given` is the share's: `Unreachable` (§3.9).
 - The window's "Shared With You" group says the same while a shortcut is `not-granted` and points to
-  the Account card's Allow Access… (#422); it adds no button of its own.
+  the Account card's Allow Access…; it has no button of its own.
 
-### 3.11 Removals of the owner's items wait for an answer (decided, 2026-12-19)
+### 3.11 Removals of the owner's items wait for an answer
 
-In place of the 2 s with no removal that §9, question 2 first had. Why: a file manager moves a
-folder out file by file, each copied and then removed (KIO's `CopyJob`, a `file_move` per file); a
-copy that takes longer than 2 s let the removals made before it go to the owner's drive.
+`rm -r` of a shared folder, and a file manager that moves one out (KIO's `CopyJob`, a `file_move` per
+file, each copied and then removed), remove what is inside one by one and the folder last. Sent as they
+are made, a part decided by timing would be deleted for everyone, and then only the shortcut removed.
+No time without a removal tells the two apart: one copy can take longer than any wait. So no time is
+waited for.
 
 **The rule.** A removal here of an item the owner's drive has is not sent by itself. It waits,
 with no time limit, for one of two events:
 
 - **The shortcut's own directory is removed here.** Only the shortcut's removal is sent; what
-  waited below it is dropped and its rows forgotten, as today (`decide_shortcut_removal`). So ends
+  waited below it is dropped and its rows forgotten (`decide_shortcut_removal`). So ends
   a move out by `mv` (copy all, then `rm`) and by a file manager: a copy outside, the shortcut
   gone, the owner's items where they were.
 - **The person answers** for the whole shared folder: Delete sends every removal that waits then
   to the owner's drive; Restore shows the items here again, as files in the cloud only.
 
 Not asked: an item not uploaded yet, which the owner's drive does not have; and a file another file
-replaced at its place, as `mv a.txt b.txt` does to `b.txt` (**decided**, 2026-12-19: the person
+replaced at its place, as `mv a.txt b.txt` does to `b.txt` (the person
 replaced it, and the new `b.txt` could not reach the owner before an answer). In a folder shared to
-view only nothing is removed (`EROFS`), and the account's own drive is as before
-([F302](../limitations/F302.md)).
+view only nothing is removed (`EROFS`), and a removal in the account's own drive is sent with no
+question ([F302](../limitations/F302.md)).
 
 **The state.** The list is not kept twice: a row with no local version that the cloud has and
-something was agreed on of is a removal not sent, and it stands in the store across restarts. New is
-one fact, that the person answered Delete.
+something was agreed on of is a removal not sent, and it stands in the store across restarts. One more
+fact is kept, that the person answered Delete.
 
 | State | Where | Who changes it |
 |---|---|---|
@@ -865,7 +822,7 @@ one fact, that the person answered Delete.
 **What follows.**
 
 - A file made again at a removed file's name takes that file over: a change of content, and nothing
-  waits any more (as today). A directory made again at a removed directory's name waits for the
+  waits any more. A directory made again at a removed directory's name waits for the
   answer; after Restore the two are one directory.
 - A removed file whose content the owner changes comes back by itself; one the owner removes leaves
   the list.
@@ -875,9 +832,6 @@ one fact, that the person answered Delete.
 - A file moved from a shared folder into the account's own files is a copy and a removal (F312), so
   it asks as well; until the answer it is in both.
 
-F302 stays, for the account's own files. The column `is_removal_confirmed` goes into the step to
-schema 36, which no release has.
-
 ## 4. On the bus, in `k1drivectl`, the window and Dolphin
 
 - **The bus**:
@@ -886,26 +840,25 @@ schema 36, which no release has.
     the state (`syncing`, `unreachable`, `not-granted`, `changes-not-listed`). The listing
     publishes it at the end of every round of the shortcuts' cycles; a property needs no signal of
     its own, and the window reads it as it reads the counts.
-  - `Files.ItemState` is unchanged: `k1drivectl sync state` finds the shared folder an item is in
-    from `Folder.SharedFolders`, by its path.
-  - `Folder.Skipped`'s `shared` now means a shortcut to a file or a notebook, to a folder of the
-    account's own drive, or inside a shared folder; its text changes. A new kind, `library`, is a
-    shortcut into a SharePoint library (§3.6).
+  - `Files.ItemState` says nothing of it: `k1drivectl sync state` finds the shared folder an item is
+    in from `Folder.SharedFolders`, by its path.
+  - `Folder.Skipped`'s `shared` is a shortcut to a file or a notebook, to a folder of the account's own
+    drive, or inside a shared folder; `library`, a shortcut into a SharePoint library (§3.6).
   - `UploadQueue.RemovalsToConfirm`, a property `a(su)`: each shared folder with removals that wait
     for an answer, and how many; `DeleteRemoved(path)` and `RestoreRemoved(path)` answer (§3.11).
-  - New reasons (`k1drive-reason`): `shared-read-only`, `owner-full`, `not-granted`,
+  - The reasons (`k1drive-reason`): `shared-read-only`, `owner-full`, `not-granted`,
     `removal-not-confirmed`.
 - **`k1drivectl`** manages and does not show (`desktop.md` §1), so the list of shared folders has no
   command of its own: `sync state <path>` says the owner, access and state of one, and for a work
-  or school account `account consent`, #422's, allows access (§3.10). Removing a shared folder is
+  or school account `account consent` allows access (§3.10). Removing a shared folder is
   `rm -r` of its directory (§3.5); `sync delete-removed` and `sync restore-removed` answer for what
   was removed inside one (§3.11).
-- **The window**: the Status page gains "Shared With You": each folder's name, owner, "Can edit" or
+- **The window**: the Status page has "Shared With You": each folder's name, owner, "Can edit" or
   "Can view", and a line when it cannot sync; for `not-granted` the line points to the Account
   card's Allow Access… (§3.10). Issues lists a shared folder that cannot be read, with
   what to do (sign in again, ask the owner), and first of all what was removed in shared folders
-  and waits for an answer (§3.11). Nothing is removed from the window.
-- **Dolphin**: the overlay plugin shows `emblem-shared` on a shortcut's directory, from a new
+  and waits for an answer (§3.11).
+- **Dolphin**: the overlay plugin shows `emblem-shared` on a shortcut's directory, from the
   attribute `user.k1drive.shared` the mount answers there (`write`, `read`, `unknown` until it is
   read), and `emblem-readonly` with `read`. When an access read differs from the one before, the
   plan's task announces the directory's marks (`SharedFolderStates::take_access_changes`), and the
@@ -913,23 +866,13 @@ schema 36, which no release has.
   alone (§3.5).
 - **Texts** in `k1drive-text`, for both services' words.
 
-## 5. Google Drive, #52 and #70
+## 5. What is not synced of what others share
 
-- **Google Drive** (not built): shared drives are drives of their own, which `CloudDrives` and a
-  cloud file system per drive carry, with `changes.list?driveId=…` as each one's feed. A Google shortcut
-  to a folder (`shortcutDetails.targetId`) is a shortcut in this design's sense; whether its
-  target's changes come through the person's own feed is to be measured with that piece. It would
-  add Google's `read_folder_changes` (a walk where no feed of a folder exists) and `read_access`
-  (`capabilities.canEdit`).
-- **#52, "Shared with me" without adding**: would reuse `CloudDrives`, the file system per shared
-  folder, `SharedFolderStates` and the view-only handling. It would add a directory whose entries are
-  no items of the account's drive, and a source for the list: Graph's `sharedWithMe` stopped
-  returning data after November 2026 [R10], so #52 needs another way first.
-- **#70, SharePoint libraries as account entries with folders of their own**: shares the base
-  #422 with this piece. Each library has its own store and folder, so it is that store's own file system.
-  Libraries are #70's alone, read and write: a library a person added to My files as a shortcut is
-  skipped by this piece (§3.6, §9 question 4). The finding of §1.2, that a work account hides such
-  a shortcut without a header, is #70's to use if it ever maps a shortcut to its library.
+- **Google Drive**: what others share is not shown, and a shortcut in My Drive to a shared folder is a
+  web link ([google-drive.md](google-drive.md) §8, #453).
+- **What is shared with the account and not added to its files** is not shown (#52). Graph's list of
+  it, `sharedWithMe`, is deprecated and stops returning data after November 2026 [R10].
+- **SharePoint libraries** (#70), added to My files or not (§3.6).
 
 ## 6. Tests
 
@@ -959,14 +902,14 @@ schema 36, which no release has.
     same way.
   - *A shortcut* renamed, moved, and removed and added again within one listing keeps the rows; gone at
     the listing's end, it takes its file system.
-  - *What the reviews of the first build found*, each a test of its own: a `410` and a removed shortcut
+  - *A listing that stopped between two pages*, each a test of its own: a `410` and a removed shortcut
     after a listing that stopped between two pages leave no row behind; what such a page wrote goes
     with a full listing begun anew; the plan asks for no full listing a second time; a second shared
     folder of the same owner is listed while the first has stopped between two pages.
   - A directory made here steps aside for a shortcut of its name, and is one with an ordinary
     directory; a notebook's removal is asked about and its sections are not; the migration 35 → 36; the
     plan sends into a shortcut's target, holds what is in a held shared folder, and faults on a move
-    across drives; the removal of a shortcut's row (§9, question 2).
+    across drives; the removal of a shortcut's row (§3.5).
 - **`k1drived`**: a shortcut opens its target's drive before any row of it; each decision of §3.2
   per case; a `403` per consent (`not-granted`, `Unreachable`); the
   listing cycle of a shared folder against the fake OneDrive; the poller listing a shared folder at
@@ -978,7 +921,7 @@ schema 36, which no release has.
   below a directory that waits for an item still shown and below one answered for; the bus,
   `k1drivectl` and the window's model.
 - **The fake OneDrive** (`crates/k1drived/src/tests/fake_onedrive/` and the VM suite's
-  `tests/fuse-probe/src/fake_onedrive_commands.rs`) gains other drives, each a fake of its own on
+  `tests/fuse-probe/src/fake_onedrive_commands.rs`) has other drives, each a fake of its own on
   the same server addressed `drives/{d}/…`: a shortcut item with `remoteItem` in the person's
   drive, a folder's delta, `permissions` and `GET me`; and the commands `drive <d> <command>`,
   `shortcut` (into a SharePoint library too) and `access`. A folder's delta answers a move as measured
@@ -999,133 +942,8 @@ schema 36, which no release has.
   offline, the changes wait and go once; what the owner does arrives, and a
   change made on both sides keeps both; a change waits while the folder is view only, not reachable
   or its owner's drive full; a view-only folder refuses with `EROFS` and its shortcut is renamed; the shortcut removed here or on the web goes alone, an unsent change kept
-  (§3.9); a shortcut into a library is not synced. Run once at the end, all groups, `kio_trash` by
-  its name too.
+  (§3.9); a shortcut into a library is not synced.
 - **What the fake cannot show**: what Graph answers when a share ends or a drive is full, its tags
   and its timing of removals (§1.8 measured them once); the poll of a shortcut every 300 s (the
   suite refreshes; `decide_shared_folder_wait` is tested alone); a version restored in a shared folder
   (its refusal is tested in `file_revisions`); the window and Dolphin on a screen.
-- **A real account**: two test accounts, §1.8 and §9 question 5. The user's own account is never
-  written to.
-
-## 7. Documents
-
-- New: this document.
-- `README.md` (design): the glossary (§3.1), the store's tables, "Read next".
-- `sync.md`: §5 a listing per cloud file system and the bounds of a listing's end; §6 the shortcut's
-  target as a directory's binding, holds per shared folder; §11 drops "Graph lists a drive only from its root".
-- `mount.md`: `EXDEV` across roots, `EROFS` and write bits in a view-only shared folder, the drive
-  mark below a shortcut.
-- `writes.md`: requests into another drive, the owner's full drive, the hold `ReadOnly` of a
-  shortcut, the removal of a shortcut.
-- `pinning.md`: pins by drive and id.
-- `cloud-services.md`: the two optional operations, `shortcut_target`, §8.2 built for shortcuts.
-- `accounts.md`: the consent to reach all files lets a work or school account's shared folders
-  sync (§9, question 1).
-- `desktop.md`: the bus member, the Status and Issues groups, the emblems.
-- `docs/user-guide.md`: "Folders shared with you"; the known problem of P7 narrowed.
-- `docs/command-line.md`: `sync state` in a shared folder; `account consent` (#422's) says it lets a work or school
-  account sync folders shared with it.
-- `docs/limitations/`: P7 narrowed to a shortcut to a file; new entries for what Microsoft decides:
-  a move between the account's files and a shared folder is a copy and a removal (§1.4); a change
-  in a shared folder comes within five minutes (no push channel, if §1.8 item 8 confirms it); and
-  with §9's answers, a drive that lists no folder's changes, and the removal of a shared folder.
-- `README.md` (top): the line "Folders other people shared with you … are not shown" goes.
-- `docs/release-notes/0.5.0.md` (made by this PR as `releasing.md` says), under `## New`: "Folders
-  others shared with you and you added to your files sync like your own (#51)".
-
-## 8. Size and order
-
-About 8,000 changed lines, half of them tests, in one branch from main after #422 is merged, and
-one pull request:
-
-1. This document, then the measurements of §1.8 on the test accounts.
-2. `k1drive-cloud` and `k1drive-onedrive`: `shortcut_target`, `read_folder_changes`,
-   `read_access`.
-3. `k1drive-tree`: schema 36 and its migration, cloud file systems, the bounds of a listing's end,
-   pins by drive, the plan's cases.
-4. `k1drived`: opening a target's drive, the listing of each shortcut and the poller,
-   `SharedFolderStates` and the holds, the mount's `EXDEV`, `EROFS` and attributes, the removal of a
-   shortcut, `not-granted`.
-5. The bus, `k1drivectl`, the window, Dolphin, the texts.
-6. The fake OneDrive's second drive and the VM group; the documents; the release notes; the whole
-   checks and the VM suite once.
-
-Other work in the code now: #381 is in the window's folder choice and `folder/root/`, which this
-piece does not touch; #405/#413 are in tests and `scripts/check-packages.sh`; #420 changes
-`decide_placement` in `k1drive-onedrive`'s `cloud_drive/item_state.rs`, the line of a `package`,
-where this piece changes the line of a `remoteItem`: whichever merges second merges main in. Main
-is merged in before the VM run.
-
-## 9. Decisions for the user
-
-1. **The scopes of a work or school account.** Microsoft gives a work or school token shared items
-   only with `Files.Read.All` / `Files.ReadWrite.All` (§1.6); a personal one has them today.
-   - First decided (2026-12-18): every sign-in asks the `.All` scope, as rclone and abraunegg do
-     [R11, R12]. Reopened the same day: under Microsoft's default consent policy an ordinary
-     employee could then not sign in at all (§1.6).
-   - **Decided** (2026-12-18, with the split into #422): the sign-in asks what it asks today; the
-     `.All` scope is a consent of its own, #422's `k1drivectl account consent`; refused, the account
-     syncs as before and its shortcuts are `not-granted` (§3.10).
-2. **What removing the shared folder itself does** (`rm -r`, Delete in Dolphin). The daemon sends
-   a removal as soon as it is made, so during an `rm -r` the files inside go one by one before the
-   folder itself; without a rule, a part decided by timing would be deleted for everyone, and then
-   only the shortcut removed.
-   - B: removing the shared folder removes only the shortcut, as abraunegg does [R11]; nothing of
-     the owner's is deleted. A removal inside a shared folder waits until 2 s pass with no removal
-     in it, so an `rm -r` of the whole folder is one removal of the shortcut. Removing what is
-     inside (`rm -r Shared/*`) still deletes it for everyone. Needs no new action.
-   - A: as Windows' Delete: the folder and its content are deleted for everyone, and removing only
-     the shortcut is a new action.
-   **Decided** (2026-12-18): B, "we remove the shortcut, not the files". **Changed** (2026-12-19):
-   a file manager's move out takes longer than 2 s between two removals, so no time is waited for:
-   a removal inside waits for the person's answer or the shortcut's own removal (§3.11).
-3. **A drive that refuses delta of a folder** (older work drives, §1.2).
-   - A: its shared folders stay empty, read-only, with the state `changes-not-listed`, said in
-     `sync state`, Issues and Status, and a limitation entry (§3.4).
-   - B: walk the folder with `/children` at every cycle, as abraunegg does: one request per
-     directory per cycle, thousands on a large library.
-   **Decided** (2026-12-18, left to the design): A. Nothing is written where the content is
-   unknown, and there is no second listing mechanism for a rare drive. If the measurement on a
-   work account (§1.8) shows such drives are common, this comes back to the user.
-4. **A shortcut into a SharePoint library** (`documentLibrary`, §1.4). Uploads there need rules of
-   their own: no `fileSystemInfo` in a replacing upload, dates by a `PATCH` after it, and the
-   version SharePoint returns taken as sent. #70 builds them for libraries, with a tenant to
-   measure on.
-   - Proposed: in #51 a shortcut into a library is shown and listed but writes are refused, as in a
-     folder shared to view only, with the reason "uploads to SharePoint libraries are not supported
-     yet" (`library-read-only`); #70 lifts it. A shortcut into another person's OneDrive for
-     Business writes as designed. Recommended.
-   - Or #51 builds the library upload rules itself, and #70 reuses them.
-   First decided (2026-12-18): #51 builds them. Reopened the same day: #70 syncs libraries, read
-   and write, so a library read by #51 through a shortcut could be on disk twice.
-   **Decided** (2026-12-18): libraries are #70's alone. #51 does not sync a shortcut into a
-   SharePoint library; it is skipped with the kind `library` (§3.6).
-5. **Test accounts.** Done so far (2026-12-18): kartasdrive has a shortcut to a folder shared from
-   another personal account with Edit, made by the user on the web. A Can view folder cannot be
-   added (§1.1): the view-only case is the owner switching that same folder to Can view after it
-   was added, and back to Can edit; the user does it on the web when a test asks, so the tests in
-   it run one after another. One folder is enough (the user's word). The work pair is still open.
-   The first plan, two personal test accounts sharing two folders (Can edit, Can view), a work
-   pair, and a guarded harness that writes into the shared folder, is not needed: the owner's
-   drive of that one folder is the user's own, which no harness is given, and the writes of §1.8
-   were measured once in a run folder of their own, removed after, with the user's word. What the
-   code sends into another drive is tested against wiremock, the fake OneDrive and the VM suite.
-6. **How a row knows its shared folder.** The first build found it by a walk up the tree, and four
-   reviews found bugs in that walk alone.
-   **Decided** (2026-12-19): each row holds it, and the folders are a table of their own with their
-   cursors, `cloud_file_systems` (§3.3).
-7. **Decided** (2026-12-20):
-   - *A folder the owner moves between two shared folders* (F1): the plan waits for the other folder's
-     full listing, with what would be done because the cloud no longer has an item and with nothing
-     else (§3.4). Without it the directory goes here and comes back without its downloads and
-     pins, and a file changed here and not sent is sent into a directory made again at the old place.
-   - *A shared folder's access* stays in the daemon's memory, and is no column: it says nothing of what
-     was read. Unknown after a start, it counts as Edit until the first read, so a change is kept and
-     waits rather than refused by what was true yesterday.
-   - *What an outer folder's listing says of an inner one's items* is written only to make a row, or to
-     bring it into another file system (§3.3). To skip a new item as well, a page would have to know
-     whose a directory is that no listing has named yet.
-   - *#437*: of its cases 1 and 2 the code stays, as F2 shows the state is real; of case 3 it goes: a
-     shortcut a shared folder's listing names is not shown, whomever it points to; 4 and 5 are refusals
-     of the person's own `mv` here, whatever OneDrive allows, and stay.

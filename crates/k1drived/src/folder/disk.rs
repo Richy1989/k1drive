@@ -18,9 +18,9 @@ pub(crate) fn daemon_owned(name: &OsStr) -> bool {
 }
 
 /// One folder's lock on the modes of its directories, held by everything in this daemon
-/// that lifts a locked directory's write bit and puts it back: the drive written on the root. Two such windows on one
-/// directory used to be able to interleave — one put the lock back while the other was
-/// still writing, which failed `EACCES`.
+/// that lifts a locked directory's write bit and puts it back: the drive written on the root.
+/// Without it two such windows on one directory could interleave: one puts the lock back while
+/// the other is still writing, which fails `EACCES`.
 ///
 /// A folder has one, whoever asks ([`Modes::of`]), and another account's folder has its
 /// own. It is not re-entrant. Never held across an `.await`.

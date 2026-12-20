@@ -104,7 +104,8 @@ item.
 `$XDG_STATE_HOME/k1drive/accounts/<account id>/fuse.sqlite`, SQLite in WAL mode. One thread owns
 the writing connection (`Store`); readers (`ItemReader`) never wait for it. It also holds the step
 memory, the records of name changes ([mount.md](mount.md) §3.4), pins, conflicts, the activity log
-and the change cursor. A database of another layout is rebuilt ([D36](../limitations/D36.md)).
+and the change cursor. A database of an older release is brought to today's layout in place; one from
+before 0.2.0 or of a newer version is rebuilt ([D36](../limitations/D36.md)).
 
 ## 3. Who writes what
 
@@ -571,7 +572,8 @@ From [`../limitations/`](../limitations/README.md):
 - A change made on disk while `k1drived` is not running is never a move or a removal in
   OneDrive ([F298](../limitations/F298.md)).
 - An unfinished upload holds its name ([F172](../limitations/F172.md)).
-- A database of another version is rebuilt ([D36](../limitations/D36.md)).
+- A database from before 0.2.0, one a newer version wrote, or a lost one is rebuilt
+  ([D36](../limitations/D36.md)).
 - A move between the account's files and a folder shared with it is a copy and a removal
   ([F312](../limitations/F312.md)), and a change in a shared folder comes within five minutes
   ([F313](../limitations/F313.md)).

@@ -217,8 +217,8 @@ impl FileCalls {
 
     /// The file at `path`, as the folder's mount shows it, and its sync state: refused for
     /// what the cloud does not have, for a folder, of which the cloud keeps no revisions, and
-    /// for an account of Google Drive, whose revisions are not shown yet
-    /// (`docs/design/google-drive.md` §14, decision 6).
+    /// for an account of Google Drive, whose revisions are not shown: the Drive API restores none
+    /// (`docs/design/google-drive.md` §3).
     async fn find_cloud_file(&self, path: &Path) -> Result<(ItemPathStatus, FileSyncState), SyncError> {
         let service = self.account_section.service();
         if service != CloudService::OneDrive {

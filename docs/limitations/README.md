@@ -65,7 +65,7 @@ its text. An id is never given twice: a new entry takes the next number its lett
 - [F299](F299.md) — A directory that holds in OneDrive what the folder cannot show cannot be removed here
 - [F298](F298.md) — A change made in the folder on disk while the daemon is not running is not a move or a removal in OneDrive
 - [F255](F255.md) — A file that is never uploaded keeps a directory that OneDrive removed
-- [D36](D36.md) — A store of another version, or a lost one, is rebuilt
+- [D36](D36.md) — A store from before 0.2.0, one a newer version wrote, or a lost one is rebuilt
 - [A31](A31.md) — While a wallet prompt is open at the end of a sign-in, other account changes wait
 - [F313](F313.md) — A change made in a folder shared with the account comes here within five minutes
 - [F315](F315.md) — What is removed in a folder shared with the account waits for an answer; removing the folder itself removes the shortcut alone

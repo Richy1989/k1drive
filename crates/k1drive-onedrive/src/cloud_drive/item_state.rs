@@ -105,8 +105,8 @@ enum Shortcut {
 
 /// Whether `item`, of the drive `drive_id`, is a shortcut (`remoteItem`), and what the folder
 /// makes of it: a folder of another drive is shown with its target; a shortcut into a
-/// SharePoint library is #70's (`docs/design/shared-folders.md` §3.6); a shortcut to a file or
-/// to a OneNote notebook, a folder with a `package` facet, one whose target is not named, and
+/// SharePoint library (`docs/design/shared-folders.md` §3.6), a shortcut to a file or to a
+/// OneNote notebook, a folder with a `package` facet, one whose target is not named, and
 /// one into the drive's own items are not shown. `None` for an item that is no shortcut.
 fn decide_shortcut(item: &DriveItem, drive_id: &DriveId) -> Option<Shortcut> {
     let remote = item.remote_item.as_ref()?;

@@ -552,7 +552,7 @@ impl Config {
     }
 
     /// Whether `TokenExport.ReadWrite` may hand out a token for `drive` (`docs/design/desktop.md`
-    /// §2.11): only for a drive listed in `write_test_drive_ids`, and for none while the list
+    /// §2.5): only for a drive listed in `write_test_drive_ids`, and for none while the list
     /// is empty, as it is by default. It is asked for nothing else: the list does not decide
     /// an account's mode.
     pub fn read_write_export_allowed(&self, drive: &DriveId) -> bool {

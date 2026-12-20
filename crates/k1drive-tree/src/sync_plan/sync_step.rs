@@ -153,7 +153,7 @@ pub enum CloudStep {
     SendDirectoryRemoval { item: ItemVersions, below: Vec<ItemVersions> },
     /// The removal of a shortcut is sent, with no guard: it removes the shortcut from the
     /// account's files and nothing of the shared folder it points to, its owner's
-    /// (`docs/design/shared-folders.md` §3.5, §9 question 2). What the rows say the cloud has
+    /// (`docs/design/shared-folders.md` §3.5). What the rows say the cloud has
     /// below it is forgotten with it by the confirmation, as the cloud still has it.
     SendShortcutRemoval { item: ItemVersions },
 }

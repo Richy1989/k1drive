@@ -444,8 +444,8 @@ held for them.
 
 ### 7.4 A lost database
 
-A lost database, or one of another layout, is made again ([D36](../limitations/D36.md)). The check
-then finds every entry without a row:
+A lost database, or one of a layout that is not brought to today's in place, is made again
+([D36](../limitations/D36.md)). The check then finds every entry without a row:
 - an entry marked with an item id no other entry carries is bound to that id, in the drive the
   nearest directory above it says (`user.k1drive.cloud-file-system` of a shortcut's directory, which
   is the place of that shared folder again, else the folder's);

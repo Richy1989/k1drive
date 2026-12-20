@@ -10,12 +10,14 @@ holds between them, and why. How one function works is in its module doc.
 
 ## What it supports
 
-- **Accounts.** Several Microsoft accounts, personal or work or school, each with its own folder.
+- **Accounts.** Several accounts, each with its own folder: of OneDrive, personal or work or school,
+  and of Google Drive.
 - **Folders shared with the account** and added to its files sync as its own, in the owner's
   drive ([shared-folders.md](shared-folders.md)). A SharePoint library added so is not synced.
 - **Access mode**, chosen when an account is added and changeable later. A read-only folder
-  refuses every change (`EROFS`), and its sign-in asks for `Files.Read` as its only file
-  permission (with `User.Read` and `offline_access`). A read-write folder
+  refuses every change (`EROFS`), and its sign-in asks for a permission to read alone: OneDrive's
+  `Files.Read` (with `User.Read` and `offline_access`), Google Drive's `drive.readonly`. A
+  read-write folder
   ("Two-way sync") uploads what changes in it ([writes.md](writes.md)).
 - **Desktops.** `k1drived`, `k1drivectl` and the window need no Qt or KDE library. The window
   runs on any desktop, under Wayland or X11. The Dolphin plugins need KDE Frameworks 6.13 or later.
@@ -27,7 +29,7 @@ holds between them, and why. How one function works is in its module doc.
 
 ```mermaid
 flowchart LR
-    daemon["k1drived<br/>k1drived, k1drive-tree,<br/>k1drive-cloud, k1drive-onedrive,<br/>k1drive-oauth, k1drive-fs,<br/>k1drive-proxy"]
+    daemon["k1drived<br/>k1drived, k1drive-tree,<br/>k1drive-cloud, k1drive-onedrive,<br/>k1drive-google-drive, k1drive-oauth,<br/>k1drive-fs, k1drive-proxy"]
     program["Any program"] -- "open, read, write" --> kernel["Linux kernel<br/>FUSE"]
     dolphin["Dolphin plugins<br/>dolphin/, C++"] -- "lstat, getxattr" --> kernel
     kernel -- "FUSE requests" --> daemon
@@ -40,7 +42,7 @@ flowchart LR
     ctl -- "D-Bus" --> daemon
     dolphin -- "D-Bus: menu and actions" --> daemon
 
-    daemon -- "HTTPS, through<br/>the proxy set" --> msgraph["Microsoft Graph"]
+    daemon -- "HTTPS, through<br/>the proxy set" --> cloud["Cloud drive:<br/>Microsoft Graph or<br/>Google's Drive API"]
     backing[("Backing directory<br/>the folder on disk")]
     daemon -- "descriptor opened<br/>before the mount" --> backing
     daemon --> store[("Store, per account<br/>fuse.sqlite")]
@@ -76,7 +78,7 @@ flowchart TB
     wt["Write-operation thread<br/>one job at a time,<br/>under the tree lock"]
     mt -- "make, rename, remove,<br/>open for writing, last close" --> wt
     mt -- "a range or a download" --> rt["Runtime<br/>range fetches, downloads"]
-    rt -- "HTTPS" --> msgraph["Microsoft Graph"]
+    rt -- "HTTPS" --> cloud["Cloud drive"]
     rt -- "land" --> wt
     wt -- "names and files" --> backing[("Backing directory")]
     wt -- "write the row" --> st["Store thread<br/>the one writer"]
@@ -84,15 +86,15 @@ flowchart TB
     rc --> db
 
     poller["Listing poller<br/>and notification socket"] -- "delta pages" --> st
-    poller -- "HTTPS" --> msgraph
+    poller -- "HTTPS" --> cloud
     poller -.-> plan
     wt -.-> plan
     plan["Plan task<br/>makes the plan, runs its steps"] -- "steps towards the folder" --> wt
-    plan -- "requests" --> msgraph
+    plan -- "requests" --> cloud
     plan -- "conditional commit" --> st
     plan -- "read rows" --> db
     poller -.-> thumbs["Thumbnail filler"]
-    thumbs -- "thumbnails" --> msgraph
+    thumbs -- "thumbnails" --> cloud
     thumbs --> cache[("~/.cache/thumbnails")]
     bridge["Inotify bridge thread"] -- "calls by path,<br/>so watchers are told" --> kernel
 ```
@@ -124,7 +126,7 @@ sequenceDiagram
     participant P as Program
     participant M as Mount thread
     participant R as Runtime
-    participant G as Microsoft Graph
+    participant G as Cloud drive
     participant W as Write-operation thread
     participant S as Store
     P->>M: open report.pdf (through the kernel)
@@ -144,7 +146,7 @@ sequenceDiagram
     Note over P,M: later reads come from the backing file
 ```
 
-If OneDrive changes the file meanwhile, the read fails with `ESTALE` rather than mix two contents
+If the file changes in the cloud meanwhile, the read fails with `ESTALE` rather than mix two contents
 ([mount.md](mount.md) §5).
 
 ## Uploading a local change
@@ -156,7 +158,7 @@ sequenceDiagram
     participant W as Write-operation thread
     participant S as Store
     participant T as Plan task
-    participant G as Microsoft Graph
+    participant G as Cloud drive
     P->>M: open for writing
     M->>W: job: open for writing
     W->>S: the row: local content "changed here"
@@ -169,14 +171,14 @@ sequenceDiagram
     W--)T: wake
     Note over T: waits 2 s of quiet
     T->>S: read the rows that differ, make the plan
-    T->>G: upload session, guarded by the cTag
+    T->>G: upload session, guarded by the content tag
     G-->>T: the item and its hash
     T->>S: commit if the row is still as planned
     Note over S: synced version = local version, unsent_since cleared
 ```
 
 A file not on disk is downloaded before it opens for writing, unless the open truncates it
-(`O_TRUNC`): then nothing is downloaded ([mount.md](mount.md) §4.1). Changes made in OneDrive travel
+(`O_TRUNC`): then nothing is downloaded ([mount.md](mount.md) §4.1). Changes made in the cloud travel
 the other way: the listing writes them into the rows, and the plan makes the folder follow
 ([writes.md](writes.md), [sync.md](sync.md)).
 
@@ -337,7 +339,7 @@ One word per thing, in these documents, in the code and in the window.
 
 | Word | Meaning |
 |---|---|
-| sync folder, folder | Where an account's OneDrive is shown: a FUSE mount the daemon serves |
+| sync folder, folder | Where an account's cloud drive is shown: a FUSE mount the daemon serves |
 | backing directory | The directory on disk under the mount: downloaded copies and the user's own |
 | item | One file or directory the folder shows or the cloud has, until it is gone from both sides |
 | local item id | The store's number for an item, never reused; also the kernel's node id |
@@ -375,4 +377,4 @@ One word per thing, in these documents, in the code and in the window.
 | duplicate number | The number a second item of one name in a Google Drive folder is shown under, `Report (2).docx` |
 | web link | A Google document with no bytes, shown as a read-only HTML file that opens its page |
 | transfer pool | The account's limit on transfers at once; it adapts to throttling |
-| account | A signed-in Microsoft account with its own folder; identified by its drive |
+| account | A signed-in account of a cloud drive service, Microsoft's or Google's, with its own folder; identified by its drive |

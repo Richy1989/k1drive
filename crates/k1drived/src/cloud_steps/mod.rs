@@ -952,7 +952,7 @@ impl CloudSteps {
 
     /// `SendShortcutRemoval`: the removal of a shortcut is sent, with no guard: it removes
     /// the shortcut from the account's files and nothing of the shared folder it points to
-    /// (`docs/design/shared-folders.md` §3.5, §9 question 2).
+    /// (`docs/design/shared-folders.md` §3.5).
     ///
     /// Request: `remove_directory` of the shortcut, in the account's drive, on record before it
     /// leaves. `NotFound` is a confirmation. Commit: `commit_send_shortcut_removal(item)`,

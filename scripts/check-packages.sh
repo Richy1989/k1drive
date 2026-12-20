@@ -510,9 +510,12 @@ if [ "$upgrade" = yes ] && [ "$before" = KOneDrive ]; then
     account=3f9a1c0e5b7d
     folder=$home/OneDrive
     proxy=http://127.0.0.1:9
-    # GNOME Keyring, unlocked, as a login unlocks it.
+    # GNOME Keyring, unlocked, as a login unlocks it, behind the relay of the move's tests, which
+    # keeps it from losing a caller's first call.
+    # shellcheck disable=SC2016 # expanded in the user's session
     systemd-run --user -M "$user@" --unit=check-keyring \
-        sh -c 'printf check | exec gnome-keyring-daemon --foreground --unlock --components=secrets'
+        sh -c 'printf check | exec "$0" "unix:path=$XDG_RUNTIME_DIR/bus" gnome-keyring-daemon --foreground --unlock --components=secrets' \
+        "$root/tests/move-from-konedrive/wallet_relay.py"
     for _ in $(seq 100); do
         [ "$(in_session busctl --user call org.freedesktop.DBus /org/freedesktop/DBus \
             org.freedesktop.DBus NameHasOwner s org.freedesktop.secrets)" = "b true" ] && break

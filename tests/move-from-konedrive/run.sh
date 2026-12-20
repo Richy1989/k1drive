@@ -5,14 +5,14 @@
 #
 #     tests/move-from-konedrive/run.sh
 #
-# Needs attr, libsecret's secret-tool, gnome-keyring and dbus-daemon, and a temporary directory
-# whose file system takes user attributes (TMPDIR; tmpfs does from Linux 6.6). The Secret Service
-# is GNOME Keyring on a session bus of the test's own, which starts nothing by itself. The
-# programs that reach out of the test's home are stand-ins in a directory first on PATH:
-# systemctl, pgrep, pkill, findmnt and fusermount3 do what a case says and write down how they
-# were called, busctl fails a search of the wallet where a case says so, and sleep waits a moment,
-# so that the script's waits take no time. Nothing of the machine's is touched: the release
-# workflow's runner and a container run it alike.
+# Needs attr, libsecret's secret-tool, gnome-keyring, dbus-daemon and python3, and a temporary
+# directory whose file system takes user attributes (TMPDIR; tmpfs does from Linux 6.6). The
+# Secret Service is GNOME Keyring on a session bus of the test's own, which starts nothing by
+# itself. The programs that reach out of the test's home are stand-ins in a directory first on
+# PATH: systemctl, pgrep, pkill, findmnt and fusermount3 do what a case says and write down how
+# they were called, busctl fails a search of the wallet where a case says so and writes down the
+# errors of its calls, and sleep waits a moment, so that the script's waits take no time. Nothing
+# of the machine's is touched: the release workflow's runner and a container run it alike.
 set -u
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -20,7 +20,8 @@ script=$here/../../packaging/move-from-konedrive/move-from-konedrive
 work=$(mktemp -d)
 pids=()
 cleanup() {
-    [ "${#pids[@]}" = 0 ] || kill "${pids[@]}" 2>/dev/null
+    # A wallet writes its keyrings until it ends.
+    [ "${#pids[@]}" = 0 ] || { kill "${pids[@]}"; wait "${pids[@]}"; } 2>/dev/null
     chmod -R u+w "$work"
     rm -rf "$work"
 }
@@ -74,7 +75,14 @@ cat >"$bin/busctl" <<EOF
 case " \$* " in
     *" SearchItems "*) [ ! -e "\${K1DRIVE_TEST_MOVE_CASE:-/nonexistent}/search-fails" ] || exit 1 ;;
 esac
-exec $(command -v busctl) "\$@"
+exec 3>&1
+error=\$($(command -v busctl) "\$@" 2>&1 >&3 3>&-)
+status=\$?
+if [ -n "\$error" ]; then
+    printf 'busctl %s: %s\n' "\$*" "\$error" >>"\$K1DRIVE_TEST_MOVE_CASE/busctl-errors"
+    printf '%s\n' "\$error" >&2
+fi
+exit "\$status"
 EOF
 cat >"$bin/sleep" <<'EOF'
 #!/bin/sh
@@ -89,7 +97,7 @@ cat >"$work/bus.conf" <<'EOF'
  "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
 <busconfig>
   <type>session</type>
-  <listen>unix:tmpdir=/tmp</listen>
+  <listen>unix:dir=/tmp</listen>
   <auth>EXTERNAL</auth>
   <policy context="default">
     <allow send_destination="*" eavesdrop="true"/>
@@ -109,14 +117,21 @@ start_bus() {
     rm -f "$fifo"
 }
 
+# Shows what the wallets of the test wrote, for a test that failed.
+show_wallet_log() {
+    echo "What GNOME Keyring wrote:"
+    sed 's/^/    | /' "$work/wallet-log"
+}
+
 # GNOME Keyring on the bus $1, unlocked, its keyrings in a directory of its own, whatever the
-# test that starts it has set.
+# test that starts it has set. It is behind wallet_relay.py, which keeps it from losing a caller's
+# first call, and with that the caller's answer or the wallet itself.
 start_wallet() {
     local home=$work/wallet-$RANDOM
     mkdir -p "$home/run"
     chmod 700 "$home/run"
-    printf test | env HOME="$home" XDG_RUNTIME_DIR="$home/run" XDG_DATA_HOME="$home/data" DBUS_SESSION_BUS_ADDRESS="$1" \
-        gnome-keyring-daemon --foreground --unlock --components=secrets >/dev/null 2>&1 &
+    printf test | env HOME="$home" XDG_RUNTIME_DIR="$home/run" XDG_DATA_HOME="$home/data" \
+        "$here/wallet_relay.py" "$1" gnome-keyring-daemon --foreground --unlock --components=secrets >>"$work/wallet-log" 2>&1 &
     pids+=("$!")
     for _ in $(seq 100); do
         [ "$(DBUS_SESSION_BUS_ADDRESS=$1 busctl --user call org.freedesktop.DBus /org/freedesktop/DBus \
@@ -124,6 +139,7 @@ start_wallet() {
         /bin/sleep 0.1
     done
     echo "GNOME Keyring did not come up" >&2
+    show_wallet_log >&2
     exit 2
 }
 
@@ -165,6 +181,7 @@ check() {
     if ! "$@"; then
         echo "not ok - $case_name: $what"
         sed 's/^/    | /' "$c/out" 2>/dev/null
+        sed 's/^/    | /' "$c/busctl-errors" 2>/dev/null
         failed=$((failed + 1))
         return 1
     fi
@@ -214,6 +231,12 @@ labels() {
 }
 
 ACCOUNT=3f9a1c0e5b7d
+
+# The test's own relay, before the wallet's answers are relied on.
+failed_before=$failed
+begin the_wallets_relay_works
+check "its tests pass" python3 -B "$here/wallet_relay_test.py"
+end
 
 # 1. An old daemon started by hand stops the move before anything moves; its unit is stopped.
 failed_before=$failed
@@ -551,5 +574,6 @@ check "the move stays begun" test -e "$c/config/k1drive/move-from-konedrive"
 end
 
 echo
+[ "$failed" = 0 ] || show_wallet_log
 echo "$passed passed, $failed failed"
 [ "$failed" = 0 ]

@@ -647,8 +647,9 @@ secret.
 
 A folder you delete here is deleted on the server with everything in it. K1Drive first looks through
 the folder on the server, and deletes it only if it knows everything in it. But Nextcloud cannot be
-told to delete a folder only if nothing changed. **A file that someone else adds in the moment between
-the check and the deletion is deleted too.** In a large folder the check takes longer.
+told to delete a folder only if nothing changed. **A file that someone else adds between your deletion
+and the deletion on the server is deleted too.** That is usually a few seconds, longer for a large folder
+or a slow server.
 
 Look in **Deleted files** on the Nextcloud website to get it back, if that is turned on there. In a
 folder where others are working, delete the files one by one instead: a file that changed on the server

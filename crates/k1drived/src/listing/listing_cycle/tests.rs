@@ -1,6 +1,9 @@
 //! The listing cycle over the fixture's store and the tests' fake OneDrive: no mount, and
 //! nothing of the folder but its rows.
 
+/// The cycle over a fake Nextcloud, killed at every request and started again.
+mod nextcloud_restarts;
+
 use std::sync::Arc;
 use std::time::Duration;
 

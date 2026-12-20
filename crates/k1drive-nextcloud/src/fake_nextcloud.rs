@@ -52,6 +52,8 @@ pub struct Files {
     log: Vec<(String, String)>,
     /// How many bytes more than its 100 the person may store.
     more_space: u64,
+    /// What an administrator who put a backup back has the server say.
+    data_fingerprint: String,
     /// The paths of what requests deleted.
     trash: Vec<String>,
     /// How many of the next requests of a method are carried out and their answers lost.
@@ -124,6 +126,17 @@ impl Files {
     pub fn remove(&mut self, path: &str) {
         self.take(path);
         self.touch(path);
+    }
+
+    /// As on storage another program writes to: no tag moves.
+    pub fn remove_unseen(&mut self, path: &str) {
+        self.take(path);
+    }
+
+    /// The server has an older state again, and says so.
+    pub fn say_restored(&mut self, fingerprint: &str) {
+        self.data_fingerprint = fingerprint.to_owned();
+        self.touch("");
     }
 
     /// The moved items keep their ids, and all but the one moved their tags.
@@ -335,11 +348,12 @@ impl Files {
         };
         format!(
             "<d:response><d:href>{href}</d:href><d:propstat><d:prop>{kind}<d:getetag>&quot;{}&quot;</d:getetag><d:getlastmodified>{}</d:getlastmodified>\
-             <oc:fileid>{}</oc:fileid><oc:checksums><oc:checksum>{}</oc:checksum></oc:checksums></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>",
+             <oc:fileid>{}</oc:fileid><oc:checksums><oc:checksum>{}</oc:checksum></oc:checksums><oc:data-fingerprint>{}</oc:data-fingerprint></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>",
             item.etag,
             httpdate(item.mtime),
             item.id,
-            item.sha1.as_ref().map(|sha1| format!("SHA1:{sha1}")).unwrap_or_default()
+            item.sha1.as_ref().map(|sha1| format!("SHA1:{sha1}")).unwrap_or_default(),
+            self.data_fingerprint
         )
     }
 

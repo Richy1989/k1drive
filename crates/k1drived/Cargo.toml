@@ -77,6 +77,8 @@ k1drived = { path = ".", features = ["testing"] }
 k1drive-cloud = { path = "../k1drive-cloud", features = ["testing"] }
 # Tests only: the secret store in memory, and a token seeded without a sign-in.
 k1drive-oauth = { path = "../k1drive-oauth", features = ["testing"] }
+# Tests only: the fake Nextcloud.
+k1drive-nextcloud = { path = "../k1drive-nextcloud", features = ["testing"] }
 # Tests only: the store's test helpers (`k1drive_tree::off_runtime` and the bench's).
 k1drive-tree = { path = "../k1drive-tree", features = ["testing"] }
 tempfile.workspace = true

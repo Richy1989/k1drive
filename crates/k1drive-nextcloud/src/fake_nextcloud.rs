@@ -1,11 +1,12 @@
-//! A Nextcloud server for the tests ([`FakeNextcloud`]): a person's files in memory, answered over
+//! A Nextcloud server for the tests and the VM suite ([`FakeNextcloud`]): a person's files in memory, answered over
 //! real HTTP as the server answers them, the tags of the folders above a change moved with it.
 //! Its refusals are those Nextcloud 35.0.4 was seen to make (2026-12-19).
 //!
-//! **State owned:** the files, the tags, and the answers a test asks it to fail with.
+//! **State owned:** the files, the tags, what was asked, and the answers a test asks it to fail with.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use k1drive_oauth::token::StaticToken;
 use k1drive_proxy::http_client::HttpClient;
@@ -17,8 +18,8 @@ use crate::sha1_hasher::Sha1Hasher;
 use crate::{ServerAddress, WebDavClient};
 use k1drive_cloud::ContentHasher;
 
-pub(crate) const PASSWORD: &str = "app-password";
-pub(crate) const SECRET: &str = "login:app-password";
+pub const PASSWORD: &str = "app-password";
+pub const SECRET: &str = "login:app-password";
 
 /// `user` has a space, so that every address is escaped.
 const ROOT: &str = "/nc/remote.php/dav/files/the user";
@@ -36,7 +37,7 @@ struct Item {
 type Hook = Box<dyn FnMut(&mut Files, &str, &str) + Send>;
 
 #[derive(Default)]
-pub(crate) struct Files {
+pub struct Files {
     /// By path; the root's is empty.
     items: BTreeMap<String, Item>,
     last_number: u64,
@@ -44,9 +45,19 @@ pub(crate) struct Files {
     /// The folder that is not listed, by its path.
     refused: Option<String>,
     /// The chunks of each upload, by its name and their names.
-    pub(crate) uploads: BTreeMap<String, BTreeMap<String, Vec<u8>>>,
+    pub uploads: BTreeMap<String, BTreeMap<String, Vec<u8>>>,
     /// Whether the next content is damaged on its way.
-    pub(crate) damages: bool,
+    pub damages: bool,
+    /// Every request, by its method and path; the listing of a folder as `LIST`.
+    log: Vec<(String, String)>,
+    /// How many bytes more than its 100 the person may store.
+    more_space: u64,
+    /// The paths of what requests deleted.
+    trash: Vec<String>,
+    /// How many of the next requests of a method are carried out and their answers lost.
+    lost: BTreeMap<String, u32>,
+    /// How many of the next requests of a method are answered late, and how late.
+    late: BTreeMap<String, (Duration, u32)>,
 }
 
 /// The time every item has that no request gave one, `Sun, 06 Nov 1994 08:49:37 GMT`.
@@ -79,11 +90,28 @@ impl Files {
         self.touch(path);
     }
 
-    pub(crate) fn file(&mut self, path: &str, content: &str) {
+    /// Many items at once, each after its folder, without moving a tag for each.
+    pub fn fill(&mut self, items: impl IntoIterator<Item = (String, Option<Vec<u8>>)>) {
+        for (path, content) in items {
+            let (id, etag) = (self.number(), self.number());
+            self.items.insert(path, Item { id, etag, content, mtime: MTIME, sha1: None });
+        }
+        self.touch("");
+    }
+
+    pub fn file(&mut self, path: &str, content: &str) {
         self.put(path, Some(content.as_bytes().to_vec()));
     }
 
-    pub(crate) fn folder(&mut self, path: &str) {
+    pub fn file_of(&mut self, path: &str, content: Vec<u8>) {
+        self.put(path, Some(content));
+    }
+
+    pub fn has(&self, path: &str) -> bool {
+        self.items.contains_key(path)
+    }
+
+    pub fn folder(&mut self, path: &str) {
         self.put(path, None);
     }
 
@@ -93,13 +121,13 @@ impl Files {
         paths.into_iter().map(|at| { let item = self.items.remove(&at).unwrap(); (at, item) }).collect()
     }
 
-    pub(crate) fn remove(&mut self, path: &str) {
+    pub fn remove(&mut self, path: &str) {
         self.take(path);
         self.touch(path);
     }
 
     /// The moved items keep their ids, and all but the one moved their tags.
-    pub(crate) fn rename(&mut self, from: &str, to: &str) {
+    pub fn rename(&mut self, from: &str, to: &str) {
         for (path, item) in self.take(from) {
             self.items.insert(format!("{to}{}", &path[from.len()..]), item);
         }
@@ -107,24 +135,73 @@ impl Files {
         self.touch(to);
     }
 
-    pub(crate) fn id(&self, path: &str) -> String {
+    pub fn id(&self, path: &str) -> String {
         self.items[path].id.to_string()
     }
 
-    pub(crate) fn fail_with(&mut self, answer: Option<ResponseTemplate>) {
+    pub fn fail_with(&mut self, answer: Option<ResponseTemplate>) {
         self.failing = answer;
     }
 
-    pub(crate) fn refuse_to_list(&mut self, folder: Option<&str>) {
+    pub fn refuse_to_list(&mut self, folder: Option<&str>) {
         self.refused = folder.map(str::to_owned);
     }
 
-    pub(crate) fn text(&self, path: &str) -> Option<String> {
+    pub fn text(&self, path: &str) -> Option<String> {
         self.items.get(path)?.content.as_ref().map(|content| String::from_utf8_lossy(content).into_owned())
     }
 
-    pub(crate) fn content_len(&self, path: &str) -> Option<usize> {
+    pub fn content_len(&self, path: &str) -> Option<usize> {
         self.items.get(path)?.content.as_ref().map(Vec::len)
+    }
+
+    /// The path of every item but the root.
+    pub fn paths(&self) -> Vec<String> {
+        self.items.keys().filter(|path| !path.is_empty()).cloned().collect()
+    }
+
+    /// Room for what a person has, in place of 100 bytes.
+    pub fn give_space(&mut self) {
+        self.more_space = 1 << 40;
+    }
+
+    pub fn content(&self, path: &str) -> Option<&[u8]> {
+        self.items.get(path)?.content.as_deref()
+    }
+
+    pub fn trashed(&self) -> &[String] {
+        &self.trash
+    }
+
+    /// How many requests of `method` came whose path holds `fragment`; `LIST` for the listing of a
+    /// folder.
+    pub fn count(&self, method: &str, fragment: &str) -> usize {
+        self.log.iter().filter(|(asked, path)| asked == method && path.contains(fragment)).count()
+    }
+
+    /// The next `times` requests of `method` are carried out, and nobody is told so.
+    pub fn lose_answers(&mut self, method: &str, times: u32) {
+        self.lost.insert(method.to_owned(), times);
+    }
+
+    /// The next `times` requests of `method` are carried out, and answered `late`.
+    pub fn delay(&mut self, method: &str, late: Duration, times: u32) {
+        self.late.insert(method.to_owned(), (late, times));
+    }
+
+    /// `answer` to a request of `method`, lost or late where that was asked for.
+    fn deliver(&mut self, method: &str, answer: ResponseTemplate) -> ResponseTemplate {
+        if let Some(left) = self.lost.get_mut(method).filter(|left| **left > 0) {
+            *left -= 1;
+            return ResponseTemplate::new(504);
+        }
+        match self.late.get_mut(method).filter(|(_, left)| *left > 0) {
+            Some((late, left)) => {
+                *left -= 1;
+                answer.set_delay(*late)
+            }
+            None => answer,
+        }
     }
 
     fn parent_is_there(&self, path: &str) -> bool {
@@ -221,6 +298,7 @@ impl Files {
             _ if !is_there => ResponseTemplate::new(404),
             "DELETE" => {
                 self.remove(&path);
+                self.trash.push(path);
                 ResponseTemplate::new(204)
             }
             "MOVE" => {
@@ -281,7 +359,11 @@ impl Files {
         let header = |name: &str| request.headers.get(name).and_then(|value| value.to_str().ok());
         match request.method.as_str() {
             "GET" if path == "/nc/ocs/v2.php/cloud/user" => ResponseTemplate::new(200).set_body_raw(
-                r#"{"ocs":{"meta":{"status":"ok"},"data":{"id":"the user","displayname":"The User","display-name":"The User","email":null,"quota":{"free":70,"used":30,"total":100,"relative":30,"quota":100}}}}"#,
+                format!(
+                    r#"{{"ocs":{{"meta":{{"status":"ok"}},"data":{{"id":"the user","displayname":"The User","display-name":"The User","email":null,"quota":{{"free":{},"used":30,"total":{total},"relative":30,"quota":{total}}}}}}}}}"#,
+                    70 + self.more_space,
+                    total = 100 + self.more_space
+                ),
                 "application/json",
             ),
             "GET" if path == "/nc/index.php/core/preview" => {
@@ -303,7 +385,10 @@ impl Files {
                 if request.method.as_str() == "PROPFIND" {
                     let below = if path.is_empty() { String::new() } else { format!("{path}/") };
                     let is_child = |at: &str| at != path && at.strip_prefix(&below).is_some_and(|name| !name.contains('/'));
-                    return self.multistatus(self.items.keys().filter(|at| *at == path || (header("depth") == Some("1") && is_child(at))));
+                    let at_path = self.items.range(path.to_owned()..).map(|(at, _)| at).take(1);
+                    // All that is below a folder stands together.
+                    let inside = self.items.range(below.clone()..).map(|(at, _)| at).take_while(|at| at.starts_with(&below)).filter(|at| header("depth") == Some("1") && is_child(at));
+                    return self.multistatus(at_path.chain(inside));
                 }
                 let Some(content) = &item.content else { return ResponseTemplate::new(405) };
                 let etag = format!("\"{}\"", item.etag);
@@ -343,14 +428,33 @@ impl Respond for Answering {
         if let Some(hook) = crate::lock(&self.hook).as_mut() {
             hook(&mut files, request.method.as_str(), path.strip_prefix(ROOT).unwrap_or(&path).trim_matches('/'));
         }
-        if request.headers.get("depth").is_some_and(|depth| depth == "1") && files.refused.is_some() && path.strip_prefix(ROOT).map(|path| path.trim_matches('/')) == files.refused.as_deref() {
+        let is_listing = request.method.as_str() == "PROPFIND" && request.headers.get("depth").is_some_and(|depth| depth == "1");
+        let method = if is_listing { "LIST" } else { request.method.as_str() };
+        files.log.push((method.to_owned(), path.strip_prefix(ROOT).unwrap_or(&path).trim_matches('/').to_owned()));
+        if is_listing && files.refused.is_some() && path.strip_prefix(ROOT).map(|path| path.trim_matches('/')) == files.refused.as_deref() {
             return ResponseTemplate::new(403);
         }
-        files.answer(request, &path)
+        let answer = files.answer(request, &path);
+        files.deliver(method, answer)
     }
 }
 
-pub(crate) struct FakeNextcloud {
+/// The client of the fake server at `address`, signed in as its person: for a process the server
+/// does not run in.
+pub fn client_at(address: &str) -> WebDavClient {
+    WebDavClient::new(address_of(address), Arc::new(StaticToken::new(SECRET)), &HttpClient::direct())
+}
+
+/// The id of the drive the fake server at `address` has.
+pub fn drive_at(address: &str) -> String {
+    format!("{}/the user", address_of(address).name())
+}
+
+fn address_of(address: &str) -> ServerAddress {
+    ServerAddress::parse(&format!("{address}/nc")).unwrap()
+}
+
+pub struct FakeNextcloud {
     server: MockServer,
     files: Arc<Mutex<Files>>,
     hook: Arc<Mutex<Option<Hook>>>,
@@ -360,7 +464,7 @@ pub(crate) struct FakeNextcloud {
 
 impl FakeNextcloud {
     /// A server whose person has an empty root.
-    pub(crate) async fn start() -> Self {
+    pub async fn start() -> Self {
         let server = MockServer::start().await;
         let (files, hook) = (Arc::new(Mutex::new(Files::default())), Arc::default());
         Mock::given(any()).respond_with(Answering { files: Arc::clone(&files), hook: Arc::clone(&hook) }).mount(&server).await;
@@ -369,25 +473,29 @@ impl FakeNextcloud {
         fake
     }
 
-    pub(crate) fn change<T>(&self, change: impl FnOnce(&mut Files) -> T) -> T {
+    pub fn change<T>(&self, change: impl FnOnce(&mut Files) -> T) -> T {
         change(&mut crate::lock(&self.files))
     }
 
-    pub(crate) fn on_request(&self, hook: impl FnMut(&mut Files, &str, &str) + Send + 'static) {
+    pub fn on_request(&self, hook: impl FnMut(&mut Files, &str, &str) + Send + 'static) {
         *crate::lock(&self.hook) = Some(Box::new(hook));
     }
 
-    pub(crate) fn id(&self, path: &str) -> String {
+    pub fn id(&self, path: &str) -> String {
         self.change(|files| files.id(path))
     }
 
-    pub(crate) fn client(&self) -> WebDavClient {
-        let address = ServerAddress::parse(&format!("{}/nc", self.server.uri())).unwrap();
-        WebDavClient::new(address, Arc::new(StaticToken::new(SECRET)), &HttpClient::direct())
+    /// Where it listens.
+    pub fn uri(&self) -> String {
+        self.server.uri()
+    }
+
+    pub fn client(&self) -> WebDavClient {
+        client_at(&self.uri())
     }
 
     /// The requests that came since the last call, as `METHOD path`.
-    pub(crate) async fn requests(&self) -> Vec<String> {
+    pub async fn requests(&self) -> Vec<String> {
         let received = self.server.received_requests().await.unwrap();
         let given = std::mem::replace(&mut *crate::lock(&self.given), received.len());
         received[given..]

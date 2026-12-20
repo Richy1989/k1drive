@@ -5,13 +5,14 @@
 # The groups: `service`, the daemon's service command by command, whose lines are read by a
 # person; `mounted_folder`, `file_writes`, `file_reads` and `daemon_restarts` (a file each),
 # scenarios with checks; `google_drive`, Google Drive's own cases over a fake Google Drive;
+# `nextcloud_drive`, Nextcloud's own over a fake Nextcloud;
 # `cli`, `k1drivectl`'s tests of a mounted folder. By name only:
 # `kio_trash`, what KIO does when a file of the folder is moved to the trash. ONLY, when set,
 # names the scenarios to run of the groups asked for.
 set -u
 bin=$1
 shift
-tests=${*:-service mounted_folder file_writes file_reads daemon_restarts google_drive cli}
+tests=${*:-service mounted_folder file_writes file_reads daemon_restarts google_drive nextcloud_drive cli}
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/scenario_checks.sh"
 . "$here/scenario_folder.sh"
@@ -20,6 +21,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 . "$here/file_reads.sh"
 . "$here/daemon_restarts.sh"
 . "$here/google_drive.sh"
+. "$here/nextcloud_drive.sh"
 . "$here/kio_trash.sh"
 
 modprobe loop
@@ -223,6 +225,7 @@ run_group() {
         pkill -KILL -x fake-onedrive
         # The kernel keeps a program's name to 15 characters: fake-google-drive's.
         pkill -KILL -x fake-google-dri
+        pkill -KILL -x fake-nextcloud
         pkill -KILL -f sync_cli-
     ) &
     watch=$!

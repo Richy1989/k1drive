@@ -1,6 +1,6 @@
 //! The daemon's own service for one account, with a folder served through FUSE, over the fake
-//! OneDrive: `fuse-service <state directory> [--onedrive <address> | --google-drive <address>]
-//! [--read-write]`. It prints
+//! OneDrive: `fuse-service <state directory> [--onedrive <address> | --google-drive <address>
+//! | --nextcloud <address>] [--read-write]`. It prints
 //! `ready` and then takes one command a line on its input, answering each with
 //! `done <line>: <what came of it>`.
 //! SIGTERM stops it as it stops the daemon: it prints `stopped: <how the stop ended>` and exits.
@@ -9,7 +9,7 @@
 //! (`fuse_probe::fake_onedrive_commands`), unless `--onedrive` names one that runs as a process
 //! of its own (`fake-onedrive`), which outlives a service that is killed. `--google-drive` names
 //! a fake Google Drive, always a process of its own (`fake-google-drive`): the account's drive is
-//! then Google Drive's.
+//! then Google Drive's. `--nextcloud` names a fake Nextcloud (`fake-nextcloud`) likewise.
 //!
 //! The account's mode is the one `config.toml` in the state directory records, read-only at
 //! first; `--read-write` records read-write there before the folder comes up. The daemon's log
@@ -61,16 +61,20 @@ async fn serve() {
     let state = PathBuf::from(arguments.first().expect("a state directory"));
     let onedrive_address = arguments.iter().position(|a| a == "--onedrive").map(|at| arguments[at + 1].clone());
     let google_drive_address = arguments.iter().position(|a| a == "--google-drive").map(|at| arguments[at + 1].clone());
+    let nextcloud_address = arguments.iter().position(|a| a == "--nextcloud").map(|at| arguments[at + 1].clone());
     k1drive_logging::init();
-    let mut own_onedrive = match (&onedrive_address, &google_drive_address) {
-        (None, None) => Some(FakeOneDriveCommands::start().await),
+    let mut own_onedrive = match (&onedrive_address, &google_drive_address, &nextcloud_address) {
+        (None, None, None) => Some(FakeOneDriveCommands::start().await),
         _ => None,
     };
     let (connection, fake_drive) = match (&google_drive_address, &onedrive_address, &own_onedrive) {
-        (Some(address), _, _) => (DriveConnection::new(k1drived::fake_google_drive::client_at(address)), k1drived::fake_google_drive::ROOT),
-        (None, Some(address), _) => (DriveConnection::new(to_drive_client(address)), FAKE_DRIVE),
-        (None, None, Some(onedrive)) => (DriveConnection::new(onedrive.graph().client()), FAKE_DRIVE),
-        (None, None, None) => unreachable!(),
+        (Some(address), _, _) => (DriveConnection::new(k1drived::fake_google_drive::client_at(address)), k1drived::fake_google_drive::ROOT.to_owned()),
+        (None, Some(address), _) => (DriveConnection::new(to_drive_client(address)), FAKE_DRIVE.to_owned()),
+        (None, None, Some(onedrive)) => (DriveConnection::new(onedrive.graph().client()), FAKE_DRIVE.to_owned()),
+        (None, None, None) => {
+            let address = nextcloud_address.as_deref().expect("a cloud");
+            (DriveConnection::new(k1drive_nextcloud::fake_nextcloud::client_at(address)), k1drive_nextcloud::fake_nextcloud::drive_at(address))
+        }
     };
     let paths = SyncPaths { tree_db: state.join("fuse.sqlite"), thumbnails: None };
     // The folder is recorded in a `config.toml` that stays: a second run finds it there, as a
@@ -79,7 +83,7 @@ async fn serve() {
     let record_mode = |mode: Mode| {
         let recorded = section.store().update_account(section.account_id(), |account| {
             account.mode = mode;
-            account.drive_id = DriveId::new(fake_drive);
+            account.drive_id = DriveId::new(fake_drive.as_str());
             Ok::<_, ConfigError>(())
         });
         recorded.expect("config.toml written");
@@ -94,7 +98,7 @@ async fn serve() {
         state: SignInState::SignedIn,
         mode,
         granted_scopes: "Files.ReadWrite offline_access".into(),
-        live_drive: fake_drive.into(),
+        live_drive: fake_drive.as_str().into(),
         ..AccountSnapshot::default()
     });
     let service = testing::wiring().account(account.clone()).account_section(section.clone()).cloud(connection, paths).build();

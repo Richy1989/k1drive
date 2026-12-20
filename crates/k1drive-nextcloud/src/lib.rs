@@ -19,8 +19,9 @@ pub use cloud_drive::NextcloudDrive;
 pub use server_address::ServerAddress;
 pub use webdav::WebDavClient;
 
-#[cfg(test)]
-pub(crate) mod fake_nextcloud;
+/// A fake Nextcloud on wiremock: this crate's tests, and the VM suite (`testing`).
+#[cfg(any(test, feature = "testing"))]
+pub mod fake_nextcloud;
 
 /// `mutex`, locked; also after a holder of it panicked. What is done under a lock of this
 /// crate is one assignment or one reading, so the data is whole either way.

@@ -1,0 +1,242 @@
+# The scenarios of Nextcloud's own cases: it has no feed of changes, so what changed there is found
+# by comparing the folders' tags; a large file goes in chunks; and a folder may be refused. The
+# rest of the suite is the common code, and runs over the fake OneDrive. Sourced by guest.sh; each
+# scenario has a folder of its own over a fake Nextcloud (scenario_folder.sh).
+
+# put_there <path> <text>: another client puts a file into Nextcloud, or another content of it.
+put_there() {
+    printf '%s' "$2" > "$SRC/there"
+    nextcloud file "$1" "$SRC/there" > /dev/null
+}
+refresh() { daemon refresh > /dev/null; }
+
+# What a scenario waits for.
+nextcloud_has() { [ "$(nextcloud id "$1")" != absent ]; }
+nextcloud_lacks() { [ "$(nextcloud id "$1")" = absent ]; }
+nextcloud_holds() { [ "$(nextcloud compare "$1" "$2")" = equal ]; }
+folder_shows() { [ "$(user "cat '$1'" 2> /dev/null)" = "$2" ]; }
+
+check_nextcloud_holds() {
+    local file
+    file=$(expected "$2")
+    wait_for 30 nextcloud_holds "$1" "$file"
+    check "Nextcloud holds $1 as it is here" "$(nextcloud compare "$1" "$file")" equal
+}
+
+what_is_done_here_is_done_in_nextcloud() {
+    begin_folder nextcloud
+    nextcloud folder docs > /dev/null
+    put_there docs/a.txt 'the first version'
+    put_there gone.txt 'to be deleted'
+    register_folder
+    check "the folder shows what is there" "$(listing)" "docs docs/a.txt gone.txt"
+    check_folder_holds docs/a.txt 'the first version'
+    local id
+    id=$(nextcloud id docs/a.txt)
+    user "printf 'edited here' > docs/a.txt && mkdir new && printf 'made here' > new/b.txt && touch empty.txt && rm gone.txt"
+    check_nextcloud_holds docs/a.txt 'edited here'
+    check_nextcloud_holds new/b.txt 'made here'
+    check_nextcloud_holds empty.txt ''
+    check_within 20 "a file deleted here is gone there" nextcloud_lacks gone.txt
+    check "it went through a removal" "$(nextcloud trashed)" gone.txt
+    user "mv docs/a.txt new/moved.txt"
+    check_within 20 "a file moved here is moved there" nextcloud_has new/moved.txt
+    check "it is the same item" "$(nextcloud id new/moved.txt)" "$id"
+    check_sent
+    check "nothing else is there" "$(nextcloud paths)" "docs empty.txt new new/b.txt new/moved.txt"
+}
+
+what_is_done_in_nextcloud_is_shown_here_and_only_what_changed_is_listed() {
+    begin_folder nextcloud
+    nextcloud folder far > /dev/null
+    for n in 1 2 3 4 5 6 7 8 9; do nextcloud folder far/$n > /dev/null; put_there far/$n/f.txt "$n"; done
+    nextcloud folder near > /dev/null
+    put_there near/a.txt 'the first version'
+    put_there near/gone.txt 'to be deleted'
+    register_folder
+    check_folder_holds near/a.txt 'the first version'
+    local before
+    before=$(nextcloud listed)
+    put_there near/a.txt 'changed there'
+    nextcloud remove near/gone.txt > /dev/null
+    put_there near/new.txt 'new there'
+    refresh
+    check_within 20 "a file deleted there is gone here" folder_lacks near/gone.txt
+    check_within 20 "a new one is here" folder_shows near/new.txt 'new there'
+    check_within 20 "a changed one has its new content" folder_shows near/a.txt 'changed there'
+    check "only the folder that changed and the one above it were listed" "$(($(nextcloud listed) - before))" 2
+    nextcloud rename near nearer > /dev/null
+    refresh
+    check_within 20 "a folder renamed there is renamed here" folder_shows nearer/a.txt 'changed there'
+    check "and not there twice" "$(user 'ls' | tr '\n' ' ')" "far nearer "
+    check "nothing was sent" "$(nextcloud trashed)$(nextcloud count PUT)" 0
+}
+
+# The next reading has not seen the item yet when it goes.
+an_item_sent_from_here_and_deleted_there_at_once_is_gone_here() {
+    begin_folder nextcloud
+    register_folder
+    user "printf 'made here' > short-lived.txt"
+    check_within 20 "Nextcloud has it" nextcloud_has short-lived.txt
+    check_sent
+    nextcloud remove short-lived.txt > /dev/null
+    refresh
+    check_within 20 "it is gone here" folder_lacks short-lived.txt
+    check_sent
+    check "and was not sent again" "$(nextcloud paths)" ""
+}
+
+a_change_on_both_sides_keeps_both() {
+    begin_folder nextcloud
+    put_there a.txt 'the first version'
+    register_folder
+    check_folder_holds a.txt 'the first version'
+    daemon pause > /dev/null
+    user "printf 'this computer' > a.txt"
+    put_there a.txt 'another client'
+    daemon resume > /dev/null
+    refresh
+    check_within 30 "the folder shows Nextcloud's version" folder_shows a.txt 'another client'
+    local copy
+    wait_for 20 user "ls | grep -q '^a-'"
+    copy=$(user "ls | grep '^a-' | head -1")
+    check_holds "this computer's is beside it" "$copy" "a-"
+    check_folder_holds "$copy" 'this computer'
+    check_nextcloud_holds "$copy" 'this computer'
+    check_nextcloud_holds a.txt 'another client'
+    check_sent
+}
+
+# The answer is lost, not the upload: the file is there, and is taken for the one sent.
+a_file_whose_answer_is_lost_is_there_once() {
+    begin_folder nextcloud
+    register_folder
+    nextcloud lose PUT 1 > /dev/null
+    user "printf 'made here' > a.txt"
+    check_nextcloud_holds a.txt 'made here'
+    check_sent 60
+    check "it is there once" "$(nextcloud paths)" a.txt
+    check "there is no conflict" "$(daemon conflicts)" ""
+    check_folder_holds a.txt 'made here'
+}
+
+a_large_upload_cut_by_a_kill_goes_on_where_it_stood() {
+    begin_folder nextcloud
+    register_folder
+    head -c 36700160 /dev/urandom > "$SRC/big"
+    chown 1000:1000 "$SRC/big"
+    # Four chunks; the answers of the later ones take their time.
+    nextcloud delay PUT 1500 4 > /dev/null
+    user "cp '$SRC/big' big.bin"
+    two_chunks_went() { [ "$(nextcloud count PUT uploads)" -ge 2 ]; }
+    check_within 60 "the upload is under way" two_chunks_went
+    kill_service
+    check "Nextcloud shows nothing of it" "$(nextcloud paths)" ""
+    restart_service
+    wait_for 60 nextcloud_holds big.bin "$SRC/big"
+    check "Nextcloud holds the file whole" "$(nextcloud compare big.bin "$SRC/big")" equal
+    check_sent 30
+    check "one upload was opened, not two" "$(nextcloud count MKCOL uploads)" 1
+    check "the folder shows the file whole" "$(user "cmp -s big.bin '$SRC/big'" && echo equal)" equal
+}
+
+what_changed_in_nextcloud_while_the_daemon_was_dead_is_shown_once_it_is_back() {
+    begin_folder nextcloud
+    nextcloud folder docs > /dev/null
+    nextcloud folder docs/deep > /dev/null
+    put_there docs/deep/edited.txt 'the first version'
+    put_there docs/deep/gone.txt 'to be deleted'
+    put_there docs/moved.txt 'to be moved'
+    register_folder
+    download docs/deep/gone.txt
+    download docs/deep/edited.txt
+    kill_service
+    put_there docs/deep/edited.txt 'changed there'
+    nextcloud remove docs/deep/gone.txt > /dev/null
+    nextcloud rename docs/moved.txt moved.txt > /dev/null
+    restart_service
+    check_within 30 "a file deleted meanwhile is gone" folder_lacks docs/deep/gone.txt
+    check_within 30 "a changed one has its new content" folder_shows docs/deep/edited.txt 'changed there'
+    check_within 30 "a moved one is at its new place" folder_shows moved.txt 'to be moved'
+    check "the folder" "$(listing)" "docs docs/deep docs/deep/edited.txt moved.txt"
+    check "nothing was sent" "$(nextcloud trashed)$(nextcloud count PUT)" 0
+}
+
+# What a folder holds that Nextcloud does not list is not known to be gone.
+a_folder_nextcloud_refuses_to_list_keeps_what_is_in_it() {
+    begin_folder nextcloud
+    nextcloud folder closed > /dev/null
+    put_there closed/kept.txt 'kept'
+    register_folder
+    download closed/kept.txt
+    nextcloud refuse closed > /dev/null
+    put_there closed/unseen.txt 'not seen'
+    put_there marker-1 ''
+    refresh
+    check_within 20 "the rest goes on" folder_has marker-1
+    check_folder_holds closed/kept.txt 'kept'
+    kill_service
+    put_there marker-2 ''
+    restart_service
+    check_within 30 "also after a restart" folder_has marker-2
+    check_folder_holds closed/kept.txt 'kept'
+    nextcloud remove closed/kept.txt > /dev/null
+    nextcloud refuse none > /dev/null
+    refresh
+    check_within 30 "once it can be listed, what is new is here" folder_has closed/unseen.txt
+    check_within 30 "and what is gone is gone" folder_lacks closed/kept.txt
+}
+
+a_server_in_maintenance_takes_nothing_away() {
+    begin_folder nextcloud
+    nextcloud folder docs > /dev/null
+    put_there docs/a.txt 'kept'
+    register_folder
+    download docs/a.txt
+    nextcloud maintenance on > /dev/null
+    refresh
+    user "printf 'made meanwhile' > docs/b.txt"
+    sleep 3
+    check "the folder" "$(listing)" "docs docs/a.txt docs/b.txt"
+    kill_service
+    restart_service
+    check "the folder after a restart" "$(listing)" "docs docs/a.txt docs/b.txt"
+    check_folder_holds docs/a.txt 'kept'
+    nextcloud maintenance off > /dev/null
+    refresh
+    wait_for 60 nextcloud_has docs/b.txt
+    check_nextcloud_holds docs/b.txt 'made meanwhile'
+    check "nothing was removed" "$(nextcloud trashed)" ""
+}
+
+a_daemon_started_again_lists_only_what_changed() {
+    begin_folder nextcloud
+    for n in $(seq 40); do nextcloud folder d$n > /dev/null; put_there d$n/f.txt "$n"; done
+    register_folder
+    check "every folder was listed at first" "$([ "$(nextcloud listed)" -ge 41 ] && echo yes)" yes
+    kill_service
+    local before
+    before=$(nextcloud listed)
+    put_there d7/new.txt 'new there'
+    restart_service
+    check_within 30 "what changed meanwhile is here" folder_has d7/new.txt
+    check "the folder that changed and the one above it were listed" "$(($(nextcloud listed) - before))" 2
+}
+
+nextcloud_drive() {
+    echo "==== Nextcloud's own cases ===="
+    ip link set lo up
+    for name in \
+        what_is_done_here_is_done_in_nextcloud \
+        what_is_done_in_nextcloud_is_shown_here_and_only_what_changed_is_listed \
+        an_item_sent_from_here_and_deleted_there_at_once_is_gone_here \
+        a_change_on_both_sides_keeps_both \
+        a_file_whose_answer_is_lost_is_there_once \
+        a_large_upload_cut_by_a_kill_goes_on_where_it_stood \
+        what_changed_in_nextcloud_while_the_daemon_was_dead_is_shown_once_it_is_back \
+        a_folder_nextcloud_refuses_to_list_keeps_what_is_in_it \
+        a_server_in_maintenance_takes_nothing_away \
+        a_daemon_started_again_lists_only_what_changed; do
+        folder_scenario $name
+    done
+}

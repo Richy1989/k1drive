@@ -12,6 +12,8 @@ publish = false
 libc = "0.2"
 # The daemon's service and the fake OneDrive of its tests, as a process the suite talks to.
 k1drived = { path = "../../crates/k1drived", features = ["fault-injection"] }
+# The fake Nextcloud, and the client of one that runs as a process of its own.
+k1drive-nextcloud = { path = "../../crates/k1drive-nextcloud", features = ["testing"] }
 # The client of a fake OneDrive that runs as a process of its own.
 k1drive-onedrive = { path = "../../crates/k1drive-onedrive" }
 # The fixed token the suite's daemon runs with.

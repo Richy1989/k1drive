@@ -472,6 +472,7 @@ version = "0.1.0"
 dependencies = [
  "futures-util",
  "k1drive-logging",
+ "k1drive-nextcloud",
  "k1drive-oauth",
  "k1drive-onedrive",
  "k1drive-proxy",
@@ -1081,6 +1082,7 @@ dependencies = [
  "tokio-util",
  "tracing",
  "url",
+ "wiremock",
 ]
 
 [[package]]

@@ -387,3 +387,55 @@ async fn a_cursor_of_another_listing_is_expired() {
     }
     assert!(one.page(&cursor).await.is_ok());
 }
+
+/// What the process holds in memory now, in MiB.
+fn memory() -> u64 {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    status.lines().find_map(|line| line.strip_prefix("VmRSS:")).unwrap().trim().trim_end_matches(" kB").parse::<u64>().unwrap() / 1024
+}
+
+/// A reading of a large drive, measured; not a test of what is right:
+/// `cargo test --release -p k1drive-nextcloud -- --ignored --nocapture a_large_drive`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "measures"]
+async fn a_large_drive_is_measured() {
+    let fake = FakeNextcloud::start().await;
+    // 10,000 folders three deep with 18 files each, and one with 20,000 files.
+    fake.change(|files| {
+        files.fill((0..10).flat_map(|a| {
+            let top = [(format!("area {a}"), None)].into_iter();
+            top.chain((0..10).flat_map(move |b| {
+                let middle = [(format!("area {a}/project {b}"), None)].into_iter();
+                middle.chain((0..99).flat_map(move |c| {
+                    let folder = format!("area {a}/project {b}/folder {c}");
+                    let inside = folder.clone();
+                    [(folder, None)].into_iter().chain((0..18).map(move |d| (format!("{inside}/document {d}.txt"), Some(b"text".to_vec()))))
+                }))
+            }))
+        }));
+        files.fill([("many".to_owned(), None)].into_iter().chain((0..20_000).map(|at| (format!("many/picture {at}.jpg"), Some(b"text".to_vec())))));
+    });
+    let (feed, client, drive) = (ChangeFeed::default(), fake.client(), DriveId::new("d/me").unwrap());
+    let before = memory();
+    let mut from = ChangeFeedFrom::Beginning;
+    for what in ["the full reading", "nothing changed", "one file changed"] {
+        if what == "one file changed" {
+            fake.change(|files| files.file("area 3/project 4/folder 5/document 6.txt", "changed"));
+        }
+        let (began, mut pages, mut changes, mut largest, mut slowest) = (std::time::Instant::now(), 0, 0, 0, std::time::Duration::ZERO);
+        loop {
+            let asked = std::time::Instant::now();
+            let page = feed.read(&client, &drive, &from).await.unwrap();
+            (pages, changes, largest, slowest) = (pages + 1, changes + page.changes.len(), largest.max(page.changes.len()), slowest.max(asked.elapsed()));
+            match page.end {
+                ChangePageEnd::NextPage(next) => from = ChangeFeedFrom::Cursor(next),
+                ChangePageEnd::UpToDate(next) => {
+                    from = ChangeFeedFrom::Cursor(next);
+                    break;
+                }
+            }
+        }
+        let took = began.elapsed();
+        println!("{what}: {took:?}, {} requests, {pages} pages, {changes} changes, {largest} in the largest page, the slowest page {slowest:?}; memory {} MiB, {before} before", fake.requests().await.len(), memory());
+    }
+}

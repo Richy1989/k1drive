@@ -1,14 +1,15 @@
 # A scenario's folder: a folder served through FUSE by the daemon's service (`fuse-service`),
 # over a fake OneDrive that runs as a process of its own (`fake-onedrive`) and so outlives a
-# service that is killed, or over a fake Google Drive (`fake-google-drive`) likewise. Sourced by
+# service that is killed, or over a fake Google Drive (`fake-google-drive`) or a
+# fake Nextcloud (`fake-nextcloud`) likewise. Sourced by
 # guest.sh, which gives $W, $U, $bin and `mounted`.
 #
 # One folder at a time: `start_folder` makes it, `stop_folder` takes it down. $F is the
 # folder, $SRC a directory beside it for what a scenario seeds and compares with.
 
 SERVICE_PID=
-# The fake cloud's process, its address, and how the service is told it (`--onedrive` or
-# `--google-drive`).
+# The fake cloud's process, its address, and how the service is told it (`--onedrive`,
+# `--google-drive` or `--nextcloud`).
 CLOUD_PID=
 CLOUD_ADDRESS=
 CLOUD_FLAG=
@@ -32,10 +33,11 @@ converse() {
 }
 
 # A command of the daemon's service (`daemon`, not `ask`, which the `service` group defines
-# for itself), and of the fake OneDrive or the fake Google Drive.
+# for itself), and of the fake OneDrive, the fake Google Drive or the fake Nextcloud.
 daemon() { converse 8 "$LOGS/service.out" "$@"; }
 onedrive() { converse 9 "$LOGS/onedrive.out" "$@"; }
 google() { converse 9 "$LOGS/google.out" "$@"; }
+nextcloud() { converse 9 "$LOGS/nextcloud.out" "$@"; }
 
 # What a person or a program does, as the user, in the folder.
 user() { $U sh -c "cd $F && $1"; }
@@ -139,10 +141,11 @@ wait_for_folder() {
     [ "${1:-}" = read-only ] || wait_for 20 takes_changes
 }
 
-# begin_folder [small-disk | google-drive]: the directories of the scenario that calls it, and
+# begin_folder [small-disk | google-drive | nextcloud]: the directories of the scenario that calls it, and
 # its fake OneDrive, which the scenario seeds before `register_folder`. `small-disk`: the folder
 # is on a filesystem of its own, of 64 MiB, which holds nothing else. `google-drive`: a fake
-# Google Drive in place of the fake OneDrive, its commands given by `google`.
+# Google Drive in place of the fake OneDrive, its commands given by `google`; `nextcloud`: a fake
+# Nextcloud, by `nextcloud`.
 begin_folder() {
     WORLD=$W/scenarios/${FUNCNAME[1]}
     LOGS=$W/logs/${FUNCNAME[1]}
@@ -162,6 +165,8 @@ begin_folder() {
     chown -R 1000:1000 "$WORLD" "$LOGS"
     if [ "${1:-}" = google-drive ]; then
         start_cloud fake-google-drive google --google-drive
+    elif [ "${1:-}" = nextcloud ]; then
+        start_cloud fake-nextcloud nextcloud --nextcloud
     else
         start_cloud fake-onedrive onedrive --onedrive
     fi
@@ -225,6 +230,7 @@ print_folder_evidence() {
     echo "    the upload queue's counts: $(daemon upload-queue-status)"
     case $CLOUD_FLAG in
         --google-drive) echo "    Google Drive holds: $(google paths); its trash: $(google trashed)" ;;
+        --nextcloud) echo "    Nextcloud holds: $(nextcloud paths); its trash: $(nextcloud trashed)" ;;
         *) echo "    OneDrive holds: $(onedrive paths); its bin: $(onedrive bin)" ;;
     esac
     echo "    the folder: $(listing 2>&1)"

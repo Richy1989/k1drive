@@ -498,6 +498,22 @@ async fn a_lost_assembly_answer_is_checked_against_the_stored_bytes() {
 }
 
 #[tokio::test]
+async fn a_file_that_took_the_place_of_a_made_folder_is_not_taken_for_it() {
+    let (fake, drive) = filled().await;
+    let mut is_made = false;
+    fake.on_request(move |files, method, _| {
+        if is_made && files.has("b/new") {
+            is_made = false;
+            files.remove("b/new");
+            files.file("b/new", "theirs");
+        }
+        is_made |= method == "MKCOL";
+    });
+    assert!(matches!(drive.make_directory(&id(&fake, "b"), "new", None).await, Err(CloudError::Transient(_))));
+    assert_eq!(fake.change(|files| files.text("b/new")).as_deref(), Some("theirs"));
+}
+
+#[tokio::test]
 async fn a_removal_the_server_refuses_is_not_one_that_is_done() {
     for status in [404, 409] {
         let (fake, drive) = filled().await;

@@ -90,7 +90,7 @@ use k1drive_tree::{
 };
 use tokio_util::sync::CancellationToken;
 
-use super::confirmed_item::{to_confirmed_item, to_precondition_of_answer, to_sent_name};
+use super::confirmed_item::{confirm_sent_content, to_confirmed_item, to_precondition_of_answer, to_sent_name};
 use super::cloud_refusal::{decide_plain_refusal, decide_read_refusal, decide_refusal, RefusedRequest};
 use super::lost_answers::{FailedRead, LostAnswerFate, LostAnswers, SentRequest};
 use super::upload_content_file::UploadContentFile;
@@ -860,6 +860,10 @@ impl ContentUpload {
             Err(error) => return Err(StepOutcome::Refused(decide_read_refusal(error))),
         };
         let sent_hash = hash_content(file, drive.content_hasher()).await?;
+        let found = {
+            let _slot = self.cloud.pool.acquire(Class::Metadata).await;
+            confirm_sent_content(drive.as_ref(), found, &sent_hash).await.map_err(|error| StepOutcome::Refused(decide_read_refusal(error)))?
+        };
         if found.content.as_ref().and_then(|content| content.hash.as_ref()) == Some(&sent_hash) {
             let bound = left.item.clone();
             let is_bound = self.cloud.store.read_items(move |items| Ok(items.find_bound_item(&bound)?.is_some())).await.map_err(fail_store)?;

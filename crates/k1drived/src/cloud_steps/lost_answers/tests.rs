@@ -291,3 +291,38 @@ async fn the_settled_removal_of_a_directory_with_a_notebook_in_it_takes_the_note
         assert!(row.as_ref().is_none_or(|row| row.cloud.is_none() && row.synced_place.is_none()), "{path}: {row:?}");
     }
 }
+
+/// Nextcloud keeps the hash a client told it, whatever bytes it has: the copy here is the only one of
+/// the content until the server took the hash itself.
+#[tokio::test]
+async fn a_content_that_arrived_damaged_is_not_the_one_sent_whatever_hash_the_server_was_told() {
+    use k1drive_cloud::{CloudDrive, UploadPart, UploadTarget};
+    let fake = k1drive_nextcloud::fake_nextcloud::FakeNextcloud::start().await;
+    let nextcloud = Arc::new(k1drive_nextcloud::NextcloudDrive::new(fake.client()));
+    let root = CloudItemReference { drive_id: nextcloud.read_drive_id().await.unwrap(), item_id: CloudItemId::new(fake.id("")) };
+    let folder = StepsFolder::start(ItemFixture::new()).await;
+    let cloud = CloudAccess { drives: crate::cloud_drives::CloudDrives::new(Arc::clone(&nextcloud) as Arc<dyn CloudDrive>), drive_id: root.drive_id.clone(), ..folder.fixture.cloud_access(&folder.graph) };
+    let lost_answers = LostAnswers::new(cloud, Arc::clone(&folder.fixture.tree_lock));
+    let content = bytes::Bytes::from("the only copy");
+    let mut hasher = nextcloud.content_hasher();
+    hasher.update(&content);
+    let sent_hash = hasher.finish();
+    for is_damaged in [false, true] {
+        let name = if is_damaged { "damaged.txt" } else { "whole.txt" };
+        fake.change(|files| {
+            files.damages = is_damaged;
+            files.lose_answers("PUT", 1);
+        });
+        let target = UploadTarget::NewFile { parent: root.item_id.clone(), name: name.into(), requested_id: None };
+        let size = content.len() as u64;
+        let session = nextcloud.open_upload(&target, size, 5).await.unwrap();
+        let part = UploadPart::new(Arc::new(content.clone()), 0, size).unwrap();
+        assert!(matches!(nextcloud.send_upload_part(&target, &session, &part).await, Err(CloudError::Transient(_))));
+        let request = SentRequest::SendNewFile { parent: &root, name: OsStr::new(name), sent_hash: &sent_hash, requested_id: None };
+        let fate = lost_answers.read_request_outcome(&versions(None, None), request).await.unwrap();
+        match is_damaged {
+            false => assert!(matches!(fate, LostAnswerFate::WentThrough(Some(_))), "{fate:?}"),
+            true => assert_eq!(fate, LostAnswerFate::NameHeld { holder_name: name.into() }),
+        }
+    }
+}

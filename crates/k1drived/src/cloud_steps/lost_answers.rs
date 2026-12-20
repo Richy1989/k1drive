@@ -50,6 +50,7 @@
 // test: an_item_that_went_through_and_cannot_be_read_as_one_is_the_failure
 // test: a_failed_read_is_certain_when_the_cloud_answered_so
 // test: the_request_of_a_record_is_the_request_that_was_sent
+// test: a_content_that_arrived_damaged_is_not_the_one_sent_whatever_hash_the_server_was_told
 // test: the_settled_removal_of_a_directory_with_a_notebook_in_it_takes_the_notebooks_inside
 
 use std::ffi::{OsStr, OsString};
@@ -59,7 +60,7 @@ use k1drive_cloud::transfer_pool::Class;
 use k1drive_cloud::{CloudDrive, CloudError, CloudItemId, CloudItemKind, CloudItemState, WriteKind};
 use k1drive_tree::{ConfirmedItem, ContentHash, DriveId, ItemKind, ItemPlace, ItemVersions, CloudItemReference, RecordedRequest, RequestRecord, StepCommitOutcome, TreeError, TreeStore};
 
-use super::confirmed_item::{decide_precondition, holds_content, to_confirmed_item, to_sent_name};
+use super::confirmed_item::{confirm_sent_content, decide_precondition, holds_content, to_confirmed_item, to_sent_name};
 use super::cloud_refusal::decide_read_refusal;
 use super::CloudAccess;
 use crate::sync_parts::step_outcome::{StepFailure, StepOutcome, StepRefusal};
@@ -304,6 +305,10 @@ impl LostAnswers {
                 };
                 read_by_id(drive.as_ref(), &cloud_item.item_id).await
             }
+        };
+        let read = match (read, request) {
+            (Ok(Some(found)), SentRequest::SendNewFile { sent_hash, .. } | SentRequest::SendContent { sent_hash }) => confirm_sent_content(drive.as_ref(), found, sent_hash).await.map(Some),
+            (read, _) => read,
         };
         read.map_err(decide_failed_read)
     }

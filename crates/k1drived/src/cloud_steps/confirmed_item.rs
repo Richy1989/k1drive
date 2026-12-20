@@ -25,7 +25,7 @@
 
 use std::ffi::OsStr;
 
-use k1drive_cloud::{CloudItemKind, CloudItemState, ContentHash, ContentTag, WriteKind, WritePrecondition};
+use k1drive_cloud::{CloudDrive, CloudError, CloudItemKind, CloudItemState, ContentHash, ContentTag, WriteKind, WritePrecondition};
 use k1drive_tree::{ConfirmedItem, ContentVersion, DriveId, ItemVersions};
 
 use crate::sync_parts::step_outcome::{StepFailure, StepRefusal};
@@ -83,6 +83,16 @@ pub(crate) fn holds_content(found: &CloudItemState, hash: &ContentHash, empty_ha
     match &content.hash {
         Some(found_hash) => found_hash == hash,
         None => content.size == 0 && hash == empty_hash,
+    }
+}
+
+/// `found`, as just read, where a content of `hash` was sent and its answer lost: one that seems to
+/// hold it is asked for the hash the cloud takes of the bytes it has
+/// (`CloudDrive::confirm_content`), since the copy here may be freed once the content counts as sent.
+pub(crate) async fn confirm_sent_content(drive: &dyn CloudDrive, found: CloudItemState, hash: &ContentHash) -> Result<CloudItemState, CloudError> {
+    match found.content.as_ref().and_then(|content| content.hash.as_ref()) == Some(hash) {
+        true => drive.confirm_content(found).await,
+        false => Ok(found),
     }
 }
 

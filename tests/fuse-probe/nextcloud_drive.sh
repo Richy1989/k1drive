@@ -118,6 +118,12 @@ a_file_whose_answer_is_lost_is_there_once() {
     check "it is there once" "$(nextcloud paths)" a.txt
     check "there is no conflict" "$(daemon conflicts)" ""
     check_folder_holds a.txt 'made here'
+    # The copy here goes only because Nextcloud has the content: it comes back from there.
+    kill_service
+    restart_service
+    check "the copy here is freed" "$(daemon dehydrate "$F/a.txt")" freed
+    check_folder_holds a.txt 'made here'
+    check "and nothing was sent again" "$(nextcloud count PUT)" 1
 }
 
 a_large_upload_cut_by_a_kill_goes_on_where_it_stood() {

@@ -34,7 +34,7 @@ use k1drive_cloud::transfer_pool::Class;
 use k1drive_cloud::{CloudError, CloudItemKind, CloudItemState, UnfinishedUpload};
 use k1drive_tree::{ConfirmedItem, ContentHash, EmptyFileSession, ItemPlace, ItemVersions, LocalItemId, CloudItemReference, OpeningWindow, UploadSessionAddress};
 
-use super::confirmed_item::{holds_content, to_confirmed_item, to_precondition_of_answer, to_sent_name};
+use super::confirmed_item::{confirm_sent_content, holds_content, to_confirmed_item, to_precondition_of_answer, to_sent_name};
 use super::cloud_refusal::{decide_read_refusal, decide_refusal, RefusedRequest};
 use super::session_cancellations::SessionCancellations;
 use super::CloudAccess;
@@ -199,10 +199,16 @@ impl NameHolders {
 
     /// What the cloud has under `name` in `parent` now; none when nothing is there. One
     /// read, with a slot of the pool for itself.
-    async fn read_holder(&self, parent: &CloudItemReference, name: &OsStr) -> Result<Option<CloudItemState>, StepOutcome> {
+    /// One that seems to hold the content of `sent_hash` is confirmed (`confirm_sent_content`).
+    async fn read_holder(&self, parent: &CloudItemReference, name: &OsStr, sent_hash: Option<&ContentHash>) -> Result<Option<CloudItemState>, StepOutcome> {
         let name = to_sent_name(name).map_err(StepOutcome::Refused)?;
         let _slot = self.cloud.pool.acquire(Class::Metadata).await;
-        self.cloud.drive_of(parent).read_child(&parent.item_id, name).await.map_err(|error| StepOutcome::Refused(decide_read_refusal(error)))
+        let drive = self.cloud.drive_of(parent);
+        let read = match (drive.read_child(&parent.item_id, name).await, sent_hash) {
+            (Ok(Some(holder)), Some(sent_hash)) => confirm_sent_content(drive.as_ref(), holder, sent_hash).await.map(Some),
+            (read, _) => read,
+        };
+        read.map_err(|error| StepOutcome::Refused(decide_read_refusal(error)))
     }
 
     /// Notes the sessions of `sessions` that name no end as first seen at `now`, those
@@ -245,7 +251,7 @@ impl NameHolders {
             return Err(StepOutcome::Failed(StepFailure::Store { detail: format!("item {} was planned to be sent with no local place", item.local_item_id) }));
         };
         let place = ItemPlace { parent_local_item_id: local_place.parent_local_item_id, name: name.to_owned() };
-        let holder = self.read_holder(parent, name).await?;
+        let holder = self.read_holder(parent, name, sent_hash).await?;
         let holder_item = holder.as_ref().and_then(|holder| to_confirmed_item(holder, &self.cloud.drive_id).ok());
         // In the directory's drive, as that drive's id is spelt in the store.
         let holder_reference = holder.as_ref().map(|holder| CloudItemReference { drive_id: parent.drive_id.clone(), item_id: holder.item.item_id.clone() });
@@ -320,7 +326,7 @@ impl NameHolders {
     /// Nothing is adopted here: a move that went through before is answered as a changed
     /// item, not as a taken name, and is `LostAnswers`'.
     pub(crate) async fn find_holder_name(&self, parent: &CloudItemReference, name: &OsStr) -> Result<Option<OsString>, StepOutcome> {
-        Ok(self.read_holder(parent, name).await?.map(|holder| if holder.name.is_empty() { name.to_owned() } else { OsString::from(holder.name) }))
+        Ok(self.read_holder(parent, name, None).await?.map(|holder| if holder.name.is_empty() { name.to_owned() } else { OsString::from(holder.name) }))
     }
 }
 

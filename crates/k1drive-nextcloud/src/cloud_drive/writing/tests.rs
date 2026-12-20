@@ -497,6 +497,49 @@ async fn a_lost_assembly_answer_is_checked_against_the_stored_bytes() {
     assert_ne!(verified.hash, Some(sha1(&content)));
 }
 
+/// A listing that lacks a file the server has is taken for whole: the folder's tag says nothing of it.
+#[tokio::test]
+async fn a_folder_with_something_no_listing_told_of_is_not_removed() {
+    for path in ["a/new", "a/deep/new"] {
+        let (fake, drive) = filled().await;
+        fake.change(|files| files.folder("a/deep"));
+        let mut rows = Rows::of(&drive).await;
+        fake.change(|files| {
+            files.file(path, "theirs");
+            files.hide(Some(path));
+        });
+        rows.list(&drive).await;
+        fake.change(|files| files.hide(None));
+        let a = id(&fake, "a");
+        assert!(matches!(drive.remove_directory(&a).await, Err(CloudError::ItemChanged)), "{path}");
+        assert_eq!(fake.change(|files| files.text(path)).as_deref(), Some("theirs"));
+        // Its folder is listed again, though its tag is the one it was listed at.
+        let mut told = rows.list(&drive).await;
+        told.extend(rows.list(&drive).await);
+        assert!(told.iter().any(|change| change.item_id() == &id(&fake, path)), "{path}: {told:?}");
+        drive.remove_directory(&a).await.unwrap();
+        assert!(!fake.change(|files| files.has(path)));
+    }
+}
+
+#[tokio::test]
+async fn a_folder_that_changes_while_it_is_looked_through_is_not_removed() {
+    let (fake, drive) = filled().await;
+    fake.change(|files| files.folder("a/deep"));
+    let _rows = Rows::of(&drive).await;
+    let a = id(&fake, "a");
+    let mut is_done = false;
+    fake.on_request(move |files, method, path| {
+        // After "a" itself was listed.
+        if !is_done && method == "PROPFIND" && path == "a/deep" {
+            is_done = true;
+            files.file("a/late", "theirs");
+        }
+    });
+    assert!(matches!(drive.remove_directory(&a).await, Err(CloudError::ItemChanged)));
+    assert_eq!(fake.change(|files| files.text("a/late")).as_deref(), Some("theirs"));
+}
+
 /// Whoever put the server back may not be done: nothing is written to it, whether a listing met
 /// the restore before or not.
 #[tokio::test]

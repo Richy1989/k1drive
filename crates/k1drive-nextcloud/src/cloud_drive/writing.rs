@@ -8,8 +8,9 @@
 //!
 //! **A folder's removal** takes all that is in it, and the server checks no tag of a folder. So it
 //! is sent only while the folder's tag, which moves with everything below it, is the one it was
-//! listed with: what came into it since is listed first. A folder never listed is removed
-//! only when it is empty.
+//! listed with: what came into it since is listed first. A listing may have lacked something, which
+//! the tag does not tell: the folder is looked through once more, and goes only when the rows know
+//! all that is in it. A folder never listed is removed only when it is empty.
 //!
 //! **A server that was put back from a backup** is written nothing, and what it lacks is not gone:
 //! every write first holds the item it found, or its folder, to the state the rows are of.
@@ -51,6 +52,8 @@
 // test: a_missing_upload_hash_requires_proof_of_the_bytes
 // test: the_stored_digest_checks_downloads_without_proving_uploads
 // test: a_lost_assembly_answer_is_checked_against_the_stored_bytes
+// test: a_folder_with_something_no_listing_told_of_is_not_removed
+// test: a_folder_that_changes_while_it_is_looked_through_is_not_removed
 // test: nothing_is_written_to_a_server_put_back_from_a_backup
 // test: a_file_that_took_the_place_of_a_made_folder_is_not_taken_for_it
 // test: a_removal_the_server_refuses_is_not_one_that_is_done
@@ -365,7 +368,9 @@ impl NextcloudDrive {
 
     pub(super) async fn remove_folder(&self, item: &CloudItemId) -> Result<(), CloudError> {
         let found = self.locate_for_write(item).await?;
-        if self.feed.listed_tag_of(item).await?.as_ref().map(|tag| tag.as_str()) != Some(found.entry.etag.as_str()) {
+        if self.feed.listed_tag_of(item).await?.as_ref().map(|tag| tag.as_str()) == Some(found.entry.etag.as_str()) {
+            self.feed.check_known_whole(&self.client, &self.drive_id().await?, item, &found.path, &found.entry.etag).await?;
+        } else {
             let listing = self.client.list_folder(&found.path).await?;
             if listing.folder.id != found.entry.id || !listing.children.is_empty() {
                 return Err(CloudError::ItemChanged);

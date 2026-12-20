@@ -136,11 +136,14 @@ struct Asked {
 pub(crate) struct ChangeFeed {
     known: std::sync::Mutex<Option<Weak<dyn KnownFolders>>>,
     reading: Mutex<Option<Reading>>,
+    /// Folders whose listing lacked something, though their tags did not move: told to be listed
+    /// again by the next page.
+    doubted: std::sync::Mutex<BTreeSet<CloudItemId>>,
 }
 
 impl Default for ChangeFeed {
     fn default() -> Self {
-        Self { known: std::sync::Mutex::new(None), reading: Mutex::new(None) }
+        Self { known: std::sync::Mutex::new(None), reading: Mutex::new(None), doubted: std::sync::Mutex::default() }
     }
 }
 
@@ -591,7 +594,8 @@ impl ChangeFeed {
                 }
                 let known = self.known().ok_or_else(no_folder)?;
                 let mut reading = reading.filter(|reading| reading.awaited == *cursor).unwrap_or_else(|| Reading::begin(is_full));
-                let found = Reader { client, known, drive }.read_page(&mut reading).await?;
+                let mut found = Reader { client, known, drive }.read_page(&mut reading).await?;
+                found.changes.extend(std::mem::take(&mut *crate::lock(&self.doubted)).into_iter().map(|folder| CloudChange::Listed { folder, tag: None }));
                 (reading, found)
             }
         };
@@ -623,6 +627,52 @@ impl ChangeFeed {
         match self.known() {
             Some(known) => known.find_tag_known_whole(id).await,
             None => Ok(None),
+        }
+    }
+
+    /// Refuses the folder `id`, at `path` with the tag `etag`, where the server has something in it
+    /// that the rows do not know as it is: each folder in it is listed, and its tag read once more at
+    /// the end. One that is refused so is to be listed again.
+    pub(crate) async fn check_known_whole(&self, client: &WebDavClient, drive: &DriveId, id: &CloudItemId, path: &str, etag: &str) -> Result<(), CloudError> {
+        let known = self.known().ok_or_else(no_folder)?;
+        let mut level = vec![(id.clone(), path.to_owned())];
+        while !level.is_empty() {
+            let known = &known;
+            let looked_through: Vec<Vec<(CloudItemId, String)>> = futures_util::stream::iter(level)
+                .map(|(folder, path)| async move { self.look_through(client, drive, &**known, folder, path).await })
+                .buffered(FOLDERS_AT_ONCE)
+                .try_collect()
+                .await?;
+            level = looked_through.into_iter().flatten().collect();
+        }
+        let now = client.read_entry(path).await?;
+        match now.id == id.as_str() && now.etag == etag {
+            true => Ok(()),
+            false => Err(CloudError::ItemChanged),
+        }
+    }
+
+    /// The folders in `folder`, at `path`, where the rows know all that is in it.
+    async fn look_through(&self, client: &WebDavClient, drive: &DriveId, known: &dyn KnownFolders, folder: CloudItemId, path: String) -> Result<Vec<(CloudItemId, String)>, CloudError> {
+        let listing = client.list_folder(&path).await.map_err(|error| if matches!(error, CloudError::NotFound) { CloudError::ItemChanged } else { error })?;
+        let children: HashMap<CloudItemId, KnownChild> = known.list_children(&folder).await?.into_iter().map(|child| (child.item_id.clone(), child)).collect();
+        let mut folders = Vec::new();
+        for (name, entry) in &listing.children {
+            let state = to_item_state(entry, drive, Some(folder.as_str()), name);
+            let is_known = children.get(&state.item.item_id).is_some_and(|child| child.item_tag == state.item_tag && child.placement == state.placement);
+            if !is_known {
+                tracing::warn!("the folder {} has an item that no listing told of: it is not removed, and is listed again", folder.as_str());
+                crate::lock(&self.doubted).insert(folder);
+                return Err(CloudError::ItemChanged);
+            }
+            // What is in one that is not shown was never known.
+            if state.kind == CloudItemKind::Directory && state.placement == Placement::Placed {
+                folders.push((state.item.item_id, format!("{path}/{name}")));
+            }
+        }
+        match listing.folder.id == folder.as_str() {
+            true => Ok(folders),
+            false => Err(CloudError::ItemChanged),
         }
     }
 

@@ -13,6 +13,7 @@
 // test: a_listing_after_a_lost_upload_knows_the_content_that_arrived
 // test: a_content_whose_hash_is_not_told_is_listed_without_one
 // test: a_listing_of_a_read_only_folder_reads_the_content_that_arrived_and_changes_nothing
+// test: a_listing_paused_while_it_looks_for_a_file_changes_no_hash
 
 use k1drive_cloud::{CloudDrive, CloudError, CloudItemState};
 use k1drive_tree::{CloudChange, ItemKind, ItemReader, Store, TreeError};
@@ -37,14 +38,13 @@ pub(super) async fn confirm_unsent_contents(store: &Store, drive: &dyn CloudDriv
         .await
         .map_err(ConfirmError::Store)?;
     changes = changes_read;
+    // A service may keep the hash it is asked for: that is a change there too. Asked again right
+    // before the request, since a pause or a switch to read-only may come while it waits.
+    let may_change = || sending_holds.may_change_cloud(crate::clock::unix_now());
     for (change, _) in changes.iter_mut().zip(asked).filter(|(_, is_asked)| *is_asked) {
         let CloudChange::Present(state) = change else { continue };
         for _ in 0..TRIES {
-            // A service may keep the hash it is asked for: that is a change there too.
-            let answer = match sending_holds.may_change_cloud(crate::clock::unix_now()) {
-                true => drive.confirm_content(state.clone()).await,
-                false => drive.confirm_content_by_reading(state.clone()).await,
-            };
+            let answer = drive.confirm_content_while(state.clone(), &may_change).await;
             match answer {
                 Ok(confirmed) => {
                     *state = confirmed;

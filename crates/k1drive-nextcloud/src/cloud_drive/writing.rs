@@ -231,7 +231,15 @@ impl NextcloudDrive {
     }
 
     /// Verify the version just observed. Empty content has a known hash.
-    pub(super) async fn with_own_hash(&self, mut found: CloudItemState, by: HashBy) -> Result<CloudItemState, CloudError> {
+    pub(super) async fn with_own_hash(&self, found: CloudItemState, by: HashBy) -> Result<CloudItemState, CloudError> {
+        self.with_own_hash_while(found, by, &|| true).await
+    }
+
+    /// [`with_own_hash`](Self::with_own_hash), the server asked only while `may_change` answers
+    /// yes: when it starts, and again right before the request, since the item may take a while
+    /// to find. Where it answers no, the hash is taken of a download.
+    pub(super) async fn with_own_hash_while(&self, mut found: CloudItemState, by: HashBy, may_change: &(dyn Fn() -> bool + Send + Sync)) -> Result<CloudItemState, CloudError> {
+        let by = if by == HashBy::Server && !may_change() { HashBy::Download } else { by };
         let Some(content) = &mut found.content else { return Ok(found) };
         let size = content.size;
         let is_empty = size == 0;
@@ -251,8 +259,8 @@ impl NextcloudDrive {
         }
         let verify = async {
             let taken = match by {
-                HashBy::Server => self.client.take_sha1(&at.path, &at.entry.etag).await?,
-                HashBy::Download => None,
+                HashBy::Server if may_change() => self.client.take_sha1(&at.path, &at.entry.etag).await?,
+                HashBy::Server | HashBy::Download => None,
             };
             match taken {
                 Some(hash) => Ok(hash),

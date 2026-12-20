@@ -81,9 +81,12 @@ pub trait CloudDrive: Send + Sync {
     async fn confirm_content(&self, found: CloudItemState) -> Result<CloudItemState, CloudError> {
         Ok(found)
     }
-    /// [`confirm_content`](Self::confirm_content) while nothing may be sent: with requests that
-    /// change nothing at the service, not even the hash it keeps.
-    async fn confirm_content_by_reading(&self, found: CloudItemState) -> Result<CloudItemState, CloudError> {
+    /// [`confirm_content`](Self::confirm_content) where `may_change` says whether a request may
+    /// change something at the service now, if only the hash it keeps. It is asked again right
+    /// before each such request, and while it answers no, only requests that change nothing are
+    /// made. A service whose `confirm_content` changes something says so here.
+    async fn confirm_content_while(&self, found: CloudItemState, may_change: &(dyn Fn() -> bool + Send + Sync)) -> Result<CloudItemState, CloudError> {
+        let _ = may_change;
         self.confirm_content(found).await
     }
     /// The item under `name` in `parent`, `None` where there is none.

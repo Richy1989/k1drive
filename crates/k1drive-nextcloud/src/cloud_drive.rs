@@ -250,8 +250,8 @@ impl CloudDrive for NextcloudDrive {
         self.with_own_hash(found, HashBy::Server).await
     }
 
-    async fn confirm_content_by_reading(&self, found: CloudItemState) -> Result<CloudItemState, CloudError> {
-        self.with_own_hash(found, HashBy::Download).await
+    async fn confirm_content_while(&self, found: CloudItemState, may_change: &(dyn Fn() -> bool + Send + Sync)) -> Result<CloudItemState, CloudError> {
+        self.with_own_hash_while(found, HashBy::Server, may_change).await
     }
 
     async fn read_child(&self, parent: &CloudItemId, name: &str) -> Result<Option<CloudItemState>, CloudError> {

@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 
 use futures_util::StreamExt;
 use k1drive_nextcloud::fake_nextcloud::{FakeNextcloud, Files};
@@ -66,13 +67,15 @@ struct Dead {
     client: WebDavClient,
     directory: tempfile::TempDir,
     is_read_only: AtomicBool,
+    /// The sending holds of the life that runs now.
+    holds: Arc<Mutex<Option<Arc<SendingHolds>>>>,
 }
 
 impl Dead {
     async fn over(fill: impl FnOnce(&mut Files)) -> Self {
         let fake = FakeNextcloud::start().await;
         fake.change(fill);
-        Self { client: fake.client(), fake, directory: tempfile::tempdir().unwrap(), is_read_only: AtomicBool::new(false) }
+        Self { client: fake.client(), fake, directory: tempfile::tempdir().unwrap(), is_read_only: AtomicBool::new(false), holds: Arc::default() }
     }
 
     /// A drive that was never listed.
@@ -124,6 +127,7 @@ impl Dead {
         let mut results = Vec::new();
         let sending_holds = Arc::new(SendingHolds::new(Arc::new(SyncPlanWake::new())));
         sending_holds.set_folder_read_only(self.is_read_only.load(Ordering::Relaxed));
+        *self.holds.lock().unwrap() = Some(Arc::clone(&sending_holds));
         {
             let cycle = ListingCycle::new(ListingCycleSetup {
                 drives: crate::cloud_drives::CloudDrives::new(DriveConnection::new(self.client.clone()).open()),
@@ -537,6 +541,25 @@ async fn a_listing_after_a_lost_upload_knows_the_content_that_arrived() {
 async fn a_listing_of_a_read_only_folder_reads_the_content_that_arrived_and_changes_nothing() {
     let dead = Dead::listed().await;
     dead.is_read_only.store(true, Ordering::Relaxed);
+    let listed = list_after_a_lost_upload(&dead, |_| {}).await;
+    assert!(matches!(&listed, ContentVersion::Hashed { hash, .. } if *hash == dead.sha1("abc")), "{listed:?}");
+    assert_eq!(dead.fake.change(|files| (files.count("PATCH", ""), files.count("GET", UNSENT))), (0, 1));
+}
+
+/// The folder is made read-only while the listing looks for the file whose hash it asks for: the
+/// server is not asked to change it, and the hash is taken of a download.
+#[tokio::test]
+async fn a_listing_paused_while_it_looks_for_a_file_changes_no_hash() {
+    let dead = Dead::listed().await;
+    let holds = Arc::clone(&dead.holds);
+    dead.fake.on_request(move |_, method, _| {
+        // Looked for by its id, once the choice was made.
+        if method == "SEARCH" {
+            if let Some(holds) = holds.lock().unwrap().as_ref() {
+                holds.set_folder_read_only(true);
+            }
+        }
+    });
     let listed = list_after_a_lost_upload(&dead, |_| {}).await;
     assert!(matches!(&listed, ContentVersion::Hashed { hash, .. } if *hash == dead.sha1("abc")), "{listed:?}");
     assert_eq!(dead.fake.change(|files| (files.count("PATCH", ""), files.count("GET", UNSENT))), (0, 1));

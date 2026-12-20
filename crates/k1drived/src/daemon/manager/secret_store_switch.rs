@@ -14,7 +14,7 @@ use std::sync::Arc;
 use super::manual_proxy::password_slot;
 use super::unowned_tokens::STORE_ANSWER;
 use super::{AccountManager, ManagerError, ProxyConfiguration};
-use crate::account::secret::{SecretError, SecretId, SecretStore};
+use crate::account::secret::{no_password_in_files, SecretError, SecretId, SecretStore};
 use crate::config::{AccountId, SecretStoreKind, SecretStoreSetting};
 
 /// What a switch of the secret store did; its sentence is `Accounts.SetSecretStore`'s reply
@@ -46,7 +46,8 @@ impl AccountManager {
     }
 
     /// `Accounts.SetSecretStore`: `secret-service` or `files`; refused `InvalidArgs`
-    /// otherwise. The same store changes nothing. Another, in this order, under `changing`:
+    /// otherwise. The same store changes nothing. To the files it is refused `Failed` while there is
+    /// an account whose secret is a password (`no_password_in_files`). Another, in this order, under `changing`:
     ///
     /// 1. the store it goes to asked whether it answers, then the secrets of this configuration
     ///    deleted from it, which an earlier switch may have left there
@@ -78,6 +79,11 @@ impl AccountManager {
         let mut switch = SecretStoreSwitch { left: setting.clone(), kind, signed_out: 0, proxy_user: None, left_behind: None };
         if setting == SecretStoreSetting::Known(kind) {
             return Ok(switch);
+        }
+        if kind == SecretStoreKind::Files {
+            if let Some(account) = self.config.snapshot().accounts.iter().find(|account| account.service.signs_in_with_password()) {
+                return Err(ManagerError::Failed(format!("{}; nothing changed", no_password_in_files(account.service))));
+            }
         }
         answered(kind.open(&self.options.secret_stores).answers()).await.map_err(|e| not_switched(kind, e))?;
         let Some(left) = setting.kind() else {

@@ -506,6 +506,12 @@ The refresh tokens (§4.4) and the manual proxy's password (§12) are kept in on
   and user name. Each file has mode `0600`, in a directory of mode `0700`, and is written through
   a temporary file and a rename: a crash leaves the secret before or after, never part of one.
 
+An account whose secret is a password, a Nextcloud account's app password, is kept in the Secret
+Service only: a password opens the whole account and ends only when the person withdraws it. A switch
+to `files` is refused while there is such an account, and adding one is refused with `files`. With a
+`config.toml` edited by hand to say both, the account's secret is neither stored in the files nor read
+from them.
+
 The daemon never chooses by itself: a machine without a desktop, which as a rule has no Secret
 Service, is switched to files once, before its first sign-in
 ([the user guide](../user-guide.md#without-a-desktop)). Each secret is looked for in the store

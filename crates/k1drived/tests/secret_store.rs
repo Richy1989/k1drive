@@ -654,3 +654,35 @@ impl SecretStore for HeldReads {
         self.inner.delete_while_open(secret).await
     }
 }
+
+/// A Nextcloud account's secret is a password: no file keeps it. With such an account there is no
+/// switch to the files, with the files no such account is added, and where `config.toml` was edited
+/// by hand nothing is read from them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_password_is_kept_in_no_file() {
+    let token = SecretId::AccountToken(AccountId::new(ACCOUNT));
+    let account = format!("[[accounts]]\nid = \"{ACCOUNT}\"\nlabel = \"Own\"\nmode = \"read-only\"\nservice = \"nextcloud\"\nserver = \"http://127.0.0.1:9/\"\n");
+    let why = "kept in the system's wallet only, never in a file";
+
+    let (service, files) = (Arc::new(SecretMemoryStore::default()), Arc::new(SecretMemoryStore::default()));
+    service.store(&token, "label", "password").await.unwrap();
+    let d = Daemon::start(Some(&account), service.clone(), files.clone()).await;
+    let refused = d.manager.set_secret_store("files").await.unwrap_err();
+    assert!(refused.to_string().contains(why), "{refused:?}");
+    assert_eq!((service.current(&token).as_deref(), files.count()), (Some("password"), 0));
+    assert!(!d.config().contains("secret_store"), "{}", d.config());
+
+    let (service, files) = (Arc::new(SecretMemoryStore::default()), Arc::new(SecretMemoryStore::default()));
+    files.store(&token, "label", "password").await.unwrap();
+    let d = Daemon::start(Some(&format!("secret_store = \"files\"\n{account}")), service.clone(), files.clone()).await;
+    let client = d.manager.inner().connection().clone();
+    let account = AccountProxy::builder(&client).path(d.manager.list().await.unwrap().remove(0)).unwrap().build().await.unwrap();
+    assert_ne!(account.state().await.unwrap(), "signed-in");
+    // Going back takes it from the files.
+    d.manager.set_secret_store("secret-service").await.unwrap();
+    assert_eq!((files.count(), service.count()), (0, 0));
+
+    let d = Daemon::start(Some("secret_store = \"files\"\n"), service.clone(), files.clone()).await;
+    let refused = d.manager.sign_in_to_server("nextcloud", "https://cloud.example.org", "read-only").await.unwrap_err();
+    assert!(refused.to_string().contains(why), "{refused:?}");
+}

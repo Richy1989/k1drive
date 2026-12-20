@@ -226,7 +226,8 @@ window does.
 After `k1drivectl settings secret-store files`, the service keeps each account's sign-in, and the
 manual proxy's password, in files only you can read, under `~/.local/state/k1drive/`. Root, and
 anyone who can read your files, can use them to reach your OneDrive or Google Drive: on a machine
-you share, keep that in mind. A switch moves nothing: each account signs in again, a Google Drive
+you share, keep that in mind. A Nextcloud account's app password is never kept in such files: the
+switch is refused while you have such an account, and adding one is refused after it. A switch moves nothing: each account signs in again, a Google Drive
 with its client secret, and the manual proxy's password is given again ([the command line](command-line.md#where-the-sign-in-is-kept)). If you edit
 `secret_store` in `~/.config/k1drive/config.toml` by hand and the service does not know the
 value, it reads and deletes no sign-in until you choose the store your sign-ins are in:

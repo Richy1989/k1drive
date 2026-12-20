@@ -35,6 +35,24 @@ async fn the_token_is_in_the_store_the_configuration_names() {
     assert_eq!((files.current(&own), service.current(&own).as_deref()), (None, Some("RT-1")), "only the store named");
 }
 
+/// Whatever `config.toml` says, a password is stored in no file and read from none.
+#[tokio::test]
+async fn a_password_is_stored_in_no_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let (config, service, files, secrets) = one_account(dir.path());
+    let own = SecretId::AccountToken(config.snapshot().accounts[0].id.clone());
+    config.update(|config| { config.accounts[0].service = crate::cloud_service::CloudService::Nextcloud; Ok::<_, crate::config::ConfigError>(()) }).unwrap();
+    secrets.store("password").await.unwrap();
+    assert_eq!(service.current(&own).as_deref(), Some("password"));
+    config.set_secret_store(SecretStoreKind::Files).unwrap();
+    assert!(matches!(secrets.store("password").await, Err(SecretError::Other(why)) if !why.contains("\"password\"")));
+    assert_eq!(files.count(), 0);
+    files.store(&own, "label", "left there").await.unwrap();
+    assert!(secrets.load().await.is_err() && secrets.exists().await.is_err());
+    secrets.delete().await.unwrap();
+    assert_eq!(files.count(), 0);
+}
+
 /// `docs/design/accounts.md` §9.1: a Secret Service whose name nobody owns, and that the bus
 /// cannot start, is missing; the wait for it ends when a program takes the name, and not before.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

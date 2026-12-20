@@ -121,22 +121,27 @@ impl SecretStoreSetting {
     pub fn open(&self, stores: &SecretStores) -> Arc<dyn SecretStore> {
         match self {
             SecretStoreSetting::Known(kind) => kind.open(stores),
-            SecretStoreSetting::Unknown(value) => Arc::new(NoStore { value: value.clone() }),
+            SecretStoreSetting::Unknown(value) => Arc::new(NoStore { why: format!("secret_store = {value:?} in config.toml is not known") }),
         }
     }
 }
 
-/// The store a `secret_store` this version does not know opens: every call is refused
-/// [`SecretError::Other`], so that no secret is read, written or deleted in either store
-/// until `Accounts.SetSecretStore` names one (`docs/design/accounts.md` §9).
+/// Why no file keeps the password of an account of `service`, as a refusal says it.
+pub(crate) fn no_password_in_files(service: crate::cloud_service::CloudService) -> String {
+    format!("a {} account's app password is kept in the system's wallet only, never in a file: k1drivectl settings secret-store secret-service", service.name())
+}
+
+/// The store a `secret_store` this version does not know opens, and the files for an account whose
+/// secret is a password: every call is refused [`SecretError::Other`], so that no secret is read,
+/// written or deleted there until `Accounts.SetSecretStore` names another
+/// (`docs/design/accounts.md` §9).
 pub struct NoStore {
-    /// `secret_store`, as `config.toml` has it.
-    value: String,
+    why: String,
 }
 
 impl NoStore {
     fn refused<T>(&self) -> Result<T, SecretError> {
-        Err(SecretError::Other(format!("secret_store = {:?} in config.toml is not known", self.value)))
+        Err(SecretError::Other(self.why.clone()))
     }
 }
 
@@ -190,9 +195,18 @@ impl AccountSecrets {
         Self { stores, config, id: id.clone(), email: Mutex::new(String::new()) }
     }
 
-    /// The store the token is in now.
+    /// The store the token is in now. A password opens the whole account and ends only when the
+    /// person withdraws it, so no file keeps one, whatever `config.toml` says.
     fn current_store(&self) -> Arc<dyn SecretStore> {
-        self.config.secret_store().open(&self.stores)
+        let (service, setting) = (self.service(), self.config.secret_store());
+        match service.signs_in_with_password() && setting.kind() == Some(SecretStoreKind::Files) {
+            true => Arc::new(NoStore { why: no_password_in_files(service) }),
+            false => setting.open(&self.stores),
+        }
+    }
+
+    fn service(&self) -> crate::cloud_service::CloudService {
+        self.config.account(&self.id).map(|account| account.service).unwrap_or_default()
     }
 
     fn slot(&self) -> SecretId {
@@ -206,8 +220,7 @@ impl AccountSecrets {
     /// Whether the account's service has a client secret: an account of one that has none is
     /// never asked of the store for it.
     fn has_client_secret(&self) -> bool {
-        let service = self.config.account(&self.id).map(|account| account.service).unwrap_or_default();
-        service.sign_in_rule().client_secret == k1drive_cloud::Use::Used
+        self.service().sign_in_rule().client_secret == k1drive_cloud::Use::Used
     }
 
     fn label(&self) -> String {
@@ -235,7 +248,8 @@ impl RefreshTokenStore for AccountSecrets {
     }
 
     async fn delete(&self) -> Result<(), SecretError> {
-        self.current_store().delete(&self.slot()).await
+        // From the files too: one that got there goes.
+        self.config.secret_store().open(&self.stores).delete(&self.slot()).await
     }
 
     fn describe(&self, email: &str) {

@@ -21,8 +21,8 @@ use crate::account::account_trouble::SignInFailure;
 use crate::account::attempt::{self, Attempt, BrowserAttempt, DeviceCodeAttempt, ServerAttempt, SignedIn, UserCode};
 use crate::cloud_service::{CloudService, ForService, ServerAddress};
 use crate::account::{claim_new, new_account_access, own_registration, signed_in_sentence, NewAccountAccess, NewAccountRegistration, Refused};
-use crate::account::secret::{Missing, SecretId};
-use crate::config::{AccountId, AppRegistration, Mode};
+use crate::account::secret::{no_password_in_files, Missing, SecretId};
+use crate::config::{AccountId, AppRegistration, Mode, SecretStoreKind};
 
 /// The sign-ins `Accounts.SignIn` and `Accounts.SignInWithDeviceCode` answered: the number of
 /// the last one, which is never given again while the daemon runs, and the one under way.
@@ -101,6 +101,10 @@ impl AccountManager {
     pub(crate) async fn sign_in_to_server(self: &Arc<Self>, connection: &Connection, service: &str, address: &str, mode: Mode) -> Result<(u32, String), ManagerError> {
         if !CloudService::from_word(service).is_some_and(CloudService::signs_in_with_password) {
             return Err(ManagerError::InvalidArgs(format!("{service:?} is no cloud service with servers of the person's own")));
+        }
+        // Said before the person approves anything: the password could not be stored.
+        if self.config.secret_store().kind() == Some(SecretStoreKind::Files) {
+            return Err(ManagerError::Failed(no_password_in_files(CloudService::Nextcloud)));
         }
         let server = ServerAddress::parse(address).map_err(|e| ManagerError::InvalidArgs(e.to_string()))?;
         let (endpoints, http) = (self.options.endpoints.clone().with_server(server.clone()), self.http.clone());
